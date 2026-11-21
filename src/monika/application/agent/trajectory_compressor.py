@@ -15,7 +15,11 @@ import logging
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from monika.application.agent.harness.context_compressor import ContextCompressor, normalize_compression_profile
+from monika.application.agent.harness.context_compressor import (
+    ContextCompressor,
+    FinancialAnchorExtractor,
+    normalize_compression_profile,
+)
 from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
 
 logger = logging.getLogger("TradingAgent.Agent.TrajectoryCompressor")
@@ -61,6 +65,7 @@ class InvariantTrajectoryCompressor:
         """Extracts any protected <mechanical-invariants> tags and critical trading epistemic anchors across messages."""
         invariants: List[str] = []
         epistemic_anchors: List[str] = []
+        anchor_extractor = FinancialAnchorExtractor()
         _epistemic_re = re.compile(
             r"(?:invalidation_price|strongest_counter_thesis|priced_in_score|confluence_score|\bvix\b|\bdxy\b|\batr\b)\s*[:=]\s*[^\n,;]{1,120}",
             re.IGNORECASE,
@@ -70,10 +75,14 @@ class InvariantTrajectoryCompressor:
             if isinstance(content, str):
                 matches = INVARIANT_PATTERN.findall(content)
                 invariants.extend(matches)
+                anchor_extractor.extract_anchors(content)
                 for ep_m in _epistemic_re.findall(content):
                     clean_ep = ep_m.strip()
                     if clean_ep and clean_ep not in epistemic_anchors:
                         epistemic_anchors.append(clean_ep)
+        rendered_financial = anchor_extractor.render_anchor_block()
+        if rendered_financial:
+            invariants.append(rendered_financial)
         if epistemic_anchors:
             invariants.append(
                 "<mechanical-invariants>\n" + "\n".join(epistemic_anchors[:20]) + "\n</mechanical-invariants>"

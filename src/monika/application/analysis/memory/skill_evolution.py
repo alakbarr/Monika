@@ -13,6 +13,7 @@ Evaluates post-trade reflections and execution records from DecisionMemory:
 Transforms passive reflections into active procedural memory.
 """
 
+import asyncio
 import logging
 import os
 from collections import defaultdict
@@ -178,7 +179,7 @@ sample_size: {len(trades)}
                     async with get_playbook_async_lock():
                         ledger = PlaybookLedger(str(PLAYBOOKS_DIR))
                         action = "update" if playbook_path.exists() else "create"
-                        blob_hash = ledger.record_mutation(
+                        blob_hash = await ledger.record_mutation_async(
                             playbook_name=playbook_name,
                             content=content,
                             action=action,
@@ -187,8 +188,8 @@ sample_size: {len(trades)}
                         )
 
                         tmp_path = playbook_path.with_name(f"{playbook_path.name}.tmp")
-                        tmp_path.write_text(content, encoding="utf-8")
-                        os.replace(tmp_path, playbook_path)
+                        await asyncio.to_thread(tmp_path.write_text, content, encoding="utf-8")
+                        await asyncio.to_thread(os.replace, tmp_path, playbook_path)
                         invalidate_cache()
                     try:
                         from monika.application.analysis.memory.playbook_lifecycle import (

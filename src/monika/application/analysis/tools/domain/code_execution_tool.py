@@ -214,10 +214,8 @@ async def handle_list_saved_scripts(params: Any = None, context: Optional[Any] =
     for f in _SCRIPTS_DIR.glob("*.py"):
         try:
             stat = f.stat()
-            first_line = ""
-            with open(f, "r", encoding="utf-8") as s_file:
-                first_few = [s_file.readline().strip() for _ in range(3)]
-                first_line = " ".join([l for l in first_few if l])
+            first_few = (await asyncio.to_thread(f.read_text, encoding="utf-8")).splitlines()[:3]
+            first_line = " ".join([ln.strip() for ln in first_few if ln.strip()])
             scripts.append(
                 {
                     "name": f.name,

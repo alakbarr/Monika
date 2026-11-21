@@ -1200,7 +1200,10 @@ class GraphCycleScheduler(CycleScheduler):
                 try:
                     from sqlalchemy import select
 
-                    from monika.application.analysis.memory.lesson_consolidator import consolidate_lessons_to_playbook
+                    from monika.application.analysis.memory.lesson_consolidator import (
+                        auto_promote_high_confidence_rules,
+                        consolidate_lessons_to_playbook,
+                    )
                     from monika.infrastructure.database.models import SystemConfig
 
                     async with get_session() as session:
@@ -1216,8 +1219,11 @@ class GraphCycleScheduler(CycleScheduler):
                             should_run = (datetime.now(timezone.utc) - last_run).total_seconds() > 7 * 86400
                         if should_run:
                             content = await consolidate_lessons_to_playbook(session, self.settings)
-                            if content:
-                                logger.info("Lessons Learned playbook consolidated and updated.")
+                            promoted_ids = await auto_promote_high_confidence_rules(session, self.settings)
+                            if content or promoted_ids:
+                                logger.info(
+                                    f"Lessons Learned playbook consolidated and updated (promoted_rules={len(promoted_ids)})."
+                                )
                                 now_iso = datetime.now(timezone.utc).isoformat()
                                 if cfg:
                                     cfg.value = now_iso

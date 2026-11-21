@@ -17,6 +17,7 @@ Key Capabilities:
 4. Dynamically mountable by PromptAssembler and dynamic micro-skill loaders.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -235,8 +236,8 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         # Save to disk with read-before-write inspection
         try:
             if skill_path.exists():
-                self.read_guard.inspect_and_read(skill_path)
-            skill_path.write_text(skill_content, encoding="utf-8")
+                await asyncio.to_thread(self.read_guard.inspect_and_read, skill_path)
+            await asyncio.to_thread(skill_path.write_text, skill_content, encoding="utf-8")
             self.read_guard.record_inspection(skill_path)
             invalidate_cache()
             logger.info(f"[SkillCrystallizer] Crystallized skill written: {skill_path.name}")
@@ -676,7 +677,7 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
 
         for f in self.SKILLS_DIR.glob("*.md"):
             try:
-                content = f.read_text(encoding="utf-8")
+                content = await asyncio.to_thread(f.read_text, encoding="utf-8")
                 if "status: deprecated" in content or "is_deprecated: true" in content:
                     continue
 

@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import inspect
 import json
@@ -407,7 +408,7 @@ class StrategyRegistry:
                             healed = False
                             if disk_path.exists():
                                 try:
-                                    disk_code = disk_path.read_text(encoding="utf-8")
+                                    disk_code = await asyncio.to_thread(disk_path.read_text, encoding="utf-8")
                                     disk_cls = synth_sched.compile_strategy_class(disk_code, cls_name)
                                     if disk_cls:
                                         cls.register(disk_cls, overwrite=True)

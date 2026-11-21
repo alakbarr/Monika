@@ -168,7 +168,6 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── alpha_calculator.py
 │       │   │   │   ├── background_review.py
-│       │   │   │   ├── background_review_fork.py
 │       │   │   │   ├── chronicle_curator.py
 │       │   │   │   ├── chronicle_writer.py
 │       │   │   │   ├── counterfactual_simulator.py
@@ -177,7 +176,6 @@ Monika/
 │       │   │   │   ├── frozen_snapshot.py
 │       │   │   │   ├── layered_memory.py
 │       │   │   │   ├── lesson_consolidator.py
-│       │   │   │   ├── mechanical_anchor_index.py
 │       │   │   │   ├── memory_compressor.py
 │       │   │   │   ├── memory_lifecycle_gc.py
 │       │   │   │   ├── negative_constraint_generator.py
@@ -192,7 +190,6 @@ Monika/
 │       │   │   │   ├── skill_crystallizer.py
 │       │   │   │   ├── skill_curator.py
 │       │   │   │   ├── skill_evolution.py
-│       │   │   │   ├── skill_ledger_sha.py
 │       │   │   │   └── working_scratchpad.py
 │       │   │   ├── prefetch/
 │       │   │   │   ├── news_digest/
@@ -2380,6 +2377,7 @@ Monika/
 │   │   ├── test_tools_definitions.py
 │   │   ├── test_unified_threshold_calculator.py
 │   │   ├── test_universal_cache_telemetry.py
+│   │   ├── test_wave4_strategies_and_math.py
 │   │   └── test_working_scratchpad.py
 │   ├── application/
 │   │   ├── services/
@@ -3333,6 +3331,7 @@ Monika/
 │   ├── MACRO_REALITY.md
 │   ├── plugin_catalog.yaml
 │   ├── settings.example.yaml
+│   ├── strategy_evidence_seed.json
 │   ├── TRADING_SOUL.md
 │   └── workspace_presets.json
 ├── alembic.ini
@@ -3360,4 +3359,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 318 | **Total Tracked Files**: 3012
+**Total Tracked Directories**: 318 | **Total Tracked Files**: 3011

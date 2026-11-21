@@ -1,7 +1,10 @@
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
 from typing import Any
+
+_ADVERSARIAL_BG_TASKS: set[asyncio.Task[Any]] = set()
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -353,7 +356,7 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
 
             from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
-            asyncio.create_task(
+            task = asyncio.create_task(
                 AgentNotifier().send_warning(
                     f"[PERINGATAN] <b>Adversarial Check Unavailable (Fail-Open)</b>\n\n"
                     f"Symbol: {analysis.symbol}\n"
@@ -362,6 +365,8 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
                     f"Trade status: {'REJECTED (Fail-Closed)' if bool(settings.get('adversarial_check', {}).get('fail_closed', False)) else 'ALLOWED (Damped 0.75x)'}."
                 )
             )
+            _ADVERSARIAL_BG_TASKS.add(task)
+            task.add_done_callback(_ADVERSARIAL_BG_TASKS.discard)
         except Exception:
             pass
 

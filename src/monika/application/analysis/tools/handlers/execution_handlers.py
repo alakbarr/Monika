@@ -8,6 +8,7 @@ Provides tools for headless MQL5 EA compilation, local broker log reading,
 and MT5 Algo Trading button visual status inspection.
 """
 
+import asyncio
 import logging
 import os
 from datetime import datetime
@@ -92,9 +93,9 @@ async def handle_compile_mql5_ea(
         log_content = ""
         if log_path.exists():
             try:
-                log_content = log_path.read_text(encoding="utf-16-le", errors="replace")
+                log_content = await asyncio.to_thread(log_path.read_text, encoding="utf-16-le", errors="replace")
             except Exception:
-                log_content = log_path.read_text(encoding="utf-8", errors="replace")
+                log_content = await asyncio.to_thread(log_path.read_text, encoding="utf-8", errors="replace")
 
         compiled_successfully = ex5_path.exists() and ex5_path.stat().st_size > 0
         return {
@@ -150,9 +151,9 @@ async def handle_get_mt5_broker_logs(
     chosen_log = log_candidates[0]
     try:
         try:
-            content = chosen_log.read_text(encoding="utf-16-le", errors="replace")
+            content = await asyncio.to_thread(chosen_log.read_text, encoding="utf-16-le", errors="replace")
         except Exception:
-            content = chosen_log.read_text(encoding="utf-8", errors="replace")
+            content = await asyncio.to_thread(chosen_log.read_text, encoding="utf-8", errors="replace")
 
         lines = [line.strip() for line in content.splitlines() if line.strip()]
         recent_lines = lines[-lines_to_read:] if len(lines) > lines_to_read else lines

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from monika.application.analysis.memory.mechanical_anchor_index import MechanicalAnchorIndex
+from monika.application.agent.harness.context_compressor import FinancialAnchorExtractor
 from monika.application.analysis.subagent_spawner import DynamicSubagentPool, SubagentResult, SubagentSpec
 from monika.application.analysis.tools.domain.multimodal_tools import VisionImageProcessor
 from monika.infrastructure.storage.spill_store import SpillStore
@@ -87,7 +87,7 @@ async def test_subagent_pool_nested_depth3_no_deadlock_and_cost_ceiling() -> Non
 
 
 def test_mechanical_anchor_index_preserves_trading_levels() -> None:
-    idx = MechanicalAnchorIndex()
+    idx = FinancialAnchorExtractor()
     idx.extract_anchors("EURUSD H4 ATR: 0.0085 SL: 1.0765 TP: 1.0950 OB: 1.0810")
     rendered = idx.render_anchor_block()
     assert "1.0765" in rendered and "1.095" in rendered

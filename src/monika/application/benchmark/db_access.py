@@ -1,4 +1,5 @@
 import json
+import threading
 from contextlib import contextmanager
 from typing import Any
 
@@ -609,6 +610,9 @@ class BenchmarkFixtureDispatcher:
         return {"status": "error", "message": f"Unsupported benchmark tool: {tool_name}"}
 
 
+_GUARDED_EXECUTOR_LOCK = threading.RLock()
+
+
 @contextmanager
 def guarded_tool_executor():
     """Context manager: selama block ini aktif:
@@ -618,6 +622,7 @@ def guarded_tool_executor():
        mengembalikan data fixture deterministik (anti-stuck, anti-empty DB).
     Selalu dipulihkan (finally), termasuk saat exception. Kembalikan dict box --
     box['result'] berisi payload yang ditangkap (kalau model memanggil tool tsb)."""
+    _GUARDED_EXECUTOR_LOCK.acquire()
     _capture_box.clear()
     orig = (
         ToolExecutor._tool_submit_asset_analysis,
@@ -648,12 +653,15 @@ def guarded_tool_executor():
     try:
         yield _capture_box
     finally:
-        (
-            ToolExecutor._tool_submit_asset_analysis,
-            ToolExecutor._tool_submit_fundamental_brief,
-            ToolExecutor._tool_propose_action,
-        ) = orig
-        setattr(ToolExecutor, "execute", orig_execute)
+        try:
+            (
+                ToolExecutor._tool_submit_asset_analysis,
+                ToolExecutor._tool_submit_fundamental_brief,
+                ToolExecutor._tool_propose_action,
+            ) = orig
+            setattr(ToolExecutor, "execute", orig_execute)
+        finally:
+            _GUARDED_EXECUTOR_LOCK.release()
 
 
 # ---------------------------------------------------------------------------

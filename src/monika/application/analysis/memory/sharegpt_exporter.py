@@ -141,8 +141,10 @@ class ShareGptExporter:
         }
 
         if output_file is None:
+            from monika.core.paths import get_data_dir
+
             filename = "trajectory_samples.jsonl" if completed else "failed_trajectories.jsonl"
-            target_path = Path(filename)
+            target_path = get_data_dir() / "exports" / filename
         else:
             target_path = Path(output_file)
 

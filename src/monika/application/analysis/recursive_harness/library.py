@@ -109,10 +109,7 @@ class DomainExperienceLibrary:
     def _should_auto_db(self) -> bool:
         if self._session_factory is not None:
             return True
-        if not self._db_enabled:
-            return False
-        # Unit tests that do not supply an explicit session/session_factory remain hermetic.
-        return not os.environ.get("PYTEST_CURRENT_TEST")
+        return bool(self._db_enabled)
 
     @asynccontextmanager
     async def _db_session(self, *, write: bool) -> AsyncIterator[Any]:

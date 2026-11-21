@@ -46,6 +46,93 @@ GENERAL_CODING_RESEARCH_SECTIONS: List[str] = [
     "next_steps_pending",
 ]
 
+_TICKET_REGEX = re.compile(r"\b(?:ticket|order|position)\s*(?:#|id|no\.?)?\s*([0-9]{4,10})\b", re.IGNORECASE)
+_SL_TP_REGEX = re.compile(r"\b(SL|TP|Stop\s*Loss|Take\s*Profit)\s*(?:@|:|at|=)?\s*([0-9]+\.[0-9]+)\b", re.IGNORECASE)
+_LOT_REGEX = re.compile(r"\b([0-9]+(?:\.[0-9]+)?)\s*(?:lots?|volume)\b", re.IGNORECASE)
+_PERCENT_RISK_REGEX = re.compile(r"\b([0-9]+(?:\.[0-9]+)?)\s*%\s*(?:risk|drawdown|equity)\b", re.IGNORECASE)
+
+
+class FinancialAnchorExtractor:
+    """Extracts and preserves deterministic numeric constraints (tickets, SL/TP lists, lots, risk %) across turns."""
+
+    def __init__(self) -> None:
+        self._anchors: Dict[str, Any] = {}
+
+    def extract_anchors(self, text: str) -> Dict[str, Any]:
+        if not text:
+            return {}
+        found: Dict[str, Any] = {}
+        tickets = sorted({m.group(1) for m in _TICKET_REGEX.finditer(text)})
+        if tickets:
+            found["tickets"] = tickets
+
+        price_levels: Dict[str, List[float]] = {}
+        for m in _SL_TP_REGEX.finditer(text):
+            tag = "SL" if "sl" in m.group(1).lower() or "stop" in m.group(1).lower() else "TP"
+            try:
+                val = float(m.group(2))
+                bucket = price_levels.setdefault(tag, [])
+                if val not in bucket:
+                    bucket.append(val)
+            except ValueError:
+                pass
+        if price_levels:
+            found["price_levels"] = price_levels
+
+        lots: List[float] = []
+        for m in _LOT_REGEX.finditer(text):
+            try:
+                lots.append(float(m.group(1)))
+            except ValueError:
+                pass
+        if lots:
+            found["lots"] = sorted(set(lots))
+
+        risks: List[float] = []
+        for m in _PERCENT_RISK_REGEX.finditer(text):
+            try:
+                risks.append(float(m.group(1)))
+            except ValueError:
+                pass
+        if risks:
+            found["risk_percentages"] = sorted(set(risks))
+
+        for k, v in found.items():
+            if isinstance(v, dict):
+                dst = self._anchors.setdefault(k, {})
+                for sub_k, sub_vals in v.items():
+                    merged = dst.setdefault(sub_k, [])
+                    for sv in sub_vals:
+                        if sv not in merged:
+                            merged.append(sv)
+            elif isinstance(v, list):
+                existing = set(self._anchors.setdefault(k, []))
+                existing.update(v)
+                self._anchors[k] = sorted(existing)
+        return found
+
+    def get_anchors(self) -> Dict[str, Any]:
+        return dict(self._anchors)
+
+    def render_anchor_block(self) -> str:
+        if not self._anchors:
+            return ""
+        lines = ["<mechanical-invariants>"]
+        if "tickets" in self._anchors:
+            lines.append(f"  ACTIVE_TICKETS: {', '.join(str(t) for t in self._anchors['tickets'])}")
+        if "price_levels" in self._anchors:
+            parts = [f"{k}={','.join(str(x) for x in vals)}" for k, vals in self._anchors["price_levels"].items()]
+            lines.append(f"  PRICE_CONSTRAINTS: {', '.join(parts)}")
+        if "lots" in self._anchors:
+            lines.append(f"  POSITION_SIZING: {', '.join(str(x) + ' lots' for x in self._anchors['lots'])}")
+        if "risk_percentages" in self._anchors:
+            lines.append(f"  RISK_BOUNDS: {', '.join(str(x) + '%' for x in self._anchors['risk_percentages'])}")
+        lines.append("</mechanical-invariants>")
+        return "\n".join(lines)
+
+    def clear(self) -> None:
+        self._anchors.clear()
+
 
 def safe_unicode_slice(text: str, max_chars: int) -> str:
     """

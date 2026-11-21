@@ -203,12 +203,12 @@ class AgentMonitorsMixin:
         Autonomous background skill curator loop (MEDIUM-2).
         Periodically audits and archives stale playbooks and deduplicates redundant conditions (every 24 hours).
         """
-        from monika.application.analysis.memory.skill_curator import SkillCurator
+        from monika.application.analysis.memory.playbook_lifecycle_orchestrator import PlaybookLifecycleOrchestrator
         from monika.infrastructure.database.db import get_session
 
-        curator = SkillCurator(self.settings)
+        orchestrator = PlaybookLifecycleOrchestrator(self.settings)
         check_interval_seconds = 86400  # Run every 24 hours
-        logger.info("Skill curator loop started (interval: 24h)")
+        logger.info("Skill curator loop started via PlaybookLifecycleOrchestrator (interval: 24h)")
         # Allow daemon startup sequence and trading monitors to fully stabilize before first curation pass
         try:
             await asyncio.wait_for(self.shutdown_event.wait(), timeout=300)
@@ -218,8 +218,8 @@ class AgentMonitorsMixin:
         while not self.shutdown_event.is_set():
             try:
                 async with get_session() as session:
-                    res = await curator.run_once(session)
-                    logger.info(f"[SkillCurator] Completed cycle: {res}")
+                    res = await orchestrator.run_curation_cycle(session)
+                    logger.info(f"[PlaybookLifecycleOrchestrator] Completed cycle: {res}")
             except Exception as e:
                 logger.warning(f"[SkillCurator] Loop iteration error (non-fatal): {e}")
             try:

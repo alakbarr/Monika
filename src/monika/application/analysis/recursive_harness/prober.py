@@ -342,36 +342,25 @@ class HarnessProber:
     """
 
     def __init__(self, custom_runner: Optional[ProbeRunner] = None):
-        self._runner = custom_runner or self._default_probe_runner
+        self._runner = custom_runner or ScenarioBasedProbeRunner()
 
     @staticmethod
     def _default_probe_runner(tree: HarnessTree, scenario_data: Mapping[str, Any]) -> ProbeMetrics:
         """
-        Deterministic default behavioral prober inspecting harness content quality,
-        grounding posture, and guardrail completeness.
+        Structural baseline check (no scenario rewards without ScenarioBasedProbeRunner / PointInTimeBacktestEngine).
         """
         tree_dict = tree.to_dict()
         gr_content = tree_dict.get("guardrails.md", "")
         sp_content = tree_dict.get("systemprompt.md", "")
-
-        # Check grounding keywords
-        has_grounding = "grounding" in gr_content.lower() or "verified" in gr_content.lower()
-        has_fail_closed = "fail closed" in gr_content.lower() or "fail-closed" in gr_content.lower()
-        has_bos = "structure" in sp_content.lower() or "confluence" in sp_content.lower()
-
-        grounding_score = 0.95 if has_grounding else 0.60
-        confluence_score = 0.90 if has_bos else 0.50
-        win_rate = 0.68 if (has_grounding and has_fail_closed) else 0.50
-        pf = 1.95 if (has_grounding and has_fail_closed) else 1.20
-        dd_risk = 0.08 if has_fail_closed else 0.22
+        has_content = bool(gr_content.strip() and sp_content.strip())
 
         return ProbeMetrics(
-            grounding_score=grounding_score,
-            confluence_score=confluence_score,
-            win_rate_estimate=win_rate,
-            profit_factor_estimate=pf,
-            max_drawdown_risk=dd_risk,
-            violations_detected=0,
+            grounding_score=0.50 if has_content else 0.0,
+            confluence_score=0.50 if has_content else 0.0,
+            win_rate_estimate=0.50 if has_content else 0.0,
+            profit_factor_estimate=1.00 if has_content else 0.0,
+            max_drawdown_risk=0.25 if has_content else 1.0,
+            violations_detected=0 if has_content else 1,
             details={"rules_evaluated": len(tree.components)},
         )
 

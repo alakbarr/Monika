@@ -481,11 +481,15 @@ class ContextBuilderMixin:
                 try:
                     from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
-                    asyncio.create_task(
+                    if not hasattr(self, "_bg_tasks"):
+                        self._bg_tasks: set[asyncio.Task[Any]] = set()
+                    _t = asyncio.create_task(
                         AgentNotifier().send_critical(
                             f"[DARURAT] <b>Skill Load Failure (ABORT)</b>\nStage 2 skill composition failed for {symbol}: {skill_err}\nExecution aborted for safety."
                         )
                     )
+                    self._bg_tasks.add(_t)
+                    _t.add_done_callback(self._bg_tasks.discard)
                 except Exception:
                     pass
                 failure_policy = self.settings.get("trading", {}).get("on_skill_load_failure", "abort")

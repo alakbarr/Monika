@@ -19,11 +19,13 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
 from monika.application.analysis.memory.playbook_ledger import (
+    _PLAYBOOK_THREAD_LOCK,
     PlaybookLedger,
     PlaybookMetadata,
     PlaybookState,
     PlaybookStatus,
 )
+from monika.core.paths import atomic_write_text
 
 logger = logging.getLogger("TradingAgent.Memory.PlaybookLifecycle")
 
@@ -104,19 +106,19 @@ class PlaybookLifecycleFSM:
 
     def _save_state(self):
         try:
-            raw = {}
-            for name, meta in self._state.items():
-                d = asdict(meta)
-                d["status"] = meta.status.value
-                d["state"] = meta.state.value
-                d["total_trades"] = meta.trades_count
-                d["win_count"] = meta.wins
-                d["loss_count"] = meta.losses
-                d["current_win_rate"] = meta.win_rate
-                d["current_avg_rr"] = meta.avg_rr
-                raw[name] = d
-            with open(self.state_file, "w", encoding="utf-8") as f:
-                json.dump(raw, f, indent=2)
+            with _PLAYBOOK_THREAD_LOCK:
+                raw = {}
+                for name, meta in self._state.items():
+                    d = asdict(meta)
+                    d["status"] = meta.status.value
+                    d["state"] = meta.state.value
+                    d["total_trades"] = meta.trades_count
+                    d["win_count"] = meta.wins
+                    d["loss_count"] = meta.losses
+                    d["current_win_rate"] = meta.win_rate
+                    d["current_avg_rr"] = meta.avg_rr
+                    raw[name] = d
+                atomic_write_text(self.state_file, json.dumps(raw, indent=2))
         except Exception as e:
             logger.error(f"[PlaybookLifecycle] Failed to save state: {e}")
 

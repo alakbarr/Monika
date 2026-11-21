@@ -158,7 +158,7 @@ class FrozenSnapshotManager:
         soul_content = ""
         if soul_path.exists():
             try:
-                soul_content = soul_path.read_text(encoding="utf-8")
+                soul_content = await asyncio.to_thread(soul_path.read_text, encoding="utf-8")
             except Exception as e:
                 logger.warning(f"Failed to read TRADING_SOUL.md: {e}")
 
@@ -167,7 +167,7 @@ class FrozenSnapshotManager:
         macro_content = ""
         if macro_path.exists():
             try:
-                macro_content = macro_path.read_text(encoding="utf-8")
+                macro_content = await asyncio.to_thread(macro_path.read_text, encoding="utf-8")
             except Exception as e:
                 logger.warning(f"Failed to read MACRO_REALITY.md: {e}")
 

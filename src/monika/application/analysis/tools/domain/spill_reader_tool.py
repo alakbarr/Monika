@@ -4,6 +4,7 @@ Domain tool handler allowing the AI agent to read back spilled context or observ
 from PostgreSQL context_spill_blobs or disk spill cache on demand.
 """
 
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -167,8 +168,7 @@ async def handle_retrieve_spilled_context(
 
         if p_obj.exists() and p_obj.is_file():
             try:
-                with open(p_obj, "r", encoding="utf-8", errors="replace") as fh:
-                    content = fh.read()
+                content = await asyncio.to_thread(p_obj.read_text, encoding="utf-8", errors="replace")
                 source = f"disk:{name_id}"
             except Exception as disk_err:
                 logger.debug(f"[SpillReader] Direct disk read failed for {p_obj}: {disk_err}")
@@ -188,8 +188,7 @@ async def handle_retrieve_spilled_context(
                         or f.stem == stem_id
                     ):
                         try:
-                            with open(f, "r", encoding="utf-8", errors="replace") as fh:
-                                content = fh.read()
+                            content = await asyncio.to_thread(f.read_text, encoding="utf-8", errors="replace")
                             source = f"disk:{f.name}"
                             break
                         except Exception as disk_err:

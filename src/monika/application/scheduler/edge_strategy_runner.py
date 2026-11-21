@@ -328,7 +328,11 @@ class EdgeStrategyRunner:
             if not valid_symbols:
                 # Trigger on-demand sync jika semua data stale
                 if self.market_data_scheduler and hasattr(self.market_data_scheduler, "sync_now"):
-                    asyncio.create_task(self.market_data_scheduler.sync_now())
+                    if not hasattr(self, "_bg_tasks"):
+                        self._bg_tasks: set[asyncio.Task] = set()
+                    _sync_task = asyncio.create_task(self.market_data_scheduler.sync_now())
+                    self._bg_tasks.add(_sync_task)
+                    _sync_task.add_done_callback(self._bg_tasks.discard)
 
                 now_ts = time.time()
                 if now_ts - self._last_stale_warn_time >= 3600:

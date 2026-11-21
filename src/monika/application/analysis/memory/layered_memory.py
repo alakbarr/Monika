@@ -15,6 +15,7 @@ Layer 3 - VOLATILE CONTEXT (per-invocation, never persisted):
   Current data bundle, conversation history
 """
 
+import asyncio
 import json
 import logging
 import math
@@ -116,7 +117,7 @@ class LayeredMemoryManager:
                 else:
                     macro_path = resolve_config_path("MACRO_REALITY.md")
                     if macro_path.exists():
-                        macro_text = macro_path.read_text(encoding="utf-8")
+                        macro_text = await asyncio.to_thread(macro_path.read_text, encoding="utf-8")
                         macro_reality_part = f"ACTIVE_MACRO_REALITY:\n{truncate_to_budget(macro_text, 150)}"
             except Exception as e:
                 logger.debug(f"Failed to load active macro reality for stable core memory: {e}")
@@ -204,6 +205,14 @@ class LayeredMemoryManager:
             pass
 
         if not session:
+            # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
+            try:
+                pb_mem = await self.get_playbook_memory(symbol)
+                if pb_mem:
+                    parts.append(pb_mem)
+            except Exception:
+                pass
+
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
 
@@ -327,10 +336,26 @@ class LayeredMemoryManager:
             except Exception:
                 pass
 
+            # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
+            try:
+                pb_mem = await self.get_playbook_memory(symbol)
+                if pb_mem:
+                    parts.append(pb_mem)
+            except Exception:
+                pass
+
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
         except Exception as e:
             logger.debug(f"[{symbol}] Symbol memory fetch non-fatal error: {e}")
+            # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
+            try:
+                pb_mem = await self.get_playbook_memory(symbol)
+                if pb_mem:
+                    parts.append(pb_mem)
+            except Exception:
+                pass
+
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
 
@@ -378,7 +403,8 @@ class LayeredMemoryManager:
             loader = ProgressiveMemoryLoader()
             playbook = loader.get_level1_playbook(symbol)
             if playbook:
-                return _wrap_market_memory(playbook, 600)
+                wrapped = f"<untrusted_learned_heuristic>\n{playbook}\n</untrusted_learned_heuristic>"
+                return _wrap_market_memory(wrapped, 600)
         except Exception as e:
             logger.debug(f"Failed to fetch playbook memory for {symbol}: {e}")
         return ""

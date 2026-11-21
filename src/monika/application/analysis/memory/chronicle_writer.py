@@ -399,8 +399,8 @@ class ChronicleWriter:
             return 0
 
         try:
-            with open(milestones_path, "r", encoding="utf-8") as f:
-                milestones = json.load(f)
+            raw_milestones = await asyncio.to_thread(milestones_path.read_text, encoding="utf-8")
+            milestones = json.loads(raw_milestones)
 
             inserted = 0
             for item in milestones:

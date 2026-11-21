@@ -13,6 +13,7 @@ import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import case, desc, func, or_, select
@@ -380,11 +381,9 @@ async def handle_generate_tearsheet_report(args: dict, session: Optional[AsyncSe
             HTML(string=html_content).write_pdf(out_path)
         except Exception:
             out_path = out_path.replace(".pdf", ".html")
-            with open(out_path, "w", encoding="utf-8") as f:
-                f.write(html_content)
+            await asyncio.to_thread(Path(out_path).write_text, html_content, encoding="utf-8")
     else:
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(html_content)
+        await asyncio.to_thread(Path(out_path).write_text, html_content, encoding="utf-8")
 
     executor = kwargs.get("executor")
     if executor and hasattr(executor, "add_pending_file"):
@@ -616,27 +615,28 @@ async def handle_read_system_logs(
         source == "file" or (search and any(w in search.upper() for w in ["ERROR", "WARN", "FAIL", "EXCEPTION"]))
     ):
         try:
-            with open(log_file, "r", encoding="utf-8", errors="ignore") as f:
-                all_lines = f.readlines()
-                if search:
-                    import re
+            all_lines = (
+                await asyncio.to_thread(Path(log_file).read_text, encoding="utf-8", errors="ignore")
+            ).splitlines()
+            if search:
+                import re
 
-                    pattern = (
-                        re.compile(re.escape(search), re.IGNORECASE)
-                        if not any(c in search for c in "|[]*")
-                        else re.compile(search, re.IGNORECASE)
-                    )
-                    matched_lines = [l.strip() for l in all_lines if pattern.search(l)]
-                else:
-                    matched_lines = [l.strip() for l in all_lines]
-                logs = [{"line": l} for l in matched_lines[-limit:]]
-                return {
-                    "status": "success",
-                    "source": "file",
-                    "file_path": str(log_file),
-                    "count": len(logs),
-                    "logs": logs,
-                }
+                pattern = (
+                    re.compile(re.escape(search), re.IGNORECASE)
+                    if not any(c in search for c in "|[]*")
+                    else re.compile(search, re.IGNORECASE)
+                )
+                matched_lines = [l.strip() for l in all_lines if pattern.search(l)]
+            else:
+                matched_lines = [l.strip() for l in all_lines]
+            logs = [{"line": l} for l in matched_lines[-limit:]]
+            return {
+                "status": "success",
+                "source": "file",
+                "file_path": str(log_file),
+                "count": len(logs),
+                "logs": logs,
+            }
         except Exception as e:
             logger.warning(f"Error reading log file {log_file}: {e}")
 
@@ -667,16 +667,17 @@ async def handle_read_system_logs(
 
     if not logs and log_file:
         try:
-            with open(log_file, "r", encoding="utf-8", errors="ignore") as f:
-                all_lines = f.readlines()
-                if search:
-                    import re
+            all_lines = (
+                await asyncio.to_thread(Path(log_file).read_text, encoding="utf-8", errors="ignore")
+            ).splitlines()
+            if search:
+                import re
 
-                    pattern = re.compile(re.escape(search), re.IGNORECASE)
-                    matched = [l.strip() for l in all_lines if pattern.search(l)]
-                else:
-                    matched = [l.strip() for l in all_lines]
-                logs = [{"line": l} for l in matched[-limit:]]
+                pattern = re.compile(re.escape(search), re.IGNORECASE)
+                matched = [l.strip() for l in all_lines if pattern.search(l)]
+            else:
+                matched = [l.strip() for l in all_lines]
+            logs = [{"line": l} for l in matched[-limit:]]
         except Exception:
             pass
 

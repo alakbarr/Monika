@@ -192,12 +192,8 @@ class CounterfactualSimulator:
             if trade is not None and trade.exit_price is not None
             else (getattr(pos, "exit_price", None) or entry_price)
         )
-        actual_pnl = float(
-            trade.pnl_pct
-            if trade is not None and trade.pnl_pct is not None
-            else (pos.pnl if pos is not None and pos.pnl is not None else 0.0)
-        )
-        exit_reason = str(trade.exit_reason if trade is not None else (getattr(pos, "exit_reason", None) or "unknown"))
+        raw_lot = trade.lot_size if trade is not None else getattr(pos, "volume", None)
+        lot = float(raw_lot) if raw_lot is not None else 0.01
 
         from monika.domain.risk.position_sizing import get_instrument_spec
 
@@ -208,6 +204,13 @@ class CounterfactualSimulator:
             else (0.01 if ("JPY" in symbol or "XAU" in symbol or "BTC" in symbol) else 0.0001)
         )
         pip_value_usd = spec.pip_value_usd if spec and spec.pip_value_usd > 0 else 10.0
+
+        if trade is not None:
+            actual_diff = (exit_price - entry_price) if direction in ("BUY", "LONG") else (entry_price - exit_price)
+            actual_pnl = (actual_diff / pip_size) * lot * pip_value_usd
+        else:
+            actual_pnl = float(pos.pnl if pos is not None and pos.pnl is not None else 0.0)
+        exit_reason = str(trade.exit_reason if trade is not None else (getattr(pos, "exit_reason", None) or "unknown"))
 
         if direction in ("BUY", "LONG"):
             cf_sl = (

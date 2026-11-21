@@ -241,7 +241,7 @@ class IsolatedSubagentRunner:
                     await asyncio.sleep(HEARTBEAT_INTERVAL)
                     logger.debug(f"[IsolatedSubagent:{role_name}] Heartbeat: subagent execution active.")
             except asyncio.CancelledError:
-                pass
+                raise
 
         hb_task = asyncio.create_task(_heartbeat())
         parent_session_id = str(getattr(session, "session_id", None) or kwargs.get("parent_session_id") or "default")
@@ -350,6 +350,13 @@ class IsolatedSubagentRunner:
 
             return result
 
+        except asyncio.CancelledError:
+            self.coordinator.record_run_finish(
+                run_id=run_id,
+                status="cancelled",
+                error=f"Specialist {role_name} cancelled",
+            )
+            raise
         except asyncio.TimeoutError:
             self.coordinator.record_run_finish(
                 run_id=run_id,

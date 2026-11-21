@@ -302,40 +302,6 @@ async def handle_get_active_negative_constraints(
 
     constraints = []
     if effective_session:
-        try:
-            stmt = (
-                select(SystemConfig)
-                .where(SystemConfig.key.like("negative_constraint_%"))
-                .order_by(SystemConfig.updated_at.desc())
-                .limit(30)
-            )
-            rows = (await effective_session.execute(stmt)).scalars().all()
-            for r in rows:
-                if r.value:
-                    try:
-                        data = json.loads(r.value)
-                        sym = data.get("symbol", "ALL")
-                        if symbol_filter and sym not in (symbol_filter, "ALL"):
-                            continue
-                        constraints.append(
-                            {
-                                "key": r.key,
-                                "symbol": sym,
-                                "constraint_text": data.get("constraint_text") or data.get("lesson"),
-                                "tags": data.get("tags", []),
-                                "source": "trade_reflection",
-                                "created_at": datetime.fromtimestamp(
-                                    data.get("created_at", 0), tz=timezone.utc
-                                ).isoformat()
-                                if data.get("created_at")
-                                else None,
-                            }
-                        )
-                    except Exception:
-                        pass
-        except Exception as e:
-            logger.debug(f"Error reading negative constraints from SystemConfig: {e}")
-
         target_symbols = [symbol_filter] if symbol_filter else ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD"]
         from monika.application.analysis.memory.negative_constraint_generator import NegativeConstraintGenerator
 
@@ -382,3 +348,36 @@ class GetActiveNegativeConstraintsHandler(ToolHandler):
         self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
     ) -> Any:
         return await handle_get_active_negative_constraints(args, session=session, executor=executor, **kwargs)
+
+
+async def handle_get_playbook_reference(
+    tool_input: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+) -> dict:
+    """Retrieve Level-2 progressive playbook reference for a topic (W10)."""
+    topic = str(tool_input.get("topic") or "").strip()
+    if not topic:
+        return {"status": "error", "error": "Missing required 'topic' parameter."}
+    from monika.application.analysis.memory.progressive_loader import ProgressivePlaybookLoader
+
+    loader = ProgressivePlaybookLoader()
+    content = loader.get_level2_reference(topic)
+    if not content:
+        return {"status": "not_found", "topic": topic, "content": None}
+    return {"status": "ok", "topic": topic, "content": content}
+
+
+@register_tool(
+    "get_playbook_reference",
+    aliases=["read_playbook_reference", "get_level2_playbook"],
+    category="ANALYSIS",
+    parallel_safe=True,
+)
+class GetPlaybookReferenceHandler(ToolHandler):
+    name = "get_playbook_reference"
+    category = "ANALYSIS"
+    parallel_safe = True
+
+    async def execute(
+        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
+    ) -> Any:
+        return await handle_get_playbook_reference(args, session=session, executor=executor, **kwargs)

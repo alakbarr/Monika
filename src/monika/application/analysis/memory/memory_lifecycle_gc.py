@@ -72,7 +72,12 @@ class MemoryLifecycleGC:
         self.base_stability_days = base_stability_days
         self.active_threshold = active_threshold
         self.archive_threshold = archive_threshold
-        self.archive_dir = archive_dir or Path("memory_archive")
+        if archive_dir is not None:
+            self.archive_dir = archive_dir
+        else:
+            from monika.core.paths import get_data_dir
+
+            self.archive_dir = get_data_dir() / "memory_archive"
 
     def compute_retention(
         self,

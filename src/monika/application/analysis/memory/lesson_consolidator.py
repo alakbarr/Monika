@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 from collections import Counter
@@ -361,11 +362,11 @@ async def promote_lesson_to_playbook(content: str) -> None:
 
     path = target_skill
     if target_skill.exists() and target_skill.stat().st_size > 0:
-        existing_text = target_skill.read_text(encoding="utf-8")
+        existing_text = await asyncio.to_thread(target_skill.read_text, encoding="utf-8")
     elif static_skill.exists() and static_skill.stat().st_size > 0:
-        existing_text = static_skill.read_text(encoding="utf-8")
+        existing_text = await asyncio.to_thread(static_skill.read_text, encoding="utf-8")
     elif legacy_skill.exists() and legacy_skill.stat().st_size > 0:
-        existing_text = legacy_skill.read_text(encoding="utf-8")
+        existing_text = await asyncio.to_thread(legacy_skill.read_text, encoding="utf-8")
     else:
         existing_text = ""
 

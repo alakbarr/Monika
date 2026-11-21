@@ -10,7 +10,7 @@ and Lossless State Archiving Pruner.
 
 import pytest
 
-from monika.application.analysis.memory.mechanical_anchor_index import MechanicalAnchorIndex
+from monika.application.agent.harness.context_compressor import FinancialAnchorExtractor
 from monika.application.graph.nodes.state_pruner import prune_after_fundamental, prune_after_debate
 
 
@@ -20,7 +20,7 @@ from monika.application.graph.nodes.state_pruner import prune_after_fundamental,
 
 
 def test_mechanical_anchor_extraction_and_rendering():
-    index = MechanicalAnchorIndex()
+    index = FinancialAnchorExtractor()
 
     text = (
         "Order execution confirmed: ticket #789012. "
@@ -31,8 +31,8 @@ def test_mechanical_anchor_extraction_and_rendering():
     found = index.extract_anchors(text)
 
     assert "789012" in found["tickets"]
-    assert found["price_levels"]["SL"] == 1.0820
-    assert found["price_levels"]["TP"] == 1.0950
+    assert 1.0820 in found["price_levels"]["SL"]
+    assert 1.0950 in found["price_levels"]["TP"]
     assert 0.25 in found["lots"]
     assert 1.5 in found["risk_percentages"]
 

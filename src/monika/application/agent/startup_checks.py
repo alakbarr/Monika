@@ -599,7 +599,7 @@ class StartupChecker:
                                     if static_dfile.exists():
                                         dfile = static_dfile
                                 if dfile.exists():
-                                    dcode = dfile.read_text(encoding="utf-8")
+                                    dcode = await asyncio.to_thread(dfile.read_text, encoding="utf-8")
                                     d_sanitized = StrategySynthesisScheduler.sanitize_strategy_code(dcode)
                                     if StrategySynthesisScheduler._lint_check_code(d_sanitized)[0]:
                                         sdata["python_code"] = dcode

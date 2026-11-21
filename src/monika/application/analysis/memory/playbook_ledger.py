@@ -17,10 +17,11 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.Memory.PlaybookLedger")
 
+GENESIS_PREV_HASH = "0" * 64
 _PLAYBOOK_THREAD_LOCK = threading.Lock()
 
 
@@ -133,6 +134,22 @@ class LedgerEntry:
     reason: str
     author: str = "ai_agent"
     version_id: Optional[str] = None
+    index: int = 0
+    prev_hash: str = GENESIS_PREV_HASH
+    block_hash: str = ""
+
+
+def _compute_merkle_block_hash(
+    index: int,
+    timestamp: str,
+    playbook_name: str,
+    action: str,
+    author: str,
+    sha256_hash: str,
+    prev_hash: str,
+) -> str:
+    payload = f"{index}:{timestamp}:{playbook_name}:{action}:{author}:{sha256_hash}:{prev_hash}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 class PlaybookLedger:
@@ -153,6 +170,22 @@ class PlaybookLedger:
         self.blobs_dir = os.path.join(self.playbooks_dir, ".backups", "blobs")
         os.makedirs(self.blobs_dir, exist_ok=True)
 
+    def _tail_merkle_state_locked(self) -> Tuple[int, str]:
+        """Return (next_index, prev_hash) from existing ledger file under _PLAYBOOK_THREAD_LOCK."""
+        if not os.path.exists(self.ledger_file):
+            return 0, GENESIS_PREV_HASH
+        count = 0
+        last_hash = GENESIS_PREV_HASH
+        with open(self.ledger_file, "r", encoding="utf-8") as lf:
+            for line in lf:
+                line = line.strip()
+                if not line:
+                    continue
+                data = json.loads(line)
+                count += 1
+                last_hash = str(data.get("block_hash") or data.get("sha256_hash") or last_hash)
+        return count, last_hash
+
     def record_mutation(
         self,
         playbook_name: str,
@@ -162,8 +195,8 @@ class PlaybookLedger:
         author: str = "ai_agent",
     ) -> str:
         """
-        Saves content to blob storage and writes an audit record to the ledger.
-        Returns the SHA-256 hash.
+        Saves content to blob storage and writes a SHA-256 Merkle-chained audit record to the ledger.
+        Returns the content SHA-256 hash.
         """
         raw_bytes = content.encode("utf-8")
         blob_hash = hashlib.sha256(raw_bytes).hexdigest()
@@ -175,21 +208,108 @@ class PlaybookLedger:
                 with open(blob_path, "wb") as bf:
                     bf.write(raw_bytes)
 
-            # 2. Append ledger entry
+            # 2. Compute Merkle chain link & append ledger entry
+            index, prev_hash = self._tail_merkle_state_locked()
             now_iso = datetime.now(timezone.utc).isoformat()
+            block_hash = _compute_merkle_block_hash(
+                index=index,
+                timestamp=now_iso,
+                playbook_name=playbook_name,
+                action=action,
+                author=author,
+                sha256_hash=blob_hash,
+                prev_hash=prev_hash,
+            )
             entry = {
+                "index": index,
                 "timestamp": now_iso,
                 "action": action,
                 "playbook_name": playbook_name,
                 "sha256_hash": blob_hash,
                 "reason": reason,
                 "author": author,
+                "prev_hash": prev_hash,
+                "block_hash": block_hash,
             }
+            os.makedirs(os.path.dirname(self.ledger_file) or ".", exist_ok=True)
             with open(self.ledger_file, "a", encoding="utf-8") as lf:
                 lf.write(json.dumps(entry) + "\n")
 
-            logger.info(f"[PlaybookLedger] Recorded {action} on '{playbook_name}' [hash={blob_hash[:12]}]")
+            logger.info(
+                f"[PlaybookLedger] Recorded #{index} {action} on '{playbook_name}' [hash={blob_hash[:12]} block={block_hash[:12]}]"
+            )
         return blob_hash
+
+    def verify_integrity(self) -> Tuple[bool, Optional[str]]:
+        """
+        Verify SHA-256 Merkle chain and blob integrity from genesis to head.
+        Supports legacy entries lacking Merkle fields while strictly verifying all chained blocks.
+        """
+        with _PLAYBOOK_THREAD_LOCK:
+            if not os.path.exists(self.ledger_file):
+                return True, None
+            expected_prev_hash = GENESIS_PREV_HASH
+            with open(self.ledger_file, "r", encoding="utf-8") as lf:
+                lines = [ln.strip() for ln in lf if ln.strip()]
+
+            for i, line in enumerate(lines):
+                try:
+                    data = json.loads(line)
+                except Exception as exc:
+                    return False, f"Corrupt JSON at index {i}: {exc}"
+
+                content_hash = str(data.get("sha256_hash", ""))
+                blob_path = os.path.join(self.blobs_dir, content_hash) if content_hash else ""
+                if blob_path and os.path.exists(blob_path):
+                    actual_blob_hash = hashlib.sha256(Path(blob_path).read_bytes()).hexdigest()
+                    if actual_blob_hash != content_hash:
+                        return (
+                            False,
+                            f"Content tampering detected at index {i} for '{data.get('playbook_name')}': blob hash mismatch",
+                        )
+
+                if "block_hash" not in data:
+                    expected_prev_hash = content_hash or expected_prev_hash
+                    continue
+
+                if int(data.get("index", -1)) != i:
+                    return False, f"Sequence error at index {i}: block.index={data.get('index')}"
+                if str(data.get("prev_hash", "")) != expected_prev_hash:
+                    return (
+                        False,
+                        f"Broken chain at index {i}: expected prev_hash={expected_prev_hash[:12]}, got={str(data.get('prev_hash', ''))[:12]}",
+                    )
+
+                calc_hash = _compute_merkle_block_hash(
+                    index=i,
+                    timestamp=str(data.get("timestamp", "")),
+                    playbook_name=str(data.get("playbook_name", "")),
+                    action=str(data.get("action", "")),
+                    author=str(data.get("author", "ai_agent")),
+                    sha256_hash=content_hash,
+                    prev_hash=expected_prev_hash,
+                )
+                if calc_hash != data.get("block_hash"):
+                    return (
+                        False,
+                        f"Tampered block hash at index {i}: expected {calc_hash[:12]}, got {str(data.get('block_hash', ''))[:12]}",
+                    )
+                expected_prev_hash = str(data["block_hash"])
+
+            return True, None
+
+    async def record_mutation_async(
+        self,
+        playbook_name: str,
+        content: str,
+        action: str = "update",
+        reason: str = "Synthesized rule modification",
+        author: str = "ai_agent",
+    ) -> str:
+        return await asyncio.to_thread(self.record_mutation, playbook_name, content, action, reason, author)
+
+    async def verify_integrity_async(self) -> Tuple[bool, Optional[str]]:
+        return await asyncio.to_thread(self.verify_integrity)
 
     def list_history(self, playbook_name: Optional[str] = None) -> List[Dict[str, Any]]:
         """List mutation history from the ledger, optionally filtered by playbook."""

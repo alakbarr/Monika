@@ -633,7 +633,6 @@ class TradeReflector:
                             )
 
                             now_ts = int(clock.now().timestamp())
-                            constraint_key = f"negative_constraint_{reflection.symbol}_{now_ts}"
                             constraint_payload = {
                                 "symbol": reflection.symbol,
                                 "direction": reflection.decision,
@@ -643,11 +642,6 @@ class TradeReflector:
                                 "reflection_id": reflection_id,
                                 "created_at": now_ts,
                             }
-
-                            session.add(SystemConfig(key=constraint_key, value=json.dumps(constraint_payload)))
-                            from monika.infrastructure.database.safe_ops import safe_commit
-
-                            await safe_commit(session, label="negative_constraint_save")
 
                             try:
                                 from monika.infrastructure.database.event_store import TradingEventStore

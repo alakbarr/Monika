@@ -29,6 +29,16 @@ class OutcomeLinker:
             self.lifecycle_manager = None
             self.crystallizer = None
 
+        try:
+            from monika.application.analysis.memory.background_review import BackgroundReviewEngine
+
+            self.bg_review = BackgroundReviewEngine(
+                settings=self.settings, reflector=self.reflector, crystallizer=self.crystallizer
+            )
+        except Exception as bg_err:
+            logger.debug(f"Failed to initialize BackgroundReviewEngine in OutcomeLinker: {bg_err}")
+            self.bg_review = None
+
     async def process_closed_position(
         self,
         session: AsyncSession,
@@ -157,6 +167,16 @@ class OutcomeLinker:
                     else:
                         reflection.status = "pending_reflection"
                         await safe_commit(session, label="outcome_linker_deferred")
+                        if self.bg_review is not None:
+                            await self.bg_review.schedule_review(
+                                {
+                                    "reflection_id": reflection.id,
+                                    "symbol": reflection.symbol,
+                                    "pnl": total_pnl,
+                                    "exit_reason": exit_reason,
+                                    "holding_hours": holding_hours,
+                                }
+                            )
                 else:
                     await safe_commit(session, label="outcome_linker_partial")
 

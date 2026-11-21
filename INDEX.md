@@ -4543,6 +4543,12 @@
 #### `context_compressor.py` - *Multi-Phase Hierarchical Context Compressor (HIGH-4).*
 - **Path**: [`src/monika/application/agent/harness/context_compressor.py`](src/monika/application/agent/harness/context_compressor.py)
 - **Classes**:
+  - `class FinancialAnchorExtractor`: Extracts and preserves deterministic numeric constraints (tickets, SL/TP lists, lots, risk %) across turns.
+    - `__init__() -> None`
+    - `extract_anchors(text: str) -> Dict[str, Any]`
+    - `get_anchors() -> Dict[str, Any]`
+    - `render_anchor_block() -> str`
+    - `clear() -> None`
   - `class ContextCompressor`: Multi-Phase Hierarchical Context Compressor for multi-turn LLM ReAct loops.
     - `__init__(settings: Optional[dict], aux_client: Optional[Any], domain_profile: Optional[str])`
     - `prune_oversized_tool_results(messages: List[dict], threshold_chars: int, head_chars: int, ...) -> List[dict]` - *Stage 0: Deterministic model-free pruning of individual oversized tool results.*
@@ -5609,6 +5615,7 @@
 #### `background_review.py` - *Pure async background review and reflection engine for post-trade learning.*
 - **Path**: [`src/monika/application/analysis/memory/background_review.py`](src/monika/application/analysis/memory/background_review.py)
 - **Classes**:
+  - `class DeterministicReviewSummary`
   - `class ReflectorProtocol(Protocol)`
     - `async reflect_on_trade() -> Any`
   - `class BackgroundReviewEngine`
@@ -5617,17 +5624,7 @@
     - `async run() -> None` - *Runs the background worker loop directly as a coroutine.*
     - `async stop() -> None` - *Stops the worker task cleanly.*
     - `async schedule_review(trade_outcome: Dict[str, Any]) -> bool` - *Enqueues a closed trade outcome for background reflection without blocking trade execution.*
-
-#### `background_review_fork.py` - *Background Review Fork & Counterfactual Analyzer.*
-- **Path**: [`src/monika/application/analysis/memory/background_review_fork.py`](src/monika/application/analysis/memory/background_review_fork.py)
-- **Classes**:
-  - `class ForkReviewResult`
-  - `class BackgroundReviewFork`: Asynchronous background evaluation fork for trade post-mortems and counterfactuals.
-    - `__init__(max_queue_size: int)`
-    - `async start() -> None` - *Start the background fork worker loop.*
-    - `async stop() -> None` - *Gracefully stop worker loop.*
-    - `enqueue_for_review(trade_data: Dict[str, Any]) -> bool` - *Non-blocking submission of a closed trade for background review.*
-    - `async evaluate_trade(trade_data: Dict[str, Any]) -> ForkReviewResult` - *Conduct deep post-mortem analysis of a trade.*
+    - `evaluate_trade_deterministic(trade_data: Dict[str, Any]) -> DeterministicReviewSummary` - *Zero-LLM deterministic slippage (via InstrumentIdentity.pip_size) and negative constraint synthesis.*
 
 #### `chronicle_curator.py` - *==============================================================================*
 - **Path**: [`src/monika/application/analysis/memory/chronicle_curator.py`](src/monika/application/analysis/memory/chronicle_curator.py)
@@ -5737,16 +5734,6 @@
   - `async auto_promote_high_confidence_rules(session, settings: Optional[Dict[str, Any]]) -> List[int]`: Evaluates shadow CandidateLesson entries in DB for immediate or high-confidence auto-promotion.
   - `async record_playbook_rule_outcome(session, rule_text: str, symbol: str, ...) -> Any`: SOTA Phase 4: Closed-Loop Playbook Rule Attribution & Evolution.
 
-#### `mechanical_anchor_index.py` - *Mechanical Anchor Index for High-Precision Numeric Fact Retention.*
-- **Path**: [`src/monika/application/analysis/memory/mechanical_anchor_index.py`](src/monika/application/analysis/memory/mechanical_anchor_index.py)
-- **Classes**:
-  - `class MechanicalAnchorIndex`: Extracts and preserves deterministic numeric constraints across prompt turns.
-    - `__init__()`
-    - `extract_anchors(text: str) -> Dict[str, Any]` - *Scans text and extracts numeric anchor entities.*
-    - `get_anchors() -> Dict[str, Any]`
-    - `render_anchor_block() -> str` - *Renders an authoritative, unalterable XML context block containing numeric anchors.*
-    - `clear() -> None`
-
 #### `memory_compressor.py` - *Canonical Application Use-Case: Agent Activity Log Memory Compression.*
 - **Path**: [`src/monika/application/analysis/memory/memory_compressor.py`](src/monika/application/analysis/memory/memory_compressor.py)
 - **Top-Level Functions**:
@@ -5803,7 +5790,10 @@
   - `class LedgerEntry`
   - `class PlaybookLedger`: Manages append-only JSONL ledger (.curator_ledger.jsonl) and
     - `__init__(playbooks_dir: Optional[str])`
-    - `record_mutation(playbook_name: str, content: str, action: str, ...) -> str` - *Saves content to blob storage and writes an audit record to the ledger.*
+    - `record_mutation(playbook_name: str, content: str, action: str, ...) -> str` - *Saves content to blob storage and writes a SHA-256 Merkle-chained audit record to the ledger.*
+    - `verify_integrity() -> Tuple[bool, Optional[str]]` - *Verify SHA-256 Merkle chain and blob integrity from genesis to head.*
+    - `async record_mutation_async(playbook_name: str, content: str, action: str, ...) -> str`
+    - `async verify_integrity_async() -> Tuple[bool, Optional[str]]`
     - `list_history(playbook_name: Optional[str]) -> List[Dict[str, Any]]` - *List mutation history from the ledger, optionally filtered by playbook.*
     - `rollback(playbook_name: str, target_hash: Optional[str]) -> bool` - *Rolls back a playbook to a previous version from blob storage.*
 - **Top-Level Functions**:
@@ -5917,18 +5907,6 @@
     - `__init__(settings: Optional[dict])`
     - `ensure_playbooks_dir() -> Path` - *Ensures playbooks directory exists.*
     - `async evaluate_and_compile(session: AsyncSession, settings: Optional[dict], min_sample_size: int, ...) -> List[Dict[str, Any]]` - *Scans DecisionReflection and PaperTradeRecord to compile qualifying micro-playbooks.*
-
-#### `skill_ledger_sha.py` - *Cryptographic SHA-256 Chained Audit Ledger for Skills & Playbooks.*
-- **Path**: [`src/monika/application/analysis/memory/skill_ledger_sha.py`](src/monika/application/analysis/memory/skill_ledger_sha.py)
-- **Classes**:
-  - `class ShaLedgerBlock`
-    - `calculate_expected_hash() -> str` - *Compute SHA-256 of the block content invariant.*
-  - `class ShaSkillLedger`: Append-only tamper-evident chained ledger for skills and playbooks.
-    - `__init__(ledger_file: Optional[Path])`
-    - `append_mutation(skill_id: str, content_text: str, mutation_type: str, ...) -> ShaLedgerBlock` - *Record a new mutation into the chained ledger.*
-    - `verify_integrity() -> Tuple[bool, Optional[str]]` - *Verify cryptographic integrity of the entire chain from genesis to head.*
-    - `get_latest_version(skill_id: str) -> Optional[ShaLedgerBlock]` - *Retrieve most recent block for a skill.*
-    - `get_version_by_hash(block_hash: str) -> Optional[ShaLedgerBlock]` - *Retrieve historical block by its full or 12-char prefix hash.*
 
 #### `working_scratchpad.py` - *Provides an isolated working memory canvas where the LLM can record, verify, and update*
 - **Path**: [`src/monika/application/analysis/memory/working_scratchpad.py`](src/monika/application/analysis/memory/working_scratchpad.py)
@@ -7651,11 +7629,14 @@
     - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
   - `class GetActiveNegativeConstraintsHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+  - `class GetPlaybookReferenceHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_save_market_intelligence(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
   - `async handle_list_active_intelligence(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
   - `async handle_archive_market_intelligence(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
   - `async handle_get_active_negative_constraints(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieve currently active negative reasoning constraints (DO NOT rules) formulated to prevent repeating past trading failures.
+  - `async handle_get_playbook_reference(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieve Level-2 progressive playbook reference for a topic (W10).
 
 #### `interactive_question.py` - *Structured Disambiguation and Clarification Tool Handler (ask_question).*
 - **Path**: [`src/monika/application/analysis/tools/handlers/interactive_question.py`](src/monika/application/analysis/tools/handlers/interactive_question.py)
