@@ -251,7 +251,12 @@ class SignalArbitrator:
             sl_p = _parse_safe_price(res.stop_loss)
             tp_p = _parse_safe_price(res.take_profit)
             geom_violation = None
-            if e_p > 0 and sl_p > 0:
+            if e_p <= 0 or sl_p <= 0:
+                geom_violation = (
+                    f"Missing/non-positive geometry: Entry Price ({e_p:.5f}) and Stop Loss ({sl_p:.5f}) "
+                    "must both be strictly positive for actionable buy/sell."
+                )
+            else:
                 if res.decision == "buy" and sl_p >= e_p:
                     geom_violation = f"BUY Stop Loss ({sl_p:.5f}) >= Entry Price ({e_p:.5f})"
                 elif res.decision == "sell" and sl_p <= e_p:
@@ -261,8 +266,6 @@ class SignalArbitrator:
                         geom_violation = f"BUY Take Profit ({tp_p:.5f}) <= Entry Price ({e_p:.5f})"
                     elif res.decision == "sell" and tp_p >= e_p:
                         geom_violation = f"SELL Take Profit ({tp_p:.5f}) >= Entry Price ({e_p:.5f})"
-            elif (e_p > 0 and sl_p <= 0) or (e_p <= 0 and sl_p > 0):
-                geom_violation = f"Asymmetric geometry: Entry Price ({e_p:.5f}) and Stop Loss ({sl_p:.5f}) must both be positive when priced."
 
             if geom_violation:
                 logger.error(
@@ -299,6 +302,18 @@ class SignalArbitrator:
             except Exception as e:
                 logger.warning(f"[{symbol}] Failed to emit arbitration event telemetry: {e}")
         return res
+
+    @staticmethod
+    def _is_chop_blocked(regime_info: Optional[Any]) -> bool:
+        return (
+            bool(regime_info.get("volatility_chop", {}).get("chop_block", False))
+            if isinstance(regime_info, dict)
+            else False
+        )
+
+    @classmethod
+    def _is_volatile_chop(cls, market_regime: str, regime_info: Optional[Any]) -> bool:
+        return market_regime in ("volatile_chop", "chop", "turbulent_chop") or cls._is_chop_blocked(regime_info)
 
     async def _do_arbitrate(
         self,
@@ -350,18 +365,10 @@ class SignalArbitrator:
         q_pretrade_profile = q_meta_top.get("pretrade_profile") if isinstance(q_meta_top, dict) else None
         decision_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").lower()
 
-        # Volatile Chop Protection: Proteksi modal holistik di awal sebelum skenario concordant / conflict
-        chop_block = (
-            bool(regime_info.get("volatility_chop", {}).get("chop_block", False))
-            if isinstance(regime_info, dict)
-            else False
-        )
-        is_volatile_chop = market_regime in ("volatile_chop", "chop", "turbulent_chop") or chop_block
-        if (
-            is_volatile_chop
-            and (quant_is_valid or llm_decision is not None)
-            and q_pretrade_profile not in ("equity_d1_mr", "metals_m15_brk", "metals_h4_don20")
-        ):
+        # Volatile Chop Protection: Proteksi modal holistik seragam di awal sebelum skenario concordant / conflict
+        chop_block = self._is_chop_blocked(regime_info)
+        is_volatile_chop = self._is_volatile_chop(market_regime, regime_info)
+        if is_volatile_chop and (quant_is_valid or llm_decision is not None):
             l_dir_raw = str(llm_decision.get("decision", "wait")).lower() if llm_decision else "wait"
             logger.warning(
                 f"[{symbol}] Volatile chop regime detected ({market_regime}, chop_block={chop_block}). "
@@ -884,6 +891,18 @@ class SignalArbitrator:
                 except Exception:
                     is_validated_orthogonal = False
 
+            # If strategy is incubating, it cannot override LLM wait or avoid
+            if is_incubating and l_dir in ("avoid", "wait"):
+                return ArbitrationResult(
+                    symbol=symbol,
+                    decision=l_dir,
+                    confidence=l_conf,
+                    risk_multiplier=0.0,
+                    selected_source="llm",
+                    arbitration_reason=f"Quant strategy {quant_strat_id} is incubating (not live-ready) — cannot override LLM {l_dir}.",
+                    meta={"is_incubating": True, "suppressed_quant_signal": q_dir},
+                )
+
             try:
                 from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
@@ -909,7 +928,7 @@ class SignalArbitrator:
             except Exception as dec_err:
                 logger.debug(f"[{symbol}] Decay monitor check in arbitrator non-fatal: {dec_err}")
 
-            # If strategy is incubating, it cannot override LLM wait or avoid
+            # Re-check if decay monitor flagged strategy as incubating
             if is_incubating and l_dir in ("avoid", "wait"):
                 return ArbitrationResult(
                     symbol=symbol,
@@ -934,13 +953,7 @@ class SignalArbitrator:
                 )
 
             # 4b. Volatile Chop Protection: If market is in volatile chop, block quant signal when LLM is waiting/avoiding
-            chop_block = (
-                bool(regime_info.get("volatility_chop", {}).get("chop_block", False))
-                if isinstance(regime_info, dict)
-                else False
-            )
-            is_volatile_chop = market_regime in ("volatile_chop", "chop", "turbulent_chop") or chop_block
-            if is_volatile_chop:
+            if self._is_volatile_chop(market_regime, regime_info):
                 return ArbitrationResult(
                     symbol=symbol,
                     decision="avoid",

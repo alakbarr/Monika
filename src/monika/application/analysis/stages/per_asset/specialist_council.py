@@ -385,18 +385,20 @@ class SpecialistCouncil:
                 veto_reason="News embargo window active: entries prohibited.",
             )
 
-        # Invariant checks: minimum R:R >= configured min_rr (Fix 6.3)
+        # Invariant checks: minimum R:R >= configured min_rr (Fix 6.3, fail-closed if missing)
         min_rr = float(self.settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5))
-        est_rr = bundle_data.get("estimated_rr", 2.0)
-        if tentative_action != "HOLD" and est_rr < min_rr:
-            return SpecialistVote(
-                role=SpecialistRole.RISK_ARBITRATOR,
-                bias="NEUTRAL",
-                confidence=0.85,
-                rationale=f"Estimated R:R ratio ({est_rr:.2f}) is below mandatory minimum {min_rr:.1f}.",
-                veto=True,
-                veto_reason=f"Sub-optimal risk-to-reward ratio: {est_rr:.2f} < {min_rr:.1f}",
-            )
+        est_rr = bundle_data.get("estimated_rr")
+        if tentative_action != "HOLD":
+            if est_rr is None or float(est_rr) < min_rr:
+                rr_disp = "missing" if est_rr is None else f"{float(est_rr):.2f}"
+                return SpecialistVote(
+                    role=SpecialistRole.RISK_ARBITRATOR,
+                    bias="NEUTRAL",
+                    confidence=0.85,
+                    rationale=f"Estimated R:R ratio ({rr_disp}) fails mandatory minimum {min_rr:.1f} (fail-closed).",
+                    veto=True,
+                    veto_reason=f"Sub-optimal or missing risk-to-reward ratio: {rr_disp} < {min_rr:.1f}",
+                )
 
         return SpecialistVote(
             role=SpecialistRole.RISK_ARBITRATOR,

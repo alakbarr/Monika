@@ -85,12 +85,7 @@ Return JSON with 'risk_profile_assessment' (terse qualitative breakdown of heat,
                 )
 
         if "veto_trade" not in data:
-            raw_mult = data.get("recommended_multiplier")
-            try:
-                parsed_mult = float(raw_mult) if raw_mult is not None else 0.0
-            except TypeError, ValueError:
-                parsed_mult = 0.0
-            data["veto_trade"] = parsed_mult <= 0.0
+            data["veto_trade"] = True
         mult = data.get("recommended_multiplier")
         if mult is not None and not data.get("veto_trade") and (not 0.4 <= float(mult) <= 1.5):
             logger.warning(

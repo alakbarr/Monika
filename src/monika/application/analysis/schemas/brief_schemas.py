@@ -199,14 +199,7 @@ class SubmitFundamentalBriefSchema(BaseModel):
             else:
                 data["risk_sentiment"] = "mixed"
 
-            # Auto-populate confidence if omitted
-            if data.get("confidence") is None:
-                c_conf = data.get("currency_confidence")
-                if isinstance(c_conf, dict) and c_conf:
-                    nums = [float(v) for v in c_conf.values() if isinstance(v, (int, float))]
-                    data["confidence"] = round(sum(nums) / len(nums), 2) if nums else 0.75
-                else:
-                    data["confidence"] = 0.75
+            # Do NOT auto-fabricate confidence if omitted — fail closed via Pydantic Field(..., ge=0.0, le=1.0)
 
             if data.get("macro_regime"):
                 r_lower = str(data["macro_regime"]).lower().strip().replace("-", "_")
@@ -225,26 +218,12 @@ class SubmitFundamentalBriefSchema(BaseModel):
             else:
                 data["macro_regime"] = "mixed"
 
-            # Auto-heal priced_in_assessment if omitted or stringified
-            if not data.get("priced_in_assessment"):
-                data["priced_in_assessment"] = {
-                    "dominant_driver": "General macroeconomic baseline",
-                    "priced_in_score": 5,
-                    "sell_the_news_risk": "medium",
-                    "key_unpriced_drivers": [],
-                    "cot_positioning_percentile": None,
-                }
-            elif isinstance(data.get("priced_in_assessment"), str):
+            # Parse priced_in_assessment if stringified JSON; never auto-fabricate priced_in_score
+            if isinstance(data.get("priced_in_assessment"), str):
                 try:
                     data["priced_in_assessment"] = json.loads(data["priced_in_assessment"])
                 except Exception:
-                    data["priced_in_assessment"] = {
-                        "dominant_driver": coerce_str(data.get("priced_in_assessment")),
-                        "priced_in_score": 5,
-                        "sell_the_news_risk": "medium",
-                        "key_unpriced_drivers": [],
-                        "cot_positioning_percentile": None,
-                    }
+                    pass
 
             # Auto-heal checklist if missing or stringified
             if not data.get("checklist"):
@@ -276,34 +255,7 @@ class SubmitFundamentalBriefSchema(BaseModel):
                 if kdp.get("vix_close") is None:
                     kdp["vix_close"] = None
 
-            # Auto-heal invalidation_conditions for non-neutral biases
-            cb = data.get("currency_bias")
-            if isinstance(cb, dict):
-                inv = data.get("invalidation_conditions", {})
-                if not isinstance(inv, dict):
-                    inv = {}
-                    data["invalidation_conditions"] = inv
-                for ccy, bias in cb.items():
-                    b_str = str(bias).lower()
-                    if b_str != "neutral" and (ccy not in inv or not str(inv[ccy]).strip()):
-                        inv[ccy] = (
-                            f"Bias {ccy.upper()} {bias} invalid if macroeconomic data or key structural price levels break with regime shift"
-                        )
-
-            # Auto-synthesize strongest_counter_thesis if missing or too short (< 50 chars)
-            ct = data.get("strongest_counter_thesis")
-            if not ct or not isinstance(ct, str) or len(ct.strip()) < 50:
-                inv = data.get("invalidation_conditions", {})
-                candidates = []
-                if isinstance(inv, dict) and inv:
-                    for ccy, cond in inv.items():
-                        cond_str = str(cond).strip()
-                        if len(cond_str) >= 20:
-                            candidates.append(f"{ccy}: {cond_str}")
-                if candidates:
-                    synth = f"Tesis makro berisiko batal jika skenario invalidasi berikut terwujud: {'; '.join(candidates)}."
-                    if len(synth) >= 50:
-                        data["strongest_counter_thesis"] = synth
+            # Do NOT auto-fabricate invalidation_conditions or strongest_counter_thesis when omitted
 
             # Auto-heal yield_curve_regime and systemic_liquidity_trend if omitted
             if not data.get("yield_curve_regime"):

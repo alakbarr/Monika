@@ -29,6 +29,9 @@ def _reset_decay():
 @pytest.mark.asyncio
 async def test_arbitrator_incubating_conflict_suppression():
     """FR-3.5: If quant strategy is still incubating and conflicts with LLM, force avoid."""
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    get_strategy_decay_monitor().get_health("incubating_test_strat")
     arb = SignalArbitrator()
     mock_session = create_mock_async_session()
     sig = EdgeSignal(
@@ -59,6 +62,9 @@ async def test_arbitrator_incubating_conflict_suppression():
 @pytest.mark.asyncio
 async def test_arbitrator_missing_or_zero_sl_fails_closed():
     """Zero or negative stop loss must fail closed to avoid."""
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    get_strategy_decay_monitor().get_health("incubating_test_strat")
     arb = SignalArbitrator()
     mock_session = create_mock_async_session()
     res = await arb.arbitrate(
@@ -77,6 +83,9 @@ async def test_arbitrator_missing_or_zero_sl_fails_closed():
 @pytest.mark.asyncio
 async def test_arbitrator_nan_confidence_fails_closed():
     """NaN confidence input must be sanitized and rejected fail-closed."""
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    get_strategy_decay_monitor().get_health("incubating_test_strat")
     arb = SignalArbitrator()
     mock_session = create_mock_async_session()
     res = await arb.arbitrate(
@@ -94,6 +103,9 @@ async def test_arbitrator_nan_confidence_fails_closed():
 @pytest.mark.asyncio
 async def test_arbitrator_global_exception_fails_closed():
     """Any unexpected exception in arbitrator must fail closed with avoid."""
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    get_strategy_decay_monitor().get_health("incubating_test_strat")
     arb = SignalArbitrator()
     mock_session = create_mock_async_session()
     with patch.object(arb, "_do_arbitrate", side_effect=RuntimeError("Simulated arbitrator crash")):

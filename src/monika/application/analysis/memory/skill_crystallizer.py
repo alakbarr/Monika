@@ -247,6 +247,20 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         try:
             from monika.application.analysis.recursive_harness.service import get_harness_service
             from monika.application.analysis.recursive_harness.tree import HarnessTree
+            from monika.application.skills.skills_guard import TRADING_SAFETY_OVERRIDE_PATTERNS
+            from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
+            scan_res = PromptInjectionScanner.scan(rules_body)
+            if getattr(scan_res, "is_threat", False) or getattr(scan_res, "score", 0.0) >= 0.70:
+                logger.warning(
+                    f"[SkillCrystallizer] Blocked DomainExperienceLibrary write (prompt injection): {cluster_key}"
+                )
+                return None
+            if any(pat.search(rules_body) for pat in TRADING_SAFETY_OVERRIDE_PATTERNS):
+                logger.warning(
+                    f"[SkillCrystallizer] Blocked DomainExperienceLibrary write (safety override): {cluster_key}"
+                )
+                return None
 
             h_lib = get_harness_service(settings=self.settings).library
             h_tree = HarnessTree.build_baseline_tree()

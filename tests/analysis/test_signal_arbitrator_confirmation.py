@@ -192,7 +192,13 @@ async def test_llm_conviction_precedence_still_wins_without_confirmation(db_sess
         db_session,
         symbol="EURUSD",
         quant_signal=_quant_signal(),
-        llm_decision={"decision": "sell", "confidence": 0.90},
+        llm_decision={
+            "decision": "sell",
+            "confidence": 0.90,
+            "entry_price": 1.1000,
+            "stop_loss": 1.1050,
+            "take_profit": 1.0900,
+        },
         vix_level=16.0,
     )
 

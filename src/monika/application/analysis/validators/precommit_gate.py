@@ -85,8 +85,10 @@ class TradePreCommitGate:
                 logger.debug(f"PreCommitGate DB fallback lookup failed for #{analysis_id}: {e}")
 
         # -------------------------------------------------------------
-        # 1. Structural Geometry Assertion
+        # 1. Structural Geometry & Minimum R:R Assertion
         # -------------------------------------------------------------
+        if entry <= 0.0:
+            failures.append("STRUCTURAL: Entry price must be strictly positive (> 0.0).")
         if sl <= 0.0 or tp <= 0.0:
             failures.append("STRUCTURAL: Stop loss and take profit must be strictly positive numeric values.")
         elif sl == tp:
@@ -102,6 +104,16 @@ class TradePreCommitGate:
                     failures.append(f"GEOMETRY: Sell SL ({sl}) must be strictly above entry ({entry}).")
                 if entry > 0.0 and tp >= entry:
                     failures.append(f"GEOMETRY: Sell TP ({tp}) must be strictly below entry ({entry}).")
+            if entry > 0.0:
+                from monika.core.config.risk_defaults import DEFAULT_MIN_RR_RATIO
+
+                min_rr = float(
+                    self.settings.get("trading", {}).get("risk", {}).get("min_rr_ratio") or DEFAULT_MIN_RR_RATIO
+                )
+                sl_dist = abs(entry - sl)
+                tp_dist = abs(entry - tp)
+                if sl_dist > 0.0 and (tp_dist / sl_dist) < min_rr:
+                    failures.append(f"GEOMETRY: R:R = {tp_dist / sl_dist:.2f} < minimum {min_rr:.2f}.")
 
         # -------------------------------------------------------------
         # 2. Price Staleness & Slippage Assertion (Fix 6.5: MARKET orders only)
@@ -177,12 +189,14 @@ class TradePreCommitGate:
             latest_vix = (await session.execute(vix_stmt.order_by(desc(VIXData.date)).limit(1))).scalar_one_or_none()
 
             if latest_vix and latest_vix.close:
+                from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+
                 vix_val = float(latest_vix.close)
                 confluence = int(decision_data.get("confluence_score") or 0)
-                if vix_val >= 35.0 and confluence < 10:
+                if vix_val >= 35.0 and confluence < DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE:
                     failures.append(
                         f"REGIME COHERENCE: VIX is in extreme crisis ({vix_val:.1f} >= 35.0). "
-                        f"Trades with confluence < 10 (got {confluence}) are prohibited during market panic."
+                        f"Trades with confluence < {DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE} (got {confluence}) are prohibited during market panic."
                     )
         except Exception as e:
             logger.warning(f"Pre-commit VIX regime check error: {e}")

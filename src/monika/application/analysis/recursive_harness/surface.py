@@ -33,8 +33,12 @@ RESERVED_IMMUTABLE_PATTERNS: frozenset[str] = frozenset(
     {
         r"^src/monika/domain/risk/.*",
         r"^src/monika/domain/trade/.*",
+        r"^src/monika/application/risk/.*",
+        r"^src/monika/core/config/.*",
         r"^src/monika/infrastructure/brokers/.*",
         r"^src/monika/infrastructure/database/migrations/.*",
+        r"(^|/)TRADING_SOUL\.md$",
+        r"(^|/)MACRO_REALITY\.md$",
         r"^\.env.*",
         r".*\.pem$",
         r".*\.key$",

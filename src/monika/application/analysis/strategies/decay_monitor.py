@@ -114,6 +114,7 @@ class StrategyDecayMonitor:
     def __init__(self, min_incubation_trades: Optional[int] = None):
         self.min_incubation_trades = min_incubation_trades or self.MIN_INCUBATION_TRADES
         self._health_map: Dict[str, StrategyHealth] = {}
+        self._db_loaded: bool = False
 
     @property
     def strategies(self) -> list[str]:
@@ -165,12 +166,19 @@ class StrategyDecayMonitor:
         """
         ACTIVE and MONITORING states are allowed to emit signals.
         DECAYED, DISABLED, and QUARANTINED states are suppressed from execution.
+        Fail-closed: unknown strategies without an explicit health record are
+        blocked unless they hold VALIDATED tier in StrategyRegistry.
         """
         if strategy_id in QUARANTINED_STRATEGY_IDS:
             return False
         health = self._health_map.get(strategy_id)
         if health is None:
-            return True
+            from monika.application.analysis.strategies.base_strategy import StrategyTier
+            from monika.application.analysis.strategies.registry import StrategyRegistry
+
+            if StrategyRegistry.get_tier(strategy_id) == StrategyTier.VALIDATED:
+                return True
+            return False
         if health.state in (DecayState.ACTIVE, DecayState.MONITORING):
             return True
         return False
@@ -353,7 +361,9 @@ class StrategyDecayMonitor:
                 data = json.loads(row.value)
                 self.from_dict(data)
                 logger.info(f"[StrategyDecay] Loaded decay state for {len(self._health_map)} strategies from DB.")
+            self._db_loaded = True
         except Exception as e:
+            self._db_loaded = False
             logger.debug(f"[StrategyDecay] Failed to load decay state from DB: {e}")
 
     _instance: Optional["StrategyDecayMonitor"] = None

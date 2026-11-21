@@ -189,7 +189,11 @@ async def evaluate_macro_alignment(
 
         dxy_stmt = select(DXYData).where(DXYData.date <= eff_as_of).order_by(DXYData.date.desc()).limit(1)
         dxy_row = (await session.execute(dxy_stmt)).scalar_one_or_none()
-        dxy_val = float(dxy_row.close) if (dxy_row and dxy_row.close is not None) else 100.0
+        if not dxy_row or dxy_row.close is None:
+            result.update(aligned=False, strong_conflict=False, status="data_unavailable")
+            result["reasons"].append("dxy_unavailable_fail_closed")
+            return result
+        dxy_val = float(dxy_row.close)
 
         yield_val: Optional[float] = None
         for tenor in ("10Y_REAL", "10Y"):
@@ -260,7 +264,8 @@ async def evaluate_macro_alignment(
     else:
         pair = SYMBOL_CURRENCY_MAP.get(symbol)
         if not pair or (pair["base"] not in _CCY_TO_BANK and pair["base"] != "USD"):
-            result["reasons"].append("no_macro_mapping_fail_open")
+            result.update(aligned=False, strong_conflict=False, status="data_unavailable")
+            result["reasons"].append("no_macro_mapping_fail_closed")
             return result
         base = pair["base"] if pair["base"] in _CCY_TO_BANK else "USD"
         quote = pair["quote"] if pair["quote"] in _CCY_TO_BANK else "USD"

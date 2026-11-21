@@ -13,6 +13,10 @@ from monika.application.analysis.strategies.base_strategy import EdgeSignal
 @pytest.mark.asyncio
 async def test_signal_arbitrator_with_vix_and_regime():
     """Verify SignalArbitrator handles high VIX (>25) and ranging market conflict gracefully."""
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    mon = get_strategy_decay_monitor()
+    mon.get_health("tsm_momentum")
     arbitrator = SignalArbitrator(settings={"arbitration": {"high_vol_vix_threshold": 25.0}})
 
     mock_session = create_mock_async_session()
@@ -28,7 +32,15 @@ async def test_signal_arbitrator_with_vix_and_regime():
         rationale="TSM momentum breakout",
     )
 
-    llm_decision = {"decision": "sell", "confidence": 0.70, "risk_multiplier": 1.0, "decision_source": "llm_stage2"}
+    llm_decision = {
+        "decision": "sell",
+        "confidence": 0.70,
+        "entry_price": 65000.0,
+        "stop_loss": 66000.0,
+        "take_profit": 62000.0,
+        "risk_multiplier": 1.0,
+        "decision_source": "llm_stage2",
+    }
 
     # Scenario: Conflict (Quant BUY vs LLM SELL) in high VIX and ranging regime
     res = await arbitrator.arbitrate(
@@ -154,6 +166,9 @@ async def test_signal_arbitrator_quant_signal_dict_and_duck_typing():
         "direction": "buy",
         "valid": True,
         "confidence": 0.72,
+        "entry_price": 1.2600,
+        "stop_loss": 1.2550,
+        "take_profit": 1.2750,
         "meta": {"size_multiplier": 1.0},
     }
     res_dict = await arbitrator.arbitrate(
@@ -169,6 +184,9 @@ async def test_signal_arbitrator_quant_signal_dict_and_duck_typing():
         direction = "buy"
         valid = True
         confidence = 0.70
+        entry_price = 1.2600
+        stop_loss = 1.2550
+        take_profit = 1.2750
 
     res_duck = await arbitrator.arbitrate(
         session=mock_session, symbol="GBPUSD", quant_signal=DuckSignal(), llm_decision=None, vix_level=15.0

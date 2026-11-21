@@ -215,6 +215,18 @@ class PlaybookLedger:
         Rolls back a playbook to a previous version from blob storage.
         If target_hash is None, rolls back to the immediate prior version.
         """
+        from pathlib import Path
+
+        if not playbook_name or "/" in playbook_name or "\\" in playbook_name or ".." in playbook_name:
+            raise ValueError(f"Invalid playbook name (path traversal rejected): {playbook_name!r}")
+        clean_pb_name = os.path.basename(playbook_name).removesuffix(".md")
+        if not clean_pb_name or clean_pb_name in (".", ".."):
+            raise ValueError(f"Invalid playbook name: {playbook_name!r}")
+        base_dir = Path(self.playbooks_dir).resolve()
+        playbook_path = (base_dir / f"{clean_pb_name}.md").resolve()
+        if not playbook_path.is_relative_to(base_dir):
+            raise ValueError(f"Path traversal detected for playbook: {playbook_name!r}")
+
         history = self.list_history(playbook_name)
         if len(history) < 2 and target_hash is None:
             logger.warning(f"[PlaybookLedger] Cannot rollback '{playbook_name}': insufficient history.")
@@ -233,9 +245,6 @@ class PlaybookLedger:
         with open(blob_path, "rb") as bf:
             restored_content = bf.read().decode("utf-8")
 
-        # Write to playbook file
-        clean_pb_name = playbook_name.removesuffix(".md")
-        playbook_path = os.path.join(self.playbooks_dir, f"{clean_pb_name}.md")
         with open(playbook_path, "w", encoding="utf-8") as pf:
             pf.write(restored_content)
 

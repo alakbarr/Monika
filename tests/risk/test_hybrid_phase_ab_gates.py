@@ -334,6 +334,8 @@ async def test_stage2_submission_canonicalizes_actionable_ai_and_passes_evidence
         ],
         "priced_in_score": 3,
         "invalidation": "H4 close below 2628",
+        "invalidation_price": 2628.0,
+        "invalidation_direction": "below",
         "rationale": "Strong London breakout structure.",
         "playbook_id": "xauusd_london_expansion_playbook",
     }

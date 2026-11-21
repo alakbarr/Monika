@@ -100,6 +100,11 @@ async def test_strategy_registry_evaluate_all_isolation():
                 rationale="Healthy signal",
             )
 
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    mon = get_strategy_decay_monitor()
+    mon.get_health("alpha_crashing")
+    mon.get_health("alpha_healthy")
     try:
         StrategyRegistry.register(CrashingStrategy, overwrite=True)
         StrategyRegistry.register(HealthyStrategy, overwrite=True)
@@ -111,6 +116,8 @@ async def test_strategy_registry_evaluate_all_isolation():
     finally:
         StrategyRegistry._registry.pop("alpha_crashing", None)
         StrategyRegistry._registry.pop("alpha_healthy", None)
+        mon._health_map.pop("alpha_crashing", None)
+        mon._health_map.pop("alpha_healthy", None)
 
 
 def test_sanitize_strategy_code_modern_pandas():

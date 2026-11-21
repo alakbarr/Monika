@@ -292,15 +292,20 @@ class SessionSearchEngine:
             has_pgv = await self._detect_pgvector(session)
             if has_pgv:
                 try:
-                    from sqlalchemy import text
+                    import math
+                    from sqlalchemy import bindparam, text
 
+                    if not all(math.isfinite(float(x)) for x in query_vector):
+                        raise ValueError("Non-finite query_vector element")
                     vec_literal = "[" + ",".join(str(float(x)) for x in query_vector) + "]"
                     pgv_stmt = select(DecisionReflection).where(DecisionReflection.embedding.isnot(None))
                     if as_of is not None:
                         pgv_stmt = pgv_stmt.where(DecisionReflection.created_at <= as_of)
-                    pgv_stmt = pgv_stmt.order_by(text(f"cast(embedding as text)::vector <=> '{vec_literal}'")).limit(
-                        limit * 2
-                    )
+                    pgv_stmt = pgv_stmt.order_by(
+                        text("cast(embedding as text)::vector <=> cast(:vec as vector)").bindparams(
+                            bindparam("vec", value=vec_literal)
+                        )
+                    ).limit(limit * 2)
                     dense_rows = list((await session.execute(pgv_stmt)).scalars().all())
                 except Exception as pgv_err:
                     logger.debug(f"[pgvector] <=> operator query error, falling back to NumPy SIMD: {pgv_err}")
@@ -586,14 +591,21 @@ class SessionSearchEngine:
                 has_pgv = await self._detect_pgvector(session)
                 if has_pgv:
                     try:
-                        from sqlalchemy import text
+                        import math
+                        from sqlalchemy import bindparam, text
 
+                        if not all(math.isfinite(float(x)) for x in query_vector):
+                            raise ValueError("Non-finite query_vector element")
                         vec_str = "[" + ",".join(str(float(x)) for x in query_vector) + "]"
                         pgv_cand_stmt = (
                             select(DecisionReflection)
                             .where(DecisionReflection.symbol == clean_sym)
                             .where(DecisionReflection.embedding.isnot(None))
-                            .order_by(text(f"cast(embedding as text)::vector <=> '{vec_str}'"))
+                            .order_by(
+                                text("cast(embedding as text)::vector <=> cast(:vec as vector)").bindparams(
+                                    bindparam("vec", value=vec_str)
+                                )
+                            )
                             .limit(30)
                         )
                         dense_ranks = list((await session.execute(pgv_cand_stmt)).scalars().all())

@@ -111,4 +111,6 @@ Provide your structured evaluation in JSON matching the schema."""
             "strength_score": 1,
             "evidence_cited": [],
             "primary_risks": [],
+            "is_fallback": True,
+            "degraded_fallback": True,
         }

@@ -444,6 +444,15 @@ class EdgeStrategyRunner:
                             logger.debug(f"[{sig.strategy_id}] Suppressed: Strategy is QUARANTINED.")
                             continue
 
+                        from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
+                        is_live_mode = not resolve_paper_trading_enabled(self.settings)
+                        if tier == StrategyTier.EXPERIMENTAL and is_live_mode:
+                            logger.warning(
+                                f"[{sig.strategy_id}] Suppressed in live mode: StrategyTier is EXPERIMENTAL (paper-shadow only)."
+                            )
+                            continue
+
                         # Incubation Gate: Synthesized alphas starting with 'alpha_' must have passed incubation
                         if sig.strategy_id.startswith("alpha_"):
                             strat_health = decay_mon.get_health(sig.strategy_id)

@@ -26,6 +26,11 @@ async def test_signal_arbitrator_timesfm_statistical_suppression(db_session):
     await db_session.commit()
 
     arbitrator = SignalArbitrator(settings={"trading": {"signal_arbitration": {}}})
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    h = get_strategy_decay_monitor().get_health("test_trend")
+    h.is_incubation_passed = True
+    h.paper_trades_count = 20
     quant_sig = EdgeSignal(
         strategy_id="test_breakout",
         symbol="EURUSD",
@@ -72,6 +77,11 @@ async def test_signal_arbitrator_timesfm_conflict_resolution(db_session):
     await db_session.commit()
 
     arbitrator = SignalArbitrator(settings={"trading": {"signal_arbitration": {}}})
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    h = get_strategy_decay_monitor().get_health("test_trend")
+    h.is_incubation_passed = True
+    h.paper_trades_count = 20
     quant_sig = EdgeSignal(
         strategy_id="test_trend",
         symbol="GBPUSD",

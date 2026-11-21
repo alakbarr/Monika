@@ -1205,7 +1205,11 @@ INSTRUCTIONS:
                     if isinstance(bundled_raw_data, dict)
                     else None
                 )
-                shadow_context = json.dumps(terminal_dash, indent=2) if terminal_dash else prefetched_json[:4000]
+                shadow_context = (
+                    json.dumps(terminal_dash, indent=2)
+                    if terminal_dash
+                    else (prefetched_json[:4000] if prefetched_json else (brief.content_markdown or "")[:4000])
+                )
                 from monika.core.primitives.jev_primitives import build_macro_bias_questions
 
                 shadow_questions = build_macro_bias_questions()
@@ -1283,7 +1287,11 @@ INSTRUCTIONS:
                     if isinstance(bundled_raw_data, dict)
                     else None
                 )
-                shadow_context = json.dumps(terminal_dash, indent=2) if terminal_dash else prefetched_json[:4000]
+                shadow_context = (
+                    json.dumps(terminal_dash, indent=2)
+                    if terminal_dash
+                    else (prefetched_json[:4000] if prefetched_json else (brief.content_markdown or "")[:4000])
+                )
                 from monika.core.primitives.jev_primitives import build_macro_bias_questions
 
                 shadow_questions = build_macro_bias_questions()

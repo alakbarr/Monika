@@ -844,6 +844,12 @@ class TestFundamentalStage:
             },
             "asset_priced_in_scores": {"USDJPY": 7},
             "confidence": 0.75,
+            "strongest_counter_thesis": "USD weakens sharply if US CPI misses consensus and Fed signals imminent rate cuts.",
+            "priced_in_assessment": {
+                "dominant_driver": "US-JP rate differential",
+                "priced_in_score": 5,
+                "sell_the_news_risk": "medium",
+            },
         }
 
         with patch(

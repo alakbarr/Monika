@@ -128,3 +128,15 @@ source_modules =
     monika.application.analysis.tools
 forbidden_modules =
     requests
+
+[importlinter:contract:13]
+name = Application Fase 8 Must Never Import Unittest or Requests
+type = forbidden
+source_modules =
+    monika.application.analysis
+    monika.application.backtest
+    monika.application.benchmark
+    monika.application.evals
+forbidden_modules =
+    unittest
+    requests

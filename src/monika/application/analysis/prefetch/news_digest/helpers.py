@@ -75,6 +75,18 @@ def _extract_numeric_claims(text: str) -> list[str]:
     return cleaned
 
 
+def sanitize_untrusted_news_text(text: str, max_len: Optional[int] = None) -> str:
+    """Strip/escape XML delimiter tags and bracket spoofing from untrusted news text."""
+    import html as _html
+
+    cleaned = (text or "").strip()
+    if max_len is not None and max_len > 0:
+        cleaned = cleaned[:max_len]
+    cleaned = _re.sub(r"</?\s*untrusted_news_(?:data|item)[^>]*>", "", cleaned, flags=_re.IGNORECASE)
+    cleaned = cleaned.replace("[", "(").replace("]", ")")
+    return _html.escape(cleaned, quote=False)
+
+
 def _format_news_item_for_prompt(item, max_summary_chars: int = 1500) -> str:
     """Format a news item cleanly for prompt injection, retaining full summary and key_data_point."""
     pub_time = item.published_at.strftime("%H:%M UTC") if getattr(item, "published_at", None) else "?"

@@ -1155,15 +1155,9 @@ class TestToolExecutor:
         mock_session.execute.return_value = mock_result
 
         result = await executor._tool_submit_fundamental_brief(brief_data)
-        assert result.get("status") == "saved"
-        assert "valid_until" in result
-        mock_session.add.assert_called_once()
-        args, _ = mock_session.add.call_args
-        saved_brief = args[0]
-        saved_data = json.loads(saved_brief.structured_json)
-        assert saved_data.get("strongest_counter_thesis") is not None
-        assert len(saved_data["strongest_counter_thesis"]) >= 50
-        assert "invalidasi" in saved_data["strongest_counter_thesis"].lower()
+        assert result.get("status") == "validation_failed"
+        assert "strongest_counter_thesis" in str(result).lower()
+        mock_session.add.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_submit_fundamental_brief_persists_matrix_and_drivers(self):

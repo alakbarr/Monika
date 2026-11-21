@@ -96,15 +96,15 @@ class AdHocSubagentManager:
             logger.info(f"[AdHocManager] Starting investigation '{topic}' for {clean_sym} (id={investigation_id})")
             llm_client = get_client_for_task("macro_analyst", self.settings)
             if not llm_client:
-                # Return neutral verdict if client unavailable
+                # Fail-closed verdict if client unavailable
                 verdict = AdHocInvestigationVerdict(
                     investigation_id=investigation_id,
                     symbol=clean_sym,
                     topic=topic,
                     anomaly_detected=False,
                     confidence=0.0,
-                    recommendation="proceed",
-                    findings="LLM client unavailable for ad-hoc investigation; defaulting to neutral.",
+                    recommendation="halt",
+                    findings="LLM client unavailable for ad-hoc investigation; failing closed (halt).",
                 )
                 self._verdicts[clean_sym] = verdict
                 return verdict

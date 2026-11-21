@@ -150,4 +150,4 @@ def test_validate_plan_against_snapshot_large_drift():
     }
     valid, issues = VerifiedMarketSnapshot.validate_plan_against_snapshot(drifting_plan, snapshot)
     assert valid is False
-    assert any("diverges >10%" in i for i in issues)
+    assert any("diverges" in i for i in issues)

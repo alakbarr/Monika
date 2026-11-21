@@ -6181,6 +6181,8 @@
 
 #### `helpers.py` - *Text normalization, similarity, numeric claim parsing, and classification helpers.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/helpers.py`](src/monika/application/analysis/prefetch/news_digest/helpers.py)
+- **Top-Level Functions**:
+  - `sanitize_untrusted_news_text(text: str, max_len: Optional[int]) -> str`: Strip/escape XML delimiter tags and bracket spoofing from untrusted news text.
 
 #### `macro_context.py` - *Macro context builder, calendar priors, and pre-filtering relevance checks.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/macro_context.py`](src/monika/application/analysis/prefetch/news_digest/macro_context.py)
@@ -6459,6 +6461,7 @@
   - `coerce_str(v: Any, default: str) -> str`: Safely coerces any value (dict, list, int, float, string, None) into a clean string.
   - `coerce_string_list(v: Any, default: Optional[List[str]]) -> Optional[List[str]]`: Safely coerces any value (list, tuple, set, dict, single string, numbers, None)
   - `coerce_float(v: Any, default: Optional[float]) -> Optional[float]`: Safely coerces strings, percentages, numbers, and common LLM non-numeric strings
+  - `coerce_optional_float(value: Any) -> Optional[float]`: Coerce value to float or None (rejects bool, NaN, Inf, and unparseable strings).
   - `coerce_int(v: Any, default: Optional[int]) -> Optional[int]`: Safely coerces strings (e.g. '8', '8/10', '8.0', 'N/A') into int or None.
 
 #### `pydantic_schemas.py` - *Monika Analysis Schemas Facade.*
@@ -8571,7 +8574,6 @@
 #### `float_coercion.py`
 - **Path**: [`src/monika/application/analysis/validators/float_coercion.py`](src/monika/application/analysis/validators/float_coercion.py)
 - **Top-Level Functions**:
-  - `coerce_optional_float(value: Any) -> Optional[float]`: Defensively coerce LLM-generated values into clean floats.
   - `coerce_float(value: Any, default: float) -> float`: Coerce value to float with a safe fallback default.
 
 #### `fundamental_verifier.py`
@@ -10840,6 +10842,13 @@
   - `class AuditReport`
   - `class SkillASTVisitor(ast.NodeVisitor)`: Traverses Python AST to flag high-risk security constructs.
     - `__init__(file_path: str)`
+    - `generic_visit(node: ast.AST)`
+    - `visit_If(node: ast.If)`
+    - `visit_For(node: ast.For)`
+    - `visit_AsyncFor(node: ast.AsyncFor)`
+    - `visit_While(node: ast.While)`
+    - `visit_ExceptHandler(node: ast.ExceptHandler)`
+    - `visit_BoolOp(node: ast.BoolOp)`
     - `visit_Call(node: ast.Call)`
     - `visit_Subscript(node: ast.Subscript)`
     - `visit_Import(node: ast.Import)`

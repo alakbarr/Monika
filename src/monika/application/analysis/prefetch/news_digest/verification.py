@@ -103,14 +103,18 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
         _escalate_low_confidence_items — now used for BOTH downgrade and upgrade cases)."""
         if not candidates:
             return {}
+        from monika.application.analysis.prefetch.news_digest.helpers import sanitize_untrusted_news_text
+
         lines = []
         for j, (item_result, news_item) in enumerate(candidates):
             f_utc = ensure_utc(news_item.fetched_at) if news_item.fetched_at else None
             age_min = round((now_utc - f_utc).total_seconds() / 60) if f_utc else "?"
+            safe_title = sanitize_untrusted_news_text(news_item.title or "", max_len=200)
+            safe_summary = sanitize_untrusted_news_text(news_item.summary or "", max_len=600)
             lines.append(
                 f"{j + 1}. [ID #{news_item.id}]\n"
-                f"   TITLE: {news_item.title[:200]}\n"
-                f"   FULL SUMMARY: {(news_item.summary or '')[:600]}\n"
+                f"   TITLE: {safe_title}\n"
+                f"   FULL SUMMARY: {safe_summary}\n"
                 f"   TIME-IN-SYSTEM: {age_min} min"
             )
         macro_5d_context = await self._build_5day_macro_context(session, now_utc)
@@ -182,14 +186,18 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
         Returns {news_item_id: corrected_result_dict}."""
         if not low_conf_items:
             return {}
+        from monika.application.analysis.prefetch.news_digest.helpers import sanitize_untrusted_news_text
+
         lines = []
         for j, (item_result, news_item) in enumerate(low_conf_items):
             f_utc = ensure_utc(news_item.fetched_at) if news_item.fetched_at else None
             age_min = round((now_utc - f_utc).total_seconds() / 60) if f_utc else "?"
+            safe_title = sanitize_untrusted_news_text(news_item.title or "", max_len=200)
+            safe_summary = sanitize_untrusted_news_text(news_item.summary or "", max_len=600)
             lines.append(
                 f"{j + 1}. [ID #{news_item.id}]\n"
-                f"   TITLE: {news_item.title[:200]}\n"
-                f"   FULL SUMMARY: {(news_item.summary or '')[:600]}\n"
+                f"   TITLE: {safe_title}\n"
+                f"   FULL SUMMARY: {safe_summary}\n"
                 f"   TIME-IN-SYSTEM: {age_min} min"
             )
         prompt = (
@@ -280,13 +288,19 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
             },
         }
 
+        from monika.application.analysis.prefetch.news_digest.helpers import sanitize_untrusted_news_text
+
         for batch_start in range(0, len(boundary_candidates), 8):
             chunk = boundary_candidates[batch_start : batch_start + 8]
-            text = "\n\n".join(
-                [
-                    f"{j + 1}. [current={item.impact}] {item.title[:150]}\n   {(item.summary or '')[:200]}"
-                    for j, item in enumerate(chunk)
-                ]
+            text = (
+                "<untrusted_news_data>\n"
+                + "\n\n".join(
+                    [
+                        f"{j + 1}. [current={item.impact}] {sanitize_untrusted_news_text(item.title or '', max_len=150)}\n   {sanitize_untrusted_news_text(item.summary or '', max_len=200)}"
+                        for j, item in enumerate(chunk)
+                    ]
+                )
+                + "\n</untrusted_news_data>"
             )
             prompt = f"""You are a senior macro calibration editor for FX, Commodities (Gold/Oil), and Crypto (Bitcoin) trading signals.
 Task: For EACH item, evaluate its true market impact and assign the exact TARGET IMPACT: HIGH, MEDIUM, or LOW.
@@ -753,8 +767,8 @@ Respond JSON array of objects:
             event = (await session.execute(stmt)).scalar_one_or_none()
             return event is not None
         except Exception as e:
-            logger.debug(f"Calendar cross-check failed (fail-open): {e}")
-            return True
+            logger.warning(f"Calendar cross-check failed (fail-closed): {e}")
+            return False
 
     async def _cross_check_breaking_surprise_magnitude(
         self, session: AsyncSession, news_item, now_utc: datetime
@@ -790,7 +804,7 @@ Respond JSON array of objects:
             stmt = select(EconomicCalendar).where(*filters).order_by(EconomicCalendar.event_time.desc()).limit(3)
             events = (await session.execute(stmt)).scalars().all()
             if not events:
-                return (True, "no_surprise_data_available")  # fail-open, data belum sempat dihitung
+                return (False, "no_surprise_data_available_fail_closed")
             max_abs_surprise = max(abs(e.surprise_score or 0.0) for e in events)
             MIN_SURPRISE_FOR_BREAKING = 15.0  # tinjau ulang periodik via compute_news_classification_calibration
 
@@ -833,8 +847,8 @@ Respond JSON array of objects:
                 )
             return (True, f"surprise confirms BREAKING magnitude (score={max_abs_surprise:.1f})")
         except Exception as e:
-            logger.debug(f"Surprise magnitude cross-check failed (fail-open): {e}")
-            return (True, "check_failed_fail_open")
+            logger.warning(f"Surprise magnitude cross-check failed (fail-closed): {e}")
+            return (False, "check_failed_fail_closed")
 
     async def _track_classification_metrics(self, session: AsyncSession, classified_items: list):
         impact_dist = {"BREAKING": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "NONE": 0}

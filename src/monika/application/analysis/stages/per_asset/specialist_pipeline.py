@@ -893,10 +893,11 @@ class SpecialistPipelineMixin:
             return {"agree": False, "disagreement_category": "error", "reason": f"error_defaulting_disagree: {e}"}
 
     def _build_structured_specialist_view(self, raw_bundle_data: dict, specialist: str) -> str:
+        import copy as _copy
         import json as _json
 
         keys = self._SPECIALIST_KEY_MAP.get(specialist, [])
-        slice_data = {k: v for k, v in raw_bundle_data.items() if k in keys and v is not None}
+        slice_data = {k: _copy.deepcopy(v) for k, v in raw_bundle_data.items() if k in keys and v is not None}
 
         if not slice_data:
             return "(no structured data available for this specialist — flag low confidence)"

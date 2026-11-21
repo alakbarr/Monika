@@ -153,7 +153,7 @@ async def run_adversarial_check(session: AsyncSession, analysis: AssetAnalysis, 
         if analysis.stop_loss and analysis.take_profit and effective_entry:
             sl_dist = abs(effective_entry - analysis.stop_loss)
             tp_dist = abs(effective_entry - analysis.take_profit)
-            if sl_dist > 0 and (tp_dist / sl_dist) < (min_rr - 0.05):
+            if sl_dist > 0 and (tp_dist / sl_dist) < min_rr:
                 deterministic_flags.append(
                     f"R:R only {tp_dist / sl_dist:.2f} based on entry zone (min {min_rr:.1f} expected)"
                 )

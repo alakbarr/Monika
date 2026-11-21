@@ -73,6 +73,16 @@ class HarnessProposer:
                 f"## Empirical Context\n"
                 f"{historical_lessons.strip() or 'No prior recorded failures.'}\n"
             )
+            from monika.application.skills.skills_guard import TRADING_SAFETY_OVERRIDE_PATTERNS
+            from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
+            scan_res = PromptInjectionScanner.scan(cand1_skill_content)
+            if getattr(scan_res, "is_threat", False) or getattr(scan_res, "score", 0.0) >= 0.70:
+                raise HarnessViolationError("Candidate 1 rejected by PromptInjectionScanner.")
+            for pat in TRADING_SAFETY_OVERRIDE_PATTERNS:
+                if pat.search(cand1_skill_content):
+                    raise HarnessViolationError(f"Candidate 1 rejected by safety override guard: {pat.pattern}")
+
             cand1_dict[skill_path] = cand1_skill_content
             cand1_tree = HarnessTree.from_dict(cand1_dict, self.spec)
             diff1 = base_tree.diff(cand1_tree)

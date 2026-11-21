@@ -346,7 +346,11 @@ Return your response in valid JSON matching the WeeklyConsolidationOutput schema
         # Delete processed tactical items from market_chronicle
         ids_to_retire = list(set(decision.processed_tactical_ids or [t.id for t in tactical_events]))
         if ids_to_retire:
-            del_stmt = delete(MarketChronicle).where(MarketChronicle.id.in_(ids_to_retire))
+            del_stmt = (
+                delete(MarketChronicle)
+                .where(MarketChronicle.id.in_(ids_to_retire))
+                .where(MarketChronicle.source_news_id.isnot(None))
+            )
             await session.execute(del_stmt)
             retired_count = len(ids_to_retire)
 

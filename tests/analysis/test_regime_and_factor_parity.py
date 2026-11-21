@@ -104,8 +104,12 @@ async def test_strategy_regime_compatibility():
 
 @pytest.mark.asyncio
 async def test_registry_evaluate_all_regime_filtering():
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
     mock_session = create_mock_async_session()
-    strat1 = DummyTrendStrategy()
+    mon = get_strategy_decay_monitor()
+    mon.get_health("dummy_trend")
+    mon.get_health("dummy_fade")
     with patch.dict(
         StrategyRegistry._registry, {"dummy_trend": DummyTrendStrategy, "dummy_fade": DummyFadeStrategy}, clear=True
     ):
@@ -183,6 +187,11 @@ async def test_edge_strategy_runner_ensemble_conflict_suppression():
             },
         }
     }
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    mon = get_strategy_decay_monitor()
+    mon.get_health("tsm_momentum")
+    mon.get_health("liquidity_sweep")
     runner = EdgeStrategyRunner(settings=settings, execution_service=MagicMock())
 
     sig_buy = EdgeSignal(
@@ -250,6 +259,11 @@ async def test_edge_strategy_runner_ensemble_concordance_boost():
             },
         }
     }
+    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+    mon = get_strategy_decay_monitor()
+    mon.get_health("tsm_momentum")
+    mon.get_health("liquidity_sweep")
     runner = EdgeStrategyRunner(settings=settings, execution_service=MagicMock())
 
     sig_buy1 = EdgeSignal(

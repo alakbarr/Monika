@@ -100,12 +100,12 @@ def coerce_string_list(v: Any, default: Optional[List[str]] = None) -> Optional[
             items = []
             for item in raw_items:
                 clean_item = item.strip()
-                # Strip only bullet / numbered prefixes (e.g. '1. ', '- ', 'â€¢ ') preserving numeric dates/prices
-                clean_item = re.sub(r"^(?:[-*â€¢]|\d+[.)])\s+", "", clean_item).strip()
+                # Strip only bullet / numbered prefixes (e.g. '1. ', '- ', '• ') preserving numeric dates/prices
+                clean_item = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", clean_item).strip()
                 if clean_item:
                     items.append(clean_item)
             return items
-        return [re.sub(r"^(?:[-*â€¢]|\d+[.)])\s+", "", s).strip()]
+        return [re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", s).strip()]
     if isinstance(v, (list, tuple, set)):
         result = []
         for item in v:
@@ -150,11 +150,30 @@ def coerce_string_list(v: Any, default: Optional[List[str]] = None) -> Optional[
     return [str(v).strip()]
 
 
+def _normalize_eu_us_numeric_string(raw: str) -> str:
+    """Disambiguate US vs European comma/dot number formatting."""
+    if "," in raw and "." in raw:
+        if raw.rfind(".") > raw.rfind(","):
+            return raw.replace(",", "")
+        return raw.replace(".", "").replace(",", ".")
+    if "," in raw:
+        if raw.count(",") > 1 and re.fullmatch(r"[-+]?\d{1,3}(?:,\d{3})+", raw):
+            return raw.replace(",", "")
+        if re.fullmatch(r"[-+]?[1-9]\d{0,2},\d{3}", raw):
+            unsigned = raw.lstrip("+-")
+            leading = unsigned.split(",")[0]
+            if len(leading) >= 2 or leading != "1" or unsigned.endswith(",000"):
+                return raw.replace(",", "")
+            return raw.replace(",", ".")
+        return raw.replace(",", ".")
+    return raw
+
+
 def coerce_float(v: Any, default: Optional[float] = None) -> Optional[float]:
     """
     Safely coerces strings, percentages, numbers, and common LLM non-numeric strings
-    (e.g., '58.4%', '+12.5%', '~4.25', 'N/A', 'none', 'null', 'not quoted') into float or None.
-    Rejects descriptive strings containing ambiguous text (e.g. 'target near 1.0850 or 1.0900').
+    (e.g., '58.4%', '+12.5%', '~4.25', '1,234.56', '1.234,56', '1,0850', 'N/A') into float or default.
+    Rejects booleans and descriptive strings containing ambiguous text.
     """
     if v is None or isinstance(v, bool):
         return default
@@ -164,7 +183,7 @@ def coerce_float(v: Any, default: Optional[float] = None) -> Optional[float]:
             return default
         return fv
     if isinstance(v, str):
-        s = v.strip().replace(",", "")
+        s = v.strip()
         if not s or s.lower() in (
             "none",
             "null",
@@ -173,22 +192,35 @@ def coerce_float(v: Any, default: Optional[float] = None) -> Optional[float]:
             "nan",
             "nil",
             "unknown",
+            "undefined",
             "not_applicable",
             "not applicable",
             "not quoted",
             "not_quoted",
             "-",
             "--",
+            "inf",
+            "-inf",
+            "+inf",
         ):
             return default
-        clean_s = re.sub(r"^[~><$â‚¬Â£Â¥\s]+|(?:%|\s+|pts|bps|pips|long|short)+$", "", s, flags=re.IGNORECASE).strip()
+        clean_s = re.sub(r"^[~><$€£¥\s]+|(?:%|\s+|pts|bps|pips|long|short)+$", "", s, flags=re.IGNORECASE).strip()
+        clean_s = _normalize_eu_us_numeric_string(clean_s)
         # Supports standard decimals and scientific notation (e.g. 1e-4)
         if re.fullmatch(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", clean_s):
             try:
-                return float(clean_s)
+                fv = float(clean_s)
+                if math.isnan(fv) or math.isinf(fv):
+                    return default
+                return fv
             except ValueError:
                 return default
     return default
+
+
+def coerce_optional_float(value: Any) -> Optional[float]:
+    """Coerce value to float or None (rejects bool, NaN, Inf, and unparseable strings)."""
+    return coerce_float(value, default=None)
 
 
 def coerce_int(v: Any, default: Optional[int] = None) -> Optional[int]:
@@ -210,7 +242,7 @@ def coerce_int(v: Any, default: Optional[int] = None) -> Optional[int]:
             return default
         # Strip score denominator like '/10' or '/ 10' or '%', 'pts'
         clean_s = re.sub(r"/\s*\d+$", "", s).strip()
-        clean_s = re.sub(r"^[~><$â‚¬Â£Â¥\s]+|(?:%|\s+|pts|bps|pips)+$", "", clean_s, flags=re.IGNORECASE).strip()
+        clean_s = re.sub(r"^[~><$€£¥\s]+|(?:%|\s+|pts|bps|pips)+$", "", clean_s, flags=re.IGNORECASE).strip()
         if re.fullmatch(r"[-+]?\d+(?:\.0+)?", clean_s):
             try:
                 fv = float(clean_s)

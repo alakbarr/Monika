@@ -110,6 +110,7 @@ async def test_decay_monitor_suppresses_registry_evaluation():
     monitor = get_strategy_decay_monitor()
     strat_id = "test_decay_strat"
     monitor._health_map.pop(strat_id, None)
+    monitor.get_health(strat_id)  # Register as ACTIVE (fail-closed requires explicit record for non-validated)
 
     mock_session = create_mock_async_session()
     mock_session.execute.return_value.scalars.return_value.all.return_value = []

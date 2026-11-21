@@ -44,7 +44,7 @@ def analyze_risk_conservative(ctx: dict) -> dict:
 
 def analyze_risk_aggressive(ctx: dict, min_rr_ratio: float = 1.5) -> dict:
     rr_ratio = ctx.get("rr_ratio")
-    sl_beyond_structure = ctx.get("sl_beyond_structure", True)
+    sl_beyond_structure = ctx.get("sl_beyond_structure", False)
     confluence = ctx.get("confluence_score") or 0
     state = ctx.get("actual_risk_state") or {}
     daily_pnl_pct = state.get("daily_pnl_pct", 0.0)

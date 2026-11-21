@@ -244,10 +244,17 @@ class VerifiedMarketSnapshot:
         sl = plan.get("stop_loss")
         tp = plan.get("take_profit")
 
-        # Entry divergence check (> 10% drift for market order is suspicious)
+        # Entry divergence check (ATR-bounded or 2% cap for market orders)
         order_type = str(plan.get("order_type", "MARKET")).upper()
-        if "MARKET" in order_type and abs(entry - close) / close > 0.10:
-            issues.append(f"Market order entry {entry} diverges >10% from current price {close}")
+        atr_val = snapshot.get("atr_14")
+        max_drift = (
+            max(float(atr_val) * 1.5, close * 0.02) if (atr_val is not None and float(atr_val) > 0) else (close * 0.02)
+        )
+        if "MARKET" in order_type and abs(entry - close) > max_drift:
+            issues.append(
+                f"Market order entry {entry} diverges {abs(entry - close):.5f} from current price {close} "
+                f"(max allowed drift: {max_drift:.5f})"
+            )
 
         # SL / TP directional consistency (Fail-Closed: mandatory SL and TP)
         if sl is None:

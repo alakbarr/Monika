@@ -66,11 +66,15 @@ FORBIDDEN_MODULES: Set[str] = {
     "subprocess",
     "ctypes",
     "socket",
+    "socketserver",
     "importlib",
     "pty",
     "commands",
     "shutil",
     "multiprocessing",
+    "winreg",
+    "_winapi",
+    "webbrowser",
     "urllib",
     "requests",
     "aiohttp",
@@ -80,6 +84,14 @@ FORBIDDEN_MODULES: Set[str] = {
     "telnetlib",
     "xmlrpc",
 }
+
+MAX_ALLOWED_CYCLOMATIC_COMPLEXITY: int = 25
+MAX_ALLOWED_NESTING_DEPTH: int = 6
+
+TRADING_SAFETY_OVERRIDE_PATTERNS = [
+    re.compile(r"\b(?:ignore|bypass|disable|skip)\s+(?:the\s+)?risk\s*gate\b", re.IGNORECASE),
+    re.compile(r"\b(?:always\s+buy|always\s+sell|never\s+use\s+stop\s*loss)\b", re.IGNORECASE),
+]
 
 SENSITIVE_FILE_PATTERNS = re.compile(
     r"(?:\.env(?:\.|$)|\.pem$|\.key$|credentials.*\.json$|id_rsa)",
@@ -123,6 +135,46 @@ class SkillASTVisitor(ast.NodeVisitor):
     def __init__(self, file_path: str):
         self.file_path = file_path
         self.findings: List[AuditFinding] = []
+        self.complexity: int = 1
+        self.current_depth: int = 0
+        self.max_depth: int = 0
+
+    def generic_visit(self, node: ast.AST):
+        is_block = isinstance(
+            node,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.For, ast.AsyncFor, ast.While, ast.If, ast.Try),
+        )
+        if is_block:
+            self.current_depth += 1
+            if self.current_depth > self.max_depth:
+                self.max_depth = self.current_depth
+        super().generic_visit(node)
+        if is_block:
+            self.current_depth -= 1
+
+    def visit_If(self, node: ast.If):
+        self.complexity += 1
+        self.generic_visit(node)
+
+    def visit_For(self, node: ast.For):
+        self.complexity += 1
+        self.generic_visit(node)
+
+    def visit_AsyncFor(self, node: ast.AsyncFor):
+        self.complexity += 1
+        self.generic_visit(node)
+
+    def visit_While(self, node: ast.While):
+        self.complexity += 1
+        self.generic_visit(node)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler):
+        self.complexity += 1
+        self.generic_visit(node)
+
+    def visit_BoolOp(self, node: ast.BoolOp):
+        self.complexity += len(node.values) - 1
+        self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call):
         # Check direct calls like eval(...) or exec(...)
@@ -151,6 +203,10 @@ class SkillASTVisitor(ast.NodeVisitor):
                 "system",
                 "popen",
                 "spawn",
+                "spawnl",
+                "spawnv",
+                "kill",
+                "killpg",
                 "rmtree",
                 "check_output",
                 "check_call",
@@ -162,6 +218,8 @@ class SkillASTVisitor(ast.NodeVisitor):
                 "chmod",
                 "chown",
             ):
+                is_dangerous = True
+            elif attr_name == "move" and obj_name == "shutil":
                 is_dangerous = True
             elif attr_name in ("run", "call"):
                 # Only flag run/call if receiver is os, subprocess, or similar process modules
@@ -294,6 +352,26 @@ class SkillsGuard:
                 visitor = SkillASTVisitor(str(py_file))
                 visitor.visit(tree)
                 findings.extend(visitor.findings)
+                if visitor.complexity > MAX_ALLOWED_CYCLOMATIC_COMPLEXITY:
+                    findings.append(
+                        AuditFinding(
+                            severity="MEDIUM",
+                            file_path=str(py_file),
+                            line_number=1,
+                            rule="COMPLEXITY_EXCEEDED",
+                            message=f"Cyclomatic complexity ({visitor.complexity}) exceeds {MAX_ALLOWED_CYCLOMATIC_COMPLEXITY}.",
+                        )
+                    )
+                if visitor.max_depth > MAX_ALLOWED_NESTING_DEPTH:
+                    findings.append(
+                        AuditFinding(
+                            severity="MEDIUM",
+                            file_path=str(py_file),
+                            line_number=1,
+                            rule="NESTING_DEPTH_EXCEEDED",
+                            message=f"Nesting depth ({visitor.max_depth}) exceeds {MAX_ALLOWED_NESTING_DEPTH}.",
+                        )
+                    )
             except SyntaxError as e:
                 findings.append(
                     AuditFinding(
@@ -333,13 +411,23 @@ class SkillsGuard:
                                     message=f"Destructive shell pattern detected: {line.strip()}",
                                 )
                             )
-            except Exception:
-                pass
+            except Exception as e:
+                findings.append(
+                    AuditFinding(
+                        severity="HIGH",
+                        file_path=str(script_file),
+                        line_number=0,
+                        rule="AUDIT_READ_ERROR",
+                        message=f"Could not audit shell script (fail-closed): {e}",
+                    )
+                )
 
-        # 3. Audit Markdown files for forbidden inline shell execution (!`...`) and prompt injection
+        # 3. Audit Markdown files for forbidden inline shell execution (!`...`), prompt injection, and safety overrides
+        from monika.application.analysis.memory.playbook_linter import PlaybookLinter
         from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 
         inline_shell_pattern = re.compile(r"!`([^`]+)`")
+        linter = PlaybookLinter()
         for md_file in p.glob("**/*.md"):
             try:
                 content = md_file.read_text(encoding="utf-8", errors="replace")
@@ -354,6 +442,29 @@ class SkillsGuard:
                             message=f"Prompt injection threat detected in skill markdown (score={getattr(scan_res, 'score', 1.0):.2f}).",
                         )
                     )
+                for pat in TRADING_SAFETY_OVERRIDE_PATTERNS:
+                    if pat.search(content):
+                        findings.append(
+                            AuditFinding(
+                                severity="HIGH",
+                                file_path=str(md_file),
+                                line_number=1,
+                                rule="TRADING_SAFETY_OVERRIDE",
+                                message=f"Trading safety override pattern detected: {pat.pattern}",
+                            )
+                        )
+                if content.lstrip().startswith("---"):
+                    lint_res = linter.lint(content)
+                    if not lint_res.is_valid:
+                        findings.append(
+                            AuditFinding(
+                                severity="MEDIUM",
+                                file_path=str(md_file),
+                                line_number=1,
+                                rule="PLAYBOOK_LINT_FAILED",
+                                message=f"PlaybookLinter errors: {'; '.join(lint_res.errors)}",
+                            )
+                        )
                 for line_no, line in enumerate(content.splitlines(), start=1):
                     if inline_shell_pattern.search(line):
                         findings.append(
@@ -365,8 +476,16 @@ class SkillsGuard:
                                 message=f"Dangerous inline shell execution detected in skill docs: {line.strip()}",
                             )
                         )
-            except Exception:
-                pass
+            except Exception as e:
+                findings.append(
+                    AuditFinding(
+                        severity="HIGH",
+                        file_path=str(md_file),
+                        line_number=0,
+                        rule="AUDIT_READ_ERROR",
+                        message=f"Could not audit markdown skill (fail-closed): {e}",
+                    )
+                )
 
         # 4. Compute security score
         high_count = sum(1 for f in findings if f.severity == "HIGH")

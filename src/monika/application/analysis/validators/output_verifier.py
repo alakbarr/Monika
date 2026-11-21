@@ -234,7 +234,7 @@ class OutputVerifier:
 
         # Fix R:R ratio deterministically
         has_rr_issue = any("R:R" in f and "minimum" in f for f in failures)
-        if has_rr_issue or (tp_dist / sl_dist < min_rr - 0.05):
+        if has_rr_issue or (tp_dist / sl_dist < min_rr):
             target_tp_dist = round(sl_dist * min_rr, digits)
             if decision == "buy" and sl < entry:
                 tp = round(entry + target_tp_dist, digits)
@@ -412,7 +412,7 @@ class OutputVerifier:
             )
             if sl_dist > 0:
                 rr = tp_dist / sl_dist
-                if rr < (min_rr - 0.05):  # allow tiny tolerance for rounding
+                if rr < min_rr:
                     failures.append(f"R:R = {rr:.2f} < minimum {min_rr}. Extend TP or tighten SL.")
             else:
                 failures.append("SL distance cannot be 0.")

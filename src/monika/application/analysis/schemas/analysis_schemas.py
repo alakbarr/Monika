@@ -179,11 +179,9 @@ class SubmitAssetAnalysisSchema(BaseModel):
     @classmethod
     def validate_asset_confidence(cls, v):
         val = coerce_float(v, None)
-        if val is not None:
-            if val > 1.0 and val <= 100.0:
-                val = val / 100.0
-            return max(0.0, min(1.0, val))
-        raise ValueError("Asset analysis confidence must be an explicit numeric float between 0.0 and 1.0")
+        if val is None or val < 0.0 or val > 1.0:
+            raise ValueError("Asset analysis confidence must be an explicit numeric float between 0.0 and 1.0")
+        return val
 
     @field_validator("stop_loss", "take_profit", "invalidation_price", mode="before")
     @classmethod
@@ -392,7 +390,7 @@ class SubmitAssetAnalysisSchema(BaseModel):
             elif raw_dir in ("down", "below", "short", "bear", "bearish", "lower", "bottom"):
                 data["invalidation_direction"] = "below"
 
-        # 5. Auto-populate fallback invalidation if missing
+        # 5. For non-directional decisions only, provide standard invalidation note if omitted
         if not data.get("invalidation"):
             if decision == "avoid":
                 data["invalidation"] = "Not applicable: asset avoided this cycle."
@@ -400,72 +398,8 @@ class SubmitAssetAnalysisSchema(BaseModel):
                 data["invalidation"] = (
                     f"Wait thesis invalid if {data.get('symbol', 'asset')} structure breaks or upon 4h cycle timeout."
                 )
-            elif decision in ("buy", "sell"):
-                inv_p = data.get("invalidation_price") or data.get("stop_loss")
-                data["invalidation"] = f"Thesis invalid if price breaches invalidation/SL level {inv_p}"
 
-        if decision in ("buy", "sell"):
-            if data.get("invalidation_price") is None and data.get("stop_loss") is not None:
-                data["invalidation_price"] = data["stop_loss"]
-            if not data.get("invalidation_direction"):
-                data["invalidation_direction"] = "below" if decision == "buy" else "above"
-
-        # 5b. SmartGuard Boundary Normalization: Auto-populate missing numeric fields from text
-        if data.get("confluence_score") is None:
-            rationale_txt = str(data.get("rationale") or "")
-            m_conf = re.search(
-                r"(?:confluence_score|confluence|score)[:\s=]+([0-9]+(?:\.[0-9]+)?)", rationale_txt, re.IGNORECASE
-            )
-            if m_conf:
-                try:
-                    data["confluence_score"] = int(round(float(m_conf.group(1))))
-                except ValueError, TypeError:
-                    pass
-            elif isinstance(data.get("confluence_factors"), list) and len(data["confluence_factors"]) > 0:
-                data["confluence_score"] = len(data["confluence_factors"])
-
-        if data.get("invalidation_price") is None:
-            search_sources = [str(data.get("invalidation") or ""), str(data.get("rationale") or "")]
-            for src in search_sources:
-                if not src:
-                    continue
-                m_inv = re.search(
-                    r"(?:invalidation(?:_price)?|invalidated above|invalidated below|invalidation level|thesis invalid if.*?(?:above|below|at))[:\s=]+([0-9]+(?:\.[0-9]+)?)",
-                    src,
-                    re.IGNORECASE,
-                )
-                if not m_inv:
-                    m_inv = re.search(
-                        r"(?:above|below|break(?:s)?|cross(?:es)?)\s+([0-9]+\.[0-9]+|[0-9]{3,6})", src, re.IGNORECASE
-                    )
-                if m_inv:
-                    try:
-                        p_val = float(m_inv.group(1))
-                        if p_val > 0:
-                            data["invalidation_price"] = p_val
-                            break
-                    except ValueError, TypeError:
-                        pass
-
-        if data.get("invalidation_direction") is None:
-            inv_text = (str(data.get("invalidation") or "") + " " + str(data.get("rationale") or "")).lower()
-            if "above" in inv_text:
-                data["invalidation_direction"] = "above"
-            elif "below" in inv_text:
-                data["invalidation_direction"] = "below"
-            elif decision == "buy":
-                data["invalidation_direction"] = "below"
-            elif decision == "sell":
-                data["invalidation_direction"] = "above"
-
-        if data.get("priced_in_score") is None and decision in ("buy", "sell"):
-            rationale_txt = str(data.get("rationale") or "")
-            m_pi = re.search(r"(?:priced[-_ ]in(?:[-_ ]score)?)[:\s=]+([0-9]+)", rationale_txt, re.IGNORECASE)
-            if m_pi:
-                try:
-                    data["priced_in_score"] = max(1, min(10, int(m_pi.group(1))))
-                except ValueError, TypeError:
-                    pass
+        # Do NOT auto-fabricate confluence_score, invalidation_price, invalidation_direction, or priced_in_score for buy/sell
 
         # 6. Clean priced_in_override_justification for non-directional decisions if non-substantive
         if decision in ("wait", "avoid"):
@@ -520,4 +454,23 @@ class SubmitAssetAnalysisSchema(BaseModel):
                     f"decision='{self.decision}' requires parameters: {', '.join(missing)}. "
                     f"All trade risk parameters must be explicitly defined."
                 )
+            if self.stop_loss is None or self.take_profit is None:
+                raise ValueError("stop_loss and take_profit must be provided.")
+            sl = float(self.stop_loss)
+            tp = float(self.take_profit)
+            if not (math.isfinite(sl) and sl > 0 and math.isfinite(tp) and tp > 0):
+                raise ValueError("stop_loss and take_profit must be finite positive numbers.")
+            entry_p = getattr(self.entry_condition, "price", None)
+            if entry_p is not None:
+                ep = float(entry_p)
+                if not (math.isfinite(ep) and ep > 0):
+                    raise ValueError("entry_condition.price must be a finite positive number.")
+                if self.decision == "buy" and not (sl < ep < tp):
+                    raise ValueError(f"BUY geometry violation: SL ({sl}) < Entry ({ep}) < TP ({tp}) required.")
+                if self.decision == "sell" and not (tp < ep < sl):
+                    raise ValueError(f"SELL geometry violation: TP ({tp}) < Entry ({ep}) < SL ({sl}) required.")
+            elif self.decision == "buy" and sl >= tp:
+                raise ValueError(f"BUY geometry violation: SL ({sl}) must be < TP ({tp}).")
+            elif self.decision == "sell" and tp >= sl:
+                raise ValueError(f"SELL geometry violation: TP ({tp}) must be < SL ({sl}).")
         return self

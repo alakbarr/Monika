@@ -197,14 +197,24 @@ class UniversalMacroAnalyzer:
 
         nfp_data: Dict[str, float] = {}
         for r in records:
-            nfp_data[r.component_name] = r.value_actual
+            if r.value_actual is not None:
+                nfp_data[r.component_name] = float(r.value_actual)
 
-        total_nfp = nfp_data.get("Total Nonfarm Payroll", 185.0)
-        private = nfp_data.get("Private Payrolls", 145.0)
-        gov = nfp_data.get("Government Payrolls", 40.0)
-        revisions_2m = nfp_data.get("2-Month Net Payroll Revision", -32.0)
-        ahe = nfp_data.get("Average Hourly Earnings (MoM)", 0.3)
-        unrate = nfp_data.get("U-3 Unemployment Rate", 4.1)
+        required_keys = ("Total Nonfarm Payroll", "Private Payrolls")
+        if not records or not all(k in nfp_data for k in required_keys):
+            return {
+                "period": rep_period,
+                "status": "data_unavailable",
+                "fail_closed": True,
+                "message": f"No NFP decomposition records available in DB for {rep_period}",
+            }
+
+        total_nfp = nfp_data["Total Nonfarm Payroll"]
+        private = nfp_data["Private Payrolls"]
+        gov = nfp_data.get("Government Payrolls", total_nfp - private)
+        revisions_2m = nfp_data.get("2-Month Net Payroll Revision", 0.0)
+        ahe = nfp_data.get("Average Hourly Earnings (MoM)")
+        unrate = nfp_data.get("U-3 Unemployment Rate")
 
         real_underlying_headline = total_nfp + revisions_2m
 
@@ -225,7 +235,11 @@ class UniversalMacroAnalyzer:
             "labor_quality_verdict": {
                 "status": quality,
                 "headline_vs_revision_drag": f"Headline announced +{total_nfp:,.0f}k, but net 2-month revision subtracted {abs(revisions_2m):,.0f}k, leaving real effective gain of +{real_underlying_headline:,.0f}k.",
-                "wage_inflation_pressure": "ELEVATED" if ahe >= 0.4 else ("BENIGN" if ahe <= 0.2 else "MODERATE"),
+                "wage_inflation_pressure": (
+                    "UNKNOWN"
+                    if ahe is None
+                    else ("ELEVATED" if ahe >= 0.4 else ("BENIGN" if ahe <= 0.2 else "MODERATE"))
+                ),
             },
         }
 
@@ -237,8 +251,16 @@ class UniversalMacroAnalyzer:
         cpi = await self.decompose_report("CPI")
         nfp = await self.decompose_labor_market()
 
-        cpi_verdict = cpi.get("institutional_verdict", {}).get("classification", "NEUTRAL")
-        wage_pressure = nfp.get("labor_quality_verdict", {}).get("wage_inflation_pressure", "MODERATE")
+        if cpi.get("status") == "not_found" and nfp.get("status") == "data_unavailable":
+            return {
+                "currency": currency,
+                "status": "data_unavailable",
+                "fail_closed": True,
+                "message": "Both CPI and NFP decomposition records unavailable in DB.",
+            }
+
+        cpi_verdict = cpi.get("institutional_verdict", {}).get("classification", "DATA_INSUFFICIENT")
+        wage_pressure = nfp.get("labor_quality_verdict", {}).get("wage_inflation_pressure", "UNKNOWN")
 
         # Determine macro regime chain
         if "STRUCTURAL" in cpi_verdict and wage_pressure == "ELEVATED":
@@ -259,7 +281,7 @@ class UniversalMacroAnalyzer:
 
         return {
             "currency": currency,
-            "pipeline_flow": "ISM Prices Paid (53.2) -> PPI Core (0.2%) -> CPI Core (0.2%) -> Core PCE (0.2%) -> NFP Wage (0.3%)",
+            "pipeline_flow": f"CPI={cpi_verdict} -> LaborWagePressure={wage_pressure} -> Regime={macro_bias}",
             "macro_regime_classification": macro_bias,
             "projected_market_impact": {
                 "fx_dollar_index": fx_impact,
@@ -279,14 +301,8 @@ class UniversalMacroAnalyzer:
         base = pair_clean[:3]
         quote = pair_clean[3:]
 
-        # Standard institutional benchmarks for relative scoring (with dynamic database overrides)
-        g10_metrics = {
-            "USD": {"terminal_rate": 5.375, "gdp_growth": 2.4, "core_inflation": 2.8, "pmi": 51.5},
-            "EUR": {"terminal_rate": 3.650, "gdp_growth": 0.8, "core_inflation": 2.7, "pmi": 47.8},
-            "GBP": {"terminal_rate": 4.850, "gdp_growth": 1.1, "core_inflation": 3.3, "pmi": 50.2},
-            "JPY": {"terminal_rate": 0.250, "gdp_growth": 0.4, "core_inflation": 2.5, "pmi": 49.5},
-            "AUD": {"terminal_rate": 4.350, "gdp_growth": 1.5, "core_inflation": 3.5, "pmi": 48.9},
-        }
+        # Strictly DB-backed G10 metrics (zero hardcoded rates/GDP/inflation)
+        g10_metrics: Dict[str, Dict[str, float]] = {}
 
         # Dynamic GDP query from MacroLiquidityCreditMetric (primary) with TreasuryYield fallback
         def _derive_gdp_yoy_pct(
@@ -365,11 +381,11 @@ class UniversalMacroAnalyzer:
                         gdp_series[tenor].append((rec_dt, val, unit_hint))
 
             us_gdp = _derive_gdp_yoy_pct(gdp_series["US_REAL_GDP"])
-            if us_gdp is not None and "USD" in g10_metrics:
-                g10_metrics["USD"]["gdp_growth"] = us_gdp
+            if us_gdp is not None:
+                g10_metrics.setdefault("USD", {})["gdp_growth"] = us_gdp
             eu_gdp = _derive_gdp_yoy_pct(gdp_series["EUROZONE_REAL_GDP"])
-            if eu_gdp is not None and "EUR" in g10_metrics:
-                g10_metrics["EUR"]["gdp_growth"] = eu_gdp
+            if eu_gdp is not None:
+                g10_metrics.setdefault("EUR", {})["gdp_growth"] = eu_gdp
         except Exception as e:
             logger.debug(f"Dynamic GDP query non-blocking fallback: {e}")
 
@@ -384,18 +400,35 @@ class UniversalMacroAnalyzer:
             for bank, rate in rate_rows:
                 if bank in bank_to_curr and bank not in seen_banks:
                     curr = bank_to_curr[bank]
-                    if curr in g10_metrics and rate is not None:
-                        g10_metrics[curr]["terminal_rate"] = float(rate)
+                    if rate is not None:
+                        g10_metrics.setdefault(curr, {})["terminal_rate"] = float(rate)
                     seen_banks.add(bank)
         except Exception as e:
             logger.debug(f"Dynamic rate query non-blocking fallback: {e}")
 
-        m_base = g10_metrics.get(base, g10_metrics["USD"])
-        m_quote = g10_metrics.get(quote, g10_metrics["USD"])
+        m_base = g10_metrics.get(base)
+        m_quote = g10_metrics.get(quote)
+        if not m_base or not m_quote or "terminal_rate" not in m_base or "terminal_rate" not in m_quote:
+            return {
+                "pair": pair_clean,
+                "base_currency": base,
+                "quote_currency": quote,
+                "status": "data_unavailable",
+                "fail_closed": True,
+                "message": f"Real central bank rate / macro data unavailable in DB for {base}/{quote}",
+            }
 
         rate_diff = round(m_base["terminal_rate"] - m_quote["terminal_rate"], 3)
-        growth_diff = round(m_base["gdp_growth"] - m_quote["gdp_growth"], 2)
-        inflation_diff = round(m_base["core_inflation"] - m_quote["core_inflation"], 2)
+        growth_diff = (
+            round(m_base["gdp_growth"] - m_quote["gdp_growth"], 2)
+            if ("gdp_growth" in m_base and "gdp_growth" in m_quote)
+            else 0.0
+        )
+        inflation_diff = (
+            round(m_base["core_inflation"] - m_quote["core_inflation"], 2)
+            if ("core_inflation" in m_base and "core_inflation" in m_quote)
+            else 0.0
+        )
 
         # Macro score: rate differential + growth differential
         relative_score = round(rate_diff * 0.6 + growth_diff * 0.4, 2)

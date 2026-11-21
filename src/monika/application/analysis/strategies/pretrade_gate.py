@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -45,6 +45,34 @@ DEFAULT_ROUND_TRIP_COSTS: dict[str, float] = {
     "BTCUSD": 16.0,
     "XTIUSD": 0.05,
     "XBRUSD": 0.05,
+}
+
+
+PRETRADE_PROFILE_POLICIES: dict[str, dict[str, bool]] = {
+    "equity_d1_mr": {
+        "require_chop_block": False,
+        "require_volume_profile": False,
+        "require_adx": False,
+        "require_microstructure": True,
+    },
+    "metals_m15_brk": {
+        "require_chop_block": True,
+        "require_volume_profile": False,
+        "require_adx": False,
+        "require_microstructure": True,
+    },
+    "metals_h4_don20": {
+        "require_chop_block": True,
+        "require_volume_profile": False,
+        "require_adx": True,
+        "require_microstructure": True,
+    },
+    "london_gold_brk": {
+        "require_chop_block": True,
+        "require_volume_profile": False,
+        "require_adx": False,
+        "require_microstructure": True,
+    },
 }
 
 
@@ -126,8 +154,10 @@ async def evaluate_pretrade_gate(
 
         sig_meta = getattr(signal, "meta", None)
         pretrade_profile = sig_meta.get("pretrade_profile") if isinstance(sig_meta, dict) else None
-        if pretrade_profile in ("equity_d1_mr", "metals_m15_brk", "metals_h4_don20", "london_gold_brk"):
-            return True, f"ok:{pretrade_profile}"
+        profile_policy = PRETRADE_PROFILE_POLICIES.get(pretrade_profile) if pretrade_profile else None
+    else:
+        pretrade_profile = None
+        profile_policy = None
 
     # If strategy_type is not provided and no signal, rollover check is the universal gate
     if not strategy_type and not signal:
@@ -138,45 +168,49 @@ async def evaluate_pretrade_gate(
     is_mr_like = fam in ("mean_reversion", "stat_arb")
 
     # 3. Volatility Chop Gate
-    chop = await compute_bollinger_donchian_chop(session, symbol, "H4", settings, as_of=as_of)
-    if chop.get("chop_block") and is_trend_like:
-        return False, f"chop_block: {chop.get('reason')}"
+    check_chop = profile_policy.get("require_chop_block", True) if profile_policy is not None else True
+    if check_chop:
+        chop = await compute_bollinger_donchian_chop(session, symbol, "H4", settings, as_of=as_of)
+        if chop.get("chop_block") and is_trend_like:
+            return False, f"chop_block: {chop.get('reason')}"
 
     # 4. Volume Profile Regime Alignment
-    vp_cfg = settings.get("trading", {}).get("edge_strategy", {}).get("volume_profile", {})
-    vp_required = vp_cfg.get("required", False)
-    vp = await compute_volume_profile(session, symbol, settings, as_of=as_of)
-    if "error" in vp:
-        if vp_required and (is_trend_like or is_mr_like):
-            return False, f"volume_profile_unavailable: {vp['error']}"
-    else:
-        if vp.get("regime") == "imbalanced" and is_mr_like:
-            return False, "imbalanced volume regime blocks mean-reversion / stat-arb"
-        if vp.get("regime") == "balanced" and is_trend_like:
-            return False, "balanced volume regime blocks pure trend-following / breakout"
+    check_vp = profile_policy.get("require_volume_profile", True) if profile_policy is not None else True
+    if check_vp:
+        vp_cfg = settings.get("trading", {}).get("edge_strategy", {}).get("volume_profile", {})
+        vp_required = vp_cfg.get("required", False)
+        vp = await compute_volume_profile(session, symbol, settings, as_of=as_of)
+        if "error" in vp:
+            if vp_required and (is_trend_like or is_mr_like):
+                return False, f"volume_profile_unavailable: {vp['error']}"
+        else:
+            if vp.get("regime") == "imbalanced" and is_mr_like:
+                return False, "imbalanced volume regime blocks mean-reversion / stat-arb"
+            if vp.get("regime") == "balanced" and is_trend_like:
+                return False, "balanced volume regime blocks pure trend-following / breakout"
 
     # 5. ADX Trend Confirmation (fail-closed if adx is unavailable for trend-following)
-    regime = await classify_market_regime(session, symbol, settings, as_of=as_of)
-    min_adx = settings.get("trading", {}).get("edge_strategy", {}).get("min_adx_for_trend", 20)
-    if is_trend_like:
+    check_adx = profile_policy.get("require_adx", True) if profile_policy is not None else True
+    if check_adx and is_trend_like:
+        regime = await classify_market_regime(session, symbol, settings, as_of=as_of)
+        min_adx = settings.get("trading", {}).get("edge_strategy", {}).get("min_adx_for_trend", 20)
         adx_val = regime.get("adx")
         if adx_val is None:
             return False, "adx_unavailable: cannot confirm trend strength"
         if adx_val < min_adx:
             return False, f"ADX={adx_val:.1f} < {min_adx}"
 
-    # 6. Microstructure Physics & Anti-Chase / Anti-Blowoff Filters
+    # 6. Microstructure Physics & Anti-Chase / Anti-Blowoff Filters (closed_only=True H1 bars)
     try:
         from monika.infrastructure.database.models import PriceOHLCV
 
+        closed_cutoff = (as_of if as_of is not None else clock.now()) - timedelta(hours=1)
         stmt = (
             select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H1")
+            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H1", PriceOHLCV.timestamp <= closed_cutoff)
             .order_by(PriceOHLCV.timestamp.desc())
             .limit(20)
         )
-        if as_of:
-            stmt = stmt.where(PriceOHLCV.timestamp <= as_of)
         exec_res = await session.execute(stmt)
         res_rows = []
         if hasattr(exec_res, "scalars"):
@@ -270,4 +304,6 @@ async def evaluate_pretrade_gate(
     except Exception as exc:
         logger.debug(f"[{symbol}] Microstructure physics check skipped: {exc}")
 
+    if profile_policy is not None and pretrade_profile:
+        return True, f"ok:{pretrade_profile}"
     return True, "ok"
