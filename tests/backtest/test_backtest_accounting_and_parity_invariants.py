@@ -187,3 +187,148 @@ def test_performance_metrics_enforces_min_t_stat_for_reliability():
     stats = compute_trade_statistics(returns, window_days=120.0)
     assert abs(stats["t_statistic"]) < 2.0
     assert stats["is_reliable"] is False
+
+
+def test_resample_candles_python_fallback_when_rust_unavailable():
+    from unittest.mock import patch
+
+    from monika.application.analysis.strategies.base_strategy import CandleDict
+    from monika.application.backtest.isolated_strategy_harness import resample_candles
+
+    base = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
+    h1 = [
+        CandleDict(
+            {
+                "timestamp": int((base + timedelta(hours=k)).timestamp()),
+                "time": base + timedelta(hours=k),
+                "open": 1.1000 + k * 0.0001,
+                "high": 1.1010 + k * 0.0001,
+                "low": 1.0990 + k * 0.0001,
+                "close": 1.1005 + k * 0.0001,
+                "volume": 100.0,
+            }
+        )
+        for k in range(8)
+    ]
+    with patch("monika.core.native.rust_bridge.resample_candles_f64", side_effect=RuntimeError("rust_disabled")):
+        h4 = resample_candles(h1, factor=4)
+    assert len(h4) == 2
+    assert h4[0]["open"] == pytest.approx(1.1000)
+    assert h4[0]["close"] == pytest.approx(1.1008)
+
+
+def test_report_generator_auto_computes_benchmark_comparison_and_gap_counter():
+    from types import SimpleNamespace
+
+    from monika.application.backtest.price_series import CanonicalPriceLoader
+    from monika.application.backtest.report_generator import ReportGenerator
+
+    start = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
+    trades = [
+        SimpleNamespace(
+            symbol="EURUSD",
+            direction="buy",
+            entry_time=start + timedelta(days=k),
+            exit_time=start + timedelta(days=k, hours=4),
+            pnl_pct=0.8 if k % 2 == 0 else -0.3,
+            pnl_usd=80.0 if k % 2 == 0 else -30.0,
+            pnl_equity_pct=0.8 if k % 2 == 0 else -0.3,
+        )
+        for k in range(10)
+    ]
+    run = SimpleNamespace(initial_equity=10000.0, max_drawdown_pct=0.0)
+    rg = ReportGenerator(
+        run=run,
+        trades=trades,
+        start_date=start,
+        end_date=start + timedelta(days=11),
+        benchmark_returns=[0.002] * 11,
+        benchmark_symbol="US500",
+    )
+    rg.calculate_metrics()
+    assert rg.benchmark_metrics is not None
+    assert "beta" in rg.benchmark_metrics
+
+    loader = CanonicalPriceLoader()
+    # Two H1 bars 3 hours apart -> 1 gap
+    gaps, ratio = loader.count_gaps([start, start + timedelta(hours=3)], symbol="EURUSD", timeframe="H1")
+    assert gaps == 1
+    assert ratio == pytest.approx(1.0)
+
+
+@pytest.mark.asyncio
+async def test_isolated_harness_parity_mode_routes_through_sizing_and_risk_gate():
+    from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
+    from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
+
+    class _FailClosedStrat(EdgeStrategy):
+        strategy_id = "unexempt_test_strat"
+        execution_timeframe = "H1"
+        applicable_symbols = {"EURUSD"}
+
+        async def evaluate(self, session, symbol, settings, **kwargs):
+            return EdgeSignal(
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                direction="buy",
+                valid=True,
+                confidence=0.82,
+                entry_price=1.1000,
+                stop_loss=1.0950,
+                take_profit=1.1100,
+            )
+
+    class _DummyStrat(EdgeStrategy):
+        strategy_id = "asia_brk_metals"
+        execution_timeframe = "H1"
+        applicable_symbols = {"EURUSD"}
+
+        async def evaluate(self, session, symbol, settings, **kwargs):
+            return EdgeSignal(
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                direction="buy",
+                valid=True,
+                confidence=0.82,
+                entry_price=1.1000,
+                stop_loss=1.0950,
+                take_profit=1.1100,
+                meta={"macro_gate_exempt": True},
+            )
+
+    base = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
+    candles = [
+        CandleDict(
+            {
+                "timestamp": int((base + timedelta(hours=k)).timestamp()),
+                "time": base + timedelta(hours=k),
+                "open": 1.1000,
+                "high": 1.1150 if k >= 22 else 1.1020,
+                "low": 1.0980,
+                "close": 1.1010,
+                "volume": 100.0,
+            }
+        )
+        for k in range(35)
+    ]
+    # 1. With no macro context in session=None and non-exempt strategy, RiskGate fails closed (0 trades)
+    harness_fc = IsolatedStrategyBacktestHarness(
+        strategy=_FailClosedStrat,
+        symbol="EURUSD",
+        settings={"trading": {"paper_trading": {"enabled": True}}},
+        parity_mode=True,
+        initial_equity=10000.0,
+    )
+    fc_metrics = await harness_fc._run_simulation_on_candles(candles)
+    assert fc_metrics.total_trades == 0
+
+    # 2. Orthogonal macro-exempt strategy passes RiskGate -> parity_mode sizes & executes
+    harness = IsolatedStrategyBacktestHarness(
+        strategy=_DummyStrat,
+        symbol="EURUSD",
+        settings={"trading": {"paper_trading": {"enabled": True}}},
+        parity_mode=True,
+        initial_equity=10000.0,
+    )
+    metrics = await harness._run_simulation_on_candles(candles)
+    assert metrics.total_trades >= 1

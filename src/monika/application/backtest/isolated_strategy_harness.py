@@ -228,7 +228,7 @@ def resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDi
                         )
                     return res
         except Exception as exc:
-            raise RuntimeError(f"ZeroLookaheadSliceSession failed to parse time filter (fail-closed): {exc}") from exc
+            logger.debug(f"[IsolatedHarness] Rust candle resample fallback to Python: {exc}")
 
         chunks = [h1_candles[i : i + factor] for i in range(0, len(h1_candles), factor)]
 
@@ -652,6 +652,8 @@ class IsolatedStrategyBacktestHarness:
         strategy_params: Optional[Dict[str, Any]] = None,
         custom_friction_profile: Optional[Dict[str, Dict[str, float]]] = None,
         fail_fast_on_error: bool = False,
+        parity_mode: bool = False,
+        initial_equity: float = 10000.0,
     ):
         target_strat = strategy if strategy is not None else strategy_cls
         if target_strat is None:
@@ -662,6 +664,9 @@ class IsolatedStrategyBacktestHarness:
         self.strategy_cls = target_strat if isinstance(target_strat, type) else target_strat.__class__
         self.strategy_instance = target_strat if not isinstance(target_strat, type) else None
         self.fail_fast_on_error = fail_fast_on_error
+        self.parity_mode = bool(parity_mode)
+        self.initial_equity = float(initial_equity)
+        self.last_gap_report: Optional[tuple[int, float]] = None
 
         # Build friction profile
         friction_dict = dict(ASSET_FRICTION_PROFILE)
@@ -744,6 +749,14 @@ class IsolatedStrategyBacktestHarness:
             )
             for r in chronological_rows
         ]
+        if len(candles) >= 2:
+            from monika.application.backtest.price_series import CanonicalPriceLoader
+
+            ts_list = [dt for c in candles if (dt := _coerce_candle_dt(c)) is not None]
+            if len(ts_list) >= 2:
+                self.last_gap_report = CanonicalPriceLoader(self.settings).count_gaps(
+                    ts_list, symbol=target_sym, timeframe=timeframe.upper()
+                )
         return candles
 
     def _calculate_atr(self, candles: List[CandleDict], period: int = 14) -> float:
@@ -936,6 +949,15 @@ class IsolatedStrategyBacktestHarness:
         trade_returns: List[float] = []
         evaluation_errors = 0
         error_samples: List[str] = []
+        parity_equity = float(self.initial_equity)
+        parity_sizer = None
+        parity_gate = None
+        if self.parity_mode:
+            from monika.domain.risk.position_sizing import PositionSizer
+            from monika.domain.risk.risk_gate import RiskGate
+
+            parity_sizer = PositionSizer(self.settings)
+            parity_gate = RiskGate(self.settings)
 
         primary_opens = np.array([float(c.open) for c in primary_candles], dtype=np.float64)
         primary_highs = np.array([float(c.high) for c in primary_candles], dtype=np.float64)
@@ -1074,10 +1096,21 @@ class IsolatedStrategyBacktestHarness:
             next_bar = primary_candles[i + 1]
             next_time = next_bar.get("time") or cur_time
             base_price = float(next_bar.open)
+            eff_spread_cost = self.spread_cost
+            eff_slippage_cost = self.slippage_cost
+            if self.parity_mode:
+                from monika.domain.execution.market_friction import MarketFrictionModel, default_friction_for_symbol
+
+                base_f = default_friction_for_symbol(self.symbol)
+                s_mult = (
+                    MarketFrictionModel.session_spread_multiplier(next_time) if isinstance(next_time, datetime) else 1.0
+                )
+                eff_spread_cost = base_f["spread_pips"] * s_mult * self.pip_size
+                eff_slippage_cost = base_f["slippage_pips"] * self.pip_size
             if sig.direction == "buy":
-                entry_price = base_price + (self.spread_cost / 2.0) + self.slippage_cost
+                entry_price = base_price + (eff_spread_cost / 2.0) + eff_slippage_cost
             else:
-                entry_price = base_price - (self.spread_cost / 2.0) - self.slippage_cost
+                entry_price = base_price - (eff_spread_cost / 2.0) - eff_slippage_cost
 
             atr = self._calculate_atr(prim_slice, period=14)
 
@@ -1090,6 +1123,56 @@ class IsolatedStrategyBacktestHarness:
                 logger.debug(f"[IsolatedHarness] Signal without SL/TP rejected for {self.symbol}")
                 i += 1
                 continue
+
+            parity_lots: Optional[float] = None
+            if self.parity_mode and parity_sizer is not None and parity_gate is not None:
+                from types import SimpleNamespace
+
+                sizing = await parity_sizer.calculate_with_session(
+                    session=session,
+                    symbol=self.symbol,
+                    direction=sig.direction,
+                    entry_price=entry_price,
+                    stop_loss=sl,
+                    take_profit=tp,
+                    account_equity=parity_equity,
+                    source_strategy_id=str(getattr(strat_instance, "strategy_id", "unknown") or "unknown"),
+                    is_paper=True,
+                    is_backtest=True,
+                    as_of=eval_time,
+                )
+                if not sizing.is_valid or sizing.recommended_lots <= 0:
+                    i += 1
+                    continue
+                lg_analysis = SimpleNamespace(
+                    symbol=self.symbol,
+                    decision=sig.direction,
+                    confluence_score=14,
+                    confidence=float(sig.confidence or 0.7),
+                    priced_in_score=3,
+                    decision_source="isolated_parity",
+                    source_strategy_id=str(getattr(strat_instance, "strategy_id", "unknown") or "unknown"),
+                    macro_gate_exempt=bool((getattr(sig, "meta", None) or {}).get("macro_gate_exempt", False)),
+                    entry_price=entry_price,
+                    stop_loss=sl,
+                    take_profit=tp,
+                )
+                verdict = await parity_gate.check(
+                    session=session,
+                    symbol=self.symbol,
+                    direction=sig.direction,
+                    sizing=sizing,
+                    account_equity=parity_equity,
+                    analysis=lg_analysis,
+                    as_of=eval_time,
+                    simulated_equity=parity_equity,
+                    simulated_positions=[],
+                    is_backtest=True,
+                )
+                if not verdict.approved:
+                    i += 1
+                    continue
+                parity_lots = float(sizing.recommended_lots)
 
             # Forward bar-by-bar outcome simulation with conservative intra-bar sequencing and gap modeling
             from monika.core.native.rust_bridge import sim_trade_outcome_f64
@@ -1181,6 +1264,29 @@ class IsolatedStrategyBacktestHarness:
                     exit_price=exit_price,
                     sl=sl,
                 )
+            if self.parity_mode and parity_lots is not None:
+                from monika.domain.execution.market_friction import MarketFrictionModel
+
+                raw_pips = (
+                    (exit_price - entry_price) if sig.direction == "buy" else (entry_price - exit_price)
+                ) / self.pip_size
+                spec = get_instrument_spec(self.symbol)
+                c_size = float(getattr(spec, "contract_size", 100000.0) or 100000.0)
+                pip_val = MarketFrictionModel.pip_value_per_lot(
+                    self.symbol,
+                    pip_size=self.pip_size,
+                    contract_size=c_size,
+                    exit_price=exit_price,
+                )
+                net_usd = raw_pips * pip_val * parity_lots
+                bd = MarketFrictionModel.compute_pnl_breakdown(
+                    net_usd, entry_price, parity_lots, c_size, entry_equity=parity_equity
+                )
+                parity_equity = max(0.0, parity_equity + float(bd["pnl_usd"] or 0.0))
+                eq_pct = float(bd["pnl_equity_pct"] or 0.0)
+                ret_equity = round(eq_pct / 100.0, 5)
+                ret_pct = round(eq_pct, 3)
+
             trade_returns.append(ret_equity)
             trade_records.append(
                 StrategyTradeRecord(
@@ -1457,6 +1563,15 @@ class IsolatedStrategyBacktestHarness:
         trade_returns: List[float] = []
         evaluation_errors = 0
         error_samples: List[str] = []
+        parity_equity = float(self.initial_equity)
+        parity_sizer = None
+        parity_gate = None
+        if self.parity_mode:
+            from monika.domain.risk.position_sizing import PositionSizer
+            from monika.domain.risk.risk_gate import RiskGate
+
+            parity_sizer = PositionSizer(self.settings)
+            parity_gate = RiskGate(self.settings)
 
         h4_candles = resample_candles(candles, 4)
         d1_candles = resample_candles(candles, 24)
@@ -1543,6 +1658,56 @@ class IsolatedStrategyBacktestHarness:
                 i += 1
                 continue
 
+            parity_lots: Optional[float] = None
+            if self.parity_mode and parity_sizer is not None and parity_gate is not None:
+                from types import SimpleNamespace
+
+                sizing = await parity_sizer.calculate_with_session(
+                    session=None,
+                    symbol=self.symbol,
+                    direction=sig.direction,
+                    entry_price=entry_price,
+                    stop_loss=sl,
+                    take_profit=tp,
+                    account_equity=parity_equity,
+                    source_strategy_id=str(getattr(strat_instance, "strategy_id", "unknown") or "unknown"),
+                    is_paper=True,
+                    is_backtest=True,
+                    as_of=cur_time,
+                )
+                if not sizing.is_valid or sizing.recommended_lots <= 0:
+                    i += 1
+                    continue
+                lg_analysis = SimpleNamespace(
+                    symbol=self.symbol,
+                    decision=sig.direction,
+                    confluence_score=14,
+                    confidence=float(sig.confidence or 0.7),
+                    priced_in_score=3,
+                    decision_source="isolated_parity",
+                    source_strategy_id=str(getattr(strat_instance, "strategy_id", "unknown") or "unknown"),
+                    macro_gate_exempt=bool((getattr(sig, "meta", None) or {}).get("macro_gate_exempt", False)),
+                    entry_price=entry_price,
+                    stop_loss=sl,
+                    take_profit=tp,
+                )
+                verdict = await parity_gate.check(
+                    session=None,
+                    symbol=self.symbol,
+                    direction=sig.direction,
+                    sizing=sizing,
+                    account_equity=parity_equity,
+                    analysis=lg_analysis,
+                    as_of=cur_time,
+                    simulated_equity=parity_equity,
+                    simulated_positions=[],
+                    is_backtest=True,
+                )
+                if not verdict.approved:
+                    i += 1
+                    continue
+                parity_lots = float(sizing.recommended_lots)
+
             exit_price = entry_price
             exit_reason = "time_exit"
             exit_time = cur_time
@@ -1604,6 +1769,29 @@ class IsolatedStrategyBacktestHarness:
                 exit_price=exit_price,
                 sl=sl,
             )
+            if self.parity_mode and parity_lots is not None:
+                from monika.domain.execution.market_friction import MarketFrictionModel
+
+                raw_pips = (
+                    (exit_price - entry_price) if sig.direction == "buy" else (entry_price - exit_price)
+                ) / self.pip_size
+                spec = get_instrument_spec(self.symbol)
+                c_size = float(getattr(spec, "contract_size", 100000.0) or 100000.0)
+                pip_val = MarketFrictionModel.pip_value_per_lot(
+                    self.symbol,
+                    pip_size=self.pip_size,
+                    contract_size=c_size,
+                    exit_price=exit_price,
+                )
+                net_usd = raw_pips * pip_val * parity_lots
+                bd = MarketFrictionModel.compute_pnl_breakdown(
+                    net_usd, entry_price, parity_lots, c_size, entry_equity=parity_equity
+                )
+                parity_equity = max(0.0, parity_equity + float(bd["pnl_usd"] or 0.0))
+                eq_pct = float(bd["pnl_equity_pct"] or 0.0)
+                ret_equity = round(eq_pct / 100.0, 5)
+                ret_pct = round(eq_pct, 3)
+
             trade_returns.append(ret_equity)
             trade_records.append(
                 StrategyTradeRecord(

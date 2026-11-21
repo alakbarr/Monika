@@ -240,6 +240,10 @@ class ReportGenerator:
         # 8. Monte Carlo Permutation Drawdown Analysis
         self.compute_monte_carlo_drawdowns(num_simulations=1000)
 
+        # 9. Benchmark Comparison (auto-compute when benchmark_returns was supplied)
+        if self.benchmark_returns:
+            self.compute_benchmark_comparison()
+
     def compute_monte_carlo_drawdowns(self, num_simulations: int = 10000) -> Dict[str, float]:
         """
         Runs Monte Carlo trade permutation to estimate 95% and 99% VaR Max Drawdown.

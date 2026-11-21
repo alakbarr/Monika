@@ -1465,6 +1465,34 @@
 - **Top-Level Functions**:
   - `normalize_order_request(order: Any) -> OrderRequest`: Convert any order representation (OrderRequest, ORM Order, dict) into standard OrderRequest.
 
+#### `market_friction.py` - *Unified Multi-Asset Market Friction & Exchange Rules Model (Domain SSoT).*
+- **Path**: [`src/monika/domain/execution/market_friction.py`](src/monika/domain/execution/market_friction.py)
+- **Classes**:
+  - `class MarketFrictionModel`: Canonical domain SSoT for spread, slippage, pip value, and PnL unit separation.
+    - `session_spread_multiplier(dt: datetime) -> float` - *Dynamic spread multiplier based on trading session and rollover hours.*
+    - `volatility_spread_multiplier(bar_high: float, bar_low: float, pip_size: float) -> float` - *Dynamic spread widening multiplier during intraday volatility surges.*
+    - `volatility_slippage_pips(bar_high: float, bar_low: float, base_slippage: float, ...) -> float` - *Dynamic slippage scaling with intraday bar range volatility and ATR.*
+    - `symmetric_exit_friction_pips(direction: str, reason: str, effective_spread: float, ...) -> float` - *Compute symmetric exit friction in pips (half-spread parity with PaperTracker).*
+    - `pip_value_per_lot(symbol: str, pip_size: float, contract_size: float, ...) -> float` - *Compute exact USD pip value per standard lot using live/exit price for JPY/USD-base pairs.*
+    - `compute_pnl_breakdown(net_usd: float, entry_price: float, lots: float, ...) -> Dict[str, Optional[float]]` - *Return strictly separated pnl_usd, pnl_notional_pct, and pnl_equity_pct.*
+  - `class CryptoMarketRules`
+  - `class CryptoFriction`: Crypto perpetual execution costs, funding fees, and liquidation checks.
+    - `calculate_commission(notional_usd: float, is_taker: bool, rules: Optional[CryptoMarketRules]) -> float`
+    - `calculate_funding_payment(notional_usd: float, action: str, funding_rate: Optional[float], ...) -> float`
+    - `check_liquidation(entry_price: float, current_price: float, action: str, ...) -> bool`
+  - `class EquityMarketRules`
+  - `class EquityFriction`: Cash equity exchange execution constraints and settlement rules.
+    - `quantize_shares(requested_shares: float, allow_odd_lots: bool, rules: Optional[EquityMarketRules]) -> int`
+    - `can_liquidate_under_t1(purchase_date: Any, current_date: Any, allow_day_trading: bool) -> bool`
+    - `calculate_regulatory_fees(notional_usd: float, shares: int, is_sell: bool, ...) -> float`
+    - `calculate_short_borrow_cost(notional_usd: float, days_held: float, annual_borrow_rate: Optional[float], ...) -> float`
+  - `class FuturesContractSpec`
+  - `class FuturesFriction`: Futures contract multipliers, margins, and roundtrip exchange fees (fail-closed).
+    - `get_spec(symbol: str) -> FuturesContractSpec`
+    - `calculate_dollar_pnl(symbol: str, entry_price: float, exit_price: float, ...) -> float`
+- **Top-Level Functions**:
+  - `default_friction_for_symbol(symbol: str, friction_map: Optional[Dict[str, Dict[str, float]]]) -> Dict[str, float]`: Return baseline spread/slippage profile for symbol.
+
 #### `order_creator.py` - *Order creation and parameter validation module.*
 - **Path**: [`src/monika/domain/execution/order_creator.py`](src/monika/domain/execution/order_creator.py)
 - **Classes**:
@@ -8878,6 +8906,7 @@
     - `__init__(start_date: datetime, end_date: datetime, settings: Optional[dict], ...)`
     - `async execute_trade_parity(session: Any, analysis: AssetAnalysis) -> Optional[BacktestTrade]` - *Execute an AssetAnalysis through the full live ExecutionService pipeline*
     - `async run()` - *Main backtest execution routine.*
+    - `async build_aligned_market_matrix(session: Any, symbols: List[str], timeframe: str, ...) -> Any` - *Build a zero-lookahead AlignedMarketMatrix using MatrixAlignmentEngine.*
     - `async get_point_in_time_data(session: Any, model_cls: Any, as_of: datetime, ...) -> List[Any]` - *Query time series data with strict half-open window [as_of - lookback, as_of) (M7).*
 
 #### `price_series.py` - *Canonical Price Series Provider for Backtesting and Alpha Discovery.*
@@ -8886,6 +8915,7 @@
   - `class CanonicalPriceLoader`: Canonical price series loader for backtesting, strategy validation, and playbooks.
     - `__init__(settings: Optional[dict]) -> None`
     - `async load_series(session: AsyncSession, symbol: str, timeframe: str, ...) -> pd.DataFrame` - *Load clean, deduplicated, monotonically ascending OHLCV dataframe.*
+    - `count_gaps(times: Sequence[datetime], symbol: str, timeframe: str) -> Tuple[int, float]` - *Count unexpected bar gaps (excluding normal market/holiday closures) and return (gaps, gap_ratio).*
     - `async load_series_polars(session: AsyncSession, symbol: str, timeframe: str, ...) -> pl.DataFrame` - *Load clean, deduplicated, monotonically ascending OHLCV Polars DataFrame.*
 
 #### `report_generator.py` - *Comprehensive Backtest Report Generator with Daily-Resampled Sharpe & Sortino Ratios.*

@@ -453,6 +453,35 @@ class PointInTimeBacktestEngine:
                     )
                 for sym_key, (ts_list, c_list) in grouped.items():
                     series_cache[(sym_key, tf)] = (ts_list, tuple(c_list))
+                    if len(ts_list) >= 2:
+                        from monika.application.backtest.price_series import CanonicalPriceLoader
+
+                        loader = CanonicalPriceLoader(self.settings)
+                        gap_count, gap_ratio = loader.count_gaps(ts_list, symbol=sym_key, timeframe=tf)
+                        if gap_count > 0:
+                            session.info.setdefault("price_series_gaps", {})[(sym_key, tf)] = (
+                                gap_count,
+                                round(gap_ratio, 4),
+                            )
+
+    async def build_aligned_market_matrix(
+        self,
+        session: Any,
+        symbols: List[str],
+        timeframe: str = "D1",
+        limit_per_symbol: int = 1000,
+        as_of: Optional[datetime] = None,
+    ) -> Any:
+        """Build a zero-lookahead AlignedMarketMatrix using MatrixAlignmentEngine."""
+        from monika.application.backtest.matrix_alignment import MatrixAlignmentEngine
+
+        return await MatrixAlignmentEngine.load_and_align_from_db(
+            session=session,
+            symbols=symbols,
+            timeframe=timeframe,
+            limit_per_symbol=limit_per_symbol,
+            as_of=as_of or self.end_date,
+        )
 
     def _build_quant_checkpoints(
         self, enabled_ids: set[str], include_ai_steps: bool

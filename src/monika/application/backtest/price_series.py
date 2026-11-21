@@ -10,7 +10,7 @@ Enforces:
 
 from datetime import date, datetime, timedelta, timezone
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 import polars as pl
@@ -132,45 +132,41 @@ class CanonicalPriceLoader:
 
         return df
 
-    def _validate_continuity(
+    def count_gaps(
         self,
-        df: pd.DataFrame,
+        times: Sequence[datetime],
         symbol: str,
         timeframe: str,
-        max_gap_pct: float,
-    ) -> None:
-        """Verify that bar gaps (excluding weekends for Forex/Commodities) do not exceed threshold."""
-        if len(df) < 2:
-            return
+    ) -> Tuple[int, float]:
+        """Count unexpected bar gaps (excluding normal market/holiday closures) and return (gaps, gap_ratio)."""
+        if len(times) < 2:
+            return 0, 0.0
 
         expected_delta = TIMEFRAME_DELTA_MAP.get(timeframe)
         if not expected_delta:
-            return
+            return 0, 0.0
 
         is_crypto = is_crypto_symbol(symbol)
         sym_up = (symbol or "").strip().upper()
         is_eq = is_equity_cfd_symbol(sym_up) or sym_up in ("US500", "USTEC", "US30", "SPX500", "NAS100")
-        times = list(df.index)
         gaps = 0
         total_intervals = len(times) - 1
 
         for i in range(1, len(times)):
             delta = times[i] - times[i - 1]
             if delta > expected_delta:
-                # If non-crypto and weekend (Friday evening to Sunday evening), allow normal market closure
                 if not is_crypto:
                     prev_w = times[i - 1].weekday()
                     curr_w = times[i].weekday()
                     if prev_w == 4 and (curr_w == 6 or curr_w == 0):
-                        # Friday to Sunday/Monday weekend closure is allowed
                         continue
-                    # Daily overnight closure for equity / non-24h market
                     if delta <= timedelta(hours=18) and ((curr_w == prev_w + 1) or (prev_w == 4 and curr_w == 0)):
                         continue
-                    # Multi-day US Equity weekend + NYSE holiday closures (3-4 calendar days max)
                     if is_eq:
-                        prev_d = times[i - 1].date() if hasattr(times[i - 1], "date") else times[i - 1]
-                        curr_d = times[i].date() if hasattr(times[i], "date") else times[i]
+                        t_prev = times[i - 1]
+                        t_curr = times[i]
+                        prev_d = t_prev.date() if isinstance(t_prev, datetime) else t_prev
+                        curr_d = t_curr.date() if isinstance(t_curr, datetime) else t_curr
                         if isinstance(prev_d, date) and isinstance(curr_d, date) and 1 <= (curr_d - prev_d).days <= 5:
                             all_closed = True
                             check_d = prev_d + timedelta(days=1)
@@ -184,6 +180,20 @@ class CanonicalPriceLoader:
                 gaps += 1
 
         gap_ratio = gaps / total_intervals if total_intervals > 0 else 0.0
+        return gaps, gap_ratio
+
+    def _validate_continuity(
+        self,
+        df: pd.DataFrame,
+        symbol: str,
+        timeframe: str,
+        max_gap_pct: float,
+    ) -> None:
+        """Verify that bar gaps (excluding weekends for Forex/Commodities) do not exceed threshold."""
+        if len(df) < 2:
+            return
+
+        _, gap_ratio = self.count_gaps(list(df.index), symbol=symbol, timeframe=timeframe)
         if gap_ratio > max_gap_pct:
             raise DataQualityError(
                 f"Data gap ratio for {symbol}/{timeframe} ({gap_ratio:.2%}) exceeds threshold ({max_gap_pct:.2%}).",
