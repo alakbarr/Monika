@@ -39,7 +39,7 @@ from monika.infrastructure.database.models import (
 from monika.domain.risk.risk_gate import RiskGate
 from monika.domain.risk.position_sizing import PositionSizer
 from monika.application.services.technical_indicator_service import TechnicalIndicatorService
-from monika.application.analysis.schemas.pydantic_schemas import coerce_float
+from monika.application.analysis.schemas import coerce_float
 from monika.application.analysis.prefetch.news_digest import _format_news_item_for_prompt
 from monika.application.analysis.calculators.macro_priced_in_calculator import calculate_macro_priced_in_baseline
 from monika.application.analysis.arbitration.signal_arbitrator import compute_empirical_arbitrator_weights

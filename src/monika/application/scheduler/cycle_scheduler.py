@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncGenerator, Callable, Coroutine, Optional
 
 from monika.application.analysis.stages.fundamental_stage import FundamentalStage
-from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+from monika.application.analysis.stages.per_asset import PerAssetStage
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import ActivityLog
 

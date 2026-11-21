@@ -335,6 +335,8 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
         "dominant_bias": dominant_bias,
     }
 
+    from monika.core.config.risk_defaults import DEFAULT_DEALING_RANGE_DISCOUNT, DEFAULT_DEALING_RANGE_PREMIUM
+
     if 0.40 <= dealing_range_pos <= 0.60 and abs(h4_impulse_atr) < 0.25:
         regime_classification = "EQUILIBRIUM_DEAD_ZONE_CHOP"
     elif synergy_state == "crowded_tech_sent_trap_vs_macro":
@@ -343,9 +345,9 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
         regime_classification = "BULLISH_IMPULSE_BREAKOUT"
     elif h4_impulse_atr <= -1.25:
         regime_classification = "BEARISH_IMPULSE_BREAKOUT"
-    elif dealing_range_pos >= 0.62 and h4_impulse_atr < 1.25:
+    elif dealing_range_pos >= DEFAULT_DEALING_RANGE_PREMIUM and h4_impulse_atr < 1.25:
         regime_classification = "PREMIUM_DISTRIBUTION_ZONE"
-    elif dealing_range_pos <= 0.38:
+    elif dealing_range_pos <= DEFAULT_DEALING_RANGE_DISCOUNT:
         regime_classification = "DISCOUNT_ACCUMULATION_ZONE"
     else:
         regime_classification = "MID_RANGE_DIRECTIONAL_FLOW"

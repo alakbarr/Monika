@@ -7,8 +7,7 @@ import pytest
 from datetime import datetime, timezone
 from pydantic import ValidationError
 
-from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
-from monika.application.analysis.stages.fundamental_stage_recovery import recover_fundamental_brief_from_text
+from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 from monika.application.benchmark.db_access import BenchmarkFixtureDispatcher, guarded_tool_executor
 from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.application.analysis.tools.tools_definitions import MACRO_ANALYSIS_TOOLS
@@ -43,39 +42,6 @@ def test_fundamental_brief_schema_auto_healing():
     assert len(brief.key_drivers) == 2
     assert len(brief.strongest_counter_thesis) >= 50
     assert all(len(cond) >= 40 for cond in brief.invalidation_conditions.values())
-
-
-def test_fundamental_stage_recovery_from_text():
-    """Verify that recover_fundamental_brief_from_text extracts structured brief from markdown text."""
-    sample_text = """
-    ## Macro Analysis & Synthesis
-    Macro Regime: Risk-Off / Geopolitical Friction
-    Market Sentiment: Risk-Off
-    Confidence: 0.80
-
-    ### Currency Biases
-    - USD: BULLISH (Safe haven flows and high yields)
-    - EUR: BEARISH (Stagflation and energy drag)
-    - GBP: NEUTRAL (Stagnant growth vs inflation)
-    - JPY: BULLISH (Unwinding carry trade)
-    - AUD: BEARISH (China weakness)
-    - XAU: BULLISH (Record safe-haven bid)
-    - XTI: BULLISH (Middle East supply disruption)
-    - BTC: NEUTRAL (Consolidation)
-
-    DXY is currently at 101.50 and VIX is 16.8.
-    Key drivers include US labor market softness and Middle East war risks.
-    """
-
-    recovered = recover_fundamental_brief_from_text(sample_text)
-    assert recovered is not None
-    assert recovered["macro_regime"].lower() in ("risk_off", "hawkish_plateau_with_geopolitical_friction", "neutral")
-    assert recovered["risk_sentiment"] == "risk-off"
-    assert recovered["currency_bias"]["USD"] == "bullish"
-    assert recovered["currency_bias"]["EUR"] == "bearish"
-    assert recovered["currency_bias"]["XAU"] == "bullish"
-    assert recovered["confidence"] >= 0.50
-    assert len(recovered["key_drivers"]) >= 1
 
 
 def test_benchmark_fixture_dispatcher():

@@ -412,12 +412,28 @@ async def handle_run_model_benchmark(args: dict, **ctx) -> dict:
 
         tournament = AlphaArenaTournament()
         leaderboard = tournament.get_leaderboard()
+        residual_diag = None
+        actuals = args.get("actuals")
+        predictions = args.get("predictions")
+        if isinstance(actuals, list) and isinstance(predictions, list) and actuals and predictions:
+            from monika.application.backtest.statistical_tests import TimesFMResidualValidator
+
+            diag = TimesFMResidualValidator.validate_residuals(actuals, predictions)
+            residual_diag = {
+                "status": diag.status,
+                "is_white_noise": diag.is_white_noise,
+                "durbin_watson_stat": diag.durbin_watson_stat,
+                "dw_verdict": diag.dw_verdict,
+                "ljung_box_pvalues": diag.ljung_box_pvalues,
+                "recommendation": diag.recommendation,
+            }
         return {
             "status": "success",
             "models_tested": models,
             "rounds": rounds,
             "elo_leaderboard": leaderboard,
             "top_model": leaderboard[0] if leaderboard else (models[0] if models else None),
+            "residual_diagnostics": residual_diag,
         }
     except Exception as e:
         return {
@@ -701,6 +717,7 @@ async def handle_get_commodity_spread(args: dict, **ctx) -> dict:
     # Compute rolling 20-day spread distribution from DB
     hist_mean = spread
     hist_std = 1.0
+    coint_summary: Optional[Dict[str, Any]] = None
     if session:
         import numpy as np
 
@@ -708,21 +725,37 @@ async def handle_get_commodity_spread(args: dict, **ctx) -> dict:
             select(PriceOHLCV.timestamp, PriceOHLCV.close)
             .where(PriceOHLCV.symbol == primary, PriceOHLCV.timeframe == "D1")
             .order_by(PriceOHLCV.timestamp.desc())
-            .limit(30)
+            .limit(60)
         )
         b2_stmt = (
             select(PriceOHLCV.timestamp, PriceOHLCV.close)
             .where(PriceOHLCV.symbol == secondary, PriceOHLCV.timeframe == "D1")
             .order_by(PriceOHLCV.timestamp.desc())
-            .limit(30)
+            .limit(60)
         )
         rows1 = {r[0]: float(r[1]) for r in (await session.execute(b1_stmt)).all()}
         rows2 = {r[0]: float(r[1]) for r in (await session.execute(b2_stmt)).all()}
-        common_dates = set(rows1.keys()) & set(rows2.keys())
+        common_dates = sorted(set(rows1.keys()) & set(rows2.keys()))
         if len(common_dates) >= 5:
-            spreads = [float(rows1[d]) - float(rows2[d]) for d in common_dates]
+            recent_dates = common_dates[-30:]
+            spreads = [float(rows1[d]) - float(rows2[d]) for d in recent_dates]
             hist_mean = round(float(np.mean(spreads)), 2)
             hist_std = max(0.01, round(float(np.std(spreads)), 2))
+        if len(common_dates) >= 30:
+            from monika.domain.indicators.cointegration import analyze_pairs_cointegration
+
+            c_res = analyze_pairs_cointegration(
+                [float(rows1[d]) for d in common_dates],
+                [float(rows2[d]) for d in common_dates],
+            )
+            coint_summary = {
+                "is_cointegrated": c_res.is_cointegrated,
+                "hedge_ratio_beta": round(c_res.hedge_ratio_beta, 4),
+                "adf_statistic": round(c_res.adf_statistic, 3),
+                "p_value": round(c_res.p_value, 4),
+                "half_life_bars": round(c_res.half_life_bars, 2),
+                "spread_zscore_latest": round(c_res.spread_zscore_latest, 2),
+            }
 
     z_score = round((spread - hist_mean) / hist_std, 2)
 
@@ -742,6 +775,7 @@ async def handle_get_commodity_spread(args: dict, **ctx) -> dict:
         "20d_mean_spread": hist_mean,
         "z_score": z_score,
         "spread_regime": regime,
+        "cointegration": coint_summary,
         "trading_implication": "Mean reversion short spread (sell Brent, buy WTI)"
         if z_score > 2.0
         else (

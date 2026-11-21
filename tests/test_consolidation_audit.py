@@ -7,10 +7,6 @@ import pytest
 from typing import Any, Dict
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner, PromptInjectionThreatDetected
-from monika.application.analysis.memory.trajectory_compressor import (
-    DatasetTrajectoryCompressor,
-    TrajectoryCompressor as MemoryCompressor,
-)
 from monika.application.agent.trajectory_compressor import (
     InvariantTrajectoryCompressor,
     TrajectoryCompressor as AgentCompressor,
@@ -41,12 +37,6 @@ def test_security_scanner_unified_shield():
 
 def test_compressor_disambiguation():
     """Verify distinct compressor classes exist and backward-compatible aliases resolve properly."""
-    # Memory trajectory compressor
-    dataset_comp = DatasetTrajectoryCompressor()
-    alias_mem_comp = MemoryCompressor()
-    assert isinstance(alias_mem_comp, DatasetTrajectoryCompressor)
-    assert hasattr(dataset_comp, "compress")
-
     # Agent invariant trajectory compressor
     inv_comp = InvariantTrajectoryCompressor()
     alias_agent_comp = AgentCompressor()

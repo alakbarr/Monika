@@ -16,7 +16,6 @@ from monika.application.agent.moa_loop import (
     MoAChatCompletions,
     trim_head_tail_context,
 )
-from monika.application.analysis.debate.discussion_engine import DiscussionCouncil, DiscussionOutcome
 
 
 def test_subagent_worktree_lifecycle(tmp_path: Path):
@@ -141,43 +140,3 @@ def test_moa_chat_completions_facade():
     assert "message" in res["choices"][0]
     assert "Response from" in res["choices"][0]["message"]["content"]
     assert "usage" in res
-
-
-def test_discussion_council_pass_protocol():
-    """Verify DiscussionCouncil delta watermarks, (pass) protocol, and early consensus."""
-    participants = [
-        {"name": "BullAnalyst", "role_prompt": "You focus on bullish arguments."},
-        {"name": "BearAnalyst", "role_prompt": "You focus on bearish arguments."},
-        {"name": "RiskManager", "role_prompt": "You evaluate overall portfolio risk."},
-    ]
-
-    turn_counter = 0
-
-    def mock_council_llm(slot, msgs):
-        nonlocal turn_counter
-        turn_counter += 1
-        name = slot.get("name")
-        if name == "CouncilArbiter":
-            return "CouncilArbiter: Consensus reached to buy breakout above 2050 with tight stop_loss."
-        # In round 1, participants speak; in round 2, all pass
-        if turn_counter <= 3:
-            return f"{name}: I see potential breakout."
-        else:
-            return "(pass)"
-
-    council = DiscussionCouncil(
-        participants=participants,
-        llm_caller=mock_council_llm,
-        max_rounds=3,
-        allow_early_consensus=True,
-    )
-
-    outcome: DiscussionOutcome = council.run_discussion(
-        topic="Evaluate breakout trade on XAUUSD",
-        initial_context="Gold tested 2050 resistance 3 times.",
-    )
-
-    assert outcome.rounds_executed == 2
-    assert outcome.unanimous_consensus is True
-    assert len(outcome.transcript) > 0
-    assert outcome.trade_signal_detected is True

@@ -662,7 +662,7 @@ class TestMainOrchestrationIntegration:
             patch("monika.application.scheduler.news_watcher.NewsWatcher"),
             patch("monika.interfaces.telegram.bot.TelegramBot"),
             patch("monika.application.analysis.stages.fundamental_stage.FundamentalStage"),
-            patch("monika.application.analysis.stages.per_asset_stage.PerAssetStage"),
+            patch("monika.application.analysis.stages.per_asset.PerAssetStage"),
             patch("monika.application.scheduler.market_data_scheduler.MarketDataScheduler"),
             patch("monika.application.scheduler.macro_data_scheduler.MacroDataScheduler"),
             patch("monika.application.scheduler.trigger_checker.TriggerChecker"),

@@ -22,6 +22,7 @@ from . import (
     stage2_cases as stage2_cases,
 )
 from .base import BenchmarkCase, TaskSpec, _sym
+from .macro_cases import _case_stage1_delta_revision
 from .chat_cases import (
     _FALLBACK_CHAT_QUESTIONS,
     _build_chat_case,
@@ -181,6 +182,7 @@ __all__ = [
     "_case_news_digest_macro_overview",
     "_case_news_digest_verifier",
     "_case_cot_precompute",
+    "_case_stage1_delta_revision",
     "_case_chat_telegram",
     "_case_chat_telegram_medium",
     "_case_chat_telegram_complex",

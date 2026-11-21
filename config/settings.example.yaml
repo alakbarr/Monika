@@ -205,17 +205,17 @@ trading:
         - 126
         - 252
     xau_trend_engine:
-      enabled: true
+      enabled: false
       ema_fast: 20
       ema_slow: 50
       donchian_period: 20
     btc_donchian_breakout:
-      enabled: true
+      enabled: false
       donchian_period: 20
       volume_zscore_min: 1.5
       size_multiplier: 0.6
     xti_pairs_readiness:
-      enabled: true
+      enabled: false
       brent_symbol: XBRUSD
       lookback_bars: 60
       z_entry_threshold: 2.0
@@ -224,7 +224,7 @@ trading:
       max_hold_minutes: 14400
       adf_max_pvalue: 0.15
     liquidity_sweep:
-      enabled: true
+      enabled: false
       asian_session_start_utc: 0
       asian_session_end_utc: 8
     macro_bias:

@@ -657,7 +657,7 @@ class StrategySynthesisScheduler:
         # 1. Query latest market context (regime, approximate ATR/price level, friction profile)
         market_context_str = ""
         try:
-            from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+            from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
             from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
 
             fprofile = ASSET_FRICTION_PROFILE.get(symbol, {"spread_pips": 2.0, "pip_value": 1.0})

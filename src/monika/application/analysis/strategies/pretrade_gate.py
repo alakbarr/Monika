@@ -6,7 +6,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.calculators.regime_classifier import (
+from monika.application.analysis.calculators.technical_regime_calculator import (
     classify_market_regime,
     compute_bollinger_donchian_chop,
 )

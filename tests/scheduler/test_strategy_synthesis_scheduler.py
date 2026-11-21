@@ -454,12 +454,8 @@ async def test_synthesized_strategies_with_candle_dict():
     from monika.application.analysis.strategies.synthesized.alpha_xauusd_96d26b import (
         SynthesizedStrategy_alpha_xauusd_96d26b,
     )
-    from monika.application.analysis.strategies.synthesized.alpha_xauusd_5044bf import (
-        SynthesizedStrategy_alpha_xauusd_5044bf,
-    )
 
     strat1 = SynthesizedStrategy_alpha_xauusd_96d26b({})
-    strat2 = SynthesizedStrategy_alpha_xauusd_5044bf({})
 
     # Mock candles with CandleDict instances
     mock_candles = [
@@ -472,11 +468,6 @@ async def test_synthesized_strategies_with_candle_dict():
         mock_get_candles1.return_value = mock_candles
         sig1 = await strat1.evaluate(mock_session, "XAUUSD", {})
         assert sig1 is not None
-
-    with patch.object(strat2, "get_historical_candles", new_callable=AsyncMock) as mock_get_candles2:
-        mock_get_candles2.return_value = mock_candles
-        sig2 = await strat2.evaluate(mock_session, "XAUUSD", {})
-        assert sig2 is not None
 
 
 def test_validate_code_safety_rejects_undefined_symbols(scheduler):

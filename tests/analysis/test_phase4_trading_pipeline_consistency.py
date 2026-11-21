@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from monika.application.agent.harness.unified_agent_loop import AgentExecutionResult
-from monika.application.analysis.debate.debate_orchestrator import DebateOrchestrator
+from monika.application.graph.nodes.debate.subgraph import DebateOrchestrator
 from monika.application.analysis.prefetch.news_digest import NewsDigestProcessor
 from monika.application.analysis.stages.fundamental_stage import (
     FundamentalStage,
@@ -139,7 +139,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
 
     with (
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.get_client_for_task",
+            "monika.application.graph.nodes.debate.subgraph.get_client_for_task",
             side_effect=lambda role, *_a, **_kw: {
                 "debate_bull": fake_bull,
                 "debate_bear": fake_bear,
@@ -147,7 +147,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
             }.get(role),
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.generate_bull_advocacy",
+            "monika.application.graph.nodes.debate.subgraph.generate_bull_advocacy",
             AsyncMock(
                 return_value={
                     "bull_thesis": "H4 demand holding above 1.0850 with ATR 0.0040.",
@@ -157,7 +157,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
             ),
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.generate_bear_dissent",
+            "monika.application.graph.nodes.debate.subgraph.generate_bear_dissent",
             AsyncMock(
                 return_value={
                     "bear_dissent": "Major resistance overhead at 1.0920 blocks upside momentum.",
@@ -167,7 +167,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
             ),
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.generate_bull_rebuttal",
+            "monika.application.graph.nodes.debate.subgraph.generate_bull_rebuttal",
             AsyncMock(
                 return_value={
                     "rebuttal_thesis": "Demand buffer at 1.0850 remains intact above 1.0810 SL.",
@@ -177,7 +177,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
             ),
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.generate_bear_rebuttal",
+            "monika.application.graph.nodes.debate.subgraph.generate_bear_rebuttal",
             AsyncMock(
                 return_value={
                     "rebuttal_thesis": "Generic vague macro caution without numbers.",
@@ -187,7 +187,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
             ),
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.evaluate_debate",
+            "monika.application.graph.nodes.debate.subgraph.evaluate_debate",
             side_effect=_fake_judge,
         ),
     ):
@@ -229,7 +229,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
 
     with (
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.get_client_for_task",
+            "monika.application.graph.nodes.debate.subgraph.get_client_for_task",
             side_effect=lambda role, *_a, **_kw: {
                 "debate_bull": fake_bull,
                 "debate_bear": fake_bear,
@@ -237,7 +237,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
             }.get(role),
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.generate_bull_advocacy",
+            "monika.application.graph.nodes.debate.subgraph.generate_bull_advocacy",
             AsyncMock(
                 return_value={
                     "bull_thesis": "H4 demand holding above 1.0850 with ATR 0.0040.",
@@ -247,7 +247,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
             ),
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.generate_bear_dissent",
+            "monika.application.graph.nodes.debate.subgraph.generate_bear_dissent",
             AsyncMock(
                 return_value={
                     "bear_dissent": "Generic vague macro worry without numbers.",
@@ -257,7 +257,7 @@ async def test_debate_orchestrator_triggers_round2_rebuttal_and_grounding_on_hig
             ),
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.evaluate_debate",
+            "monika.application.graph.nodes.debate.subgraph.evaluate_debate",
             side_effect=_fake_ungrounded_judge,
         ),
     ):

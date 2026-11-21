@@ -116,7 +116,7 @@ class TestReportAndSafeHaven:
     @pytest.mark.asyncio
     async def test_vix_safe_haven_exemption(self):
         """Test that VIX >= 35 skips normal symbols but exempts safe-haven symbols (XAUUSD, USDJPY) with normalization."""
-        from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+        from monika.application.analysis.stages.per_asset import PerAssetStage
 
         stage = PerAssetStage(settings={"trading": {"asset_universe": ["EURUSD", "XAUUSD", "USDJPY"]}})
         mock_session = create_mock_async_session()

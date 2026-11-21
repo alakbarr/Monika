@@ -7,7 +7,7 @@ import os
 import yaml
 from pathlib import Path
 from monika.core.analytics.pricing import cost_usd, get_price, PRICING, OPENROUTER_PRICING_MAP, FREE_TIER_MODELS
-import monika.application.benchmark.pricing as benchmark_pricing
+import monika.core.analytics.pricing as benchmark_pricing
 
 
 def test_pricing_without_cache():

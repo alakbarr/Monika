@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.infrastructure.database.models import PriceOHLCV, StructureBreak

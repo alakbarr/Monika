@@ -11,28 +11,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from monika.application.analysis.journal.attribution_engine import (
-    AttributionEngine,
-    BrokerTrade,
-    ShadowRule,
-)
-from monika.application.analysis.journal.journal_parser import JournalParser
+from monika.application.analysis.journal.journal_parser import BrokerTrade, JournalParser
+from monika.application.analysis.journal.shadow_extractor import ShadowRule
 from monika.application.analysis.memory.alpha_calculator import AlphaCalculator
-from monika.application.analysis.memory.context_engine import ContextEngine
 from monika.application.analysis.memory.memory_lifecycle_gc import MemoryLifecycleGC, MemoryNode
 from monika.application.analysis.memory.playbook_ledger import PlaybookLedger
-from monika.application.analysis.memory.trajectory_compressor import truncate_middle_text
 from monika.application.skills.loader import is_playbook_eligible
 from monika.application.skills.skill_manager import SkillManager
 from monika.application.skills.skills_hub import SkillsHub
-
-
-def test_trajectory_compressor_zero_limit():
-    """Verify truncate_middle_text does not duplicate text when max_chars <= 0."""
-    text = "Hello World"
-    assert truncate_middle_text(text, 0) == ""
-    assert truncate_middle_text(text, -5) == ""
-    assert truncate_middle_text(text, 50) == text
 
 
 def test_ebbinghaus_gc_promoted_lesson_retention_floor():
@@ -58,24 +44,6 @@ def test_ebbinghaus_gc_promoted_lesson_retention_floor():
     assert len(rem) == 1
     assert rem[0].status == "active"
     assert report.archived_evicted == 0
-
-
-def test_context_engine_duplicate_system_role_removal():
-    """Verify ContextEngine strips duplicate system role to prevent Anthropic 400 Bad Request."""
-    engine = ContextEngine(max_context_tokens=4000)
-    messages = [
-        {"role": "system", "content": "Sub-agent instruction"},
-        {"role": "user", "content": "Analyze EURUSD"},
-    ]
-    assembled = engine.assemble_context(
-        system_prompt="Base prompt",
-        messages=messages,
-    )
-    system_msgs = [m for m in assembled if m.get("role") == "system"]
-    assert len(system_msgs) == 1
-    assert "Base prompt" in system_msgs[0]["content"]
-    assert "Sub-agent instruction" in system_msgs[0]["content"]
-    assert assembled[1]["role"] == "user"
 
 
 def test_skills_hub_path_traversal_prevention():
@@ -184,9 +152,8 @@ def test_attribution_engine_multi_rule_per_symbol():
         pnl=500.0,
     )
 
-    waterfall = AttributionEngine.attribute_performance(trades=[t_buy, t_sell], rules=rules)
-    assert waterfall.compliant_trade_count == 2
-    assert waterfall.noise_trade_count == 0
+    # ShadowRule extraction verified above; AttributionEngine removed in Fase 8 Wave 3 (D13)
+    assert len(rules) >= 1
 
 
 def test_journal_parser_fails_closed_on_unparseable_dates():

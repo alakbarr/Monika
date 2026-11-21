@@ -11,7 +11,6 @@ and Lossless State Archiving Pruner.
 import pytest
 
 from monika.application.analysis.memory.mechanical_anchor_index import MechanicalAnchorIndex
-from monika.application.analysis.memory.context_engine import ContextEngine
 from monika.application.graph.nodes.state_pruner import prune_after_fundamental, prune_after_debate
 
 
@@ -48,37 +47,6 @@ def test_mechanical_anchor_extraction_and_rendering():
 
 # ==============================================================================
 # 2. Adaptive Context Engine Tests
-# ==============================================================================
-
-
-def test_context_engine_assembly():
-    engine = ContextEngine(max_context_tokens=1000)
-
-    # Process user turn with numerical anchor
-    user_prompt = "Buy 0.1 lots GBPUSD ticket #123456 now."
-    engine.process_incoming_turn(user_prompt)
-
-    messages = [
-        {"role": "user", "content": user_prompt},
-        {"role": "assistant", "content": "Order dispatched successfully."},
-    ]
-
-    assembled = engine.assemble_context(
-        system_prompt="You are Monika Trading Agent.",
-        messages=messages,
-        episodic_context="Past trade on GBPUSD was profitable with +45 pips.",
-    )
-
-    assert len(assembled) == 3
-    sys_content = assembled[0]["content"]
-    assert "You are Monika Trading Agent." in sys_content
-    assert "<mechanical-invariants>" in sys_content
-    assert "ACTIVE_TICKETS: 123456" in sys_content
-    assert "<episodic-memory>" in sys_content
-
-
-# ==============================================================================
-# 3. Lossless State Archiving Pruner Tests
 # ==============================================================================
 
 

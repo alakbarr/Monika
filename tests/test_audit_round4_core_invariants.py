@@ -277,7 +277,7 @@ def test_decision_log_next_trade_adjustment_retrieval():
 # 9. DEC-01: Specialist Adjudication Coercion Defaults to cancel_setup
 # =========================================================================
 def test_specialist_adjudication_string_coercion_defaults_to_cancel():
-    from monika.application.analysis.schemas.pydantic_schemas import SpecialistAdjudication
+    from monika.application.analysis.schemas import SpecialistAdjudication
 
     raw_str = "H1 SMC conflicts with D1 hawkish macro bias"
     obj = SpecialistAdjudication.model_validate(raw_str)

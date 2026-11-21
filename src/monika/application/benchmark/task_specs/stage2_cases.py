@@ -13,7 +13,7 @@ from typing import Any
 
 from monika.application.analysis.calculators.unified_threshold_calculator import compute_unified_confluence_threshold
 from monika.application.analysis.prefetch.stage2_prefetcher import Stage2DataBundler
-from monika.application.analysis.stages.per_asset_stage import SYMBOL_TO_COT
+from monika.application.analysis.stages.per_asset import SYMBOL_TO_COT
 from monika.application.analysis.tools.tools_definitions import ASSET_RESTRICTED_TOOLS, PER_ASSET_ANALYSIS_TOOLS
 from monika.application.skills.loader import compose_system_prompt
 

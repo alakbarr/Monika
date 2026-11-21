@@ -59,7 +59,11 @@ async def _cmd_benchmark_run(args: Any) -> None:
     """Execute benchmark evaluation across models and tasks."""
     _ensure_benchmark_imported()
     console = cli_main.get_console()
-    from monika.application.benchmark.model_registry import get_candidate_models, get_router_matrix, get_tier_models
+    from monika.infrastructure.providers.runtime_model_registry import (
+        get_candidate_models,
+        get_router_matrix,
+        get_tier_models,
+    )
     from monika.application.benchmark.report import build_report
     from monika.application.benchmark.runner import run_benchmark
     from monika.application.benchmark.task_specs import TASKS

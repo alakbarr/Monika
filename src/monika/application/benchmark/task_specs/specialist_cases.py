@@ -12,7 +12,7 @@ import json
 from typing import Any
 
 from monika.application.analysis.prefetch.stage2_prefetcher import Stage2DataBundler
-from monika.application.analysis.stages.per_asset_stage import (
+from monika.application.analysis.stages.per_asset import (
     SPECIALIST_PROMPTS,
     SYMBOL_TO_COT,
     PerAssetStage,

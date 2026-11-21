@@ -52,7 +52,6 @@
 - [`src/monika/application/analysis`](#folder-srcmonikaapplicationanalysis)
 - [`src/monika/application/analysis/arbitration`](#folder-srcmonikaapplicationanalysisarbitration)
 - [`src/monika/application/analysis/calculators`](#folder-srcmonikaapplicationanalysiscalculators)
-- [`src/monika/application/analysis/context`](#folder-srcmonikaapplicationanalysiscontext)
 - [`src/monika/application/analysis/debate`](#folder-srcmonikaapplicationanalysisdebate)
 - [`src/monika/application/analysis/evaluation`](#folder-srcmonikaapplicationanalysisevaluation)
 - [`src/monika/application/analysis/grounding`](#folder-srcmonikaapplicationanalysisgrounding)
@@ -62,7 +61,6 @@
 - [`src/monika/application/analysis/prefetch/news_digest`](#folder-srcmonikaapplicationanalysisprefetchnewsdigest)
 - [`src/monika/application/analysis/prompt`](#folder-srcmonikaapplicationanalysisprompt)
 - [`src/monika/application/analysis/recursive_harness`](#folder-srcmonikaapplicationanalysisrecursiveharness)
-- [`src/monika/application/analysis/research`](#folder-srcmonikaapplicationanalysisresearch)
 - [`src/monika/application/analysis/schemas`](#folder-srcmonikaapplicationanalysisschemas)
 - [`src/monika/application/analysis/stages`](#folder-srcmonikaapplicationanalysisstages)
 - [`src/monika/application/analysis/stages/per_asset`](#folder-srcmonikaapplicationanalysisstagesperasset)
@@ -83,7 +81,6 @@
 - [`src/monika/application/analysis/validators`](#folder-srcmonikaapplicationanalysisvalidators)
 - [`src/monika/application/analytics`](#folder-srcmonikaapplicationanalytics)
 - [`src/monika/application/backtest`](#folder-srcmonikaapplicationbacktest)
-- [`src/monika/application/backtest/engines`](#folder-srcmonikaapplicationbacktestengines)
 - [`src/monika/application/benchmark`](#folder-srcmonikaapplicationbenchmark)
 - [`src/monika/application/benchmark/task_specs`](#folder-srcmonikaapplicationbenchmarktaskspecs)
 - [`src/monika/application/calibration`](#folder-srcmonikaapplicationcalibration)
@@ -3939,12 +3936,16 @@
     - `solve_risk_parity_erc() -> OptimizationResult` - *Equal Risk Contribution (ERC) via Cyclical Coordinate Descent (Griveau-Billion et al. 2013).*
     - `solve_mean_variance(risk_free_rate: float, max_weight: float) -> OptimizationResult` - *Maximizes Sharpe Ratio under simplex and box constraints.*
     - `solve_turnover_aware(prev_weights: Union[dict[str, float], np.ndarray] | None, churn_penalty: float, lambda_risk: float, ...) -> OptimizationResult` - *Turnover-aware quadratic utility optimizer:*
+    - `solve_hrp() -> OptimizationResult` - *Marcos López de Prado Hierarchical Risk Parity (HRP) solver:*
     - `equal_volatility(returns_df: pd.DataFrame) -> OptimizationResult`
     - `mean_variance(returns_df: pd.DataFrame, risk_free_rate: float, max_weight: float) -> OptimizationResult`
     - `risk_parity(cov_matrix: np.ndarray, symbols: list[str]) -> OptimizationResult`
     - `turnover_aware(expected_returns: np.ndarray, cov_matrix: np.ndarray, current_weights: np.ndarray, ...) -> OptimizationResult`
+    - `hrp(returns_df: pd.DataFrame) -> OptimizationResult`
 - **Top-Level Functions**:
   - `project_vector_bounded_simplex(v: np.ndarray, upper_bounds: np.ndarray) -> np.ndarray`: Project vector v onto the bounded probability simplex: sum(w) = 1, 0 <= w_i <= upper_bounds[i].
+  - `correlation_distance_matrix(corr: np.ndarray) -> np.ndarray`: Compute distance matrix d_ij = sqrt(0.5 * (1 - rho_ij)) in [0, 1].
+  - `compute_hrp_weights(returns_df: pd.DataFrame) -> pd.Series`: Compute optimal HRP portfolio weights as a pd.Series summing to 1.0.
 
 #### `position_math.py` - *Pure position-math helpers shared by risk checks, sizing, and paper accounting.*
 - **Path**: [`src/monika/domain/risk/position_math.py`](src/monika/domain/risk/position_math.py)
@@ -5155,9 +5156,6 @@
   - `emit_analysis_event(event_type: str, payload: Dict[str, Any]) -> None`: Broadcast an analysis pipeline event asynchronously to active listeners.
   - `async emit_analysis_event_async(event_type: str, payload: Dict[str, Any]) -> None`: Coroutine version for explicit awaiting inside async nodes.
 
-#### `macro_pipeline_plugin.py` - *Canonical re-export shim for MacroToAssetPipeline.*
-- **Path**: [`src/monika/application/analysis/macro_pipeline_plugin.py`](src/monika/application/analysis/macro_pipeline_plugin.py)
-
 #### `pipeline_plugin.py` - *Analysis Pipeline Plugin Base Interface.*
 - **Path**: [`src/monika/application/analysis/pipeline_plugin.py`](src/monika/application/analysis/pipeline_plugin.py)
 - **Classes**:
@@ -5232,17 +5230,6 @@
     - `__init__(settings: Dict[str, Any])`
     - `async get_effective_threshold(session: AsyncSession, symbol: str, as_of: Optional[datetime]) -> Tuple[int, str]` - *Returns the effective min_confluence score required for a symbol and the reason.*
 
-#### `cointegration.py` - *Cointegration & Mean-Reversion Analysis for MT5 Commodity and FX Pairs.*
-- **Path**: [`src/monika/application/analysis/calculators/cointegration.py`](src/monika/application/analysis/calculators/cointegration.py)
-- **Classes**:
-  - `class CointegrationResult`
-    - `hedge_ratio() -> float`
-    - `ou_half_life_bars() -> float`
-- **Top-Level Functions**:
-  - `adf_test_approx(series: np.ndarray, max_lags: int) -> Tuple[float, float, dict[str, float]]`: Augmented Dickey-Fuller test with constant drift.
-  - `fit_ornstein_uhlenbeck(spread: np.ndarray, dt: float) -> Tuple[float, float, float]`: Fits discrete AR(1) specification of continuous Ornstein-Uhlenbeck process:
-  - `analyze_pairs_cointegration(series_y: pd.Series | np.ndarray, series_x: pd.Series | np.ndarray) -> CointegrationResult`: Performs Engle-Granger two-step cointegration test between series Y and X:
-
 #### `confluence_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/confluence_calculator.py`](src/monika/application/analysis/calculators/confluence_calculator.py)
 - **Classes**:
@@ -5282,37 +5269,12 @@
   - `fit_gpd_tail(returns: pd.Series | np.ndarray, quantile_threshold: float, significance_sigmas: float) -> TailRiskProfile`: Fits GPD to the negative tail (losses) using Peaks-Over-Threshold.
   - `fit_evt_peaks_over_threshold(returns: pd.Series | np.ndarray, quantile: float, significance_sigmas: float) -> Dict[str, Any]`: Convenience wrapper returning a dictionary format for EVT tail analysis.
 
-#### `factor_ic.py` - *Information Coefficient (IC) Analysis Engine.*
-- **Path**: [`src/monika/application/analysis/calculators/factor_ic.py`](src/monika/application/analysis/calculators/factor_ic.py)
-- **Top-Level Functions**:
-  - `compute_forward_returns(prices: pd.Series, horizon: int) -> pd.Series`: Computes lookahead forward returns: (P_{t+h} - P_t) / P_t.
-  - `compute_factor_ic(factor: pd.Series, forward_returns: pd.Series, method: str) -> float`: Computes point-in-time cross-sectional or longitudinal IC.
-  - `compute_rolling_factor_ic(factor: pd.Series, forward_returns: pd.Series, window: int, ...) -> pd.Series`: Computes rolling Information Coefficient over a lookback window.
-  - `summarize_factor_ic(ic_series: pd.Series) -> Dict[str, float]`: Aggregates a rolling IC series into institutional performance metrics:
-  - `calculate_spearman_rank_ic(factor: pd.Series, forward_returns: pd.Series) -> float`: Public helper for Spearman Rank IC.
-  - `evaluate_factor_predictive_power(factor: pd.Series, prices: pd.Series, forward_bars: int) -> Dict[str, float]`: Evaluates predictive power of a factor series against prices.
-  - `get_adaptive_confluence_multiplier(ic_ir: float) -> float`: Translates an empirical Factor IC IR into an adaptive weighting multiplier.
-
 #### `garch_volatility.py` - *GARCH(1,1) Conditional Volatility Forecasting and Volatility Clustering Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/garch_volatility.py`](src/monika/application/analysis/calculators/garch_volatility.py)
 - **Classes**:
   - `class GarchForecastResult`
   - `class GarchVolatilityEngine`: Fits GARCH(1,1) process to log returns or price series.
     - `estimate_garch11(prices_or_returns: Union[List[float], np.ndarray, pd.Series], is_returns: bool, annualization_factor: float, ...) -> GarchForecastResult` - *Estimate GARCH(p,q) model and forecast 1-step ahead conditional volatility.*
-
-#### `hierarchical_risk_parity.py` - *Hierarchical Risk Parity (HRP) Multi-Asset Allocation Engine.*
-- **Path**: [`src/monika/application/analysis/calculators/hierarchical_risk_parity.py`](src/monika/application/analysis/calculators/hierarchical_risk_parity.py)
-- **Top-Level Functions**:
-  - `correlation_distance_matrix(corr: np.ndarray) -> np.ndarray`: Computes distance matrix: d_ij = sqrt(0.5 * (1 - rho_ij)).
-  - `compute_hrp_weights(returns_df: pd.DataFrame) -> pd.Series`: Computes optimal HRP portfolio weights from asset returns DataFrame.
-
-#### `hmm_regime.py` - *Hidden Markov Model (HMM) Market Regime Switching Classifier (Async & Sync).*
-- **Path**: [`src/monika/application/analysis/calculators/hmm_regime.py`](src/monika/application/analysis/calculators/hmm_regime.py)
-- **Classes**:
-  - `class HMMRegimeClassifier`: Quantitative 3-State Hidden Markov Model Classifier.
-    - `__init__(n_components: int, random_state: int)`
-    - `fit_predict_features(returns: np.ndarray, ranges: np.ndarray) -> Dict[str, Any]` - *Fit 3-state HMM on log returns and relative bar ranges.*
-    - `async classify_from_ohlcv(session: AsyncSession, symbol: str, timeframe: str, ...) -> Dict[str, Any]` - *Pull recent OHLCV bars from database and perform HMM regime switching inference.*
 
 #### `intraday_level_optimizer.py`
 - **Path**: [`src/monika/application/analysis/calculators/intraday_level_optimizer.py`](src/monika/application/analysis/calculators/intraday_level_optimizer.py)
@@ -5327,16 +5289,6 @@
   - `generate_concrete_bracket_options(symbol: str, current_price: float, atr: float, ...) -> Dict[str, Any]`: Generates concrete, mathematically verified SL/TP bracket options.
   - `resolve_bracket_choice(choice: Optional[str], bracket_options: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]`: Normalizes a bracket choice identifier and extracts the matching pre-computed bracket.
   - `format_invariants_for_prompt(invariants: Dict[str, Any]) -> str`: Renders pre-computed invariants into a dense telegraphic prompt block.
-
-#### `leading_indicator_mapper.py` - *Macro Leading Indicator Mapper & Nowcasting Engine.*
-- **Path**: [`src/monika/application/analysis/calculators/leading_indicator_mapper.py`](src/monika/application/analysis/calculators/leading_indicator_mapper.py)
-- **Classes**:
-  - `class EvidencePoint`
-  - `class NowcastResult`
-  - `class LeadingIndicatorMapper`: Quantitative mapper translating upstream components to macro nowcast predictions.
-    - `nowcast_pce(cpi_core_mom: Optional[float], ppi_core_mom: Optional[float], ppi_airfares_mom: Optional[float], ...) -> NowcastResult` - *Projects Core PCE MoM from CPI and PPI components.*
-    - `nowcast_nfp(adp_change_k: Optional[float], jobless_claims_4w_avg_k: Optional[float], continuing_claims_k: Optional[float], ...) -> NowcastResult` - *Projects Non-Farm Payrolls (NFP) print from labor market leading indicators.*
-    - `evaluate_generic_release(event_name: str, consensus_value: float, leading_indicators: List[Dict[str, Any]], ...) -> NowcastResult` - *Generic, asset-agnostic nowcasting evaluator for ANY macro release.*
 
 #### `liquidity_sweep_detector.py`
 - **Path**: [`src/monika/application/analysis/calculators/liquidity_sweep_detector.py`](src/monika/application/analysis/calculators/liquidity_sweep_detector.py)
@@ -5354,14 +5306,6 @@
 - **Top-Level Functions**:
   - `async calculate_macro_priced_in_baseline(session: AsyncSession, as_of: Optional[datetime]) -> dict[str, Any]`: Mirror dari calculate_priced_in_subscores() di Stage 2, tapi untuk level MACRO.
 
-#### `options_volatility_hedging.py` - *Options Implied Volatility Surface & Spot Delta-Hedging Calculator (Async & Sync).*
-- **Path**: [`src/monika/application/analysis/calculators/options_volatility_hedging.py`](src/monika/application/analysis/calculators/options_volatility_hedging.py)
-- **Classes**:
-  - `class OptionsVolatilityHedgingEngine`: Institutional Options & Volatility Hedging Desk Engine.
-    - `calculate_greeks(spot: float, strike: float, time_to_maturity_years: float, ...) -> Dict[str, float]` - *Garman-Kohlhagen analytical pricing and Greeks for FX/Equity options.*
-    - `construct_iv_surface(spot: float, atm_vol: float, risk_reversal_25d: float, ...) -> Dict[str, Any]` - *Constructs a 3-point FX implied volatility smile:*
-    - `compute_spot_delta_hedge(positions: List[Dict[str, Any]], spot_price: float, contract_size: float) -> Dict[str, Any]` - *Given a list of option positions, calculates total portfolio delta*
-
 #### `quant_plateau_optimizer.py` - *Quant Plateau Optimizer: Anti-Overfitting Parameter Optimization Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/quant_plateau_optimizer.py`](src/monika/application/analysis/calculators/quant_plateau_optimizer.py)
 - **Classes**:
@@ -5374,45 +5318,6 @@
     - `__init__(param_space: List[ParameterSpec], n_trials: int, n_neighbors_per_candidate: int, ...)`
     - `async optimize(eval_fn: Callable[[Dict[str, Any]], Awaitable[Dict[str, Any]]]) -> PlateauOptimizationResult` - *Executes plateau optimization.*
 
-#### `quantlib_core.py` - *Core quantitative finance mathematics and statistical validation primitives.*
-- **Path**: [`src/monika/application/analysis/calculators/quantlib_core.py`](src/monika/application/analysis/calculators/quantlib_core.py)
-- **Classes**:
-  - `class DeflatedSharpeResult`
-  - `class PBOResult`
-  - `class KupiecPOFResult`
-  - `class ChristoffersenResult`
-  - `class QuantLibCore`: Namespace for Monika Institutional Quantitative Finance Primitives.
-- **Top-Level Functions**:
-  - `expected_maximum_sharpe(n_trials: int, trial_sharpe_std: float) -> float`: Expected maximum Sharpe ratio across n_trials independent strategies.
-  - `probabilistic_sharpe_ratio(observed_sharpe: float, n_observations: int, benchmark_sharpe: float, ...) -> float`: Computes the probability that true Sharpe ratio exceeds benchmark_sharpe.
-  - `deflated_sharpe_ratio(observed_sharpe: float, n_trials: int, n_observations: int, ...) -> DeflatedSharpeResult`: Deflates observed Sharpe ratio by the number of independent trials searched.
-  - `probability_of_backtest_overfitting(matrix_returns: np.ndarray, n_blocks: int) -> PBOResult`: Computes Probability of Backtest Overfitting (PBO) via CSCV.
-  - `combinatorial_purged_splits(n_samples: int, n_splits: int, n_test_splits: int, ...) -> Generator[Tuple[np.ndarray, np.ndarray], None, None]`: Generates train/test index splits with Purging and Embargo.
-  - `detect_boundary_leakage(train_idx: np.ndarray, test_idx: np.ndarray, max_horizon: int) -> bool`: Returns True if any training bar falls within max_horizon bars of test set boundary.
-  - `fixed_slippage(price: float, side: str, bps: float) -> float`: Fixed basis point slippage model for orders < 0.5% of ADV.
-  - `linear_impact(price: float, side: str, volume: float, ...) -> float`: Linear market impact model for intermediate order sizes (0.5% - 5% ADV).
-  - `sqrt_impact(price: float, side: str, volume: float, ...) -> float`: Square-root market impact power-law model for institutional orders (> 5% ADV).
-  - `black_scholes_price(spot: float, strike: float, t_years: float, ...) -> float`: Black-Scholes-Merton European option analytical pricing.
-  - `black_scholes_greeks(spot: float, strike: float, t_years: float, ...) -> Dict[str, float]`: Analytical Black-Scholes Greeks: Delta, Gamma, Vega, Theta, Rho.
-  - `implied_volatility_solver(market_price: float, spot: float, strike: float, ...) -> Optional[float]`: Inverts Black-Scholes formula using pure Python Brent-Dekker solver.
-  - `gaussian_copula_cdf(u: float, v: float, rho: float) -> float`: Bivariate Gaussian copula CDF using Drezner-Wesolowsky bivariate normal approximation.
-  - `frank_copula_cdf(u: float, v: float, theta: float) -> float`: Bivariate Frank Archimedean copula CDF.
-  - `clayton_copula_cdf(u: float, v: float, theta: float) -> float`: Bivariate Clayton lower tail-dependence copula CDF.
-  - `gumbel_copula_cdf(u: float, v: float, theta: float) -> float`: Bivariate Gumbel upper tail-dependence copula CDF.
-  - `kupiec_pof_test(exceptions: int, total_observations: int, target_alpha: float, ...) -> KupiecPOFResult`: Kupiec Proportion of Failures (POF) unconditional coverage likelihood-ratio test.
-  - `christoffersen_test(exception_series: np.ndarray, significance_level: float) -> ChristoffersenResult`: Christoffersen test for independence of consecutive VaR exceptions.
-  - `basel_traffic_light(exceptions: int, n_observations: int, target_alpha: float) -> str`: Basel Committee traffic light framework (Green / Yellow / Red).
-  - `student_t_copula_tail_dependence(df: float, correlation: float) -> float`: Computes symmetric tail dependence coefficient for bivariate Student-t copula.
-
-#### `regime_classifier.py` - *Compatibility shim: Technical regime classifier.*
-- **Path**: [`src/monika/application/analysis/calculators/regime_classifier.py`](src/monika/application/analysis/calculators/regime_classifier.py)
-
-#### `rolling_correlation_calculator.py` - *Rolling Cross-Asset Correlation & Macro Regime Decoupling Calculator.*
-- **Path**: [`src/monika/application/analysis/calculators/rolling_correlation_calculator.py`](src/monika/application/analysis/calculators/rolling_correlation_calculator.py)
-- **Top-Level Functions**:
-  - `async compute_rolling_correlation(session: AsyncSession, symbol_a: str, symbol_b: str, ...) -> Dict[str, Any]`: Computes rolling Pearson r correlation and statistical z-score between two symbols.
-  - `async compute_macro_cross_asset_matrix(session: AsyncSession, window_days: int) -> Dict[str, Any]`: Computes multi-asset correlation matrix and key macro pairs (Gold/DXY, Gold/10Y, Oil Spread).
-
 #### `seasonality.py` - *Seasonality & Calendar Tendency Calculator.*
 - **Path**: [`src/monika/application/analysis/calculators/seasonality.py`](src/monika/application/analysis/calculators/seasonality.py)
 - **Classes**:
@@ -5424,21 +5329,6 @@
 - **Path**: [`src/monika/application/analysis/calculators/stage1_priced_in.py`](src/monika/application/analysis/calculators/stage1_priced_in.py)
 - **Top-Level Functions**:
   - `calculate_stage1_priced_in_baseline(symbol: str, cot_percentile: float, retail_sentiment: Optional[float], ...) -> dict`
-
-#### `symbol_fact_bundle.py` - *Symbol Fact Bundle — Pre-computed, immutable-friendly market fact snapshot.*
-- **Path**: [`src/monika/application/analysis/calculators/symbol_fact_bundle.py`](src/monika/application/analysis/calculators/symbol_fact_bundle.py)
-- **Classes**:
-  - `class SymbolFactBundle`: Immutable pre-computed snapshot of symbol facts and cached prompt prefixes.
-- **Top-Level Functions**:
-  - `async build_symbol_fact_bundle(session: Any, symbol: str, fact_sheet: Any, ...) -> SymbolFactBundle`: Builds and caches a SymbolFactBundle for a given symbol.
-
-#### `taylor_rule.py` - *Taylor Rule Implied Policy Rate Calculator.*
-- **Path**: [`src/monika/application/analysis/calculators/taylor_rule.py`](src/monika/application/analysis/calculators/taylor_rule.py)
-- **Classes**:
-  - `class TaylorRuleResult`
-  - `class TaylorRuleCalculator`: Computes Taylor Rule equilibrium rate benchmarks.
-    - `calculate_fed_taylor_rule(actual_effr: float, current_inflation: float, r_star: float, ...) -> TaylorRuleResult` - *Calculates Fed Taylor Rule implied rate:*
-    - `calculate_central_bank_taylor_rule(central_bank: str, actual_rate: float, current_inflation: float, ...) -> TaylorRuleResult` - *Calculates Taylor Rule using calibrated parameters for specified central bank.*
 
 #### `technical_regime_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/technical_regime_calculator.py`](src/monika/application/analysis/calculators/technical_regime_calculator.py)
@@ -5454,13 +5344,6 @@
     - `calculate_skew_from_quantiles(quantiles: Dict[str, Union[List[float], float]], current_price: Optional[float]) -> Dict[str, Any]` - *Hitung skew ratio dari kamus kuantil TimesFM.*
     - `get_sizing_multiplier(alpha_result: Dict[str, Any], direction: str) -> float` - *Hitung pengali ukuran posisi (sizing multiplier) berdasarkan konfluensi arah trade vs skewness TimesFM.*
     - `format_for_prompt(alpha_result: Dict[str, Any]) -> str` - *Format hasil kalkulasi TimesFM alpha untuk diinjeksi ke prompt Stage 2.*
-
-#### `timesfm_residual_validator.py` - *TimesFM Residual Analysis & White Noise Validation Engine.*
-- **Path**: [`src/monika/application/analysis/calculators/timesfm_residual_validator.py`](src/monika/application/analysis/calculators/timesfm_residual_validator.py)
-- **Classes**:
-  - `class ResidualValidationResult`
-  - `class TimesFMResidualValidator`: Evaluates forecast residuals of TimesFM models.
-    - `validate_residuals(actual_series: Union[List[float], np.ndarray, pd.Series], predicted_series: Union[List[float], np.ndarray, pd.Series], lags: Optional[List[int]], ...) -> ResidualValidationResult` - *Calculates diagnostic statistics on residual series: e_t = actual_t - predicted_t.*
 
 #### `unified_threshold_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/unified_threshold_calculator.py`](src/monika/application/analysis/calculators/unified_threshold_calculator.py)
@@ -5499,15 +5382,6 @@
 - **Top-Level Functions**:
   - `async compute_anchored_vwap(session: AsyncSession, symbol: str, as_of: Optional[datetime], ...) -> dict`: Compute Anchored VWAP with flexible anchor points: session, weekly_low, weekly_high, swing_low, custom.
   - `async compute_volume_profile(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`: NOTE: MT5 FX/CFD 'volume' is broker TICK volume (no consolidated OTC
-
-### Folder: `src/monika/application/analysis/context` <a id="folder-srcmonikaapplicationanalysiscontext"></a>
-
-#### `data_compactor.py`
-- **Path**: [`src/monika/application/analysis/context/data_compactor.py`](src/monika/application/analysis/context/data_compactor.py)
-- **Top-Level Functions**:
-  - `compact_ohlcv_bars(bars: Iterable[Any]) -> str`: Serializes OHLCV bars into a compact columnar table string.
-  - `compact_indicators(indicators: Iterable[Any]) -> str`: Serializes technical indicators into a compact columnar table string.
-  - `compact_market_structure(ohlcv_bars: Optional[Iterable[Any]], indicators: Optional[Iterable[Any]]) -> str`: Combines compact OHLCV bars and technical indicators into high-density text.
 
 ### Folder: `src/monika/application/analysis/debate` <a id="folder-srcmonikaapplicationanalysisdebate"></a>
 
@@ -5553,13 +5427,6 @@
 - **Top-Level Functions**:
   - `async analyze_risk_conservative_llm(client: BaseLLMClient, symbol: str, strict_context: dict) -> dict`
 
-#### `debate_orchestrator.py` - *Dialectical Multi-Agent Debate Orchestrator.*
-- **Path**: [`src/monika/application/analysis/debate/debate_orchestrator.py`](src/monika/application/analysis/debate/debate_orchestrator.py)
-- **Classes**:
-  - `class DebateOrchestrator`: Coordinates multi-agent dialectical deliberation (Bull vs Bear vs Judge).
-    - `__init__(settings: Optional[dict[str, Any]]) -> None`
-    - `async run_symbol_debate(symbol: str, market_data: Optional[dict[str, Any]], session: Optional[AsyncSession]) -> dict[str, Any]` - *Execute an ad-hoc dialectical debate session for a given symbol.*
-
 #### `deterministic_risk.py` - *Deterministic (non-LLM) risk personas.*
 - **Path**: [`src/monika/application/analysis/debate/deterministic_risk.py`](src/monika/application/analysis/debate/deterministic_risk.py)
 - **Top-Level Functions**:
@@ -5567,16 +5434,6 @@
   - `analyze_risk_aggressive(ctx: dict, min_rr_ratio: float) -> dict`
   - `analyze_risk_neutral(ctx: dict, min_rr_ratio: float) -> dict`
   - `make_portfolio_decision_deterministic(risk_debate_states: dict) -> dict`
-
-#### `discussion_engine.py` - *General-Purpose Discussion Council & Multi-Agent Deliberation Engine.*
-- **Path**: [`src/monika/application/analysis/debate/discussion_engine.py`](src/monika/application/analysis/debate/discussion_engine.py)
-- **Classes**:
-  - `class DiscussionMessage`
-  - `class DiscussionOutcome`
-  - `class DiscussionCouncil`: Orchestrates round-robin or dynamic deliberation among diverse specialized agents.
-    - `__init__(participants: List[Dict[str, Any]], llm_caller: Optional[Callable[[Dict[str, Any], List[Dict[str, Any]]], str]], max_rounds: int, ...)` - *Args:*
-    - `run_discussion(topic: str, initial_context: Optional[str], synthesizer_name: Optional[str]) -> DiscussionOutcome` - *Execute synchronous council discussion with delta watermarks and pass detection.*
-    - `async run_discussion_async(topic: str, initial_context: Optional[str], synthesizer_name: Optional[str]) -> DiscussionOutcome` - *Asynchronous execution on executor.*
 
 #### `exact_decimal_math.py` - *Exact Decimal Financial Arithmetic Engine.*
 - **Path**: [`src/monika/application/analysis/debate/exact_decimal_math.py`](src/monika/application/analysis/debate/exact_decimal_math.py)
@@ -5704,33 +5561,10 @@
     - `__init__(ledger: Optional[ProvenanceLedger], strict: bool)`
     - `sanitize_payload(payload: Dict[str, Any], text_fields: Optional[Sequence[str]]) -> Tuple[Dict[str, Any], List[float], bool]` - *Sanitizes text fields in a payload by redacting ungrounded numeric figures.*
 
-#### `surgical_redaction.py` - *Surgical Redaction & Provenance Repair Engine.*
-- **Path**: [`src/monika/application/analysis/grounding/surgical_redaction.py`](src/monika/application/analysis/grounding/surgical_redaction.py)
-- **Top-Level Functions**:
-  - `redacted_release(text: str, unverified_figures: List[Union[float, DeclaredFigure]], placeholder: str) -> str`: Surgically redacts unverified numeric values from output text.
-  - `repair_provenance(text: str, ledger: ProvenanceLedger, tolerance: float) -> Tuple[str, int]`: Scans text for figures that have slight rounding drift from the ledger
-
 ### Folder: `src/monika/application/analysis/journal` <a id="folder-srcmonikaapplicationanalysisjournal"></a>
 
 #### `__init__.py`
 - **Path**: [`src/monika/application/analysis/journal/__init__.py`](src/monika/application/analysis/journal/__init__.py)
-
-#### `attribution_engine.py` - *Delta-PnL Waterfall Attribution Engine.*
-- **Path**: [`src/monika/application/analysis/journal/attribution_engine.py`](src/monika/application/analysis/journal/attribution_engine.py)
-- **Classes**:
-  - `class WaterfallAttribution`
-  - `class AttributionEngine`: Calculates exact arithmetic PnL attribution comparing real trades to shadow rules.
-    - `attribute_performance(trades: List[BrokerTrade], rules: List[ShadowRule]) -> WaterfallAttribution`
-
-#### `behavioral_diagnostics.py` - *Automated trader psychological & behavioral bias quantification.*
-- **Path**: [`src/monika/application/analysis/journal/behavioral_diagnostics.py`](src/monika/application/analysis/journal/behavioral_diagnostics.py)
-- **Classes**:
-  - `class BehavioralDiagnosis`
-  - `class BehavioralDiagnosticsEngine`: Diagnoses human cognitive biases directly from historical trade records.
-    - `calculate_disposition_effect(trades: List[BrokerTrade]) -> Tuple[float, str]` - *Calculates ratio of avg holding duration: losing trades vs winning trades.*
-    - `calculate_overtrading_drag(trades: List[BrokerTrade]) -> Tuple[float, str]` - *Compares daily PnL on high-activity days (trades > 75th percentile) vs calm days.*
-    - `calculate_price_anchoring(trades: List[BrokerTrade]) -> Tuple[float, str]` - *Measures clustering around integer/round psychological prices across asset scales.*
-    - `diagnose(trades: List[BrokerTrade]) -> BehavioralDiagnosis`
 
 #### `journal_parser.py` - *Multi-broker trade statement parser with resilient encoding and format detection.*
 - **Path**: [`src/monika/application/analysis/journal/journal_parser.py`](src/monika/application/analysis/journal/journal_parser.py)
@@ -5809,15 +5643,6 @@
     - `async get_macro_state_summary(session: AsyncSession) -> str` - *Fetch ultra-compact 1-line tag of ongoing geopolitical & institutional macro states for Layer 1.*
     - `async maintain_weekly_chronicle_consolidation(session: AsyncSession, force: bool, as_of: Optional[datetime]) -> Dict[str, Any]` - *Executes cognitive memory consolidation (Monday morning schedule):*
     - `async maintain_chronicle_lifecycle(session: AsyncSession, as_of: Optional[datetime]) -> Dict[str, Any]` - *Routine maintenance lifecycle called by database cleanup (cleanup.py):*
-
-#### `context_engine.py` - *Adaptive Pluggable Context Engine.*
-- **Path**: [`src/monika/application/analysis/memory/context_engine.py`](src/monika/application/analysis/memory/context_engine.py)
-- **Classes**:
-  - `class ContextEngine`: Adaptive lifecycle coordinator for model context compilation.
-    - `__init__(max_context_tokens: int, compressor: Optional[TrajectoryCompressor])`
-    - `process_incoming_turn(user_text: str) -> Dict[str, Any]` - *Hook called before LLM invocation: extracts numeric facts into anchor index.*
-    - `assemble_context(system_prompt: str, messages: List[Dict[str, Any]], episodic_context: Optional[str], ...) -> List[Dict[str, Any]]` - *Assembles balanced, token-budgeted messages payload for LLM invocation.*
-    - `clear() -> None`
 
 #### `counterfactual_simulator.py` - *Counterfactual Simulator for Strategy Playbooks.*
 - **Path**: [`src/monika/application/analysis/memory/counterfactual_simulator.py`](src/monika/application/analysis/memory/counterfactual_simulator.py)
@@ -6009,20 +5834,6 @@
     - `get_level1_playbook(symbol: str) -> Optional[str]` - *Level 1: Load symbol-specific or asset-class playbook.*
     - `get_level2_reference(topic: str) -> Optional[str]` - *Level 2: Load granular tactical micro-reference on-demand.*
 
-#### `prompt_cache_boundary.py` - *Prompt Cache Boundary & Stable Prefix Registry.*
-- **Path**: [`src/monika/application/analysis/memory/prompt_cache_boundary.py`](src/monika/application/analysis/memory/prompt_cache_boundary.py)
-- **Classes**:
-  - `class PromptCacheProfile`
-  - `class CacheBoundaryPlan`
-  - `class PromptCacheBoundaryPlanner`: Class interface for deterministic prompt cache boundary planning.
-    - `__init__(profile: Optional[PromptCacheProfile])`
-    - `register_stable_prefix(name: str, prefix_text: str) -> None`
-    - `plan_boundaries(messages: List[Dict[str, Any]], provider: str) -> CacheBoundaryPlan`
-- **Top-Level Functions**:
-  - `register_stable_prefix(prefix_text: str) -> None`: Registers a reusable static text block (e.g. trading soul, invariant rules).
-  - `find_stable_prefix(content: str) -> Optional[str]`: Finds the longest registered prefix that matches the beginning of content.
-  - `plan_prompt_cache_boundaries(messages: List[Dict[str, Any]], provider: str) -> List[Dict[str, Any]]`: Scans a message list and injects ephemeral cache markers at appropriate boundaries.
-
 #### `reflector.py`
 - **Path**: [`src/monika/application/analysis/memory/reflector.py`](src/monika/application/analysis/memory/reflector.py)
 - **Classes**:
@@ -6057,16 +5868,6 @@
     - `save_trajectory(messages: List[Dict[str, Any]]) -> Optional[Path]` - *Appends formatted trajectory to a JSONL file with exclusive write lock.*
 - **Top-Level Functions**:
   - `convert_scratchpad_to_think(content: str) -> str`: Normalizes internal scratchpad and reasoning tags to standard <think> tags
-
-#### `skill_ast_audit.py` - *Static AST Security Audit and Structural Linter for Skills & Playbooks.*
-- **Path**: [`src/monika/application/analysis/memory/skill_ast_audit.py`](src/monika/application/analysis/memory/skill_ast_audit.py)
-- **Classes**:
-  - `class AstAuditViolation`
-  - `class AstAuditReport`
-    - `has_critical_violations() -> bool`
-  - `class SkillAstAuditor`: Performs static syntax and security checks on skill code snippets.
-    - `__init__(max_complexity: int, max_depth: int)`
-    - `audit_code(code_str: str) -> AstAuditReport` - *Audit a python string. Returns AstAuditReport.*
 
 #### `skill_crystallizer.py`
 - **Path**: [`src/monika/application/analysis/memory/skill_crystallizer.py`](src/monika/application/analysis/memory/skill_crystallizer.py)
@@ -6117,17 +5918,6 @@
     - `get_latest_version(skill_id: str) -> Optional[ShaLedgerBlock]` - *Retrieve most recent block for a skill.*
     - `get_version_by_hash(block_hash: str) -> Optional[ShaLedgerBlock]` - *Retrieve historical block by its full or 12-char prefix hash.*
 
-#### `trajectory_compressor.py` - *Trajectory Compressor for Fine-Tuning & Offline Evaluation.*
-- **Path**: [`src/monika/application/analysis/memory/trajectory_compressor.py`](src/monika/application/analysis/memory/trajectory_compressor.py)
-- **Classes**:
-  - `class TrajectoryCompressionConfig`: Configuration options for trajectory compaction.
-  - `class DatasetTrajectoryCompressor`: Compresses conversation trajectories to fit model context windows for fine-tuning.
-    - `__init__(config: Optional[TrajectoryCompressionConfig])`
-    - `compress(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Compresses a sequence of messages into the configured token budget.*
-    - `compress_jsonl_file(input_path: Path | str, output_path: Path | str) -> Dict[str, int]` - *Reads a JSONL file of trajectories, compresses each trajectory, and writes to output.*
-- **Top-Level Functions**:
-  - `truncate_middle_text(text: str, max_chars: int) -> str`: Head + tail truncation for verbose text or tool outputs.
-
 #### `working_scratchpad.py` - *Provides an isolated working memory canvas where the LLM can record, verify, and update*
 - **Path**: [`src/monika/application/analysis/memory/working_scratchpad.py`](src/monika/application/analysis/memory/working_scratchpad.py)
 - **Classes**:
@@ -6160,9 +5950,6 @@
 - **Top-Level Functions**:
   - `clear_cache()`: Clear in-memory preprocessor cache upon breaking news or market shifts.
   - `clear_macro_cache()`: Invalidate all cached macro preprocessor outputs on breaking news.
-
-#### `news_digest.py` - *Backward-compatible facade for news digest prefetching and processing.*
-- **Path**: [`src/monika/application/analysis/prefetch/news_digest.py`](src/monika/application/analysis/prefetch/news_digest.py)
 
 #### `pipeline.py` - *Unified Prefetch Pipeline.*
 - **Path**: [`src/monika/application/analysis/prefetch/pipeline.py`](src/monika/application/analysis/prefetch/pipeline.py)
@@ -6434,24 +6221,6 @@
     - `load_from_directory(source_dir: Path | str, spec: SurfaceSpec) -> HarnessTree` - *Scans a directory for surface files, assembling a validated HarnessTree.*
     - `build_baseline_tree(system_prompt: Optional[str], guardrails: Optional[str], memory: Optional[str], ...) -> HarnessTree` - *Constructs a standard baseline tree for Monika with production defaults.*
 
-### Folder: `src/monika/application/analysis/research` <a id="folder-srcmonikaapplicationanalysisresearch"></a>
-
-#### `__init__.py` - *Macro playbooks and research runners.*
-- **Path**: [`src/monika/application/analysis/research/__init__.py`](src/monika/application/analysis/research/__init__.py)
-
-#### `macro_playbook_runner.py` - *Scheduled Macro Research Playbook Runner.*
-- **Path**: [`src/monika/application/analysis/research/macro_playbook_runner.py`](src/monika/application/analysis/research/macro_playbook_runner.py)
-- **Classes**:
-  - `class PlaybookMetadata`
-  - `class SymbolVerdict`
-  - `class VerdictDelta`
-  - `class MacroPlaybookRunner`: Loads, executes, and parses structured verdicts from macro playbooks.
-    - `__init__(session: Optional[AsyncSession], settings: Optional[dict]) -> None`
-    - `parse_playbook_file(file_path: Path | str) -> tuple[PlaybookMetadata, str]` - *Reads a markdown playbook, extracts YAML frontmatter and template body.*
-    - `parse_verdicts_from_text(text: str) -> dict[str, SymbolVerdict]` - *Parses verdicts formatted as:*
-    - `async compute_and_persist_deltas(playbook_name: str, current_verdicts: dict[str, SymbolVerdict]) -> list[VerdictDelta]` - *Compares new verdicts with previous snapshot in DB and saves deltas.*
-    - `async execute_playbook(playbook_path: Path | str) -> dict[str, Any]` - *High-level pipeline: loads playbook template, fetches real-time data,*
-
 ### Folder: `src/monika/application/analysis/schemas` <a id="folder-srcmonikaapplicationanalysisschemas"></a>
 
 #### `__init__.py` - *Monika Analysis Schemas Package.*
@@ -6504,12 +6273,6 @@
   - `coerce_float(v: Any, default: Optional[float]) -> Optional[float]`: Safely coerces strings, percentages, numbers, and common LLM non-numeric strings
   - `coerce_optional_float(value: Any) -> Optional[float]`: Coerce value to float or None (rejects bool, NaN, Inf, and unparseable strings).
   - `coerce_int(v: Any, default: Optional[int]) -> Optional[int]`: Safely coerces strings (e.g. '8', '8/10', '8.0', 'N/A') into int or None.
-
-#### `pydantic_schemas.py` - *Monika Analysis Schemas Facade.*
-- **Path**: [`src/monika/application/analysis/schemas/pydantic_schemas.py`](src/monika/application/analysis/schemas/pydantic_schemas.py)
-
-#### `schemas.py` - *Deprecated module: import directly from monika.application.analysis.schemas instead.*
-- **Path**: [`src/monika/application/analysis/schemas/schemas.py`](src/monika/application/analysis/schemas/schemas.py)
 
 #### `strict_schema.py` - *OpenAI Strict Mode Schema Converters and Pydantic Ref-inliners.*
 - **Path**: [`src/monika/application/analysis/schemas/strict_schema.py`](src/monika/application/analysis/schemas/strict_schema.py)
@@ -6579,16 +6342,6 @@
     - `__init__(settings: dict)` - *Args:*
     - `async run(session: AsyncSession, forced: bool, weekend_btc_only_mode: bool, ...) -> Optional[dict]` - *Mengeksekusi analisis fundamental.*
     - `async patch_brief(session: AsyncSession, catalyst_text: str, catalyst_type: str, ...) -> Optional[FundamentalBrief]` - *Surgical Macro Delta Revision (Tier 2).*
-
-#### `fundamental_stage_recovery.py` - *Tier-2 Heuristic Brief Recovery Engine for Stage 1 Fundamental Analysis.*
-- **Path**: [`src/monika/application/analysis/stages/fundamental_stage_recovery.py`](src/monika/application/analysis/stages/fundamental_stage_recovery.py)
-- **Top-Level Functions**:
-  - `recover_fundamental_brief_from_text(final_text: str, context: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]`: Attempts heuristic recovery of a valid FundamentalBrief from final LLM text.
-
-#### `per_asset_stage.py` - *Tahap Analisis Per-Aset (Tahap 2) - Backward-Compatible Facade.*
-- **Path**: [`src/monika/application/analysis/stages/per_asset_stage.py`](src/monika/application/analysis/stages/per_asset_stage.py)
-- **Classes**:
-  - `class PerAssetStage(PerAssetRunner)`: Eksekutor Tahap 2: Menghasilkan keputusan trading (BUY/SELL/WAIT) per aset.
 
 #### `preflight_gate.py` - *Two-Tier Pre-Flight Turn Gate.*
 - **Path**: [`src/monika/application/analysis/stages/preflight_gate.py`](src/monika/application/analysis/stages/preflight_gate.py)
@@ -6909,16 +6662,6 @@
 - **Classes**:
   - `class SMTDivergenceStrategy(EdgeStrategy)`
     - `async evaluate(session, symbol: str, settings: dict, ...) -> EdgeSignal`
-
-#### `strategy_plugin.py` - *Strategy Plugin Specification for Monika Trading Harness (Phase 3c).*
-- **Path**: [`src/monika/application/analysis/strategies/strategy_plugin.py`](src/monika/application/analysis/strategies/strategy_plugin.py)
-- **Classes**:
-  - `class StrategyPlugin(TradingPlugin, ABC)`: Contract for pluggable quantitative alpha strategies in Monika.
-    - `__init__()`
-    - `get_strategy_class() -> Type[EdgeStrategy]` - *Return the EdgeStrategy class implemented by this plugin.*
-    - `async on_register(container: Any, event_bus: Any) -> None` - *Auto-register the strategy class into StrategyRegistry upon plugin load.*
-- **Top-Level Functions**:
-  - `wrap_strategy_as_plugin(strategy_cls: Type[EdgeStrategy]) -> StrategyPlugin`: Convenience factory to wrap an existing EdgeStrategy class into a StrategyPlugin.
 
 #### `tokyo_range_fade.py` - *Tokyo Range Fade Strategy.*
 - **Path**: [`src/monika/application/analysis/strategies/tokyo_range_fade.py`](src/monika/application/analysis/strategies/tokyo_range_fade.py)
@@ -8404,6 +8147,8 @@
     - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
   - `class GetBrokerExpensesSummaryHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+  - `class GetDecisionQualityReportHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_get_trade_history(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
   - `async handle_get_trade_details(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
@@ -8412,6 +8157,7 @@
   - `async handle_query_signal_performance(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Query trade signals joined with execution outcomes with flexible filters (confidence, outcome, days).
   - `async handle_get_pnl_summary(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Aggregate total profit/loss (real and paper) across today, this week, this month, and all-time.
   - `async handle_get_broker_expenses_summary(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Aggregates broker expenses (commissions, swap charges, and financing fees) over a specified period (default 30 days).
+  - `async handle_get_decision_quality_report(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Evaluate recent AssetAnalysis decisions (WAIT-regret, capital preservation, Brier score).
 
 #### `registry.py` - *ToolRegistry registration logic for trade intelligence tools.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/registry.py`](src/monika/application/analysis/tools/handlers/trade_intel/registry.py)
@@ -8613,11 +8359,6 @@
   - `class CrossTimeframeConfirmationGate`: Validates that intraday entry decisions (BUY / SELL) are confirmed by higher timeframes (H4 and H1).
     - `verify_htf_alignment(decision: str, data_bundle: Dict[str, Any], symbol: str, ...) -> Tuple[bool, str, Dict[str, Any]]` - *Verify if decision ('buy' or 'sell') aligns with H4 and H1 structures.*
 
-#### `float_coercion.py`
-- **Path**: [`src/monika/application/analysis/validators/float_coercion.py`](src/monika/application/analysis/validators/float_coercion.py)
-- **Top-Level Functions**:
-  - `coerce_float(value: Any, default: float) -> float`: Coerce value to float with a safe fallback default.
-
 #### `fundamental_verifier.py`
 - **Path**: [`src/monika/application/analysis/validators/fundamental_verifier.py`](src/monika/application/analysis/validators/fundamental_verifier.py)
 - **Top-Level Functions**:
@@ -8785,9 +8526,15 @@
 
 #### `trade_autopsy.py`
 - **Path**: [`src/monika/application/analytics/trade_autopsy.py`](src/monika/application/analytics/trade_autopsy.py)
+- **Classes**:
+  - `class BehavioralDiagnosis`
 - **Top-Level Functions**:
   - `async run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> dict`: Analyze why a trade succeeded or failed.
   - `async summarize_recent_patterns(session: AsyncSession, hours_back: int) -> dict`: Summarize recent failure patterns from trade autopsy records.
+  - `calculate_disposition_effect(trades: list[Any]) -> tuple[float, str]`: Calculate ratio of average holding duration: losing trades vs winning trades.
+  - `calculate_overtrading_drag(trades: list[Any], initial_equity: float) -> tuple[float, str]`: Compare daily % equity PnL on high-activity days (>= 75th percentile) vs calm days.
+  - `calculate_price_anchoring(trades: list[Any]) -> tuple[float, str]`: Measure clustering around round psychological price levels using InstrumentIdentity pip_size.
+  - `diagnose_behavioral_biases(trades: list[Any], initial_equity: float) -> BehavioralDiagnosis`: Diagnose cognitive biases directly from PaperTradeRecord, Position, or BrokerTrade records.
 
 ### Folder: `src/monika/application/backtest` <a id="folder-srcmonikaapplicationbacktest"></a>
 
@@ -8818,15 +8565,6 @@
   - `class BenchmarkTracker`: Tracks and evaluates backtest returns against a buy-and-hold benchmark.
     - `__init__(benchmark_symbol: str, ann_factor: float)`
     - `compute_metrics(strategy_returns: Sequence[float], benchmark_returns: Sequence[float], risk_free_rate: float) -> BenchmarkMetrics` - *Computes benchmark relative metrics given aligned daily returns.*
-
-#### `decision_memory.py` - *Decision Memory Log — untuk learning dari past decisions.*
-- **Path**: [`src/monika/application/backtest/decision_memory.py`](src/monika/application/backtest/decision_memory.py)
-- **Classes**:
-  - `class DecisionMemoryManager`
-    - `__init__(settings: Optional[dict])`
-    - `async log_decision(symbol: str, decision: str, confidence: float, ...)` - *Mencatat keputusan awal sebelum ada outcome.*
-    - `async update_outcome_and_reflect(memory_id: int, pnl_pct: float, holding_hours: float, ...)` - *Update outcome dan generate refleksi AI.*
-    - `async get_past_decisions_context(symbol: str, limit: int, run_id: Optional[int]) -> str` - *Mengambil riwayat keputusan untuk konteks Stage 2.*
 
 #### `isolated_strategy_harness.py` - *IsolatedStrategyBacktestHarness: Institutional Isolated Strategy Backtesting & Walk-Forward Engine.*
 - **Path**: [`src/monika/application/backtest/isolated_strategy_harness.py`](src/monika/application/backtest/isolated_strategy_harness.py)
@@ -8873,15 +8611,6 @@
     - `__init__(seed: Optional[int])`
     - `simulate_trade_sequence(trade_returns: List[float], num_simulations: int, initial_equity: float, ...) -> Dict[str, Any]` - *Melakukan simulasi Monte Carlo berbasis permutasi urutan (tanpa pengembalian)*
     - `run_slippage_spread_shock_test(trade_returns: List[float], slippage_multipliers: Optional[List[float]], base_friction_pct: float, ...) -> Dict[str, Dict[str, float]]` - *Menguji ketahanan strategi terhadap lonjakan slippage dan pelebaran spread.*
-
-#### `offline_signal_engine.py`
-- **Path**: [`src/monika/application/backtest/offline_signal_engine.py`](src/monika/application/backtest/offline_signal_engine.py)
-- **Classes**:
-  - `class OfflineSignalEngine`: Vectorized offline signal engine delegating 100% of indicator math
-    - `__init__(settings: Dict[str, Any])`
-    - `generate_signals(df: Union[pd.DataFrame, pl.DataFrame]) -> Union[pd.DataFrame, pl.DataFrame]` - *Generates buy/sell signals based on canonical SSOT technical confluence.*
-    - `generate_signals_polars(df: Union[pd.DataFrame, pl.DataFrame]) -> pl.DataFrame` - *Dedicated Polars entrypoint guaranteed to return a Polars DataFrame.*
-    - `calculate_stops_and_targets(df: pd.DataFrame, risk_reward_ratio: float) -> pd.DataFrame` - *Calculates Stop Loss and Take Profit levels using bar Open and prior-bar ATR (shifted by 1).*
 
 #### `outcome_evaluator.py` - *OutcomeEvaluator: High-fidelity trade outcome evaluation against historical OHLCV data.*
 - **Path**: [`src/monika/application/backtest/outcome_evaluator.py`](src/monika/application/backtest/outcome_evaluator.py)
@@ -8930,23 +8659,14 @@
     - `build_run_card(strategy_name: str, symbols: List[str], timeframe: str, ...) -> Any` - *Build a signed BacktestRunCard with SHA-256 provenance.*
     - `print_summary()` - *Prints the summary report to console.*
 
-#### `run_card.py` - *Backtesting Run Card Standard & Anti-Tamper Provenance.*
-- **Path**: [`src/monika/application/backtest/run_card.py`](src/monika/application/backtest/run_card.py)
-- **Classes**:
-  - `class CostAssumptions`
-  - `class QuantitativeMetrics`
-  - `class RunCard`
-    - `compute_verification_hash() -> str` - *Computes deterministic SHA-256 over all non-hash fields.*
-    - `finalize() -> RunCard` - *Locks and signs the run card.*
-    - `to_dict() -> Dict[str, Any]`
-    - `render_markdown() -> str` - *Renders GitHub-flavored markdown report.*
-    - `export(output_dir: Union[str, Path]) -> Tuple[Path, Path]` - *Saves run_card.json and run_card.md to output directory.*
-- **Top-Level Functions**:
-  - `get_git_commit_sha() -> str`: Retrieves current git commit hash, or returns fallback.
-  - `compute_data_fingerprint(data_objects: Sequence[Any]) -> str`: Computes a SHA-256 hash over an array of data records / OHLCV prices.
-
 #### `statistical_tests.py` - *Statistical tests and multiple-testing corrections for backtest evaluation.*
 - **Path**: [`src/monika/application/backtest/statistical_tests.py`](src/monika/application/backtest/statistical_tests.py)
+- **Classes**:
+  - `class KupiecPOFResult`
+  - `class ChristoffersenResult`
+  - `class ResidualValidationResult`
+  - `class TimesFMResidualValidator`: Evaluates forecast residuals of TimesFM models (fail-closed on diagnostic failure).
+    - `validate_residuals(actual_series: Union[List[float], np.ndarray, pd.Series], predicted_series: Union[List[float], np.ndarray, pd.Series], lags: Optional[List[int]], ...) -> ResidualValidationResult`
 - **Top-Level Functions**:
   - `probabilistic_sharpe_ratio(observed_sr: float, benchmark_sr: float, n_obs: int, ...) -> float`: Compute Probabilistic Sharpe Ratio (PSR).
   - `expected_max_sharpe(n_trials: int, sr_std: float) -> float`: Calculate Expected Maximum Sharpe Ratio across N independent strategy trials under H0.
@@ -8955,15 +8675,17 @@
   - `benjamini_hochberg(p_values: Sequence[float], alpha: float) -> list[bool]`: Apply Benjamini-Hochberg False Discovery Rate (FDR) procedure for multiple hypothesis testing.
   - `benjamini_hochberg_adjusted_p(p_values: Sequence[float]) -> list[float]`: Computes FDR-adjusted q-values (Benjamini-Hochberg).
   - `probability_of_backtest_overfitting(matrix_returns: Any, n_partitions: int, max_combinations: int) -> dict[str, Any]`: Combinatorially Symmetric Cross-Validation (CSCV) for Probability of Backtest Overfitting (PBO)
-
-#### `time_machine.py` - *TimeMachine: Provides point-in-time data access untuk Full Mode.*
-- **Path**: [`src/monika/application/backtest/time_machine.py`](src/monika/application/backtest/time_machine.py)
-- **Classes**:
-  - `class TimeMachine`: Context manager untuk backtest mode.
-    - `__init__(virtual_time: datetime)`
-- **Top-Level Functions**:
-  - `get_virtual_now() -> datetime`: Mengembalikan virtual_time jika dalam backtest, atau UTC now jika live.
-  - `is_backtest_mode() -> bool`: Apakah sedang dalam backtest mode.
+  - `compute_forward_returns(prices: pd.Series, horizon: int) -> pd.Series`: Compute forward returns (P_{t+h} - P_t) / P_t with prices <= 0 guarded to NaN.
+  - `compute_factor_ic(factor: pd.Series, forward_returns: pd.Series, method: str) -> float`: Compute point-in-time Factor Information Coefficient.
+  - `compute_rolling_factor_ic(factor: pd.Series, forward_returns: pd.Series, window: int, ...) -> pd.Series`: Compute rolling Information Coefficient over a lookback window.
+  - `summarize_factor_ic(ic_series: pd.Series, horizon: int) -> Dict[str, float]`: Aggregate rolling IC series with Newey-West autocorrelation-adjusted SE.
+  - `calculate_spearman_rank_ic(factor: pd.Series, forward_returns: pd.Series) -> float`: Public helper for Spearman Rank IC.
+  - `evaluate_factor_predictive_power(factor: pd.Series, prices: pd.Series, forward_bars: int) -> Dict[str, float]`: Evaluate predictive power of a factor series against prices.
+  - `combinatorial_purged_splits(n_samples: int, n_splits: int, n_test_splits: int, ...) -> Generator[Tuple[np.ndarray, np.ndarray], None, None]`: Generate train/test index splits with symmetric pre-test Purging and post-test Embargo.
+  - `detect_boundary_leakage(train_idx: np.ndarray, test_idx: np.ndarray, max_horizon: int) -> bool`: Return True if any training bar falls within max_horizon bars of test set boundary.
+  - `kupiec_pof_test(exceptions: int, total_observations: int, target_alpha: float, ...) -> KupiecPOFResult`: Kupiec Proportion of Failures (POF) unconditional coverage likelihood-ratio test.
+  - `christoffersen_test(exception_series: np.ndarray, significance_level: float) -> ChristoffersenResult`: Christoffersen test for independence of consecutive VaR exceptions (handles 0*log(0)=0).
+  - `basel_traffic_light(exceptions: int, n_observations: int, target_alpha: float) -> str`: Basel Committee traffic light framework (Green / Yellow / Red).
 
 #### `walk_forward_engine.py` - *WalkForwardEngine: Rolling-Window Walk-Forward Optimization & Out-of-Sample Validation.*
 - **Path**: [`src/monika/application/backtest/walk_forward_engine.py`](src/monika/application/backtest/walk_forward_engine.py)
@@ -8976,29 +8698,6 @@
     - `detect_boundary_leakage(is_end: datetime, oos_start: datetime, purge_days: int) -> tuple[bool, str]` - *Validates that there is no boundary leakage or label horizon overlap*
     - `async run() -> WalkForwardResult` - *Execute Walk-Forward Optimization across all generated folds.*
     - `generate_markdown_report(result: WalkForwardResult) -> str` - *Generate formatted Markdown analysis report for WFO results.*
-
-### Folder: `src/monika/application/backtest/engines` <a id="folder-srcmonikaapplicationbacktestengines"></a>
-
-#### `__init__.py`
-- **Path**: [`src/monika/application/backtest/engines/__init__.py`](src/monika/application/backtest/engines/__init__.py)
-
-#### `crypto_engine.py` - *Crypto Spot & Perpetual Derivatives Simulation Engine:*
-- **Path**: [`src/monika/application/backtest/engines/crypto_engine.py`](src/monika/application/backtest/engines/crypto_engine.py)
-
-#### `equity_engine.py` - *Cash Equity Simulation Engine:*
-- **Path**: [`src/monika/application/backtest/engines/equity_engine.py`](src/monika/application/backtest/engines/equity_engine.py)
-
-#### `forex_engine.py` - *Foreign Exchange (FX) Simulation Engine:*
-- **Path**: [`src/monika/application/backtest/engines/forex_engine.py`](src/monika/application/backtest/engines/forex_engine.py)
-- **Classes**:
-  - `class ForexMarketRules`
-  - `class ForexEngine`: Calculates realistic execution costs and fills for currency pairs.
-    - `get_pip_size(symbol: str) -> float`
-    - `calculate_effective_spread(symbol: str, timestamp: datetime, base_pips: float) -> float`
-    - `calculate_swap_cost(action: str, price: float, lots: float, ...) -> float` - *Calculates overnight rollover financing charges (with triple swap on Wednesday).*
-
-#### `futures_engine.py` - *Futures Exchange Simulation Engine:*
-- **Path**: [`src/monika/application/backtest/engines/futures_engine.py`](src/monika/application/backtest/engines/futures_engine.py)
 
 ### Folder: `src/monika/application/benchmark` <a id="folder-srcmonikaapplicationbenchmark"></a>
 
@@ -9122,14 +8821,6 @@
   - `async judge_output(judge_model: str, settings: dict, category: str, ...) -> tuple[dict, float, int, int]`
   - `async judge_output_ensemble(judge_models: list[str], settings: dict, category: str, ...) -> tuple[dict, float, int, int]`: Evaluasi multi-judge ensemble (mis. Claude + GPT + DeepSeek) dengan diversifikasi persona
 
-#### `model_registry.py` - *Daftar model kandidat dan konfigurasi tier benchmark.*
-- **Path**: [`src/monika/application/benchmark/model_registry.py`](src/monika/application/benchmark/model_registry.py)
-- **Top-Level Functions**:
-  - `get_candidate_models(settings: Optional[dict], tier: Optional[str]) -> list[str]`: Mengambil daftar model kandidat aktif berdasarkan tier atau config settings.yaml.
-  - `get_tier_models(tier_name: str, settings: Optional[dict]) -> list[str]`: Mengambil daftar model untuk tier spesifik (small_free_local, system_one, cheap_smart, cheap_efficient, high_intelligence).
-  - `get_router_matrix(settings: Optional[dict]) -> dict[str, list[str]]`: Mengambil matriks perbandingan model yang sama lewat berbagai router (mis. direct vs openrouter vs 9router).
-  - `make_role_config(max_tokens: int, max_tool_turns: int, temperature: float, ...) -> dict`: role_config generik yang diterima create_client() -> _create_client_instance().
-
 #### `paired_evaluator.py` - *A/B Paired Strategy Evaluation Runner (Phase 5.3).*
 - **Path**: [`src/monika/application/benchmark/paired_evaluator.py`](src/monika/application/benchmark/paired_evaluator.py)
 - **Classes**:
@@ -9140,9 +8831,6 @@
   - `class PairedStrategyEvaluator`: Runs statistical pairwise evaluation between baseline and candidate strategies.
     - `evaluate_pairwise(baseline_fn: Callable[[Dict[str, Any]], Dict[str, Any]], candidate_fn: Callable[[Dict[str, Any]], Dict[str, Any]], scenarios: List[Dict[str, Any]], ...) -> PairedComparisonReport` - *Run identical scenarios through both functions and compute lift deltas.*
     - `async evaluate_pairwise_async(baseline_fn: Callable[[Dict[str, Any]], Any], candidate_fn: Callable[[Dict[str, Any]], Any], scenarios: List[Dict[str, Any]], ...) -> PairedComparisonReport` - *Asynchronous execution for native async strategy functions.*
-
-#### `pricing.py` - *Benchmark Pricing compatibility shim.*
-- **Path**: [`src/monika/application/benchmark/pricing.py`](src/monika/application/benchmark/pricing.py)
 
 #### `prompt_evolution.py` - *GEPA: Genetic-Pareto Evolutionary Prompt Optimization for Trading Agent.*
 - **Path**: [`src/monika/application/benchmark/prompt_evolution.py`](src/monika/application/benchmark/prompt_evolution.py)
@@ -9183,9 +8871,6 @@
 - **Path**: [`src/monika/application/benchmark/system_one_scorer.py`](src/monika/application/benchmark/system_one_scorer.py)
 - **Top-Level Functions**:
   - `score_system_one(output: Dict[str, Any], expected: Dict[str, Any], latency_s: float, ...) -> Dict[str, Any]`: Complete composite evaluation for System One decision-making outputs.
-
-#### `task_specs.py` - *Backward-compatible facade for benchmark task specifications.*
-- **Path**: [`src/monika/application/benchmark/task_specs.py`](src/monika/application/benchmark/task_specs.py)
 
 #### `token_drift_tracker.py` - *Prompt Regression Benchmark & Token Drift Tracker.*
 - **Path**: [`src/monika/application/benchmark/token_drift_tracker.py`](src/monika/application/benchmark/token_drift_tracker.py)
@@ -9830,6 +9515,10 @@
 
 #### `subgraph.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/subgraph.py`](src/monika/application/graph/nodes/debate/subgraph.py)
+- **Classes**:
+  - `class DebateOrchestrator`: Ad-hoc single-symbol dialectical debate runner consolidated alongside build_debate_subgraph().
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `async run_symbol_debate(symbol: str, market_data: Optional[dict[str, Any]], session: Optional[Any]) -> dict[str, Any]`
 - **Top-Level Functions**:
   - `should_continue_debate(state: TradingState) -> str`: Evaluate whether cyclic dialectic debate should continue (CRITICAL-02).
   - `build_debate_subgraph(checkpointer: Optional[Any], node_wrapper: Optional[Any]) -> Any`: Menyusun LangGraph multi-agent debate subgraph (CRITICAL-02):
@@ -13577,6 +13266,11 @@
     - `get_role_model(task_role: str, slot: str) -> Optional[str]` - *Get the active runtime override for a role slot, if any.*
     - `clear_overrides(task_role: Optional[str]) -> None` - *Reset runtime overrides to defaults defined in settings.yaml.*
     - `get_all_overrides() -> Dict[str, Dict[str, str]]`
+- **Top-Level Functions**:
+  - `get_candidate_models(settings: Optional[dict[str, Any]], tier: Optional[str]) -> list[str]`: Return active candidate models for benchmark by tier or settings.yaml.
+  - `get_tier_models(tier_name: str, settings: Optional[dict[str, Any]]) -> list[str]`: Return candidate models for a specific benchmark tier.
+  - `get_router_matrix(settings: Optional[dict[str, Any]]) -> dict[str, list[str]]`: Return router matrix comparing the same model across direct/openrouter/9router.
+  - `make_role_config(max_tokens: int, max_tool_turns: int, temperature: float, ...) -> dict[str, Any]`: Generic benchmark role_config accepted by create_client().
 
 #### `schema_normalizer.py` - *Universal Tool Schema Normalizer for LLM Providers.*
 - **Path**: [`src/monika/infrastructure/providers/schema_normalizer.py`](src/monika/infrastructure/providers/schema_normalizer.py)
@@ -14971,6 +14665,7 @@
   - `async get_cycle_decision_lineage(cycle_id: str, target_seq: Optional[int])`: Retrieve decision lineage and SHA-256 chain integrity for a trading cycle from TradingCycleEventLog.
   - `async submit_cycle_operator_feedback(cycle_id: str, payload: OperatorFeedbackRequest, request: Request)`: Record operator feedback for a trading cycle and append it to the cryptographic cycle log.
   - `async list_cycle_operator_feedback(cycle_id: str, request: Request)`: Retrieve recorded operator feedback items for a trading cycle.
+  - `async get_decision_quality_and_behavioral_telemetry(request: Request, days_back: int, symbol: Optional[str])`: Return DecisionQuality (WAIT-regret & Brier score) and Behavioral Diagnostics telemetry.
 
 #### `plugins.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/plugins.py`](src/monika/interfaces/dashboard/routes/plugins.py)

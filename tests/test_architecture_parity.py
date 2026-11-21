@@ -718,8 +718,8 @@ def test_pr7c_identity_and_parity():
 
     assert shim_brun.run_benchmark is canon_brun.run_benchmark
 
-    import monika.application.benchmark.model_registry as shim_bmr
-    import monika.application.benchmark.model_registry as canon_bmr
+    import monika.infrastructure.providers.runtime_model_registry as shim_bmr
+    import monika.infrastructure.providers.runtime_model_registry as canon_bmr
 
     assert shim_bmr.get_candidate_models is canon_bmr.get_candidate_models
 

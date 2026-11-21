@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 
 from monika.application.benchmark.db_models import BenchmarkResult, BenchmarkRun
-from monika.application.benchmark.model_registry import (
+from monika.infrastructure.providers.runtime_model_registry import (
     CANDIDATE_MODELS,
     get_candidate_models,
     get_router_matrix,

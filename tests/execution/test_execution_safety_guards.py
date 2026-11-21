@@ -291,7 +291,7 @@ async def test_an3_adversarial_check_prompt_initialization():
 
 
 def test_an8_fundamental_brief_schema_harmonization():
-    from monika.application.analysis.schemas.pydantic_schemas import FundamentalBriefSchema
+    from monika.application.analysis.schemas import FundamentalBriefSchema
 
     payload = {
         "macro_narrative": "US economy expanding moderately.",

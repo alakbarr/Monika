@@ -660,7 +660,7 @@ def test_stage1_priced_in_baseline_repricing_delta():
 
 def test_submit_fundamental_brief_schema_fedwatch_shift():
     """Verify SubmitFundamentalBriefSchema accepts fedwatch_shift_summary and fedwatch_repricing_delta_pct."""
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
+    from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 
     valid_payload = {
         "checklist": {

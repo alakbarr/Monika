@@ -78,7 +78,7 @@ async def test_quant_promoted_trade_synthesizes_levels():
         ),
         patch("monika.application.analysis.strategies.decay_monitor.get_strategy_decay_monitor") as mock_decay,
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             new=AsyncMock(return_value={"regime": "trending"}),
         ),
         patch("monika.domain.risk.risk_gate.RiskGate") as mock_rg_class,
@@ -175,7 +175,7 @@ async def test_risk_gate_node_persists_to_asset_analysis_without_setter_error():
         ),
         patch("monika.application.analysis.strategies.decay_monitor.get_strategy_decay_monitor") as mock_decay,
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             new=AsyncMock(return_value={"regime": "trending"}),
         ),
         patch("monika.domain.risk.risk_gate.RiskGate") as mock_rg_class,

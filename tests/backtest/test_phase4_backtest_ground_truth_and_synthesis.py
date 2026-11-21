@@ -193,7 +193,7 @@ async def test_backtest_engine_tie_break_neutral_and_enforces_risk_gate_with_par
             new=AsyncMock(return_value=(14, "ok")),
         ),
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             new=AsyncMock(return_value={"regime": "TREND", "volatility_chop": {"chop_block": False}}),
         ),
         patch(

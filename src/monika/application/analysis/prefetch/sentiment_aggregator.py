@@ -1,7 +1,7 @@
 import logging
 from typing import Any, Dict, Optional
 
-from monika.application.analysis.schemas.pydantic_schemas import ConfidenceLevel, SentimentAnalysisSchema, SentimentBand
+from monika.application.analysis.schemas import ConfidenceLevel, SentimentAnalysisSchema, SentimentBand
 from monika.domain.market.instrument_identity import get_cot_code_for_symbol
 
 logger = logging.getLogger(__name__)

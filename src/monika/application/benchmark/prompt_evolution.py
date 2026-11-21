@@ -172,7 +172,7 @@ class GEPALiteEvolver:
         comp = str(component or "").strip().lower()
         if comp == "stage2_system_prompt":
             try:
-                from monika.application.analysis.stages.per_asset_stage import SYSTEM_PROMPT_TEMPLATE
+                from monika.application.analysis.stages.per_asset import SYSTEM_PROMPT_TEMPLATE
 
                 return SYSTEM_PROMPT_TEMPLATE
             except Exception:

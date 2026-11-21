@@ -212,8 +212,8 @@ DIRECTIONAL ADJUDICATION RULES:
 - REGIME CLASSIFICATION & SPECIALIST SYNERGY ADJUDICATION:
   * Explicitly evaluate 'regime_classification', 'dealing_range_pos', 'h4_impulse_atr', and 'specialist_consensus.synergy_state' from the 'fact_sheet':
   * APPROVE ('buy' / 'sell') when 'proposed_decision' aligns with:
-    1) DISCOUNT_ACCUMULATION_ZONE (dealing_range_pos <= 0.38 for 'buy', even if lagging Stage 1 macro or unanimous specialists are bearish),
-    2) PREMIUM_DISTRIBUTION_ZONE (dealing_range_pos >= 0.62 for 'sell', even if lagging Stage 1 macro or unanimous specialists are bullish),
+    1) DISCOUNT_ACCUMULATION_ZONE (dealing_range_pos <= 0.35 for 'buy', even if lagging Stage 1 macro or unanimous specialists are bearish),
+    2) PREMIUM_DISTRIBUTION_ZONE (dealing_range_pos >= 0.65 for 'sell', even if lagging Stage 1 macro or unanimous specialists are bullish),
     3) institutional_contrarian_synergy or uncrowded_institutional_synergy,
     4) CROWDED_TECH_SENT_TRAP_VS_MACRO (favoring 'macro' direction against the retail Technical+Sentiment trap),
     5) BULLISH_IMPULSE_BREAKOUT / BEARISH_IMPULSE_BREAKOUT (|h4_impulse_atr| >= 1.25).

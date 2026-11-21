@@ -1,5 +1,5 @@
 import pytest
-from monika.application.analysis.schemas.pydantic_schemas import (
+from monika.application.analysis.schemas import (
     SubmitAssetAnalysisSchema,
     FundamentalBriefSchema,
     make_openai_strict_schema,

@@ -1,7 +1,17 @@
 import pytest
 import asyncio
 from datetime import datetime, timezone
-from monika.application.backtest.time_machine import TimeMachine, get_virtual_now, is_backtest_mode
+from monika.core.primitives.clock import async_simulated_clock as TimeMachine, get_simulated_now, is_simulated
+
+
+def get_virtual_now():
+    import monika.core.primitives.clock as clock
+
+    return clock.now()
+
+
+def is_backtest_mode():
+    return is_simulated()
 
 
 @pytest.mark.asyncio

@@ -39,7 +39,7 @@ async def test_edge_strategy_runner_suppresses_quarantined_strategy():
             AsyncMock(return_value={"ready": True}),
         ),
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             AsyncMock(return_value={"regime": "trend"}),
         ),
         patch(

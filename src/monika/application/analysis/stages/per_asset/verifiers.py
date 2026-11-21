@@ -18,9 +18,6 @@ logger = logging.getLogger("TradingAgent.PerAsset.Verifiers")
 
 
 def _get_clock():
-    pas = sys.modules.get("analysis.stages.per_asset_stage")
-    if pas and hasattr(pas, "clock"):
-        return pas.clock
     return clock
 
 

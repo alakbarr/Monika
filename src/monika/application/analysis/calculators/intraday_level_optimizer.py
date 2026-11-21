@@ -219,11 +219,21 @@ async def compute_optimal_levels(
     min_sl_mult = float(mult_map.get(symbol, mult_map.get("default", 1.0)))
     sl_buffer_mult = float(risk_cfg.get("sl_zone_buffer_atr", 0.15))
 
+    from monika.core.config.risk_defaults import (
+        DEFAULT_INTRADAY_MAX_SL_ADR_PCT,
+        DEFAULT_INTRADAY_TP_MAX_ADR_PCT,
+        DEFAULT_INTRADAY_TP_MIN_ADR_PCT,
+    )
+
     is_swing = trade_style.lower() == "swing"
     adr_val = float(adr_ctx.get("adr", atr * 3.0))
-    tp_min = float(adr_ctx.get("target_tp_min_distance", adr_val * 0.5))
-    tp_max = float(adr_ctx.get("target_tp_max_distance", adr_val * 0.8)) * (3.0 if is_swing else 1.0)
-    sl_max = float(adr_ctx.get("target_sl_max_distance", adr_val * 0.35)) * (2.0 if is_swing else 1.0)
+    tp_min = float(adr_ctx.get("target_tp_min_distance", adr_val * DEFAULT_INTRADAY_TP_MIN_ADR_PCT))
+    tp_max = float(adr_ctx.get("target_tp_max_distance", adr_val * DEFAULT_INTRADAY_TP_MAX_ADR_PCT)) * (
+        3.0 if is_swing else 1.0
+    )
+    sl_max = float(adr_ctx.get("target_sl_max_distance", adr_val * DEFAULT_INTRADAY_MAX_SL_ADR_PCT)) * (
+        2.0 if is_swing else 1.0
+    )
 
     # Defensive harmonization: if ATR noise floor exceeds the ADR-based SL ceiling
     # (e.g. pre-event range squeeze or volatility expansion), dynamically harmonize the ceiling

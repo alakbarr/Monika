@@ -554,7 +554,9 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                 if macro_check.get("strong_conflict"):
                     logger.warning(f"MACRO BIAS WARNING for {symbol}: {'; '.join(macro_check['reasons'])}")
             if edge_cfg.get("volatility_regime", {}).get("enabled", True) and decision in ("buy", "sell"):
-                from monika.application.analysis.calculators.regime_classifier import compute_bollinger_donchian_chop
+                from monika.application.analysis.calculators.technical_regime_calculator import (
+                    compute_bollinger_donchian_chop,
+                )
 
                 chop = await compute_bollinger_donchian_chop(self.session, symbol, "H4", self.settings)
                 if chop.get("chop_block"):

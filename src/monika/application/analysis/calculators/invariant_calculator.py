@@ -122,9 +122,9 @@ def compute_trade_invariants(
     sr_zones: Optional[Any] = None,
     timesfm_envelope: Optional[Dict[str, Any]] = None,
     min_rr: float = 1.5,
-    max_adr_sl_pct: float = 0.35,
-    tp_adr_min_pct: float = 0.50,
-    tp_adr_max_pct: float = 0.80,
+    max_adr_sl_pct: float = 0.75,
+    tp_adr_min_pct: float = 0.40,
+    tp_adr_max_pct: float = 0.90,
     regime_classification: Optional[str] = None,
     h4_impulse_atr: Optional[float] = None,
 ) -> Dict[str, Any]:

@@ -5,7 +5,7 @@ from typing import Any, Optional
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 from monika.infrastructure.providers.llm_factory import create_client
 
-from .model_registry import make_role_config
+from monika.infrastructure.providers.runtime_model_registry import make_role_config
 
 
 @dataclass

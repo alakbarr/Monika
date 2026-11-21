@@ -213,7 +213,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                     detected_regime = mr.get("regime", "")
         if not detected_regime:
             try:
-                from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+                from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
                 rc = await classify_market_regime(session, symbol, self.settings)
                 detected_regime = rc.get("final_regime") or rc.get("label") or ""
@@ -393,7 +393,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
             user_message += f"\n\n--- PRE-COMPUTED MACRO SIGNALS (for context) ---\n{precomputed_context}"
 
         try:
-            from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+            from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
             regime_res = await classify_market_regime(session, symbol, self.settings)
             if regime_res and regime_res.get("regime"):
@@ -634,7 +634,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         vol_cfg = edge_cfg.get("volatility_regime") or {}
         if vol_cfg.get("enabled", True):
             try:
-                from monika.application.analysis.calculators.regime_classifier import (
+                from monika.application.analysis.calculators.technical_regime_calculator import (
                     compute_bollinger_donchian_chop,
                 )
 

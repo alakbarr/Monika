@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch, MagicMock
 from tests.conftest import create_mock_async_session
-from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+from monika.application.analysis.stages.per_asset import PerAssetStage
 from monika.infrastructure.database.models import AssetAnalysis, FundamentalBrief
 
 

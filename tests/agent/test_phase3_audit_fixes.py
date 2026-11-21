@@ -15,7 +15,7 @@ from monika.application.analysis.prompt.prompt_assembler import (
     build_stage2_agentic_prompt,
 )
 from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
-from monika.application.benchmark.model_registry import DEFAULT_TIER_MODELS, get_tier_models
+from monika.infrastructure.providers.runtime_model_registry import DEFAULT_TIER_MODELS, get_tier_models
 from monika.application.evals.runner import OfflineEvalRunner
 from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier, resolve_prompt_capacity_tier
 from monika.infrastructure.providers.capabilities import (

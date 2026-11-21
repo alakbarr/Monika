@@ -28,7 +28,7 @@ from monika.application.benchmark.system_one_scorer import (
     _score_calibration,
     _score_schema,
 )
-from monika.application.benchmark.model_registry import (
+from monika.infrastructure.providers.runtime_model_registry import (
     get_candidate_models,
     get_tier_models,
     get_router_matrix,

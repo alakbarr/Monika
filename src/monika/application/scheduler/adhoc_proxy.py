@@ -54,7 +54,7 @@ class AdHocCycleContext:
         self._max_stage1_failures_before_alert = 3
 
         from monika.application.analysis.stages.fundamental_stage import FundamentalStage
-        from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+        from monika.application.analysis.stages.per_asset import PerAssetStage
         from monika.application.analytics.paper_tracker import PaperTracker
 
         self._fundamental = FundamentalStage(self.settings)

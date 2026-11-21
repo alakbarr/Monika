@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from tests.conftest import create_mock_async_session
 
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
-from monika.application.analysis.stages.per_asset_stage import SPECIALIST_PROMPTS
+from monika.application.analysis.stages.per_asset import SPECIALIST_PROMPTS
 from monika.application.analysis.debate.fact_sheet import build_fact_sheet
 from monika.infrastructure.database.models import AssetAnalysis, Position, FundamentalBrief
 

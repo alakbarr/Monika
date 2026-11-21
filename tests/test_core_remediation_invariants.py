@@ -13,7 +13,7 @@ from monika.application.calibration.confidence_calibrator import (
     compute_confidence_calibration,
     apply_calibration_correction,
 )
-from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
+from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 from monika.domain.risk.position_sizing import PositionSizer, InstrumentSpec
 
 

@@ -89,6 +89,7 @@ async def ai_portfolio_synthesis(
                 pass
 
     advisory_weights: Dict[str, float] = {}
+    advisory_hrp_weights: Dict[str, float] = {}
     if n_trades >= 2:
         try:
             import numpy as np
@@ -99,11 +100,15 @@ async def ai_portfolio_synthesis(
             pos_cov = PortfolioOptimizer.compute_position_return_covariance(
                 np.asarray(corr_matrix_raw, dtype=float), dirs
             )
-            opt_res = PortfolioOptimizer(opt_syms, pos_cov).solve_risk_parity_erc()
+            optimizer = PortfolioOptimizer(opt_syms, pos_cov)
+            opt_res = optimizer.solve_risk_parity_erc()
             if opt_res.converged and isinstance(opt_res.weights, dict):
                 advisory_weights = {str(k): round(float(v), 4) for k, v in opt_res.weights.items()}
+            hrp_res = optimizer.solve_hrp()
+            if hrp_res.converged and isinstance(hrp_res.weights, dict):
+                advisory_hrp_weights = {str(k): round(float(v), 4) for k, v in hrp_res.weights.items()}
         except Exception as opt_err:
-            logger.debug("PortfolioOptimizer ERC advisory skipped: %s", opt_err)
+            logger.debug("PortfolioOptimizer ERC/HRP advisory skipped: %s", opt_err)
 
     intel_context = []
     if user_market_intel:
@@ -199,6 +204,8 @@ Respond in JSON:
     if result:
         if advisory_weights and isinstance(result, dict):
             result.setdefault("advisory_erc_weights", advisory_weights)
+        if advisory_hrp_weights and isinstance(result, dict):
+            result.setdefault("advisory_hrp_weights", advisory_hrp_weights)
         return result
 
     # Fail-closed institutional fallback: under LLM synthesis outage, damp portfolio risk.

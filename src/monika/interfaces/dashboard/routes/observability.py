@@ -750,3 +750,43 @@ async def list_cycle_operator_feedback(
         "total": len(records),
         "feedback": [r.to_dict() for r in records],
     }
+
+
+@observability_router.get("/observability/decision-quality", tags=["Observability"])
+@require_role(Role.VIEWER)
+async def get_decision_quality_and_behavioral_telemetry(
+    request: Request,
+    days_back: int = 30,
+    symbol: Optional[str] = None,
+):
+    """Return DecisionQuality (WAIT-regret & Brier score) and Behavioral Diagnostics telemetry."""
+    from dataclasses import asdict
+
+    from sqlalchemy import select
+
+    from monika.application.analysis.tools.handlers.trade_intel.performance import (
+        handle_get_decision_quality_report,
+    )
+    from monika.application.analytics.trade_autopsy import diagnose_behavioral_biases
+    from monika.infrastructure.database.db import get_session
+    from monika.infrastructure.database.models import PaperTradeRecord
+
+    async with get_session() as session:
+        dq_report = await handle_get_decision_quality_report(
+            {"days_back": days_back, "symbol": symbol or ""},
+            session=session,
+        )
+        pt_stmt = (
+            select(PaperTradeRecord)
+            .where(PaperTradeRecord.status == "closed")
+            .order_by(PaperTradeRecord.closed_at.desc())
+            .limit(200)
+        )
+        if symbol:
+            pt_stmt = pt_stmt.where(PaperTradeRecord.symbol == symbol.upper())
+        closed_trades = (await session.execute(pt_stmt)).scalars().all()
+    behavioral = diagnose_behavioral_biases(list(closed_trades))
+    return {
+        "decision_quality": dq_report,
+        "behavioral_diagnostics": asdict(behavioral),
+    }

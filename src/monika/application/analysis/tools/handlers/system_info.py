@@ -513,7 +513,7 @@ async def handle_get_market_regime(
     timeframe = args.get("timeframe", "H4")
     settings = getattr(executor, "settings", {}) or {}
     try:
-        from monika.application.analysis.calculators.regime_classifier import compute_bollinger_donchian_chop
+        from monika.application.analysis.calculators.technical_regime_calculator import compute_bollinger_donchian_chop
 
         return await compute_bollinger_donchian_chop(effective_session, symbol, timeframe, settings)
     except Exception as e:

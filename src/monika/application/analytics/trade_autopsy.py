@@ -1,6 +1,8 @@
 import json
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any, Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -234,3 +236,223 @@ async def summarize_recent_patterns(session: AsyncSession, hours_back: int = 24)
         "pattern_count": len(patterns_found),
         "summary": "; ".join(patterns_found[:3]) if patterns_found else "No critical patterns detected",
     }
+
+
+# ==============================================================================
+# E6: Behavioral Diagnostics (Disposition Effect & Overtrading Drag)
+# ==============================================================================
+
+
+@dataclass(frozen=True, slots=True)
+class BehavioralDiagnosis:
+    total_trades: int
+    win_rate: float
+    net_pnl: float
+    profit_factor: float
+    disposition_ratio: float
+    disposition_severity: str  # "LOW" | "MODERATE" | "SEVERE"
+    overtrading_drag_pct: float  # % equity/R-drag on hyperactive days vs calm days
+    overtrading_severity: str
+    chasing_momentum_pct: float
+    chasing_severity: str
+    price_anchoring_score: float
+    price_anchoring_severity: str
+    overall_discipline_score: float
+    primary_vulnerability: str
+    actionable_remedies: list[str]
+
+
+def _extract_trade_pnl(t: Any) -> float:
+    for attr in ("pnl_usd", "pnl", "realized_pnl"):
+        val = getattr(t, attr, None)
+        if val is not None:
+            return float(val)
+    return 0.0
+
+
+def _extract_trade_open_time(t: Any) -> Optional[datetime]:
+    for attr in ("open_time", "opened_at", "entry_time"):
+        val = getattr(t, attr, None)
+        if isinstance(val, datetime):
+            return val
+    return None
+
+
+def _extract_trade_holding_seconds(t: Any) -> float:
+    hs = getattr(t, "holding_seconds", None)
+    if hs is not None:
+        return float(hs)
+    open_dt = _extract_trade_open_time(t)
+    close_dt = getattr(t, "close_time", None) or getattr(t, "closed_at", None) or getattr(t, "exit_time", None)
+    if isinstance(open_dt, datetime) and isinstance(close_dt, datetime):
+        return max(0.0, (close_dt - open_dt).total_seconds())
+    return 0.0
+
+
+def calculate_disposition_effect(trades: list[Any]) -> tuple[float, str]:
+    """Calculate ratio of average holding duration: losing trades vs winning trades."""
+    winners = [
+        _extract_trade_holding_seconds(t)
+        for t in trades
+        if _extract_trade_pnl(t) > 0 and _extract_trade_holding_seconds(t) > 0
+    ]
+    losers = [
+        _extract_trade_holding_seconds(t)
+        for t in trades
+        if _extract_trade_pnl(t) < 0 and _extract_trade_holding_seconds(t) > 0
+    ]
+    if not winners or not losers:
+        return 1.0, "LOW"
+    avg_win_hold = sum(winners) / len(winners)
+    avg_loss_hold = sum(losers) / len(losers)
+    ratio = round(avg_loss_hold / max(avg_win_hold, 1.0), 2)
+    if ratio >= 2.0:
+        severity = "SEVERE"
+    elif ratio >= 1.4:
+        severity = "MODERATE"
+    else:
+        severity = "LOW"
+    return ratio, severity
+
+
+def calculate_overtrading_drag(trades: list[Any], initial_equity: float = 10000.0) -> tuple[float, str]:
+    """Compare daily % equity PnL on high-activity days (>= 75th percentile) vs calm days."""
+    from collections import defaultdict
+
+    eq = float(initial_equity) if initial_equity and initial_equity > 0 else 10000.0
+    daily_trades: dict[str, list[Any]] = defaultdict(list)
+    for t in trades:
+        dt = _extract_trade_open_time(t)
+        if dt is not None:
+            daily_trades[dt.strftime("%Y-%m-%d")].append(t)
+
+    if len(daily_trades) < 3:
+        return 0.0, "LOW"
+
+    counts = sorted(len(day_list) for day_list in daily_trades.values())
+    p75_idx = int(0.75 * (len(counts) - 1))
+    p75 = float(counts[p75_idx])
+
+    busy_days_pct: list[float] = []
+    calm_days_pct: list[float] = []
+    for day_list in daily_trades.values():
+        day_pct = (sum(_extract_trade_pnl(t) for t in day_list) / eq) * 100.0
+        if len(day_list) >= p75 and len(day_list) > 2:
+            busy_days_pct.append(day_pct)
+        else:
+            calm_days_pct.append(day_pct)
+
+    if not busy_days_pct or not calm_days_pct:
+        return 0.0, "LOW"
+
+    avg_busy = sum(busy_days_pct) / len(busy_days_pct)
+    avg_calm = sum(calm_days_pct) / len(calm_days_pct)
+    drag_pct = round(avg_busy - avg_calm, 3)
+
+    if drag_pct < -2.0:
+        severity = "SEVERE"
+    elif drag_pct < -0.5:
+        severity = "MODERATE"
+    else:
+        severity = "LOW"
+    return drag_pct, severity
+
+
+def calculate_price_anchoring(trades: list[Any]) -> tuple[float, str]:
+    """Measure clustering around round psychological price levels using InstrumentIdentity pip_size."""
+    from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+    if not trades:
+        return 0.0, "LOW"
+    round_count = 0
+    for t in trades:
+        p = float(getattr(t, "open_price", None) or getattr(t, "entry_price", 0.0) or 0.0)
+        if p <= 0.0:
+            continue
+        sym = str(getattr(t, "symbol", "EURUSD") or "EURUSD").upper()
+        spec = resolve_instrument_identity(sym)
+        pip_size = float(getattr(spec, "pip_size", 0.0001) or 0.0001)
+        pips = int(round(p / pip_size))
+        if pips % 50 == 0:
+            round_count += 1
+
+    ratio = round(round_count / len(trades), 2)
+    severity = "SEVERE" if ratio >= 0.45 else ("MODERATE" if ratio >= 0.30 else "LOW")
+    return ratio, severity
+
+
+def diagnose_behavioral_biases(trades: list[Any], initial_equity: float = 10000.0) -> BehavioralDiagnosis:
+    """Diagnose cognitive biases directly from PaperTradeRecord, Position, or BrokerTrade records."""
+    if not trades:
+        return BehavioralDiagnosis(
+            total_trades=0,
+            win_rate=0.0,
+            net_pnl=0.0,
+            profit_factor=0.0,
+            disposition_ratio=1.0,
+            disposition_severity="LOW",
+            overtrading_drag_pct=0.0,
+            overtrading_severity="LOW",
+            chasing_momentum_pct=0.0,
+            chasing_severity="LOW",
+            price_anchoring_score=0.0,
+            price_anchoring_severity="LOW",
+            overall_discipline_score=100.0,
+            primary_vulnerability="No trade history provided.",
+            actionable_remedies=[],
+        )
+
+    total_trades = len(trades)
+    pnls = [_extract_trade_pnl(t) for t in trades]
+    wins = [p for p in pnls if p > 0]
+    losses = [p for p in pnls if p < 0]
+    net_pnl = round(sum(pnls), 2)
+    win_rate = round(len(wins) / total_trades, 3)
+    gross_profit = sum(wins) if wins else 0.0
+    gross_loss = abs(sum(losses)) if losses else 0.0
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else 0.0
+
+    disp_ratio, disp_sev = calculate_disposition_effect(trades)
+    drag_pct, drag_sev = calculate_overtrading_drag(trades, initial_equity=initial_equity)
+    anch_score, anch_sev = calculate_price_anchoring(trades)
+
+    impulsive_losses = [t for t in trades if _extract_trade_pnl(t) < 0 and 0 < _extract_trade_holding_seconds(t) <= 300]
+    chasing_pct = round(len(impulsive_losses) / total_trades, 2)
+    chasing_sev = "SEVERE" if chasing_pct >= 0.25 else ("MODERATE" if chasing_pct >= 0.12 else "LOW")
+
+    score = 100.0
+    score -= 30.0 if disp_sev == "SEVERE" else (15.0 if disp_sev == "MODERATE" else 0.0)
+    score -= 25.0 if drag_sev == "SEVERE" else (10.0 if drag_sev == "MODERATE" else 0.0)
+    score -= 25.0 if chasing_sev == "SEVERE" else (10.0 if chasing_sev == "MODERATE" else 0.0)
+    score -= 15.0 if anch_sev == "SEVERE" else 0.0
+    discipline_score = max(10.0, min(100.0, round(score, 1)))
+
+    vulnerabilities: list[str] = []
+    remedies: list[str] = []
+    if disp_sev in ("SEVERE", "MODERATE"):
+        vulnerabilities.append("Disposition Effect (Cut winners early, held losers too long)")
+        remedies.append("Automate Stop-Loss trailing via Intraday ADR Snapping; never widen SL on floating drawdown.")
+    if drag_sev in ("SEVERE", "MODERATE"):
+        vulnerabilities.append("Overtrading Drag (High activity days degrade cumulative equity)")
+        remedies.append("Enforce Max Daily Orders cap in RiskGate (max 3-5 trades/day per instrument).")
+    if chasing_sev in ("SEVERE", "MODERATE"):
+        vulnerabilities.append("Impulsive Momentum Chasing (Entering at bar climax)")
+        remedies.append("Require limit orders resting at unmitigated OrderBlock / FVG discount zones.")
+
+    return BehavioralDiagnosis(
+        total_trades=total_trades,
+        win_rate=win_rate,
+        net_pnl=net_pnl,
+        profit_factor=profit_factor,
+        disposition_ratio=disp_ratio,
+        disposition_severity=disp_sev,
+        overtrading_drag_pct=drag_pct,
+        overtrading_severity=drag_sev,
+        chasing_momentum_pct=chasing_pct,
+        chasing_severity=chasing_sev,
+        price_anchoring_score=anch_score,
+        price_anchoring_severity=anch_sev,
+        overall_discipline_score=discipline_score,
+        primary_vulnerability=vulnerabilities[0] if vulnerabilities else "Minimal systemic cognitive bias detected.",
+        actionable_remedies=remedies,
+    )

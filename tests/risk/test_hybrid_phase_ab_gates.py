@@ -232,7 +232,7 @@ async def test_quant_arbitration_drops_toxic_and_unvalidated_and_unblocks_valida
             AsyncMock(return_value={"quantile_skew": 0.0}),
         ),
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             AsyncMock(return_value={"regime": "TRENDING"}),
         ),
     ):
@@ -667,7 +667,7 @@ async def test_risk_gate_uses_registered_unified_threshold_calculator_port(db_se
             AsyncMock(return_value=(7, "base")),
         ),
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             AsyncMock(return_value={"regime": "CHOPPY", "composite_quality": 0.2, "threshold_modifier": 1}),
         ),
     ):

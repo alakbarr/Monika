@@ -397,7 +397,9 @@ class EdgeStrategyRunner:
                 regime_dict = None
                 current_regime = None
                 try:
-                    from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+                    from monika.application.analysis.calculators.technical_regime_calculator import (
+                        classify_market_regime,
+                    )
 
                     regime_dict = await classify_market_regime(session, symbol, self.settings)
                     current_regime = regime_dict.get("regime") if regime_dict else None
@@ -781,7 +783,7 @@ class EdgeStrategyRunner:
         if regime_dict is None:
             regime_dict = {}
             try:
-                from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+                from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
                 regime_dict = await classify_market_regime(session, sig.symbol, self.settings)
             except Exception:

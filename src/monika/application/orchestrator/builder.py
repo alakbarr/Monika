@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 if TYPE_CHECKING:
     import asyncio
     from monika.application.analysis.stages.fundamental_stage import FundamentalStage
-    from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+    from monika.application.analysis.stages.per_asset import PerAssetStage
     from monika.application.execution.execution_service import ExecutionService
     from monika.application.scheduler.active_calendar_poller import ActiveCalendarPoller
     from monika.application.scheduler.alpha_discovery_scheduler import AlphaDiscoveryScheduler
@@ -110,7 +110,7 @@ class AgentBuilderMixin:
 
         from monika.application.agent.task_registry import TaskRegistry
         from monika.application.analysis.stages.fundamental_stage import FundamentalStage
-        from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+        from monika.application.analysis.stages.per_asset import PerAssetStage
         from monika.application.execution.execution_service import ExecutionService
         from monika.core.primitives.event_bus import get_event_bus
         from monika.application.scheduler.edge_strategy_runner import EdgeStrategyRunner

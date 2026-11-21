@@ -2,7 +2,7 @@ import pytest
 from datetime import datetime, timezone, date, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
-from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+from monika.application.analysis.stages.per_asset import PerAssetStage
 from monika.infrastructure.database.models import AssetAnalysis, ActivityLog
 
 
@@ -217,7 +217,7 @@ class TestPerAssetStage:
         assert res["decision"] == "wait"
 
     @pytest.mark.asyncio
-    @patch("monika.application.analysis.stages.per_asset_stage.asyncio.sleep", new_callable=AsyncMock)
+    @patch("monika.application.analysis.stages.per_asset.asyncio.sleep", new_callable=AsyncMock)
     async def test_run_all_parallel(self, mock_sleep):
         stage = PerAssetStage(get_test_settings())
         stage.run_parallel = True
@@ -240,7 +240,7 @@ class TestPerAssetStage:
         assert stage.run_one.call_count == 2
 
     @pytest.mark.asyncio
-    @patch("monika.application.analysis.stages.per_asset_stage.asyncio.sleep", new_callable=AsyncMock)
+    @patch("monika.application.analysis.stages.per_asset.asyncio.sleep", new_callable=AsyncMock)
     async def test_run_all_sequential(self, mock_sleep):
         stage = PerAssetStage(get_test_settings())
         stage.run_parallel = False
@@ -265,7 +265,7 @@ class TestPerAssetStage:
         assert mock_sleep.call_count == 2
 
     @pytest.mark.asyncio
-    @patch("monika.application.analysis.stages.per_asset_stage.asyncio.sleep", new_callable=AsyncMock)
+    @patch("monika.application.analysis.stages.per_asset.asyncio.sleep", new_callable=AsyncMock)
     async def test_run_all_forwards_bypass_prescreen(self, mock_sleep):
         stage = PerAssetStage(get_test_settings())
         stage.run_parallel = False
@@ -311,7 +311,7 @@ class TestPerAssetStage:
 
     @pytest.mark.asyncio
     @patch(
-        "monika.application.analysis.stages.per_asset_stage.clock.now",
+        "monika.application.analysis.stages.per_asset.clock.now",
         return_value=datetime(2026, 8, 25, 12, 0, 0, tzinfo=timezone.utc),
     )
     @patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
@@ -346,7 +346,7 @@ class TestPerAssetStage:
 
     @pytest.mark.asyncio
     @patch(
-        "monika.application.analysis.stages.per_asset_stage.clock.now",
+        "monika.application.analysis.stages.per_asset.clock.now",
         return_value=datetime(2026, 8, 25, 12, 0, 0, tzinfo=timezone.utc),
     )
     @patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
@@ -380,7 +380,7 @@ class TestPerAssetStage:
 
     @pytest.mark.asyncio
     @patch(
-        "monika.application.analysis.stages.per_asset_stage.clock.now",
+        "monika.application.analysis.stages.per_asset.clock.now",
         return_value=datetime(2026, 8, 25, 12, 0, 0, tzinfo=timezone.utc),
     )
     @patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
@@ -414,7 +414,7 @@ class TestPerAssetStage:
 
     @pytest.mark.asyncio
     @patch(
-        "monika.application.analysis.stages.per_asset_stage.clock.now",
+        "monika.application.analysis.stages.per_asset.clock.now",
         return_value=datetime(2026, 8, 25, 12, 0, 0, tzinfo=timezone.utc),
     )
     @patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
@@ -481,7 +481,7 @@ class TestPerAssetStage:
     )
     @patch("monika.infrastructure.providers.llm_factory.FallbackClientWrapper.run_agent", new_callable=AsyncMock)
     @patch(
-        "monika.application.analysis.calculators.regime_classifier.compute_bollinger_donchian_chop",
+        "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
         new_callable=AsyncMock,
     )
     async def test_run_one_volatility_regime_gate_chop_block_true(self, mock_chop, mock_run_agent, mock_threshold):
@@ -515,7 +515,7 @@ class TestPerAssetStage:
     )
     @patch("monika.infrastructure.providers.llm_factory.FallbackClientWrapper.run_agent", new_callable=AsyncMock)
     @patch(
-        "monika.application.analysis.calculators.regime_classifier.compute_bollinger_donchian_chop",
+        "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
         new_callable=AsyncMock,
     )
     async def test_run_one_volatility_regime_gate_chop_block_false(self, mock_chop, mock_run_agent, mock_threshold):
@@ -543,7 +543,7 @@ class TestPerAssetStage:
     )
     @patch("monika.infrastructure.providers.llm_factory.FallbackClientWrapper.run_agent", new_callable=AsyncMock)
     @patch(
-        "monika.application.analysis.calculators.regime_classifier.compute_bollinger_donchian_chop",
+        "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
         new_callable=AsyncMock,
     )
     async def test_run_one_volatility_regime_gate_flag_disabled(self, mock_chop, mock_run_agent, mock_threshold):
@@ -569,7 +569,7 @@ class TestPerAssetStage:
     )
     @patch("monika.infrastructure.providers.llm_factory.FallbackClientWrapper.run_agent", new_callable=AsyncMock)
     @patch(
-        "monika.application.analysis.calculators.regime_classifier.compute_bollinger_donchian_chop",
+        "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
         new_callable=AsyncMock,
     )
     async def test_run_one_volatility_regime_gate_calculator_raises(self, mock_chop, mock_run_agent, mock_threshold):

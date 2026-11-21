@@ -12,7 +12,7 @@ from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
 from monika.application.scheduler.trigger_checker import TriggerChecker
 from monika.application.skills.loader import get_dynamic_micro_skills, load_skill, compose_system_prompt, _SKILLS_DIR
 from monika.application.analysis.prompt.prompt_assembler import PromptAssembler
-from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+from monika.application.analysis.stages.per_asset import PerAssetStage
 
 
 # ==============================================================================

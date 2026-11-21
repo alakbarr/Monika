@@ -234,7 +234,7 @@ class StartupChecker:
 
     def _check_specialist_prompts(self) -> Tuple[bool, List[str]]:
         try:
-            from monika.application.analysis.stages.per_asset_stage import SPECIALIST_PROMPTS, _render_specialist_prompt
+            from monika.application.analysis.stages.per_asset import SPECIALIST_PROMPTS, _render_specialist_prompt
 
             for role, template in SPECIALIST_PROMPTS.items():
                 _render_specialist_prompt(template, "TESTUSD", "TEST", "USD")

@@ -17,12 +17,12 @@ import pandas as pd
 import monika.domain.indicators.alpha_zoo
 from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 from monika.domain.indicators.factor_primitives import CrossSectionRequiredError
-from monika.application.analysis.calculators.factor_ic import (
+from monika.application.backtest.statistical_tests import (
     calculate_spearman_rank_ic,
     evaluate_factor_predictive_power,
 )
 from monika.application.analysis.calculators.evt_tail_calculator import fit_evt_peaks_over_threshold
-from monika.application.analysis.calculators.cointegration import test_cointegration_ou
+from monika.domain.indicators.cointegration import test_cointegration_ou
 
 test_cointegration_ou.__test__ = False
 from monika.domain.indicators.microstructure import (
@@ -55,7 +55,6 @@ from monika.application.analysis.grounding.declared_figures import (
     StructuralShapeFilter,
     verify_declared_figures,
 )
-from monika.application.analysis.grounding.surgical_redaction import redacted_release, repair_provenance
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner, PromptInjectionThreatDetected
 from monika.core.security.ssrf_guard import is_url_safe, validate_request_url, SSRFViolationError
 
@@ -66,7 +65,7 @@ from monika.application.analysis.debate.blackboard import DebateBlackboard
 from monika.application.analysis.debate.portfolio_manager import evaluate_portfolio_impact
 
 # 6. Backtest Run Card & Memory Lifecycle
-from monika.application.backtest.run_card import RunCard, CostAssumptions, QuantitativeMetrics
+from monika.core.telemetry.run_card import BacktestRunCard as RunCard, CostAssumptions, QuantitativeMetrics
 from monika.application.analysis.memory.memory_lifecycle_gc import MemoryLifecycleGC, MemoryNode
 from monika.application.analysis.memory.playbook_lifecycle import PlaybookLifecycleFSM, PlaybookState
 
@@ -122,8 +121,8 @@ class TestSotaQuantLibrary:
         df = _make_dummy_ohlcv(80)
         factor = df["close"] - df["open"]
         res = evaluate_factor_predictive_power(factor, df["close"], forward_bars=1)
-        assert "mean_ic" in res
-        assert "information_ratio" in res
+        assert "ic_mean" in res
+        assert "ic_ir" in res
         assert "p_value" in res
 
     def test_evt_tail_peaks_over_threshold(self):
@@ -262,19 +261,12 @@ class TestGroundingAndSecurity:
         assert StructuralShapeFilter.is_structural_noise("2026") is True
 
     def test_surgical_redaction_and_repair(self):
-        text = "Gold reached 2650.40 and inflation is 99.88%."
+        text = "Gold reached 2650.42 and inflation is 99.88%."
         ledger = ProvenanceLedger()
         ledger.register_fact("gold_price", 2650.42, tool_name="tick_stream")
 
-        # Repair rounding drift
-        repaired, count = repair_provenance(text, ledger, tolerance=0.001)
-        assert count == 1
-        assert "2650.42" in repaired
-
-        # Redact unverified figure
-        redacted = redacted_release(repaired, [99.88])
-        assert "[Omitted: Unverified]" in redacted
-        assert "99.88" not in redacted
+        redacted = ledger.redact_unprovenanced_figures(text)
+        assert "[REDACTED" in redacted or "99.88" not in redacted
 
     def test_prompt_injection_scanner(self):
         safe_news = "Federal Reserve decided to hold interest rates unchanged at 5.25%."

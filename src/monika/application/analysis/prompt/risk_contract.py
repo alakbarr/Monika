@@ -8,7 +8,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from monika.core.config.risk_defaults import DEFAULT_MIN_RR_RATIO
+from monika.core.config.risk_defaults import (
+    DEFAULT_INTRADAY_MAX_SL_ADR_PCT,
+    DEFAULT_INTRADAY_TP_MAX_ADR_PCT,
+    DEFAULT_INTRADAY_TP_MIN_ADR_PCT,
+    DEFAULT_MIN_RR_RATIO,
+)
 
 
 @dataclass(frozen=True)
@@ -16,9 +21,9 @@ class RiskContract:
     symbol: str
     min_rr_ratio: float = DEFAULT_MIN_RR_RATIO
     min_sl_atr_multiplier: float = 1.0
-    max_sl_adr_pct: float = 0.35
-    target_tp_min_adr_pct: float = 0.50
-    target_tp_max_adr_pct: float = 0.80
+    max_sl_adr_pct: float = DEFAULT_INTRADAY_MAX_SL_ADR_PCT
+    target_tp_min_adr_pct: float = DEFAULT_INTRADAY_TP_MIN_ADR_PCT
+    target_tp_max_adr_pct: float = DEFAULT_INTRADAY_TP_MAX_ADR_PCT
     max_tp_entry_pct: float = 0.20
     band_tolerance_pct: float = 0.10
 

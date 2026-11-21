@@ -626,9 +626,15 @@ async def calculate_confluence(
                 tp_band_max = adr_ctx["target_tp_max_distance"]
                 sl_adr_max = adr_ctx["target_sl_max_distance"]
                 if tp_dist < tp_band_min * 0.9:
-                    issues.append(f"TP below intraday-range target band ({tp_dist:.5f} < {tp_band_min:.5f}, 50% ADR).")
+                    tp_min_lbl = float(risk_cfg.get("intraday_tp_min_adr_pct", 0.40)) * 100.0
+                    issues.append(
+                        f"TP below intraday-range target band ({tp_dist:.5f} < {tp_band_min:.5f}, {tp_min_lbl:.0f}% ADR)."
+                    )
                 elif tp_dist > tp_band_max * 1.1:
-                    issues.append(f"TP above intraday-range target band ({tp_dist:.5f} > {tp_band_max:.5f}, 80% ADR).")
+                    tp_max_lbl = float(risk_cfg.get("intraday_tp_max_adr_pct", 0.90)) * 100.0
+                    issues.append(
+                        f"TP above intraday-range target band ({tp_dist:.5f} > {tp_band_max:.5f}, {tp_max_lbl:.0f}% ADR)."
+                    )
                 else:
                     score += 1  # bonus: TP well-positioned within the ADR target band
                 if sl_dist > sl_adr_max * 1.1:

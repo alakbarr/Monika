@@ -23,7 +23,7 @@ from monika.domain.market.playbook_screener import (
     PlaybookSpec,
     PlaybookTriggerSignal,
 )
-from monika.application.analysis.schemas.pydantic_schemas import SubmitAssetAnalysisSchema
+from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
 from monika.application.skills.loader import get_dynamic_micro_skills
 
 

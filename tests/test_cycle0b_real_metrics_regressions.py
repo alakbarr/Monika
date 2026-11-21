@@ -163,7 +163,7 @@ async def test_cmd_alpha_filters_timeframe_and_cmd_regime_vix_no_fake_15() -> No
     with (
         patch("monika.infrastructure.database.db.get_session", return_value=sess_ctx),
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             new=AsyncMock(return_value={"regime": "RANGING", "composite_quality": 0.5, "adx": 18.0, "vol_ratio": 1.0}),
         ),
     ):

@@ -91,7 +91,7 @@ def test_macro_preprocessor_deterministic_sha256():
 # ==============================================================================
 def test_pydantic_coerce_int_strict_regex():
     """Verify coerce_int strictly matches integer strings and safely returns None for invalid strings."""
-    from monika.application.analysis.schemas.pydantic_schemas import coerce_int
+    from monika.application.analysis.schemas import coerce_int
 
     assert coerce_int(42) == 42
     assert coerce_int("42") == 42
@@ -107,7 +107,7 @@ def test_pydantic_coerce_int_strict_regex():
 
 def test_pydantic_coerce_string_list_comma_splitting():
     """Verify coerce_string_list splits comma-separated string inputs."""
-    from monika.application.analysis.schemas.pydantic_schemas import coerce_string_list
+    from monika.application.analysis.schemas import coerce_string_list
 
     res = coerce_string_list("EURUSD, GBPUSD, USDJPY")
     assert res == ["EURUSD", "GBPUSD", "USDJPY"]

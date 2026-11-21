@@ -14,7 +14,7 @@ from .db_models import BenchmarkResult, BenchmarkRun
 from .deterministic import score_trade_payload
 from .invoker import InvokeResult, invoke_agent, invoke_chat, invoke_custom, invoke_json, invoke_system_one, invoke_text
 from .judge import judge_output
-from .pricing import cost_usd
+from monika.core.analytics.pricing import cost_usd
 from .system_one_scorer import score_system_one
 from .task_specs import TASKS
 

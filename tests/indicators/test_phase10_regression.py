@@ -22,7 +22,7 @@ import pandas as pd
 import pytest
 
 from monika.application.analysis.calculators.copula_tail_risk import evaluate_joint_tail_risk
-from monika.application.analysis.calculators.hierarchical_risk_parity import compute_hrp_weights
+from monika.domain.risk.portfolio_optimizer import compute_hrp_weights
 from monika.domain.indicators.alpha_zoo.factors.academic.market_excess_return import (
     compute as compute_market_excess,
 )
@@ -251,7 +251,7 @@ def test_technical_regime_calculator_shim():
     from monika.application.analysis.calculators.technical_regime_calculator import (
         classify_market_regime as canon_fn,
     )
-    from monika.application.analysis.calculators.regime_classifier import (
+    from monika.application.analysis.calculators.technical_regime_calculator import (
         classify_market_regime as shim_fn,
     )
 

@@ -1,6 +1,6 @@
 import pytest
 from pydantic import ValidationError
-from monika.application.analysis.schemas.pydantic_schemas import FundamentalBriefSchema, TradeDirection, ConfidenceLevel
+from monika.application.analysis.schemas import FundamentalBriefSchema, TradeDirection, ConfidenceLevel
 
 
 def test_fundamental_brief_schema_valid():
@@ -19,7 +19,7 @@ def test_fundamental_brief_schema_valid():
 
 
 def test_submit_asset_analysis_trade_validation():
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitAssetAnalysisSchema, EntryCondition
+    from monika.application.analysis.schemas import SubmitAssetAnalysisSchema, EntryCondition
 
     # 1. Buy without stop_loss should fail
     with pytest.raises(ValidationError):
@@ -83,7 +83,7 @@ def test_submit_asset_analysis_trade_validation():
 
 
 def test_submit_asset_analysis_bracket_and_trade_aliases():
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitAssetAnalysisSchema
+    from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
 
     # Test top-level entry, sl, tp, adopted_bracket aliases
     payload = {
@@ -110,7 +110,7 @@ def test_submit_asset_analysis_bracket_and_trade_aliases():
 
 
 def test_submit_asset_analysis_symbol_aliases_and_normalization():
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitAssetAnalysisSchema
+    from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
 
     # Test alias resolution
     for alias_key in ("asset", "pair", "ticker", "instrument", "symbol_name", "target_asset", "currency_pair"):
@@ -138,7 +138,7 @@ def test_submit_asset_analysis_symbol_aliases_and_normalization():
 
 
 def test_coerce_float_and_coerce_int_helpers():
-    from monika.application.analysis.schemas.pydantic_schemas import coerce_float, coerce_int
+    from monika.application.analysis.schemas import coerce_float, coerce_int
 
     # Float coercion
     assert coerce_float(58.4) == 58.4
@@ -168,7 +168,7 @@ def test_coerce_float_and_coerce_int_helpers():
 
 
 def test_key_data_points_used_string_and_percentage_coercion():
-    from monika.application.analysis.schemas.pydantic_schemas import KeyDataPointsUsed
+    from monika.application.analysis.schemas import KeyDataPointsUsed
 
     # 1. String with %, N/A, and +/-
     kdp = KeyDataPointsUsed.model_validate(
@@ -202,7 +202,7 @@ def test_key_data_points_used_string_and_percentage_coercion():
 
 
 def test_priced_in_assessment_coercion():
-    from monika.application.analysis.schemas.pydantic_schemas import PricedInAssessment
+    from monika.application.analysis.schemas import PricedInAssessment
 
     pi = PricedInAssessment.model_validate(
         {
@@ -219,7 +219,7 @@ def test_priced_in_assessment_coercion():
 
 
 def test_submit_fundamental_brief_full_coercion():
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
+    from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 
     payload = {
         "checklist": {"bias_vs_narrative_match": True, "contradiction_existed": False},
@@ -264,7 +264,7 @@ def test_submit_fundamental_brief_full_coercion():
 
 
 def test_coerce_string_list_and_str_helpers():
-    from monika.application.analysis.schemas.pydantic_schemas import coerce_str, coerce_string_list
+    from monika.application.analysis.schemas import coerce_str, coerce_string_list
 
     # 1. coerce_str
     assert coerce_str("  plain text  ") == "plain text"
@@ -299,7 +299,7 @@ def test_coerce_string_list_and_str_helpers():
 
 def test_submit_asset_analysis_key_news_events_considered_dict_at_index_5():
     """Exact reproduction test for the reported log warning: dictionary at index 5."""
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitAssetAnalysisSchema, EntryCondition
+    from monika.application.analysis.schemas import SubmitAssetAnalysisSchema, EntryCondition
 
     payload = {
         "symbol": "XAUUSD",
@@ -337,7 +337,7 @@ def test_submit_asset_analysis_key_news_events_considered_dict_at_index_5():
 
 
 def test_upcoming_risk_events_coercion_robustness():
-    from monika.application.analysis.schemas.pydantic_schemas import UpcomingRiskEvent
+    from monika.application.analysis.schemas import UpcomingRiskEvent
 
     # 1. Plain string
     evt1 = UpcomingRiskEvent.model_validate("US CPI Release (high impact)")
@@ -401,7 +401,7 @@ def test_inline_refs_preserves_nullable_numbers_for_gemini_tools():
 
 
 def test_reevaluation_trigger_and_entry_condition_xml_and_string_coercion():
-    from monika.application.analysis.schemas.pydantic_schemas import (
+    from monika.application.analysis.schemas import (
         ReevaluationTrigger,
         EntryCondition,
         SubmitAssetAnalysisSchema,
@@ -438,7 +438,7 @@ def test_reevaluation_trigger_and_entry_condition_xml_and_string_coercion():
 
 
 def test_submit_fundamental_brief_checklist_resilience():
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
+    from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 
     base_payload = {
         "macro_narrative": "Comprehensive US disinflation narrative with solid labor conditions.",
@@ -486,7 +486,7 @@ def test_submit_fundamental_brief_checklist_resilience():
 
 def test_fundamental_brief_transmission_matrix_and_usdjpy_inversion():
     """Verify that auto-healed per_asset_macro_matrix handles USDJPY without direction inversion."""
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
+    from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 
     # Case A: USD bullish, JPY bearish -> USDJPY MUST be bullish/strong_bullish
     payload_a = {
@@ -554,7 +554,7 @@ def test_submit_fundamental_brief_tool_schema_required_fields():
 
 def test_fundamental_brief_reverse_auto_healing_and_aliases():
     """Verify reverse auto-healing from per_asset_macro_matrix and pair/commodity alias resolution."""
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
+    from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 
     # 1. Reverse auto-healing when currency_bias is empty but matrix is provided
     payload_matrix = {
@@ -650,7 +650,7 @@ def test_fundamental_brief_reverse_auto_healing_and_aliases():
 
 def test_fundamental_brief_validate_confidence_scales():
     """Verify that validate_confidence correctly normalizes both 1-10 and 10-100 scales."""
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
+    from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 
     # 1-10 scale: confidence=5 -> 0.5, confidence=7.5 -> 0.75
     payload_scale_10 = {

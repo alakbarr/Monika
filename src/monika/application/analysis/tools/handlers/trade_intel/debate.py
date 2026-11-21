@@ -516,7 +516,7 @@ async def handle_run_adhoc_symbol_debate(
     settings = getattr(executor, "settings", {}) or {}
     symbol = (args.get("symbol") or getattr(executor, "symbol", "EURUSD") or "EURUSD").upper().strip().replace("/", "")
 
-    from monika.application.analysis.debate.debate_orchestrator import DebateOrchestrator
+    from monika.application.graph.nodes.debate.subgraph import DebateOrchestrator
     from monika.application.analysis.prefetch.pipeline import prefetch_pipeline
     from monika.infrastructure.database.db import get_session
 

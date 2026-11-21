@@ -292,7 +292,7 @@ class TestUserIntelCycleInjection:
     @pytest.mark.asyncio
     async def test_per_asset_stage_bundle_intel_with_string_symbols(self):
         """Verify PerAssetStage specialist view includes user_market_intel with string affected_symbols."""
-        from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+        from monika.application.analysis.stages.per_asset import PerAssetStage
 
         stage = PerAssetStage(settings={"trading": {}, "claude": {}})
         raw_bundle = {}

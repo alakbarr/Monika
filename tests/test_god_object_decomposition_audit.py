@@ -193,7 +193,7 @@ def test_per_asset_runner_decomposition_and_submodules():
     """Verify application/analysis/stages/per_asset/runner.py decomposition into runner_mixins <= 800 LOC."""
     from monika.application.analysis.stages.per_asset import runner
     from monika.application.analysis.stages.per_asset import runner_mixins
-    from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+    from monika.application.analysis.stages.per_asset import PerAssetStage
 
     runner_mixins_dir = Path("src/monika/application/analysis/stages/per_asset/runner_mixins")
     assert runner_mixins_dir.is_dir()

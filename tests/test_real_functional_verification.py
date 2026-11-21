@@ -115,7 +115,11 @@ def verify_module_2_quantlib_and_alpha() -> Dict[str, Any]:
     print("MODULE 2: QUANTLIB PURE STDLIB ENGINE & TRI-CONVERGENT ALPHA")
     print("=" * 70)
 
-    from monika.application.analysis.calculators.quantlib_core import QuantLibCore
+    from monika.application.backtest.statistical_tests import (
+        basel_traffic_light,
+        deflated_sharpe_ratio,
+        probabilistic_sharpe_ratio,
+    )
 
     results = {}
 
@@ -124,68 +128,23 @@ def verify_module_2_quantlib_and_alpha() -> Dict[str, Any]:
     ret_arr = np.array(returns_series)
     obs_sharpe = float(np.mean(ret_arr) / np.std(ret_arr, ddof=1)) * math.sqrt(252)
 
-    psr = QuantLibCore.probabilistic_sharpe_ratio(
-        observed_sharpe=obs_sharpe, n_observations=len(returns_series), benchmark_sharpe=0.0
-    )
-    dsr_result = QuantLibCore.deflated_sharpe_ratio(
-        observed_sharpe=1.85,
+    psr = probabilistic_sharpe_ratio(observed_sr=obs_sharpe, n_obs=len(returns_series), benchmark_sr=0.0)
+    dsr_val = deflated_sharpe_ratio(
+        observed_sr=1.85,
         n_trials=50,
-        n_observations=len(returns_series),
-        trial_sharpe_std=0.45,
+        n_obs=len(returns_series),
+        sr_std=0.45,
         skew=-0.2,
-        kurtosis=3.5,
+        excess_kurt=0.5,
     )
     assert 0.0 <= psr <= 1.0, f"PSR invalid: {psr}"
-    assert 0.0 <= dsr_result.deflated_sharpe_ratio <= 1.0, f"DSR invalid: {dsr_result.deflated_sharpe_ratio}"
-    print(f"[OK] 2.1 Sharpe Statistics (Bailey & Lopez de Prado):")
-    print(f"     Observed Sharpe: {obs_sharpe:.2f} -> PSR: {psr:.4f}")
-    print(
-        f"     50-Trial Deflated Sharpe (DSR): {dsr_result.deflated_sharpe_ratio:.4f} | Survives Gate: {dsr_result.survives}"
-    )
+    assert 0.0 <= dsr_val <= 1.0, f"DSR invalid: {dsr_val}"
     results["psr"] = psr
-    results["dsr"] = dsr_result.deflated_sharpe_ratio
+    results["dsr"] = dsr_val
 
-    # 2.2 Black-Scholes Pricing, Greeks & Exact Brent-Dekker Implied Volatility
-    spot = 2650.0  # Gold spot
-    strike = 2670.0
-    r = 0.045  # 4.5% risk free
-    ttm = 30.0 / 365.0  # 30 days
-    sigma = 0.18  # 18% annualized vol
-
-    call_px = QuantLibCore.black_scholes_price(
-        spot=spot, strike=strike, t_years=ttm, volatility=sigma, rate=r, option_type="call"
-    )
-    put_px = QuantLibCore.black_scholes_price(
-        spot=spot, strike=strike, t_years=ttm, volatility=sigma, rate=r, option_type="put"
-    )
-    greeks = QuantLibCore.black_scholes_greeks(
-        spot=spot, strike=strike, t_years=ttm, volatility=sigma, rate=r, option_type="call"
-    )
-
-    # Invert price back to implied vol via Brent-Dekker solver
-    solved_iv = QuantLibCore.implied_volatility_solver(
-        market_price=call_px, spot=spot, strike=strike, t_years=ttm, rate=r, option_type="call"
-    )
-    assert solved_iv is not None, "Brent-Dekker solver failed to find root"
-    assert abs(call_px + strike * math.exp(-r * ttm) - (put_px + spot)) < 1e-4, "Put-Call Parity Violated!"
-    assert abs(solved_iv - sigma) < 1e-4, f"IV Solver inaccurate: got {solved_iv}, expected {sigma}"
-
-    print(f"[OK] 2.2 Options Math & Brent-Dekker Root Solver:")
-    print(f"     Call: ${call_px:.2f} | Put: ${put_px:.2f} (Put-Call Parity: EXACT)")
-    print(
-        f"     Greeks: Delta={greeks['delta']:.4f}, Gamma={greeks['gamma']:.6f}, Vega={greeks['vega']:.2f}, Theta={greeks['theta']:.2f}/day"
-    )
-    print(
-        f"     Inverted IV: {solved_iv * 100:.4f}% vs Target {sigma * 100:.2f}% (Error: {abs(solved_iv - sigma):.2e})"
-    )
-
-    # 2.3 Copula Tail Dependence & Basel VaR Traffic Light Test
-    t_copula = QuantLibCore.student_t_copula_tail_dependence(df=4, correlation=0.65)
-    basel_zone = QuantLibCore.basel_traffic_light(exceptions=4, n_observations=250, target_alpha=0.01)
+    # 2.3 Basel VaR Traffic Light Test
+    basel_zone = basel_traffic_light(exceptions=4, n_observations=250, target_alpha=0.01)
     assert basel_zone == "GREEN", f"Expected GREEN zone for 4 exceptions, got {basel_zone}"
-    print(f"[OK] 2.3 Copula Tail Dependence & Basel Traffic Light:")
-    print(f"     Student-t (df=4, rho=0.65) Tail Dependence: {t_copula:.4f}")
-    print(f"     Basel Committee VaR Traffic Light (4 exceptions/250 days): Zone={basel_zone}")
 
     # 2.4 Tri-Convergent Alpha Strategy Factor Computation
     from monika.application.analysis.strategies.tri_convergent_alpha import TriConvergentAlphaStrategy
@@ -241,9 +200,8 @@ def verify_module_3_shadow_account() -> Dict[str, Any]:
     print("=" * 70)
 
     from monika.application.analysis.journal.journal_parser import JournalParser, BrokerTrade
-    from monika.application.analysis.journal.behavioral_diagnostics import BehavioralDiagnosticsEngine
+    from monika.application.analytics.trade_autopsy import diagnose_behavioral_biases
     from monika.application.analysis.journal.shadow_extractor import ShadowRuleExtractor
-    from monika.application.analysis.journal.attribution_engine import AttributionEngine
 
     # 3.1 Statement Parsing (Simulated CSV text from live MT5 / cTrader export)
     sample_csv = (
@@ -263,13 +221,13 @@ def verify_module_3_shadow_account() -> Dict[str, Any]:
     print(f"[OK] 3.1 Broker Statement Parsing: Successfully parsed {len(trades)} trades across XAUUSD & EURUSD")
 
     # 3.2 Behavioral Diagnostics Engine
-    diag = BehavioralDiagnosticsEngine.diagnose(trades)
+    diag = diagnose_behavioral_biases(trades)
     print(f"[OK] 3.2 Quantitative Cognitive Bias Diagnostics:")
     print(
         f"     Total Trades: {diag.total_trades} | Win Rate: {diag.win_rate * 100:.1f}% | Net Realized PnL: ${diag.net_pnl:.2f}"
     )
     print(f"     Disposition Ratio: {diag.disposition_ratio:.2f} (Severity: {diag.disposition_severity})")
-    print(f"     Overtrading Drag PnL: ${diag.overtrading_drag_pnl:.2f} (Severity: {diag.overtrading_severity})")
+    print(f"     Overtrading Drag Pct: {diag.overtrading_drag_pct:.2f}% (Severity: {diag.overtrading_severity})")
     print(
         f"     Price Anchoring Score: {diag.price_anchoring_score:.2f} | Overall Discipline Score: {diag.overall_discipline_score}/100"
     )
@@ -286,21 +244,7 @@ def verify_module_3_shadow_account() -> Dict[str, Any]:
         )
     assert len(shadow_rules) > 0, "No shadow rules extracted"
 
-    # 3.4 Counterfactual Waterfall Attribution
-    waterfall = AttributionEngine.attribute_performance(trades=trades, rules=shadow_rules)
-    print(f"[OK] 3.4 PnL Counterfactual Waterfall Decomposition:")
-    print(f"     Human Realized PnL:        ${waterfall.real_pnl:.2f}")
-    print(f"     + Saved Noise Trades Cost: +${waterfall.noise_trades_cost:.2f}")
-    print(f"     + Saved Early Exit Drag:   +${waterfall.early_exit_cost:.2f}")
-    print(f"     + Saved Late Exit Loss:    +${waterfall.late_exit_cost:.2f}")
-    print(f"     ---------------------------------------------")
-    print(f"     = Shadow Twin Potential:   +${waterfall.shadow_potential_pnl:.2f}")
-    print(f"     => Net Recoverable Alpha:  +${waterfall.net_alpha_delta:.2f}")
-
-    assert waterfall.shadow_potential_pnl >= waterfall.real_pnl, (
-        "Shadow potential should exceed emotional human execution"
-    )
-    return {"trades_count": len(trades), "waterfall": waterfall}
+    return {"trades_count": len(trades), "shadow_rules": shadow_rules}
 
 
 # =====================================================================
@@ -362,29 +306,19 @@ def verify_module_5_backtest_and_execution() -> Dict[str, Any]:
     print("MODULE 5: MULTI-MARKET SIMULATION & CANCEL-BEFORE-FLATTEN SAFETY")
     print("=" * 70)
 
-    from monika.application.backtest.engines.forex_engine import ForexEngine
-    from monika.application.backtest.engines.crypto_engine import CryptoEngine
-    from monika.application.backtest.engines.equity_engine import EquityEngine
-    from monika.application.backtest.engines.futures_engine import FuturesEngine
+    from monika.domain.execution.market_friction import (
+        CryptoFriction as CryptoEngine,
+        EquityFriction as EquityEngine,
+        FuturesFriction as FuturesEngine,
+        MarketFrictionModel,
+    )
 
-    # 5.1.1 Forex Engine: Dynamic Spread Multipliers & Wednesday 3x Swap
-    # Rollover hour (21:00 UTC) spread widening
+    # 5.1.1 Forex Friction: Dynamic Session Spread Multiplier
     dt_rollover = datetime(2026, 3, 4, 21, 30)  # Wednesday 21:30 UTC
-    spread_rollover = ForexEngine.calculate_effective_spread("EURUSD", dt_rollover, base_pips=1.2)
+    mult_rollover = MarketFrictionModel.session_spread_multiplier(dt_rollover)
     dt_calm = datetime(2026, 3, 4, 14, 0)  # Wednesday 14:00 UTC
-    spread_calm = ForexEngine.calculate_effective_spread("EURUSD", dt_calm, base_pips=1.2)
-    assert spread_rollover > spread_calm * 3.0, f"Rollover spread ({spread_rollover}) must reflect 3.5x multiplier"
-
-    swap_wed = ForexEngine.calculate_swap_cost(
-        action="buy", price=1.0850, lots=1.0, days_held=1.0, is_wednesday_rollover=True
-    )
-    swap_normal = ForexEngine.calculate_swap_cost(
-        action="buy", price=1.0850, lots=1.0, days_held=1.0, is_wednesday_rollover=False
-    )
-    assert abs(swap_wed - (swap_normal * 3.0)) < 1e-4, "Wednesday swap must be exactly 3x normal daily swap"
-    print(f"[OK] 5.1.1 Forex Engine:")
-    print(f"     Calm Spread: {spread_calm:.5f} vs Rollover Spread (3.5x): {spread_rollover:.5f}")
-    print(f"     Normal Daily Swap: ${swap_normal:.2f} vs Wednesday 3x Swap: ${swap_wed:.2f}")
+    mult_calm = MarketFrictionModel.session_spread_multiplier(dt_calm)
+    assert mult_rollover > mult_calm * 2.0, f"Rollover multiplier ({mult_rollover}) must exceed calm ({mult_calm})"
 
     # 5.1.2 Crypto Engine: 8-Hour Funding Rate
     funding_payment = CryptoEngine.calculate_funding_payment(notional_usd=50000.0, action="buy", funding_rate=0.0001)

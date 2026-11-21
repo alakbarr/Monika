@@ -101,8 +101,8 @@ class PortfolioOptimizer:
             cov_sym = (self.cov_matrix + self.cov_matrix.T) / 2.0
             try:
                 eigvals, eigvecs = np.linalg.eigh(cov_sym)
-                if np.any(eigvals < 1e-8):
-                    eigvals_clipped = np.maximum(eigvals, 1e-8)
+                if np.any(eigvals < 1e-16):
+                    eigvals_clipped = np.maximum(eigvals, 1e-16)
                     self.cov_matrix = eigvecs @ np.diag(eigvals_clipped) @ eigvecs.T
                 else:
                     self.cov_matrix = cov_sym
@@ -456,6 +456,74 @@ class PortfolioOptimizer:
         w_dict = {sym: round(float(wi), 4) for sym, wi in zip(self.symbols, w)}
         return OptimizationResult(w_dict, port_ret, port_vol, sharpe, turnover, converged, "turnover_aware")
 
+    def solve_hrp(self) -> OptimizationResult:
+        """
+        Marcos López de Prado Hierarchical Risk Parity (HRP) solver:
+        1. Correlation distance clustering (average linkage)
+        2. Quasi-diagonalization
+        3. Recursive bisection with relative 1e-16 variance floor (safe for FX intraday returns)
+        """
+        n = len(self.symbols)
+        if n == 0:
+            return OptimizationResult({}, 0.0, 0.0, 0.0, 0.0, False, "hrp")
+        if n == 1:
+            return OptimizationResult(
+                {self.symbols[0]: 1.0},
+                float(self.expected_returns[0]),
+                float(np.sqrt(max(0.0, self.cov_matrix[0, 0]))),
+                0.0,
+                0.0,
+                True,
+                "hrp",
+            )
+
+        cov = np.nan_to_num(self.cov_matrix, nan=0.0, posinf=1.0, neginf=-1.0)
+        vols = np.sqrt(np.maximum(np.diag(cov), 1e-16))
+        denom = np.outer(vols, vols)
+        corr = np.divide(cov, denom, out=np.eye(n, dtype=np.float64), where=denom > 1e-16)
+        corr = np.clip(corr, -1.0, 1.0)
+        np.fill_diagonal(corr, 1.0)
+
+        dist_mat = correlation_distance_matrix(corr)
+        root = _hrp_hierarchical_linkage(dist_mat)
+        sorted_indices = _hrp_quasi_diag_order(root)
+
+        w = np.ones(n, dtype=np.float64)
+        clusters = [sorted_indices]
+        while clusters:
+            next_clusters: list[list[int]] = []
+            for cluster in clusters:
+                if len(cluster) > 1:
+                    mid = len(cluster) // 2
+                    c1 = cluster[:mid]
+                    c2 = cluster[mid:]
+                    var1 = _hrp_cluster_variance(cov, c1)
+                    var2 = _hrp_cluster_variance(cov, c2)
+                    total_var = var1 + var2
+                    if var1 <= 1e-16 or var2 <= 1e-16 or total_var <= 1e-16 or not np.isfinite(total_var):
+                        alpha = 0.5
+                    else:
+                        alpha = float(np.clip(1.0 - (var1 / total_var), 0.05, 0.95))
+                    w[c1] *= alpha
+                    w[c2] *= 1.0 - alpha
+                    if len(c1) > 1:
+                        next_clusters.append(c1)
+                    if len(c2) > 1:
+                        next_clusters.append(c2)
+            clusters = next_clusters
+
+        sum_w = float(np.sum(w))
+        if sum_w <= 0.0 or not np.isfinite(sum_w):
+            w = np.full(n, 1.0 / n)
+        else:
+            w = w / sum_w
+
+        port_ret = float(np.dot(w, self.expected_returns))
+        port_vol = float(np.sqrt(max(0.0, float(w @ cov @ w))))
+        sharpe = port_ret / port_vol if port_vol > 1e-12 else 0.0
+        w_dict = {sym: round(float(wi), 6) for sym, wi in zip(self.symbols, w)}
+        return OptimizationResult(w_dict, port_ret, port_vol, sharpe, 0.0, True, "hrp")
+
     # --------------------------------------------------------------------------
     # Backward Compatibility Static Methods
     # --------------------------------------------------------------------------
@@ -505,3 +573,128 @@ class PortfolioOptimizer:
             group_map=group_map,
             group_caps=group_caps,
         )
+
+    @staticmethod
+    def hrp(returns_df: pd.DataFrame) -> OptimizationResult:
+        clean_df = returns_df.dropna(how="all")
+        cols = list(clean_df.columns)
+        if len(cols) == 0:
+            return OptimizationResult({}, 0.0, 0.0, 0.0, 0.0, False, "hrp")
+        if len(cols) == 1:
+            return OptimizationResult({cols[0]: 1.0}, 0.0, 0.0, 0.0, 0.0, True, "hrp")
+        if len(clean_df) < 2:
+            return OptimizationResult({c: 1.0 / len(cols) for c in cols}, 0.0, 0.0, 0.0, 0.0, True, "hrp")
+        cov = np.nan_to_num(clean_df.cov().to_numpy(dtype=np.float64), nan=0.0, posinf=1.0, neginf=-1.0)
+        mean = np.nan_to_num(clean_df.mean().to_numpy(dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+        return PortfolioOptimizer(cols, cov, mean).solve_hrp()
+
+
+class _HrpClusterNode:
+    def __init__(
+        self,
+        cluster_id: int,
+        left: _HrpClusterNode | None = None,
+        right: _HrpClusterNode | None = None,
+        leaf_id: int | None = None,
+    ):
+        self.cluster_id = cluster_id
+        self.left = left
+        self.right = right
+        self.leaf_id = leaf_id
+
+    def is_leaf(self) -> bool:
+        return self.left is None and self.right is None
+
+
+def correlation_distance_matrix(corr: np.ndarray) -> np.ndarray:
+    """Compute distance matrix d_ij = sqrt(0.5 * (1 - rho_ij)) in [0, 1]."""
+    clean_corr = np.nan_to_num(corr, nan=0.0, posinf=1.0, neginf=-1.0)
+    d = np.sqrt(np.clip(0.5 * (1.0 - clean_corr), 0.0, 1.0))
+    np.fill_diagonal(d, 0.0)
+    return d
+
+
+def _hrp_hierarchical_linkage(dist_matrix: np.ndarray) -> _HrpClusterNode:
+    n = dist_matrix.shape[0]
+    clusters: list[_HrpClusterNode] = [_HrpClusterNode(cluster_id=i, leaf_id=i) for i in range(n)]
+    current_dist = np.nan_to_num(dist_matrix.copy(), nan=1.0, posinf=1.0, neginf=0.0)
+    node_id_counter = n
+    max_steps = n * 2
+    step_count = 0
+
+    while len(clusters) > 1 and step_count < max_steps:
+        step_count += 1
+        min_dist = np.inf
+        best_i, best_j = -1, -1
+        k = len(clusters)
+        for i in range(k):
+            for j in range(i + 1, k):
+                d_val = current_dist[i, j]
+                if np.isfinite(d_val) and d_val < min_dist:
+                    min_dist = d_val
+                    best_i, best_j = i, j
+        if best_i == -1 or best_j == -1:
+            best_i, best_j = 0, 1
+
+        new_node = _HrpClusterNode(cluster_id=node_id_counter, left=clusters[best_i], right=clusters[best_j])
+        node_id_counter += 1
+
+        old_indices = [idx for idx in range(k) if idx not in (best_i, best_j)]
+        new_dists = [0.5 * (current_dist[best_i, idx] + current_dist[best_j, idx]) for idx in old_indices]
+        new_clusters = [clusters[idx] for idx in old_indices]
+        new_clusters.append(new_node)
+
+        rem_count = len(new_clusters)
+        new_mat = np.zeros((rem_count, rem_count), dtype=np.float64)
+        for r_new, r_old in enumerate(old_indices):
+            for c_new, c_old in enumerate(old_indices):
+                new_mat[r_new, c_new] = current_dist[r_old, c_old]
+        last_idx = rem_count - 1
+        for idx, d_val in enumerate(new_dists):
+            new_mat[idx, last_idx] = d_val
+            new_mat[last_idx, idx] = d_val
+        clusters = new_clusters
+        current_dist = new_mat
+
+    while len(clusters) > 1:
+        node_a = clusters.pop(0)
+        node_b = clusters.pop(0)
+        clusters.append(_HrpClusterNode(cluster_id=node_id_counter, left=node_a, right=node_b))
+        node_id_counter += 1
+    return clusters[0]
+
+
+def _hrp_quasi_diag_order(node: _HrpClusterNode) -> list[int]:
+    if node.is_leaf():
+        return [node.leaf_id] if node.leaf_id is not None else []
+    order: list[int] = []
+    if node.left is not None:
+        order.extend(_hrp_quasi_diag_order(node.left))
+    if node.right is not None:
+        order.extend(_hrp_quasi_diag_order(node.right))
+    return order
+
+
+def _hrp_cluster_variance(cov: np.ndarray, cluster_indices: list[int]) -> float:
+    sub_cov = cov[np.ix_(cluster_indices, cluster_indices)]
+    sub_cov = np.nan_to_num(sub_cov, nan=0.0, posinf=1.0, neginf=-1.0)
+    diag_cov = np.maximum(np.diag(sub_cov), 1e-16)
+    inv_diag = 1.0 / diag_cov
+    sum_inv_diag = float(np.sum(inv_diag))
+    if sum_inv_diag <= 0.0 or not np.isfinite(sum_inv_diag):
+        w = np.full(len(cluster_indices), 1.0 / len(cluster_indices))
+    else:
+        w = inv_diag / sum_inv_diag
+    var = float(np.dot(w.T, np.dot(sub_cov, w)))
+    if not np.isfinite(var) or var < 1e-16:
+        return 0.0
+    return var
+
+
+def compute_hrp_weights(returns_df: pd.DataFrame) -> pd.Series:
+    """Compute optimal HRP portfolio weights as a pd.Series summing to 1.0."""
+    res = PortfolioOptimizer.hrp(returns_df)
+    cols = list(returns_df.dropna(how="all").columns)
+    if not cols:
+        return pd.Series(dtype=np.float64)
+    return pd.Series([res.weights.get(c, 1.0 / len(cols)) for c in cols], index=cols, dtype=np.float64)

@@ -674,6 +674,98 @@ class GetBrokerExpensesSummaryHandler(ToolHandler):
         return await handle_get_broker_expenses_summary(args, session=session, executor=executor, **kwargs)
 
 
+async def handle_get_decision_quality_report(
+    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+) -> dict:
+    """Evaluate recent AssetAnalysis decisions (WAIT-regret, capital preservation, Brier score)."""
+    effective_session = session or getattr(executor, "session", None)
+    if not effective_session:
+        return {"status": "no_session", "metrics": {}}
+
+    from monika.application.analysis.evaluation.decision_quality import DecisionQualityEvaluator
+    from monika.infrastructure.database.models import PriceOHLCV
+    import pandas as pd
+
+    days_back = int(args.get("days_back", 30) or 30)
+    symbol_filter = str(args.get("symbol", "") or "").strip().upper()
+    since = clock.now() - timedelta(days=days_back)
+
+    stmt = (
+        select(AssetAnalysis)
+        .where(AssetAnalysis.generated_at >= since)
+        .order_by(AssetAnalysis.generated_at.desc())
+        .limit(100)
+    )
+    if symbol_filter:
+        stmt = stmt.where(AssetAnalysis.symbol == symbol_filter)
+    analyses = (await effective_session.execute(stmt)).scalars().all()
+
+    evaluator = DecisionQualityEvaluator()
+    outcomes = []
+    for ana in analyses:
+        gen_at = getattr(ana, "generated_at", None)
+        if gen_at is None:
+            continue
+        bars_stmt = (
+            select(PriceOHLCV)
+            .where(PriceOHLCV.symbol == ana.symbol, PriceOHLCV.timeframe == "H1", PriceOHLCV.timestamp > gen_at)
+            .order_by(PriceOHLCV.timestamp.asc())
+            .limit(24)
+        )
+        bars = (await effective_session.execute(bars_stmt)).scalars().all()
+        if not bars:
+            continue
+        df = pd.DataFrame(
+            [{"open": float(b.open), "high": float(b.high), "low": float(b.low), "close": float(b.close)} for b in bars]
+        )
+        atr_val = getattr(ana, "atr", None) or getattr(ana, "atr_value", None)
+        if atr_val is None or float(atr_val) <= 0:
+            continue
+        out = evaluator.evaluate_decision(
+            symbol=ana.symbol,
+            decision=str(ana.decision or "wait"),
+            decision_time=gen_at,
+            confidence=float(ana.confidence or 0.5),
+            forward_bars=df,
+            entry_price=getattr(ana, "entry_price", None),
+            stop_loss=getattr(ana, "stop_loss", None),
+            take_profit=getattr(ana, "take_profit", None),
+            atr=float(atr_val),
+        )
+        outcomes.append(out)
+
+    metrics = evaluator.calculate_aggregate_metrics(outcomes)
+    return {
+        "status": "success",
+        "evaluated_count": metrics.total_decisions,
+        "actionable_count": metrics.actionable_count,
+        "wait_count": metrics.wait_count,
+        "win_rate": metrics.win_rate,
+        "profit_factor": metrics.profit_factor,
+        "mean_brier_score": metrics.mean_brier_score,
+        "wait_preservation_rate": metrics.wait_preservation_rate,
+        "wait_regret_rate": metrics.wait_regret_rate,
+        "mean_r_multiple": metrics.mean_r_multiple,
+    }
+
+
+@register_tool(
+    "get_decision_quality_report",
+    aliases=["decision_quality_report", "wait_regret_report"],
+    category="POSITION",
+    parallel_safe=True,
+)
+class GetDecisionQualityReportHandler(ToolHandler):
+    name = "get_decision_quality_report"
+    category = "POSITION"
+    parallel_safe = True
+
+    async def execute(
+        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
+    ) -> Any:
+        return await handle_get_decision_quality_report(args, session=session, executor=executor, **kwargs)
+
+
 __all__ = [
     "handle_get_trade_history",
     "GetTradeHistoryHandler",
@@ -689,4 +781,6 @@ __all__ = [
     "GetPnlSummaryHandler",
     "handle_get_broker_expenses_summary",
     "GetBrokerExpensesSummaryHandler",
+    "handle_get_decision_quality_report",
+    "GetDecisionQualityReportHandler",
 ]

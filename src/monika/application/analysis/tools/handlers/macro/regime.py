@@ -72,7 +72,7 @@ async def handle_get_volatility_regime(args: dict, **ctx) -> dict:
     if not symbol:
         return {"error": "Missing required parameter 'symbol'"}
     try:
-        from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+        from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
         return await classify_market_regime(session, symbol, settings)
     except Exception as e:

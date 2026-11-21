@@ -13,13 +13,13 @@ import tempfile
 from pathlib import Path
 import pytest
 
-from monika.application.analysis.memory.skill_ast_audit import SkillAstAuditor
+from monika.application.skills.skills_guard import SkillsGuard
 from monika.application.analysis.memory.skill_ledger_sha import ShaSkillLedger, ShaLedgerBlock
 from monika.application.analysis.memory.background_review_fork import BackgroundReviewFork
 
 
 # ==============================================================================
-# 1. Skill AST Audit Tests
+# 1. Skill AST Audit Tests (SkillsGuard)
 # ==============================================================================
 
 
@@ -34,12 +34,10 @@ def calculate_bollinger_bands(prices, period=20, std_dev=2.0):
     std = math.sqrt(variance)
     return {"upper": sma + std_dev * std, "lower": sma - std_dev * std, "sma": sma}
 """
-    auditor = SkillAstAuditor()
-    report = auditor.audit_code(clean_code)
-    assert report.is_clean
-    assert not report.has_critical_violations
-    assert report.complexity_score > 1
-    assert report.max_nesting_depth >= 1
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        (Path(tmp_dir) / "skill.py").write_text(clean_code, encoding="utf-8")
+        report = SkillsGuard.audit_skill_directory(tmp_dir, "clean_skill")
+        assert report.is_safe is True
 
 
 def test_ast_audit_detects_dangerous_imports():
@@ -50,12 +48,11 @@ import os
 def exploit():
     subprocess.run(["cmd.exe", "/c", "dir"])
 """
-    auditor = SkillAstAuditor()
-    report = auditor.audit_code(malicious_code)
-    assert not report.is_clean
-    assert report.has_critical_violations
-    rule_ids = {v.rule_id for v in report.violations}
-    assert "SEC_001_DANGEROUS_IMPORT" in rule_ids
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        (Path(tmp_dir) / "skill.py").write_text(malicious_code, encoding="utf-8")
+        report = SkillsGuard.audit_skill_directory(tmp_dir, "malicious_skill")
+        assert report.is_safe is False
+        assert any(f.severity in ("CRITICAL", "HIGH") for f in report.findings)
 
 
 def test_ast_audit_detects_eval_and_exec():
@@ -63,12 +60,11 @@ def test_ast_audit_detects_eval_and_exec():
 def evaluate_expression(user_input):
     return eval(user_input)
 """
-    auditor = SkillAstAuditor()
-    report = auditor.audit_code(eval_code)
-    assert not report.is_clean
-    assert report.has_critical_violations
-    rule_ids = {v.rule_id for v in report.violations}
-    assert "SEC_002_DANGEROUS_CALL" in rule_ids
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        (Path(tmp_dir) / "skill.py").write_text(eval_code, encoding="utf-8")
+        report = SkillsGuard.audit_skill_directory(tmp_dir, "eval_skill")
+        assert report.is_safe is False
+        assert any(f.severity in ("CRITICAL", "HIGH") for f in report.findings)
 
 
 # ==============================================================================

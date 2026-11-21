@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+import math
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -18,8 +19,8 @@ class EvaluationOutcome:
     decision: str  # 'buy' | 'sell' | 'wait' | 'avoid'
     decision_time: datetime
     confidence: float
-    actual_outcome: float  # 1.0 for success / preservation, 0.0 for loss / missed move
-    brier_score: float  # (confidence - actual_outcome) ** 2
+    actual_outcome: Optional[float]  # 1.0 for success/preservation, 0.0 for loss/missed move, None if unscored
+    brier_score: Optional[float]  # (confidence - actual_outcome) ** 2, None if unscored
     is_actionable: bool
     is_wait: bool
     win: bool = False
@@ -80,23 +81,30 @@ class DecisionQualityEvaluator:
                 decision=norm_decision,
                 decision_time=decision_time,
                 confidence=confidence,
-                actual_outcome=0.5,
-                brier_score=round((confidence - 0.5) ** 2, 4),
+                actual_outcome=None,
+                brier_score=None,
                 is_actionable=is_actionable,
                 is_wait=is_wait,
-                rationale="Empty forward bars",
+                rationale="Empty forward bars (unscored)",
             )
 
         # Slice forward bars up to horizon
         horizon_df = forward_bars.iloc[: self.horizon_bars]
 
-        # Calculate local ATR if not provided
-        if atr is None or atr <= 0:
-            if len(horizon_df) >= 2:
-                tr = horizon_df["high"].combine(horizon_df["close"].shift(1), max).combine(horizon_df["low"], min)
-                atr = float((horizon_df["high"] - horizon_df["low"]).mean())
-            else:
-                atr = float(horizon_df["close"].iloc[0] * 0.005)
+        # Fail-closed: require historical ATR at decision time (never compute ATR from forward bars)
+        if atr is None or not math.isfinite(float(atr)) or float(atr) <= 0.0:
+            return EvaluationOutcome(
+                symbol=symbol,
+                decision=norm_decision,
+                decision_time=decision_time,
+                confidence=confidence,
+                actual_outcome=None,
+                brier_score=None,
+                is_actionable=is_actionable,
+                is_wait=is_wait,
+                rationale="Missing or non-positive historical ATR (fail-closed unscored)",
+            )
+        hist_atr = float(atr)
 
         if is_actionable:
             return self._evaluate_actionable(
@@ -108,7 +116,7 @@ class DecisionQualityEvaluator:
                 entry_price=entry_price,
                 stop_loss=stop_loss,
                 take_profit=take_profit,
-                atr=atr,
+                atr=hist_atr,
             )
         else:
             return self._evaluate_wait_regret(
@@ -118,7 +126,7 @@ class DecisionQualityEvaluator:
                 confidence=confidence,
                 horizon_df=horizon_df,
                 entry_price=entry_price,
-                atr=atr,
+                atr=hist_atr,
             )
 
     def _evaluate_actionable(
@@ -133,7 +141,11 @@ class DecisionQualityEvaluator:
         take_profit: Optional[float],
         atr: float,
     ) -> EvaluationOutcome:
-        base_entry = entry_price or float(str(horizon_df["open"].iloc[0]))
+        base_entry = (
+            float(entry_price)
+            if (entry_price is not None and math.isfinite(float(entry_price)) and float(entry_price) > 0.0)
+            else float(str(horizon_df["open"].iloc[0]))
+        )
         # Default brackets if unspecified
         if stop_loss is None or take_profit is None:
             if decision == "buy":
@@ -255,7 +267,11 @@ class DecisionQualityEvaluator:
         atr: float,
     ) -> EvaluationOutcome:
         """Evaluate WAIT decision: did the market chop/reverse (good wait) or trend cleanly (missed opportunity)?"""
-        start_px = entry_price or float(str(horizon_df["open"].iloc[0]))
+        start_px = (
+            float(entry_price)
+            if (entry_price is not None and math.isfinite(float(entry_price)) and float(entry_price) > 0.0)
+            else float(str(horizon_df["open"].iloc[0]))
+        )
         max_high = float(str(horizon_df["high"].max()))
         min_low = float(str(horizon_df["low"].min()))
 
@@ -307,9 +323,13 @@ class DecisionQualityEvaluator:
         if not outcomes:
             return QualityMetrics()
 
-        total = len(outcomes)
-        actionables = [o for o in outcomes if o.is_actionable]
-        waits = [o for o in outcomes if o.is_wait]
+        scored = [o for o in outcomes if o.actual_outcome is not None and o.brier_score is not None]
+        if not scored:
+            return QualityMetrics(total_decisions=len(outcomes))
+
+        total = len(scored)
+        actionables = [o for o in scored if o.is_actionable]
+        waits = [o for o in scored if o.is_wait]
 
         wins = [o for o in actionables if o.win]
         losses = [o for o in actionables if o.loss]
@@ -317,10 +337,11 @@ class DecisionQualityEvaluator:
 
         gross_gain = sum(o.r_multiple for o in wins if o.r_multiple > 0)
         gross_loss = abs(sum(o.r_multiple for o in losses if o.r_multiple < 0))
-        pf = (gross_gain / gross_loss) if gross_loss > 0 else (99.0 if gross_gain > 0 else 0.0)
+        pf = round(gross_gain / gross_loss, 2) if gross_loss > 0 else 0.0
 
         wr = (len(wins) / len(actionables)) if actionables else 0.0
-        mean_brier = sum(o.brier_score for o in outcomes) / total
+        briers = [float(o.brier_score) for o in scored if o.brier_score is not None]
+        mean_brier = (sum(briers) / len(briers)) if briers else 0.0
         mean_r = (sum(o.r_multiple for o in actionables) / len(actionables)) if actionables else 0.0
 
         preserved = [w for w in waits if w.capital_preserved]

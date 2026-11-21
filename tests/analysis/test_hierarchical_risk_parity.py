@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from monika.application.analysis.calculators.hierarchical_risk_parity import (
+from monika.domain.risk.portfolio_optimizer import (
     correlation_distance_matrix,
     compute_hrp_weights,
 )

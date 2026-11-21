@@ -14,10 +14,6 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 
-from monika.application.analysis.calculators.symbol_fact_bundle import (
-    SymbolFactBundle,
-    build_symbol_fact_bundle,
-)
 from monika.application.analysis.debate.bear_analyst import (
     generate_bear_claim,
     generate_bear_dissent,
@@ -246,26 +242,6 @@ def test_disjoint_cache_metrics():
     assert metrics["total_input_tokens"] == 1000
     assert metrics["total_tokens"] == 1150
     assert pytest.approx(metrics["kv_cache_hit_rate"], 0.001) == 0.800
-
-
-@pytest.mark.asyncio
-async def test_symbol_fact_bundle_builder():
-    """Verify SymbolFactBundle properly caches fact sheet, invariants, and canonical prefix."""
-    fact_sheet = {"current_price": 100.0, "atr_14": 2.0, "adr_5d": 4.0}
-    original_context = {"decision": "BUY", "entry_price": 100.0, "sl": 98.0, "tp": 104.0}
-
-    bundle = await build_symbol_fact_bundle(
-        symbol="XAUUSD",
-        fact_sheet=fact_sheet,
-        original_context=original_context,
-    )
-
-    assert isinstance(bundle, SymbolFactBundle)
-    assert bundle.symbol == "XAUUSD"
-    assert bundle.trade_invariants is not None
-    assert "buy_bounds" in bundle.trade_invariants
-    assert "sell_bounds" in bundle.trade_invariants
-    assert "=== TIER 2 CYCLE CACHE BREAKPOINT ===" in bundle.canonical_prefix
 
 
 def test_risk_gate_node_provenance_verified_logic():

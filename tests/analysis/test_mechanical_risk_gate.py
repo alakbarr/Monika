@@ -73,7 +73,7 @@ async def test_mechanical_risk_gate_classification_and_synthetic_trigger():
     # Patch macro bias & volatility regime gate check to return a gate error
     with (
         patch(
-            "monika.application.analysis.calculators.regime_classifier.compute_bollinger_donchian_chop",
+            "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
             new_callable=AsyncMock,
         ) as mock_chop,
         patch(

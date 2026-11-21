@@ -2,7 +2,7 @@ from tests.conftest import create_mock_async_session
 import pytest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
-from monika.application.analysis.schemas.pydantic_schemas import ReevaluationTrigger, SubmitAssetAnalysisSchema
+from monika.application.analysis.schemas import ReevaluationTrigger, SubmitAssetAnalysisSchema
 from monika.application.protocol.enhanced_cds import get_cds_thresholds, compute_temporal_cds
 from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.application.scheduler.trigger_checker import TriggerChecker
@@ -234,7 +234,7 @@ async def test_edge_strategy_runner_trend_trailing_rr_ratio():
 def test_invalidation_direction_schema_no_ambiguity():
     """Verify invalidation_direction schema does not contain type: [string, null] alongside enum."""
     from monika.application.analysis.schemas import get_tool_schema
-    from monika.application.analysis.schemas.pydantic_schemas import SubmitAssetAnalysisSchema
+    from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
 
     schema = get_tool_schema(SubmitAssetAnalysisSchema)
     inv = schema["properties"]["invalidation_direction"]

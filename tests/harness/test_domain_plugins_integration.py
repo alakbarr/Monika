@@ -7,39 +7,14 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, TradingPlugin
 from monika.application.plugins.engine.engine import PluginEngine
-from monika.application.analysis.strategies.strategy_plugin import StrategyPlugin, wrap_strategy_as_plugin
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.domain.risk.risk_rule_plugin import IRiskRulePlugin, ModularRiskRegistry, RiskRuleVerdict
 from monika.application.analysis.tools.tool_plugin import ToolPlugin
 from monika.application.analysis.tools.registry import ToolRegistry
-from monika.application.analysis.macro_pipeline_plugin import MacroToAssetPipeline
+from monika.application.plugins.analysis_pipelines.macro_to_asset.macro_to_asset_pipeline import MacroToAssetPipeline
 from monika.application.execution.broker_registry import BrokerAdapterRegistry
 from monika.infrastructure.providers.provider_registry import ProviderRegistry
-
-
-@pytest.mark.asyncio
-async def test_strategy_plugin_domain_bridge():
-    engine = PluginEngine()
-
-    class SampleEdgeStrategy(EdgeStrategy):
-        strategy_id = "test_alpha_plugin_123"
-
-        async def analyze(self, session, symbol, timeframe="H1"):
-            return EdgeSignal(
-                strategy_id=self.strategy_id,
-                symbol=symbol,
-                direction="buy",
-                valid=True,
-                confidence=0.85,
-            )
-
-    strat_plugin = wrap_strategy_as_plugin(SampleEdgeStrategy)
-    engine.register_plugin(strat_plugin)
-
-    # Verify auto-bridged into StrategyRegistry
-    retrieved = StrategyRegistry.get_strategy("test_alpha_plugin_123")
-    assert retrieved is SampleEdgeStrategy
 
 
 @pytest.mark.asyncio

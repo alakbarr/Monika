@@ -18,12 +18,6 @@ from monika.application.analysis.memory.sharegpt_exporter import (
     ShareGptExporter,
     convert_scratchpad_to_think,
 )
-from monika.application.analysis.memory.trajectory_compressor import (
-    TrajectoryCompressor,
-    TrajectoryCompressionConfig,
-    estimate_tokens,
-    truncate_middle_text,
-)
 
 
 def test_scratchpad_to_think_conversion():
@@ -118,81 +112,3 @@ def test_save_trajectory_atomic_file_locking():
         assert entry["completed"] is True
         assert entry["metadata"]["strategy"] == "BreakoutAlpha"
         assert len(entry["conversations"]) == 2
-
-
-def test_trajectory_compressor_preserves_head_tail_truncates_middle():
-    """Verify that head (system, human, assistant) and last N turns stay intact while middle tool dumps truncate."""
-    huge_tool_data = "TICK_DATA_" * 1500  # ~15,000 characters
-    messages = [
-        {"role": "system", "content": "System Directive Alpha"},
-        {"role": "user", "content": "Execute backtest"},
-        {"role": "assistant", "content": "Starting backtest query"},
-        {"role": "tool", "content": huge_tool_data},  # Unprotected middle turn
-        {"role": "assistant", "content": "Evaluating intermediate results..."},  # Unprotected middle turn
-        {"role": "tool", "content": huge_tool_data},  # Unprotected middle turn
-        {"role": "user", "content": "Confirm trade execution"},  # Protected tail turn
-        {"role": "assistant", "content": "Order dispatched: BUY 1.00 lot"},  # Protected tail turn
-        {"role": "tool", "content": "EXECUTION_CONFIRMED_TICKET_998811"},  # Protected tail turn
-    ]
-
-    cfg = TrajectoryCompressionConfig(
-        target_max_tokens=2000,
-        protect_first_system=True,
-        protect_first_user=True,
-        protect_first_assistant=True,
-        protect_last_n_turns=3,
-        tool_output_max_chars=600,
-    )
-    compressor = TrajectoryCompressor(cfg)
-    compressed = compressor.compress(messages)
-
-    assert len(compressed) == 9
-
-    # Head turns intact
-    assert compressed[0]["content"] == "System Directive Alpha"
-    assert compressed[1]["content"] == "Execute backtest"
-    assert compressed[2]["content"] == "Starting backtest query"
-
-    # Middle tool turns truncated
-    assert len(compressed[3]["content"]) < len(huge_tool_data)
-    assert "[... " in compressed[3]["content"]
-    assert "characters omitted ...]" in compressed[3]["content"]
-
-    assert len(compressed[5]["content"]) < len(huge_tool_data)
-    assert "[... " in compressed[5]["content"]
-
-    # Tail turns intact
-    assert compressed[6]["content"] == "Confirm trade execution"
-    assert compressed[7]["content"] == "Order dispatched: BUY 1.00 lot"
-    assert compressed[8]["content"] == "EXECUTION_CONFIRMED_TICKET_998811"
-
-
-def test_trajectory_compressor_file_batch():
-    """Verify JSONL batch processing with compressor."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        in_file = Path(tmpdir) / "raw.jsonl"
-        out_file = Path(tmpdir) / "compressed.jsonl"
-
-        record1 = {
-            "model": "deepseek-v4-pro",
-            "messages": [
-                {"role": "system", "content": "Sys"},
-                {"role": "user", "content": "Hi"},
-                {"role": "tool", "content": "LONG_" * 500},
-                {"role": "assistant", "content": "Done"},
-            ],
-        }
-
-        with open(in_file, "w", encoding="utf-8") as f:
-            f.write(json.dumps(record1) + "\n")
-
-        compressor = TrajectoryCompressor(TrajectoryCompressionConfig(tool_output_max_chars=100))
-        stats = compressor.compress_jsonl_file(in_file, out_file)
-
-        assert stats["processed"] == 1
-        assert stats["written"] == 1
-        assert out_file.exists()
-
-        with open(out_file, "r", encoding="utf-8") as f:
-            res_rec = json.loads(f.readline())
-        assert "[... " in res_rec["messages"][2]["content"]

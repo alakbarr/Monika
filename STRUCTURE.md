@@ -111,41 +111,27 @@ Monika/
 │       │   │   ├── calculators/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adaptive_policy.py
-│       │   │   │   ├── cointegration.py
 │       │   │   │   ├── confluence_calculator.py
 │       │   │   │   ├── copula_tail_risk.py
 │       │   │   │   ├── daily_range_calculator.py
 │       │   │   │   ├── economic_surprise.py
 │       │   │   │   ├── evt_tail_calculator.py
-│       │   │   │   ├── factor_ic.py
 │       │   │   │   ├── garch_volatility.py
-│       │   │   │   ├── hierarchical_risk_parity.py
-│       │   │   │   ├── hmm_regime.py
 │       │   │   │   ├── intraday_level_optimizer.py
 │       │   │   │   ├── invariant_calculator.py
-│       │   │   │   ├── leading_indicator_mapper.py
 │       │   │   │   ├── liquidity_sweep_detector.py
 │       │   │   │   ├── macro_bias_filter.py
 │       │   │   │   ├── macro_priced_in_calculator.py
-│       │   │   │   ├── options_volatility_hedging.py
 │       │   │   │   ├── quant_plateau_optimizer.py
-│       │   │   │   ├── quantlib_core.py
-│       │   │   │   ├── regime_classifier.py
-│       │   │   │   ├── rolling_correlation_calculator.py
 │       │   │   │   ├── seasonality.py
 │       │   │   │   ├── stage1_priced_in.py
-│       │   │   │   ├── symbol_fact_bundle.py
-│       │   │   │   ├── taylor_rule.py
 │       │   │   │   ├── technical_regime_calculator.py
 │       │   │   │   ├── timesfm_alpha.py
-│       │   │   │   ├── timesfm_residual_validator.py
 │       │   │   │   ├── unified_threshold_calculator.py
 │       │   │   │   ├── universal_cb_differ.py
 │       │   │   │   ├── universal_liquidity_analyzer.py
 │       │   │   │   ├── universal_macro_analyzer.py
 │       │   │   │   └── volume_profile.py
-│       │   │   ├── context/
-│       │   │   │   └── data_compactor.py
 │       │   │   ├── debate/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adjustment_validator.py
@@ -154,9 +140,7 @@ Monika/
 │       │   │   │   ├── blackboard.py
 │       │   │   │   ├── bull_analyst.py
 │       │   │   │   ├── conservative_risk_llm.py
-│       │   │   │   ├── debate_orchestrator.py
 │       │   │   │   ├── deterministic_risk.py
-│       │   │   │   ├── discussion_engine.py
 │       │   │   │   ├── exact_decimal_math.py
 │       │   │   │   ├── fact_sheet.py
 │       │   │   │   ├── investment_judge.py
@@ -175,12 +159,9 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── declared_figures.py
 │       │   │   │   ├── market_grounding.py
-│       │   │   │   ├── provenance_tagger.py
-│       │   │   │   └── surgical_redaction.py
+│       │   │   │   └── provenance_tagger.py
 │       │   │   ├── journal/
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── attribution_engine.py
-│       │   │   │   ├── behavioral_diagnostics.py
 │       │   │   │   ├── journal_parser.py
 │       │   │   │   └── shadow_extractor.py
 │       │   │   ├── memory/
@@ -190,7 +171,6 @@ Monika/
 │       │   │   │   ├── background_review_fork.py
 │       │   │   │   ├── chronicle_curator.py
 │       │   │   │   ├── chronicle_writer.py
-│       │   │   │   ├── context_engine.py
 │       │   │   │   ├── counterfactual_simulator.py
 │       │   │   │   ├── decision_log.py
 │       │   │   │   ├── failure_taxonomy.py
@@ -206,16 +186,13 @@ Monika/
 │       │   │   │   ├── playbook_lifecycle.py
 │       │   │   │   ├── playbook_linter.py
 │       │   │   │   ├── progressive_loader.py
-│       │   │   │   ├── prompt_cache_boundary.py
 │       │   │   │   ├── reflector.py
 │       │   │   │   ├── session_search.py
 │       │   │   │   ├── sharegpt_exporter.py
-│       │   │   │   ├── skill_ast_audit.py
 │       │   │   │   ├── skill_crystallizer.py
 │       │   │   │   ├── skill_curator.py
 │       │   │   │   ├── skill_evolution.py
 │       │   │   │   ├── skill_ledger_sha.py
-│       │   │   │   ├── trajectory_compressor.py
 │       │   │   │   └── working_scratchpad.py
 │       │   │   ├── prefetch/
 │       │   │   │   ├── news_digest/
@@ -232,7 +209,6 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── digest_slice_generator.py
 │       │   │   │   ├── macro_preprocessor.py
-│       │   │   │   ├── news_digest.py
 │       │   │   │   ├── pipeline.py
 │       │   │   │   ├── sentiment_aggregator.py
 │       │   │   │   ├── stage1_prefetcher.py
@@ -253,16 +229,11 @@ Monika/
 │       │   │   │   ├── service.py
 │       │   │   │   ├── surface.py
 │       │   │   │   └── tree.py
-│       │   │   ├── research/
-│       │   │   │   ├── __init__.py
-│       │   │   │   └── macro_playbook_runner.py
 │       │   │   ├── schemas/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── analysis_schemas.py
 │       │   │   │   ├── brief_schemas.py
 │       │   │   │   ├── common.py
-│       │   │   │   ├── pydantic_schemas.py
-│       │   │   │   ├── schemas.py
 │       │   │   │   ├── strict_schema.py
 │       │   │   │   └── sub_models.py
 │       │   │   ├── stages/
@@ -286,8 +257,6 @@ Monika/
 │       │   │   │   ├── fundamental_debate.py
 │       │   │   │   ├── fundamental_fallback.py
 │       │   │   │   ├── fundamental_stage.py
-│       │   │   │   ├── fundamental_stage_recovery.py
-│       │   │   │   ├── per_asset_stage.py
 │       │   │   │   └── preflight_gate.py
 │       │   │   ├── strategies/
 │       │   │   │   ├── catalog/
@@ -316,7 +285,6 @@ Monika/
 │       │   │   │   ├── registry.py
 │       │   │   │   ├── smc_fvg.py
 │       │   │   │   ├── smt_divergence.py
-│       │   │   │   ├── strategy_plugin.py
 │       │   │   │   ├── tokyo_range_fade.py
 │       │   │   │   ├── tokyo_sweep.py
 │       │   │   │   ├── tri_convergent_alpha.py
@@ -481,7 +449,6 @@ Monika/
 │       │   │   │   ├── confluence_verifier.py
 │       │   │   │   ├── core_data_validator.py
 │       │   │   │   ├── cross_timeframe_gate.py
-│       │   │   │   ├── float_coercion.py
 │       │   │   │   ├── fundamental_verifier.py
 │       │   │   │   ├── in_harness_grounding.py
 │       │   │   │   ├── market_snapshot.py
@@ -489,7 +456,6 @@ Monika/
 │       │   │   │   └── precommit_gate.py
 │       │   │   ├── __init__.py
 │       │   │   ├── event_broadcaster.py
-│       │   │   ├── macro_pipeline_plugin.py
 │       │   │   ├── pipeline_plugin.py
 │       │   │   ├── scenario_tree.py
 │       │   │   ├── subagent_blackboard.py
@@ -511,29 +477,19 @@ Monika/
 │       │   │   ├── token_auditor.py
 │       │   │   └── trade_autopsy.py
 │       │   ├── backtest/
-│       │   │   ├── engines/
-│       │   │   │   ├── __init__.py
-│       │   │   │   ├── crypto_engine.py
-│       │   │   │   ├── equity_engine.py
-│       │   │   │   ├── forex_engine.py
-│       │   │   │   └── futures_engine.py
 │       │   │   ├── __init__.py
 │       │   │   ├── alpha_validation.py
 │       │   │   ├── batch_scenario_runner.py
 │       │   │   ├── benchmark_tracker.py
-│       │   │   ├── decision_memory.py
 │       │   │   ├── isolated_strategy_harness.py
 │       │   │   ├── matrix_alignment.py
 │       │   │   ├── monte_carlo_engine.py
-│       │   │   ├── offline_signal_engine.py
 │       │   │   ├── outcome_evaluator.py
 │       │   │   ├── performance_metrics.py
 │       │   │   ├── point_in_time_engine.py
 │       │   │   ├── price_series.py
 │       │   │   ├── report_generator.py
-│       │   │   ├── run_card.py
 │       │   │   ├── statistical_tests.py
-│       │   │   ├── time_machine.py
 │       │   │   └── walk_forward_engine.py
 │       │   ├── benchmark/
 │       │   │   ├── fixtures/
@@ -610,18 +566,6 @@ Monika/
 │       │   │   │   ├── smc_eurusd_h1_bull_displacement.json
 │       │   │   │   ├── smc_gbpusd_h1_choppy_trap.json
 │       │   │   │   └── smc_xauusd_m15_bear_sweep.json
-│       │   │   ├── results/
-│       │   │   │   ├── benchmark_leaderboard.json
-│       │   │   │   ├── benchmark_leaderboard.md
-│       │   │   │   ├── benchmark_stage1_fundamental_openrouter.md
-│       │   │   │   ├── benchmark_stage1_results.json
-│       │   │   │   ├── benchmark_stage2_per_asset_openrouter.md
-│       │   │   │   ├── benchmark_stage2_results.json
-│       │   │   │   ├── model_all.csv
-│       │   │   │   ├── model_cheap_efficient.csv
-│       │   │   │   ├── model_cheap_smart.csv
-│       │   │   │   ├── model_high_intelligence.csv
-│       │   │   │   └── model_quadrant_analysis.html
 │       │   │   ├── task_specs/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── base.py
@@ -644,15 +588,12 @@ Monika/
 │       │   │   ├── fixture_loader.py
 │       │   │   ├── invoker.py
 │       │   │   ├── judge.py
-│       │   │   ├── model_registry.py
 │       │   │   ├── paired_evaluator.py
-│       │   │   ├── pricing.py
 │       │   │   ├── prompt_evolution.py
 │       │   │   ├── report.py
 │       │   │   ├── run_benchmark.py
 │       │   │   ├── runner.py
 │       │   │   ├── system_one_scorer.py
-│       │   │   ├── task_specs.py
 │       │   │   ├── token_drift_tracker.py
 │       │   │   └── trade_trajectory_logger.py
 │       │   ├── calibration/
@@ -1067,6 +1008,7 @@ Monika/
 │       │   │   ├── base.py
 │       │   │   ├── bracket_optimizer.py
 │       │   │   ├── broker_plugin.py
+│       │   │   ├── market_friction.py
 │       │   │   ├── order_creator.py
 │       │   │   ├── order_emulator.py
 │       │   │   ├── sizing_calculator.py
@@ -2349,7 +2291,6 @@ Monika/
 │   │   ├── test_gemini_token_governance.py
 │   │   ├── test_groq_provider.py
 │   │   ├── test_hierarchical_risk_parity.py
-│   │   ├── test_hmm_regime.py
 │   │   ├── test_hypothesis_and_evidence.py
 │   │   ├── test_in_harness_grounding.py
 │   │   ├── test_invariant_calculator.py
@@ -2362,7 +2303,6 @@ Monika/
 │   │   ├── test_llm_factory.py
 │   │   ├── test_llm_memory_cache_enhancements.py
 │   │   ├── test_macro_debate.py
-│   │   ├── test_macro_playbook_runner.py
 │   │   ├── test_macro_preprocessor.py
 │   │   ├── test_macro_priced_in_calculator.py
 │   │   ├── test_market_intelligence_tools.py
@@ -2462,6 +2402,7 @@ Monika/
 │   ├── backtest/
 │   │   ├── __init__.py
 │   │   ├── test_alpha_validation.py
+│   │   ├── test_backtest_accounting_and_parity_invariants.py
 │   │   ├── test_benchmark_tracker.py
 │   │   ├── test_canonical_price_loader.py
 │   │   ├── test_empirical_portfolio_monte_carlo.py
@@ -2470,7 +2411,6 @@ Monika/
 │   │   ├── test_isolated_harness_fidelity.py
 │   │   ├── test_langgraph_backtest_parity.py
 │   │   ├── test_monte_carlo_block_bootstrap.py
-│   │   ├── test_offline_signal_engine_no_lookahead.py
 │   │   ├── test_outcome_evaluator.py
 │   │   ├── test_outcome_evaluator_dynamic_friction.py
 │   │   ├── test_outcome_evaluator_realism.py
@@ -3130,7 +3070,6 @@ Monika/
 │   ├── test_cycle1b_domain_neutral_routing_and_gateway.py
 │   ├── test_cycle1c_stage2_confluence_20_ssot.py
 │   ├── test_dashboard_action_endpoints.py
-│   ├── test_data_compactor.py
 │   ├── test_database_concurrency.py
 │   ├── test_debate_concurrency.py
 │   ├── test_debate_node.py
@@ -3189,7 +3128,6 @@ Monika/
 │   ├── test_real_functional_verification.py
 │   ├── test_reflector_alpha.py
 │   ├── test_remediation_fixes.py
-│   ├── test_rolling_correlation.py
 │   ├── test_runtime_storage_separation.py
 │   ├── test_scraper_check_scripts.py
 │   ├── test_sentiment_aggregator.py
@@ -3420,4 +3358,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3068
+**Total Tracked Directories**: 318 | **Total Tracked Files**: 3010

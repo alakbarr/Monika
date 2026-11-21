@@ -25,7 +25,7 @@ from monika.domain.risk.position_sizing import PositionSizer
 from monika.infrastructure.database.session_db_wal import SessionDbWal
 from monika.application.agent.state_rewind import StateRewindManager, CARRIER_SIDE_EFFECT_PERSISTED
 from monika.application.agent.moa_loop import MoARuntime, MoAResult
-from monika.application.analysis.memory.skill_ast_audit import SkillAstAuditor
+from monika.application.skills.skills_guard import SkillsGuard
 from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
 
@@ -214,10 +214,11 @@ class MaliciousAlpha:
     def on_tick(self):
         eval("malicious_code()")
 """
-    auditor = SkillAstAuditor()
-    report = auditor.audit_code(malicious_strategy)
-    assert report.is_clean is False
-    assert len(report.violations) >= 2
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        (Path(tmp_dir) / "bad_alpha.py").write_text(malicious_strategy, encoding="utf-8")
+        report = SkillsGuard.audit_skill_directory(tmp_dir, "bad_alpha")
+        assert report.is_safe is False
+        assert len(report.findings) >= 2
 
     # 3. Clean Quantitative Strategy Check
     clean_strategy = """
@@ -229,8 +230,10 @@ class BreakoutAlpha:
             return "BUY"
         return "HOLD"
 """
-    clean_report = auditor.audit_code(clean_strategy)
-    assert clean_report.is_clean is True
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        (Path(tmp_dir) / "clean_alpha.py").write_text(clean_strategy, encoding="utf-8")
+        clean_report = SkillsGuard.audit_skill_directory(tmp_dir, "clean_alpha")
+        assert clean_report.is_safe is True
 
 
 def test_invariant_registry_duplicate_warning(caplog):

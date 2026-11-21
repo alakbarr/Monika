@@ -33,7 +33,7 @@ async def run_quant_arbitration(
     from sqlalchemy import select
 
     from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
-    from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+    from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
     from monika.application.analysis.strategies.base_strategy import QUARANTINED_STRATEGY_IDS, StrategyTier
     from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
     from monika.application.analysis.strategies.pretrade_gate import TOXIC_PAIRS, TOXIC_STRATEGIES

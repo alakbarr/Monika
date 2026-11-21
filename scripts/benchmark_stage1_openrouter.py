@@ -569,18 +569,7 @@ async def main():
                         if model_result["captured_payload"]:
                             break
 
-                # Tier 3 & 4: Fallback to final text heuristic if still not captured
-                if not model_result["captured_payload"] and model_result["final_text"]:
-                    from monika.application.analysis.stages.fundamental_stage_recovery import (
-                        recover_fundamental_brief_from_text,
-                    )
-
-                    recovered = recover_fundamental_brief_from_text(model_result["final_text"])
-                    if recovered:
-                        model_result["captured_payload"] = recovered
-                        model_result["success"] = True
-                        model_result["recovered_via_heuristic"] = True
-                        print("      [RECOVERED] Brief recovered from final text via heuristic extraction!")
+                # Tier 3 & 4: Do not fabricate hardcoded macro levels from raw text
 
                 print(
                     f"      [OK] Finished in {elapsed:.1f}s | Turns: {model_result['turns']} | In/Out/Think: {model_result['input_tokens']}/{model_result['output_tokens']}/{model_result['thinking_tokens']}"

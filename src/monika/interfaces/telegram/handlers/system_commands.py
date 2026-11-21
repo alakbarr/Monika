@@ -478,7 +478,7 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
             parse_mode=ParseMode.MARKDOWN,
         )
 
-        from monika.application.analysis.debate.debate_orchestrator import DebateOrchestrator
+        from monika.application.graph.nodes.debate.subgraph import DebateOrchestrator
         from monika.application.analysis.prefetch.pipeline import prefetch_pipeline
         from monika.infrastructure.database.db import get_session
 

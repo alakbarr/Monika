@@ -28,17 +28,11 @@ from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.analysis.strategies.synthesized.alpha_eurusd_6d622a import (
     SynthesizedStrategy_alpha_eurusd_6d622a,
 )
-from monika.application.analysis.strategies.synthesized.alpha_eurusd_8060ed import (
-    SynthesizedStrategy_alpha_eurusd_8060ed,
-)
 from monika.application.analysis.strategies.synthesized.alpha_gbpusd_867953 import (
     SynthesizedStrategy_alpha_gbpusd_867953,
 )
 from monika.application.analysis.strategies.synthesized.alpha_usdjpy_13a603 import (
     SynthesizedStrategy_alpha_usdjpy_13a603,
-)
-from monika.application.analysis.strategies.synthesized.alpha_xtiusd_83031c import (
-    SynthesizedStrategy_alpha_xtiusd_83031c,
 )
 from monika.application.analysis.strategies.xau_trend_engine import XAUTrendEngine
 
@@ -226,8 +220,6 @@ async def test_synthesized_alphas_ghost_signals_prevented():
     candles = [{"open": 1.0, "high": 1.01, "low": 0.99, "close": 1.0} for _ in range(35)]
 
     alphas = [
-        SynthesizedStrategy_alpha_eurusd_8060ed(),
-        SynthesizedStrategy_alpha_xtiusd_83031c(),
         SynthesizedStrategy_alpha_eurusd_6d622a(),
         SynthesizedStrategy_alpha_gbpusd_867953(),
     ]

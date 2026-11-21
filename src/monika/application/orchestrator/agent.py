@@ -19,7 +19,7 @@ from monika.core.telemetry.activity_logger import ActivityLogger
 
 if TYPE_CHECKING:
     from monika.application.analysis.stages.fundamental_stage import FundamentalStage
-    from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+    from monika.application.analysis.stages.per_asset import PerAssetStage
     from monika.application.execution.execution_service import ExecutionService
     from monika.application.scheduler.active_calendar_poller import ActiveCalendarPoller
     from monika.application.scheduler.alpha_discovery_scheduler import AlphaDiscoveryScheduler

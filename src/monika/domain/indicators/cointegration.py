@@ -1,18 +1,8 @@
-# ==============================================================================
-# File: analysis/calculators/cointegration.py
-# Monika Cointegration & Ornstein-Uhlenbeck Pairs Trading Analytics
-# ==============================================================================
-
 """
-Cointegration & Mean-Reversion Analysis for MT5 Commodity and FX Pairs.
-
-Specifically tailored for:
-- XTIUSD vs XBRUSD (WTI vs Brent Crude Oil)
-- XAUUSD vs XAGUSD (Gold vs Silver)
-- EURUSD vs GBPUSD / USDCHF
+Cointegration & Mean-Reversion Analysis for Commodity, Equity, and FX Pairs.
 
 Provides:
-- Augmented Dickey-Fuller (ADF) stationarity testing.
+- Augmented Dickey-Fuller (ADF) stationarity testing with real lagged dy terms.
 - Engle-Granger two-step cointegration regression and residual testing.
 - Ornstein-Uhlenbeck (OU) continuous parameter estimation:
   * Speed of mean reversion (kappa)
@@ -23,14 +13,17 @@ Provides:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional, Tuple
+from typing import Any, Tuple
 
 import numpy as np
-import pandas as pd
+
+ENGLE_YOO_CRITICAL_VALUES: dict[str, float] = {"1%": -3.90, "5%": -3.34, "10%": -3.04}
 
 
 def _linear_regression(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
-    """Pure NumPy OLS regression returning (slope, intercept)."""
+    """Pure NumPy OLS regression returning (slope, intercept) with constant-series guard."""
+    if len(x) < 2 or float(np.std(x)) <= 1e-12:
+        return 0.0, float(np.mean(y)) if len(y) > 0 else 0.0
     p = np.polyfit(x, y, 1)
     return float(p[0]), float(p[1])
 
@@ -67,34 +60,45 @@ class CointegrationResult:
 
 def adf_test_approx(series: np.ndarray, max_lags: int = 1) -> Tuple[float, float, dict[str, float]]:
     """
-    Augmented Dickey-Fuller test with constant drift.
+    Augmented Dickey-Fuller test with constant drift and `max_lags` lagged dy terms.
     Returns (adf_stat, p_value_approx, crit_values).
     """
-    clean = series[~np.isnan(series)]
+    arr = np.asarray(series, dtype=np.float64)
+    clean = arr[np.isfinite(arr)]
     n = len(clean)
-    if n < 20:
-        return 0.0, 1.0, {"1%": -3.5, "5%": -2.88, "10%": -2.57}
+    crit_values = dict(ENGLE_YOO_CRITICAL_VALUES)
+    if n < 20 or float(np.std(clean)) <= 1e-12:
+        return 0.0, 1.0, crit_values
 
     dy = np.diff(clean)
     y_lag = clean[:-1]
+    p = max(0, min(int(max_lags), (len(dy) - 5) // 2))
 
-    # Simple OLS: dy_t = alpha + gamma * y_{t-1} + e_t
-    x_mat = np.column_stack([np.ones(len(y_lag)), y_lag])
+    # Build design matrix: [1, y_{t-1}, dy_{t-1}, ..., dy_{t-p}]
+    target_dy = dy[p:]
+    cols = [np.ones(len(target_dy), dtype=np.float64), y_lag[p:]]
+    for lag in range(1, p + 1):
+        cols.append(dy[p - lag : len(dy) - lag])
+    x_mat = np.column_stack(cols)
+
+    dof = len(target_dy) - x_mat.shape[1]
+    if dof <= 1:
+        return 0.0, 1.0, crit_values
+
     try:
-        beta, _, _, _ = np.linalg.lstsq(x_mat, dy, rcond=None)
-        gamma = beta[1]
-        residuals = dy - x_mat @ beta
-        s2 = np.sum(residuals**2) / (len(dy) - 2)
+        beta, _, _, _ = np.linalg.lstsq(x_mat, target_dy, rcond=None)
+        gamma = float(beta[1])
+        residuals = target_dy - x_mat @ beta
+        s2 = float(np.sum(residuals**2)) / dof
         inv_xx = np.linalg.inv(x_mat.T @ x_mat)
-        se_gamma = np.sqrt(s2 * inv_xx[1, 1])
+        var_gamma = s2 * float(inv_xx[1, 1])
+        if var_gamma <= 0.0 or not np.isfinite(var_gamma):
+            return 0.0, 1.0, crit_values
+        se_gamma = float(np.sqrt(var_gamma))
         t_stat = gamma / se_gamma if se_gamma > 1e-12 else 0.0
-    except Exception:
-        return 0.0, 1.0, {"1%": -3.90, "5%": -3.34, "10%": -3.04}
+    except np.linalg.LinAlgError:
+        return 0.0, 1.0, crit_values
 
-    # Engle-Yoo (1987) / Phillips-Ouliaris critical values for 2-variable cointegrating regression residuals
-    crit_values = {"1%": -3.90, "5%": -3.34, "10%": -3.04}
-
-    # MacKinnon / Engle-Yoo approximation for p-value
     if t_stat <= -3.90:
         p_val = 0.01
     elif t_stat <= -3.34:
@@ -111,35 +115,29 @@ def fit_ornstein_uhlenbeck(spread: np.ndarray, dt: float = 1.0) -> Tuple[float, 
     """
     Fits discrete AR(1) specification of continuous Ornstein-Uhlenbeck process:
     spread_{t} = a + b * spread_{t-1} + e_t
-
-    where:
-    kappa = -ln(b) / dt
-    theta = a / (1 - b)
-    half_life = ln(2) / kappa
     """
-    clean = spread[~np.isnan(spread)]
-    if len(clean) < 15:
-        return 0.0, 0.0, 999.0
+    arr = np.asarray(spread, dtype=np.float64)
+    clean = arr[np.isfinite(arr)]
+    if len(clean) < 15 or float(np.std(clean)) <= 1e-12:
+        return 0.0, float(np.mean(clean)) if len(clean) > 0 else 0.0, 999.0
 
     y = clean[1:]
     x = clean[:-1]
-
     b, a = _linear_regression(x, y)
 
     if b <= 0.0 or b >= 1.0:
-        # Not mean-reverting (explosive or negative unit root)
         return 0.0, float(np.mean(clean)), 999.0
 
-    kappa = -np.log(b) / dt
+    kappa = -float(np.log(b)) / dt
     theta = a / (1.0 - b)
-    half_life = np.log(2.0) / kappa if kappa > 1e-9 else 999.0
-
+    half_life = float(np.log(2.0)) / kappa if kappa > 1e-9 else 999.0
     return float(kappa), float(theta), float(half_life)
 
 
 def analyze_pairs_cointegration(
-    series_y: pd.Series | np.ndarray,
-    series_x: pd.Series | np.ndarray,
+    series_y: Any,
+    series_x: Any,
+    max_lags: int = 1,
 ) -> CointegrationResult:
     """
     Performs Engle-Granger two-step cointegration test between series Y and X:
@@ -150,15 +148,15 @@ def analyze_pairs_cointegration(
     y = np.asarray(series_y, dtype=np.float64)
     x = np.asarray(series_x, dtype=np.float64)
 
-    valid = ~np.isnan(y) & ~np.isnan(x)
-    if valid.sum() < 30:
+    valid = np.isfinite(y) & np.isfinite(x)
+    if int(valid.sum()) < 30:
         return CointegrationResult(
             is_cointegrated=False,
             hedge_ratio_beta=1.0,
             intercept_alpha=0.0,
             adf_statistic=0.0,
             p_value=1.0,
-            critical_values={"1%": -3.46, "5%": -2.88, "10%": -2.57},
+            critical_values=dict(ENGLE_YOO_CRITICAL_VALUES),
             ou_kappa=0.0,
             ou_theta=0.0,
             half_life_bars=999.0,
@@ -168,35 +166,42 @@ def analyze_pairs_cointegration(
     y_clean = y[valid]
     x_clean = x[valid]
 
-    # Step 1: OLS regression
-    beta, alpha = _linear_regression(x_clean, y_clean)
+    if float(np.std(x_clean)) <= 1e-12 or float(np.std(y_clean)) <= 1e-12:
+        return CointegrationResult(
+            is_cointegrated=False,
+            hedge_ratio_beta=0.0,
+            intercept_alpha=float(np.mean(y_clean)),
+            adf_statistic=0.0,
+            p_value=1.0,
+            critical_values=dict(ENGLE_YOO_CRITICAL_VALUES),
+            ou_kappa=0.0,
+            ou_theta=0.0,
+            half_life_bars=999.0,
+            spread_zscore_latest=0.0,
+        )
 
+    beta, alpha = _linear_regression(x_clean, y_clean)
     spread = y_clean - (alpha + beta * x_clean)
 
-    # Step 2: ADF test on residuals
-    adf_stat, p_val, crits = adf_test_approx(spread)
+    adf_stat, p_val, crits = adf_test_approx(spread, max_lags=max_lags)
     is_coint = bool(p_val <= 0.05)
-
-    # Step 3: OU fit
     kappa, theta, half_life = fit_ornstein_uhlenbeck(spread)
 
-    # Latest z-score
-    spread_std = np.std(spread, ddof=1)
-    latest_z = float((spread[-1] - theta) / spread_std) if spread_std > 1e-9 else 0.0
+    spread_std = float(np.std(spread, ddof=1))
+    latest_z = float((spread[-1] - theta) / spread_std) if spread_std > 1e-12 else 0.0
 
     return CointegrationResult(
         is_cointegrated=is_coint,
-        hedge_ratio_beta=round(beta, 4),
-        intercept_alpha=round(alpha, 4),
-        adf_statistic=round(adf_stat, 3),
-        p_value=round(p_val, 4),
+        hedge_ratio_beta=float(beta),
+        intercept_alpha=float(alpha),
+        adf_statistic=float(adf_stat),
+        p_value=float(p_val),
         critical_values=crits,
-        ou_kappa=round(kappa, 4),
-        ou_theta=round(theta, 4),
-        half_life_bars=round(half_life, 2),
-        spread_zscore_latest=round(latest_z, 2),
+        ou_kappa=float(kappa),
+        ou_theta=float(theta),
+        half_life_bars=float(half_life),
+        spread_zscore_latest=float(latest_z),
     )
 
 
-# Alias for concise testing and strategy discovery
 test_cointegration_ou = analyze_pairs_cointegration

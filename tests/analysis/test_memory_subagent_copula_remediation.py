@@ -2,7 +2,7 @@ import copy
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from monika.application.analysis.calculators.quantlib_core import (
+from monika.application.analysis.calculators.copula_tail_risk import (
     clayton_copula_cdf as ql_clayton,
     gumbel_copula_cdf as ql_gumbel,
 )
@@ -24,9 +24,11 @@ def test_copula_delegation_consistency():
     direct_res = float(direct_clayton(u, v, theta_clayton))
     assert abs(ql_res - direct_res) < 1e-7
 
-    # Clayton zero / negative theta fallback
-    assert ql_clayton(0.4, 0.5, 0.0) == 0.2
-    assert ql_clayton(0.4, 0.5, -1.0) == 0.2
+    # Clayton zero / negative theta fail-closed
+    with pytest.raises(ValueError):
+        ql_clayton(0.4, 0.5, 0.0)
+    with pytest.raises(ValueError):
+        ql_clayton(0.4, 0.5, -1.0)
 
     # Gumbel test
     theta_gumbel = 1.8

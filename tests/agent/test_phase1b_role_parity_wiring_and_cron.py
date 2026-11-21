@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from monika.application.analysis.debate.debate_orchestrator import DebateOrchestrator
+from monika.application.graph.nodes.debate.subgraph import DebateOrchestrator
 from monika.application.analysis.tools.handlers.pattern_similarity_tools import ScanPatternSimilarityHandler
 from monika.application.scheduler.graph_cycle_scheduler import GraphCycleScheduler
 from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine
@@ -123,11 +123,11 @@ async def test_debate_orchestrator_wires_jev_debate_evaluator():
 
     with (
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.get_client_for_task",
+            "monika.application.graph.nodes.debate.subgraph.get_client_for_task",
             side_effect=lambda role, _settings=None: role_clients[role],
         ),
         patch(
-            "monika.application.analysis.debate.debate_orchestrator.evaluate_debate",
+            "monika.application.graph.nodes.debate.subgraph.evaluate_debate",
             side_effect=fake_eval_debate,
         ),
     ):

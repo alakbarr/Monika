@@ -2,7 +2,7 @@ from tests.conftest import create_mock_async_session
 import pytest
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
-from monika.application.analysis.stages.per_asset_stage import PerAssetStage
+from monika.application.analysis.stages.per_asset import PerAssetStage
 from monika.application.analysis.stages.fundamental_stage import FundamentalStage
 from monika.application.main import run_startup_checks
 from monika.core.config.settings import load_all_config
@@ -16,7 +16,7 @@ async def test_per_asset_preflight_gate_skips_turn_zero_tokens():
 
     # Force time during rollover window (22:30 UTC)
     rollover_time = datetime(2026, 9, 4, 22, 30, tzinfo=timezone.utc)
-    with patch("monika.application.analysis.stages.per_asset_stage.clock.now", return_value=rollover_time):
+    with patch("monika.application.analysis.stages.per_asset.clock.now", return_value=rollover_time):
         res = await stage.run_one(mock_session, "EURUSD", skip_cooldown=True)
 
     assert res["success"] is True

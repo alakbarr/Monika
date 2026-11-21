@@ -38,15 +38,6 @@
       "parameters": {},
       "code_lines": 206
     },
-    "alpha_eurusd_8060ed": {
-      "strategy_id": "alpha_eurusd_8060ed",
-      "file_name": "alpha_eurusd_8060ed.py",
-      "applicable_symbols": [
-        "EURUSD"
-      ],
-      "parameters": {},
-      "code_lines": 120
-    },
     "alpha_gbpusd_867953": {
       "strategy_id": "alpha_gbpusd_867953",
       "file_name": "alpha_gbpusd_867953.py",
@@ -97,24 +88,6 @@
       "parameters": {},
       "code_lines": 167
     },
-    "alpha_xauusd_5044bf": {
-      "strategy_id": "alpha_xauusd_5044bf",
-      "file_name": "alpha_xauusd_5044bf.py",
-      "applicable_symbols": [
-        "XAUUSD"
-      ],
-      "parameters": {},
-      "code_lines": 156
-    },
-    "alpha_xauusd_7358c1": {
-      "strategy_id": "alpha_xauusd_7358c1",
-      "file_name": "alpha_xauusd_7358c1.py",
-      "applicable_symbols": [
-        "XAUUSD"
-      ],
-      "parameters": {},
-      "code_lines": 199
-    },
     "alpha_xauusd_78210e": {
       "strategy_id": "alpha_xauusd_78210e",
       "file_name": "alpha_xauusd_78210e.py",
@@ -151,15 +124,6 @@
       "parameters": {},
       "code_lines": 152
     },
-    "alpha_xauusd_a84e8d": {
-      "strategy_id": "alpha_xauusd_a84e8d",
-      "file_name": "alpha_xauusd_a84e8d.py",
-      "applicable_symbols": [
-        "XAUUSD"
-      ],
-      "parameters": {},
-      "code_lines": 184
-    },
     "alpha_xbrusd_e55dbf": {
       "strategy_id": "alpha_xbrusd_e55dbf",
       "file_name": "alpha_xbrusd_e55dbf.py",
@@ -176,24 +140,6 @@
         "ltf_limit": 200
       },
       "code_lines": 211
-    },
-    "alpha_xtiusd_374fa7": {
-      "strategy_id": "alpha_xtiusd_374fa7",
-      "file_name": "alpha_xtiusd_374fa7.py",
-      "applicable_symbols": [
-        "XTIUSD"
-      ],
-      "parameters": {},
-      "code_lines": 172
-    },
-    "alpha_xtiusd_83031c": {
-      "strategy_id": "alpha_xtiusd_83031c",
-      "file_name": "alpha_xtiusd_83031c.py",
-      "applicable_symbols": [
-        "XTIUSD"
-      ],
-      "parameters": {},
-      "code_lines": 190
     },
     "alpha_xtiusd_f30ff5": {
       "strategy_id": "alpha_xtiusd_f30ff5",

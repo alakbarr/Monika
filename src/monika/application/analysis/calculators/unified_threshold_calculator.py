@@ -128,7 +128,7 @@ async def compute_unified_confluence_threshold(
     # 5. Deterministic ADX/Regime penalty
     regime_modifier = 0
     try:
-        from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+        from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
         regime = await classify_market_regime(session, symbol, settings, as_of=as_of)
         regime_modifier = max(-1, min(2, regime["threshold_modifier"]))

@@ -715,7 +715,7 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
 
         from sqlalchemy import desc, select
 
-        from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+        from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
         from monika.infrastructure.database.db import get_session
         from monika.infrastructure.database.models import FundamentalBrief, VIXData
 

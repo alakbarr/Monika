@@ -17,16 +17,10 @@ if TYPE_CHECKING:
 
 
 def _get_asyncio():
-    pas = sys.modules.get("analysis.stages.per_asset_stage")
-    if pas and hasattr(pas, "asyncio"):
-        return pas.asyncio
     return asyncio
 
 
 def _get_clock():
-    pas = sys.modules.get("analysis.stages.per_asset_stage")
-    if pas and hasattr(pas, "clock"):
-        return pas.clock
     return clock
 
 

@@ -206,10 +206,18 @@ async def compute_daily_range_context(
 
     ref_adr = max(adr_raw_avg, effective_range, (resolved_atr_h4 or 0.0) * 2.5)
 
-    tp_min_pct = float(risk_cfg.get("intraday_tp_min_adr_pct", 0.5)) * scale["tp_min"]
-    tp_max_pct = float(risk_cfg.get("intraday_tp_max_adr_pct", 0.8)) * scale["tp_max"]
+    from monika.core.config.risk_defaults import (
+        DEFAULT_INTRADAY_MAX_SL_ADR_PCT,
+        DEFAULT_INTRADAY_TP_MAX_ADR_PCT,
+        DEFAULT_INTRADAY_TP_MIN_ADR_PCT,
+    )
+
+    tp_min_pct = float(risk_cfg.get("intraday_tp_min_adr_pct", DEFAULT_INTRADAY_TP_MIN_ADR_PCT)) * scale["tp_min"]
+    tp_max_pct = float(risk_cfg.get("intraday_tp_max_adr_pct", DEFAULT_INTRADAY_TP_MAX_ADR_PCT)) * scale["tp_max"]
     sl_min_pct = float(risk_cfg.get("intraday_min_sl_adr_pct", 0.10)) * scale.get("sl_min", 1.0)
-    sl_max_pct = min(0.85, float(risk_cfg.get("intraday_max_sl_adr_pct", 0.75)) * scale["sl_max"])
+    sl_max_pct = min(
+        0.85, float(risk_cfg.get("intraday_max_sl_adr_pct", DEFAULT_INTRADAY_MAX_SL_ADR_PCT)) * scale["sl_max"]
+    )
     tolerance = float(risk_cfg.get("intraday_adr_band_tolerance_pct", 0.1))
 
     room_remaining_pct = max(0.0, 1.0 - today_range_pct_of_adr)

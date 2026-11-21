@@ -5,45 +5,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 import pandas as pd
-from monika.application.analysis.calculators.leading_indicator_mapper import LeadingIndicatorMapper
 from monika.application.analysis.calculators.garch_volatility import GarchVolatilityEngine
-from monika.application.analysis.calculators.taylor_rule import TaylorRuleCalculator
-from monika.application.analysis.calculators.timesfm_residual_validator import TimesFMResidualValidator
+from monika.application.backtest.statistical_tests import TimesFMResidualValidator
 from monika.infrastructure.data_ingestion.sources.fred_treasury_yield import TENOR_SERIES, SERIES_TO_TENOR
-
-
-def test_leading_indicator_mapper():
-    # Test PCE nowcast
-    res_pce = LeadingIndicatorMapper.nowcast_pce(
-        cpi_core_mom=0.35,
-        ppi_core_mom=0.40,
-        ppi_airfares_mom=2.5,
-        ppi_portfolio_mgmt_mom=1.8,
-        cpi_shelter_mom=0.45,
-        consensus_core_pce=0.20,
-    )
-    assert res_pce.projection_category == "BEAT"
-    assert res_pce.delta_vs_consensus > 0
-    assert len(res_pce.evidence_chain) == 4
-    assert "XAUUSD (Gold)" in res_pce.transmission_map
-    assert "BEARISH" in res_pce.transmission_map["XAUUSD (Gold)"]["impact"]
-
-    # Test NFP nowcast
-    res_nfp = LeadingIndicatorMapper.nowcast_nfp(
-        adp_change_k=110.0, jobless_claims_4w_avg_k=245.0, ism_services_employment=47.5, consensus_nfp_k=180.0
-    )
-    assert res_nfp.projection_category == "MISS"
-    assert res_nfp.delta_vs_consensus < 0
-
-
-def test_taylor_rule():
-    res = TaylorRuleCalculator.calculate_fed_taylor_rule(
-        actual_effr=5.33, current_inflation=2.8, unemployment_rate=4.2, r_star=1.0
-    )
-    assert res.central_bank == "Federal Reserve"
-    assert res.policy_stance == "OVERLY RESTRICTIVE"
-    assert res.rate_gap > 0
-    assert "USD (DXY)" in res.market_implications
 
 
 def test_garch_volatility():
@@ -78,8 +42,6 @@ def test_fred_series_extensions():
 
 
 if __name__ == "__main__":
-    test_leading_indicator_mapper()
-    test_taylor_rule()
     test_garch_volatility()
     test_timesfm_residuals()
     test_fred_series_extensions()

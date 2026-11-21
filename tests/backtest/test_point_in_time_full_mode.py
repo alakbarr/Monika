@@ -78,7 +78,7 @@ async def test_point_in_time_full_mode_step_execution():
                 AsyncMock(return_value=(7, "base")),
             ):
                 with patch(
-                    "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+                    "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
                     AsyncMock(return_value={"regime": "TREND", "volatility_chop": {"chop_block": False}}),
                 ):
                     with patch(

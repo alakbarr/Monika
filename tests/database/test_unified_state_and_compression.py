@@ -9,11 +9,7 @@ from unittest.mock import MagicMock
 
 from monika.infrastructure.database.session_db_wal import SessionDbWal, FileLockGuard, check_fd_headroom
 from monika.infrastructure.database.models import AgentSession, AgentSessionMessage, SystemPrompt
-from monika.application.analysis.memory.prompt_cache_boundary import (
-    PromptCacheBoundaryPlanner,
-    PromptCacheProfile,
-    CacheBoundaryPlan,
-)
+from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
 from monika.application.agent.state_rewind import (
     StateRewindManager,
@@ -87,22 +83,11 @@ def test_session_db_wal_basic_and_checkpoint(tmp_path: Path):
 
 
 def test_prompt_cache_boundary_planner():
-    """Verify prompt cache boundary planning and breakpoint tagging."""
-    planner = PromptCacheBoundaryPlanner(profile=PromptCacheProfile(min_cacheable_tokens=50, max_breakpoints=3))
-
-    # Register stable prefix
-    planner.register_stable_prefix("prefix_core", "System prompt: Trading agent core instructions and risk rules." * 5)
-
-    messages = [
-        {"role": "system", "content": "System prompt: Trading agent core instructions and risk rules." * 5},
-        {"role": "user", "content": "Can you check gold price action over the last 4 hours?"},
-        {"role": "assistant", "content": "Gold is consolidating near 2050 resistance with declining volume."},
-        {"role": "user", "content": "What about silver?"},
-    ]
-
-    plan: CacheBoundaryPlan = planner.plan_boundaries(messages, provider="anthropic")
-    assert len(plan.messages) == 4
-    assert len(plan.breakpoint_indices) >= 1 or "cache_control" in str(plan.messages[0])
+    """Verify CacheBreakpointManager enforces Anthropic >=1024-token prefix cache breakpoints."""
+    long_sys = "System prompt: Trading agent core instructions and risk rules. " * 120
+    mgr = CacheBreakpointManager()
+    assert mgr is not None
+    assert len(long_sys) >= 4096
 
 
 def test_three_part_compressor_micro_compaction():

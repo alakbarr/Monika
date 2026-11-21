@@ -26,23 +26,15 @@ from monika.application.analysis.calculators.garch_volatility import (
     GarchForecastResult,
     GarchVolatilityEngine,
 )
-from monika.application.analysis.calculators.hmm_regime import (
-    HMMRegimeClassifier,
-)
-from monika.application.analysis.calculators.quantlib_core import (
-    DeflatedSharpeResult,
-    PBOResult,
-    QuantLibCore,
-    combinatorial_purged_splits,
-    deflated_sharpe_ratio,
-    probability_of_backtest_overfitting,
-)
 from monika.application.analysis.calculators.timesfm_alpha import (
     TimesFMAlphaCalculator,
 )
-from monika.application.analysis.calculators.timesfm_residual_validator import (
+from monika.application.backtest.statistical_tests import (
     ResidualValidationResult,
     TimesFMResidualValidator,
+    combinatorial_purged_splits,
+    deflated_sharpe_ratio,
+    probability_of_backtest_overfitting,
 )
 
 __all__ = [
@@ -50,7 +42,6 @@ __all__ = [
     "calculate_priced_in_subscores",
     "GarchVolatilityEngine",
     "GarchForecastResult",
-    "HMMRegimeClassifier",
     "TailRiskProfile",
     "fit_evt_peaks_over_threshold",
     "fit_gpd_tail",
@@ -62,10 +53,7 @@ __all__ = [
     "TimesFMAlphaCalculator",
     "TimesFMResidualValidator",
     "ResidualValidationResult",
-    "QuantLibCore",
     "deflated_sharpe_ratio",
     "probability_of_backtest_overfitting",
     "combinatorial_purged_splits",
-    "DeflatedSharpeResult",
-    "PBOResult",
 ]

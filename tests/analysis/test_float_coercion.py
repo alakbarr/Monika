@@ -1,5 +1,5 @@
 import pytest
-from monika.application.analysis.validators.float_coercion import coerce_float, coerce_optional_float
+from monika.application.analysis.schemas.common import coerce_float, coerce_optional_float
 
 
 def test_coerce_optional_float_none_and_empty():
@@ -70,8 +70,9 @@ def test_coerce_optional_float_invalid_strings():
 
 
 def test_coerce_float_default():
-    assert coerce_float(None) == 0.0
-    assert coerce_float("invalid") == 0.0
+    assert coerce_float(None) is None
+    assert coerce_float("invalid") is None
+    assert coerce_float(None, default=0.0) == 0.0
     assert coerce_float("invalid", default=5.5) == 5.5
     assert coerce_float("$12.34", default=1.0) == 12.34
     assert coerce_float(42, default=0.0) == 42.0

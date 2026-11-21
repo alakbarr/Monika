@@ -12,6 +12,8 @@ from monika.application.analysis.stages.per_asset.context_builder import (
     _render_specialist_prompt,
 )
 from monika.application.analysis.stages.per_asset.runner import PerAssetRunner
+
+PerAssetStage = PerAssetRunner
 from monika.application.analysis.stages.per_asset.specialist_council import (
     SpecialistCouncil,
     SpecialistRole,
@@ -22,6 +24,7 @@ from monika.application.analysis.stages.per_asset.specialist_pipeline import Spe
 from monika.application.analysis.stages.per_asset.verifiers import VerifiersMixin, _get_symbol_sl_streak
 
 __all__ = [
+    "PerAssetStage",
     "PerAssetRunner",
     "ContextBuilderMixin",
     "SpecialistPipelineMixin",

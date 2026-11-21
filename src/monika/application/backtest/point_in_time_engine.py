@@ -667,7 +667,7 @@ class PointInTimeBacktestEngine:
                         compat_regimes = getattr(strat_obj, "compatible_regimes", None)
                         if compat_regimes and "ALL" not in compat_regimes:
                             try:
-                                from monika.application.analysis.calculators.regime_classifier import (
+                                from monika.application.analysis.calculators.technical_regime_calculator import (
                                     classify_market_regime,
                                 )
 
@@ -843,7 +843,7 @@ class PointInTimeBacktestEngine:
     ) -> None:
         from monika.application.analysis.calculators.confluence_calculator import calculate_confluence
         from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
-        from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+        from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
         from monika.application.analysis.calculators.unified_threshold_calculator import (
             compute_unified_confluence_threshold,
         )

@@ -126,7 +126,7 @@ async def test_risk_gate_node_evaluates_quant_on_wait_trade_and_persists():
     with (
         patch("monika.infrastructure.database.db.get_session", side_effect=MockSession),
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             new=AsyncMock(return_value={"regime": "trending"}),
         ),
         patch(

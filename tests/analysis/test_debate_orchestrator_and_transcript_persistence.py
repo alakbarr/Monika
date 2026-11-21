@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from monika.application.analysis.debate.blackboard import DebateBlackboard
-from monika.application.analysis.debate.debate_orchestrator import DebateOrchestrator
+from monika.application.graph.nodes.debate.subgraph import DebateOrchestrator
 from monika.application.analysis.debate.deterministic_risk import (
     analyze_risk_conservative,
     make_portfolio_decision_deterministic,
@@ -74,7 +74,7 @@ async def test_debate_orchestrator_neutral_context_and_persistence():
         ]
     )
 
-    with patch("monika.application.analysis.debate.debate_orchestrator.get_client_for_task", return_value=mock_client):
+    with patch("monika.application.graph.nodes.debate.subgraph.get_client_for_task", return_value=mock_client):
         res = await orchestrator.run_symbol_debate(
             symbol="EURUSD",
             market_data={

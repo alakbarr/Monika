@@ -13,13 +13,10 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
-from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE, DEFAULT_MAX_CONFLUENCE_SCORE
 
 
 def _get_clock():
-    pas = sys.modules.get("analysis.stages.per_asset_stage")
-    if pas and hasattr(pas, "clock"):
-        return pas.clock
     return clock
 
 
@@ -867,10 +864,10 @@ class ContextBuilderMixin:
                 "- Liquidity is reduced (typically 30-50% of weekday volume)\n"
                 "- Spreads are wider than normal (factor 1.5-3x)\n"
                 "- Gap risk exists when forex/commodity markets reopen Sunday ~21:00 UTC\n"
-                f"- MANDATORY: Minimum confluence score for BUY/SELL = 10/{DEFAULT_MAX_CONFLUENCE_SCORE} (increased from 7)\n"
+                f"- MANDATORY: Minimum confluence score for BUY/SELL = {DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE}/{DEFAULT_MAX_CONFLUENCE_SCORE} (SSoT)\n"
                 "- MANDATORY: Do NOT enter new BTC positions within 4 hours of Sunday 21:00 UTC\n"
                 "  (gap risk from forex/commodity market reopening correlating with BTC)\n"
-                f'- If you cannot achieve 10/{DEFAULT_MAX_CONFLUENCE_SCORE} confluence, submit WAIT with trigger: "Weekday session"'
+                f'- If you cannot achieve {DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE}/{DEFAULT_MAX_CONFLUENCE_SCORE} confluence, submit WAIT with trigger: "Weekday session"'
             )
             context_blocks.append(("WEEKEND MODE", weekend_override_note))
 
@@ -937,7 +934,7 @@ class ContextBuilderMixin:
         # H5: Quant Active Strategy Signals (System Edge Intelligence)
         quant_regime: Optional[str] = None
         try:
-            from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+            from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
             from monika.application.analysis.strategies.registry import StrategyRegistry
 
             try:

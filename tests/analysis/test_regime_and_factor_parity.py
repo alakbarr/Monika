@@ -55,7 +55,7 @@ class DummyFadeStrategy(EdgeStrategy):
 
 @pytest.mark.asyncio
 async def test_regime_classifier_probabilities():
-    from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+    from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
     mock_session = create_mock_async_session()
     mock_res = MagicMock()
@@ -228,7 +228,7 @@ async def test_edge_strategy_runner_ensemble_conflict_suppression():
             AsyncMock(return_value={"ready": True}),
         ),
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             AsyncMock(return_value={"regime": "trend"}),
         ),
         patch(
@@ -301,7 +301,7 @@ async def test_edge_strategy_runner_ensemble_concordance_boost():
                 AsyncMock(return_value={"ready": True}),
             ),
             patch(
-                "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+                "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
                 AsyncMock(return_value={"regime": "trend"}),
             ),
             patch(

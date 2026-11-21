@@ -14,8 +14,6 @@ from monika.application.analysis.tools.domain.technical_handlers import Technica
 from monika.domain.market.session_info import get_current_market_session
 from monika.domain.risk.position_sizing import calculate_lot_size
 from monika.domain.risk.risk_gate import get_current_risk_state
-from monika.application.backtest.decision_memory import DecisionMemoryManager
-from monika.application.backtest.offline_signal_engine import OfflineSignalEngine
 
 
 @pytest.mark.asyncio
@@ -150,24 +148,6 @@ async def test_technical_handlers():
 
         atr_res = await handlers.get_atr("EURUSD", "H4", session=mock_session)
         assert atr_res["atr"] == 0.0045
-
-
-def test_offline_signal_engine_atr():
-    engine = OfflineSignalEngine({})
-    data = {
-        "High": [10.0, 11.0, 12.0, 11.5, 12.5],
-        "Low": [9.0, 9.5, 10.5, 10.0, 11.0],
-        "Close": [9.5, 10.5, 11.0, 11.2, 12.0],
-    }
-    df = pd.DataFrame(data)
-    atr = engine._calculate_atr(df, period=3)
-    assert isinstance(atr, pd.Series)
-    assert not atr.empty
-
-
-def test_decision_memory_init():
-    mgr = DecisionMemoryManager(settings=None)
-    assert mgr.settings is not None
 
 
 @pytest.mark.asyncio

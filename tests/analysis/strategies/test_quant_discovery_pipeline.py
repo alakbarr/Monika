@@ -291,7 +291,7 @@ async def test_context_builder_quant_edge_injection():
 
     with (
         patch(
-            "monika.application.analysis.calculators.regime_classifier.classify_market_regime",
+            "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             new=AsyncMock(return_value={"regime": "TREND"}),
         ),
         patch(
@@ -305,7 +305,7 @@ async def test_context_builder_quant_edge_injection():
             ),
         ),
     ):
-        from monika.application.analysis.calculators.regime_classifier import classify_market_regime
+        from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
         reg_info = await classify_market_regime(mock_session, "EURUSD", cb.settings)
         assert reg_info["regime"] == "TREND"

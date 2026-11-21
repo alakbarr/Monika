@@ -67,7 +67,7 @@ async def test_submission_allows_structural_limit_during_chop_squeeze():
 
     with (
         patch(
-            "monika.application.analysis.calculators.regime_classifier.compute_bollinger_donchian_chop",
+            "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
             AsyncMock(return_value=mock_chop),
         ),
         patch(
@@ -142,7 +142,7 @@ async def test_submission_allows_wait_decision_during_chop_squeeze():
     mock_chop_fn = AsyncMock(return_value=mock_chop)
     with (
         patch(
-            "monika.application.analysis.calculators.regime_classifier.compute_bollinger_donchian_chop",
+            "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
             mock_chop_fn,
         ),
         patch.object(tool, "_cross_validate_priced_in", AsyncMock(return_value=(inp["rationale"], None))),
