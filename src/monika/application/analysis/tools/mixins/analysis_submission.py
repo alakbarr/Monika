@@ -1103,9 +1103,13 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
 
             specialist_biases_for_calc = getattr(self, "specialist_biases", None)
             if not isinstance(specialist_biases_for_calc, dict) or not specialist_biases_for_calc:
-                sym_bias_map = getattr(self, "_symbol_specialist_biases", None)
-                if isinstance(sym_bias_map, dict):
-                    specialist_biases_for_calc = sym_bias_map.get(symbol)
+                from monika.application.analysis.stages.per_asset.evaluation_context import (
+                    get_active_evaluation_context,
+                )
+
+                active_ctx = get_active_evaluation_context(symbol)
+                if active_ctx is not None and active_ctx.specialist_biases:
+                    specialist_biases_for_calc = active_ctx.specialist_biases
             if not isinstance(specialist_biases_for_calc, dict) or not specialist_biases_for_calc:
                 try:
                     import json as _json_sb

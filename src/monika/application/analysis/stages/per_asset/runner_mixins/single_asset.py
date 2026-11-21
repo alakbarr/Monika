@@ -151,8 +151,21 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         precomputed_bracket_options = (
             precomputed_invariants.get("bracket_options") if isinstance(precomputed_invariants, dict) else None
         )
+        from monika.application.analysis.stages.per_asset.evaluation_context import (
+            AssetEvaluationContext,
+            reset_active_evaluation_context,
+            set_active_evaluation_context,
+        )
+
+        eval_ctx = AssetEvaluationContext(
+            symbol=symbol,
+            session=session,
+            settings=self.settings,
+            precomputed_invariants=precomputed_invariants if isinstance(precomputed_invariants, dict) else {},
+            bracket_options=precomputed_bracket_options if isinstance(precomputed_bracket_options, dict) else None,
+        )
+        eval_ctx_token = set_active_evaluation_context(eval_ctx)
         try:
-            from monika.application.analysis.tools.executor import ToolExecutor as _BaseToolExecutor
             from monika.application.analysis.tools.tool_executor import ToolExecutor
 
             executor = getattr(self, "tool_executor", None) or getattr(self, "executor", None)
@@ -160,12 +173,6 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                 executor = ToolExecutor(session=session, settings=self.settings, symbol=symbol)
                 setattr(self, "tool_executor", executor)
             setattr(executor, "bracket_options", precomputed_bracket_options)
-            for cls_ref in (_BaseToolExecutor, ToolExecutor):
-                sym_map = getattr(cls_ref, "_symbol_bracket_options", None)
-                if not isinstance(sym_map, dict):
-                    sym_map = {}
-                    setattr(cls_ref, "_symbol_bracket_options", sym_map)
-                sym_map[symbol] = precomputed_bracket_options
         except Exception as te_err:
             logger.debug(f"[{symbol}] ToolExecutor bracket_options attachment non-fatal: {te_err}")
 
@@ -531,20 +538,12 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                 specialist_trust,
             ) = await self._execute_specialist_debate_pipeline(session, symbol, raw_bundle_data)
             extra_context_str += spec_extra_ctx
+            if isinstance(specialist_biases, dict):
+                eval_ctx.specialist_biases = specialist_biases
             try:
-                from monika.application.analysis.tools.executor import ToolExecutor as _BaseToolExecutor
-                from monika.application.analysis.tools.tool_executor import ToolExecutor
-
                 executor_inst = getattr(self, "tool_executor", None) or getattr(self, "executor", None)
                 if executor_inst is not None:
                     setattr(executor_inst, "specialist_biases", specialist_biases)
-                for cls_ref in (_BaseToolExecutor, ToolExecutor):
-                    sb_map = getattr(cls_ref, "_symbol_specialist_biases", None)
-                    if not isinstance(sb_map, dict):
-                        sb_map = {}
-                        setattr(cls_ref, "_symbol_specialist_biases", sb_map)
-                    if specialist_biases:
-                        sb_map[symbol] = specialist_biases
             except Exception as sb_err:
                 logger.debug(f"[{symbol}] ToolExecutor specialist_biases attachment non-fatal: {sb_err}")
 
@@ -718,6 +717,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                 msg = f"Per-asset analysis FAILED for {symbol}: {result.get('error')}"
                 logger.error(msg)
                 await self._log(session, msg, category="error")
+                reset_active_evaluation_context(eval_ctx_token)
                 return {**result, "symbol": symbol, "elapsed_seconds": elapsed}
 
         # Pastikan analisis benar-benar tersimpan pada siklus/sesi saat ini
@@ -780,16 +780,19 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         logger.info(msg)
         await self._log(session, msg)
 
-        return await finalize_single_asset_result(
-            session=session,
-            symbol=symbol,
-            analysis=analysis,
-            analysis_id=analysis_id,
-            decision=decision,
-            confidence=confidence,
-            elapsed=elapsed,
-            result=result,
-            active_client=active_client,
-            specialist_biases=specialist_biases,
-            precomputed_bracket_options=precomputed_bracket_options,
-        )
+        try:
+            return await finalize_single_asset_result(
+                session=session,
+                symbol=symbol,
+                analysis=analysis,
+                analysis_id=analysis_id,
+                decision=decision,
+                confidence=confidence,
+                elapsed=elapsed,
+                result=result,
+                active_client=active_client,
+                specialist_biases=specialist_biases,
+                precomputed_bracket_options=precomputed_bracket_options,
+            )
+        finally:
+            reset_active_evaluation_context(eval_ctx_token)

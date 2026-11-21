@@ -1049,9 +1049,13 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
         inst_dict = getattr(self, "__dict__", {})
         bracket_opts = inst_dict.get("bracket_options")
         if not bracket_opts and sym_lookup:
-            sym_map = getattr(self, "_symbol_bracket_options", None)
-            if isinstance(sym_map, dict):
-                bracket_opts = sym_map.get(sym_lookup)
+            from monika.application.analysis.stages.per_asset.evaluation_context import (
+                get_active_evaluation_context,
+            )
+
+            active_ctx = get_active_evaluation_context(sym_lookup)
+            if active_ctx is not None and active_ctx.bracket_options:
+                bracket_opts = active_ctx.bracket_options
         if not bracket_opts:
             bracket_opts = getattr(self, "bracket_options", None)
         if not bracket_opts:

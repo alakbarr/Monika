@@ -3543,6 +3543,22 @@
   - `get_analysis_data_port(session: Any) -> Optional[AnalysisDataPort]`
   - `get_analysis_port_registry_state() -> Dict[str, Any]`
 
+#### `backtest_port.py` - *Domain port and pure record dataclasses for backtest data access and persistence.*
+- **Path**: [`src/monika/domain/ports/backtest_port.py`](src/monika/domain/ports/backtest_port.py)
+- **Classes**:
+  - `class BacktestRunRecord`: Pure domain representation of a backtest execution run.
+  - `class BacktestTradeRecord`: Pure domain representation of a simulated backtest trade.
+  - `class BacktestDataPort(Protocol)`: Pure domain repository port for backtest OHLCV loading, replay queries, and persistence.
+    - `async get_ohlcv_bars(symbols: Collection[str], timeframe: str) -> List[Dict[str, Any]]`
+    - `async get_closed_paper_trades(since: datetime, as_of: datetime) -> List[Dict[str, Any]]`
+    - `async get_replay_analyses(start_date: datetime, end_date: datetime) -> List[Dict[str, Any]]`
+    - `async create_backtest_run(run_record: BacktestRunRecord) -> int`
+    - `async save_backtest_run_and_trades(run_record: BacktestRunRecord, trades: Sequence[BacktestTradeRecord]) -> None`
+    - `async query_point_in_time_records(model_cls: Any, start_win: datetime, effective_cutoff: datetime, ...) -> List[Any]`
+- **Top-Level Functions**:
+  - `register_backtest_data_port_factory(factory: Any) -> None`
+  - `get_backtest_data_port(session: Any) -> Optional[BacktestDataPort]`
+
 #### `benchmark_repository.py` - *Domain port for benchmark runs, tasks, and evaluation results persistence.*
 - **Path**: [`src/monika/domain/ports/benchmark_repository.py`](src/monika/domain/ports/benchmark_repository.py)
 - **Classes**:
@@ -5436,12 +5452,6 @@
 #### `subagent_spawner.py` - *Dynamic Subagent Spawner Pool (Autonomous High-Concurrency Architecture).*
 - **Path**: [`src/monika/application/analysis/subagent_spawner.py`](src/monika/application/analysis/subagent_spawner.py)
 - **Classes**:
-  - `class SubagentSpec`: Specification for an ad-hoc subagent worker.
-  - `class SubagentResult`: Standardized result returned by a SubagentWorker.
-  - `class SubagentWorker`: Dedicated worker executing a single specialized subtask in an isolated sandbox.
-    - `__init__(spec: SubagentSpec, client: Optional[Any], settings: Optional[dict])`
-    - `steer(message: str) -> bool` - *Inject live steering guidance into the running subagent harness or queue it before start.*
-    - `async run() -> SubagentResult` - *Executes the subagent task within an isolated UnifiedAgentLoop sandbox,*
   - `class DynamicSubagentPool`: Dynamic Subagent Pool.
     - `__init__(settings: Optional[dict], max_concurrency: int, default_timeout: float, ...)`
     - `async spawn_worker(spec: SubagentSpec, client: Optional[Any], progress_callback: Optional[Callable[[str], Any]]) -> SubagentResult` - *Runs a single worker via SubagentCoordinator throttling, depth control, and USD ceiling.*
@@ -5456,16 +5466,9 @@
 #### `signal_arbitrator.py` - *SignalArbitrator: Arbitrase Sinyal Terpusat antara Quant Strategies dan LLM Debate.*
 - **Path**: [`src/monika/application/analysis/arbitration/signal_arbitrator.py`](src/monika/application/analysis/arbitration/signal_arbitrator.py)
 - **Classes**:
-  - `class ArbitrationResult`
-    - `final_direction() -> str`
-    - `final_confidence() -> float`
-    - `reasoning() -> str`
-    - `conflict_detected() -> bool`
   - `class SignalArbitrator`: Arbitrator terpusat untuk menengahi proposal sinyal dari Quant Strategies
     - `__init__(settings: Optional[dict], arbitration_cfg: Optional[dict])`
-    - `async arbitrate(session, symbol: str, quant_signal: Optional[Any], ...) -> ArbitrationResult`
-- **Top-Level Functions**:
-  - `async compute_empirical_arbitrator_weights(session, default_quant: float, default_llm: float, ...) -> tuple[float, float]`: Menghitung bobot empiris dinamis untuk Quant vs LLM berbasis inverse Brier Score (1 - Brier)
+    - `async arbitrate() -> Any`
 
 ### Folder: `src/monika/application/analysis/calculators` <a id="folder-srcmonikaapplicationanalysiscalculators"></a>
 
@@ -5486,7 +5489,6 @@
     - `__init__(session: Any, settings: Optional[dict])`
     - `async calculate_score(symbol: str, direction: Optional[str], entry_price: Optional[float], ...) -> dict`
 - **Top-Level Functions**:
-  - `async calculate_priced_in_subscores(session: Any, symbol: str, as_of: Optional[datetime]) -> dict`: Hitung otomatis Method 1 (FedWatch), Method 2 (COT extreme), Method 3 (price momentum vs ATR).
   - `async calculate_confluence(session: Any, symbol: str, direction: Optional[str], ...) -> dict`: Menghitung confluence score secara deterministik.
 
 #### `copula_tail_risk.py` - *Archimedean Copula Tail Risk Engine.*
@@ -6206,9 +6208,7 @@
 #### `stage2_prefetcher.py` - *Stage 2 Data Bundler (Prefetcher).*
 - **Path**: [`src/monika/application/analysis/prefetch/stage2_prefetcher.py`](src/monika/application/analysis/prefetch/stage2_prefetcher.py)
 - **Classes**:
-  - `class Stage2DataBundler`: Engine penyusun (bundler) data teknikal untuk 1 simbol ke dalam format teks tunggal.
-    - `__init__(session: Any, settings: Optional[dict], shared_global_cache: Optional[dict[str, Any]], ...)`
-    - `get_symbol_precision(symbol: str) -> int` - *Determines price precision dynamically using canonical InstrumentSpec SSOT.*
+  - `class Stage2DataBundler(_Stage2FormattersMixin)`: Pre-fetches and formats all Stage 2 data into a compact structured report.
     - `async fetch_bundle(symbol: str, cot_code: Optional[str], read_only: Optional[bool]) -> tuple[str, dict]` - *Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total.*
 
 ### Folder: `src/monika/application/analysis/prefetch/news_digest` <a id="folder-srcmonikaapplicationanalysisprefetchnewsdigest"></a>
@@ -6233,9 +6233,8 @@
 #### `generation.py` - *News digest generation, currency summaries, consistency validation, and cache management.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/generation.py`](src/monika/application/analysis/prefetch/news_digest/generation.py)
 - **Classes**:
-  - `class NewsDigestGenerationMixin(_NewsDigestMixinBase)`: Mixin providing digest generation, currency signal synthesis, and cache operations.
+  - `class NewsDigestGenerationMixin(_NewsDigestGenerationHelpersMixin)`: Mixin providing digest generation, currency signal synthesis, and cache operations.
     - `async create_news_digest(session: Any, hours_back: int) -> Optional[str]`
-    - `async get_latest_digest(session: Any, hours_back: int) -> Optional[str]` - *Mengambil rangkuman berita (digest) terbaru dari DB (cache read).*
 
 #### `helpers.py` - *Text normalization, similarity, numeric claim parsing, and classification helpers.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/helpers.py`](src/monika/application/analysis/prefetch/news_digest/helpers.py)
@@ -6267,7 +6266,7 @@
 #### `verification.py` - *Second-pass verification, breaking news cross-checks, calendar corroboration, and metrics tracking.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/verification.py`](src/monika/application/analysis/prefetch/news_digest/verification.py)
 - **Classes**:
-  - `class NewsClassificationVerificationMixin(_NewsDigestMixinBase)`: Mixin providing classification verification, boundary cross-checks, and metrics.
+  - `class NewsClassificationVerificationMixin(_NewsClassificationEscalationMixin)`: Mixin providing classification verification, boundary cross-checks, and metrics.
 
 ### Folder: `src/monika/application/analysis/prompt` <a id="folder-srcmonikaapplicationanalysisprompt"></a>
 
@@ -6277,35 +6276,25 @@
 #### `prompt_assembler.py` - *Four-Tier Prompt Assembly Engine — Cache-optimized prompt construction.*
 - **Path**: [`src/monika/application/analysis/prompt/prompt_assembler.py`](src/monika/application/analysis/prompt/prompt_assembler.py)
 - **Classes**:
-  - `class PromptSection`: Named system prompt section with deterministic sparse numeric ordering.
   - `class PromptAssembler`: Assembles prompts with strict 4-tier ordering for maximum KV-cache efficiency.
     - `__init__(settings: Optional[dict])`
     - `assemble_stage1_tiers(core_memory: str, pad_for_gemini: bool, model_name: Optional[str], ...) -> Tuple[str, str, str]` - *Returns structured 3 system tiers (Tier 1, Tier 2, Tier 3) for cache breakpoint injection.*
     - `assemble_stage1_tiered(core_memory: str, pad_for_gemini: bool) -> Any` - *Returns structured TieredSystemPrompt for Stage 1 prompt cache stability.*
     - `assemble_stage1_system_tuple(core_memory: str, behavioral_alert: str, pad_for_gemini: bool) -> Tuple[str, str]` - *Returns (static_system_prompt, dynamic_system_notes) for Stage 1 Macro Analysis.*
     - `assemble_stage1(data_bundle: str, portfolio_state: Optional[dict], core_memory: str, ...) -> Tuple[str, str]` - *Returns (system_prompt, user_message) for Stage 1 Macro Analysis.*
-    - `assemble_stage2_tiers(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str, str]` - *Returns structured 3 system tiers for Stage 2 per-asset analysis.*
-    - `assemble_stage2_tiered(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Any` - *Returns structured TieredSystemPrompt for Stage 2 prompt cache stability.*
-    - `build_target_user_message(symbol: str, cot_code: str, effective_threshold: int, ...) -> str` - *Asset-specific context as initial user message (preserves system prompt cache).*
-    - `assemble_stage2_system_tuple(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str]` - *Returns (static_system_prompt, dynamic_target_note) for Stage 2.*
-    - `assemble_stage2(symbol: str, data_bundle: str, cot_code: str, ...) -> Tuple[str, str]` - *Returns (system_prompt, user_message) for Stage 2 Per-Asset Analysis.*
     - `assemble_stage1_agentic(core_memory: str, behavioral_alert: str) -> Tuple[str, str]` - *Assembles 4-block cache-invariant Agentic prompt pair for Stage 1.*
     - `assemble_stage2_agentic(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str]` - *Assembles 4-block cache-invariant Agentic prompt pair for Stage 2.*
     - `assemble_3zone_prompt(zone_a_anchor: str, zone_b_context: str, zone_c_volatile_tail: str, ...) -> Dict[str, str]` - *Structured 3-Zone prompt pack:*
     - `compile_four_block() -> 'FourBlockCompiledPrompt'` - *Compile a 4-block cache-invariant prompt using SSoT settings on this assembler.*
-- **Top-Level Functions**:
-  - `get_canonical_constitution(domain_profile: str) -> str`: Return the immutable Zone A constitution for the active domain profile.
-  - `compare_sections(a: PromptSection, b: PromptSection) -> int`: Sparse numeric order comparison with code-unit name tie-breaking.
-  - `compose_ordered_prompt(sections: List[PromptSection], separator: str) -> str`: Sort prompt sections deterministically by order then code-unit name.
-  - `build_stage1_agentic_prompt(settings: Optional[Dict[str, Any]], core_memory: str, behavioral_alert: str) -> Tuple[str, str]`: Compile the Stage 1 Agentic prompt pair via the 4-block cache-invariant compiler.
-  - `build_stage2_agentic_prompt(settings: Optional[Dict[str, Any]], symbol: str, cot_code: str, ...) -> Tuple[str, str]`: Compile the Stage 2 Agentic prompt pair via the 4-block cache-invariant compiler.
+    - `assemble_stage2_tiers() -> Any`
+    - `assemble_stage2_tiered() -> Any`
+    - `build_target_user_message() -> Any`
+    - `assemble_stage2_system_tuple() -> Any`
+    - `assemble_stage2() -> Any`
 
 #### `prompt_compiler.py` - *Four-Block Prompt Compiler & SSoT Parameter Renderer.*
 - **Path**: [`src/monika/application/analysis/prompt/prompt_compiler.py`](src/monika/application/analysis/prompt/prompt_compiler.py)
 - **Classes**:
-  - `class PromptSSoTParameters`: Single Source of Truth numerical parameters resolved from RiskDefaults, RiskContract, and config.
-  - `class FourBlockCompiledPrompt`: Compiled 4-block prompt bundle with deterministic cache invariance hashes.
-    - `apply_to_messages(messages: Optional[Sequence[Dict[str, Any]]]) -> List[Dict[str, Any]]` - *Inject Block 3 (volatile prefix) and Block 4 (scaffold/self-check tail) into messages.*
   - `class PromptCompiler`: Object-oriented facade wrapping SSoT resolution and 4-block compilation.
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `resolve_params(symbol: str) -> PromptSSoTParameters`
@@ -6313,9 +6302,6 @@
     - `ensure_verification_self_check(prompt: str) -> str` - *Append the calibrated epistemic skepticism & stopping rubric for non-zero-thinking roles.*
     - `compile_role_system_prompt(base_prompt: str) -> str` - *Compile a role system prompt adapted to the runtime client's capacity & caching tier.*
 - **Top-Level Functions**:
-  - `resolve_prompt_ssot_params(settings: Optional[Dict[str, Any]], symbol: str) -> PromptSSoTParameters`: Resolve authoritative numerical parameters from risk_defaults, RiskContract, and runtime settings.
-  - `render_ssot_parameter_block(params: PromptSSoTParameters, domain_profile: str) -> str`: Render immutable SSoT parameter block tailored to the active domain profile.
-  - `quarantine_volatile_context(dynamic_context: str, core_memory: str, extra_volatile: Optional[Sequence[str]]) -> Tuple[str, str]`: Separate session-stable memory from volatile per-turn metrics (heat, unrealized PnL, timestamps)
   - `compile_four_block_prompt() -> FourBlockCompiledPrompt`: Assemble a deterministic 4-block prompt optimized for both Frontier KV-cache reuse
 
 #### `prompt_section_registry.py` - *Order-Indexed Prompt Section Registry & Dynamic Runtime Context Engine.*
@@ -6616,7 +6602,7 @@
 #### `specialist_pipeline.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/specialist_pipeline.py`](src/monika/application/analysis/stages/per_asset/specialist_pipeline.py)
 - **Classes**:
-  - `class SpecialistPipelineMixin`: Mixin untuk eksekusi specialist debate pipeline dan verifikasi second opinion.
+  - `class SpecialistPipelineMixin(_SpecialistPipelineHelpersMixin)`: Mixin encapsulating the Stage 2 specialist debate pipeline.
   - `class SpecialistPipeline(SpecialistPipelineMixin)`: Component for specialist debate pipeline orchestration via composition (H-1).
     - `__init__(settings: Optional[dict], runner: Optional[Any])`
 
@@ -8803,30 +8789,13 @@
 #### `isolated_strategy_harness.py` - *IsolatedStrategyBacktestHarness: Institutional Isolated Strategy Backtesting & Walk-Forward Engine.*
 - **Path**: [`src/monika/application/backtest/isolated_strategy_harness.py`](src/monika/application/backtest/isolated_strategy_harness.py)
 - **Classes**:
-  - `class StrategyTradeRecord`
-  - `class HarnessMetrics`
-    - `is_evaluable() -> bool` - *A strategy that raised while being evaluated produced no valid evidence.*
-    - `to_dict() -> Dict[str, Any]`
-  - `class MockIndicatorRow`
-    - `__init__(value_json: str, timestamp: Optional[datetime])`
-  - `class MockStructureBreakRow`
-    - `__init__(direction: str, formed_at: Optional[datetime])`
-  - `class MockTimesFMForecastRow`
-    - `__init__(symbol: str, generated_at: Optional[datetime], close_price: float)`
-  - `class ZeroLookaheadSliceSession`: Proxy AsyncSession providing strictly zero-lookahead temporal slices across multiple timeframes.
-    - `__init__(candle_cache: Dict[tuple[str, str], List[CandleDict]], as_of_time: datetime, symbol: str)`
-    - `info() -> Dict[str, Any]`
-    - `async execute(stmt)`
-    - `async commit()`
-    - `async rollback()`
   - `class IsolatedStrategyBacktestHarness`: Isolated Backtesting & Walk-Forward Optimization Harness for EdgeStrategy instances.
     - `__init__(strategy: Optional[Union[Type[EdgeStrategy], EdgeStrategy]], symbol: str, settings: Optional[Dict[str, Any]], ...)`
     - `async fetch_historical_candles(session: Any, timeframe: str, start_date: Optional[datetime], ...) -> List[CandleDict]` - *Fetch historical candles in strictly chronological order.*
-    - `async run_simulation(session: Any, start_date: Optional[datetime], end_date: Optional[datetime], ...) -> HarnessMetrics` - *Executes zero-lookahead historical bar-by-bar simulation for this strategy.*
-    - `async run_walk_forward(session: Any, n_folds: int, is_ratio: float, ...) -> Dict[str, Any]` - *Executes rolling-window Walk-Forward Optimization (WFO).*
-    - `generate_markdown_report(res: Dict[str, Any]) -> str` - *Generates an institutional markdown report for harness results.*
-- **Top-Level Functions**:
-  - `resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDict]`: Resamples H1 candles into higher timeframe (e.g. factor=4 for H4, factor=24 for D1).
+    - `async run_single_window() -> Any`
+    - `async run_simulation() -> Any`
+    - `async run_walk_forward() -> Any`
+    - `generate_markdown_report() -> Any`
 
 #### `matrix_alignment.py` - *In-Memory Market Matrix Pre-Alignment:*
 - **Path**: [`src/monika/application/backtest/matrix_alignment.py`](src/monika/application/backtest/matrix_alignment.py)
@@ -8869,8 +8838,8 @@
     - `__init__(start_date: datetime, end_date: datetime, settings: Optional[dict], ...)`
     - `async execute_trade_parity(session: Any, analysis: Any) -> Optional[BacktestTrade]` - *Execute an AssetAnalysis through the full live ExecutionService pipeline*
     - `async run()` - *Main backtest execution routine.*
-    - `async build_aligned_market_matrix(session: Any, symbols: List[str], timeframe: str, ...) -> Any` - *Build a zero-lookahead AlignedMarketMatrix using MatrixAlignmentEngine.*
-    - `async get_point_in_time_data(session: Any, model_cls: Any, as_of: datetime, ...) -> List[Any]` - *Query time series data with strict half-open window [as_of - lookback, as_of) (M7).*
+    - `async build_aligned_market_matrix() -> Any`
+    - `async get_point_in_time_data() -> Any`
 
 #### `price_series.py` - *Canonical Price Series Provider for Backtesting and Alpha Discovery.*
 - **Path**: [`src/monika/application/backtest/price_series.py`](src/monika/application/backtest/price_series.py)
@@ -9245,22 +9214,13 @@
 
 #### `harness_audit.py` - *Hermetic Agent-Harness Audit Suite.*
 - **Path**: [`src/monika/application/evals/harness_audit.py`](src/monika/application/evals/harness_audit.py)
-- **Classes**:
-  - `class AuditResult`: Outcome of one harness invariant probe.
-  - `class AuditReport`: Aggregated audit output suitable for CI artifacts and dashboards.
-    - `passed() -> int`
-    - `failed() -> int`
-    - `all_passed() -> bool`
-    - `to_dict() -> Dict[str, Any]`
 - **Top-Level Functions**:
-  - `count_macro_duplicate_headers(text: str) -> Dict[str, int]`: Counts macro skill headers that must appear at most once in a prompt.
-  - `has_macro_duplication(text: str) -> bool`: True when a macro playbook is injected more than once in the same prompt.
   - `async run_harness_audit() -> AuditReport`: Runs every core invariant probe and returns a deterministic, serializable report.
-  - `async run_wiring_audit() -> AuditReport`: Run all non-stub Wave 1-4 runtime wiring and capability probes.
+  - `async run_wiring_audit() -> AuditReport`: Run all runtime wiring and capability probes.
   - `async run_full_harness_audit() -> AuditReport`: Run all 18 core invariant probes together with all runtime wiring probes.
   - `report_to_json(report: AuditReport) -> str`: Serializes an audit report for CI artifacts without leaking non-JSON values.
   - `run_harness_audit_sync() -> AuditReport`: Convenience entry point for CLI scripts and synchronous callers.
-  - `run_wiring_audit_sync() -> AuditReport`: Synchronous entry point for Wave 1-4 non-stub wiring probes.
+  - `run_wiring_audit_sync() -> AuditReport`: Synchronous entry point for non-stub wiring probes.
   - `run_full_harness_audit_sync() -> AuditReport`: Synchronous entry point combining core 18 checks and extended wiring checks.
 
 #### `hostile_market_probe.py` - *Hostile Market Feed Wire Probes & Adversarial Stress Testing Battery.*
@@ -12535,6 +12495,30 @@
     - `async get_by_id(analysis_id: int) -> Optional[AssetAnalysis]` - *Fetch an AssetAnalysis record by primary key ID.*
     - `async get_recent_executed_analysis_ids(limit: int) -> Sequence[int]` - *Fetch distinct analysis IDs that resulted in real positions (deduplication).*
     - `async get_latest_by_symbol(symbol: str) -> Optional[AssetAnalysis]` - *Fetch most recent asset analysis evaluation for a symbol.*
+
+#### `backtest_repository.py` - *SQLAlchemy implementation of BacktestDataPort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/backtest_repository.py`](src/monika/infrastructure/database/repositories/backtest_repository.py)
+- **Classes**:
+  - `class SqlAlchemyBacktestDataRepository(BacktestDataPort)`: Concrete SQLAlchemy repository for backtest OHLCV, replay analyses, and persistence.
+    - `__init__(session: AsyncSession) -> None`
+    - `async get_ohlcv_bars(symbols: Collection[str], timeframe: str) -> List[Dict[str, Any]]`
+    - `async get_closed_paper_trades(since: datetime, as_of: datetime) -> List[Dict[str, Any]]`
+    - `async get_replay_analyses(start_date: datetime, end_date: datetime) -> List[Dict[str, Any]]`
+    - `async create_backtest_run(run_record: BacktestRunRecord) -> int`
+    - `async save_backtest_run_and_trades(run_record: BacktestRunRecord, trades: Sequence[BacktestTradeRecord]) -> None`
+    - `async query_point_in_time_records(model_cls: Any, start_win: datetime, effective_cutoff: datetime, ...) -> List[Any]`
+
+#### `benchmark_repository.py` - *SQLAlchemy implementation of BenchmarkRepositoryPort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/benchmark_repository.py`](src/monika/infrastructure/database/repositories/benchmark_repository.py)
+- **Classes**:
+  - `class SqlAlchemyBenchmarkRepository(BenchmarkRepositoryPort)`: Concrete SQLAlchemy repository for LLM benchmark runs and results.
+    - `__init__(session: AsyncSession) -> None`
+    - `async create_benchmark_run(payload: Dict[str, Any]) -> str`
+    - `async update_benchmark_run(run_id: str, updates: Dict[str, Any]) -> None`
+    - `async get_benchmark_run(run_id: str, as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async list_benchmark_runs(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async save_benchmark_result(payload: Dict[str, Any]) -> None`
+    - `async get_benchmark_results(run_id: str, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
 
 #### `harness_experience_repository.py` - *Harness Experience Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/harness_experience_repository.py`](src/monika/infrastructure/database/repositories/harness_experience_repository.py)

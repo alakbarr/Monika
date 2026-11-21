@@ -14,6 +14,7 @@ from monika.application.analysis.stages.per_asset.context_builder import (
     ContextBuilder,
     ContextBuilderMixin,
 )
+from monika.application.analysis.stages.per_asset.pipeline import PerAssetPipeline
 from monika.application.analysis.stages.per_asset.runner_mixins import (
     BatchOrchestratorMixin,
     PostProcessVerificationMixin,
@@ -98,6 +99,7 @@ class PerAssetRunner(
         self._min_reanalysis_minutes: int = int(trading_cfg.get("schedule", {}).get("min_reanalysis_minutes", 30))
         self.consent_callback: Optional[Callable[..., Any]] = None
         self.is_fallback_always_approved: Optional[Callable[[], bool]] = None
+        self.pipeline = PerAssetPipeline(self)
 
 
 __all__ = [

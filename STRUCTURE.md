@@ -1354,6 +1354,7 @@ Monika/
 │       │   ├── ports/
 │       │   │   ├── __init__.py
 │       │   │   ├── analysis_repository.py
+│       │   │   ├── backtest_port.py
 │       │   │   ├── benchmark_repository.py
 │       │   │   ├── event_publisher.py
 │       │   │   ├── execution.py
@@ -1576,6 +1577,8 @@ Monika/
 │       │   │   │   ├── activity_log_repository.py
 │       │   │   │   ├── analysis_data_repository.py
 │       │   │   │   ├── asset_analysis_repository.py
+│       │   │   │   ├── backtest_repository.py
+│       │   │   │   ├── benchmark_repository.py
 │       │   │   │   ├── harness_experience_repository.py
 │       │   │   │   ├── macro_data_repository.py
 │       │   │   │   ├── market_data_repository.py
@@ -3368,4 +3371,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 318 | **Total Tracked Files**: 3020
+**Total Tracked Directories**: 318 | **Total Tracked Files**: 3023
