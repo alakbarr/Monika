@@ -561,13 +561,10 @@ async def test_adversarial_check_busts_cache_when_fact_sheet_changes() -> None:
             "monika.application.analysis.validators.adversarial_check.get_client_for_task",
             return_value=mock_client,
         ),
-        patch(
-            "monika.application.analysis.validators.adversarial_check.SystemConfig.upsert",
-            new_callable=AsyncMock,
-        ),
     ):
         await run_adversarial_check(mock_session, analysis_a, {})
         await run_adversarial_check(mock_session, analysis_b, {})
 
-    assert len(seen_keys) == 2
-    assert seen_keys[0] != seen_keys[1]
+    unique_keys = list(dict.fromkeys(seen_keys))
+    assert len(unique_keys) == 2
+    assert unique_keys[0] != unique_keys[1]

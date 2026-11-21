@@ -38,16 +38,43 @@ def test_phase2_defaults_and_factor_point_map() -> None:
 async def test_universal_macro_converts_eurozone_gdp_levels_to_yoy_pct() -> None:
     now = datetime(2026, 11, 1, tzinfo=timezone.utc)
     macro_rows = [
-        ("EUROZONE_REAL_GDP", now, 3_300_000.0, "EUR_MILLIONS"),
-        ("EUROZONE_REAL_GDP", now - timedelta(days=365), 3_250_000.0, "EUR_MILLIONS"),
-        ("US_REAL_GDP", now, 2.5, "PERCENT_CHANGE"),
+        SimpleNamespace(
+            metric_type="EUROZONE_REAL_GDP",
+            record_date=now,
+            value=3_300_000.0,
+            unit="EUR_MILLIONS",
+            change_value=None,
+            regime=None,
+            metadata_json=None,
+        ),
+        SimpleNamespace(
+            metric_type="EUROZONE_REAL_GDP",
+            record_date=now - timedelta(days=365),
+            value=3_250_000.0,
+            unit="EUR_MILLIONS",
+            change_value=None,
+            regime=None,
+            metadata_json=None,
+        ),
+        SimpleNamespace(
+            metric_type="US_REAL_GDP",
+            record_date=now,
+            value=2.5,
+            unit="PERCENT_CHANGE",
+            change_value=None,
+            regime=None,
+            metadata_json=None,
+        ),
     ]
-    rate_rows = [("FED", 4.5), ("ECB", 3.25)]
+    rate_rows = [
+        SimpleNamespace(bank="FED", rate_percent=4.5, effective_date=now),
+        SimpleNamespace(bank="ECB", rate_percent=3.25, effective_date=now),
+    ]
 
     res_macro = MagicMock()
-    res_macro.all.return_value = macro_rows
+    res_macro.scalars.return_value.all.return_value = macro_rows
     res_rates = MagicMock()
-    res_rates.all.return_value = rate_rows
+    res_rates.scalars.return_value.all.return_value = rate_rows
 
     session = AsyncMock()
     session.execute = AsyncMock(side_effect=[res_macro, res_rates])

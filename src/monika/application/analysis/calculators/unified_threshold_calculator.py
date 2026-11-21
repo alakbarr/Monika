@@ -1,15 +1,14 @@
 import json
 import logging
 from datetime import datetime, timezone
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Optional
 
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MAX_CONFLUENCE_SCORE,
 )
-from monika.infrastructure.database.models import SystemConfig
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.UnifiedThreshold")
 
@@ -17,11 +16,8 @@ BASE_THRESHOLD = DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
 MAX_TOTAL_ADJUSTMENT = 1  # hard cap, cegah threshold jadi tidak achievable
 
 
-from typing import Optional
-
-
 async def compute_unified_confluence_threshold(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     settings: dict,
     stage1_confidence: float | None = None,
@@ -55,24 +51,16 @@ async def compute_unified_confluence_threshold(
 
     # 3. VIX
     try:
-        from monika.infrastructure.database.models import VIXData
-
-        vix_stmt = select(VIXData)
-        if as_of:
-            vix_stmt = vix_stmt.where(VIXData.date <= as_of.date())
-        vix_stmt = vix_stmt.order_by(VIXData.date.desc()).limit(1)
-        vix_row = (await session.execute(vix_stmt)).scalar_one_or_none()
-        if vix_row and vix_row.close > 30:
-            penalties.append((1, f"elevated_vix({vix_row.close:.1f})"))
+        macro = get_macro_data_port(session)
+        vix_row = await macro.get_latest_vix(as_of=as_of) if macro is not None else None
+        if vix_row and float(vix_row["close"]) > 30:
+            penalties.append((1, f"elevated_vix({float(vix_row['close']):.1f})"))
     except Exception:
         pass
 
     # 4. Consecutive SL: check if the last 3 closed trades strictly hit stop-loss (scoped to paper/live & slot)
     try:
-        from sqlalchemy import or_
-
         from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, resolve_effective_strategy_slot
-        from monika.infrastructure.database.models import PaperTradeRecord
 
         eff_is_paper = (
             is_paper
@@ -80,47 +68,29 @@ async def compute_unified_confluence_threshold(
             else bool((settings or {}).get("trading", {}).get("paper_trading", {}).get("enabled", True))
         )
         slot = resolve_effective_strategy_slot(source_strategy_id, None) if source_strategy_id else None
-        if eff_is_paper:
-            trades_stmt = (
-                select(PaperTradeRecord)
-                .where(PaperTradeRecord.symbol == symbol)
-                .where(PaperTradeRecord.status == "closed")
-            )
+        port = get_analysis_data_port(session)
+
+        def _matches_slot(rec: dict) -> bool:
+            sid = rec.get("source_strategy_id")
             if slot == AI_DISCRETIONARY_SLOT:
-                trades_stmt = trades_stmt.where(
-                    or_(
-                        PaperTradeRecord.source_strategy_id == AI_DISCRETIONARY_SLOT,
-                        PaperTradeRecord.source_strategy_id.is_(None),
-                    )
-                )
-            elif slot:
-                trades_stmt = trades_stmt.where(PaperTradeRecord.source_strategy_id == slot)
-            if as_of:
-                trades_stmt = trades_stmt.where(PaperTradeRecord.closed_at <= as_of)
-            trades_stmt = trades_stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(3)
-            recent_trades = (await session.execute(trades_stmt)).scalars().all()
-            if len(recent_trades) == 3 and all(t.exit_reason == "sl_hit" for t in recent_trades):
+                return sid in (AI_DISCRETIONARY_SLOT, None)
+            if slot:
+                return sid == slot
+            return True
+
+        if eff_is_paper:
+            rows = (
+                await port.get_paper_trades(symbol=symbol, status="closed", limit=30, as_of=as_of)
+                if port is not None
+                else []
+            )
+            recent_trades = [t for t in rows if _matches_slot(t)][:3]
+            if len(recent_trades) == 3 and all(t.get("exit_reason") == "sl_hit" for t in recent_trades):
                 penalties.append((1, f"3_consecutive_sl_hits({symbol})"))
         else:
-            from monika.infrastructure.database.models import TradeOutcome
-
-            out_stmt = (
-                select(TradeOutcome).where(TradeOutcome.symbol == symbol).where(TradeOutcome.exit_reason.is_not(None))
-            )
-            if slot == AI_DISCRETIONARY_SLOT:
-                out_stmt = out_stmt.where(
-                    or_(
-                        TradeOutcome.source_strategy_id == AI_DISCRETIONARY_SLOT,
-                        TradeOutcome.source_strategy_id.is_(None),
-                    )
-                )
-            elif slot:
-                out_stmt = out_stmt.where(TradeOutcome.source_strategy_id == slot)
-            if as_of:
-                out_stmt = out_stmt.where(TradeOutcome.closed_at <= as_of)
-            out_stmt = out_stmt.order_by(TradeOutcome.closed_at.desc()).limit(3)
-            recent_outcomes = (await session.execute(out_stmt)).scalars().all()
-            if len(recent_outcomes) == 3 and all(o.exit_reason == "sl_hit" for o in recent_outcomes):
+            rows = await port.get_trade_outcomes(symbol=symbol, limit=30, as_of=as_of) if port is not None else []
+            recent_outcomes = [o for o in rows if _matches_slot(o)][:3]
+            if len(recent_outcomes) == 3 and all(o.get("exit_reason") == "sl_hit" for o in recent_outcomes):
                 penalties.append((1, f"3_consecutive_sl_hits({symbol})"))
     except Exception:
         pass
@@ -154,13 +124,10 @@ async def compute_unified_confluence_threshold(
 
     # 5. Inflation floor
     try:
-        cfg = (
-            await session.execute(
-                select(SystemConfig).where(SystemConfig.key == "score_inflation_correction_threshold")
-            )
-        ).scalar_one_or_none()
-        if cfg and cfg.value:
-            data = json.loads(cfg.value)
+        port = get_analysis_data_port(session)
+        cfg_val = await port.get_system_config("score_inflation_correction_threshold") if port is not None else None
+        if cfg_val:
+            data = json.loads(cfg_val)
             set_at = datetime.fromisoformat(data["set_at"])
             if set_at.tzinfo is None:
                 set_at = set_at.replace(tzinfo=timezone.utc)

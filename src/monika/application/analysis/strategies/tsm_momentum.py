@@ -3,14 +3,12 @@ from typing import Optional
 import logging
 from typing import Any
 
-from sqlalchemy import select
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.domain.market.instrument_identity import resolve_instrument_identity
-from monika.infrastructure.database.models import PriceOHLCV, StructureBreak
+from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 logger = logging.getLogger("TradingAgent.TSMMomentum")
 
@@ -104,18 +102,12 @@ class TimeSeriesMomentum(EdgeStrategy):
                     rationale=f"regime={reg_label} fails strict confirmation",
                 )
 
-        last_break = (
-            await session.execute(
-                select(StructureBreak)
-                .where(
-                    StructureBreak.symbol == symbol, StructureBreak.timeframe == "D1", StructureBreak.formed_at <= now
-                )
-                .order_by(StructureBreak.formed_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        repo = get_analysis_data_port(session)
+        smc_d1 = await repo.get_active_smc_zones(symbol, ["D1"], as_of=now, limit=1) if repo is not None else {}
+        d1_breaks = smc_d1.get("structure_breaks") or []
+        last_break = d1_breaks[0] if d1_breaks else None
         if last_break:
-            htf_dir = "buy" if last_break.direction == "bullish" else "sell"
+            htf_dir = "buy" if last_break["direction"] == "bullish" else "sell"
             if htf_dir != direction:
                 return EdgeSignal(
                     self.strategy_id,
@@ -133,10 +125,15 @@ class TimeSeriesMomentum(EdgeStrategy):
             "tp_sl_multiplier": float(self.cfg.get("tp_sl_multiplier", 2.5)),
         }
         try:
-            from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
+            from monika.domain.ports.runtime_ports import get_timesfm_engine
 
-            tfm_engine = TimesFMEngine(settings)
-            tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
+            TimesFMEngine = get_timesfm_engine()
+            tfm_engine = TimesFMEngine(settings) if TimesFMEngine is not None else None
+            tfm_fc = (
+                await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
+                if tfm_engine is not None
+                else None
+            )
             if tfm_fc and not tfm_fc.get("is_fallback", False):
                 tfm_skew = float(tfm_fc.get("quantile_skew", 0.0))
                 meta_data["timesfm_skew"] = tfm_skew

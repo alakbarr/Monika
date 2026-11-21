@@ -1,6 +1,5 @@
 from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
-from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
 import math, numpy as np, pandas as pd, datetime, logging, decimal
 
@@ -17,7 +16,7 @@ class SynthesizedStrategy_alpha_eurusd_6d622a(EdgeStrategy):
         self.k = self.param("k", 0.5)
         self.vol_threshold = self.param("vol_threshold", 1.2)
 
-    async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
         current_settings = {**self.settings, **settings}
         timeframe = current_settings.get("timeframe", self.timeframe)
         limit = current_settings.get("limit", self.limit)

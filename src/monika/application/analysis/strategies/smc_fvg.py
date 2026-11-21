@@ -2,7 +2,6 @@ from datetime import datetime
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
@@ -33,9 +32,7 @@ class SMCFairValueGapStrategy(EdgeStrategy):
     compatible_regimes = {"TREND", "STRONG_TREND", "RANGING", "EXPANDING_FAST"}
     factor_family = "trend"
 
-    async def evaluate(
-        self, session: AsyncSession, symbol: str, settings: dict, as_of: Optional[datetime] = None
-    ) -> EdgeSignal:
+    async def evaluate(self, session: Any, symbol: str, settings: dict, as_of: Optional[datetime] = None) -> EdgeSignal:
         timeframe = self.cfg.get("timeframe", "H1")
         min_rr = float(self.cfg.get("min_rr", 2.0))
         lookback = int(self.cfg.get("lookback", 60))

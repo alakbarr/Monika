@@ -6,14 +6,15 @@ from typing import Any
 
 _ADVERSARIAL_BG_TASKS: set[asyncio.Task[Any]] = set()
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.core.primitives import clock
-from monika.infrastructure.database.models import AssetAnalysis, SystemConfig
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.notifier import get_notifier
+from monika.domain.ports.runtime_ports import (
+    get_llm_client_for_task as get_client_for_task,
+    invoke_validated_json_with_repair,
+    pad_system_prompt_to_threshold,
+)
 
 logger = logging.getLogger("TradingAgent.AdversarialCheck")
 
@@ -28,7 +29,7 @@ ADVERSARIAL_BASE_SYSTEM_PROMPT = (
     "4. Formulate strongest_counter_argument, hard_block, and recommend_block FIRST before deciding overall_quality and final approve."
 )
 
-ADVERSARIAL_SYSTEM_PROMPT = CacheBreakpointManager.pad_system_prompt_to_threshold(
+ADVERSARIAL_SYSTEM_PROMPT = pad_system_prompt_to_threshold(
     ADVERSARIAL_BASE_SYSTEM_PROMPT,
     task_role="adversarial_check",
     force=True,
@@ -96,18 +97,12 @@ def _normalize_adversarial_result(result: dict, default_result: dict) -> dict:
 
 async def _invoke_adversarial_llm(
     client: Any,
-    *,
     prompt: str,
     padded_sys: str,
     adv_jev_q: Any,
 ) -> dict:
     """Invoke adversarial reviewer LLM via unified repair harness and raise fail-closed on empty/unparseable output."""
-    from monika.infrastructure.providers.structured_fallback import (
-        _has_client_method,
-        invoke_validated_json_with_repair,
-    )
-
-    prefer_gc = _has_client_method(client, "generate_content") is not None
+    prefer_gc = callable(getattr(client, "generate_content", None))
     parsed = await invoke_validated_json_with_repair(
         client=client,
         prompt=prompt,
@@ -124,7 +119,7 @@ async def _invoke_adversarial_llm(
     return parsed
 
 
-async def run_adversarial_check(session: AsyncSession, analysis: AssetAnalysis, settings: dict) -> dict:
+async def run_adversarial_check(session: Any, analysis: Any, settings: dict) -> dict:
     default_result = {
         "strongest_counter_argument": "",
         "hard_block": False,
@@ -175,23 +170,14 @@ async def run_adversarial_check(session: AsyncSession, analysis: AssetAnalysis, 
 
         # Consecutive loss check (reuse existing pattern dari risk_gate)
         try:
-            from monika.infrastructure.database.models import PaperTradeRecord
-
-            recent = (
-                (
-                    await session.execute(
-                        select(PaperTradeRecord)
-                        .where(PaperTradeRecord.symbol == analysis.symbol)
-                        .where(PaperTradeRecord.status == "closed")
-                        .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                        .order_by(PaperTradeRecord.closed_at.desc())
-                        .limit(3)
-                    )
-                )
-                .scalars()
-                .all()
+            port = get_analysis_data_port(session)
+            all_closed = (
+                await port.get_paper_trades(symbol=analysis.symbol, status="closed", limit=10)
+                if port is not None
+                else []
             )
-            if len(recent) == 3 and all(r.exit_reason == "sl_hit" for r in recent):
+            recent = [r for r in all_closed if r.get("exit_reason") in ("sl_hit", "tp_hit")][:3]
+            if len(recent) == 3 and all(r.get("exit_reason") == "sl_hit" for r in recent):
                 deterministic_flags.append(f"{analysis.symbol}: 3 consecutive SL hits historically — re-entry risk")
         except Exception:
             pass
@@ -264,13 +250,12 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             ).hexdigest()
         )
 
-        cached_result = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == cache_key))
-        ).scalar_one_or_none()
+        port = get_analysis_data_port(session)
+        cached_val = await port.get_system_config(cache_key) if port is not None else None
 
-        if cached_result and cached_result.value:
+        if cached_val:
             logger.info(f"[AdversarialCheck] {analysis.symbol}: Using cached result")
-            return {**default_result, **json.loads(cached_result.value)}
+            return {**default_result, **json.loads(cached_val)}
 
         from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
         from monika.core.primitives.jev_primitives import build_adversarial_check_questions
@@ -294,33 +279,29 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
         )
         merged = _normalize_adversarial_result(result, default_result)
 
-        # Save to cache
-        await SystemConfig.upsert(session, key=cache_key, value=json.dumps(merged))
-
-        # persist for later calibration
-        key = f"adversarial_outcome_{analysis.id}"
-        await SystemConfig.upsert(
-            session,
-            key=key,
-            value=json.dumps(
-                {
-                    "analysis_id": analysis.id,
-                    "symbol": analysis.symbol,
-                    "hard_block": merged.get("hard_block", False),
-                    "recommend_block": merged.get("recommend_block", False),
-                    "quality": merged.get("overall_quality", "medium"),
-                    "checked_at": clock.now().isoformat(),
-                }
-            ),
-        )
+        # Save to cache & persist for later calibration
+        if port is not None:
+            await port.set_system_config(cache_key, json.dumps(merged))
+            key = f"adversarial_outcome_{analysis.id}"
+            await port.set_system_config(
+                key,
+                json.dumps(
+                    {
+                        "analysis_id": analysis.id,
+                        "symbol": analysis.symbol,
+                        "hard_block": merged.get("hard_block", False),
+                        "recommend_block": merged.get("recommend_block", False),
+                        "quality": merged.get("overall_quality", "medium"),
+                        "checked_at": clock.now().isoformat(),
+                    }
+                ),
+            )
         await session.flush()
         return merged
     except Exception as e:
         logger.error(f"[AdversarialCheck] {analysis.symbol}: check failed (attempt 1), retrying: {e}")
         # Retry once before failing closed
         try:
-            import asyncio
-
             await asyncio.sleep(3)
             retry_prompt = (
                 prompt
@@ -352,21 +333,19 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
 
         # Alert admin that adversarial check had an error (fail-open)
         try:
-            import asyncio
-
-            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-            task = asyncio.create_task(
-                AgentNotifier().send_warning(
-                    f"[PERINGATAN] <b>Adversarial Check Unavailable (Fail-Open)</b>\n\n"
-                    f"Symbol: {analysis.symbol}\n"
-                    f"Decision: {analysis.decision}\n"
-                    f"Error: {e}\n\n"
-                    f"Trade status: {'REJECTED (Fail-Closed)' if bool(settings.get('adversarial_check', {}).get('fail_closed', False)) else 'ALLOWED (Damped 0.75x)'}."
+            notifier = get_notifier()
+            if notifier is not None:
+                task = asyncio.create_task(
+                    notifier.send_warning(
+                        f"[PERINGATAN] <b>Adversarial Check Unavailable (Fail-Open)</b>\n\n"
+                        f"Symbol: {analysis.symbol}\n"
+                        f"Decision: {analysis.decision}\n"
+                        f"Error: {e}\n\n"
+                        f"Trade status: {'REJECTED (Fail-Closed)' if bool(settings.get('adversarial_check', {}).get('fail_closed', False)) else 'ALLOWED (Damped 0.75x)'}."
+                    )
                 )
-            )
-            _ADVERSARIAL_BG_TASKS.add(task)
-            task.add_done_callback(_ADVERSARIAL_BG_TASKS.discard)
+                _ADVERSARIAL_BG_TASKS.add(task)
+                task.add_done_callback(_ADVERSARIAL_BG_TASKS.discard)
         except Exception:
             pass
 

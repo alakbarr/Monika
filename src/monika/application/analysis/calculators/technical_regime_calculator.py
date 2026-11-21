@@ -5,8 +5,6 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 import pandas as pd
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.domain.indicators.classic import (
@@ -15,39 +13,35 @@ from monika.domain.indicators.classic import (
     compute_moving_averages,
     compute_rsi,
 )
-from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator, VIXData
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.TechnicalRegimeCalculator")
 
 
 async def _load_ohlcv_series(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     timeframe: str,
     limit: int = 80,
     as_of: Optional[datetime] = None,
 ) -> Optional[tuple[pd.Series, pd.Series, pd.Series]]:
     """Load ascending (high, low, close) Series up to `as_of` for indicator fallback calculation."""
-    stmt = select(PriceOHLCV).where(
-        PriceOHLCV.symbol == symbol,
-        PriceOHLCV.timeframe == timeframe,
-    )
-    if as_of is not None:
-        stmt = stmt.where(PriceOHLCV.timestamp <= as_of)
-    stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(limit)
-    rows = (await session.execute(stmt)).scalars().all()
-    if not rows:
+    repo = get_analysis_data_port(session)
+    if repo is None:
         return None
-    asc = list(reversed(rows))
+    asc = await repo.get_ohlcv_bars(symbol=symbol, timeframe=timeframe, limit=limit, as_of=as_of)
+    if not asc:
+        return None
     return (
-        pd.Series([float(r.high) for r in asc], dtype=float),
-        pd.Series([float(r.low) for r in asc], dtype=float),
-        pd.Series([float(r.close) for r in asc], dtype=float),
+        pd.Series([float(r["high"]) for r in asc], dtype=float),
+        pd.Series([float(r["low"]) for r in asc], dtype=float),
+        pd.Series([float(r["close"]) for r in asc], dtype=float),
     )
 
 
 async def compute_ohlcv_indicator_snapshot(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     timeframe: str = "H4",
     as_of: Optional[datetime] = None,
@@ -105,46 +99,30 @@ async def compute_ohlcv_indicator_snapshot(
     return out
 
 
-async def _get_latest_adx(
-    session: AsyncSession, symbol: str, timeframe: str = "D1", as_of: Optional[datetime] = None
-) -> dict:
-    stmt = select(TechnicalIndicator).where(
-        TechnicalIndicator.symbol == symbol,
-        TechnicalIndicator.timeframe == timeframe,
-        TechnicalIndicator.indicator_name == "ADX_14",
-    )
-    if as_of:
-        stmt = stmt.where(TechnicalIndicator.timestamp <= as_of)
-    stmt = stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
-    row = (await session.execute(stmt)).scalar_one_or_none()
-    if row:
-        try:
-            data = json.loads(row.value_json)
-            if isinstance(data, dict) and data.get("adx") is not None:
-                return data
-        except Exception:
-            pass
+async def _get_latest_adx(session: Any, symbol: str, timeframe: str = "D1", as_of: Optional[datetime] = None) -> dict:
+    repo = get_analysis_data_port(session)
+    row = await repo.get_latest_indicator(symbol, timeframe, "ADX_14", as_of=as_of) if repo is not None else None
+    if row and isinstance(row.get("value"), dict) and row["value"].get("adx") is not None:
+        return row["value"]
     snap = await compute_ohlcv_indicator_snapshot(session, symbol, timeframe, as_of=as_of)
     adx_fallback = snap.get("adx_14")
     return adx_fallback if isinstance(adx_fallback, dict) else {}
 
 
 async def _get_atr_series(
-    session: AsyncSession, symbol: str, timeframe: str = "H4", n: int = 20, as_of: Optional[datetime] = None
+    session: Any, symbol: str, timeframe: str = "H4", n: int = 20, as_of: Optional[datetime] = None
 ) -> list[float]:
-    stmt = select(TechnicalIndicator.value_json).where(
-        TechnicalIndicator.symbol == symbol,
-        TechnicalIndicator.timeframe == timeframe,
-        TechnicalIndicator.indicator_name == "ATR_14",
+    repo = get_analysis_data_port(session)
+    rows = (
+        await repo.get_indicator_history(symbol, timeframe, "ATR_14", limit=n, as_of=as_of) if repo is not None else []
     )
-    if as_of:
-        stmt = stmt.where(TechnicalIndicator.timestamp <= as_of)
-    stmt = stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(n)
-    rows = (await session.execute(stmt)).scalars().all()
     out = []
-    for raw in rows:
+    for r in rows:
+        raw = r.get("value_json")
+        if not raw:
+            continue
         try:
-            data = json.loads(raw)
+            data = json.loads(raw) if isinstance(raw, str) else raw
             val = data.get("atr", data.get("value", 0)) if isinstance(data, dict) else float(data)
             if val and val > 0:
                 out.append(float(val))
@@ -162,7 +140,7 @@ async def _get_atr_series(
 
 
 async def classify_market_regime(
-    session: AsyncSession, symbol: str, settings: Optional[dict] = None, as_of: Optional[datetime] = None
+    session: Any, symbol: str, settings: Optional[dict] = None, as_of: Optional[datetime] = None
 ) -> dict:
     """Composite regime: D1 trend strength (ADX) + H4 volatility expansion/contraction
     (ATR ratio vs 20-bar baseline) + VIX macro backdrop -> single actionable label with
@@ -181,12 +159,9 @@ async def classify_market_regime(
         if baseline > 0:
             vol_ratio = round(recent / baseline, 3)
 
-    vix_stmt = select(VIXData)
-    if as_of:
-        vix_stmt = vix_stmt.where(VIXData.date <= as_of.date())
-    vix_stmt = vix_stmt.order_by(VIXData.date.desc()).limit(1)
-    vix_row = (await session.execute(vix_stmt)).scalar_one_or_none()
-    vix_close = vix_row.close if vix_row else None
+    macro = get_macro_data_port(session)
+    vix_row = await macro.get_latest_vix(as_of=as_of.date() if as_of else None) if macro is not None else None
+    vix_close = vix_row["close"] if vix_row else None
 
     if adx_val is None:
         trend_label, trend_quality = "UNKNOWN", 0.4
@@ -306,21 +281,20 @@ async def compute_bollinger_donchian_chop(
     if not cfg.get("enabled", True):
         return {"chop_block": False, "reason": "disabled_in_settings"}
     lookback = int(cfg.get("lookback_bars", 20))
-    bb_stmt = select(TechnicalIndicator).where(
-        TechnicalIndicator.symbol == symbol,
-        TechnicalIndicator.timeframe == timeframe,
-        TechnicalIndicator.indicator_name == "BBANDS",
+    repo = get_analysis_data_port(session)
+    bb_rows = (
+        await repo.get_indicator_history(symbol, timeframe, "BBANDS", limit=lookback, as_of=as_of)
+        if repo is not None
+        else []
     )
-    if as_of:
-        bb_stmt = bb_stmt.where(TechnicalIndicator.timestamp <= as_of)
-    bb_stmt = bb_stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(lookback)
-    bb_rows = (await session.execute(bb_stmt)).scalars().all()
     if len(bb_rows) < 10:
         return {"chop_block": False, "reason": "insufficient_history"}
     widths = []
     for row in bb_rows:
         try:
-            w = safe_float(json.loads(row.value_json).get("width"))
+            raw_v = row.get("value_json")
+            parsed_v = json.loads(raw_v) if isinstance(raw_v, str) else (raw_v or {})
+            w = safe_float(parsed_v.get("width") if isinstance(parsed_v, dict) else None)
             if w is not None:
                 widths.append(w)
         except Exception:
@@ -331,17 +305,17 @@ async def compute_bollinger_donchian_chop(
     ranked = sorted(widths)
     percentile = ranked.index(min(ranked, key=lambda x: abs(x - current))) / len(ranked) * 100
     chop_max = float(cfg.get("chop_atr_percentile_max", 25))
-    don_stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-    if as_of:
-        don_stmt = don_stmt.where(PriceOHLCV.timestamp <= as_of)
-    don_stmt = don_stmt.order_by(PriceOHLCV.timestamp.desc()).limit(20)
-    donchian_rows = (await session.execute(don_stmt)).scalars().all()
+    donchian_rows = (
+        await repo.get_ohlcv_bars_window(symbol, timeframe, as_of=as_of, limit=20, ascending=False)
+        if repo is not None
+        else []
+    )
     is_breakout = False
     if len(donchian_rows) >= 20:
         recent = donchian_rows[0]
-        ch_high = max(b.high for b in donchian_rows[1:])
-        ch_low = min(b.low for b in donchian_rows[1:])
-        is_breakout = recent.close > ch_high or recent.close < ch_low
+        ch_high = max(b["high"] for b in donchian_rows[1:])
+        ch_low = min(b["low"] for b in donchian_rows[1:])
+        is_breakout = recent["close"] > ch_high or recent["close"] < ch_low
     chop_block = percentile <= chop_max and not is_breakout
     return {
         "bb_width_percentile": round(percentile, 1),

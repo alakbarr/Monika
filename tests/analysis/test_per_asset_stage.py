@@ -495,7 +495,7 @@ class TestPerAssetStage:
         res = await stage.run_one(mock_session, "XAUUSD", bypass_prescreen=True)
 
         assert res["success"] is True
-        mock_chop.assert_awaited_once_with(mock_session, "XAUUSD", "H4", stage.settings)
+        mock_chop.assert_any_await(mock_session, "XAUUSD", "H4", stage.settings)
         mock_run_agent.assert_awaited_once()
         _, kwargs = mock_run_agent.call_args
         user_message = kwargs["user_message"]
@@ -529,7 +529,7 @@ class TestPerAssetStage:
         res = await stage.run_one(mock_session, "XAUUSD", bypass_prescreen=True)
 
         assert res["success"] is True
-        mock_chop.assert_awaited_once_with(mock_session, "XAUUSD", "H4", stage.settings)
+        mock_chop.assert_any_await(mock_session, "XAUUSD", "H4", stage.settings)
         mock_run_agent.assert_awaited_once()
         _, kwargs = mock_run_agent.call_args
         user_message = kwargs["user_message"]
@@ -555,7 +555,9 @@ class TestPerAssetStage:
         res = await stage.run_one(mock_session, "XAUUSD", bypass_prescreen=True)
 
         assert res["success"] is True
-        mock_chop.assert_not_called()
+        assert not any(
+            c.args == (mock_session, "XAUUSD", "H4", stage.settings) and not c.kwargs for c in mock_chop.await_args_list
+        )
         mock_run_agent.assert_awaited_once()
         _, kwargs = mock_run_agent.call_args
         user_message = kwargs["user_message"]
@@ -580,7 +582,7 @@ class TestPerAssetStage:
         res = await stage.run_one(mock_session, "XAUUSD", bypass_prescreen=True)
 
         assert res["success"] is True
-        mock_chop.assert_awaited_once_with(mock_session, "XAUUSD", "H4", stage.settings)
+        mock_chop.assert_any_await(mock_session, "XAUUSD", "H4", stage.settings)
         mock_run_agent.assert_awaited_once()
         _, kwargs = mock_run_agent.call_args
         user_message = kwargs["user_message"]

@@ -4,7 +4,6 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
@@ -50,7 +49,7 @@ class MetalsDonchianTrendStrategy(EdgeStrategy):
 
     async def evaluate(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         settings: Optional[dict[str, Any]] = None,
         as_of: Optional[datetime] = None,

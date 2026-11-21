@@ -20,6 +20,10 @@ class TestToolExecutor:
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         executor._tool_test_tool = AsyncMock(return_value={"status": "ok"})
         result = await executor.execute("test_tool", {"a": 1})
@@ -32,6 +36,10 @@ class TestToolExecutor:
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         result = await executor.execute("non_existent", {})
         assert "error" in result
@@ -41,6 +49,10 @@ class TestToolExecutor:
     def test_tool_name_normalization(self):
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         # Prefix duplication
         assert executor._normalize_tool_name("submit_submit_fundamental_brief") == "submit_fundamental_brief"
@@ -61,6 +73,10 @@ class TestToolExecutor:
     async def test_execute_with_duplicated_prefix(self):
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
         executor._tool_submit_fundamental_brief = AsyncMock(return_value={"status": "recorded"})
 
         result = await executor.execute("submit_submit_fundamental_brief", {"bias": "bullish"})
@@ -73,6 +89,10 @@ class TestToolExecutor:
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         executor._tool_test_tool = AsyncMock(side_effect=Exception("Test error"))
         result = await executor.execute("test_tool", {})
@@ -95,6 +115,10 @@ class TestToolExecutor:
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         mock_result = MagicMock()
         ev1 = EconomicCalendar(
@@ -122,6 +146,10 @@ class TestToolExecutor:
         mock_session.commit = AsyncMock()
         mock_session.refresh = AsyncMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         executor.called_tools.add("get_dxy")
         executor.called_tools.add("get_vix")
@@ -194,6 +222,10 @@ class TestToolExecutor:
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         now = datetime.now(timezone.utc)
         mock_ts_result = MagicMock()
@@ -232,6 +264,10 @@ class TestToolExecutor:
         mock_session.execute = AsyncMock(side_effect=execute_side_effect)
 
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
         res = await executor._tool_submit_asset_analysis(
             {
                 "symbol": "XAUUSD",
@@ -349,6 +385,10 @@ class TestToolExecutor:
         mock_session.flush = AsyncMock()
         mock_session.commit = AsyncMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         mock_brief_result = MagicMock()
         mock_brief_result.scalar_one_or_none.return_value = 11
@@ -494,6 +534,10 @@ class TestToolExecutor:
         mock_session.get.side_effect = lambda model, pk: saved_obj if pk == 101 else None
 
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         payload = {
             "symbol": "XAUUSD",
@@ -559,6 +603,10 @@ class TestToolExecutor:
         mock_session.execute = AsyncMock(side_effect=execute_side_effect)
 
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
         payload = {
             "symbol": "EURUSD",
             "decision": "wait",
@@ -585,6 +633,10 @@ class TestToolExecutor:
         """Test price momentum tool with sufficient data and ATR available."""
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         now = datetime.now(timezone.utc)
         from datetime import timedelta
@@ -626,6 +678,10 @@ class TestToolExecutor:
         """Test price momentum tool when fewer than 2 bars available."""
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         mock_result = MagicMock()
         mock_result.scalars().all.return_value = []  # no data
@@ -642,6 +698,10 @@ class TestToolExecutor:
         """Test price momentum tool when ATR unavailable (graceful degradation)."""
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         now = datetime.now(timezone.utc)
         from datetime import timedelta
@@ -677,6 +737,10 @@ class TestToolExecutor:
         mock_session.commit = AsyncMock()
         mock_session.refresh = AsyncMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         executor.called_tools.add("get_dxy")
         executor.called_tools.add("get_vix")
@@ -753,6 +817,10 @@ class TestToolExecutor:
     async def test_submit_fundamental_brief_weak_invalidation_rejected(self):
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
         executor.called_tools.add("get_dxy")
         executor.called_tools.add("get_vix")
 
@@ -813,6 +881,10 @@ class TestToolExecutor:
 
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         # Mock 4 distinct cycle briefs in DB (spaced 1 hour apart)
         base_time = datetime(2026, 8, 25, 12, 0, 0)
@@ -855,6 +927,10 @@ class TestToolExecutor:
 
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         # 3 briefs generated in the same 10-minute window, and 1 brief from 6 hours ago (total 2 distinct cycles)
         now = datetime(2026, 8, 25, 2, 45, 0)
@@ -881,6 +957,10 @@ class TestToolExecutor:
         mock_session.commit = AsyncMock()
         mock_session.refresh = AsyncMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
         executor.called_tools.add("get_dxy")
         executor.called_tools.add("get_vix")
         executor.called_tools.add("get_funding_rate")
@@ -988,6 +1068,10 @@ class TestToolExecutor:
     async def test_validate_fundamental_brief_auto_fill_cot(self):
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
         executor.called_tools.add("get_dxy")
         executor.called_tools.add("get_vix")
 
@@ -1166,6 +1250,10 @@ class TestToolExecutor:
         mock_session.commit = AsyncMock()
         mock_session.refresh = AsyncMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
         executor.called_tools.add("get_dxy")
         executor.called_tools.add("get_vix")
 
@@ -1244,6 +1332,10 @@ class TestToolExecutor:
         mock_session.commit = AsyncMock()
         mock_session.refresh = AsyncMock()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         # Simulate Stage 1 bundle tools being executed, including get_crypto_context
         # which unpacks get_technical_indicators and get_price_history.
@@ -1314,6 +1406,10 @@ class TestToolExecutor:
     async def test_submit_fundamental_brief_real_contamination_rejected(self):
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         # Direct Stage 2 tool execution during Stage 1
         executor.called_tools.update(
@@ -1388,6 +1484,10 @@ class TestToolExecutor:
 
         mock_session.execute = AsyncMock(side_effect=execute_side_effect)
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         # Propose BUY on EURUSD (contra-macro without specialist_adjudication)
         res_rejected = await executor._tool_submit_asset_analysis(
@@ -1485,6 +1585,10 @@ class TestToolExecutor:
 
         mock_session.execute = AsyncMock(side_effect=execute_side_effect)
         executor = ToolExecutor(mock_session)
+        executor.settings = {
+            **(executor.settings or {}),
+            "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+        }
 
         # Propose BUY on USDJPY opposing matrix directional bias without specialist adjudication
         res_rejected = await executor._tool_submit_asset_analysis(

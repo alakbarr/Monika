@@ -616,6 +616,7 @@ async def test_strategy_registry_blacklists_and_purges_stub_synthesized_strategy
     mock_scalars.all.return_value = [mock_config]
     mock_result = MagicMock()
     mock_result.scalars.return_value = mock_scalars
+    mock_result.scalar_one_or_none.return_value = mock_config
     mock_session.execute = AsyncMock(return_value=mock_result)
 
     # First load: detects stub, adds to blacklist, calls delete
@@ -684,6 +685,7 @@ async def test_strategy_registry_quarantines_uncompilable_strategy():
     mock_scalars.all.return_value = [mock_config]
     mock_result = MagicMock()
     mock_result.scalars.return_value = mock_scalars
+    mock_result.scalar_one_or_none.return_value = mock_config
     mock_session.execute = AsyncMock(return_value=mock_result)
 
     await StrategyRegistry.load_dynamic_parameters(mock_session)
@@ -734,6 +736,7 @@ class {cls_name}(EdgeStrategy):
     mock_scalars.all.return_value = [mock_config]
     mock_result = MagicMock()
     mock_result.scalars.return_value = mock_scalars
+    mock_result.scalar_one_or_none.return_value = mock_config
     mock_session.execute = AsyncMock(return_value=mock_result)
 
     # Isolate synth_dir strictly to tmp_path to prevent writing into src/
@@ -748,11 +751,9 @@ class {cls_name}(EdgeStrategy):
         assert s_id in StrategyRegistry._registry
         assert s_id not in StrategyRegistry._blacklisted_ids
 
-        # Verified: DB was updated with the disk code
-        update_calls = [
-            c for c in mock_session.execute.call_args_list if len(c.args) > 0 and isinstance(c.args[0], Update)
-        ]
-        assert len(update_calls) >= 1
+        # Verified: DB was updated with the disk code via AnalysisDataPort.set_system_config
+        assert mock_session.flush.await_count >= 1
+        assert json.loads(mock_config.value)["python_code"] == valid_disk_code
     finally:
         StrategyRegistry._registry.pop(s_id, None)
         StrategyRegistry._blacklisted_ids.discard(s_id)

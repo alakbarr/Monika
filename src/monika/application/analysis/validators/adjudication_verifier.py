@@ -3,7 +3,7 @@ import logging
 from typing import Optional
 
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.AdjudicationVerifier")
 

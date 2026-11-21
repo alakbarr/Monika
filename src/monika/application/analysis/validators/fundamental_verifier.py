@@ -1,11 +1,9 @@
 import json
 import logging
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any
 
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
-from monika.infrastructure.database.models import FundamentalBrief
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.FundamentalVerifier")
 
@@ -57,7 +55,7 @@ Do NOT judge whether the macro CALL is correct — check only internal logical c
 Respond in strictly valid JSON conforming to the schema."""
 
 
-async def verify_fundamental_brief(session: AsyncSession, brief: FundamentalBrief, settings: dict) -> dict:
+async def verify_fundamental_brief(session: Any, brief: Any, settings: dict) -> dict:
     """Independent, cheap re-read of a freshly submitted Stage 1 brief. Uses a DIFFERENT
     model family than the primary Stage 1 model to avoid self-consistency bias — checks
     ONLY internal logical consistency, never re-derives the macro call itself."""

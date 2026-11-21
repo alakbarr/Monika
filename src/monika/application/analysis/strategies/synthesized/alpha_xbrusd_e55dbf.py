@@ -1,6 +1,5 @@
 from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
-from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
 import math, numpy as np, pandas as pd, datetime, logging, decimal
 
@@ -23,7 +22,7 @@ class SynthesizedStrategy_alpha_xbrusd_e55dbf(EdgeStrategy):
         self.htf_limit = int(s.get("htf_limit", 200))
         self.ltf_limit = int(s.get("ltf_limit", 200))
 
-    async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
         try:
             # Fetch higher timeframe (HTF) candles for liquidity level identification
             htf_candles = await self.get_historical_candles(

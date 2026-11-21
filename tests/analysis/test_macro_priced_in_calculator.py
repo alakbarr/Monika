@@ -43,10 +43,12 @@ async def test_calculate_macro_priced_in_baseline_high_fedwatch_and_momentum():
 
     mock_fw_res = MagicMock()
     mock_fw_res.scalar_one_or_none.return_value = mock_fw_row
+    mock_fw_res.scalars.return_value.all.return_value = [mock_fw_row]
 
     # Mock COT row (None) and Digest (None)
     mock_empty_res = MagicMock()
     mock_empty_res.scalar_one_or_none.return_value = None
+    mock_empty_res.scalars.return_value.all.return_value = []
 
     mock_session.execute.side_effect = [mock_fw_res, mock_empty_res, mock_empty_res]
 

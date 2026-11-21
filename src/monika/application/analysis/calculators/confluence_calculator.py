@@ -2,84 +2,65 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import pandas as pd
-from sqlalchemy import and_, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import (
-    COTReport,
-    DXYData,
-    FedWatchProbability,
-    FundamentalBrief,
-    FVGZone,
-    OrderBlock,
-    PatternScreeningCache,
-    PriceOHLCV,
-    SRZone,
-    StructureBreak,
-    SwingPoint,
-    TechnicalIndicator,
-    VIXData,
-)
-
-logger = logging.getLogger("TradingAgent.ConfluenceCalculator")
-
-from datetime import datetime, timezone
-from typing import Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.calibration.cot_thresholds import cot_extreme_score
 from monika.domain.market.instrument_identity import SYMBOL_TO_COT_MAP, get_cot_code_for_symbol
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+
+logger = logging.getLogger("TradingAgent.ConfluenceCalculator")
 
 SYMBOL_TO_COT_CODE = dict(SYMBOL_TO_COT_MAP)
 
 
-async def _get_cot_alignment_value(session, symbol: str, as_of: Optional[datetime] = None):
+async def _get_cot_alignment_value(session: Any, symbol: str, as_of: Optional[datetime] = None):
     """Return cot_extreme_score() result (-1 extreme_long, 0 normal, +1 extreme_short)
     if COT data is fresh (<=10 days), else None (unknown -> tidak dinilai, fail-neutral)."""
     cot_code = get_cot_code_for_symbol(symbol) or SYMBOL_TO_COT_CODE.get(symbol)
     if not cot_code:
         return None
-    stmt = select(COTReport).where(COTReport.market_code == cot_code)
-    if as_of:
-        stmt = stmt.where(COTReport.report_date <= as_of)
-    stmt = stmt.order_by(COTReport.report_date.desc()).limit(1)
-    cot_row = (await session.execute(stmt)).scalar_one_or_none()
-    if not cot_row or not getattr(cot_row, "report_date", None):
+    macro = get_macro_data_port(session)
+    rows = await macro.get_cot_reports(cot_code, limit=1, as_of=as_of) if macro is not None else []
+    cot_row = rows[0] if rows else None
+    if not cot_row or not cot_row.get("report_date"):
         return None
     now = as_of or clock.now()
-    report_date = cot_row.report_date
-    if report_date.tzinfo is None:
-        report_date = report_date.replace(tzinfo=timezone.utc)
+    report_date = cot_row["report_date"]
+    if isinstance(report_date, datetime):
+        if report_date.tzinfo is None:
+            report_date = report_date.replace(tzinfo=timezone.utc)
+    else:
+        report_date = datetime(report_date.year, report_date.month, report_date.day, tzinfo=timezone.utc)
     if (now - report_date).days > 10:
         return None
-    total = cot_row.leveraged_long + cot_row.leveraged_short
+    total = (cot_row.get("leveraged_long") or 0) + (cot_row.get("leveraged_short") or 0)
     if total <= 0:
         return None
-    percentile = cot_row.leveraged_long / total * 100
+    percentile = cot_row["leveraged_long"] / total * 100
     return cot_extreme_score(symbol, percentile)
 
 
-async def calculate_priced_in_subscores(session: AsyncSession, symbol: str, as_of: Optional[datetime] = None) -> dict:
+async def calculate_priced_in_subscores(session: Any, symbol: str, as_of: Optional[datetime] = None) -> dict:
     """
     Hitung otomatis Method 1 (FedWatch), Method 2 (COT extreme), Method 3 (price momentum vs ATR).
     Mengembalikan sub-skor.
     """
     as_of = as_of or clock.get_simulated_now() or clock.now()
     scores = {"fedwatch": 0, "cot": 0, "momentum": 0, "total_auto": 0}
+    macro = get_macro_data_port(session)
+    repo = get_analysis_data_port(session)
 
     # 1. FedWatch (0-3)
-    fw_stmt = select(FedWatchProbability)
-    if as_of:
-        fw_stmt = fw_stmt.where(FedWatchProbability.fetched_at <= as_of)
-    fw_stmt = fw_stmt.order_by(FedWatchProbability.fetched_at.desc()).limit(1)
-    fedwatch_row = (await session.execute(fw_stmt)).scalar_one_or_none()
+    fw_rows = await macro.get_fedwatch_probabilities(limit=1, as_of=as_of) if macro is not None else []
+    fedwatch_row = fw_rows[0] if fw_rows else None
 
-    if fedwatch_row and fedwatch_row.probabilities_json:
+    if fedwatch_row and fedwatch_row.get("probabilities_json"):
         try:
-            probs_data = json.loads(fedwatch_row.probabilities_json)
+            probs_data = json.loads(fedwatch_row["probabilities_json"])
             raw_probs = probs_data.get("probabilities", probs_data) if isinstance(probs_data, dict) else {}
             max_prob = 0.0
             for k, v in raw_probs.items():
@@ -102,65 +83,57 @@ async def calculate_priced_in_subscores(session: AsyncSession, symbol: str, as_o
     cot_code = get_cot_code_for_symbol(symbol) or SYMBOL_TO_COT_CODE.get(symbol)
 
     if cot_code:
-        cot_stmt = select(COTReport).where(COTReport.market_code == cot_code)
-        if as_of:
-            cot_stmt = cot_stmt.where(COTReport.report_date <= as_of)
-        cot_stmt = cot_stmt.order_by(COTReport.report_date.desc()).limit(1)
-        cot_row = (await session.execute(cot_stmt)).scalar_one_or_none()
+        cot_rows = await macro.get_cot_reports(cot_code, limit=1, as_of=as_of) if macro is not None else []
+        cot_row = cot_rows[0] if cot_rows else None
 
-        if cot_row:
+        if cot_row and cot_row.get("report_date"):
             # Tambahkan age check — COT > 14 hari tidak reliable untuk priced-in
             now = as_of or clock.now()
-            report_date_tz = cot_row.report_date
-            if report_date_tz.tzinfo is None:
-                report_date_tz = report_date_tz.replace(tzinfo=timezone.utc)
+            report_date_tz = cot_row["report_date"]
+            if isinstance(report_date_tz, datetime):
+                if report_date_tz.tzinfo is None:
+                    report_date_tz = report_date_tz.replace(tzinfo=timezone.utc)
+            else:
+                report_date_tz = datetime(
+                    report_date_tz.year, report_date_tz.month, report_date_tz.day, tzinfo=timezone.utc
+                )
             days_old = (now - report_date_tz).days
 
             if days_old <= 14:  # COT dirilis mingguan; toleransi hingga 14 hari
                 cot_weight = 1.0 if days_old <= 7 else 0.5
-                total = cot_row.leveraged_long + cot_row.leveraged_short
+                total = (cot_row.get("leveraged_long") or 0) + (cot_row.get("leveraged_short") or 0)
                 if total > 0:
-                    percentile = (cot_row.leveraged_long / total) * 100
+                    percentile = (cot_row["leveraged_long"] / total) * 100
                     extreme = cot_extreme_score(symbol, percentile)
                     if extreme != 0:
                         scores["cot"] = int(round(3 * cot_weight))
                     else:
-                        ratio = abs(cot_row.leveraged_long - cot_row.leveraged_short) / total
+                        ratio = abs(cot_row["leveraged_long"] - cot_row["leveraged_short"]) / total
                         raw_score = 2 if ratio > 0.5 else 1 if ratio > 0.3 else 0
                         scores["cot"] = int(round(raw_score * cot_weight))
             else:
                 scores["cot"] = 0  # COT > 14 hari tidak dihitung
 
     # 3. Price Momentum vs ATR (0-3)
-    atr_stmt = (
-        select(TechnicalIndicator)
-        .where(TechnicalIndicator.symbol == symbol)
-        .where(TechnicalIndicator.timeframe == "D1")
-        .where(TechnicalIndicator.indicator_name == "ATR_14")
+    atr_row = await repo.get_latest_indicator(symbol, "D1", "ATR_14", as_of=as_of) if repo is not None else None
+    prices = (
+        await repo.get_ohlcv_bars_window(symbol, "D1", as_of=as_of, limit=20, ascending=False)
+        if repo is not None
+        else []
     )
-    if as_of:
-        atr_stmt = atr_stmt.where(TechnicalIndicator.timestamp <= as_of)
-    atr_stmt = atr_stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
-    atr_row = (await session.execute(atr_stmt)).scalar_one_or_none()
-
-    price_stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol).where(PriceOHLCV.timeframe == "D1")
-    if as_of:
-        price_stmt = price_stmt.where(PriceOHLCV.timestamp <= as_of)
-    price_stmt = price_stmt.order_by(PriceOHLCV.timestamp.desc()).limit(20)
-    prices = (await session.execute(price_stmt)).scalars().all()
 
     if atr_row and len(prices) >= 20:
         try:
-            atr_val = 0
-            raw_atr = json.loads(atr_row.value_json)
+            atr_val = 0.0
+            raw_atr = atr_row.get("value")
             if isinstance(raw_atr, dict):
-                atr_val = float(raw_atr.get("atr", raw_atr.get("value", 0)))
-            else:
+                atr_val = float(raw_atr.get("atr", 0) or raw_atr.get("value", 0))
+            elif raw_atr is not None:
                 atr_val = float(raw_atr)
 
             if atr_val > 0:
-                high_20 = max(p.high for p in prices)
-                low_20 = min(p.low for p in prices)
+                high_20 = max(p["high"] for p in prices)
+                low_20 = min(p["low"] for p in prices)
                 run_up = high_20 - low_20
                 ratio = run_up / atr_val
 
@@ -178,7 +151,7 @@ async def calculate_priced_in_subscores(session: AsyncSession, symbol: str, as_o
 
 
 async def calculate_confluence(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     direction: Optional[str] = None,
     entry_price: Optional[float] = None,
@@ -217,25 +190,20 @@ async def calculate_confluence(
         except Exception:
             snap = None
 
+    repo = get_analysis_data_port(session)
+    macro = get_macro_data_port(session)
+
     # ATR (H4)
-    atr_val = 0
+    atr_val = 0.0
     if snap and snap.indicators and "atr_14" in snap.indicators:
         atr_val = float(snap.indicators["atr_14"])
     else:
-        atr_stmt = select(TechnicalIndicator).where(
-            TechnicalIndicator.symbol == symbol,
-            TechnicalIndicator.timeframe == "H4",
-            TechnicalIndicator.indicator_name == "ATR_14",
-        )
-        if h4_cutoff:
-            atr_stmt = atr_stmt.where(TechnicalIndicator.timestamp <= h4_cutoff)
-        atr_stmt = atr_stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
-        atr_row = (await session.execute(atr_stmt)).scalar_one_or_none()
+        atr_row = await repo.get_latest_indicator(symbol, "H4", "ATR_14", as_of=h4_cutoff) if repo is not None else None
         if atr_row:
-            atr_data = json.loads(atr_row.value_json)
+            atr_data = atr_row.get("value")
             if isinstance(atr_data, dict):
                 atr_val = float(atr_data.get("atr", 0) or atr_data.get("value", 0))
-            else:
+            elif atr_data is not None:
                 atr_val = float(atr_data or 0)
 
     # RSI (H4)
@@ -243,18 +211,10 @@ async def calculate_confluence(
     if snap and snap.indicators and "rsi_14" in snap.indicators:
         rsi_val = float(snap.indicators["rsi_14"])
     else:
-        rsi_stmt = select(TechnicalIndicator).where(
-            TechnicalIndicator.symbol == symbol,
-            TechnicalIndicator.timeframe == "H4",
-            TechnicalIndicator.indicator_name == "RSI_14",
-        )
-        if h4_cutoff:
-            rsi_stmt = rsi_stmt.where(TechnicalIndicator.timestamp <= h4_cutoff)
-        rsi_stmt = rsi_stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
-        rsi_row = (await session.execute(rsi_stmt)).scalar_one_or_none()
+        rsi_row = await repo.get_latest_indicator(symbol, "H4", "RSI_14", as_of=h4_cutoff) if repo is not None else None
         if rsi_row:
             try:
-                rsi_data = json.loads(rsi_row.value_json)
+                rsi_data = rsi_row.get("value")
                 if isinstance(rsi_data, dict):
                     rsi_val = float(rsi_data.get("rsi", rsi_data.get("value", 50.0)))
                 elif isinstance(rsi_data, (int, float)):
@@ -269,19 +229,12 @@ async def calculate_confluence(
     if snap and snap.indicators and "ema_20" in snap.indicators:
         ema20_val = float(snap.indicators["ema_20"])
     else:
-        ema20_stmt = select(TechnicalIndicator).where(
-            TechnicalIndicator.symbol == symbol,
-            TechnicalIndicator.timeframe == "H4",
-            TechnicalIndicator.indicator_name == "EMA_20",
-        )
-        if h4_cutoff:
-            ema20_stmt = ema20_stmt.where(TechnicalIndicator.timestamp <= h4_cutoff)
         ema20_row = (
-            await session.execute(ema20_stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1))
-        ).scalar_one_or_none()
-        if ema20_row and ema20_row.value_json:
+            await repo.get_latest_indicator(symbol, "H4", "EMA_20", as_of=h4_cutoff) if repo is not None else None
+        )
+        if ema20_row and ema20_row.get("value") is not None:
             try:
-                d = json.loads(ema20_row.value_json)
+                d = ema20_row["value"]
                 if isinstance(d, dict):
                     ema20_val = float(d.get("value", d.get("ema", 0.0)))
                 elif isinstance(d, (int, float)):
@@ -295,19 +248,12 @@ async def calculate_confluence(
     if snap and snap.indicators and "ema_50" in snap.indicators:
         ema50_val = float(snap.indicators["ema_50"])
     else:
-        ema50_stmt = select(TechnicalIndicator).where(
-            TechnicalIndicator.symbol == symbol,
-            TechnicalIndicator.timeframe == "H4",
-            TechnicalIndicator.indicator_name == "EMA_50",
-        )
-        if h4_cutoff:
-            ema50_stmt = ema50_stmt.where(TechnicalIndicator.timestamp <= h4_cutoff)
         ema50_row = (
-            await session.execute(ema50_stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1))
-        ).scalar_one_or_none()
-        if ema50_row and ema50_row.value_json:
+            await repo.get_latest_indicator(symbol, "H4", "EMA_50", as_of=h4_cutoff) if repo is not None else None
+        )
+        if ema50_row and ema50_row.get("value") is not None:
             try:
-                d = json.loads(ema50_row.value_json)
+                d = ema50_row["value"]
                 if isinstance(d, dict):
                     ema50_val = float(d.get("value", d.get("ema", 0.0)))
                 elif isinstance(d, (int, float)):
@@ -337,106 +283,49 @@ async def calculate_confluence(
             logger.debug(f"Confluence OHLCV indicator fallback skipped: {fb_err}")
 
     # Recent H4 bars for volume expansion & breakout levels
-    recent_h4_stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H4")
-    if h4_cutoff:
-        recent_h4_stmt = recent_h4_stmt.where(PriceOHLCV.timestamp <= h4_cutoff)
     recent_h4_bars = (
-        (await session.execute(recent_h4_stmt.order_by(PriceOHLCV.timestamp.desc()).limit(20))).scalars().all()
+        await repo.get_ohlcv_bars_window(symbol, "H4", as_of=h4_cutoff, limit=20, ascending=False)
+        if repo is not None
+        else []
     )
 
     # D1 & H4 Structure
-    d1_stmt = select(StructureBreak).where(StructureBreak.symbol == symbol, StructureBreak.timeframe == "D1")
-    if d1_cutoff:
-        d1_stmt = d1_stmt.where(StructureBreak.formed_at <= d1_cutoff)
-    d1_stmt = d1_stmt.order_by(StructureBreak.formed_at.desc()).limit(1)
-    d1_breaks = (await session.execute(d1_stmt)).scalars().first()
+    d1_smc = await repo.get_active_smc_zones(symbol, ["D1"], as_of=d1_cutoff, limit=1) if repo is not None else {}
+    h4_smc = await repo.get_active_smc_zones(symbol, ["H4"], as_of=h4_cutoff, limit=1) if repo is not None else {}
+    d1_breaks = (d1_smc.get("structure_breaks") or [None])[0]
+    h4_breaks = (h4_smc.get("structure_breaks") or [None])[0]
 
-    h4_sb_stmt = select(StructureBreak).where(StructureBreak.symbol == symbol, StructureBreak.timeframe == "H4")
-    if h4_cutoff:
-        h4_sb_stmt = h4_sb_stmt.where(StructureBreak.formed_at <= h4_cutoff)
-    h4_sb_stmt = h4_sb_stmt.order_by(StructureBreak.formed_at.desc()).limit(1)
-    h4_breaks = (await session.execute(h4_sb_stmt)).scalars().first()
+    # FVG & OB (H4 and H1 multi-timeframe SMC zones with D1 fallback)
+    smc_h4_h1 = await repo.get_active_smc_zones(symbol, ["H4", "H1"], as_of=as_of, limit=10) if repo is not None else {}
+    fvgs = smc_h4_h1.get("fvg_zones", [])
+    if not fvgs and repo is not None:
+        fvgs = (await repo.get_active_smc_zones(symbol, ["D1"], as_of=as_of, limit=5)).get("fvg_zones", [])
 
-    # FVG (H4 and H1 multi-timeframe SMC zones with D1 fallback)
-    fvg_stmt = select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe.in_(["H4", "H1"]))
-    if as_of:
-        fvg_stmt = fvg_stmt.where(FVGZone.formed_at <= as_of).where(
-            or_(FVGZone.filled_at.is_(None), FVGZone.filled_at > as_of)
-        )
-    else:
-        fvg_stmt = fvg_stmt.where(FVGZone.filled_at.is_(None))
-    fvg_stmt = fvg_stmt.order_by(FVGZone.formed_at.desc()).limit(10)
-    fvgs = (await session.execute(fvg_stmt)).scalars().all()
-    if not fvgs:
-        fvg_fb_stmt = select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe == "D1")
-        if as_of:
-            fvg_fb_stmt = fvg_fb_stmt.where(FVGZone.formed_at <= as_of).where(
-                or_(FVGZone.filled_at.is_(None), FVGZone.filled_at > as_of)
-            )
-        else:
-            fvg_fb_stmt = fvg_fb_stmt.where(FVGZone.filled_at.is_(None))
-        fvgs = (await session.execute(fvg_fb_stmt.order_by(FVGZone.formed_at.desc()).limit(5))).scalars().all()
-
-    # OB (H4 and H1 multi-timeframe SMC zones with D1 fallback)
-    ob_stmt = select(OrderBlock).where(OrderBlock.symbol == symbol, OrderBlock.timeframe.in_(["H4", "H1"]))
-    if as_of:
-        ob_stmt = ob_stmt.where(OrderBlock.formed_at <= as_of).where(
-            or_(OrderBlock.mitigated_at.is_(None), OrderBlock.mitigated_at > as_of)
-        )
-    else:
-        ob_stmt = ob_stmt.where(OrderBlock.mitigated_at.is_(None))
-    ob_stmt = ob_stmt.order_by(OrderBlock.formed_at.desc()).limit(10)
-    obs = (await session.execute(ob_stmt)).scalars().all()
-    if not obs:
-        ob_fb_stmt = select(OrderBlock).where(OrderBlock.symbol == symbol, OrderBlock.timeframe == "D1")
-        if as_of:
-            ob_fb_stmt = ob_fb_stmt.where(OrderBlock.formed_at <= as_of).where(
-                or_(OrderBlock.mitigated_at.is_(None), OrderBlock.mitigated_at > as_of)
-            )
-        else:
-            ob_fb_stmt = ob_fb_stmt.where(OrderBlock.mitigated_at.is_(None))
-        obs = (await session.execute(ob_fb_stmt.order_by(OrderBlock.formed_at.desc()).limit(5))).scalars().all()
+    obs = smc_h4_h1.get("order_blocks", [])
+    if not obs and repo is not None:
+        obs = (await repo.get_active_smc_zones(symbol, ["D1"], as_of=as_of, limit=5)).get("order_blocks", [])
 
     # VIX
-    vix_stmt = select(VIXData)
-    if as_of:
-        vix_stmt = vix_stmt.where(VIXData.date < as_of.date())
-    vix_stmt = vix_stmt.order_by(VIXData.date.desc()).limit(1)
-    vix_row = (await session.execute(vix_stmt)).scalar_one_or_none()
+    vix_row = await macro.get_latest_vix(as_of=as_of.date() if as_of else None) if macro is not None else None
 
     # Fundamental Brief
-    brief_stmt = select(FundamentalBrief)
-    if as_of:
-        brief_stmt = brief_stmt.where(FundamentalBrief.generated_at <= as_of)
-    brief_stmt = brief_stmt.order_by(FundamentalBrief.generated_at.desc()).limit(1)
-    brief = (await session.execute(brief_stmt)).scalar_one_or_none()
+    brief = await macro.get_latest_fundamental_brief(as_of=as_of) if macro is not None else None
 
     # DXY
-    dxy_stmt = select(DXYData)
-    if as_of:
-        dxy_stmt = dxy_stmt.where(DXYData.date < as_of.date())
-    dxy_stmt = dxy_stmt.order_by(DXYData.date.desc()).limit(5)
-    dxy = (await session.execute(dxy_stmt)).scalars().all()
+    dxy = await macro.get_latest_dxy(limit=5, as_of=as_of.date() if as_of else None) if macro is not None else []
     dxy_trend = "unknown"
     if len(dxy) >= 5:
-        if dxy[0].close > dxy[4].close:
+        if dxy[0]["close"] > dxy[4]["close"]:
             dxy_trend = "strengthening"
         else:
             dxy_trend = "weakening"
     # S/R Zones
-    sr_stmt = select(SRZone).where(SRZone.symbol == symbol, SRZone.timeframe.in_(["H4", "D1"]))
-    if as_of:
-        sr_stmt = sr_stmt.where(SRZone.last_touched <= (h4_cutoff or as_of))
-    sr_zones = (await session.execute(sr_stmt)).scalars().all()
+    sr_zones = await repo.get_sr_zones(symbol, ["H4", "D1"], as_of=(h4_cutoff or as_of)) if repo is not None else []
 
     # Swing Points for OTE
-    swings_stmt = select(SwingPoint).where(SwingPoint.symbol == symbol, SwingPoint.timeframe == "H4")
-    if h4_cutoff:
-        swings_stmt = swings_stmt.where(SwingPoint.timestamp <= h4_cutoff)
-    if as_of:
-        swings_stmt = swings_stmt.where(SwingPoint.timestamp <= as_of)
-    swings_stmt = swings_stmt.order_by(SwingPoint.timestamp.desc()).limit(2)
-    recent_swings = (await session.execute(swings_stmt)).scalars().all()
+    recent_swings = (
+        await repo.get_swing_points(symbol, timeframe="H4", limit=2, as_of=as_of) if repo is not None else []
+    )
 
     cot_alignment_val = await _get_cot_alignment_value(session, symbol, as_of=as_of)
 
@@ -445,20 +334,12 @@ async def calculate_confluence(
     sweep_result = await detect_liquidity_sweep(session, symbol, settings or {}, as_of=as_of)
 
     # Microstructure Order Flow Snapshot (F11)
-    of_stmt = select(TechnicalIndicator).where(
-        TechnicalIndicator.symbol == symbol, TechnicalIndicator.indicator_name == "ORDER_FLOW_SNAPSHOT"
+    of_row = (
+        await repo.get_latest_indicator(symbol, None, "ORDER_FLOW_SNAPSHOT", as_of=as_of) if repo is not None else None
     )
-    if as_of:
-        of_stmt = of_stmt.where(TechnicalIndicator.timestamp <= as_of)
-    of_stmt = of_stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
-    of_row = (await session.execute(of_stmt)).scalar_one_or_none()
     of_data = {}
-    if of_row and of_row.value_json:
-        try:
-            parsed_of = json.loads(of_row.value_json)
-            of_data = parsed_of if isinstance(parsed_of, dict) else {}
-        except Exception:
-            of_data = {}
+    if of_row and isinstance(of_row.get("value"), dict):
+        of_data = of_row["value"]
 
     # Quant Strategy Edge Signals
     quant_signals = []
@@ -474,13 +355,7 @@ async def calculate_confluence(
     # Historical Pattern Similarity Cache
     pattern_row = None
     try:
-        pat_stmt = select(PatternScreeningCache).where(
-            PatternScreeningCache.symbol == symbol,
-        )
-        if as_of:
-            pat_stmt = pat_stmt.where(PatternScreeningCache.screened_at <= as_of)
-        pat_stmt = pat_stmt.order_by(PatternScreeningCache.screened_at.desc()).limit(1)
-        pattern_row = (await session.execute(pat_stmt)).scalar_one_or_none()
+        pattern_row = await repo.get_latest_pattern_screening(symbol, as_of=as_of) if repo is not None else None
     except Exception as pat_err:
         logger.debug(f"Confluence pattern similarity cache check skipped: {pat_err}")
 
@@ -489,37 +364,34 @@ async def calculate_confluence(
     try:
         from monika.application.services.workspace_chart import evaluate_workspace_indicators
         from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
-        from monika.infrastructure.database.repositories.user_preference_repository import (
-            SqlAlchemyUserPreferenceRepository,
-        )
 
-        ws_repo = SqlAlchemyUserPreferenceRepository(session)
-        workspace_config = normalize_chart_workspace_config(await ws_repo.resolve_chart_workspace_config(symbol))
+        workspace_config = normalize_chart_workspace_config(
+            await repo.resolve_chart_workspace_config(symbol) if repo is not None else {}
+        )
         ws_tf = str(workspace_config.get("timeframe", "H4")).upper()
 
-        ws_ohlcv_stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == ws_tf)
-        if as_of:
-            ws_ohlcv_stmt = ws_ohlcv_stmt.where(PriceOHLCV.timestamp <= as_of)
-        ws_ohlcv_stmt = ws_ohlcv_stmt.order_by(PriceOHLCV.timestamp.desc()).limit(150)
-        ws_rows_res = await session.execute(ws_ohlcv_stmt)
-        ws_rows = ws_rows_res.scalars().all()
+        ws_rows = (
+            await repo.get_ohlcv_bars_window(symbol, ws_tf, as_of=as_of, limit=150, ascending=False)
+            if repo is not None
+            else []
+        )
 
         if (
             isinstance(ws_rows, list)
             and len(ws_rows) >= 20
-            and hasattr(ws_rows[0], "close")
-            and isinstance(getattr(ws_rows[0], "close", None), (int, float))
+            and isinstance(ws_rows[0], dict)
+            and isinstance(ws_rows[0].get("close"), (int, float))
         ):
-            ws_rows_sorted = sorted(ws_rows, key=lambda r: getattr(r, "timestamp", None) or clock.now())
+            ws_rows_sorted = sorted(ws_rows, key=lambda r: r.get("timestamp") or clock.now())
             df_ws = pd.DataFrame(
                 [
                     {
-                        "Date": r.timestamp,
-                        "Open": float(r.open),
-                        "High": float(r.high),
-                        "Low": float(r.low),
-                        "Close": float(r.close),
-                        "Volume": float(getattr(r, "volume", 0.0) or 0.0),
+                        "Date": r["timestamp"],
+                        "Open": float(r["open"]),
+                        "High": float(r["high"]),
+                        "Low": float(r["low"]),
+                        "Close": float(r["close"]),
+                        "Volume": float(r.get("volume", 0.0) or 0.0),
                     }
                     for r in ws_rows_sorted
                 ]
@@ -644,8 +516,22 @@ async def calculate_confluence(
                     )
 
         # H4 & D1 Structure Alignment (H4 takes priority over lagging D1)
-        h4_dir = str(getattr(h4_breaks, "direction", "") or "").lower() if h4_breaks else ""
-        d1_dir = str(getattr(d1_breaks, "direction", "") or "").lower() if d1_breaks else ""
+        h4_dir = (
+            str(
+                (h4_breaks.get("direction") if isinstance(h4_breaks, dict) else getattr(h4_breaks, "direction", ""))
+                or ""
+            ).lower()
+            if h4_breaks
+            else ""
+        )
+        d1_dir = (
+            str(
+                (d1_breaks.get("direction") if isinstance(d1_breaks, dict) else getattr(d1_breaks, "direction", ""))
+                or ""
+            ).lower()
+            if d1_breaks
+            else ""
+        )
         h4_aligned = (test_direction == "buy" and h4_dir == "bullish") or (
             test_direction == "sell" and h4_dir == "bearish"
         )
@@ -741,18 +627,18 @@ async def calculate_confluence(
         if test_entry and len(recent_swings) >= 2:
             s1 = recent_swings[0]
             s2 = recent_swings[1]
-            s1_type = getattr(s1, "type", None)
-            s2_type = getattr(s2, "type", None)
+            s1_type = s1.get("type") if isinstance(s1, dict) else getattr(s1, "type", None)
+            s2_type = s2.get("type") if isinstance(s2, dict) else getattr(s2, "type", None)
             if s1_type is not None and s2_type is not None and s1_type != s2_type:
                 now_utc = clock.now()
-                s1_ts_raw = getattr(s1, "timestamp", None)
-                s2_ts_raw = getattr(s2, "timestamp", None)
+                s1_ts_raw = s1.get("timestamp") if isinstance(s1, dict) else getattr(s1, "timestamp", None)
+                s2_ts_raw = s2.get("timestamp") if isinstance(s2, dict) else getattr(s2, "timestamp", None)
                 if isinstance(s1_ts_raw, datetime) and isinstance(s2_ts_raw, datetime):
                     s1_ts = s1_ts_raw.replace(tzinfo=timezone.utc) if s1_ts_raw.tzinfo is None else s1_ts_raw
                     s2_ts = s2_ts_raw.replace(tzinfo=timezone.utc) if s2_ts_raw.tzinfo is None else s2_ts_raw
                     if (now_utc - s1_ts).days <= 14 and (now_utc - s2_ts).days <= 14:
-                        p1 = float(getattr(s1, "price", 0.0))
-                        p2 = float(getattr(s2, "price", 0.0))
+                        p1 = float(s1.get("price", 0.0) if isinstance(s1, dict) else getattr(s1, "price", 0.0))
+                        p2 = float(s2.get("price", 0.0) if isinstance(s2, dict) else getattr(s2, "price", 0.0))
                         high = max(p1, p2)
                         low = min(p1, p2)
                         swing_range = high - low
@@ -773,8 +659,8 @@ async def calculate_confluence(
 
         if recent_h4_bars and len(recent_h4_bars) >= 5 and test_entry:
             prior_bars = recent_h4_bars[1:]
-            prior_highs = [float(b.high) for b in prior_bars]
-            prior_lows = [float(b.low) for b in prior_bars]
+            prior_highs = [float(b["high"]) for b in prior_bars]
+            prior_lows = [float(b["low"]) for b in prior_bars]
             allow_d1_break_fallback = bool(confluence_factors) and not h4_opposed
             if test_dir == "buy" and (
                 test_entry >= max(prior_highs) or h4_aligned or (allow_d1_break_fallback and d1_aligned)
@@ -785,7 +671,7 @@ async def calculate_confluence(
             ):
                 breakout_ok = True
 
-            vols = [float(getattr(b, "volume", 0.0) or 0.0) for b in recent_h4_bars]
+            vols = [float(b.get("volume", 0.0) or 0.0) for b in recent_h4_bars]
             if len(vols) >= 5:
                 prior_vols = vols[1:]
                 mean_prior_vol = sum(prior_vols) / len(prior_vols) if prior_vols else 0.0
@@ -852,13 +738,16 @@ async def calculate_confluence(
 
         # VIX
         if vix_row:
-            if vix_row.close < 20:
+            vix_close = float(vix_row["close"])
+            if vix_close < 20:
                 score += 1
-            elif vix_row.close >= 30:
-                issues.append(f"VIX={vix_row.close:.1f} >= 30 (system-level pause threshold).")
+            elif vix_close >= 30:
+                issues.append(f"VIX={vix_close:.1f} >= 30 (system-level pause threshold).")
 
         # Fundamental Bias
-        brief_json = getattr(brief, "structured_json", None)
+        brief_json = (
+            brief.get("structured_json") if isinstance(brief, dict) else getattr(brief, "structured_json", None)
+        )
         if brief and brief_json:
             try:
                 b_data = json.loads(brief_json)
@@ -965,8 +854,8 @@ async def calculate_confluence(
                     score += 1
 
         # Historical Chart Pattern Similarity Alignment (+1 point)
-        if pattern_row and getattr(pattern_row, "confidence", "") in ("high", "medium"):
-            p_bias = getattr(pattern_row, "overall_bias", "neutral")
+        if pattern_row and pattern_row.get("confidence", "") in ("high", "medium"):
+            p_bias = pattern_row.get("overall_bias", "neutral")
             if (test_direction == "buy" and p_bias == "bullish") or (test_direction == "sell" and p_bias == "bearish"):
                 score += 1
 
@@ -1090,17 +979,15 @@ async def calculate_confluence(
         price_to_test = entry_price
         if not price_to_test:
             eff_as_of = as_of or clock.get_simulated_now() or clock.now()
-            price_stmt = (
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe.in_(["M15", "H1", "H4", "D1"]))
-                .where(PriceOHLCV.timestamp <= eff_as_of)
-            )
-            last_price_row = (
-                await session.execute(price_stmt.order_by(PriceOHLCV.timestamp.desc()).limit(1))
-            ).scalar_one_or_none()
+            last_price_row = None
+            if repo is not None:
+                for tf in ("M15", "H1", "H4", "D1"):
+                    bars = await repo.get_ohlcv_bars_window(symbol, tf, as_of=eff_as_of, limit=1, ascending=False)
+                    if bars:
+                        last_price_row = bars[0]
+                        break
             if last_price_row:
-                price_to_test = float(last_price_row.close)
+                price_to_test = float(last_price_row["close"])
 
         buy_s, _, buy_f = _compute_for_direction("buy", price_to_test, None, None)
         sell_s, _, sell_f = _compute_for_direction("sell", price_to_test, None, None)
@@ -1122,7 +1009,7 @@ class ConfluenceCalculator:
     Provides calculate_score() keeping tool execution and ConfluenceVerifier in 100% parity.
     """
 
-    def __init__(self, session: AsyncSession, settings: Optional[dict] = None):
+    def __init__(self, session: Any, settings: Optional[dict] = None):
         self.session = session
         self.settings = settings or {}
 

@@ -23,35 +23,65 @@ class TestEconomicSurprise:
         assert _parse_numeric("invalid") is None
 
     @pytest.mark.asyncio
-    async def test_compute_surprise_scores(self):
-        # Setup mock session
-        session = create_mock_async_session()
-        session.add = MagicMock()
+    async def test_compute_surprise_scores(self, db_session):
+        from datetime import datetime, timedelta, timezone
 
-        # Create mock events
-        event1 = EconomicCalendar(id=1, actual="200K", forecast="150K", surprise_score=None)
-        event2 = EconomicCalendar(id=2, actual="1.5%", forecast="1.5%", surprise_score=None)
-        event3 = EconomicCalendar(id=3, actual="-1.0M", forecast="2.0M", surprise_score=None)
-        event4 = EconomicCalendar(id=4, actual="1.0", forecast="0.0", surprise_score=None)  # Zero forecast
-        event5 = EconomicCalendar(id=5, actual="N/A", forecast="10K", surprise_score=None)  # Invalid actual
+        ev_time = datetime(2026, 6, 5, 12, 30, tzinfo=timezone.utc)
+        event1 = EconomicCalendar(
+            event_name="",
+            currency="USD",
+            impact="high",
+            event_time=ev_time,
+            actual="200K",
+            forecast="150K",
+            surprise_score=None,
+        )
+        event2 = EconomicCalendar(
+            event_name="",
+            currency="USD",
+            impact="high",
+            event_time=ev_time + timedelta(minutes=1),
+            actual="1.5%",
+            forecast="1.5%",
+            surprise_score=None,
+        )
+        event3 = EconomicCalendar(
+            event_name="",
+            currency="USD",
+            impact="medium",
+            event_time=ev_time + timedelta(minutes=2),
+            actual="-1.0M",
+            forecast="2.0M",
+            surprise_score=None,
+        )
+        event4 = EconomicCalendar(
+            event_name="",
+            currency="USD",
+            impact="low",
+            event_time=ev_time + timedelta(minutes=3),
+            actual="1.0",
+            forecast="0.0",
+            surprise_score=None,
+        )
+        event5 = EconomicCalendar(
+            event_name="",
+            currency="USD",
+            impact="low",
+            event_time=ev_time + timedelta(minutes=4),
+            actual="N/A",
+            forecast="10K",
+            surprise_score=None,
+        )
+        db_session.add_all([event1, event2, event3, event4, event5])
+        await db_session.commit()
 
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [event1, event2, event3, event4, event5]
-        session.execute.return_value = mock_result
+        updated = await compute_surprise_scores(db_session)
+        for ev in (event1, event2, event3, event4, event5):
+            await db_session.refresh(ev)
 
-        updated = await compute_surprise_scores(session)
-
-        # Verify
         assert updated == 4
-        session.commit.assert_called_once()
-
-        # event1: actual=200000, forecast=150000 -> surprise = 50000 / 150000 * 100 = 33.3333
         assert event1.surprise_score == 33.3333
-
-        # event2: actual=1.5, forecast=1.5 -> surprise = 0
         assert event2.surprise_score == 0.0
-
-        # event3: actual=-1000000, forecast=2000000 -> surprise = -3000000 / 2000000 * 100 = -150.0
         assert event3.surprise_score == -150.0
 
         # event4: forecast = 0 -> diff = 1.0 - 0.0 = 1.0 (since abs(forecast) <= 0.001)

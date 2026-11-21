@@ -28,13 +28,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.calculators.intraday_level_optimizer import compute_optimal_levels
 from monika.application.analysis.calculators.timesfm_alpha import TimesFMAlphaCalculator
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
-from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
+from monika.domain.ports.runtime_ports import get_timesfm_engine
 
 logger = logging.getLogger("TradingAgent.TriConvergentAlpha")
 
@@ -115,9 +114,7 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
             return 0.0, scores
         return float(np.clip(composite, -1.0, 1.0)), scores
 
-    async def evaluate(
-        self, session: AsyncSession, symbol: str, settings: dict, as_of: Optional[datetime] = None
-    ) -> EdgeSignal:
+    async def evaluate(self, session: Any, symbol: str, settings: dict, as_of: Optional[datetime] = None) -> EdgeSignal:
         if not self.is_enabled(symbol):
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -169,7 +166,10 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
         skew_data = {}
 
         try:
-            tfm_engine = TimesFMEngine(settings)
+            _tfm_cls = get_timesfm_engine()
+            tfm_engine = _tfm_cls(settings) if _tfm_cls is not None else None
+            if tfm_engine is None:
+                raise RuntimeError("TimesFM engine port not registered")
             forecast = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=12.0)
             if forecast and not forecast.get("is_fallback", False) and "quantiles" in forecast:
                 skew_data = TimesFMAlphaCalculator.calculate_skew_from_quantiles(

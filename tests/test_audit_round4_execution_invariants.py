@@ -149,10 +149,20 @@ async def test_adaptive_policy_rolling_window_sample_cap():
     mock_session = create_mock_async_session()
 
     # Mock return: 50 trades, 38 wins in the recent rolling 60-day window (76% WR -> strong edge)
-    mock_row = MagicMock()
-    mock_row.total_trades = 50
-    mock_row.winning_trades = 38
-    mock_session.execute = AsyncMock(return_value=MagicMock(first=lambda: mock_row))
+    from datetime import datetime, timedelta, timezone
+
+    recent_closed = datetime.now(timezone.utc) - timedelta(days=1)
+    mock_rows = [
+        MagicMock(
+            exit_reason="tp_hit" if i < 38 else "sl_hit",
+            closed_at=recent_closed,
+            pnl_pct=1.0 if i < 38 else -1.0,
+        )
+        for i in range(50)
+    ]
+    mock_res = MagicMock()
+    mock_res.scalars.return_value.all.return_value = mock_rows
+    mock_session.execute = AsyncMock(return_value=mock_res)
 
     threshold, reason = await policy.get_effective_threshold(mock_session, "EURUSD")
 

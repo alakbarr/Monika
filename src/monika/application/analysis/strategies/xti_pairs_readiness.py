@@ -4,12 +4,10 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
-from monika.infrastructure.database.models import PriceOHLCV
 
 logger = logging.getLogger("TradingAgent.XTIPairsReadiness")
 
@@ -163,10 +161,15 @@ class XTIPairsReadiness(EdgeStrategy):
         # TimesFM 3.0 Multivariate Confirmation for Oil Spread
         tfm_meta = {}
         try:
-            from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
+            from monika.domain.ports.runtime_ports import get_timesfm_engine
 
-            tfm_engine = TimesFMEngine(settings)
-            xti_fc = await tfm_engine.get_latest_forecast(session, "XTIUSD", timeframe="H1", max_age_hours=8.0)
+            TimesFMEngine = get_timesfm_engine()
+            tfm_engine = TimesFMEngine(settings) if TimesFMEngine is not None else None
+            xti_fc = (
+                await tfm_engine.get_latest_forecast(session, "XTIUSD", timeframe="H1", max_age_hours=8.0)
+                if tfm_engine is not None
+                else None
+            )
             if xti_fc and not xti_fc.get("is_fallback", False):
                 tfm_skew = float(xti_fc.get("quantile_skew", 0.0))
                 tfm_meta["timesfm_skew"] = tfm_skew

@@ -1,13 +1,10 @@
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.protocol.context_coherence import SYMBOL_CURRENCY_MAP
-from monika.infrastructure.database.models import InterestRate, TreasuryYield
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.MacroBiasFilter")
 _CCY_TO_BANK = {"USD": "FED", "EUR": "ECB", "GBP": "BOE", "JPY": "BOJ", "AUD": "RBA"}
@@ -22,40 +19,35 @@ _NEUTRAL_RATE_ESTIMATES = {
 }
 
 
-async def _yield_momentum_score(session: AsyncSession, lookback_days: int, as_of: Optional[datetime] = None) -> float:
+async def _yield_momentum_score(session: Any, lookback_days: int, as_of: Optional[datetime] = None) -> float:
     ref_date = as_of.date() if isinstance(as_of, datetime) else (as_of or clock.get_eod_cutoff(clock.now()))
     since = ref_date - timedelta(days=lookback_days + 3)
-    stmt = (
-        select(TreasuryYield)
-        .where(TreasuryYield.tenor == "10Y")
-        .where(TreasuryYield.date >= since)
-        .where(TreasuryYield.date <= ref_date)
-        .order_by(TreasuryYield.date.asc())
+    macro = get_macro_data_port(session)
+    rows_desc = (
+        await macro.get_treasury_yields(limit=30, as_of=ref_date, tenor="10Y", since=since) if macro is not None else []
     )
-    rows = (await session.execute(stmt)).scalars().all()
+    rows = list(reversed(rows_desc))
     if len(rows) < 2:
         return 0.0
-    change = rows[-1].yield_percent - rows[0].yield_percent
+    change = float(rows[-1]["yield_percent"]) - float(rows[0]["yield_percent"])
     return max(-1.0, min(1.0, change / 0.15))  # +/-0.15% over window = "strong" move
 
 
-async def _rate_score(session: AsyncSession, currency: str, as_of: Optional[datetime] = None) -> float:
+async def _rate_score(session: Any, currency: str, as_of: Optional[datetime] = None) -> float:
     bank = _CCY_TO_BANK.get(currency)
     if not bank:
         return 0.0
-    stmt = select(InterestRate).where(InterestRate.bank == bank)
     eff_as_of = as_of or clock.now()
-    stmt = stmt.where(InterestRate.effective_date <= eff_as_of)
-    row = (await session.execute(stmt.order_by(InterestRate.effective_date.desc()).limit(1))).scalar_one_or_none()
-    if not row:
+    macro = get_macro_data_port(session)
+    rows = await macro.get_interest_rates(as_of=eff_as_of, bank=bank) if macro is not None else []
+    if not rows:
         return 0.0
     neutral_r = _NEUTRAL_RATE_ESTIMATES.get(currency, 2.50)
-    # Stance relatif terhadap suku bunga netral domestik r* (+/-3.0% normal range)
-    return max(-1.0, min(1.0, (row.rate_percent - neutral_r) / 3.0))
+    return max(-1.0, min(1.0, (float(rows[0]["rate_percent"]) - neutral_r) / 3.0))
 
 
 async def compute_currency_macro_score(
-    session: AsyncSession, currency: str, settings: dict, as_of: Optional[datetime] = None
+    session: Any, currency: str, settings: dict, as_of: Optional[datetime] = None
 ) -> dict:
     cfg = settings.get("trading", {}).get("edge_strategy", {}).get("macro_bias", {})
     lookback = int(cfg.get("yield_lookback_days", 5))
@@ -67,22 +59,16 @@ async def compute_currency_macro_score(
     proxy = await compute_usd_strength_proxy(session, lookback_bars=20, timeframe="H4", as_of=as_of)
     dxy = max(-1.0, min(1.0, proxy.get("weighted_usd_change_pct", 0.0) / 2.0))
 
-    from sqlalchemy import select
-
-    from monika.infrastructure.database.models import VIXData
-
-    vix_stmt = select(VIXData)
-    if as_of:
-        vix_stmt = vix_stmt.where(VIXData.date <= as_of)
-    vix = (await session.execute(vix_stmt.order_by(VIXData.date.desc()).limit(1))).scalar_one_or_none()
+    macro = get_macro_data_port(session)
+    vix = await macro.get_latest_vix(as_of=as_of) if macro is not None else None
     risk = 0.0
     if vix:
-        # Safe haven vs Risk-on currency transmission mapping
+        vix_close = float(vix["close"])
         risk_dir = {"USD": 1.0, "JPY": 0.8, "AUD": -1.0, "GBP": -0.6, "EUR": -0.3, "XAU": 0.5}.get(currency, 0.0)
-        if vix.close > 22:
-            risk = risk_dir * min(1.0, (vix.close - 20) / 20)
-        elif vix.close < 18:
-            risk = -risk_dir * min(1.0, (18 - vix.close) / 10)  # Inverse for risk-on
+        if vix_close > 22:
+            risk = risk_dir * min(1.0, (vix_close - 20) / 20)
+        elif vix_close < 18:
+            risk = -risk_dir * min(1.0, (18 - vix_close) / 10)  # Inverse for risk-on
 
     # Bobot diferensial: Suku bunga kebijakan seragam (0.45) + carry absolut (0.20)
     neutral_r = _NEUTRAL_RATE_ESTIMATES.get(currency, 2.50)
@@ -115,7 +101,7 @@ async def compute_currency_macro_score(
 
 
 async def _eval_regime_direction(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     dir_str: str,
     dxy_val: float,
@@ -151,7 +137,7 @@ async def _eval_regime_direction(
 
 
 async def evaluate_macro_alignment(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     direction: str | None,
     settings: dict,
@@ -185,28 +171,19 @@ async def evaluate_macro_alignment(
     eod_cutoff = clock.get_eod_cutoff(eff_as_of)
 
     if is_commodity or is_crypto:
-        from monika.infrastructure.database.models import DXYData
-
-        dxy_stmt = select(DXYData).where(DXYData.date <= eff_as_of).order_by(DXYData.date.desc()).limit(1)
-        dxy_row = (await session.execute(dxy_stmt)).scalar_one_or_none()
-        if not dxy_row or dxy_row.close is None:
+        macro = get_macro_data_port(session)
+        dxy_rows = await macro.get_latest_dxy(limit=1, as_of=eff_as_of) if macro is not None else []
+        if not dxy_rows or dxy_rows[0].get("close") is None:
             result.update(aligned=False, strong_conflict=False, status="data_unavailable")
             result["reasons"].append("dxy_unavailable_fail_closed")
             return result
-        dxy_val = float(dxy_row.close)
+        dxy_val = float(dxy_rows[0]["close"])
 
         yield_val: Optional[float] = None
         for tenor in ("10Y_REAL", "10Y"):
-            yield_stmt = (
-                select(TreasuryYield)
-                .where(TreasuryYield.tenor == tenor)
-                .where(TreasuryYield.date <= eff_as_of)
-                .order_by(TreasuryYield.date.desc())
-                .limit(1)
-            )
-            yield_row = (await session.execute(yield_stmt)).scalar_one_or_none()
-            if yield_row and yield_row.yield_percent is not None:
-                yield_val = float(yield_row.yield_percent)
+            y_rows = await macro.get_treasury_yields(limit=1, as_of=eff_as_of, tenor=tenor) if macro is not None else []
+            if y_rows and y_rows[0].get("yield_percent") is not None:
+                yield_val = float(y_rows[0]["yield_percent"])
                 break
 
         if direction is None:

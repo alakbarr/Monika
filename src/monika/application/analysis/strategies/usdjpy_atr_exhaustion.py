@@ -2,7 +2,6 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
@@ -32,7 +31,7 @@ class USDJPYATRExhaustionStrategy(EdgeStrategy):
         self.rsi_os: float = float(self.param("rsi_os", 32.0))
 
     async def evaluate(
-        self, session: AsyncSession, symbol: str, settings: Dict[str, Any], as_of: Optional[datetime] = None
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[datetime] = None
     ) -> EdgeSignal:
         try:
             if symbol not in self.applicable_symbols:

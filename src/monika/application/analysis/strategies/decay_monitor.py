@@ -325,22 +325,15 @@ class StrategyDecayMonitor:
                 self._health_map[k] = StrategyHealth.from_dict(v)
 
     async def save_to_db(self, session: Any) -> None:
-        """Persist decay health state to PostgreSQL SystemConfig."""
+        """Persist decay health state to PostgreSQL SystemConfig via AnalysisDataPort."""
         if not session:
             return
         try:
-            from monika.infrastructure.database.models import SystemConfig
+            from monika.domain.ports.analysis_repository import get_analysis_data_port
 
-            payload = json.dumps(self.to_dict())
-            if hasattr(SystemConfig, "upsert"):
-                res = SystemConfig.upsert(
-                    session=session,
-                    key="strategy_decay_health",
-                    value=payload,
-                    description="Strategy decay monitor persisted health state",
-                )
-                if inspect.isawaitable(res):
-                    await res
+            port = get_analysis_data_port(session)
+            if port is not None:
+                await port.set_system_config("strategy_decay_health", json.dumps(self.to_dict()))
             if hasattr(session, "commit"):
                 c = session.commit()
                 if inspect.isawaitable(c):
@@ -349,23 +342,16 @@ class StrategyDecayMonitor:
             logger.debug(f"[StrategyDecay] Failed to persist decay state to DB: {e}")
 
     async def load_from_db(self, session: Any) -> None:
-        """Load decay health state from PostgreSQL SystemConfig."""
+        """Load decay health state from PostgreSQL SystemConfig via AnalysisDataPort."""
         if not session:
             return
         try:
-            from sqlalchemy import select
+            from monika.domain.ports.analysis_repository import get_analysis_data_port
 
-            from monika.infrastructure.database.models import SystemConfig
-
-            stmt = select(SystemConfig).where(SystemConfig.key == "strategy_decay_health")
-            res = session.execute(stmt)
-            if inspect.isawaitable(res):
-                res = await res
-            row = res.scalar_one_or_none() if hasattr(res, "scalar_one_or_none") else None
-            if inspect.isawaitable(row):
-                row = await row
-            if row and getattr(row, "value", None):
-                data = json.loads(row.value)
+            port = get_analysis_data_port(session)
+            raw_val = await port.get_system_config("strategy_decay_health") if port is not None else None
+            if raw_val:
+                data = json.loads(raw_val)
                 self.from_dict(data)
                 logger.info(f"[StrategyDecay] Loaded decay state for {len(self._health_map)} strategies from DB.")
             self._db_loaded = True

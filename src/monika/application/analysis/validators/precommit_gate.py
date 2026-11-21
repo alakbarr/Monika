@@ -13,11 +13,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.models import AssetAnalysis, EconomicCalendar, PriceOHLCV, VIXData
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.TradePreCommitGate")
 
@@ -31,7 +29,7 @@ class TradePreCommitGate:
         self.settings = settings or {}
 
     async def verify_precommit(
-        self, session: AsyncSession, decision_data: Dict[str, Any], symbol: str
+        self, session: Any, decision_data: Dict[str, Any], symbol: str
     ) -> Tuple[bool, List[str]]:
         """
         Runs all pre-commit gate assertions.
@@ -63,24 +61,26 @@ class TradePreCommitGate:
         analysis_id = decision_data.get("analysis_id")
         if (sl <= 0.0 or tp <= 0.0 or entry <= 0.0) and analysis_id:
             try:
-                ana = await session.get(AssetAnalysis, analysis_id)
+                port = get_analysis_data_port(session)
+                ana = await port.get_analysis_by_id(int(analysis_id)) if port is not None else None
                 if ana:
-                    if sl <= 0.0 and ana.stop_loss is not None:
-                        sl = float(ana.stop_loss)
-                    if tp <= 0.0 and ana.take_profit is not None:
-                        tp = float(ana.take_profit)
+                    if sl <= 0.0 and ana.get("stop_loss") is not None:
+                        sl = float(ana["stop_loss"])
+                    if tp <= 0.0 and ana.get("take_profit") is not None:
+                        tp = float(ana["take_profit"])
                     if entry <= 0.0:
-                        if ana.entry_zone:
+                        ez_raw = ana.get("entry_zone")
+                        if ez_raw:
                             try:
-                                ez = json.loads(ana.entry_zone) if isinstance(ana.entry_zone, str) else ana.entry_zone
+                                ez = json.loads(ez_raw) if isinstance(ez_raw, str) else ez_raw
                                 if isinstance(ez, dict) and "price" in ez:
                                     entry = float(ez["price"])
                             except Exception:
                                 pass
-                        if entry <= 0.0 and ana.entry_price is not None:
-                            entry = float(ana.entry_price)
-                        if entry <= 0.0 and ana.price_at_analysis is not None:
-                            entry = float(ana.price_at_analysis)
+                        if entry <= 0.0 and ana.get("entry_price") is not None:
+                            entry = float(ana["entry_price"])
+                        if entry <= 0.0 and ana.get("price_at_analysis") is not None:
+                            entry = float(ana["price_at_analysis"])
             except Exception as e:
                 logger.debug(f"PreCommitGate DB fallback lookup failed for #{analysis_id}: {e}")
 
@@ -127,18 +127,12 @@ class TradePreCommitGate:
         if entry > 0.0 and order_type in ("MARKET", ""):
             try:
                 eval_time = decision_data.get("timestamp") or decision_data.get("now") or clock.now()
-                query = (
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == sym)
-                    .where(PriceOHLCV.timeframe == "M15")
-                    .where(PriceOHLCV.timestamp <= eval_time)
-                )
-                latest_bar = (
-                    await session.execute(query.order_by(desc(PriceOHLCV.timestamp)).limit(1))
-                ).scalar_one_or_none()
+                port = get_analysis_data_port(session)
+                bars = await port.get_ohlcv_bars(sym, "M15", limit=1, as_of=eval_time) if port is not None else []
+                latest_bar = bars[-1] if bars else None
 
-                if latest_bar and latest_bar.close:
-                    current_price = float(latest_bar.close)
+                if latest_bar and latest_bar.get("close"):
+                    current_price = float(latest_bar["close"])
                     price_diff = abs(current_price - entry)
 
                     # Estimate 1.5 ATR buffer if available
@@ -185,13 +179,13 @@ class TradePreCommitGate:
         # -------------------------------------------------------------
         try:
             eod_cutoff = clock.get_eod_cutoff(eval_time)
-            vix_stmt = select(VIXData).where(VIXData.date <= eod_cutoff)
-            latest_vix = (await session.execute(vix_stmt.order_by(desc(VIXData.date)).limit(1))).scalar_one_or_none()
+            macro = get_macro_data_port(session)
+            latest_vix = await macro.get_latest_vix(as_of=eod_cutoff) if macro is not None else None
 
-            if latest_vix and latest_vix.close:
+            if latest_vix and latest_vix.get("close"):
                 from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
 
-                vix_val = float(latest_vix.close)
+                vix_val = float(latest_vix["close"])
                 confluence = int(decision_data.get("confluence_score") or 0)
                 if vix_val >= 35.0 and confluence < DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE:
                     failures.append(
@@ -219,19 +213,21 @@ class TradePreCommitGate:
 
             sym_currencies = get_symbol_currencies(sym)
 
-            stmt = (
-                select(EconomicCalendar)
-                .where(EconomicCalendar.impact.in_(["HIGH", "high", "High"]))
-                .where(EconomicCalendar.event_time >= window_start)
-                .where(EconomicCalendar.event_time <= window_end)
+            macro = get_macro_data_port(session)
+            all_events = (
+                await macro.get_economic_calendar(start_time=window_start, end_time=window_end)
+                if macro is not None
+                else []
             )
-            if sym_currencies:
-                stmt = stmt.where(EconomicCalendar.currency.in_(list(sym_currencies)))
-
-            events = (await session.execute(stmt)).scalars().all()
+            events = [
+                e
+                for e in all_events
+                if str(e.get("impact", "")).upper() == "HIGH"
+                and (not sym_currencies or e.get("currency") in sym_currencies)
+            ]
 
             if events:
-                event_names = [e.event_name for e in events[:2]]
+                event_names = [e["event_name"] for e in events[:2]]
                 failures.append(
                     f"CALENDAR PROXIMITY: High-impact economic release scheduled within 15 minutes for {sym_currencies}: {event_names}. "
                     "Pre-commit blocked to avoid immediate news spread widening and slippage."

@@ -1,14 +1,11 @@
 from datetime import datetime
-import json
 from typing import Any, Optional
-
-from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.core.validation.indicator_sanitizer import safe_float
-from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
+from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 
 @StrategyRegistry.register
@@ -23,32 +20,27 @@ class XAUTrendEngine(EdgeStrategy):
         n = int(self.cfg.get("donchian_period", 20))
         tf = self.cfg.get("timeframe", "H1")
 
+        port = get_analysis_data_port(session)
         fast_row = (
-            await session.execute(
-                select(TechnicalIndicator)
-                .where(
-                    TechnicalIndicator.symbol == symbol,
-                    TechnicalIndicator.timeframe == tf,
-                    TechnicalIndicator.indicator_name == f"EMA_{self.cfg.get('ema_fast', 20)}",
-                    TechnicalIndicator.timestamp <= now,
-                )
-                .order_by(TechnicalIndicator.timestamp.desc())
-                .limit(1)
+            await port.get_latest_indicator(
+                symbol=symbol,
+                timeframe=tf,
+                indicator_name=f"EMA_{self.cfg.get('ema_fast', 20)}",
+                as_of=now,
             )
-        ).scalar_one_or_none()
+            if port is not None
+            else None
+        )
         slow_row = (
-            await session.execute(
-                select(TechnicalIndicator)
-                .where(
-                    TechnicalIndicator.symbol == symbol,
-                    TechnicalIndicator.timeframe == tf,
-                    TechnicalIndicator.indicator_name == f"EMA_{self.cfg.get('ema_slow', 50)}",
-                    TechnicalIndicator.timestamp <= now,
-                )
-                .order_by(TechnicalIndicator.timestamp.desc())
-                .limit(1)
+            await port.get_latest_indicator(
+                symbol=symbol,
+                timeframe=tf,
+                indicator_name=f"EMA_{self.cfg.get('ema_slow', 50)}",
+                as_of=now,
             )
-        ).scalar_one_or_none()
+            if port is not None
+            else None
+        )
 
         raw_candles = await self.get_historical_candles(
             session=session,
@@ -68,8 +60,8 @@ class XAUTrendEngine(EdgeStrategy):
         fast = None
         slow = None
         if fast_row and slow_row:
-            fast_raw = json.loads(fast_row.value_json) if fast_row.value_json else None
-            slow_raw = json.loads(slow_row.value_json) if slow_row.value_json else None
+            fast_raw = fast_row.get("value")
+            slow_raw = slow_row.get("value")
             fast_val = fast_raw.get("value", fast_raw) if isinstance(fast_raw, dict) else fast_raw
             slow_val = slow_raw.get("value", slow_raw) if isinstance(slow_raw, dict) else slow_raw
             fast, slow = safe_float(fast_val), safe_float(slow_val)

@@ -3,10 +3,8 @@ import math
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +29,7 @@ class AdaptiveRiskPolicy:
         return max(lower, min(upper, int(value)))
 
     async def get_effective_threshold(
-        self, session: AsyncSession, symbol: str, as_of: Optional[datetime] = None
+        self, session: Any, symbol: str, as_of: Optional[datetime] = None
     ) -> Tuple[int, str]:
         """
         Returns the effective min_confluence score required for a symbol and the reason.
@@ -40,11 +38,8 @@ class AdaptiveRiskPolicy:
         """
         from datetime import timedelta
 
-        from sqlalchemy import Integer, cast
-
         import monika.core.primitives.clock as clock
         from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
-        from monika.infrastructure.database.models import PaperTradeRecord
 
         lookback_days = int(self.settings.get("trading", {}).get("risk", {}).get("adaptive_policy_lookback_days", 60))
         max_trades_cap = int(self.settings.get("trading", {}).get("risk", {}).get("adaptive_policy_max_trades", 100))
@@ -52,27 +47,23 @@ class AdaptiveRiskPolicy:
         ref_time = as_of or clock.now()
         since_time = ref_time - timedelta(days=lookback_days)
 
-        # Subquery to bound sample to the most recent max_trades_cap trades within lookback_days
-        subq = (
-            select(PaperTradeRecord.id, PaperTradeRecord.pnl_pct)
-            .where(PaperTradeRecord.symbol == symbol)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
-            .where(PaperTradeRecord.closed_at <= ref_time)
-            .where(PaperTradeRecord.closed_at >= since_time)
-            .order_by(PaperTradeRecord.closed_at.desc())
-            .limit(max_trades_cap)
-            .subquery()
+        port = get_analysis_data_port(session)
+        all_closed = (
+            await port.get_paper_trades(symbol=symbol, status="closed", limit=max_trades_cap * 2, as_of=ref_time)
+            if port is not None
+            else []
         )
+        filtered = [
+            t
+            for t in all_closed
+            if t.get("exit_reason") in MARKET_OUTCOME_EXIT_REASONS
+            and t.get("closed_at") is not None
+            and t["closed_at"] >= since_time
+            and t["closed_at"] <= ref_time
+        ][:max_trades_cap]
 
-        stmt = select(
-            func.count(subq.c.id).label("total_trades"),
-            func.sum(cast(subq.c.pnl_pct > 0, Integer)).label("winning_trades"),
-        )
-        result = (await session.execute(stmt)).first()
-
-        n = (result.total_trades if result else 0) or 0
-        wins = (result.winning_trades if result else 0) or 0
+        n = len(filtered)
+        wins = sum(1 for t in filtered if (t.get("pnl_pct") or 0.0) > 0)
 
         # If we don't have enough data, use base threshold
         min_trades_required = (

@@ -237,6 +237,10 @@ async def test_submit_asset_analysis_auto_sizing_fallback(mock_calc_conf):
     mock_session.flush.side_effect = assign_id
 
     # Call submit_asset_analysis WITHOUT calculate_lot_size called before
+    executor.settings = {
+        **(executor.settings or {}),
+        "trading": {**((executor.settings or {}).get("trading") or {}), "auto_execute_min_confluence": 6},
+    }
     payload = {
         "symbol": "XAUUSD",
         "decision": "buy",

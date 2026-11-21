@@ -6,17 +6,15 @@ Checks factual conditions independently dari model's judgment.
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.confluence_calculator import calculate_confluence
-from monika.infrastructure.database.models import AssetAnalysis
 
 logger = logging.getLogger("TradingAgent.ConfluenceVerifier")
 
 
-async def verify_confluence(session: AsyncSession, analysis: AssetAnalysis, settings: dict) -> dict:
+async def verify_confluence(session: Any, analysis: Any, settings: dict) -> dict:
     """
     Verifikasi deterministik apakah AI confluence claim masuk akal.
     Return: {verified: bool, computed_score: int, discrepancy: int, blocking_issues: list}

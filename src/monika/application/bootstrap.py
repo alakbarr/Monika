@@ -577,6 +577,54 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
                 get_playbook=_mcp_get_playbook,
             )
         )
+
+        # Register Fase 8 Hexagonal Ports (Analysis, Macro, Memory, Runtime)
+        from monika.domain.ports.analysis_repository import register_analysis_data_port_factory
+        from monika.domain.ports.macro_data_port import register_macro_data_port_factory
+        from monika.domain.ports.memory_store_port import register_memory_store_port_factory
+        from monika.domain.ports.runtime_ports import (
+            register_cache_breakpoint_padder,
+            register_db_session_scope_factory,
+            register_json_extractor,
+            register_llm_client_factory,
+            register_structured_fallback_runner,
+            register_timesfm_engine_factory,
+            register_validated_json_repair,
+        )
+        from monika.infrastructure.database.db import get_session
+        from monika.domain.ports.notifier import register_notifier_factory
+        from monika.infrastructure.database.repositories.analysis_data_repository import (
+            SqlAlchemyAnalysisDataRepository,
+        )
+        from monika.infrastructure.database.repositories.macro_data_repository import SqlAlchemyMacroDataRepository
+        from monika.infrastructure.database.repositories.memory_store_repository import SqlAlchemyMemoryStoreRepository
+        from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+        from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
+        from monika.infrastructure.notifications.telegram_notifier import get_notifier
+        from monika.infrastructure.providers.base_provider import extract_and_parse_json
+        from monika.infrastructure.providers.llm_factory import get_client_for_task
+        from monika.infrastructure.providers.structured_fallback import (
+            invoke_structured_or_freetext,
+            invoke_validated_json_with_repair,
+        )
+
+        register_analysis_data_port_factory(
+            lambda sess=None: SqlAlchemyAnalysisDataRepository(sess) if sess is not None else None
+        )
+        register_macro_data_port_factory(
+            lambda sess=None: SqlAlchemyMacroDataRepository(sess) if sess is not None else None
+        )
+        register_memory_store_port_factory(
+            lambda sess=None: SqlAlchemyMemoryStoreRepository(sess) if sess is not None else None
+        )
+        register_notifier_factory(get_notifier)
+        register_llm_client_factory(get_client_for_task)
+        register_timesfm_engine_factory(lambda: TimesFMEngine)
+        register_cache_breakpoint_padder(CacheBreakpointManager.pad_system_prompt_to_threshold)
+        register_json_extractor(extract_and_parse_json)
+        register_structured_fallback_runner(invoke_structured_or_freetext)
+        register_validated_json_repair(invoke_validated_json_with_repair)
+        register_db_session_scope_factory(get_session)
     except Exception as e:
         logger.critical(f"Fatal error wiring domain infra/MCP ports at bootstrap (fail-closed): {e}")
         raise

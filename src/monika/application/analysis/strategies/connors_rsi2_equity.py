@@ -8,7 +8,6 @@ from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 import numpy as np
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
@@ -118,7 +117,7 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
 
     async def evaluate(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         settings: Optional[dict[str, Any]] = None,
         as_of: Optional[datetime] = None,

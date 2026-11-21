@@ -3,7 +3,6 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 import numpy as np
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
@@ -59,7 +58,7 @@ class LondonTrendBreakoutStrategy(EdgeStrategy):
 
     async def evaluate(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         settings: Optional[Dict[str, Any]] = None,
         as_of: Optional[datetime] = None,

@@ -37,6 +37,7 @@ async def test_h4_market_snapshot_computation():
     # Session execute returns bar for first query, indicator list for second query
     mock_exec1 = MagicMock()
     mock_exec1.scalar_one_or_none.return_value = mock_bar
+    mock_exec1.scalars.return_value.all.return_value = [mock_bar]
 
     mock_exec2 = MagicMock()
     mock_exec2.scalars.return_value.all.return_value = [mock_ind1, mock_ind2]

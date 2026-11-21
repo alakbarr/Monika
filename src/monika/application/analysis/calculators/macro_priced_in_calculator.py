@@ -3,18 +3,15 @@ import logging
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.core.calibration.cot_thresholds import cot_extreme_score
 from monika.domain.market.usd_strength_proxy import compute_usd_strength_proxy
-from monika.infrastructure.database.models import COTReport, FedWatchProbability, NewsDigest
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.MacroPricedInCalculator")
 
 
-async def calculate_macro_priced_in_baseline(session: AsyncSession, as_of: Optional[datetime] = None) -> dict[str, Any]:
+async def calculate_macro_priced_in_baseline(session: Any, as_of: Optional[datetime] = None) -> dict[str, Any]:
     """
     Mirror dari calculate_priced_in_subscores() di Stage 2, tapi untuk level MACRO.
     Menggabungkan Method 1-4 dari market_dynamics_framework.md secara deterministik,
@@ -23,17 +20,14 @@ async def calculate_macro_priced_in_baseline(session: AsyncSession, as_of: Optio
     sim_time = as_of or clock.now()
     scores: dict[str, Any] = {"fedwatch": 0, "cot": 0, "usd_momentum": 0, "news_saturation": 0, "total_auto": 0}
     notes = []
+    macro = get_macro_data_port(session)
 
     # Method 1: FedWatch dominant probability
-    fw_stmt = select(FedWatchProbability)
-    if sim_time is not None:
-        fw_stmt = fw_stmt.where(FedWatchProbability.fetched_at <= sim_time)
-    fw_row = (
-        await session.execute(fw_stmt.order_by(FedWatchProbability.fetched_at.desc()).limit(1))
-    ).scalar_one_or_none()
-    if fw_row and fw_row.probabilities_json:
+    fw_rows = await macro.get_fedwatch_probabilities(limit=1, as_of=sim_time) if macro is not None else []
+    fw_row = fw_rows[0] if fw_rows else None
+    if fw_row and fw_row.get("probabilities_json"):
         try:
-            raw_data = json.loads(fw_row.probabilities_json)
+            raw_data = json.loads(fw_row["probabilities_json"])
             probs = raw_data.get("probabilities", raw_data) if isinstance(raw_data, dict) else {}
             prob_values = []
             if isinstance(probs, dict):
@@ -54,24 +48,21 @@ async def calculate_macro_priced_in_baseline(session: AsyncSession, as_of: Optio
             logger.debug(f"FedWatch parse failed: {e}")
 
     # Method 2: COT extreme (pakai EUR sebagai proxy USD positioning terbesar)
-    cot_stmt = select(COTReport).where(COTReport.market_code == "099741")
-    if sim_time is not None:
-        cot_stmt = cot_stmt.where(COTReport.report_date <= sim_time.date())
-    cot_rows = (await session.execute(cot_stmt.order_by(COTReport.report_date.desc()).limit(52))).scalars().all()
+    cot_rows = await macro.get_cot_reports("099741", limit=52, as_of=sim_time) if macro is not None else []
     percentile = None
     long_pct = None
     if cot_rows:
         cot_row = cot_rows[0]
-        l_long = getattr(cot_row, "leveraged_long", None)
-        l_short = getattr(cot_row, "leveraged_short", None)
+        l_long = cot_row.get("leveraged_long")
+        l_short = cot_row.get("leveraged_short")
         if isinstance(l_long, (int, float)) and isinstance(l_short, (int, float)):
             total = l_long + l_short
             if total > 0:
                 long_pct = l_long / total * 100
                 hist_ratios = []
                 for r in cot_rows:
-                    rl = getattr(r, "leveraged_long", None)
-                    rs = getattr(r, "leveraged_short", None)
+                    rl = r.get("leveraged_long")
+                    rs = r.get("leveraged_short")
                     if isinstance(rl, (int, float)) and isinstance(rs, (int, float)) and (rl + rs) > 0:
                         hist_ratios.append(rl / (rl + rs) * 100)
 
@@ -107,13 +98,14 @@ async def calculate_macro_priced_in_baseline(session: AsyncSession, as_of: Optio
 
     # Method 4: News saturation — baca dari digest_metadata yang sudah dihitung news_digest.py
     eff_sim_time = sim_time or clock.now()
-    digest_stmt = select(NewsDigest).where(NewsDigest.generated_at <= eff_sim_time)
-    digest = (await session.execute(digest_stmt.order_by(NewsDigest.generated_at.desc()).limit(1))).scalar_one_or_none()
-    if digest and digest.digest_text and "digest_metadata" in digest.digest_text:
+    digests = await macro.get_news_digests(limit=1, as_of=eff_sim_time) if macro is not None else []
+    digest = digests[0] if digests else None
+    digest_text = digest.get("digest_text") if digest else None
+    if digest_text and "digest_metadata" in digest_text:
         try:
-            start = digest.digest_text.index("```digest_metadata") + len("```digest_metadata")
-            end = digest.digest_text.index("```", start)
-            metadata = json.loads(digest.digest_text[start:end].strip())
+            start = digest_text.index("```digest_metadata") + len("```digest_metadata")
+            end = digest_text.index("```", start)
+            metadata = json.loads(digest_text[start:end].strip())
             saturation = metadata.get("priced_in_signal", {}).get("saturation_risk", "LOW")
             scores["news_saturation"] = {"HIGH": 2, "MEDIUM": 1, "LOW": 0}.get(saturation, 0)
             notes.append(f"News saturation risk: {saturation}")

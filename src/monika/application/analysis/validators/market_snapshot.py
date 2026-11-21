@@ -11,10 +11,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
+from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 logger = logging.getLogger("TradingAgent.MarketSnapshot")
 
@@ -25,7 +22,7 @@ class VerifiedMarketSnapshot:
     async def compute(
         self,
         symbol: str,
-        session: AsyncSession,
+        session: Any,
         as_of: Optional[datetime] = None,
         timeframe: str = "H1",
     ) -> Dict[str, Any]:
@@ -49,47 +46,19 @@ class VerifiedMarketSnapshot:
                 )
                 return d
 
-        # Latest OHLCV (filtered by timeframe with fallback)
-        ohlcv_q = (
-            select(PriceOHLCV)
-            .where(
-                PriceOHLCV.symbol == sym,
-                PriceOHLCV.timeframe == timeframe,
-                PriceOHLCV.timestamp <= now,
-            )
-            .order_by(desc(PriceOHLCV.timestamp))
-            .limit(1)
-        )
-        ohlcv_row = (await session.execute(ohlcv_q)).scalar_one_or_none()
-        if ohlcv_row is None:
-            ohlcv_q_fallback = (
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == sym, PriceOHLCV.timestamp <= now)
-                .order_by(desc(PriceOHLCV.timestamp))
-                .limit(1)
-            )
-            ohlcv_row = (await session.execute(ohlcv_q_fallback)).scalar_one_or_none()
+        port = get_analysis_data_port(session)
+        ohlcv_rows = await port.get_ohlcv_bars(sym, timeframe, limit=1, as_of=now) if port is not None else []
+        if not ohlcv_rows and port is not None:
+            ohlcv_rows = await port.get_ohlcv_bars(sym, "H1", limit=1, as_of=now)
+        ohlcv_row = ohlcv_rows[-1] if ohlcv_rows else None
 
-        # Latest indicators (filtered by timeframe with fallback)
-        ind_q = (
-            select(TechnicalIndicator)
-            .where(
-                TechnicalIndicator.symbol == sym,
-                TechnicalIndicator.timeframe == timeframe,
-                TechnicalIndicator.timestamp <= now,
-            )
-            .order_by(desc(TechnicalIndicator.timestamp))
-            .limit(20)
+        ind_rows = (
+            await port.get_latest_indicators_batch(sym, timeframe=timeframe, limit=20, as_of=now)
+            if port is not None
+            else []
         )
-        ind_rows = (await session.execute(ind_q)).scalars().all()
-        if not ind_rows:
-            ind_q_fallback = (
-                select(TechnicalIndicator)
-                .where(TechnicalIndicator.symbol == sym, TechnicalIndicator.timestamp <= now)
-                .order_by(desc(TechnicalIndicator.timestamp))
-                .limit(20)
-            )
-            ind_rows = (await session.execute(ind_q_fallback)).scalars().all()
+        if not ind_rows and port is not None:
+            ind_rows = await port.get_latest_indicators_batch(sym, timeframe=None, limit=20, as_of=now)
 
         snapshot = {
             "symbol": sym,
@@ -103,20 +72,24 @@ class VerifiedMarketSnapshot:
         }
 
         if ohlcv_row:
+            ts = ohlcv_row.get("timestamp")
             snapshot.update(
                 {
-                    "latest_close": float(ohlcv_row.close) if ohlcv_row.close is not None else None,
-                    "latest_high": float(ohlcv_row.high) if ohlcv_row.high is not None else None,
-                    "latest_low": float(ohlcv_row.low) if ohlcv_row.low is not None else None,
-                    "latest_open": float(ohlcv_row.open) if ohlcv_row.open is not None else None,
-                    "bar_timestamp": ohlcv_row.timestamp.isoformat() if ohlcv_row.timestamp else None,
+                    "latest_close": float(ohlcv_row["close"]) if ohlcv_row.get("close") is not None else None,
+                    "latest_high": float(ohlcv_row["high"]) if ohlcv_row.get("high") is not None else None,
+                    "latest_low": float(ohlcv_row["low"]) if ohlcv_row.get("low") is not None else None,
+                    "latest_open": float(ohlcv_row["open"]) if ohlcv_row.get("open") is not None else None,
+                    "bar_timestamp": ts.isoformat()
+                    if ts is not None and hasattr(ts, "isoformat")
+                    else (str(ts) if ts else None),
                 }
             )
 
         for ind in ind_rows:
             try:
-                name_key = ind.indicator_name.lower()
-                val = json.loads(ind.value_json) if isinstance(ind.value_json, str) else ind.value_json
+                name_key = str(ind["indicator_name"]).lower()
+                raw_vj = ind.get("value_json")
+                val = json.loads(raw_vj) if isinstance(raw_vj, str) else raw_vj
                 if isinstance(val, (int, float)):
                     if name_key not in snapshot:
                         snapshot[name_key] = round(float(val), 5)
@@ -146,17 +119,16 @@ class VerifiedMarketSnapshot:
         return snapshot
 
     async def _compute_fallback_indicators(
-        self, session: AsyncSession, symbol: str, timeframe: str, now: datetime, snapshot: Dict[str, Any]
+        self, session: Any, symbol: str, timeframe: str, now: datetime, snapshot: Dict[str, Any]
     ) -> None:
         """Compute deterministic RSI and ATR if not present in database."""
-        recent_bars_q = (
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe, PriceOHLCV.timestamp <= now)
-            .order_by(desc(PriceOHLCV.timestamp))
-            .limit(30)
-        )
+        port = get_analysis_data_port(session)
         try:
-            bars = (await session.execute(recent_bars_q)).scalars().all()
+            bars = (
+                list(reversed(await port.get_ohlcv_bars(symbol, timeframe, limit=30, as_of=now)))
+                if port is not None
+                else []
+            )
         except Exception:
             return
 
@@ -164,13 +136,15 @@ class VerifiedMarketSnapshot:
             return
 
         # Sort chronologically & synchronize lengths across OHLC
-        valid_bars = [b for b in bars if b.close is not None and b.high is not None and b.low is not None]
+        valid_bars = [
+            b for b in bars if b.get("close") is not None and b.get("high") is not None and b.get("low") is not None
+        ]
         if len(valid_bars) < 15:
             return
-        valid_bars = sorted(valid_bars, key=lambda b: b.timestamp)
-        closes = [float(b.close) for b in valid_bars]
-        highs = [float(b.high) for b in valid_bars]
-        lows = [float(b.low) for b in valid_bars]
+        valid_bars = sorted(valid_bars, key=lambda b: b["timestamp"])
+        closes = [float(b["close"]) for b in valid_bars]
+        highs = [float(b["high"]) for b in valid_bars]
+        lows = [float(b["low"]) for b in valid_bars]
 
         # ATR 14
         if "atr_14" not in snapshot and len(highs) >= 15:

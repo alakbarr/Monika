@@ -3,8 +3,6 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.technical_regime_calculator import (
     classify_market_regime,
@@ -202,56 +200,44 @@ async def evaluate_pretrade_gate(
 
     # 6. Microstructure Physics & Anti-Chase / Anti-Blowoff Filters (closed_only=True H1 bars)
     try:
-        from monika.infrastructure.database.models import PriceOHLCV
+        from monika.domain.ports.analysis_repository import get_analysis_data_port
 
         closed_cutoff = (as_of if as_of is not None else clock.now()) - timedelta(hours=1)
-        stmt = (
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H1", PriceOHLCV.timestamp <= closed_cutoff)
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(20)
-        )
-        exec_res = await session.execute(stmt)
-        res_rows = []
-        if hasattr(exec_res, "scalars"):
-            sc = exec_res.scalars()
-            if asyncio.iscoroutine(sc):
-                sc = await sc
-            raw_all = sc.all() if hasattr(sc, "all") else []
-            if asyncio.iscoroutine(raw_all):
-                raw_all = await raw_all
-            if hasattr(raw_all, "__iter__") and not isinstance(raw_all, (dict, str, bytes)):
-                try:
-                    res_rows = list(raw_all)
-                except Exception:
-                    res_rows = []
-        if res_rows and len(res_rows) >= 15:
-            bars = sorted(res_rows, key=lambda r: r.timestamp)
+        port = get_analysis_data_port(session)
+        bars = await port.get_ohlcv_bars(symbol, "H1", limit=20, as_of=closed_cutoff) if port is not None else []
+        if bars and len(bars) >= 15:
+
+            def _bget(bar: Any, key: str, default: float = 0.0) -> float:
+                val = bar.get(key, default) if isinstance(bar, dict) else getattr(bar, key, default)
+                return float(val or 0.0)
+
             last_b = bars[-1]
-            c = float(last_b.close)
-            o = float(last_b.open)
-            h = float(last_b.high)
-            l = float(last_b.low)
-            v = float(last_b.volume or 0.0)
+            c = _bget(last_b, "close")
+            o = _bget(last_b, "open")
+            h = _bget(last_b, "high")
+            l = _bget(last_b, "low")
+            v = _bget(last_b, "volume")
             rng = max(h - l, 1e-9)
 
             trs = []
             for idx in range(1, len(bars)):
                 cb = bars[idx]
-                pb_c = float(bars[idx - 1].close)
+                pb_c = _bget(bars[idx - 1], "close")
+                cb_h = _bget(cb, "high")
+                cb_l = _bget(cb, "low")
                 tr_val = max(
-                    float(cb.high) - float(cb.low),
-                    abs(float(cb.high) - pb_c),
-                    abs(float(cb.low) - pb_c),
+                    cb_h - cb_l,
+                    abs(cb_h - pb_c),
+                    abs(cb_l - pb_c),
                 )
                 trs.append(tr_val)
             atr14 = max(sum(trs[-14:]) / max(1, len(trs[-14:])), 1e-9) if trs else rng
 
-            vols = [float(b.volume or 0.0) for b in bars[-10:]]
+            vols = [_bget(b, "volume") for b in bars[-10:]]
             avg_vol10 = sum(vols) / max(1, len(vols))
             vol_ratio10 = (v / avg_vol10) if avg_vol10 > 0 else 1.0
 
-            closes = [float(b.close) for b in bars]
+            closes = [_bget(b, "close") for b in bars]
             ema20 = sum(closes[-10:]) / 10.0
 
             dir_str = str(getattr(signal, "direction", "buy") or "buy").lower()

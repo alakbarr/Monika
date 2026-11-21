@@ -42,6 +42,7 @@ async def test_rate_score_calculation():
 
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = mock_row
+    mock_res.scalars.return_value.all.return_value = [mock_row]
     mock_session.execute.return_value = mock_res
 
     score = await _rate_score(mock_session, "USD")
@@ -117,32 +118,35 @@ async def test_handle_get_interest_rates_with_date_object():
 
 
 @pytest.mark.asyncio
-async def test_economic_surprise_inverts_unemployment():
+async def test_economic_surprise_inverts_unemployment(db_session):
     """Unemployment higher than forecast must yield a negative surprise score."""
-    mock_session = create_mock_async_session()
+    ev_nfp = EconomicCalendar(
+        event_name="Non-Farm Employment Change",
+        currency="USD",
+        impact="high",
+        event_time=datetime(2026, 6, 5, 12, 30, tzinfo=timezone.utc),
+        actual="250K",
+        forecast="200K",
+        surprise_score=None,
+    )
+    ev_unemp = EconomicCalendar(
+        event_name="Unemployment Rate",
+        currency="USD",
+        impact="high",
+        event_time=datetime(2026, 6, 5, 12, 30, tzinfo=timezone.utc),
+        actual="4.3%",
+        forecast="4.1%",
+        surprise_score=None,
+    )
+    db_session.add_all([ev_nfp, ev_unemp])
+    await db_session.commit()
 
-    # Event 1: NFP higher than forecast -> Positive surprise (hawkish)
-    ev_nfp = MagicMock(spec=EconomicCalendar)
-    ev_nfp.event_name = "Non-Farm Employment Change"
-    ev_nfp.actual = "250K"
-    ev_nfp.forecast = "200K"
-    ev_nfp.surprise_score = None
-
-    # Event 2: Unemployment Rate higher than forecast -> Negative surprise (dovish)
-    ev_unemp = MagicMock(spec=EconomicCalendar)
-    ev_unemp.event_name = "Unemployment Rate"
-    ev_unemp.actual = "4.3%"
-    ev_unemp.forecast = "4.1%"
-    ev_unemp.surprise_score = None
-
-    mock_res = MagicMock()
-    mock_res.scalars.return_value.all.return_value = [ev_nfp, ev_unemp]
-    mock_session.execute.return_value = mock_res
-
-    updated = await compute_surprise_scores(mock_session)
+    updated = await compute_surprise_scores(db_session)
+    await db_session.refresh(ev_nfp)
+    await db_session.refresh(ev_unemp)
     assert updated == 2
-    assert ev_nfp.surprise_score > 0  # (250-200)/200 * 100 = +25.0
-    assert ev_unemp.surprise_score < 0  # (4.3-4.1)/4.1 inverted = negative
+    assert ev_nfp.surprise_score is not None and ev_nfp.surprise_score > 0
+    assert ev_unemp.surprise_score is not None and ev_unemp.surprise_score < 0
 
 
 @pytest.mark.asyncio

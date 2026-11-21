@@ -126,13 +126,15 @@ async def test_tri_convergent_alpha_adopts_optimal_levels_without_fallback():
             "_compute_zoo_alpha_score",
             return_value=(0.55, {"alpha_vw_mom": 0.8}),
         ),
-        patch("monika.application.analysis.strategies.tri_convergent_alpha.TimesFMEngine") as mock_tfm_cls,
+        patch(
+            "monika.application.analysis.strategies.tri_convergent_alpha.get_timesfm_engine",
+        ) as mock_get_tfm,
         patch(
             "monika.application.analysis.strategies.tri_convergent_alpha.compute_optimal_levels",
             new_callable=AsyncMock,
         ) as mock_opt,
     ):
-        mock_tfm = mock_tfm_cls.return_value
+        mock_tfm = mock_get_tfm.return_value.return_value
         mock_tfm.get_latest_forecast = AsyncMock(return_value=None)
 
         # Mock optimal levels with specific SMC prices
@@ -202,13 +204,15 @@ async def test_tri_convergent_alpha_rejects_when_level_optimizer_disallows_entry
             "_compute_zoo_alpha_score",
             return_value=(0.55, {"alpha_vw_mom": 0.8}),
         ),
-        patch("monika.application.analysis.strategies.tri_convergent_alpha.TimesFMEngine") as mock_tfm_cls,
+        patch(
+            "monika.application.analysis.strategies.tri_convergent_alpha.get_timesfm_engine",
+        ) as mock_get_tfm,
         patch(
             "monika.application.analysis.strategies.tri_convergent_alpha.compute_optimal_levels",
             new_callable=AsyncMock,
         ) as mock_opt,
     ):
-        mock_tfm = mock_tfm_cls.return_value
+        mock_tfm = mock_get_tfm.return_value.return_value
         mock_tfm.get_latest_forecast = AsyncMock(return_value=None)
 
         mock_opt.return_value = {

@@ -3,7 +3,6 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.calculators.volume_profile import compute_volume_profile
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
@@ -24,9 +23,7 @@ class BBVolumeProfileMeanReversion(EdgeStrategy):
     compatible_regimes = {"RANGING", "CHOP", "MEAN_REVERTING", "COMPRESSED"}
     factor_family = "mean_reversion"
 
-    async def evaluate(
-        self, session: AsyncSession, symbol: str, settings: dict, as_of: Optional[datetime] = None
-    ) -> EdgeSignal:
+    async def evaluate(self, session: Any, symbol: str, settings: dict, as_of: Optional[datetime] = None) -> EdgeSignal:
         timeframe = self.cfg.get("timeframe", "H1")
         bb_period = int(self.cfg.get("bb_period", 20))
         bb_std = float(self.cfg.get("bb_std", 2.0))

@@ -13,16 +13,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.core.primitives import clock
-from monika.infrastructure.database.models import (
-    EconomicReportDecomposition,
-    InterestRate,
-    MacroLiquidityCreditMetric,
-    TreasuryYield,
-)
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.UniversalMacroAnalyzer")
 
@@ -40,7 +32,7 @@ class _DefaultMacroRouter:
 class UniversalMacroAnalyzer:
     """Institutional macro analysis desk calculator."""
 
-    def __init__(self, session: AsyncSession, router: Optional[Any] = None):
+    def __init__(self, session: Any, router: Optional[Any] = None):
         self.session = session
         self.router = router if router is not None else _DefaultMacroRouter(session)
 
@@ -64,16 +56,12 @@ class UniversalMacroAnalyzer:
                 report_type=rtype, period=rep_period, country=country, currency=currency
             )
 
-        stmt = (
-            select(EconomicReportDecomposition)
-            .where(
-                EconomicReportDecomposition.report_type == rtype,
-                EconomicReportDecomposition.country == country,
-                EconomicReportDecomposition.period == rep_period,
-            )
-            .order_by(EconomicReportDecomposition.id.asc())
+        macro = get_macro_data_port(self.session)
+        records = (
+            await macro.get_economic_report_decompositions(report_type=rtype, period=rep_period, country=country)
+            if macro is not None
+            else []
         )
-        records = (await self.session.execute(stmt)).scalars().all()
 
         if not records:
             return {
@@ -83,8 +71,10 @@ class UniversalMacroAnalyzer:
                 "message": f"No decomposition records available for {rtype} ({rep_period})",
             }
 
-        headline_item = next((r for r in records if r.category == "headline"), records[0])
-        core_item = next((r for r in records if r.category == "core" and "Headline" not in r.component_name), None)
+        headline_item = next((r for r in records if r["category"] == "headline"), records[0])
+        core_item = next(
+            (r for r in records if r["category"] == "core" and "Headline" not in r["component_name"]), None
+        )
 
         top_upside_drivers: List[Dict[str, Any]] = []
         top_downside_drivers: List[Dict[str, Any]] = []
@@ -95,28 +85,28 @@ class UniversalMacroAnalyzer:
         total_sticky_bps = 0.0
 
         for r in records:
-            if r.category == "headline":
+            if r["category"] == "headline":
                 continue
             item = {
-                "name": r.component_name,
-                "category": r.category,
-                "actual": r.value_actual,
-                "forecast": r.value_forecast,
-                "mom_change": r.mom_change,
-                "contribution_bps": r.contribution_bps or 0.0,
-                "is_noise": r.is_noise,
+                "name": r["component_name"],
+                "category": r["category"],
+                "actual": r["value_actual"],
+                "forecast": r["value_forecast"],
+                "mom_change": r["mom_change"],
+                "contribution_bps": r["contribution_bps"] or 0.0,
+                "is_noise": r["is_noise"],
             }
-            if (r.mom_change or 0.0) >= 0:
+            if (r["mom_change"] or 0.0) >= 0:
                 top_upside_drivers.append(item)
             else:
                 top_downside_drivers.append(item)
 
-            if r.is_noise or r.category == "transitory":
+            if r["is_noise"] or r["category"] == "transitory":
                 transitory_noise_components.append(item)
-                total_noise_bps += abs(r.contribution_bps or 0.0)
-            elif r.category in ("sticky", "core"):
+                total_noise_bps += abs(r["contribution_bps"] or 0.0)
+            elif r["category"] in ("sticky", "core"):
                 sticky_components.append(item)
-                total_sticky_bps += abs(r.contribution_bps or 0.0)
+                total_sticky_bps += abs(r["contribution_bps"] or 0.0)
 
         # Sort drivers by absolute contribution
         top_upside_drivers.sort(key=lambda x: abs(x["contribution_bps"]), reverse=True)
@@ -150,17 +140,17 @@ class UniversalMacroAnalyzer:
             "country": country,
             "period": rep_period,
             "headline": {
-                "actual": headline_item.value_actual,
-                "forecast": headline_item.value_forecast,
-                "previous": headline_item.value_previous,
-                "mom": headline_item.mom_change,
-                "yoy": headline_item.yoy_change,
+                "actual": headline_item["value_actual"],
+                "forecast": headline_item["value_forecast"],
+                "previous": headline_item.get("value_previous"),
+                "mom": headline_item["mom_change"],
+                "yoy": headline_item.get("yoy_change"),
             },
             "core": {
-                "actual": core_item.value_actual if core_item else None,
-                "forecast": core_item.value_forecast if core_item else None,
-                "mom": core_item.mom_change if core_item else None,
-                "yoy": core_item.yoy_change if core_item else None,
+                "actual": core_item["value_actual"] if core_item else None,
+                "forecast": core_item["value_forecast"] if core_item else None,
+                "mom": core_item["mom_change"] if core_item else None,
+                "yoy": core_item.get("yoy_change") if core_item else None,
             }
             if core_item
             else None,
@@ -189,16 +179,17 @@ class UniversalMacroAnalyzer:
         if self.router is not None:
             await self.router.ensure_report_available(report_type="NFP", period=rep_period)
 
-        stmt = select(EconomicReportDecomposition).where(
-            EconomicReportDecomposition.report_type == "NFP",
-            EconomicReportDecomposition.period == rep_period,
+        macro = get_macro_data_port(self.session)
+        records = (
+            await macro.get_economic_report_decompositions(report_type="NFP", period=rep_period)
+            if macro is not None
+            else []
         )
-        records = (await self.session.execute(stmt)).scalars().all()
 
         nfp_data: Dict[str, float] = {}
         for r in records:
-            if r.value_actual is not None:
-                nfp_data[r.component_name] = float(r.value_actual)
+            if r["value_actual"] is not None:
+                nfp_data[r["component_name"]] = float(r["value_actual"])
 
         required_keys = ("Total Nonfarm Payroll", "Private Payrolls")
         if not records or not all(k in nfp_data for k in required_keys):
@@ -343,42 +334,32 @@ class UniversalMacroAnalyzer:
                 return None
             return round(((latest_v - prior_v) / prior_v) * 100.0, 2)
 
+        macro = get_macro_data_port(self.session)
         try:
             gdp_series: Dict[str, List[Tuple[Optional[datetime], Optional[float], Optional[str]]]] = {
                 "US_REAL_GDP": [],
                 "EUROZONE_REAL_GDP": [],
             }
-            stmt_macro_gdp = (
-                select(
-                    MacroLiquidityCreditMetric.metric_type,
-                    MacroLiquidityCreditMetric.record_date,
-                    MacroLiquidityCreditMetric.value,
-                    MacroLiquidityCreditMetric.unit,
-                )
-                .where(MacroLiquidityCreditMetric.metric_type.in_(["US_REAL_GDP", "EUROZONE_REAL_GDP"]))
-                .order_by(MacroLiquidityCreditMetric.record_date.desc())
-                .limit(24)
-            )
-            for m_type, rec_dt, m_val, m_unit in (await self.session.execute(stmt_macro_gdp)).all():
-                if m_type in gdp_series:
-                    gdp_series[m_type].append((rec_dt, m_val, m_unit))
+            if macro is not None:
+                macro_gdp_rows = await macro.get_macro_liquidity_metrics(["US_REAL_GDP", "EUROZONE_REAL_GDP"], limit=24)
+                for row in macro_gdp_rows:
+                    m_type = row.get("metric_type")
+                    if m_type in gdp_series:
+                        gdp_series[m_type].append((row.get("record_date"), row.get("value"), row.get("unit")))
 
-            if not gdp_series["US_REAL_GDP"] or not gdp_series["EUROZONE_REAL_GDP"]:
-                stmt_gdp = (
-                    select(TreasuryYield.tenor, TreasuryYield.date, TreasuryYield.yield_percent)
-                    .where(TreasuryYield.tenor.in_(["US_REAL_GDP", "EUROZONE_REAL_GDP"]))
-                    .order_by(TreasuryYield.date.desc())
-                    .limit(24)
-                )
-                for tenor, rec_date, val in (await self.session.execute(stmt_gdp)).all():
-                    if tenor in gdp_series and not gdp_series[tenor]:
-                        rec_dt = (
-                            datetime(rec_date.year, rec_date.month, rec_date.day, tzinfo=timezone.utc)
-                            if rec_date is not None and not isinstance(rec_date, datetime)
-                            else rec_date
-                        )
-                        unit_hint = "EUR_MILLIONS" if (val is not None and float(val) > 50.0) else "PERCENT_CHANGE"
-                        gdp_series[tenor].append((rec_dt, val, unit_hint))
+                for tenor_key in ("US_REAL_GDP", "EUROZONE_REAL_GDP"):
+                    if not gdp_series[tenor_key]:
+                        y_rows = await macro.get_treasury_yields(limit=24, tenor=tenor_key)
+                        for y_row in y_rows:
+                            rec_date = y_row.get("date")
+                            val = y_row.get("yield_percent")
+                            rec_dt = (
+                                datetime(rec_date.year, rec_date.month, rec_date.day, tzinfo=timezone.utc)
+                                if rec_date is not None and not isinstance(rec_date, datetime)
+                                else rec_date
+                            )
+                            unit_hint = "EUR_MILLIONS" if (val is not None and float(val) > 50.0) else "PERCENT_CHANGE"
+                            gdp_series[tenor_key].append((rec_dt, val, unit_hint))
 
             us_gdp = _derive_gdp_yoy_pct(gdp_series["US_REAL_GDP"])
             if us_gdp is not None:
@@ -391,13 +372,12 @@ class UniversalMacroAnalyzer:
 
         # Dynamic interest rate query from InterestRate table
         try:
-            stmt_rates = select(InterestRate.bank, InterestRate.rate_percent).order_by(
-                InterestRate.effective_date.desc()
-            )
-            rate_rows = (await self.session.execute(stmt_rates)).all()
+            rate_rows = await macro.get_interest_rates() if macro is not None else []
             bank_to_curr = {"FED": "USD", "ECB": "EUR", "BOE": "GBP", "BOJ": "JPY", "RBA": "AUD"}
             seen_banks = set()
-            for bank, rate in rate_rows:
+            for r_row in rate_rows:
+                bank = r_row.get("bank")
+                rate = r_row.get("rate_percent")
                 if bank in bank_to_curr and bank not in seen_banks:
                     curr = bank_to_curr[bank]
                     if rate is not None:

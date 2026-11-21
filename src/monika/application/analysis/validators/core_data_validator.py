@@ -1,10 +1,9 @@
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.CoreDataValidator")
 
@@ -17,7 +16,7 @@ class CoreDataValidator:
     shared state to prevent simultaneous contamination of all agents.
     """
 
-    def __init__(self, session: AsyncSession, settings: dict):
+    def __init__(self, session: Any, settings: dict):
         self.session = session
         self.settings = settings
 
@@ -77,29 +76,18 @@ class CoreDataValidator:
 
     async def _validate_brief(self) -> Tuple[bool, dict, str]:
         from monika.core.primitives import clock
-        from monika.infrastructure.database.models import FundamentalBrief
 
         now = clock.now()
-        brief = (
-            await self.session.execute(
-                select(FundamentalBrief)
-                .where(FundamentalBrief.generated_at <= now)
-                .order_by(FundamentalBrief.generated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        macro = get_macro_data_port(self.session)
+        brief = await macro.get_latest_fundamental_brief(as_of=now) if macro is not None else None
 
         if not brief:
             return (False, {}, "No fundamental brief in database")
 
+        gen_at = brief["generated_at"]
         max_age = self.settings.get("data_quality", {}).get("max_brief_age_analysis_hours", 12.0)
         age_hours = (
-            now
-            - (
-                brief.generated_at.replace(tzinfo=timezone.utc)
-                if brief.generated_at.tzinfo is None
-                else brief.generated_at
-            )
+            now - (gen_at.replace(tzinfo=timezone.utc) if gen_at.tzinfo is None else gen_at)
         ).total_seconds() / 3600
 
         issue_note = ""
@@ -110,11 +98,12 @@ class CoreDataValidator:
             else:
                 return (False, {}, f"Brief is {age_hours:.1f}h old (exceeds 24.0h hard limit)")
 
-        if not brief.structured_json:
+        structured_raw = brief.get("structured_json")
+        if not structured_raw:
             return (False, {}, "Brief missing structured_json")
 
         try:
-            structured = json.loads(brief.structured_json)
+            structured = json.loads(structured_raw) if isinstance(structured_raw, str) else structured_raw
         except Exception:
             return (False, {}, "Brief structured_json is malformed JSON")
 
@@ -142,8 +131,8 @@ class CoreDataValidator:
         return (
             True,
             {
-                "id": brief.id,
-                "generated_at": brief.generated_at.isoformat(),
+                "id": brief["id"],
+                "generated_at": gen_at.isoformat(),
                 "age_hours": round(age_hours, 2),
                 "structured": structured,
                 "currency_bias": currency_bias,
@@ -155,20 +144,17 @@ class CoreDataValidator:
 
     async def _validate_vix(self) -> Tuple[bool, dict, str]:
         from monika.core.primitives import clock
-        from monika.infrastructure.database.models import VIXData
 
         now = clock.now()
         eod_cutoff = clock.get_eod_cutoff(now)
-        vix = (
-            await self.session.execute(
-                select(VIXData).where(VIXData.date <= eod_cutoff).order_by(VIXData.date.desc()).limit(1)
-            )
-        ).scalar_one_or_none()
+        macro = get_macro_data_port(self.session)
+        vix = await macro.get_latest_vix(as_of=eod_cutoff) if macro is not None else None
 
         if not vix:
             return (False, {}, "No VIX data")
 
-        vix_date = vix.date
+        vix_date = vix["date"]
+        vix_close = float(vix["close"])
 
         # Ensure vix_date is datetime for subtraction
         if not isinstance(vix_date, datetime):
@@ -188,37 +174,30 @@ class CoreDataValidator:
         if age_days > 5 and not is_weekend:
             return (False, {}, f"VIX data is {age_days} days old (non-weekend)")
 
-        if vix.close <= 0 or vix.close > 200:
-            return (False, {}, f"VIX value {vix.close} is implausible")
+        if vix_close <= 0 or vix_close > 200:
+            return (False, {}, f"VIX value {vix_close} is implausible")
 
-        return (True, {"close": vix.close, "date": vix.date.strftime("%Y-%m-%d"), "age_days": age_days}, "")
+        return (True, {"close": vix_close, "date": vix["date"].strftime("%Y-%m-%d"), "age_days": age_days}, "")
 
     async def _validate_dxy(self) -> Tuple[bool, dict, str]:
         from monika.core.primitives import clock
-        from monika.infrastructure.database.models import DXYData
 
         now = clock.now()
         eod_cutoff = clock.get_eod_cutoff(now)
-        rows = (
-            (
-                await self.session.execute(
-                    select(DXYData).where(DXYData.date <= eod_cutoff).order_by(DXYData.date.desc()).limit(5)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        macro = get_macro_data_port(self.session)
+        rows = await macro.get_latest_dxy(limit=5, as_of=eod_cutoff) if macro is not None else []
 
         if not rows:
             return (False, {}, "No DXY data")
 
-        latest = rows[0]
-        if latest.close <= 80 or latest.close >= 130:
-            return (False, {}, f"DXY value {latest.close} is implausible")
+        latest_close = float(rows[0]["close"])
+        if latest_close <= 80 or latest_close >= 130:
+            return (False, {}, f"DXY value {latest_close} is implausible")
 
         trend = "neutral"
         if len(rows) >= 3:
-            pct_change = (rows[0].close - rows[-1].close) / rows[-1].close if rows[-1].close > 0 else 0
+            last_close = float(rows[-1]["close"])
+            pct_change = (latest_close - last_close) / last_close if last_close > 0 else 0
             if pct_change > 0.0020:  # > +0.20%
                 trend = "strengthening"
             elif pct_change < -0.0020:  # < -0.20%
@@ -226,7 +205,15 @@ class CoreDataValidator:
             else:
                 trend = "neutral"
 
-        return (True, {"latest_close": latest.close, "trend_5d": trend, "date": latest.date.strftime("%Y-%m-%d")}, "")
+        return (
+            True,
+            {
+                "latest_close": float(rows[0]["close"]),
+                "trend_5d": trend,
+                "date": rows[0]["date"].strftime("%Y-%m-%d"),
+            },
+            "",
+        )
 
     def _cross_validate_dxy_vs_brief(self, dxy_data: dict, brief_data: dict) -> Tuple[bool, str]:
         """

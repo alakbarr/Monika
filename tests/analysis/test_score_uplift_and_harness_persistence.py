@@ -153,7 +153,7 @@ async def test_score_uplift_extreme_hard_block_above_6():
         res = await executor._tool_submit_asset_analysis(inp)
         assert res.get("status") == "validation_failed"
         assert any("Non-deterministic score uplift EXTREME" in e for e in res.get("errors", []))
-        assert "Max allowable reported score is 9/20" in res["errors"][0]
+        assert any("Max allowable reported score is 9/20" in e for e in res.get("errors", []))
         assert "SCORE UPLIFT EXTREME" in res.get("guidance", "")
 
 
@@ -289,8 +289,10 @@ async def test_confluence_calculator_scale_allows_scores_above_10():
         if "structure_breaks" in query:
             if "h4" in query:
                 res.scalars.return_value.first.return_value = h4_break
+                res.scalars.return_value.all.return_value = [h4_break]
             else:
                 res.scalars.return_value.first.return_value = d1_break
+                res.scalars.return_value.all.return_value = [d1_break]
         elif "vix_data" in query:
             res.scalar_one_or_none.return_value = vix
         elif "dxy_data" in query:

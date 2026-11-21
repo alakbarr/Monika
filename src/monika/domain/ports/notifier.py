@@ -33,3 +33,17 @@ class NotifierPort(Protocol):
     async def send_critical(self, message: str) -> None:
         """Send critical emergency alert."""
         ...
+
+
+_NOTIFIER_FACTORY: Any = None
+
+
+def register_notifier_factory(factory: Any) -> None:
+    global _NOTIFIER_FACTORY
+    _NOTIFIER_FACTORY = factory
+
+
+def get_notifier() -> Optional[NotifierPort]:
+    if _NOTIFIER_FACTORY is None:
+        return None
+    return _NOTIFIER_FACTORY()

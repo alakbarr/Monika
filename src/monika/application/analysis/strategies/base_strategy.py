@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 
@@ -262,7 +261,7 @@ class EdgeStrategy(ABC):
 
     async def get_historical_candles(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         timeframe: str = "H1",
         limit: int = 100,
@@ -300,9 +299,7 @@ class EdgeStrategy(ABC):
             except Exception:
                 pass
 
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import PriceOHLCV
+        from monika.domain.ports.analysis_repository import get_analysis_data_port
 
         cache_key = (symbol, norm_tf, str(as_of) if as_of is not None else None, bool(closed_only))
 
@@ -328,41 +325,29 @@ class EdgeStrategy(ABC):
                     )
                     return list(candles_tup[max(0, end_idx - limit) : end_idx])
 
-        stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == norm_tf)
-        if cur_bucket is not None:
-            stmt = stmt.where(PriceOHLCV.timestamp < cur_bucket)
-        elif as_of is not None:
-            stmt = stmt.where(PriceOHLCV.timestamp <= as_of)
-        stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(limit)
-
-        rows = (await session.execute(stmt)).scalars().all()
-        rows = list(reversed(rows))
+        port = get_analysis_data_port(session)
+        rows = (
+            await port.get_ohlcv_bars(symbol, norm_tf, limit=limit, as_of=as_of, closed_before=cur_bucket)
+            if port is not None
+            else []
+        )
         candles = [
             CandleDict(
                 {
-                    "timestamp": r.timestamp.isoformat()
-                    if hasattr(r.timestamp, "isoformat")
-                    else (str(r.timestamp) if r.timestamp else None),
-                    "open": float(r.open),
-                    "high": float(r.high),
-                    "low": float(r.low),
-                    "close": float(r.close),
-                    "volume": float(r.volume or 0.0),
+                    "timestamp": r["timestamp"].isoformat()
+                    if hasattr(r["timestamp"], "isoformat")
+                    else (str(r["timestamp"]) if r["timestamp"] else None),
+                    "open": float(r["open"]),
+                    "high": float(r["high"]),
+                    "low": float(r["low"]),
+                    "close": float(r["close"]),
+                    "volume": float(r.get("volume") or 0.0),
                 }
             )
             for r in rows
         ]
         if hasattr(session, "info") and isinstance(session.info, dict):
             session.info.setdefault("candle_cache", {})[cache_key] = candles
-
-        # Seed RingBufferHub on cold-start so subsequent strategies never hit DB
-        if as_of is None and rows:
-            try:
-                from monika.domain.market.candle_ring_buffer import RingBufferHub
-
-                RingBufferHub.get_instance().update_from_ohlcv_rows(symbol, norm_tf, rows)
-            except Exception:
-                pass
 
         return candles
 
@@ -460,7 +445,7 @@ class EdgeStrategy(ABC):
     @abstractmethod
     async def evaluate(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         settings: dict,
         as_of: Optional[datetime] = None,

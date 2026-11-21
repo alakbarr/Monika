@@ -3,19 +3,10 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
-from monika.infrastructure.database.models import (
-    FVGZone,
-    LiquidityZone,
-    OrderBlock,
-    SRZone,
-    SwingPoint,
-    TechnicalIndicator,
-)
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.runtime_ports import get_timesfm_engine
 
 logger = logging.getLogger("TradingAgent.IntradayLevelOptimizer")
 
@@ -25,21 +16,14 @@ ZONE_WEIGHTS = {"order_block": 3.0, "fvg": 2.5, "sr_zone": 2.0, "liquidity": 1.5
 from monika.core.validation.indicator_sanitizer import safe_float
 
 
-async def _get_atr(session: AsyncSession, symbol: str, as_of: Optional[datetime] = None) -> float:
+async def _get_atr(session: Any, symbol: str, as_of: Optional[datetime] = None) -> float:
     effective_as_of = as_of or clock.get_simulated_now()
-    stmt = (
-        select(TechnicalIndicator)
-        .where(TechnicalIndicator.symbol == symbol)
-        .where(TechnicalIndicator.timeframe == "H4")
-        .where(TechnicalIndicator.indicator_name == "ATR_14")
-    )
-    if effective_as_of is not None:
-        stmt = stmt.where(TechnicalIndicator.timestamp <= effective_as_of)
-    row = (await session.execute(stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1))).scalar_one_or_none()
+    repo = get_analysis_data_port(session)
+    row = await repo.get_latest_indicator(symbol, "H4", "ATR_14", as_of=effective_as_of) if repo is not None else None
     if not row:
         return 0.0
     try:
-        raw = json.loads(row.value_json)
+        raw = row.get("value")
         val = raw.get("atr", raw.get("value", 0)) if isinstance(raw, dict) else raw
         res = safe_float(val, 0.0)
         return float(res) if res is not None else 0.0
@@ -47,102 +31,81 @@ async def _get_atr(session: AsyncSession, symbol: str, as_of: Optional[datetime]
         return 0.0
 
 
-async def _collect_zones(session: AsyncSession, symbol: str, as_of: Optional[datetime] = None) -> list[dict]:
+async def _collect_zones(session: Any, symbol: str, as_of: Optional[datetime] = None) -> list[dict]:
     effective_as_of = as_of or clock.get_simulated_now()
+    repo = get_analysis_data_port(session)
+    if repo is None:
+        return []
     zones = []
-    ob_stmt = select(OrderBlock).where(OrderBlock.symbol == symbol, OrderBlock.timeframe.in_(["H4", "H1", "M15"]))
-    if effective_as_of is not None:
-        ob_stmt = ob_stmt.where(
-            OrderBlock.formed_at <= effective_as_of,
-            or_(OrderBlock.mitigated_at.is_(None), OrderBlock.mitigated_at > effective_as_of),
-        )
-    else:
-        ob_stmt = ob_stmt.where(OrderBlock.mitigated_at.is_(None))
-    obs = (await session.execute(ob_stmt)).scalars().all()
-    for ob in obs:
+    smc = await repo.get_active_smc_zones(symbol, ["H4", "H1", "M15"], as_of=effective_as_of, limit=100)
+    for ob in smc.get("order_blocks", []):
         zones.append(
             {
                 "type": "order_block",
-                "direction": ob.direction,
-                "low": ob.price_low,
-                "high": ob.price_high,
+                "direction": ob["direction"],
+                "low": ob["price_low"],
+                "high": ob["price_high"],
                 "weight": ZONE_WEIGHTS["order_block"],
             }
         )
 
-    fvg_stmt = select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe.in_(["H4", "H1", "M15"]))
-    if effective_as_of is not None:
-        fvg_stmt = fvg_stmt.where(
-            FVGZone.formed_at <= effective_as_of,
-            or_(FVGZone.filled_at.is_(None), FVGZone.filled_at > effective_as_of),
-        )
-    else:
-        fvg_stmt = fvg_stmt.where(FVGZone.filled_at.is_(None))
-    fvgs = (await session.execute(fvg_stmt)).scalars().all()
-    for fvg in fvgs:
+    for fvg in smc.get("fvg_zones", []):
         zones.append(
             {
                 "type": "fvg",
-                "direction": fvg.direction,
-                "low": fvg.gap_low,
-                "high": fvg.gap_high,
+                "direction": fvg["direction"],
+                "low": fvg["gap_low"],
+                "high": fvg["gap_high"],
                 "weight": ZONE_WEIGHTS["fvg"],
             }
         )
 
-    sr_stmt = select(SRZone).where(SRZone.symbol == symbol, SRZone.timeframe.in_(["D1", "H4", "H1", "M15"]))
-    if effective_as_of is not None:
-        sr_stmt = sr_stmt.where(or_(SRZone.last_touched.is_(None), SRZone.last_touched <= effective_as_of))
-    srs = (await session.execute(sr_stmt)).scalars().all()
+    srs = await repo.get_sr_zones(symbol, ["D1", "H4", "H1", "M15"], as_of=effective_as_of)
     for sr in srs:
-        w = ZONE_WEIGHTS["sr_zone"] * min(1.5, sr.strength / 2.0)
-        zones.append({"type": "sr_zone", "direction": None, "low": sr.price_low, "high": sr.price_high, "weight": w})
+        w = ZONE_WEIGHTS["sr_zone"] * min(1.5, sr["strength"] / 2.0)
+        zones.append(
+            {"type": "sr_zone", "direction": None, "low": sr["price_low"], "high": sr["price_high"], "weight": w}
+        )
 
-    liq_stmt = select(LiquidityZone).where(
-        LiquidityZone.symbol == symbol, LiquidityZone.timeframe.in_(["H4", "H1", "M15"])
-    )
-    if effective_as_of is not None:
-        liq_stmt = liq_stmt.where(LiquidityZone.identified_at <= effective_as_of)
-    liqs = (await session.execute(liq_stmt)).scalars().all()
+    liqs = await repo.get_liquidity_zones(symbol, ["H4", "H1", "M15"], as_of=effective_as_of)
     for lz in liqs:
         zones.append(
             {
                 "type": "liquidity",
-                "direction": lz.type,
-                "low": lz.zone_low,
-                "high": lz.zone_high,
+                "direction": lz["type"],
+                "low": lz["zone_low"],
+                "high": lz["zone_high"],
                 "weight": ZONE_WEIGHTS["liquidity"],
             }
         )
 
-    sw_stmt = select(SwingPoint).where(SwingPoint.symbol == symbol, SwingPoint.timeframe.in_(["H4", "H1", "M15"]))
-    if effective_as_of is not None:
-        sw_stmt = sw_stmt.where(SwingPoint.timestamp <= effective_as_of)
-    swings = (await session.execute(sw_stmt.order_by(SwingPoint.timestamp.desc()).limit(24))).scalars().all()
+    swings = await repo.get_swing_points(symbol, timeframes=["H4", "H1", "M15"], limit=24, as_of=effective_as_of)
     for sw in swings:
         zones.append(
-            {"type": "swing", "direction": sw.type, "low": sw.price, "high": sw.price, "weight": ZONE_WEIGHTS["swing"]}
+            {
+                "type": "swing",
+                "direction": sw["type"],
+                "low": sw["price"],
+                "high": sw["price"],
+                "weight": ZONE_WEIGHTS["swing"],
+            }
         )
 
     try:
-        from monika.infrastructure.database.models import PriceOHLCV
-
-        ohlcv_stmt = select(PriceOHLCV).where(
-            PriceOHLCV.symbol == symbol,
-            PriceOHLCV.timeframe.in_(["H1", "H4"]),
+        recent_bars_h1 = await repo.get_ohlcv_bars_window(
+            symbol, "H1", as_of=effective_as_of, limit=18, ascending=False
         )
-        if effective_as_of is not None:
-            ohlcv_stmt = ohlcv_stmt.where(PriceOHLCV.timestamp <= effective_as_of)
-        ohlcv_stmt = ohlcv_stmt.order_by(PriceOHLCV.timestamp.desc()).limit(36)
-        recent_bars = (await session.execute(ohlcv_stmt)).scalars().all()
-        for b in recent_bars:
-            if b.high and b.low:
+        recent_bars_h4 = await repo.get_ohlcv_bars_window(
+            symbol, "H4", as_of=effective_as_of, limit=18, ascending=False
+        )
+        for b in [*recent_bars_h1, *recent_bars_h4]:
+            if b["high"] and b["low"]:
                 zones.append(
                     {
                         "type": "swing_high",
                         "direction": "high",
-                        "low": float(b.high),
-                        "high": float(b.high),
+                        "low": float(b["high"]),
+                        "high": float(b["high"]),
                         "weight": ZONE_WEIGHTS["swing"],
                     }
                 )
@@ -150,8 +113,8 @@ async def _collect_zones(session: AsyncSession, symbol: str, as_of: Optional[dat
                     {
                         "type": "swing_low",
                         "direction": "low",
-                        "low": float(b.low),
-                        "high": float(b.low),
+                        "low": float(b["low"]),
+                        "high": float(b["low"]),
                         "weight": ZONE_WEIGHTS["swing"],
                     }
                 )
@@ -170,7 +133,7 @@ def _score_candidate(distance: float, mid_band: float, band_width: float, weight
 
 
 async def compute_optimal_levels(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     direction: str,
     entry_price: float,
@@ -257,12 +220,12 @@ async def compute_optimal_levels(
     # TimesFM 3.0 Reachability Integration
     tfm_forecast = None
     try:
-        from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
-
-        tfm_engine = TimesFMEngine(settings)
-        tfm_forecast = await tfm_engine.get_latest_forecast(
-            session, symbol, timeframe="H1", max_age_hours=8.0, as_of=eff_as_of
-        )
+        tfm_cls = get_timesfm_engine()
+        tfm_engine = tfm_cls(settings) if tfm_cls is not None else None
+        if tfm_engine is not None:
+            tfm_forecast = await tfm_engine.get_latest_forecast(
+                session, symbol, timeframe="H1", max_age_hours=8.0, as_of=eff_as_of
+            )
     except Exception as tfm_err:
         logger.debug(f"[{symbol}] TimesFM lookup in level optimizer failed (non-fatal): {tfm_err}")
 

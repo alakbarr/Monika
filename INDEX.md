@@ -3608,6 +3608,9 @@
     - `async send_info(message: str) -> None` - *Send informational notification.*
     - `async send_warning(message: str) -> None` - *Send warning notification.*
     - `async send_critical(message: str) -> None` - *Send critical emergency alert.*
+- **Top-Level Functions**:
+  - `register_notifier_factory(factory: Any) -> None`
+  - `get_notifier() -> Optional[NotifierPort]`
 
 #### `repository.py` - *Domain Repository Ports & Protocols.*
 - **Path**: [`src/monika/domain/ports/repository.py`](src/monika/domain/ports/repository.py)
@@ -5246,17 +5249,17 @@
 - **Classes**:
   - `class AdaptiveRiskPolicy`: Single source of truth for effective risk thresholds per symbol.
     - `__init__(settings: Dict[str, Any])`
-    - `async get_effective_threshold(session: AsyncSession, symbol: str, as_of: Optional[datetime]) -> Tuple[int, str]` - *Returns the effective min_confluence score required for a symbol and the reason.*
+    - `async get_effective_threshold(session: Any, symbol: str, as_of: Optional[datetime]) -> Tuple[int, str]` - *Returns the effective min_confluence score required for a symbol and the reason.*
 
 #### `confluence_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/confluence_calculator.py`](src/monika/application/analysis/calculators/confluence_calculator.py)
 - **Classes**:
   - `class ConfluenceCalculator`: Deterministic Confluence Calculator with user chart workspace integration.
-    - `__init__(session: AsyncSession, settings: Optional[dict])`
+    - `__init__(session: Any, settings: Optional[dict])`
     - `async calculate_score(symbol: str, direction: Optional[str], entry_price: Optional[float], ...) -> dict`
 - **Top-Level Functions**:
-  - `async calculate_priced_in_subscores(session: AsyncSession, symbol: str, as_of: Optional[datetime]) -> dict`: Hitung otomatis Method 1 (FedWatch), Method 2 (COT extreme), Method 3 (price momentum vs ATR).
-  - `async calculate_confluence(session: AsyncSession, symbol: str, direction: Optional[str], ...) -> dict`: Menghitung confluence score secara deterministik.
+  - `async calculate_priced_in_subscores(session: Any, symbol: str, as_of: Optional[datetime]) -> dict`: Hitung otomatis Method 1 (FedWatch), Method 2 (COT extreme), Method 3 (price momentum vs ATR).
+  - `async calculate_confluence(session: Any, symbol: str, direction: Optional[str], ...) -> dict`: Menghitung confluence score secara deterministik.
 
 #### `copula_tail_risk.py` - *Archimedean Copula Tail Risk Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/copula_tail_risk.py`](src/monika/application/analysis/calculators/copula_tail_risk.py)
@@ -5271,13 +5274,13 @@
 #### `daily_range_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/daily_range_calculator.py`](src/monika/application/analysis/calculators/daily_range_calculator.py)
 - **Top-Level Functions**:
-  - `async compute_daily_range_context(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`
+  - `async compute_daily_range_context(session: Any, symbol: str, settings: Optional[dict], ...) -> dict`
 
 #### `economic_surprise.py` - *Kalkulator Economic Surprise.*
 - **Path**: [`src/monika/application/analysis/calculators/economic_surprise.py`](src/monika/application/analysis/calculators/economic_surprise.py)
 - **Top-Level Functions**:
-  - `async compute_surprise_scores(session: AsyncSession) -> int`: Menghitung dan memperbarui `surprise_score` untuk event kalender ekonomi.
-  - `async compute_cesi_index(session: AsyncSession, currency: str, window_days: int, ...) -> dict`: Menghitung Citigroup-style Economic Surprise Index (CESI) untuk suatu mata uang
+  - `async compute_surprise_scores(session: Any) -> int`: Menghitung dan memperbarui `surprise_score` untuk event kalender ekonomi.
+  - `async compute_cesi_index(session: Any, currency: str, window_days: int, ...) -> dict`: Menghitung Citigroup-style Economic Surprise Index (CESI) untuk suatu mata uang
 
 #### `evt_tail_calculator.py` - *Extreme Value Theory (EVT) Peaks-Over-Threshold (POT) Tail Risk Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/evt_tail_calculator.py`](src/monika/application/analysis/calculators/evt_tail_calculator.py)
@@ -5297,7 +5300,7 @@
 #### `intraday_level_optimizer.py`
 - **Path**: [`src/monika/application/analysis/calculators/intraday_level_optimizer.py`](src/monika/application/analysis/calculators/intraday_level_optimizer.py)
 - **Top-Level Functions**:
-  - `async compute_optimal_levels(session: AsyncSession, symbol: str, direction: str, ...) -> dict`
+  - `async compute_optimal_levels(session: Any, symbol: str, direction: str, ...) -> dict`
 
 #### `invariant_calculator.py` - *Deterministic Invariant Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/invariant_calculator.py`](src/monika/application/analysis/calculators/invariant_calculator.py)
@@ -5311,18 +5314,18 @@
 #### `liquidity_sweep_detector.py`
 - **Path**: [`src/monika/application/analysis/calculators/liquidity_sweep_detector.py`](src/monika/application/analysis/calculators/liquidity_sweep_detector.py)
 - **Top-Level Functions**:
-  - `async detect_liquidity_sweep(session: AsyncSession, symbol: str, settings: dict, ...) -> dict`
+  - `async detect_liquidity_sweep(session: Any, symbol: str, settings: dict, ...) -> dict`
 
 #### `macro_bias_filter.py`
 - **Path**: [`src/monika/application/analysis/calculators/macro_bias_filter.py`](src/monika/application/analysis/calculators/macro_bias_filter.py)
 - **Top-Level Functions**:
-  - `async compute_currency_macro_score(session: AsyncSession, currency: str, settings: dict, ...) -> dict`
-  - `async evaluate_macro_alignment(session: AsyncSession, symbol: str, direction: str | None, ...) -> dict`: CAVEAT: True 'real yield' = nominal yield - inflation expectations (TIPS
+  - `async compute_currency_macro_score(session: Any, currency: str, settings: dict, ...) -> dict`
+  - `async evaluate_macro_alignment(session: Any, symbol: str, direction: str | None, ...) -> dict`: CAVEAT: True 'real yield' = nominal yield - inflation expectations (TIPS
 
 #### `macro_priced_in_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/macro_priced_in_calculator.py`](src/monika/application/analysis/calculators/macro_priced_in_calculator.py)
 - **Top-Level Functions**:
-  - `async calculate_macro_priced_in_baseline(session: AsyncSession, as_of: Optional[datetime]) -> dict[str, Any]`: Mirror dari calculate_priced_in_subscores() di Stage 2, tapi untuk level MACRO.
+  - `async calculate_macro_priced_in_baseline(session: Any, as_of: Optional[datetime]) -> dict[str, Any]`: Mirror dari calculate_priced_in_subscores() di Stage 2, tapi untuk level MACRO.
 
 #### `quant_plateau_optimizer.py` - *Quant Plateau Optimizer: Anti-Overfitting Parameter Optimization Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/quant_plateau_optimizer.py`](src/monika/application/analysis/calculators/quant_plateau_optimizer.py)
@@ -5351,8 +5354,8 @@
 #### `technical_regime_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/technical_regime_calculator.py`](src/monika/application/analysis/calculators/technical_regime_calculator.py)
 - **Top-Level Functions**:
-  - `async compute_ohlcv_indicator_snapshot(session: AsyncSession, symbol: str, timeframe: str, ...) -> Dict[str, Any]`: Compute verified OHLCV indicators (ATR_14, RSI_14, EMA_20, EMA_50, ADX_14) from completed bars
-  - `async classify_market_regime(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`: Composite regime: D1 trend strength (ADX) + H4 volatility expansion/contraction
+  - `async compute_ohlcv_indicator_snapshot(session: Any, symbol: str, timeframe: str, ...) -> Dict[str, Any]`: Compute verified OHLCV indicators (ATR_14, RSI_14, EMA_20, EMA_50, ADX_14) from completed bars
+  - `async classify_market_regime(session: Any, symbol: str, settings: Optional[dict], ...) -> dict`: Composite regime: D1 trend strength (ADX) + H4 volatility expansion/contraction
   - `async compute_bollinger_donchian_chop(session, symbol: str, timeframe: str, ...) -> dict`
 
 #### `timesfm_alpha.py` - *TimesFM Quantile Asymmetry Skew Alpha Calculator.*
@@ -5366,20 +5369,20 @@
 #### `unified_threshold_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/unified_threshold_calculator.py`](src/monika/application/analysis/calculators/unified_threshold_calculator.py)
 - **Top-Level Functions**:
-  - `async compute_unified_confluence_threshold(session: AsyncSession, symbol: str, settings: dict, ...) -> tuple[int, str]`: Satu-satunya sumber kebenaran untuk effective confluence threshold.
+  - `async compute_unified_confluence_threshold(session: Any, symbol: str, settings: dict, ...) -> tuple[int, str]`: Satu-satunya sumber kebenaran untuk effective confluence threshold.
 
 #### `universal_cb_differ.py` - *Universal Central Bank Document Redline Diffing Engine (Async).*
 - **Path**: [`src/monika/application/analysis/calculators/universal_cb_differ.py`](src/monika/application/analysis/calculators/universal_cb_differ.py)
 - **Classes**:
   - `class UniversalCentralBankDiffer`: Institutional central bank statement and minutes redline comparison engine.
-    - `__init__(session: AsyncSession, router: Optional[Any])`
+    - `__init__(session: Any, router: Optional[Any])`
     - `async diff_cb_documents(bank: str, doc_type: Optional[str], current_date: Optional[datetime], ...) -> Dict[str, Any]` - *Extracts consecutive documents and performs sentence-level redline diffing.*
 
 #### `universal_liquidity_analyzer.py` - *Universal Systemic Liquidity, Credit Stress & Debt Auction Analyzer (Async).*
 - **Path**: [`src/monika/application/analysis/calculators/universal_liquidity_analyzer.py`](src/monika/application/analysis/calculators/universal_liquidity_analyzer.py)
 - **Classes**:
   - `class UniversalLiquidityAnalyzer`: Institutional liquidity and debt market analytics calculator.
-    - `__init__(session: AsyncSession, router: Optional[Any])`
+    - `__init__(session: Any, router: Optional[Any])`
     - `async analyze_fed_net_liquidity(lookback_weeks: int, as_of: Optional[datetime]) -> Dict[str, Any]` - *Calculates Net Liquidity trajectory and its expected cross-asset market regime.*
     - `async analyze_credit_and_funding_stress() -> Dict[str, Any]` - *Evaluates corporate credit spreads (HY OAS) and SOFR overnight rate.*
     - `async analyze_treasury_auction_demand(tenor: str, limit: int) -> Dict[str, Any]` - *Retrieves recent US Treasury debt auctions and inspects tail spread and indirect bidder demand.*
@@ -5389,7 +5392,7 @@
 - **Path**: [`src/monika/application/analysis/calculators/universal_macro_analyzer.py`](src/monika/application/analysis/calculators/universal_macro_analyzer.py)
 - **Classes**:
   - `class UniversalMacroAnalyzer`: Institutional macro analysis desk calculator.
-    - `__init__(session: AsyncSession, router: Optional[Any])`
+    - `__init__(session: Any, router: Optional[Any])`
     - `async decompose_report(report_type: str, period: Optional[str], country: str, ...) -> Dict[str, Any]` - *Decomposes macroeconomic releases into sub-components.*
     - `async decompose_labor_market(period: Optional[str]) -> Dict[str, Any]` - *Decomposes US labor market reports (NFP, revisions, wages, household divergence).*
     - `async analyze_cross_report_synthesis(currency: str, lookback_days: int) -> Dict[str, Any]` - *Synthesizes the complete macroeconomic pipeline:*
@@ -5398,8 +5401,8 @@
 #### `volume_profile.py`
 - **Path**: [`src/monika/application/analysis/calculators/volume_profile.py`](src/monika/application/analysis/calculators/volume_profile.py)
 - **Top-Level Functions**:
-  - `async compute_anchored_vwap(session: AsyncSession, symbol: str, as_of: Optional[datetime], ...) -> dict`: Compute Anchored VWAP with flexible anchor points: session, weekly_low, weekly_high, swing_low, custom.
-  - `async compute_volume_profile(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`: NOTE: MT5 FX/CFD 'volume' is broker TICK volume (no consolidated OTC
+  - `async compute_anchored_vwap(session: Any, symbol: str, as_of: Optional[datetime], ...) -> dict`: Compute Anchored VWAP with flexible anchor points: session, weekly_low, weekly_high, swing_low, custom.
+  - `async compute_volume_profile(session: Any, symbol: str, settings: Optional[dict], ...) -> dict`: NOTE: MT5 FX/CFD 'volume' is broker TICK volume (no consolidated OTC
 
 ### Folder: `src/monika/application/analysis/debate` <a id="folder-srcmonikaapplicationanalysisdebate"></a>
 
@@ -5817,6 +5820,15 @@
     - `revalidate(name: str, force: bool) -> bool` - *Transition a STALE playbook back to CANDIDATE for re-evaluation.*
     - `record_trade_outcome(name: str, won: Optional[bool], pnl: float, ...) -> Dict[str, Any]` - *Record a trade execution outcome for a playbook and update its lifecycle.*
     - `evaluate_staleness() -> List[str]` - *Check for inactive playbooks and transition them to STALE if older than threshold.*
+
+#### `playbook_lifecycle_orchestrator.py` - *Unified Playbook & Skill Lifecycle Orchestrator.*
+- **Path**: [`src/monika/application/analysis/memory/playbook_lifecycle_orchestrator.py`](src/monika/application/analysis/memory/playbook_lifecycle_orchestrator.py)
+- **Classes**:
+  - `class PlaybookLifecycleOrchestrator`: Single-port orchestrator for playbook & skill creation, validation, curation, and archival.
+    - `__init__(settings: Optional[Dict[str, Any]], playbooks_dir: Optional[str], ledger: Optional[PlaybookLedger], ...) -> None`
+    - `validate_playbook_content(content: str, name: str) -> Tuple[bool, str]` - *Run unified PromptInjectionScanner + SkillsGuard + PlaybookLinter gate.*
+    - `async write_and_register_playbook(name: str, content: str, action: str, ...) -> Tuple[bool, str]` - *Gate, atomically write, Merkle-record, and register a playbook under the single writer lock.*
+    - `async run_curation_cycle(session: Any) -> Dict[str, Any]` - *Run unified curation across SkillCrystallizer, MicroPlaybookCompiler, SkillCurator, and PlaybookCurator.*
 
 #### `playbook_linter.py` - *File: analysis/memory/playbook_linter.py*
 - **Path**: [`src/monika/application/analysis/memory/playbook_linter.py`](src/monika/application/analysis/memory/playbook_linter.py)
@@ -6442,7 +6454,7 @@
 - **Classes**:
   - `class AsiaBrkMetalsStrategy(EdgeStrategy)`: Asian Session Range (01:00-05:59 UTC) London Breakout for XAUUSD and XAGUSD.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
 #### `asian_range_fade.py` - *Asian Session Range Fade Strategy.*
 - **Path**: [`src/monika/application/analysis/strategies/asian_range_fade.py`](src/monika/application/analysis/strategies/asian_range_fade.py)
@@ -6466,16 +6478,16 @@
     - `compute_atr(candles: list[CandleDict], period: int) -> float` - *Compute simple ATR over the trailing `period` true ranges of closed candles.*
     - `is_enabled(symbol: str) -> bool`
     - `is_regime_compatible(regime: str) -> bool` - *Evaluates whether this strategy is designed to operate under the given market regime.*
-    - `async get_historical_candles(session: AsyncSession, symbol: str, timeframe: str, ...) -> list[CandleDict]` - *Built-in helper for quantitative strategies to retrieve historical OHLCV candles.*
+    - `async get_historical_candles(session: Any, symbol: str, timeframe: str, ...) -> list[CandleDict]` - *Built-in helper for quantitative strategies to retrieve historical OHLCV candles.*
     - `derive_atr_brackets(entry_price: float, candles: list[CandleDict], direction: str, ...) -> tuple[float, float]` - *Compute robust ATR-based Stop Loss and Take Profit levels.*
     - `build_bracket(entry_price: float, direction: str, atr: float, ...) -> tuple[float, float]` - *Compute robust, geometrically sound Stop Loss and Take Profit levels using InstrumentIdentity digits.*
-    - `async evaluate(session: AsyncSession, symbol: str, settings: dict, ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: dict, ...) -> EdgeSignal`
 
 #### `bb_volume_profile.py`
 - **Path**: [`src/monika/application/analysis/strategies/bb_volume_profile.py`](src/monika/application/analysis/strategies/bb_volume_profile.py)
 - **Classes**:
   - `class BBVolumeProfileMeanReversion(EdgeStrategy)`: Bollinger Bands + Volume Profile Mean Reversion Strategy.
-    - `async evaluate(session: AsyncSession, symbol: str, settings: dict, ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: dict, ...) -> EdgeSignal`
 
 #### `bollinger_reversion.py` - *Bollinger Band Mean Reversion Strategy.*
 - **Path**: [`src/monika/application/analysis/strategies/bollinger_reversion.py`](src/monika/application/analysis/strategies/bollinger_reversion.py)
@@ -6495,14 +6507,14 @@
 - **Classes**:
   - `class BTCUSMomentumStrategy(EdgeStrategy)`: Empirically Promoted US Session Momentum Strategy for Bitcoin (BTCUSD).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
 
 #### `btcusd_dynamic_donchian.py`
 - **Path**: [`src/monika/application/analysis/strategies/btcusd_dynamic_donchian.py`](src/monika/application/analysis/strategies/btcusd_dynamic_donchian.py)
 - **Classes**:
   - `class BTCUSDDynamicDonchianStrategy(EdgeStrategy)`: Empirically Promoted Dynamic Donchian Breakout Strategy for Bitcoin (BTCUSD).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
 
 #### `connors_rsi2_equity.py`
 - **Path**: [`src/monika/application/analysis/strategies/connors_rsi2_equity.py`](src/monika/application/analysis/strategies/connors_rsi2_equity.py)
@@ -6510,14 +6522,14 @@
   - `class ConnorsRsi2EquityStrategy(EdgeStrategy)`: Connors RSI(2) D1 Mean-Reversion Pullback Strategy across 303 US Equity CFDs.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `is_enabled(symbol: str) -> bool`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
 #### `crude_london_breakout.py`
 - **Path**: [`src/monika/application/analysis/strategies/crude_london_breakout.py`](src/monika/application/analysis/strategies/crude_london_breakout.py)
 - **Classes**:
   - `class CrudeLondonBreakoutStrategy(EdgeStrategy)`: Empirically Promoted London Breakout Strategy for Crude Oil (XTIUSD & XBRUSD).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
 
 #### `decay_monitor.py` - *Strategy Decay Monitor: Automated strategy degradation detection & state machine.*
 - **Path**: [`src/monika/application/analysis/strategies/decay_monitor.py`](src/monika/application/analysis/strategies/decay_monitor.py)
@@ -6539,8 +6551,8 @@
     - `evaluate(strategy_id: str, recent_trades: List[Any], baseline_win_rate: float) -> StrategyHealth` - *Evaluate strategy against a window of recent trades.*
     - `to_dict() -> Dict[str, Dict[str, Any]]`
     - `from_dict(data: Dict[str, Any]) -> None`
-    - `async save_to_db(session: Any) -> None` - *Persist decay health state to PostgreSQL SystemConfig.*
-    - `async load_from_db(session: Any) -> None` - *Load decay health state from PostgreSQL SystemConfig.*
+    - `async save_to_db(session: Any) -> None` - *Persist decay health state to PostgreSQL SystemConfig via AnalysisDataPort.*
+    - `async load_from_db(session: Any) -> None` - *Load decay health state from PostgreSQL SystemConfig via AnalysisDataPort.*
     - `get_instance() -> 'StrategyDecayMonitor'`
     - `reset() -> None`
 - **Top-Level Functions**:
@@ -6575,7 +6587,7 @@
 - **Classes**:
   - `class GBPUSDTrendBreakoutStrategy(EdgeStrategy)`: Empirically Promoted Trend Breakout Strategy for GBPUSD.
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
 
 #### `hypothesis_registry.py` - *Durable Strategy Hypothesis Lifecycle Registry.*
 - **Path**: [`src/monika/application/analysis/strategies/hypothesis_registry.py`](src/monika/application/analysis/strategies/hypothesis_registry.py)
@@ -6604,21 +6616,21 @@
 - **Classes**:
   - `class LondonGoldBreakoutStrategy(EdgeStrategy)`: Empirically Promoted London Open Breakout Strategy for Gold (XAUUSD).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
 
 #### `london_trend_breakout.py`
 - **Path**: [`src/monika/application/analysis/strategies/london_trend_breakout.py`](src/monika/application/analysis/strategies/london_trend_breakout.py)
 - **Classes**:
   - `class LondonTrendBreakoutStrategy(EdgeStrategy)`: Empirically Promoted London Trend Breakout Strategy for GBPUSD and AUDUSD.
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
 
 #### `metals_donchian_trend.py`
 - **Path**: [`src/monika/application/analysis/strategies/metals_donchian_trend.py`](src/monika/application/analysis/strategies/metals_donchian_trend.py)
 - **Classes**:
   - `class MetalsDonchianTrendStrategy(EdgeStrategy)`: H4 Donchian(20) Breakout Trend-Following for XAUUSD and XAGUSD.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
 #### `pretrade_gate.py`
 - **Path**: [`src/monika/application/analysis/strategies/pretrade_gate.py`](src/monika/application/analysis/strategies/pretrade_gate.py)
@@ -6646,7 +6658,7 @@
 - **Path**: [`src/monika/application/analysis/strategies/smc_fvg.py`](src/monika/application/analysis/strategies/smc_fvg.py)
 - **Classes**:
   - `class SMCFairValueGapStrategy(EdgeStrategy)`: SMC Fair Value Gap (FVG) Strategy.
-    - `async evaluate(session: AsyncSession, symbol: str, settings: dict, ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: dict, ...) -> EdgeSignal`
 
 #### `smt_divergence.py` - *Smart Money Tool (SMT) & Oscillator Divergence Strategy.*
 - **Path**: [`src/monika/application/analysis/strategies/smt_divergence.py`](src/monika/application/analysis/strategies/smt_divergence.py)
@@ -6671,7 +6683,7 @@
 - **Classes**:
   - `class TriConvergentAlphaStrategy(EdgeStrategy)`
     - `__init__(settings: Optional[dict])`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: dict, ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: dict, ...) -> EdgeSignal`
 
 #### `tsm_momentum.py`
 - **Path**: [`src/monika/application/analysis/strategies/tsm_momentum.py`](src/monika/application/analysis/strategies/tsm_momentum.py)
@@ -6685,7 +6697,7 @@
 - **Classes**:
   - `class USDJPYATRExhaustionStrategy(EdgeStrategy)`: Empirically Promoted Mean-Reversion Strategy for USDJPY.
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
 
 #### `vwap_reversion.py` - *VWAP Mean Reversion Stretch Strategy.*
 - **Path**: [`src/monika/application/analysis/strategies/vwap_reversion.py`](src/monika/application/analysis/strategies/vwap_reversion.py)
@@ -6704,7 +6716,7 @@
 - **Classes**:
   - `class XAUUSDATRExhaustionStrategy(EdgeStrategy)`: Empirically Promoted Mean-Reversion Strategy for Gold (XAUUSD).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
 
 #### `xti_pairs_readiness.py`
 - **Path**: [`src/monika/application/analysis/strategies/xti_pairs_readiness.py`](src/monika/application/analysis/strategies/xti_pairs_readiness.py)
@@ -6717,7 +6729,7 @@
 - **Classes**:
   - `class XTIUSDATRExhaustionStrategy(EdgeStrategy)`: Empirically Promoted Mean-Reversion Strategy for WTI Crude (XTIUSD).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
-    - `async evaluate(session: AsyncSession, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
 
 ### Folder: `src/monika/application/analysis/subagent` <a id="folder-srcmonikaapplicationanalysissubagent"></a>
 
@@ -8333,18 +8345,18 @@
 #### `adversarial_check.py`
 - **Path**: [`src/monika/application/analysis/validators/adversarial_check.py`](src/monika/application/analysis/validators/adversarial_check.py)
 - **Top-Level Functions**:
-  - `async run_adversarial_check(session: AsyncSession, analysis: AssetAnalysis, settings: dict) -> dict`
+  - `async run_adversarial_check(session: Any, analysis: Any, settings: dict) -> dict`
 
 #### `confluence_verifier.py` - *Confluence Verifier — Deterministik layer untuk memvalidasi AI confluence score.*
 - **Path**: [`src/monika/application/analysis/validators/confluence_verifier.py`](src/monika/application/analysis/validators/confluence_verifier.py)
 - **Top-Level Functions**:
-  - `async verify_confluence(session: AsyncSession, analysis: AssetAnalysis, settings: dict) -> dict`: Verifikasi deterministik apakah AI confluence claim masuk akal.
+  - `async verify_confluence(session: Any, analysis: Any, settings: dict) -> dict`: Verifikasi deterministik apakah AI confluence claim masuk akal.
 
 #### `core_data_validator.py`
 - **Path**: [`src/monika/application/analysis/validators/core_data_validator.py`](src/monika/application/analysis/validators/core_data_validator.py)
 - **Classes**:
   - `class CoreDataValidator`: Validates core shared data before it's broadcast to all Stage 2 agents.
-    - `__init__(session: AsyncSession, settings: dict)`
+    - `__init__(session: Any, settings: dict)`
     - `async validate_and_fetch_core_data() -> Tuple[bool, dict, list[str]]` - *Fetch dan validate semua core shared data.*
 
 #### `cross_timeframe_gate.py` - *File: analysis/validators/cross_timeframe_gate.py*
@@ -8356,7 +8368,7 @@
 #### `fundamental_verifier.py`
 - **Path**: [`src/monika/application/analysis/validators/fundamental_verifier.py`](src/monika/application/analysis/validators/fundamental_verifier.py)
 - **Top-Level Functions**:
-  - `async verify_fundamental_brief(session: AsyncSession, brief: FundamentalBrief, settings: dict) -> dict`: Independent, cheap re-read of a freshly submitted Stage 1 brief. Uses a DIFFERENT
+  - `async verify_fundamental_brief(session: Any, brief: Any, settings: dict) -> dict`: Independent, cheap re-read of a freshly submitted Stage 1 brief. Uses a DIFFERENT
 
 #### `in_harness_grounding.py` - *In-Harness Grounding Validator.*
 - **Path**: [`src/monika/application/analysis/validators/in_harness_grounding.py`](src/monika/application/analysis/validators/in_harness_grounding.py)
@@ -8371,7 +8383,7 @@
 - **Path**: [`src/monika/application/analysis/validators/market_snapshot.py`](src/monika/application/analysis/validators/market_snapshot.py)
 - **Classes**:
   - `class VerifiedMarketSnapshot`: Compute deterministic price/indicator ground truth.
-    - `async compute(symbol: str, session: AsyncSession, as_of: Optional[datetime], ...) -> Dict[str, Any]` - *Compute verified snapshot from raw DB data.*
+    - `async compute(symbol: str, session: Any, as_of: Optional[datetime], ...) -> Dict[str, Any]` - *Compute verified snapshot from raw DB data.*
     - `format_as_markdown(snapshot: Dict[str, Any]) -> str` - *Format snapshot menjadi block markdown terstruktur untuk prompt injeksi.*
     - `validate_plan_against_snapshot(plan: Dict[str, Any], snapshot: Dict[str, Any]) -> tuple[bool, list[str]]` - *Validasi matematis trade plan terhadap snapshot pasar.*
 
@@ -8387,7 +8399,7 @@
 - **Classes**:
   - `class TradePreCommitGate`: Deterministic last-mile pre-commit assertions for trade decisions.
     - `__init__(settings: Optional[dict])`
-    - `async verify_precommit(session: AsyncSession, decision_data: Dict[str, Any], symbol: str) -> Tuple[bool, List[str]]` - *Runs all pre-commit gate assertions.*
+    - `async verify_precommit(session: Any, decision_data: Dict[str, Any], symbol: str) -> Tuple[bool, List[str]]` - *Runs all pre-commit gate assertions.*
 
 ### Folder: `src/monika/application/analytics` <a id="folder-srcmonikaapplicationanalytics"></a>
 

@@ -16,11 +16,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.core.primitives import clock
-from monika.infrastructure.database.models import CentralBankDocument
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.UniversalCentralBankDiffer")
 
@@ -38,7 +35,7 @@ class _DefaultCBRouter:
 class UniversalCentralBankDiffer:
     """Institutional central bank statement and minutes redline comparison engine."""
 
-    def __init__(self, session: AsyncSession, router: Optional[Any] = None):
+    def __init__(self, session: Any, router: Optional[Any] = None):
         self.session = session
         self.router = router if router is not None else _DefaultCBRouter(session)
 
@@ -57,18 +54,15 @@ class UniversalCentralBankDiffer:
 
         eff_current = current_date or clock.now()
         bank_clean = bank.strip().upper() if bank else "FED"
+        macro = get_macro_data_port(self.session)
         if not doc_type:
             # Auto-detect latest available doc_type for this bank (point-in-time)
-            latest_type_stmt = (
-                select(CentralBankDocument.doc_type)
-                .where(
-                    CentralBankDocument.bank == bank_clean,
-                    CentralBankDocument.meeting_date <= eff_current,
-                )
-                .order_by(CentralBankDocument.meeting_date.desc())
-                .limit(1)
+            latest_docs = (
+                await macro.get_central_bank_documents(bank=bank_clean, doc_type=None, limit=1, as_of=eff_current)
+                if macro is not None
+                else []
             )
-            detected_type = (await self.session.execute(latest_type_stmt)).scalar_one_or_none()
+            detected_type = latest_docs[0].get("doc_type") if latest_docs else None
             doc_clean = detected_type.strip().upper() if detected_type else "STATEMENT"
         else:
             doc_clean = doc_type.strip().upper()
@@ -77,31 +71,17 @@ class UniversalCentralBankDiffer:
         if self.router is not None and not clock.is_simulated():
             await self.router.ensure_cb_document_available(bank=bank_clean, doc_type=doc_clean)
 
-        stmt = (
-            select(CentralBankDocument)
-            .where(
-                CentralBankDocument.bank == bank_clean,
-                CentralBankDocument.doc_type == doc_clean,
-                CentralBankDocument.meeting_date <= eff_current,
-            )
-            .order_by(CentralBankDocument.meeting_date.desc())
-            .limit(2)
+        docs = (
+            await macro.get_central_bank_documents(bank=bank_clean, doc_type=doc_clean, limit=2, as_of=eff_current)
+            if macro is not None
+            else []
         )
-        docs = list((await self.session.execute(stmt)).scalars().all())
-        if previous_date is not None and docs:
-            prev_stmt = (
-                select(CentralBankDocument)
-                .where(
-                    CentralBankDocument.bank == bank_clean,
-                    CentralBankDocument.doc_type == doc_clean,
-                    CentralBankDocument.meeting_date <= previous_date,
-                )
-                .order_by(CentralBankDocument.meeting_date.desc())
-                .limit(1)
+        if previous_date is not None and docs and macro is not None:
+            prev_docs = await macro.get_central_bank_documents(
+                bank=bank_clean, doc_type=doc_clean, limit=1, as_of=previous_date
             )
-            prev_doc = (await self.session.execute(prev_stmt)).scalar_one_or_none()
-            if prev_doc is not None:
-                docs = [docs[0], prev_doc]
+            if prev_docs:
+                docs = [docs[0], prev_docs[0]]
 
         if not docs:
             return {
@@ -117,9 +97,9 @@ class UniversalCentralBankDiffer:
                 "doc_type": doc_clean,
                 "message": f"Only 1 meeting document found for {bank_clean} {doc_clean}. At least 2 documents are required for genuine redline diffing.",
                 "current_meeting": {
-                    "title": curr_doc.title,
-                    "date": curr_doc.meeting_date.strftime("%Y-%m-%d"),
-                    "tone_score": curr_doc.hawkish_dovish_score or 0.0,
+                    "title": curr_doc["title"],
+                    "date": curr_doc["meeting_date"].strftime("%Y-%m-%d"),
+                    "tone_score": curr_doc.get("hawkish_dovish_score") or 0.0,
                 },
                 "monetary_tone_shift": {
                     "delta_score": 0.0,
@@ -133,28 +113,30 @@ class UniversalCentralBankDiffer:
                 },
             }
 
-        def _extract_paras(doc: CentralBankDocument) -> List[str]:
-            if isinstance(doc.paragraphs_json, list):
-                return doc.paragraphs_json
-            if isinstance(doc.paragraphs_json, str):
+        def _extract_paras(doc: Dict[str, Any]) -> List[str]:
+            p_json = doc.get("paragraphs_json")
+            if isinstance(p_json, list):
+                return p_json
+            if isinstance(p_json, str):
                 try:
-                    parsed = json.loads(doc.paragraphs_json)
+                    parsed = json.loads(p_json)
                     if isinstance(parsed, list):
                         return parsed
                 except Exception:
                     pass
-            if doc.full_text:
-                return doc.full_text.split("\n\n")
+            full_text = doc.get("full_text") or doc.get("raw_text") or ""
+            if full_text:
+                return full_text.split("\n\n")
             return []
 
         prev_doc = docs[1]
         prev_paras = _extract_paras(prev_doc)
-        prev_title = prev_doc.title
-        prev_date_str = prev_doc.meeting_date.strftime("%Y-%m-%d")
-        prev_score = prev_doc.hawkish_dovish_score or 0.0
+        prev_title = prev_doc["title"]
+        prev_date_str = prev_doc["meeting_date"].strftime("%Y-%m-%d")
+        prev_score = prev_doc.get("hawkish_dovish_score") or 0.0
 
         curr_paras = _extract_paras(curr_doc)
-        curr_score = curr_doc.hawkish_dovish_score or 0.0
+        curr_score = curr_doc.get("hawkish_dovish_score") or 0.0
 
         # Run sentence diffing
         diff_res = self._compute_sentence_diff(prev_paras, curr_paras)
@@ -177,8 +159,8 @@ class UniversalCentralBankDiffer:
             "bank": bank_clean,
             "doc_type": doc_clean,
             "current_meeting": {
-                "title": curr_doc.title,
-                "date": curr_doc.meeting_date.strftime("%Y-%m-%d"),
+                "title": curr_doc["title"],
+                "date": curr_doc["meeting_date"].strftime("%Y-%m-%d"),
                 "tone_score": curr_score,
             },
             "previous_meeting": {

@@ -122,8 +122,8 @@ async def test_adversarial_check_padded_system_prompt_and_task_role():
             return_value=mock_client,
         ),
         patch(
-            "monika.application.analysis.validators.adversarial_check.SystemConfig.upsert",
-            new_callable=AsyncMock,
+            "monika.application.analysis.validators.adversarial_check.get_analysis_data_port",
+            return_value=MagicMock(upsert_system_config=AsyncMock()),
         ),
     ):
         result = await run_adversarial_check(mock_session, analysis, {})

@@ -8,16 +8,14 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Type
 
-from sqlalchemy import delete, select, update
-
 from monika.application.analysis.strategies.base_strategy import (
     QUARANTINED_STRATEGY_IDS,
     EdgeSignal,
     EdgeStrategy,
     StrategyTier,
 )
-from monika.infrastructure.database.models import SystemConfig
 from monika.core.paths import get_runtime_strategies_dir, get_static_strategies_dir
+from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 logger = logging.getLogger("TradingAgent.StrategyRegistry")
 
@@ -225,18 +223,18 @@ class StrategyRegistry:
             from monika.core.primitives import clock
 
             now_clk = clock.now()
+            port = get_analysis_data_port(session)
 
             # 1. Load direct strategy parameter overrides (key: strategy_params_<strat_id> or strategy_params_<strat_id>_<sym>)
-            stmt_params = (
-                select(SystemConfig)
-                .where(SystemConfig.key.like("strategy_params_%"))
-                .where(SystemConfig.updated_at <= now_clk)
+            rows_params = (
+                await port.list_system_configs_by_prefix("strategy_params_", as_of=now_clk) if port is not None else []
             )
-            rows_params = await _safe_scalars(stmt_params)
             for r in rows_params:
-                if not r or not getattr(r, "key", None) or not getattr(r, "value", None):
+                r_key = r.get("key")
+                r_val = r.get("value")
+                if not r_key or not r_val:
                     continue
-                raw_key = r.key.replace("strategy_params_", "")
+                raw_key = str(r_key).replace("strategy_params_", "")
                 sym = None
                 strat_id = raw_key
                 parts = raw_key.rsplit("_", 1)
@@ -253,24 +251,22 @@ class StrategyRegistry:
                         sym = sym_cand
 
                 try:
-                    p_data = json.loads(r.value)
+                    p_data = json.loads(str(r_val))
                     if isinstance(p_data, dict):
                         cls.hot_reload(strat_id, p_data, symbol=sym)
                 except Exception as parse_err:
                     logger.debug(f"[StrategyRegistry] Failed parsing params for {raw_key}: {parse_err}")
 
             # 2. Load promoted candidate alpha proposals with PAPER_ACTIVE or ACCEPTED status
-            stmt_alphas = (
-                select(SystemConfig)
-                .where(SystemConfig.key.like("candidate_alpha_%"))
-                .where(SystemConfig.updated_at <= now_clk)
+            rows_alphas = (
+                await port.list_system_configs_by_prefix("candidate_alpha_", as_of=now_clk) if port is not None else []
             )
-            rows_alphas = await _safe_scalars(stmt_alphas)
             for r in rows_alphas:
-                if not r or not getattr(r, "value", None):
+                r_val = r.get("value")
+                if not r_val:
                     continue
                 try:
-                    prop_data = json.loads(r.value)
+                    prop_data = json.loads(str(r_val))
                     status = prop_data.get("status", "")
                     if status in ("PAPER_ACTIVE", "ACCEPTED", "DEPLOYED"):
                         hyp = prop_data.get("hypothesis", {})
@@ -293,22 +289,22 @@ class StrategyRegistry:
                 logger.debug(f"[StrategyRegistry] Early decay monitor load non-fatal: {decay_err}")
 
             # 4. Load registered synthesized strategies with per-instrument dynamic health quota limit
-            stmt_synths = (
-                select(SystemConfig)
-                .where(SystemConfig.key.like("synthesized_strategy_%"))
-                .where(SystemConfig.updated_at <= now_clk)
+            rows_synths = (
+                await port.list_system_configs_by_prefix("synthesized_strategy_", as_of=now_clk)
+                if port is not None
+                else []
             )
-            rows_synths = await _safe_scalars(stmt_synths)
             loaded_synths_count = 0
             symbol_active_synths: dict[str, int] = {}
 
             # Sort candidate rows by dynamic health status and Sharpe ratio descending
             parsed_synths = []
             for r in rows_synths:
-                if not r or not getattr(r, "value", None):
+                r_val = r.get("value")
+                if not r_val:
                     continue
                 try:
-                    s_data = json.loads(r.value)
+                    s_data = json.loads(str(r_val))
                     s_id = s_data.get("strategy_id", "")
                     health_status = "HEALTHY"
                     if decay_mon and s_id:
@@ -374,14 +370,9 @@ class StrategyRegistry:
                             logger.info(
                                 f"[StrategyRegistry] Skipping and purging blacklisted stub/mock strategy: {s_id}"
                             )
-                            if hasattr(session, "execute"):
+                            if port is not None:
                                 try:
-                                    del_stmt = delete(SystemConfig).where(
-                                        SystemConfig.key == f"synthesized_strategy_{s_id}"
-                                    )
-                                    res_del = session.execute(del_stmt)
-                                    if inspect.isawaitable(res_del):
-                                        res_del = await res_del
+                                    await port.delete_system_config(f"synthesized_strategy_{s_id}")
                                     if hasattr(session, "commit"):
                                         res_com = session.commit()
                                         if inspect.isawaitable(res_com):
@@ -419,16 +410,11 @@ class StrategyRegistry:
                                         logger.info(
                                             f"[StrategyRegistry] Self-healed strategy '{s_id}' from disk version."
                                         )
-                                        if hasattr(session, "execute"):
+                                        if port is not None:
                                             s_data["python_code"] = disk_code
-                                            upd_stmt = (
-                                                update(SystemConfig)
-                                                .where(SystemConfig.key == f"synthesized_strategy_{s_id}")
-                                                .values(value=json.dumps(s_data))
+                                            await port.set_system_config(
+                                                f"synthesized_strategy_{s_id}", json.dumps(s_data)
                                             )
-                                            res_upd = session.execute(upd_stmt)
-                                            if inspect.isawaitable(res_upd):
-                                                await res_upd
                                             if hasattr(session, "commit"):
                                                 res_c = session.commit()
                                                 if inspect.isawaitable(res_c):
@@ -602,9 +588,7 @@ class StrategyRegistry:
                     out.append(sig)
             except Exception as e:
                 logger.warning(f"[{strat_name}] evaluate_all failed for {symbol}: {e}")
-                from sqlalchemy.exc import SQLAlchemyError
-
-                if isinstance(e, SQLAlchemyError) and hasattr(session, "rollback"):
+                if "sqlalchemy" in type(e).__module__ and hasattr(session, "rollback"):
                     try:
                         rb = session.rollback()
                         if inspect.isawaitable(rb):

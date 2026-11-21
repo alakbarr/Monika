@@ -1,12 +1,11 @@
 import json
 import logging
 from datetime import datetime, timezone
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.runtime_ports import get_timesfm_engine
 
 logger = logging.getLogger("TradingAgent.DailyRangeCalculator")
 
@@ -40,19 +39,21 @@ def _trimmed_average(ranges: list[float]) -> float:
 from typing import Optional
 
 
-async def _compute_baseline_adr(
-    session: AsyncSession, symbol: str, lookback_days: int, as_of: Optional[datetime] = None
-):
-    stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol).where(PriceOHLCV.timeframe == "D1")
-    if as_of:
-        stmt = stmt.where(PriceOHLCV.timestamp <= as_of)
-    stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(lookback_days + 2)
-    rows = (await session.execute(stmt)).scalars().all()
-    rows = list(rows)
+async def _compute_baseline_adr(session: Any, symbol: str, lookback_days: int, as_of: Optional[datetime] = None):
+    port = get_analysis_data_port(session)
+    rows = (
+        list(reversed(await port.get_ohlcv_bars(symbol, "D1", limit=lookback_days + 2, as_of=as_of)))
+        if port is not None
+        else []
+    )
     if len(rows) < 10:
         return None
     history = rows[1 : 1 + lookback_days] if len(rows) > lookback_days else rows[1:]
-    ranges = [r.high - r.low for r in history if r.high and r.low and r.high > r.low]
+    ranges = [
+        float(r["high"]) - float(r["low"])
+        for r in history
+        if r.get("high") and r.get("low") and float(r["high"]) > float(r["low"])
+    ]
     if len(ranges) < 8:
         return None
     return _trimmed_average(ranges)
@@ -85,7 +86,7 @@ def _band_scale_factor(vol_regime: str) -> dict:
 
 
 async def compute_daily_range_context(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     settings: Optional[dict] = None,
     as_of: Optional[datetime] = None,
@@ -99,52 +100,43 @@ async def compute_daily_range_context(
     else:
         lookback_days = max(3, int(lookback_days))
     effective_as_of = as_of or clock.get_simulated_now()
-    stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol).where(PriceOHLCV.timeframe == "D1")
-    if effective_as_of:
-        stmt = stmt.where(PriceOHLCV.timestamp <= effective_as_of)
-    stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(lookback_days + 2)
-    rows = (await session.execute(stmt)).scalars().all()
+    repo = get_analysis_data_port(session)
+    rows = (
+        await repo.get_ohlcv_bars_window(symbol, "D1", as_of=effective_as_of, limit=lookback_days + 2, ascending=False)
+        if repo is not None
+        else []
+    )
     if len(rows) < 3:
         return {"error": f"Insufficient D1 history for {symbol} ({len(rows)} bars, need >= 3)"}
 
     rows = list(rows)
     now = effective_as_of or clock.now()
     today_bar = rows[0]
-    today_ts = (
-        today_bar.timestamp.replace(tzinfo=timezone.utc) if today_bar.timestamp.tzinfo is None else today_bar.timestamp
-    )
+    ts_raw = today_bar["timestamp"]
+    today_ts = ts_raw.replace(tzinfo=timezone.utc) if ts_raw.tzinfo is None else ts_raw
     is_today_forming = today_ts.date() == now.date()
 
     if is_today_forming:
-        today_open, today_high, today_low = today_bar.open, today_bar.high, today_bar.low
+        today_open, today_high, today_low = today_bar["open"], today_bar["high"], today_bar["low"]
         history_rows = rows[1 : 1 + lookback_days]
-        if effective_as_of is not None:
+        if effective_as_of is not None and repo is not None:
             day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            h1_stmt = (
-                select(PriceOHLCV)
-                .where(
-                    PriceOHLCV.symbol == symbol,
-                    PriceOHLCV.timeframe == "H1",
-                    PriceOHLCV.timestamp >= day_start,
-                    PriceOHLCV.timestamp <= now,
-                )
-                .order_by(PriceOHLCV.timestamp.asc())
+            h1_raw = await repo.get_ohlcv_bars_window(
+                symbol, "H1", start_time=day_start, as_of=now, limit=None, ascending=True
             )
-            h1_res = await session.execute(h1_stmt)
-            h1_scalars = h1_res.scalars().all() if h1_res is not None else []
-            h1_bars = [b for b in h1_scalars if getattr(b, "timeframe", None) == "H1"]
+            h1_bars = [b for b in h1_raw if b.get("timeframe") == "H1"]
             if h1_bars:
-                today_open = float(h1_bars[0].open)
-                today_high = max(float(b.high) for b in h1_bars)
-                today_low = min(float(b.low) for b in h1_bars)
+                today_open = float(h1_bars[0]["open"])
+                today_high = max(float(b["high"]) for b in h1_bars)
+                today_low = min(float(b["low"]) for b in h1_bars)
     else:
-        today_open = today_high = today_low = today_bar.close
+        today_open = today_high = today_low = today_bar["close"]
         history_rows = rows[0:lookback_days]
 
     if len(history_rows) < 3:
         return {"error": f"Insufficient completed D1 history for {symbol} ADR calc ({len(history_rows)} bars)"}
 
-    ranges_raw = [r.high - r.low for r in history_rows if r.high and r.low and r.high > r.low]
+    ranges_raw = [r["high"] - r["low"] for r in history_rows if r["high"] and r["low"] and r["high"] > r["low"]]
     if not ranges_raw:
         return {"error": f"No valid D1 ranges for {symbol}"}
 
@@ -166,11 +158,12 @@ async def compute_daily_range_context(
     # SOTA TimesFM 3.0 Predictive Volatility & Range Integration
     timesfm_data = None
     try:
-        from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
-
-        engine = TimesFMEngine(settings)
-        timesfm_data = await engine.get_latest_forecast(
-            session, symbol, timeframe="H1", max_age_hours=8.0, as_of=effective_as_of
+        _tfm_cls = get_timesfm_engine()
+        engine = _tfm_cls(settings) if _tfm_cls is not None else None
+        timesfm_data = (
+            await engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0, as_of=effective_as_of)
+            if engine is not None
+            else None
         )
     except Exception as tfm_err:
         logger.debug(f"[{symbol}] TimesFM forecast lookup failed (non-fatal): {tfm_err}")
@@ -223,7 +216,7 @@ async def compute_daily_range_context(
     room_remaining_pct = max(0.0, 1.0 - today_range_pct_of_adr)
 
     # Forward-looking ADR consumption: check net displacement and late NY horizon
-    today_close = float(today_bar.close) if today_bar.close is not None else today_open
+    today_close = float(today_bar["close"]) if today_bar.get("close") is not None else today_open
     net_displacement = abs(today_close - today_open)
     is_late_ny_session = (effective_as_of.hour >= 18) if effective_as_of else False
 
@@ -331,53 +324,39 @@ def _extract_indicator_atr(row: object) -> Optional[float]:
 
 
 async def _auto_fetch_h4_atr(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     effective_as_of: Optional[datetime],
     d1_rows: list,
 ) -> Optional[float]:
+    repo = get_analysis_data_port(session)
+    if repo is None:
+        return None
     try:
-        ind_stmt = (
-            select(TechnicalIndicator)
-            .where(TechnicalIndicator.symbol == symbol)
-            .where(TechnicalIndicator.timeframe == "H4")
-            .where(TechnicalIndicator.indicator_name.in_(["ATR_14", "ATR"]))
-        )
-        if effective_as_of is not None:
-            ind_stmt = ind_stmt.where(TechnicalIndicator.timestamp <= effective_as_of)
-        ind_stmt = ind_stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
-        ind_res = await session.execute(ind_stmt)
-        if ind_res is not None:
-            ind_row = ind_res.scalar_one_or_none()
-            val = _extract_indicator_atr(ind_row)
-            if val is not None and val > 0:
-                return val
-            ind_list = ind_res.scalars().all()
-            if isinstance(ind_list, (list, tuple)) and ind_list:
-                val = _extract_indicator_atr(ind_list[0])
-                if val is not None and val > 0:
-                    return val
+        for ind_name in ("ATR_14", "ATR"):
+            ind_row = await repo.get_latest_indicator(symbol, "H4", ind_name, as_of=effective_as_of)
+            if ind_row:
+                raw = ind_row.get("value")
+                val = raw.get("atr", raw.get("value")) if isinstance(raw, dict) else raw
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and float(val) > 0:
+                    return float(val)
     except Exception:
         pass
 
     try:
-        h4_stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol).where(PriceOHLCV.timeframe == "H4")
-        if effective_as_of is not None:
-            h4_stmt = h4_stmt.where(PriceOHLCV.timestamp <= effective_as_of)
-        h4_stmt = h4_stmt.order_by(PriceOHLCV.timestamp.desc()).limit(15)
-        h4_res = await session.execute(h4_stmt)
-        h4_scalars = h4_res.scalars().all() if h4_res is not None else []
+        h4_scalars = await repo.get_ohlcv_bars_window(symbol, "H4", as_of=effective_as_of, limit=15, ascending=False)
         if isinstance(h4_scalars, (list, tuple)):
+            d1_keys = {(r.get("timestamp"), r.get("high"), r.get("low")) for r in d1_rows}
             h4_bars = [
                 b
                 for b in h4_scalars
                 if (
-                    getattr(b, "timeframe", None) == "H4"
-                    or (getattr(b, "timeframe", None) is None and b not in d1_rows)
+                    b.get("timeframe") == "H4"
+                    or (b.get("timeframe") is None and (b.get("timestamp"), b.get("high"), b.get("low")) not in d1_keys)
                 )
-                and isinstance(getattr(b, "high", None), (int, float))
-                and isinstance(getattr(b, "low", None), (int, float))
-                and float(b.high) > float(b.low)
+                and isinstance(b.get("high"), (int, float))
+                and isinstance(b.get("low"), (int, float))
+                and float(b["high"]) > float(b["low"])
             ]
             if len(h4_bars) >= 2:
                 chrono = list(reversed(h4_bars))
@@ -385,9 +364,9 @@ async def _auto_fetch_h4_atr(
                 for idx in range(1, len(chrono)):
                     cur = chrono[idx]
                     prev = chrono[idx - 1]
-                    h_val = float(cur.high)
-                    l_val = float(cur.low)
-                    prev_c = getattr(prev, "close", None)
+                    h_val = float(cur["high"])
+                    l_val = float(cur["low"])
+                    prev_c = prev.get("close")
                     if isinstance(prev_c, (int, float)):
                         pc = float(prev_c)
                         tr = max(h_val - l_val, abs(h_val - pc), abs(l_val - pc))

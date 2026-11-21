@@ -13,11 +13,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.core.primitives import clock
-from monika.infrastructure.database.models import MacroLiquidityCreditMetric, TreasuryYield
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.UniversalLiquidityAnalyzer")
 
@@ -35,7 +32,7 @@ class _DefaultLiquidityRouter:
 class UniversalLiquidityAnalyzer:
     """Institutional liquidity and debt market analytics calculator."""
 
-    def __init__(self, session: AsyncSession, router: Optional[Any] = None):
+    def __init__(self, session: Any, router: Optional[Any] = None):
         self.session = session
         self.router = router if router is not None else _DefaultLiquidityRouter(session)
 
@@ -53,40 +50,31 @@ class UniversalLiquidityAnalyzer:
         if self.router is not None and not clock.is_simulated():
             await self.router.ensure_liquidity_and_stress_available()
 
-        stmt = (
-            select(MacroLiquidityCreditMetric)
-            .where(
-                MacroLiquidityCreditMetric.metric_type == "FED_NET_LIQUIDITY",
-                MacroLiquidityCreditMetric.record_date <= eff_as_of,
-            )
-            .order_by(MacroLiquidityCreditMetric.record_date.desc())
-            .limit(lookback_weeks)
+        macro = get_macro_data_port(self.session)
+        records = (
+            await macro.get_macro_liquidity_metrics(["FED_NET_LIQUIDITY"], limit=lookback_weeks, as_of=eff_as_of)
+            if macro is not None
+            else []
         )
-        records = (await self.session.execute(stmt)).scalars().all()
 
         if not records:
             return {"status": "unavailable", "message": "No Fed Net Liquidity data found"}
 
         latest = records[0]
-        net_b = latest.value
-        delta_b = latest.change_value or 0.0
-        regime = latest.regime or ("EXPANSIONARY" if delta_b >= 0 else "CONTRACTIONARY")
+        net_b = latest["value"]
+        delta_b = latest.get("change_value") or 0.0
+        regime = latest.get("regime") or ("EXPANSIONARY" if delta_b >= 0 else "CONTRACTIONARY")
 
         # Fetch underlying components (point-in-time)
-        stmt_comp = (
-            select(MacroLiquidityCreditMetric)
-            .where(
-                MacroLiquidityCreditMetric.metric_type.in_(["FED_WALCL", "FED_TGA", "FED_ON_RRP"]),
-                MacroLiquidityCreditMetric.record_date <= eff_as_of,
-            )
-            .order_by(MacroLiquidityCreditMetric.record_date.desc())
-            .limit(15)
+        comps = (
+            await macro.get_macro_liquidity_metrics(["FED_WALCL", "FED_TGA", "FED_ON_RRP"], limit=15, as_of=eff_as_of)
+            if macro is not None
+            else []
         )
-        comps = (await self.session.execute(stmt_comp)).scalars().all()
         comp_dict: Dict[str, float] = {}
         for c in comps:
-            if c.metric_type not in comp_dict:
-                comp_dict[c.metric_type] = c.value
+            if c["metric_type"] not in comp_dict:
+                comp_dict[c["metric_type"]] = c["value"]
 
         walcl = comp_dict.get("FED_WALCL")
         tga = comp_dict.get("FED_TGA")
@@ -110,7 +98,7 @@ class UniversalLiquidityAnalyzer:
             },
             "formula": "WALCL - TGA - RRP",
             "cross_asset_implication": market_implication,
-            "record_date": latest.record_date.strftime("%Y-%m-%d"),
+            "record_date": latest["record_date"].strftime("%Y-%m-%d"),
         }
 
     async def analyze_credit_and_funding_stress(self) -> Dict[str, Any]:
@@ -122,13 +110,12 @@ class UniversalLiquidityAnalyzer:
         if self.router is not None:
             await self.router.ensure_liquidity_and_stress_available()
 
-        stmt = (
-            select(MacroLiquidityCreditMetric)
-            .where(MacroLiquidityCreditMetric.metric_type.in_(["ICE_BOFA_HY_OAS", "SOFR_RATE"]))
-            .order_by(MacroLiquidityCreditMetric.record_date.desc())
-            .limit(2)
+        macro = get_macro_data_port(self.session)
+        records = (
+            await macro.get_macro_liquidity_metrics(["ICE_BOFA_HY_OAS", "SOFR_RATE"], limit=2)
+            if macro is not None
+            else []
         )
-        records = (await self.session.execute(stmt)).scalars().all()
 
         if not records:
             return {
@@ -136,11 +123,11 @@ class UniversalLiquidityAnalyzer:
                 "message": "No corporate credit spread or SOFR rate records found",
             }
 
-        hy_item = next((r for r in records if r.metric_type == "ICE_BOFA_HY_OAS"), None)
-        sofr_item = next((r for r in records if r.metric_type == "SOFR_RATE"), None)
+        hy_item = next((r for r in records if r["metric_type"] == "ICE_BOFA_HY_OAS"), None)
+        sofr_item = next((r for r in records if r["metric_type"] == "SOFR_RATE"), None)
 
-        hy_oas = hy_item.value if hy_item else None
-        sofr = sofr_item.value if sofr_item else None
+        hy_oas = hy_item["value"] if hy_item else None
+        sofr = sofr_item["value"] if sofr_item else None
 
         if hy_oas is not None:
             if hy_oas > 450.0:
@@ -178,19 +165,15 @@ class UniversalLiquidityAnalyzer:
         tenor_clean = tenor.strip().upper()
         metric_key = f"TREASURY_AUCTION_{tenor_clean}"
 
-        stmt = (
-            select(MacroLiquidityCreditMetric)
-            .where(MacroLiquidityCreditMetric.metric_type == metric_key)
-            .order_by(MacroLiquidityCreditMetric.record_date.desc())
-            .limit(limit)
-        )
-        records = (await self.session.execute(stmt)).scalars().all()
+        macro = get_macro_data_port(self.session)
+        records = await macro.get_macro_liquidity_metrics([metric_key], limit=limit) if macro is not None else []
 
         if not records:
             return {"status": "unavailable", "message": f"No auction records found for {metric_key}"}
 
         latest = records[0]
-        meta = json.loads(latest.metadata_json) if latest.metadata_json else {}
+        meta_raw = latest.get("metadata_json")
+        meta = json.loads(meta_raw) if meta_raw else {}
 
         tail_bps = meta.get("tail_bps")
         indirect_pct = meta.get("indirect_bidder_pct")
@@ -208,12 +191,12 @@ class UniversalLiquidityAnalyzer:
                 summary = f"Routine debt placement meeting average dealer absorption."
         else:
             verdict = "NORMAL"
-            summary = f"Treasury debt placement for {tenor_clean} at {latest.value:.3f}%."
+            summary = f"Treasury debt placement for {tenor_clean} at {latest['value']:.3f}%."
 
         return {
             "tenor": tenor_clean,
-            "auction_date": latest.record_date.strftime("%Y-%m-%d"),
-            "high_stopping_yield": latest.value,
+            "auction_date": latest["record_date"].strftime("%Y-%m-%d"),
+            "high_stopping_yield": latest["value"],
             "tail_basis_points": tail_bps,
             "bid_to_cover_ratio": btc,
             "foreign_indirect_bidders_pct": indirect_pct,
@@ -228,13 +211,10 @@ class UniversalLiquidityAnalyzer:
         Analyzes European Central Bank (ECB) total balance sheet trend and Quantitative Tightening (QT) progress.
         Examines asset contraction from APP runoff, PEPP reinvestment phase-out, and TLTRO repayments.
         """
-        stmt = (
-            select(TreasuryYield)
-            .where(TreasuryYield.tenor == "ECB_TOTAL_ASSETS")
-            .order_by(TreasuryYield.date.desc())
-            .limit(lookback_weeks)
+        macro = get_macro_data_port(self.session)
+        records = (
+            await macro.get_treasury_yields(limit=lookback_weeks, tenor="ECB_TOTAL_ASSETS") if macro is not None else []
         )
-        records = (await self.session.execute(stmt)).scalars().all()
 
         peak_assets_eur_millions = 8830000.0  # Peak in mid-2022 (~8.83T EUR)
 
@@ -253,9 +233,9 @@ class UniversalLiquidityAnalyzer:
                 "institutional_verdict": "ECB balance sheet records currently unavailable from FRED or local cache.",
             }
 
-        current_assets = records[0].yield_percent
-        prev_assets = records[-1].yield_percent if len(records) > 1 else current_assets
-        date_str = records[0].date.strftime("%Y-%m-%d")
+        current_assets = float(records[0]["yield_percent"])
+        prev_assets = float(records[-1]["yield_percent"]) if len(records) > 1 else current_assets
+        date_str = records[0]["date"].strftime("%Y-%m-%d")
         delta_period_millions = current_assets - prev_assets
 
         total_reduction_millions = peak_assets_eur_millions - current_assets

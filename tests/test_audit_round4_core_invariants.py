@@ -308,6 +308,10 @@ async def test_lookahead_subcalculators_as_of_gating():
     from monika.infrastructure.database.models import TreasuryYield, InterestRate, VIXData
 
     session = create_mock_async_session()
+    # Mock DXY/yield rows so evaluate_macro_alignment proceeds to compute_currency_macro_score
+    mock_macro_res = MagicMock()
+    mock_macro_res.scalars.return_value.all.return_value = [MagicMock(close=100.0, yield_percent=1.0)]
+    session.execute = AsyncMock(return_value=mock_macro_res)
     # Mock queries to check that as_of date is properly handled
     test_as_of = datetime(2026, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
     settings = {"trading": {"edge_strategy": {"macro_bias": {"enabled": True}}}}

@@ -140,3 +140,17 @@ source_modules =
 forbidden_modules =
     unittest
     requests
+
+[importlinter:contract:15]
+name = Pure Calculators, Strategies, Schemas, and Validators Must Never Import Infrastructure
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    monika.application.analysis.calculators
+    monika.application.analysis.strategies
+    monika.application.analysis.schemas
+    monika.application.analysis.validators
+forbidden_modules =
+    monika.infrastructure
+    sqlalchemy
+    aiohttp

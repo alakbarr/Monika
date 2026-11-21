@@ -182,6 +182,7 @@ Monika/
 │       │   │   │   ├── outcome_linker.py
 │       │   │   │   ├── playbook_ledger.py
 │       │   │   │   ├── playbook_lifecycle.py
+│       │   │   │   ├── playbook_lifecycle_orchestrator.py
 │       │   │   │   ├── playbook_linter.py
 │       │   │   │   ├── progressive_loader.py
 │       │   │   │   ├── reflector.py
@@ -2378,6 +2379,7 @@ Monika/
 │   │   ├── test_unified_threshold_calculator.py
 │   │   ├── test_universal_cache_telemetry.py
 │   │   ├── test_wave4_strategies_and_math.py
+│   │   ├── test_wave5_memory_and_async.py
 │   │   └── test_working_scratchpad.py
 │   ├── application/
 │   │   ├── services/
@@ -3359,4 +3361,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 318 | **Total Tracked Files**: 3011
+**Total Tracked Directories**: 318 | **Total Tracked Files**: 3013

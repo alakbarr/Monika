@@ -203,18 +203,17 @@ async def test_decay_monitor_db_persistence():
     saved_payload = None
 
     mock_session = create_mock_async_session()
-    mock_cfg = MagicMock()
+    mock_port = MagicMock()
 
-    # Mock upsert capture
-    async def mock_upsert(session, key, value, description=None):
+    async def mock_set_cfg(key, value):
         nonlocal saved_payload
         saved_payload = value
-        mock_cfg.value = value
-        return mock_cfg
+
+    mock_port.set_system_config = AsyncMock(side_effect=mock_set_cfg)
 
     from unittest.mock import patch
 
-    with patch("monika.infrastructure.database.models.SystemConfig.upsert", side_effect=mock_upsert):
+    with patch("monika.domain.ports.analysis_repository.get_analysis_data_port", return_value=mock_port):
         await mon.save_to_db(mock_session)
 
     assert saved_payload is not None
@@ -224,10 +223,9 @@ async def test_decay_monitor_db_persistence():
 
     # Test load_from_db
     mon_restored = StrategyDecayMonitor()
-    mock_row = MagicMock()
-    mock_row.value = saved_payload
-    mock_session.execute.return_value.scalar_one_or_none.return_value = mock_row
+    mock_port.get_system_config = AsyncMock(return_value=saved_payload)
 
-    await mon_restored.load_from_db(mock_session)
+    with patch("monika.domain.ports.analysis_repository.get_analysis_data_port", return_value=mock_port):
+        await mon_restored.load_from_db(mock_session)
     assert mon_restored.get_health(strat).state == DecayState.DECAYED
     assert mon_restored.is_tradeable(strat) is False

@@ -10,12 +10,9 @@ Menghitung selisih persentase antara nilai aktual dan ekspektasi (forecast).
 import logging
 import re
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import EconomicCalendar
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.EconomicSurprise")
 
@@ -51,36 +48,26 @@ _INVERTED_METRIC_KEYWORDS = (
 )
 
 
-async def compute_surprise_scores(session: AsyncSession) -> int:
+async def compute_surprise_scores(session: Any) -> int:
     """
     Menghitung dan memperbarui `surprise_score` untuk event kalender ekonomi.
     Hanya memproses event dengan nilai aktual/forecast yang belum diskor.
     Membalikkan tanda (inverted sign) untuk metrik pengangguran/klaim agar skor positif
     konsisten mencerminkan dorongan hawkish/penguatan nilai mata uang.
     """
-    events = (
-        (
-            await session.execute(
-                select(EconomicCalendar)
-                .where(EconomicCalendar.actual.is_not(None))
-                .where(EconomicCalendar.forecast.is_not(None))
-                .where(EconomicCalendar.surprise_score.is_(None))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    macro = get_macro_data_port(session)
+    events = await macro.get_unscored_economic_events() if macro is not None else []
 
     updated = 0
     for event in events:
-        actual = _parse_numeric(event.actual)
-        forecast = _parse_numeric(event.forecast)
+        actual = _parse_numeric(event.get("actual"))
+        forecast = _parse_numeric(event.get("forecast"))
 
         if actual is None or forecast is None:
             continue
 
         # Indicator-specific surprise calculation
-        name_lower = (event.event_name or "").lower()
+        name_lower = (event.get("event_name") or "").lower()
         diff = actual - forecast
 
         # 1. Central bank interest rate decisions (Fed Funds, ECB, BOE, BOJ, RBA)
@@ -130,20 +117,21 @@ async def compute_surprise_scores(session: AsyncSession) -> int:
 
         # Clamp ke rentang batas wajar [-300.0, +300.0] untuk mencegah anomali angka tak terhingga
         surprise = max(-300.0, min(300.0, surprise))
-        event.surprise_score = round(surprise, 4)
+        if macro is not None:
+            await macro.update_economic_surprise_score(int(event["id"]), round(surprise, 4))
         updated += 1
 
     if updated:
         import monika.core.primitives.clock as clock
 
-        if not clock.is_simulated():
+        if not clock.is_simulated() and hasattr(session, "commit"):
             await session.commit()
 
     return updated
 
 
 async def compute_cesi_index(
-    session: AsyncSession,
+    session: Any,
     currency: str,
     window_days: int = 90,
     half_life_days: float = 30.0,
@@ -154,7 +142,7 @@ async def compute_cesi_index(
     menggunakan pembobotan peluruhan eksponensial (exponential decay) selama window_days (default: 90 hari).
     """
     import math
-    from datetime import datetime, timedelta, timezone
+    from datetime import timedelta, timezone
 
     import monika.core.primitives.clock as clock
 
@@ -162,20 +150,11 @@ async def compute_cesi_index(
     now = as_of or clock.now()
     cutoff = now - timedelta(days=window_days)
 
-    events = (
-        (
-            await session.execute(
-                select(EconomicCalendar)
-                .where(EconomicCalendar.currency == curr)
-                .where(EconomicCalendar.surprise_score.is_not(None))
-                .where(EconomicCalendar.event_time >= cutoff)
-                .where(EconomicCalendar.event_time <= now)
-                .order_by(EconomicCalendar.event_time.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
+    macro = get_macro_data_port(session)
+    all_events = await macro.get_economic_calendar(start_time=cutoff, end_time=now) if macro is not None else []
+    events = [
+        ev for ev in all_events if str(ev.get("currency", "")).upper() == curr and ev.get("surprise_score") is not None
+    ]
 
     if not events:
         return {
@@ -192,18 +171,19 @@ async def compute_cesi_index(
     total_weights = 0.0
 
     for ev in events:
-        if not ev.event_time:
+        ev_time_raw = ev.get("event_time")
+        if not ev_time_raw:
             continue
-        ev_time = ev.event_time.replace(tzinfo=timezone.utc) if ev.event_time.tzinfo is None else ev.event_time
+        ev_time = ev_time_raw.replace(tzinfo=timezone.utc) if ev_time_raw.tzinfo is None else ev_time_raw
         age_days = (now - ev_time).total_seconds() / 86400.0
         weight = math.exp(-decay_lambda * max(0.0, age_days))
 
         # Weight higher impact events more heavily
-        impact = str(ev.impact or "").upper()
+        impact = str(ev.get("impact") or "").upper()
         impact_multiplier = 2.0 if impact == "HIGH" else (1.0 if impact == "MEDIUM" else 0.5)
         effective_weight = weight * impact_multiplier
 
-        score = max(-40.0, min(40.0, float(ev.surprise_score or 0.0)))
+        score = max(-40.0, min(40.0, float(ev.get("surprise_score") or 0.0)))
         weighted_sum += score * effective_weight
         total_weights += effective_weight
 

@@ -77,7 +77,7 @@ class OutputVerifier:
                 )
                 full_user_correction = f"{error_context}\n\n{correction_prompt}"
                 try:
-                    from monika.infrastructure.providers.base_provider import extract_and_parse_json
+                    from monika.domain.ports.runtime_ports import extract_and_parse_json
 
                     corrected = None
                     if hasattr(client, "classify_json"):
@@ -452,10 +452,15 @@ class OutputVerifier:
             # Check 4b: TimesFM 3.0 Reachability Envelope Compliance
             if session:
                 try:
-                    from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
+                    from monika.domain.ports.runtime_ports import get_timesfm_engine
 
-                    tfm_engine = TimesFMEngine(settings)
-                    tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
+                    _tfm_cls = get_timesfm_engine()
+                    tfm_engine = _tfm_cls(settings) if _tfm_cls is not None else None
+                    tfm_fc = (
+                        await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
+                        if tfm_engine is not None
+                        else None
+                    )
                     if tfm_fc and not tfm_fc.get("is_fallback", False) and "quantiles" in tfm_fc:
                         q_dict = tfm_fc["quantiles"]
                         if decision == "buy" and "q90" in q_dict and q_dict["q90"]:

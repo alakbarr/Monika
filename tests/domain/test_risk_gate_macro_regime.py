@@ -28,8 +28,10 @@ async def test_risk_gate_macro_regime_blocks_commodity_and_crypto_buys_under_str
         stmt_str = str(stmt)
         if "dxy_data" in stmt_str or "close" in stmt_str:
             mock_result.scalar_one_or_none.return_value = mock_dxy
+            mock_result.scalars.return_value.all.return_value = [mock_dxy]
         else:
             mock_result.scalar_one_or_none.return_value = mock_yield
+            mock_result.scalars.return_value.all.return_value = [mock_yield]
         return mock_result
 
     mock_session.execute = AsyncMock(side_effect=side_effect)
@@ -75,8 +77,10 @@ async def test_risk_gate_macro_regime_allows_buys_under_risk_on_expansion():
         stmt_str = str(stmt)
         if "dxy_data" in stmt_str or "close" in stmt_str:
             mock_result.scalar_one_or_none.return_value = mock_dxy
+            mock_result.scalars.return_value.all.return_value = [mock_dxy]
         else:
             mock_result.scalar_one_or_none.return_value = mock_yield
+            mock_result.scalars.return_value.all.return_value = [mock_yield]
         return mock_result
 
     mock_session.execute = AsyncMock(side_effect=side_effect)
@@ -107,8 +111,10 @@ async def test_evaluate_macro_alignment_blocks_commodity_crypto_buys_under_stron
         stmt_str = str(stmt)
         if "dxy_data" in stmt_str or "close" in stmt_str:
             mock_result.scalar_one_or_none.return_value = mock_dxy
+            mock_result.scalars.return_value.all.return_value = [mock_dxy]
         else:
             mock_result.scalar_one_or_none.return_value = mock_yield
+            mock_result.scalars.return_value.all.return_value = [mock_yield]
         return mock_result
 
     mock_session.execute = AsyncMock(side_effect=side_effect)

@@ -134,9 +134,20 @@ def test_candlestick_pattern_detection():
 @pytest.mark.asyncio
 async def test_anchored_vwap_modes():
     mock_session = create_mock_async_session()
-    mock_bar = MagicMock(open=100.0, high=105.0, low=98.0, close=102.0, volume=500.0)
+    now_ts = datetime.now(timezone.utc)
+    mock_bar = MagicMock(
+        timestamp=now_ts,
+        formed_at=now_ts,
+        price=98.0,
+        open=100.0,
+        high=105.0,
+        low=98.0,
+        close=102.0,
+        volume=500.0,
+    )
     mock_result = MagicMock()
     mock_result.scalars().all.return_value = [mock_bar]
+    mock_result.scalar_one_or_none.return_value = mock_bar
     mock_session.execute.return_value = mock_result
 
     vwap_session = await compute_anchored_vwap(mock_session, "XAUUSD", anchor_mode="session")
