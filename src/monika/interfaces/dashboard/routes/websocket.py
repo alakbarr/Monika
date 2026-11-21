@@ -20,6 +20,7 @@ from monika.core.security.http_auth import (
     resolve_client_locality,
 )
 from monika.core.serialization import fast_json
+from monika.core.streaming.session_keys import assert_session_owner
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
 from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, require_role, resolve_role
@@ -418,7 +419,7 @@ def _authorize_ws_chat_session(
     role: Optional[Role],
     principal_uid: Optional[str],
 ) -> tuple[bool, str, str]:
-    """Validate and authorize WebSocket agent-chat session_id (anti-IDOR)."""
+    """Validate and authorize WebSocket agent-chat session_id (anti-IDOR) via session_keys."""
     role_val = role.value if role else "viewer"
     caller_uid = (principal_uid or f"dash_{role_val}").strip() or f"dash_{role_val}"
     if not requested_sid:
@@ -426,14 +427,10 @@ def _authorize_ws_chat_session(
     clean_sid = requested_sid.strip()
     if not _VALID_SESSION_ID_RE.match(clean_sid):
         return False, "", "Forbidden: Invalid session_id format"
-    if role == Role.ADMIN:
-        return True, clean_sid, ""
-    if not clean_sid.startswith("dash:"):
-        return False, "", "Forbidden: Cross-channel session access requires Admin role"
-    parts = clean_sid.split(":")
-    generic_principals = {"viewer", "operator", "admin", "dash_viewer", "dash_operator", "dash_admin"}
-    if len(parts) >= 3 and caller_uid not in generic_principals and parts[1] not in (caller_uid, role_val):
-        return False, "", "Forbidden: session_id belongs to another principal"
+    try:
+        assert_session_owner(clean_sid, caller_user_id=caller_uid, is_admin=(role == Role.ADMIN))
+    except PermissionError as exc:
+        return False, "", str(exc)
     return True, clean_sid, ""
 
 
@@ -1038,6 +1035,85 @@ async def get_session_messages(
             }
             for m in msgs
         ]
+
+
+@router.websocket("/ws/logs")
+async def websocket_system_logs(websocket: WebSocket):
+    """Read-only redacted live log streamer (requires Role.OPERATOR + strict Origin + logs/ confinement)."""
+    from monika.application.services.log_stream_service import LogStreamService
+
+    direct_host = websocket.client.host if websocket.client else "127.0.0.1"
+    client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)
+
+    if not _is_origin_allowed(websocket, is_localhost):
+        logger.warning(f"[Logs WS] Disallowed Origin '{websocket.headers.get('origin')}' from {client_host}")
+        await websocket.close(code=1008, reason="Forbidden: Origin not allowed")
+        return
+
+    if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
+        await websocket.close(
+            code=1008,
+            reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
+        )
+        return
+
+    ticket_mgr = get_ws_ticket_manager()
+    role: Optional[Role] = None
+    authenticated = False
+
+    ticket_param = websocket.query_params.get("ticket")
+    if ticket_param:
+        ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
+        if ticket_payload:
+            role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+            authenticated = True
+
+    if not authenticated:
+        auth_header = websocket.headers.get("authorization", "")
+        bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
+        cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
+        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
+        try:
+            role = resolve_role(str(client_key), is_localhost=is_localhost)
+            authenticated = True
+        except PermissionError:
+            await websocket.close(code=1008, reason="Unauthorized: Operator or Admin credentials required")
+            return
+
+    role_level = ROLE_HIERARCHY.get(role, 0) if role is not None else 0
+    if role_level < ROLE_HIERARCHY[Role.OPERATOR]:
+        await websocket.close(code=1008, reason="Forbidden: Role.OPERATOR or ADMIN required for live logs")
+        return
+
+    filename = websocket.query_params.get("file") or None
+    min_level = (websocket.query_params.get("level") or "INFO").upper()
+    try:
+        streamer = LogStreamService.create_streamer(filename=filename, min_level=min_level)
+    except (PermissionError, ValueError) as exc:
+        await websocket.close(code=1008, reason=f"Invalid log target: {exc}")
+        return
+
+    await websocket.accept()
+    try:
+        snapshot = await LogStreamService.read_recent_lines(filename=filename, min_level=min_level, limit=80)
+        await websocket.send_json({"type": "snapshot", **snapshot})
+        async for line in streamer.tail(poll_interval_seconds=0.5):
+            await websocket.send_json(
+                {
+                    "type": "log_line",
+                    "file": streamer.log_path.name,
+                    "line": line,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+    except WebSocketDisconnect:
+        pass
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.debug(f"[Logs WS] Stream ended cleanly: {exc}")
+    finally:
+        streamer.stop()
 
 
 @router.websocket("/ws/terminal")

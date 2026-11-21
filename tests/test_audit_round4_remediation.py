@@ -15,7 +15,7 @@ from monika.application.analysis.strategies.gap_fade import DailyReopenGapFade
 from monika.application.analysis.strategies.base_strategy import EdgeSignal
 from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator, ArbitrationResult
 from monika.interfaces.telegram.bot import TelegramBot
-from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.domain.market.swap_estimator import estimate_swap_cost
 from monika.domain.market.bias_utils import normalize_bias
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatWriter

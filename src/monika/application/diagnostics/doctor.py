@@ -805,6 +805,27 @@ class SystemDoctor:
         except Exception as e:
             self._record("DataIntegrity", "price_ohlcv", "WARN", f"Could not verify price data integrity: {e}")
 
+    async def check_delivery_dead_letters(self) -> None:
+        """Non-blocking diagnostic check for notification delivery dead-letter queue."""
+        try:
+            from monika.infrastructure.database.repositories.delivery_ledger_repo import (
+                SqlAlchemyDeliveryLedgerRepository,
+            )
+
+            async with asyncio.timeout(3.0):
+                dead_count = await SqlAlchemyDeliveryLedgerRepository().count_dead_letters()
+            if dead_count > 0:
+                self._record(
+                    "Notifications",
+                    "Delivery-DeadLetters",
+                    "WARN",
+                    f"{dead_count} notification delivery dead-letter record(s) failed permanently.",
+                )
+            else:
+                self._record("Notifications", "Delivery-DeadLetters", "OK", "Zero dead-letter notification records.")
+        except Exception as e:
+            self._record("Notifications", "Delivery-DeadLetters", "WARN", f"Dead-letter check skipped: {str(e)[:120]}")
+
     async def run_diagnostics(self) -> List[DiagnosticItem]:
         """Runs the entire unified battery of doctor checks."""
         from monika.core.config.settings import load_all_config
@@ -827,6 +848,7 @@ class SystemDoctor:
         if self.live_probes:
             await asyncio.gather(
                 self.check_database_migrations(),
+                self.check_delivery_dead_letters(),
                 self.check_price_data_integrity(),
                 self.check_redis(settings),
                 self.check_startup_checker_suite(settings),

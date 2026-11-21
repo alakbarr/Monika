@@ -8,15 +8,12 @@ import tempfile
 import pytest
 from monika.application.skills.skills_hub import SkillsHub
 from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine, CronJob
-from monika.interfaces.gateway.acp_server import AcpServer
-from monika.interfaces.gateway.omnichannel_router import (
-    OmnichannelRouter,
-    MessageEvent,
+from monika.core.streaming.session_keys import (
     SessionSource,
-    MessageType,
     build_session_key,
-    ensure_closed_code_fences,
 )
+from monika.interfaces.gateway.acp_server import AcpServer
+from monika.interfaces.gateway.omnichannel_streamer import balance_code_fences
 
 
 def test_skills_hub():
@@ -81,11 +78,11 @@ def test_omnichannel_session_key_and_code_fence():
 
     # Test code fence closure
     unclosed = "Here is some code:\n```python\nx = 10"
-    closed = ensure_closed_code_fences(unclosed)
+    closed = balance_code_fences(unclosed)
     assert closed.endswith("\n```")
 
     already_closed = "Here is some code:\n```python\nx = 10\n```"
-    assert ensure_closed_code_fences(already_closed) == already_closed
+    assert balance_code_fences(already_closed) == already_closed
 
 
 def test_acp_server_initialize():

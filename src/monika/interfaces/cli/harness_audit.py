@@ -41,7 +41,11 @@ def main(argv: list[str] | None = None) -> int:
     payload = report_to_json(report)
 
     if args.output:
-        Path(args.output).write_text(payload, encoding="utf-8")
+        from monika.interfaces.cli.context import validate_cli_export_path
+
+        out_path = validate_cli_export_path(str(args.output))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(payload, encoding="utf-8")
 
     if args.json:
         print(payload)

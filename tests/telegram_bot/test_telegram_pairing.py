@@ -55,20 +55,40 @@ def make_mock_update(user_id: int, text: str, username: str = "testuser"):
     return update
 
 
-def test_command_router_blocks_stranger_on_normal_command(temp_pairing_mgr):
+@pytest.mark.asyncio
+async def test_command_router_blocks_stranger_on_normal_command(temp_pairing_mgr):
+    from monika.interfaces.telegram.command_router import COMMAND_REGISTRY
+
     router = CommandRouter(admin_chat_id=111, allowed_user_ids={111})
-    update = make_mock_update(99999, "/status")
-    parsed = router.parse(update)
-    assert parsed is None
+    assert router.is_authorized(99999) is False
+    spec = COMMAND_REGISTRY.get("status")
+    assert spec is not None and spec.allow_unauthorized is False
+
+    called = False
+
+    async def _status(_update, _ctx):
+        nonlocal called
+        called = True
+
+    class _FakeBot:
+        def _is_authorized(self, upd):
+            return router.is_authorized(upd.effective_user.id)
+
+        def _is_admin(self, upd):
+            return router.is_admin(upd.effective_user.id)
+
+    guarded = COMMAND_REGISTRY.wrap_handler(_FakeBot(), spec, _status)
+    await guarded(make_mock_update(99999, "/status"), MagicMock())
+    assert called is False
 
 
 def test_command_router_allows_pair_command_for_stranger(temp_pairing_mgr):
-    router = CommandRouter(admin_chat_id=111, allowed_user_ids={111})
-    update = make_mock_update(99999, "/pair")
-    parsed = router.parse(update)
-    assert parsed is not None
-    assert parsed.command == "pair"
-    assert parsed.command_type == CommandType.DIRECT
+    from monika.interfaces.telegram.command_router import COMMAND_REGISTRY
+
+    spec = COMMAND_REGISTRY.get("pair")
+    assert spec is not None
+    assert spec.command_type == CommandType.DIRECT
+    assert spec.allow_unauthorized is True
 
 
 @pytest.mark.asyncio

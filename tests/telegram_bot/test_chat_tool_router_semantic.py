@@ -1,5 +1,5 @@
 import pytest
-from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import OPERATOR_INTERACTIVE_TOOLS
 
 

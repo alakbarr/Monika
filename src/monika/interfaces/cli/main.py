@@ -374,13 +374,37 @@ async def _dispatch_cli(args: Any) -> None:
         elif cmd == "completion":
             shell = getattr(args, "shell", "powershell")
             _COMPLETION_SCRIPTS = {
-                "bash": 'complete -W "run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade completion" monika\n',
-                "zsh": "#compdef monika\n_monika() { compadd run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade completion }\ncompdef _monika monika\n",
-                "fish": 'complete -c monika -f -a "run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade completion"\n',
-                "powershell": 'Register-ArgumentCompleter -Native -CommandName monika -ScriptBlock { param($wordToComplete, $commandAst, $cursorPosition); @("run","status","pause","resume","kill","stop","positions","unsuspend","tui","chat","config","sessions","logs","doctor","setup","onboarding","profile","plugin","benchmark","stress-test","backup","auth","daemon","trading","strategy","simulation","desks","runcard","mcp","upgrade","completion") | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, "ParameterValue", $_) } }\n',
+                "bash": 'complete -W "run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade harness-audit acp completion" monika\n',
+                "zsh": "#compdef monika\n_monika() { compadd run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade harness-audit acp completion }\ncompdef _monika monika\n",
+                "fish": 'complete -c monika -f -a "run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade harness-audit acp completion"\n',
+                "powershell": 'Register-ArgumentCompleter -Native -CommandName monika -ScriptBlock { param($wordToComplete, $commandAst, $cursorPosition); @("run","status","pause","resume","kill","stop","positions","unsuspend","tui","chat","config","sessions","logs","doctor","setup","onboarding","profile","plugin","benchmark","stress-test","backup","auth","daemon","trading","strategy","simulation","desks","runcard","mcp","upgrade","harness-audit","acp","completion") | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, "ParameterValue", $_) } }\n',
             }
             sys.stdout.write(_COMPLETION_SCRIPTS.get(shell, ""))
             exit_code = 0
+        elif cmd == "harness-audit":
+            from monika.interfaces.cli.harness_audit import main as harness_audit_main
+
+            ha_argv: list[str] = []
+            if getattr(args, "json", False):
+                ha_argv.append("--json")
+            if getattr(args, "strict", False):
+                ha_argv.append("--strict")
+            if getattr(args, "include_wiring", False):
+                ha_argv.append("--include-wiring")
+            if getattr(args, "output", None):
+                ha_argv.extend(["--output", str(args.output)])
+            exit_code = int(harness_audit_main(ha_argv))
+        elif cmd == "acp":
+            import asyncio
+            from monika.interfaces.gateway.acp_server import run_acp_stdio
+
+            exit_code = int(
+                await asyncio.to_thread(
+                    run_acp_stdio,
+                    workspace_root=getattr(args, "workspace_root", None),
+                    require_auth=bool(getattr(args, "require_auth", False)),
+                )
+            )
         elif cmd in ("mcp-serve", "mcp_serve"):
             from monika.application.bootstrap import ensure_infra_ports_registered
             from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
@@ -489,6 +513,7 @@ def run() -> None:
         "mcp_serve",
         "runcard",
         "strategy",
+        "harness-audit",
         "completion",
     }
     is_readonly = (args.command in READONLY_COMMANDS or getattr(args, "json", False)) and not getattr(

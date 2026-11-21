@@ -63,19 +63,17 @@ def test_telegram_chat_agent_subclasses_core_agent():
     assert hasattr(tg_mod, "_sanitize_telegram_format")
 
 
-def test_module_proxy_synchronizes_mocks():
-    """Verify that patching telegram_bot.chat_agent transparently mirrors to agent.chat_agent."""
-    import monika.application.agent.chat_agent as core_mod
+def test_telegram_chat_agent_clean_inheritance_without_proxy():
+    """Verify TelegramChatAgent subclasses CoreChatAgent cleanly without sys.modules proxy hacks."""
     import monika.interfaces.telegram.chat_agent as tg_mod
+    from monika.application.agent.chat_agent import ChatAgent as CoreChatAgent
+    from monika.interfaces.telegram.chat_agent import ChatAgent as TGChatAgent
+    from monika.interfaces.telegram.chat_agent import TelegramChatAgent
 
-    mock_client = MagicMock()
-    with patch("monika.interfaces.telegram.chat_agent.get_client_for_task", return_value=mock_client):
-        assert tg_mod.get_client_for_task("test") is mock_client
-        assert core_mod.get_client_for_task("test") is mock_client
-
-    # Verify restoration after context manager exit
-    assert tg_mod.get_client_for_task is not mock_client
-    assert core_mod.get_client_for_task is not mock_client
+    assert issubclass(TelegramChatAgent, CoreChatAgent)
+    assert TGChatAgent is TelegramChatAgent
+    assert type(TelegramChatAgent) is type
+    assert not hasattr(tg_mod, "_TelegramChatAgentModule")
 
 
 def test_headless_callers_do_not_import_telegram_bot_chat_agent():

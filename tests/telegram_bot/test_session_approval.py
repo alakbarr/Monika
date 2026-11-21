@@ -59,7 +59,7 @@ async def test_chat_agent_session_approval_expiry():
 
 
 @pytest.mark.asyncio
-@patch("monika.interfaces.telegram.chat_agent.get_session")
+@patch("monika.application.agent.chat_agent.get_session")
 async def test_chat_agent_approve_for_session(mock_get_session):
     mock_session = create_mock_async_session()
     mock_session.add = MagicMock()
@@ -87,8 +87,8 @@ async def test_chat_agent_approve_for_session(mock_get_session):
 
 
 @pytest.mark.asyncio
-@patch("monika.interfaces.telegram.chat_agent.get_client_for_task")
-@patch("monika.interfaces.telegram.chat_agent.get_session")
+@patch("monika.application.agent.chat_agent.get_client_for_task")
+@patch("monika.application.agent.chat_agent.get_session")
 async def test_chat_agent_auto_execute_when_session_approved(mock_get_session, mock_get_client):
     mock_session = create_mock_async_session()
     mock_session.add = MagicMock()
@@ -147,8 +147,8 @@ async def test_chat_agent_auto_execute_when_session_approved(mock_get_session, m
 
 
 @pytest.mark.asyncio
-@patch("monika.interfaces.telegram.chat_agent.get_client_for_task")
-@patch("monika.interfaces.telegram.chat_agent.get_session")
+@patch("monika.application.agent.chat_agent.get_client_for_task")
+@patch("monika.application.agent.chat_agent.get_session")
 async def test_chat_agent_capital_order_refuses_auto_execute_even_if_session_approved(
     mock_get_session, mock_get_client
 ):

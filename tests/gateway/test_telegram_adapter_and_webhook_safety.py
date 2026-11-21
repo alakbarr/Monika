@@ -3,10 +3,12 @@
 # ==============================================================================
 
 import asyncio
-import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
-from monika.interfaces.gateway.platforms.telegram_adapter import TelegramPlatformAdapter
+import pytest
+
+from monika.core.streaming.bot_loop_guard import BotLoopGuard
+from monika.core.streaming.message_debouncer import MessageDebouncer
 from monika.interfaces.gateway.webhook_ingress import normalize_tradingview_payload
 from monika.interfaces.telegram.command_router import DIRECT_COMMANDS, CommandType
 
@@ -41,70 +43,55 @@ def test_tradingview_normalization_close_and_fail_closed():
 
 
 @pytest.mark.asyncio
-async def test_telegram_adapter_loop_guard_not_inverted():
+async def test_telegram_loop_guard_not_inverted():
     """Verify normal messages are not falsely blocked by BotLoopGuard."""
-    adapter = TelegramPlatformAdapter()
-    await adapter.start()
-
-    # Provide a dummy message handler
-    mock_handler = AsyncMock(return_value="Echo: hello")
-    adapter.register_handler(mock_handler)
-
-    # First normal message must succeed (not blocked)
-    resp = await adapter.simulate_incoming(chat_id="12345", user_id="user_1", message="Hello Monika")
-    assert resp == "Echo: hello"
-    assert mock_handler.await_count == 1
-
-    await adapter.stop()
+    guard = BotLoopGuard()
+    ok, reason = guard.check_and_record("telegram", "12345", "user_1", "Hello Monika")
+    assert ok is True
+    assert reason is None
 
 
 @pytest.mark.asyncio
-async def test_telegram_adapter_debounce_resolves_all_futures():
+async def test_telegram_debounce_resolves_all_futures():
     """Verify burst messages debouncing resolves all pending futures without deadlock."""
-    adapter = TelegramPlatformAdapter(debounce_window_s=0.05)
-    await adapter.start()
+    debouncer = MessageDebouncer(window_s=0.05)
 
-    async def echo_handler(user_id, chat_id, text, meta):
+    async def echo_handler(text: str) -> str:
         return f"Echoed: {text}"
 
-    adapter.register_handler(echo_handler)
-
-    # Send 3 rapid messages
     tasks = [
-        asyncio.create_task(adapter.handle_debounced_incoming("100", "u1", "msg 1")),
-        asyncio.create_task(adapter.handle_debounced_incoming("100", "u1", "msg 2")),
-        asyncio.create_task(adapter.handle_debounced_incoming("100", "u1", "msg 3")),
+        asyncio.create_task(debouncer.submit("tg:100:u1", "msg 1", echo_handler)),
+        asyncio.create_task(debouncer.submit("tg:100:u1", "msg 2", echo_handler)),
+        asyncio.create_task(debouncer.submit("tg:100:u1", "msg 3", echo_handler)),
     ]
 
     results = await asyncio.gather(*tasks)
     assert len(results) == 3
-    # All 3 futures must receive the combined flushed output
     for res in results:
         assert res == "Echoed: msg 1\nmsg 2\nmsg 3"
 
-    await adapter.stop()
+    await debouncer.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_telegram_adapter_send_message_routes_chat_id():
-    """Verify send_message forwards explicit target chat_id to bot notification worker."""
-    mock_bot = MagicMock()
-    mock_bot.send_notification = AsyncMock()
+async def test_agent_notifier_send_routes_chat_id():
+    """Verify AgentNotifier delivers notification with idempotency ledger tracking."""
+    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
-    adapter = TelegramPlatformAdapter()
-    adapter.attach_bot_instance(mock_bot)
-    await adapter.start()
+    notifier = AgentNotifier()
+    notifier.token = "tok_test"
+    notifier.admin_id = "987654"
+    fake_bot = AsyncMock()
+    notifier.bot = fake_bot
 
-    sent = await adapter.send_message(target_id="987654", content="Trade alert test")
-    assert sent is True
-    assert len(adapter.sent_messages) == 1
-    assert adapter.sent_messages[0]["chat_id"] == "987654"
+    fake_ledger = AsyncMock()
+    fake_ledger.register_intent = AsyncMock(return_value=(True, None))
+    fake_ledger.mark_delivered = AsyncMock()
+    notifier._get_delivery_ledger = lambda: fake_ledger
 
-    # Give event loop a cycle to schedule the background task
-    await asyncio.sleep(0.01)
-    mock_bot.send_notification.assert_awaited_once_with("Trade alert test", chat_id=987654)
-
-    await adapter.stop()
+    await notifier._send("Trade alert test")
+    fake_bot.send_message.assert_awaited_once()
+    fake_ledger.mark_delivered.assert_awaited_once()
 
 
 def test_command_registry_admin_permissions():

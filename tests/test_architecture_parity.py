@@ -359,16 +359,8 @@ def test_interface_layer_identity_and_parity():
     import monika.interfaces.telegram.command_router as canon_cr
 
     assert shim_cr.CommandType is canon_cr.CommandType
-    assert shim_cr.ParsedCommand is canon_cr.ParsedCommand
-
-    import monika.interfaces.telegram.routers as shim_routers
-    import monika.interfaces.telegram.routers as canon_routers
-
-    assert shim_routers.TradingRouter is canon_routers.TradingRouter
-    assert shim_routers.RiskRouter is canon_routers.RiskRouter
-    assert shim_routers.MarketRouter is canon_routers.MarketRouter
-    assert shim_routers.QuantRouter is canon_routers.QuantRouter
-    assert shim_routers.AdminRouter is canon_routers.AdminRouter
+    assert shim_cr.CommandRegistry is canon_cr.CommandRegistry
+    assert shim_cr.COMMAND_REGISTRY is canon_cr.COMMAND_REGISTRY
 
     # 2. CLI identity
     import monika.interfaces.cli.main as shim_cli
@@ -394,11 +386,6 @@ def test_interface_layer_identity_and_parity():
     assert shim_rbac.resolve_role is canon_rbac.resolve_role
 
     # 4. Gateway identity
-    import monika.interfaces.gateway.omnichannel_router as shim_omni
-    import monika.interfaces.gateway.omnichannel_router as canon_omni
-
-    assert shim_omni.OmnichannelRouter is canon_omni.OmnichannelRouter
-
     import monika.interfaces.gateway.api_server as shim_gw_api
     import monika.interfaces.gateway.api_server as canon_gw_api
 

@@ -23,6 +23,7 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.interfaces.telegram.base import _TelegramBotMixinBase
 from monika.interfaces.telegram.chat_agent import ChatAgent
 from monika.interfaces.telegram.command_router import CommandRouter
@@ -77,6 +78,13 @@ class TelegramMediaHandlerMixin(_TelegramBotMixinBase):
         if user_msg and re.search(r"(?i)\b(close\s*all|tutup\s*semua|emergency\s*close|likuidasi\s*semua)\b", user_msg):
             return await self._cmd_closeall(update, ctx)
 
+        loop_guard = getattr(self, "_loop_guard", None)
+        if loop_guard is not None:
+            allowed_msg, block_reason = loop_guard.check_and_record("telegram", str(chat_id), str(user_id), user_msg)
+            if not allowed_msg:
+                await update.message.reply_text(f"[LOOP GUARD] Pesan diabaikan: {block_reason}")
+                return
+
         # Prune old chat agents
         now = datetime.now(timezone.utc)
         to_delete = []
@@ -97,6 +105,16 @@ class TelegramMediaHandlerMixin(_TelegramBotMixinBase):
                 session_id = await self.topic_manager.create_topic_session(
                     chat_id, thread_id, topic_name=f"Topic-{thread_id}"
                 )
+
+        canonical_lease_key = build_session_key(
+            SessionSource(
+                platform="telegram",
+                chat_id=str(chat_id),
+                chat_type="thread" if isinstance(thread_id, int) else "dm",
+                thread_id=str(thread_id) if isinstance(thread_id, int) else None,
+                user_id=str(user_id),
+            )
+        )
 
         # Show typing indicator
         if update.message.chat:
@@ -136,9 +154,26 @@ class TelegramMediaHandlerMixin(_TelegramBotMixinBase):
 
         is_streaming_enabled = self.settings.get("telegram", {}).get("streaming", False)
 
-        try:
-            reply, pending = await agent.handle(
-                user_msg,
+        async def _execute_chat_turn(combined_msg: str) -> tuple[str, Any]:
+            stream_leases = getattr(self, "_stream_leases", None)
+            if stream_leases is not None:
+                async with stream_leases.acquire_lease(
+                    canonical_lease_key,
+                    owner=f"tg:{user_id}",
+                    timeout_sec=5.0,
+                    duration_sec=120.0,
+                ):
+                    return await agent.handle(
+                        combined_msg,
+                        context=ctx,
+                        typing_callback=_typing_cb,
+                        status_callback=_status_cb,
+                        session_id=session_id,
+                        stream=is_streaming_enabled,
+                        update=update,
+                    )
+            return await agent.handle(
+                combined_msg,
                 context=ctx,
                 typing_callback=_typing_cb,
                 status_callback=_status_cb,
@@ -146,6 +181,13 @@ class TelegramMediaHandlerMixin(_TelegramBotMixinBase):
                 stream=is_streaming_enabled,
                 update=update,
             )
+
+        try:
+            debouncer = getattr(self, "_message_debouncer", None)
+            if debouncer is not None and not user_msg.startswith("/"):
+                reply, pending = await debouncer.submit(canonical_lease_key, user_msg, _execute_chat_turn)
+            else:
+                reply, pending = await _execute_chat_turn(user_msg)
         except Exception as e:
             logger.error(f"ChatAgent error for user {user_id}: {e}")
             await update.message.reply_text(f"[ERROR] {e}")

@@ -4,47 +4,51 @@
 # ==============================================================================
 
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from monika.interfaces.telegram.bot import TelegramBot
 from monika.interfaces.telegram.command_router import CommandRouter, CommandType
 
 
-def test_command_router_plugin_commands():
+@pytest.mark.asyncio
+async def test_command_router_plugin_commands():
+    from monika.interfaces.telegram.command_router import COMMAND_REGISTRY
+
     router = CommandRouter(admin_chat_id=123, allowed_user_ids={123, 456})
 
-    # Non-admin user (456) can run /plugins and /plugin_catalog
-    update_plugins = MagicMock()
-    update_plugins.message.text = "/plugins"
-    update_plugins.effective_user.id = 456
-    parsed = router.parse(update_plugins)
-    assert parsed is not None
-    assert parsed.command == "plugins"
-    assert not parsed.requires_admin
+    plugins_spec = COMMAND_REGISTRY.get("plugins")
+    catalog_spec = COMMAND_REGISTRY.get("plugin_catalog")
+    install_spec = COMMAND_REGISTRY.get("plugin_install")
+    assert plugins_spec is not None and not plugins_spec.admin_only
+    assert catalog_spec is not None and not catalog_spec.admin_only
+    assert install_spec is not None and install_spec.admin_only
 
-    update_catalog = MagicMock()
-    update_catalog.message.text = "/plugin_catalog"
-    update_catalog.effective_user.id = 456
-    parsed = router.parse(update_catalog)
-    assert parsed is not None
-    assert parsed.command == "plugin_catalog"
-    assert not parsed.requires_admin
+    class _FakeBot:
+        def _is_authorized(self, upd):
+            return router.is_authorized(upd.effective_user.id)
 
-    # Non-admin user (456) is rejected from /plugin_install and /plugin_toggle
+        def _is_admin(self, upd):
+            return router.is_admin(upd.effective_user.id)
+
+    calls: list[int] = []
+
+    async def _raw_install(upd, _ctx):
+        calls.append(upd.effective_user.id)
+
+    guarded_install = COMMAND_REGISTRY.wrap_handler(_FakeBot(), install_spec, _raw_install)
+
+    # Non-admin user (456) is rejected from /plugin_install
     update_install = MagicMock()
-    update_install.message.text = "/plugin_install monika-plugin-deepseek"
     update_install.effective_user.id = 456
-    parsed_denied = router.parse(update_install)
-    assert parsed_denied is not None
-    assert parsed_denied.command == "_unauthorized_admin"
-    assert parsed_denied.requires_admin is True
+    update_install.effective_message = None
+    update_install.message = MagicMock()
+    update_install.message.reply_text = AsyncMock()
+    await guarded_install(update_install, MagicMock())
+    assert calls == []
 
     # Admin user (123) is allowed to run /plugin_install
     update_install.effective_user.id = 123
-    parsed_admin = router.parse(update_install)
-    assert parsed_admin is not None
-    assert parsed_admin.command == "plugin_install"
-    assert parsed_admin.requires_admin is True
-    assert parsed_admin.args == ["monika-plugin-deepseek"]
+    await guarded_install(update_install, MagicMock())
+    assert calls == [123]
 
 
 def test_telegram_bot_plugin_builders():

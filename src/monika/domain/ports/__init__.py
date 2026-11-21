@@ -9,6 +9,13 @@ Provides pure abstract domain protocols for persistence, Unit of Work, and
 external boundaries, upholding the Dependency Inversion Principle.
 """
 
+from monika.domain.ports.delivery_ledger_port import (
+    DeliveryEntry,
+    DeliveryLedgerPort,
+    DeliveryStatus,
+    compute_idempotency_key,
+    extract_flood_wait,
+)
 from monika.domain.ports.event_publisher import EventPublisherPort
 from monika.domain.ports.execution import BrokerPort, ExecutionPort
 from monika.domain.ports.harness_ports import (
@@ -203,5 +210,10 @@ __all__ = [
     "register_timesfm_alpha_calculator",
     "register_unified_threshold_calculator",
     "ContainerSandboxPort",
+    "DeliveryEntry",
+    "DeliveryLedgerPort",
+    "DeliveryStatus",
     "SandboxRuntimePort",
+    "compute_idempotency_key",
+    "extract_flood_wait",
 ]

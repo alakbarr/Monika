@@ -500,36 +500,45 @@ async def _cmd_positions(args: Any) -> None:
         open_real = await PortfolioService.get_open_positions(session, is_paper=False)
         open_paper = await PortfolioService.get_open_positions(session, is_paper=True)
 
-        from rich.table import Table
+        from monika.interfaces.cli.width_budget import ColumnSpec, build_responsive_table
 
         console.print()
         if open_real:
-            tbl_real = Table(
-                title=f"[{PHOSPHOR_AMBER}]OPEN REAL POSITIONS[/]",
-                box=get_ledger_box(),
+            real_specs = [
+                ColumnSpec("id", "ID", min_width=4, max_width=8, priority=3, flex=1),
+                ColumnSpec("ticket", "Ticket", min_width=8, max_width=14, priority=2, flex=1),
+                ColumnSpec("symbol", "Symbol", min_width=7, max_width=12, priority=1, flex=1),
+                ColumnSpec("side", "Side", min_width=5, max_width=8, priority=1, flex=1),
+                ColumnSpec("volume", "Lots", min_width=5, max_width=8, priority=1, flex=1),
+                ColumnSpec("price", "Open Price", min_width=8, max_width=14, priority=1, flex=1),
+                ColumnSpec("sl", "Stop Loss", min_width=7, max_width=14, priority=2, flex=1),
+                ColumnSpec("tp", "Take Profit", min_width=7, max_width=14, priority=3, flex=1),
+            ]
+            real_rows = [
+                {
+                    "id": str(p.id or "-"),
+                    "ticket": str(getattr(p, "mt5_ticket", "N/A")),
+                    "symbol": str(p.symbol),
+                    "side": (
+                        f"[bold {BULL_PROFIT}]BUY[/]" if p.direction.upper() == "BUY" else f"[bold {BEAR_LOSS}]SELL[/]"
+                    ),
+                    "volume": f"{float(p.volume):.2f}",
+                    "price": str(p.entry_price),
+                    "sl": str(p.sl or "-"),
+                    "tp": str(p.tp or "-"),
+                }
+                for p in open_real
+            ]
+            tbl_real = build_responsive_table(
+                f"[{PHOSPHOR_AMBER}]OPEN REAL POSITIONS[/]",
+                real_specs,
+                real_rows,
+                console_width=getattr(console, "width", None),
+                justify_map={"side": "center", "volume": "right", "price": "right", "sl": "right", "tp": "right"},
+                style_map={"id": MUTED, "ticket": f"bold {PAPER}", "symbol": f"bold {PHOSPHOR_AMBER}"},
+                box_style=get_ledger_box(),
                 header_style=f"bold {PHOSPHOR_AMBER}",
             )
-            tbl_real.add_column("ID", style=MUTED)
-            tbl_real.add_column("Ticket", style=f"bold {PAPER}")
-            tbl_real.add_column("Symbol", style=f"bold {PHOSPHOR_AMBER}")
-            tbl_real.add_column("Side", justify="center")
-            tbl_real.add_column("Lots", justify="right")
-            tbl_real.add_column("Open Price", justify="right")
-            tbl_real.add_column("Stop Loss", justify="right")
-            tbl_real.add_column("Take Profit", justify="right")
-            for p in open_real:
-                side = p.direction.upper()
-                side_styled = f"[bold {BULL_PROFIT}]BUY[/]" if side == "BUY" else f"[bold {BEAR_LOSS}]SELL[/]"
-                tbl_real.add_row(
-                    str(p.id or "-"),
-                    str(getattr(p, "mt5_ticket", "N/A")),
-                    str(p.symbol),
-                    side_styled,
-                    f"{float(p.volume):.2f}",
-                    str(p.entry_price),
-                    str(p.sl or "-"),
-                    str(p.tp or "-"),
-                )
             console.print(tbl_real)
         else:
             console.print(
@@ -538,29 +547,39 @@ async def _cmd_positions(args: Any) -> None:
 
         console.print()
         if open_paper:
-            tbl_paper = Table(
-                title=f"[{BRASS}]OPEN PAPER POSITIONS[/]", box=get_ledger_box(), header_style=f"bold {BRASS}"
+            paper_specs = [
+                ColumnSpec("id", "ID", min_width=4, max_width=8, priority=3, flex=1),
+                ColumnSpec("symbol", "Symbol", min_width=7, max_width=12, priority=1, flex=1),
+                ColumnSpec("side", "Side", min_width=5, max_width=8, priority=1, flex=1),
+                ColumnSpec("volume", "Lots/Risk", min_width=6, max_width=10, priority=1, flex=1),
+                ColumnSpec("price", "Entry Price", min_width=8, max_width=14, priority=1, flex=1),
+                ColumnSpec("sl", "Stop Loss", min_width=7, max_width=14, priority=2, flex=1),
+                ColumnSpec("tp", "Take Profit", min_width=7, max_width=14, priority=3, flex=1),
+            ]
+            paper_rows = [
+                {
+                    "id": str(p.id or "-"),
+                    "symbol": str(p.symbol),
+                    "side": (
+                        f"[bold {BULL_PROFIT}]BUY[/]" if p.direction.upper() == "BUY" else f"[bold {BEAR_LOSS}]SELL[/]"
+                    ),
+                    "volume": f"{float(p.volume):.2f}" if isinstance(p.volume, (int, float)) else str(p.volume),
+                    "price": str(p.entry_price),
+                    "sl": str(p.sl or "-"),
+                    "tp": str(p.tp or "-"),
+                }
+                for p in open_paper
+            ]
+            tbl_paper = build_responsive_table(
+                f"[{BRASS}]OPEN PAPER POSITIONS[/]",
+                paper_specs,
+                paper_rows,
+                console_width=getattr(console, "width", None),
+                justify_map={"side": "center", "volume": "right", "price": "right", "sl": "right", "tp": "right"},
+                style_map={"id": MUTED, "symbol": f"bold {PHOSPHOR_AMBER}"},
+                box_style=get_ledger_box(),
+                header_style=f"bold {BRASS}",
             )
-            tbl_paper.add_column("ID", style=MUTED)
-            tbl_paper.add_column("Symbol", style=f"bold {PHOSPHOR_AMBER}")
-            tbl_paper.add_column("Side", justify="center")
-            tbl_paper.add_column("Lots/Risk", justify="right")
-            tbl_paper.add_column("Entry Price", justify="right")
-            tbl_paper.add_column("Stop Loss", justify="right")
-            tbl_paper.add_column("Take Profit", justify="right")
-            for p in open_paper:
-                side = p.direction.upper()
-                side_styled = f"[bold {BULL_PROFIT}]BUY[/]" if side == "BUY" else f"[bold {BEAR_LOSS}]SELL[/]"
-                lots_val = p.volume
-                tbl_paper.add_row(
-                    str(p.id or "-"),
-                    str(p.symbol),
-                    side_styled,
-                    f"{float(lots_val):.2f}" if isinstance(lots_val, (int, float)) else str(lots_val),
-                    str(p.entry_price),
-                    str(p.sl or "-"),
-                    str(p.tp or "-"),
-                )
             console.print(tbl_paper)
         else:
             console.print(

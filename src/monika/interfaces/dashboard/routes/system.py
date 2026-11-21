@@ -210,6 +210,16 @@ async def get_health_diagnostics():
     except Exception:
         pass
 
+    dead_letter_count = 0
+    try:
+        from monika.infrastructure.database.repositories.delivery_ledger_repo import (
+            SqlAlchemyDeliveryLedgerRepository,
+        )
+
+        dead_letter_count = await SqlAlchemyDeliveryLedgerRepository().count_dead_letters()
+    except Exception:
+        dead_letter_count = 0
+
     return {
         "status": "ok" if db_ok else "degraded",
         "uptime_seconds": uptime,
@@ -222,8 +232,26 @@ async def get_health_diagnostics():
         "gemini_quota": gemini_quota,
         "data_freshness": data_freshness,
         "api_cost_ytd_usd": round(api_cost, 4),
+        "dead_letter_count": dead_letter_count,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.get("/system/logs", tags=["System"])
+@require_role(Role.OPERATOR)
+async def get_system_logs(
+    request: Request,
+    file: Optional[str] = Query(default=None, description="Log filename inside logs/"),
+    level: str = Query(default="INFO", description="Minimum log severity (DEBUG, INFO, WARNING, ERROR)"),
+    limit: int = Query(default=200, ge=1, le=1000),
+) -> Dict[str, Any]:
+    """Return read-only secret-redacted runtime log lines confined strictly to logs/."""
+    from monika.application.services.log_stream_service import LogStreamService
+
+    try:
+        return await LogStreamService.read_recent_lines(filename=file, min_level=level, limit=limit)
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/gemini-quota", tags=["System"], dependencies=[Depends(require_role_dep(Role.VIEWER))])

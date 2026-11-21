@@ -4,99 +4,109 @@
 
 """
 Agent Client Protocol (ACP) Server.
-Standardized JSON-RPC 2.0 stdio server enabling modern IDEs (Zed, VS Code, Neovim, JetBrains)
-to connect directly to Monika as an intelligent coding and analysis assistant.
-
-Protocol Specifications:
-  1. Stdio Isolation:
-     All logging and diagnostic outputs are strictly redirected to stderr or file.
-     stdout is reserved exclusively for uncorrupted JSON-RPC 2.0 messages.
-
-  2. Supported RPC Methods:
-     - initialize: Capabilities negotiation.
-     - authenticate: Token verification.
-     - new_session: Binds editor workspace cwd and initializes agent harness.
-     - load_session: Restores conversation history.
-     - prompt: Receives user message, runs agent loop, and streams deltas.
-     - cancel: Triggers hard-interrupt on active turn.
-
-  3. Interactive Permission Hooks:
-     Sends 'request_permission' requests to editor UI (allow_once, allow_session, deny)
-     prior to executing potentially hazardous tools (file overwrites, terminal commands).
+Hardened JSON-RPC 2.0 stdio server enabling modern IDEs (Zed, VS Code, Neovim, JetBrains)
+to connect directly to Monika as a workspace-scoped agent.
 """
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
+from pathlib import Path
+import secrets
 import sys
 import threading
-from typing import Any, Callable, Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, Optional
 
-# Redirect root logging to stderr immediately to protect stdout wire
+from monika.application.services.agent_runtime_service import AgentRuntimeFacade
+from monika.core.streaming.session_keys import SessionSource, build_session_key
+from monika.core.streaming.streaming_lease import StreamWriterLeaseCoordinator
+
 logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("TradingAgent.Gateway.ACPServer")
 
+MAX_ACP_WORKERS = 4
+MAX_AUTH_FAILURES = 5
+
 
 class AcpServer:
-    """
-    JSON-RPC stdio protocol server for editor integration.
-    """
+    """Hardened JSON-RPC 2.0 stdio protocol server for editor integration."""
 
     def __init__(
         self,
         agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]] = None,
         unified_loop: Optional[Any] = None,
         settings: Optional[Dict[str, Any]] = None,
-    ):
+        *,
+        workspace_root: Optional[str | Path] = None,
+        enable_permission_prompts: bool = True,
+    ) -> None:
         self.agent_runner = agent_runner
         self.unified_loop = unified_loop
         self.settings: Dict[str, Any] = dict(settings) if isinstance(settings, dict) else {}
-        self.enable_permission_prompts: bool = False
+        self.enable_permission_prompts: bool = bool(enable_permission_prompts)
         self.is_authenticated: bool = False
+        self.workspace_root: Path = Path(workspace_root or os.getcwd()).resolve()
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
+        self._stdout_lock = threading.Lock()
+        self._executor: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=MAX_ACP_WORKERS, thread_name_prefix="acp")
+        self._stream_leases = StreamWriterLeaseCoordinator()
         self._active_turn_locks: Dict[str, threading.Event] = {}
         self._pending_client_requests: Dict[str, Dict[str, Any]] = {}
         self._next_request_id: int = 1
+        self._auth_failures: int = 0
+        self._auth_locked_until: float = 0.0
+
+    def shutdown(self) -> None:
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def _write_json_line(self, msg: Dict[str, Any]) -> None:
+        payload = json.dumps(msg) + "\n"
+        with self._stdout_lock:
+            sys.stdout.write(payload)
+            sys.stdout.flush()
 
     def send_response(self, request_id: Any, result: Any = None, error: Optional[Dict[str, Any]] = None) -> None:
-        """Emits a formatted JSON-RPC response to stdout."""
+        """Emits a formatted JSON-RPC response to stdout safely under _stdout_lock."""
         msg: Dict[str, Any] = {"jsonrpc": "2.0", "id": request_id}
         if error:
             msg["error"] = error
         else:
             msg["result"] = result
-
-        payload = json.dumps(msg) + "\n"
-        sys.stdout.write(payload)
-        sys.stdout.flush()
+        self._write_json_line(msg)
 
     def send_notification(self, method: str, params: Any = None) -> None:
-        """Emits an asynchronous JSON-RPC notification to stdout."""
-        msg: Dict[str, Any] = {"jsonrpc": "2.0", "method": method, "params": params or {}}
-        payload = json.dumps(msg) + "\n"
-        sys.stdout.write(payload)
-        sys.stdout.flush()
+        """Emits an asynchronous JSON-RPC notification to stdout safely under _stdout_lock."""
+        self._write_json_line({"jsonrpc": "2.0", "method": method, "params": params or {}})
 
     def send_request(self, method: str, params: Any = None) -> str:
         """Emits an outbound JSON-RPC request to editor client and returns request id."""
         with self._lock:
             req_id = f"monika_req_{self._next_request_id}"
             self._next_request_id += 1
-            event = threading.Event()
             self._pending_client_requests[req_id] = {
-                "event": event,
+                "event": threading.Event(),
                 "result": None,
                 "error": None,
             }
-
-        msg: Dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}}
-        payload = json.dumps(msg) + "\n"
-        sys.stdout.write(payload)
-        sys.stdout.flush()
+        self._write_json_line({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}})
         return req_id
+
+    def _resolve_safe_cwd(self, raw_cwd: Optional[str]) -> Optional[Path]:
+        if not raw_cwd:
+            return self.workspace_root
+        try:
+            candidate = Path(raw_cwd).expanduser().resolve()
+        except OSError:
+            return None
+        if not candidate.is_relative_to(self.workspace_root):
+            return None
+        return candidate
 
     def handle_message(self, raw_line: str) -> None:
         """Parses and dispatches a JSON-RPC message from editor."""
@@ -106,38 +116,32 @@ class AcpServer:
 
         try:
             req = json.loads(line)
-        except json.JSONDecodeError as exc:
-            self.send_response(None, error={"code": -32700, "message": f"Parse error: {exc}"})
+        except json.JSONDecodeError:
+            self.send_response(None, error={"code": -32700, "message": "Parse error: malformed JSON payload"})
             return
 
-        # Check if this is a response to an outbound request
+        if not isinstance(req, dict):
+            self.send_response(None, error={"code": -32600, "message": "Invalid Request: expected JSON object"})
+            return
+
         if "method" not in req and "id" in req and ("result" in req or "error" in req):
-            self._handle_client_response(req["id"], req.get("result"), req.get("error"))
+            self._handle_client_response(str(req["id"]), req.get("result"), req.get("error"))
             return
 
         req_id = req.get("id")
         method = req.get("method")
-        params = req.get("params", {})
+        params = req.get("params") or {}
+        if not isinstance(params, dict):
+            params = {}
 
         if not method:
             self.send_response(req_id, error={"code": -32600, "message": "Invalid Request: missing method"})
             return
 
-        # Route methods
         if method == "initialize":
             self._handle_initialize(req_id, params)
         elif method == "authenticate":
-            import os
-            import secrets
-
-            expected_token = os.getenv("DASHBOARD_API_KEY") or os.getenv("ACP_AUTH_TOKEN", "")
-            provided = str(params.get("token") or params.get("api_key") or "")
-            if expected_token:
-                is_auth = secrets.compare_digest(provided, expected_token)
-            else:
-                is_auth = False
-            self.is_authenticated = is_auth
-            self.send_response(req_id, result={"authenticated": is_auth})
+            self._handle_authenticate(req_id, params)
         elif method == "new_session":
             if not self.is_authenticated:
                 self.send_response(req_id, error={"code": -32001, "message": "Unauthorized: authenticate first."})
@@ -153,7 +157,7 @@ class AcpServer:
                 self.send_response(req_id, error={"code": -32001, "message": "Unauthorized: authenticate first."})
                 return
             self._handle_prompt(req_id, params)
-        elif method == "cancel":
+        elif method in ("cancel", "session/cancel"):
             if not self.is_authenticated:
                 self.send_response(req_id, error={"code": -32001, "message": "Unauthorized: authenticate first."})
                 return
@@ -165,6 +169,36 @@ class AcpServer:
             self._handle_permission_response(req_id, params)
         else:
             self.send_response(req_id, error={"code": -32601, "message": f"Method '{method}' not found"})
+
+    def _handle_authenticate(self, req_id: Any, params: Dict[str, Any]) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if now < self._auth_locked_until:
+                wait_sec = max(1, int(self._auth_locked_until - now))
+                self.send_response(
+                    req_id,
+                    result={"authenticated": False},
+                    error={"code": -32002, "message": f"Too many authentication failures. Retry in {wait_sec}s."},
+                )
+                return
+
+        expected_token = (os.getenv("DASHBOARD_API_KEY") or os.getenv("ACP_AUTH_TOKEN") or "").strip()
+        provided = str(params.get("token") or params.get("api_key") or "").strip()
+        is_auth = bool(expected_token and provided and secrets.compare_digest(provided, expected_token))
+
+        with self._lock:
+            if is_auth:
+                self._auth_failures = 0
+                self._auth_locked_until = 0.0
+                self.is_authenticated = True
+            else:
+                self.is_authenticated = False
+                self._auth_failures += 1
+                if self._auth_failures >= MAX_AUTH_FAILURES:
+                    over = self._auth_failures - MAX_AUTH_FAILURES
+                    self._auth_locked_until = now + min(300.0, 10.0 * (2**over))
+
+        self.send_response(req_id, result={"authenticated": is_auth})
 
     def _handle_initialize(self, req_id: Any, params: Dict[str, Any]) -> None:
         """Handles ACP handshake and capability negotiation."""
@@ -186,18 +220,30 @@ class AcpServer:
         self.send_response(req_id, result=result)
 
     def _handle_new_session(self, req_id: Any, params: Dict[str, Any]) -> None:
-        """Initializes a new session bound to editor workspace."""
-        session_id = params.get("session_id") or f"acp_{os.urandom(4).hex()}"
-        cwd = params.get("cwd") or os.getcwd()
+        """Initializes a new workspace-confined ACP session."""
+        safe_cwd = self._resolve_safe_cwd(params.get("cwd"))
+        if safe_cwd is None:
+            self.send_response(
+                req_id,
+                error={
+                    "code": -32602,
+                    "message": f"Forbidden cwd: must stay inside workspace root '{self.workspace_root}'",
+                },
+            )
+            return
 
+        session_id = str(params.get("session_id") or f"acp_{os.urandom(4).hex()}")
+        canonical_key = build_session_key(
+            SessionSource(platform="acp", chat_id=session_id, chat_type="dm", user_id="ide_local")
+        )
         with self._lock:
             self._sessions[session_id] = {
                 "session_id": session_id,
-                "cwd": cwd,
+                "session_key": canonical_key,
+                "cwd": str(safe_cwd),
                 "history": [],
             }
-
-        self.send_response(req_id, result={"session_id": session_id, "cwd": cwd})
+        self.send_response(req_id, result={"session_id": session_id, "cwd": str(safe_cwd)})
 
     def _handle_load_session(self, req_id: Any, params: Dict[str, Any]) -> None:
         """Restores an existing session state or workspace binding."""
@@ -217,35 +263,29 @@ class AcpServer:
             req_id,
             result={
                 "session_id": session_id,
-                "cwd": session.get("cwd", os.getcwd()),
+                "cwd": session.get("cwd", str(self.workspace_root)),
                 "history_length": len(session.get("history", [])),
             },
         )
 
     def _handle_prompt(self, req_id: Any, params: Dict[str, Any]) -> None:
-        """Processes a prompt turn in a background worker thread."""
-        session_id = params.get("session_id", "default")
-        prompt = params.get("prompt", "")
+        """Processes a prompt turn inside the bounded worker pool."""
+        session_id = str(params.get("session_id") or "default")
+        prompt = str(params.get("prompt") or "")
 
         cancel_event = threading.Event()
         with self._lock:
+            prev_cancel = self._active_turn_locks.get(session_id)
+            if prev_cancel is not None:
+                prev_cancel.set()
             self._active_turn_locks[session_id] = cancel_event
 
-        # Acknowledge receipt of turn request
         self.send_response(req_id, result={"status": "processing", "session_id": session_id})
-
-        # Run inference in separate thread
-        worker = threading.Thread(
-            target=self._run_prompt_worker,
-            args=(session_id, prompt, cancel_event),
-            daemon=True,
-        )
-        worker.start()
+        self._executor.submit(self._run_prompt_worker, session_id, prompt, cancel_event)
 
     def _run_prompt_worker(self, session_id: str, prompt: str, cancel_event: Optional[threading.Event] = None) -> None:
         """Executes agent loop and streams output deltas to editor."""
         try:
-            # Emit turn start notification
             self.send_notification("turn_start", {"session_id": session_id})
 
             if cancel_event and cancel_event.is_set():
@@ -253,109 +293,16 @@ class AcpServer:
                 return
 
             if self.agent_runner:
-                # Custom agent runner callback
                 self.agent_runner(session_id, prompt, self.send_notification)
             elif self.unified_loop is not None:
-                import asyncio
-                from pathlib import Path
-
-                from monika.application.agent.chat_tool_router import ChatToolRouter
-                from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-                from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
-                from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
-                from monika.application.analysis.tools.unified_registry import unified_tool_registry
-                from monika.core.security.tool_classification import is_broker_write_tool
-
-                acp_role = "plan_architect" if getattr(self, "plan_mode", False) else "coding_agent"
                 settings = dict(self.settings or getattr(self.unified_loop, "settings", {}) or {})
                 with self._lock:
                     sess = self._sessions.setdefault(
                         session_id,
-                        {"session_id": session_id, "cwd": os.getcwd(), "history": []},
+                        {"session_id": session_id, "cwd": str(self.workspace_root), "history": []},
                     )
-                    sess_cwd = str(sess.get("cwd") or os.getcwd())
+                    sess_cwd = str(sess.get("cwd") or str(self.workspace_root))
                     prior_history = list(sess.get("history", []))
-
-                llm_client = getattr(self.unified_loop, "llm_client", None)
-                if llm_client is None:
-                    try:
-                        from monika.infrastructure.providers.llm_factory import get_client_for_task
-
-                        llm_client = get_client_for_task(acp_role, settings)
-                    except Exception as cli_err:
-                        logger.warning(f"[ACPServer] Failed to resolve LLM client for '{acp_role}': {cli_err}")
-
-                session_executor = getattr(self.unified_loop, "tool_executor", None)
-                if session_executor is None:
-
-                    class _AcpRegistryExecutor:
-                        """Workspace-scoped registry tool executor for ACP IDE sessions (no broker writes)."""
-
-                        def __init__(self, cwd: str) -> None:
-                            self._ctx = {"workspace_cwd": cwd, "allow_broker_write": False}
-
-                        def get_tool_schema(self, tool_name: str) -> Optional[Dict[str, Any]]:
-                            entry = unified_tool_registry.get_tool(tool_name)
-                            return entry.get_openai_schema() if entry is not None else None
-
-                        async def execute(self, tool_name: str, arguments: Dict[str, Any], session: Any = None) -> str:
-                            if is_broker_write_tool(tool_name):
-                                return f"[BLOCKED] Broker-write tool '{tool_name}' is forbidden in ACP IDE sessions."
-                            return await unified_tool_registry.dispatch(
-                                tool_name,
-                                arguments,
-                                context=self._ctx,
-                                session=session,
-                            )
-
-                    session_executor = _AcpRegistryExecutor(sess_cwd)
-
-                if isinstance(self.unified_loop, UnifiedAgentLoop):
-                    run_loop_target = UnifiedAgentLoop(
-                        llm_client=llm_client,
-                        tool_executor=session_executor,
-                        fallback_client=getattr(self.unified_loop, "fallback_client", None),
-                        max_tool_turns=int(getattr(self.unified_loop, "max_tool_turns", 5) or 5),
-                        max_steps_per_turn=int(getattr(self.unified_loop, "max_steps_per_turn", 12) or 12),
-                        per_turn_timeout_seconds=float(
-                            getattr(self.unified_loop, "per_turn_timeout_seconds", 180.0) or 180.0
-                        ),
-                        settings=settings,
-                        execution_service=getattr(self.unified_loop, "execution_service", None),
-                        guardrail_controller=getattr(self.unified_loop, "guardrail_controller", None),
-                        order_reconciler=getattr(self.unified_loop, "order_reconciler", None),
-                        domain_profile="coding",
-                        task_role=acp_role,
-                    )
-                else:
-                    run_loop_target = self.unified_loop
-
-                raw_model = getattr(llm_client, "model_name", None) or getattr(llm_client, "model", None)
-                raw_prov = getattr(llm_client, "provider_name", None) or getattr(llm_client, "provider", None)
-                model_str = raw_model if isinstance(raw_model, str) else ""
-                prov_str = raw_prov if isinstance(raw_prov, str) else ""
-                compiled = compile_four_block_prompt(
-                    task_role=acp_role,
-                    domain_profile="coding",
-                    task_prompt=prompt,
-                    extra_volatile=[f"Workspace CWD: {sess_cwd}"],
-                    settings=settings,
-                    model_name=model_str,
-                    provider_name=prov_str,
-                    include_skills_index=True,
-                    include_workspace_instructions=True,
-                    workspace_cwd=Path(sess_cwd),
-                )
-                acp_tools = list(
-                    ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(
-                        prompt,
-                        domain="coding",
-                        model_name=model_str or None,
-                        provider_name=prov_str or None,
-                    )
-                )
-
-                messages_payload = compiled.apply_to_messages(prior_history, task_text=prompt)
 
                 emitted_deltas = False
 
@@ -365,8 +312,8 @@ class AcpServer:
                         emitted_deltas = True
                         self.send_notification("text_delta", {"session_id": session_id, "delta": chunk})
 
-                def _acp_approval_cb(action_type: str, action_desc: str, details: Dict[str, Any]) -> bool:
-                    if not getattr(self, "enable_permission_prompts", False):
+                def _acp_approval_cb(action_type: str, _action_desc: str, details: Dict[str, Any]) -> bool:
+                    if not self.enable_permission_prompts:
                         return False
                     t_name = str((details or {}).get("tool_name") or action_type)
                     raw_args = (details or {}).get("args")
@@ -378,42 +325,27 @@ class AcpServer:
                         risk_level=3,
                     )
 
-                run_kwargs: Dict[str, Any] = {
-                    "session": None,
-                    "system_prompt": compiled.system_prompt,
-                    "messages": messages_payload,
-                    "tools": acp_tools,
-                    "stage_name": "acp_ide",
-                    "guard_context": {
-                        "allow_broker_write": False,
-                        "interactive_chat": True,
-                        "task_role": acp_role,
-                        "domain_profile": "coding",
-                        "is_plan_mode": bool(acp_role == "plan_architect"),
-                        "plan_mode": bool(acp_role == "plan_architect"),
-                        "workspace_cwd": sess_cwd,
-                    },
-                    "on_text_delta": _emit_delta,
-                    "cancel_event": cancel_event,
-                }
-                if getattr(self, "enable_permission_prompts", False):
-                    run_kwargs["require_approval"] = True
-                    run_kwargs["approval_callback"] = _acp_approval_cb
+                async def _leased_acp_turn() -> str:
+                    async with self._stream_leases.acquire_lease(
+                        f"acp:{session_id}",
+                        owner="acp_server",
+                        timeout_sec=10.0,
+                        duration_sec=180.0,
+                    ):
+                        return await AgentRuntimeFacade.run_acp_turn(
+                            unified_loop=self.unified_loop,
+                            prompt=prompt,
+                            workspace_cwd=sess_cwd,
+                            prior_history=prior_history,
+                            settings=settings,
+                            plan_mode=bool(getattr(self, "plan_mode", False)),
+                            enable_permission_prompts=self.enable_permission_prompts,
+                            on_text_delta=_emit_delta,
+                            approval_callback=_acp_approval_cb,
+                            cancel_event=cancel_event,
+                        )
 
-                try:
-                    asyncio.get_running_loop()
-                    has_running_loop = True
-                except RuntimeError:
-                    has_running_loop = False
-
-                if has_running_loop:
-                    import concurrent.futures
-
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _acp_pool:
-                        res = _acp_pool.submit(asyncio.run, run_loop_target.run_loop(**run_kwargs)).result()
-                else:
-                    res = asyncio.run(run_loop_target.run_loop(**run_kwargs))
-                final_reply = str(getattr(res, "final_text", "") or "")
+                final_reply = asyncio.run(_leased_acp_turn())
                 if not emitted_deltas:
                     self.send_notification("text_delta", {"session_id": session_id, "delta": final_reply})
                 with self._lock:
@@ -427,29 +359,28 @@ class AcpServer:
                         updated_hist.append({"role": "assistant", "content": final_reply})
                     sess["history"] = updated_hist[-40:]
             else:
-                # Fallback simulated response
                 self.send_notification(
                     "text_delta",
                     {"session_id": session_id, "delta": f"Monika received: {prompt}"},
                 )
 
-            # Emit turn complete notification
             status = "cancelled" if (cancel_event and cancel_event.is_set()) else "completed"
             self.send_notification("turn_complete", {"session_id": session_id, "status": status})
         except Exception as exc:
-            logger.error(f"[ACPServer] Error during prompt processing: {exc}", exc_info=True)
+            logger.error("[ACPServer] Error during prompt processing: %s", exc, exc_info=True)
             self.send_notification(
                 "turn_complete",
-                {"session_id": session_id, "status": "error", "error": str(exc)},
+                {"session_id": session_id, "status": "error", "error": "ACP prompt turn failed"},
             )
         finally:
             with self._lock:
-                self._active_turn_locks.pop(session_id, None)
+                if self._active_turn_locks.get(session_id) is cancel_event:
+                    self._active_turn_locks.pop(session_id, None)
 
     def _handle_cancel(self, req_id: Any, params: Dict[str, Any]) -> None:
         """Signals immediate turn interrupt."""
-        session_id = params.get("session_id", "default")
-        logger.info(f"[ACPServer] Received cancellation request for session: {session_id}")
+        session_id = str(params.get("session_id") or "default")
+        logger.info("[ACPServer] Received cancellation request for session: %s", session_id)
         with self._lock:
             cancel_event = self._active_turn_locks.get(session_id)
             if cancel_event:
@@ -466,11 +397,13 @@ class AcpServer:
             pending["event"].set()
 
     def _handle_permission_response(self, req_id: Any, params: Dict[str, Any]) -> None:
-        """Handles explicit permission confirmation sent by client UI."""
+        """Resolves pending outbound permission_request future and wakes waiting worker."""
         perm_id = params.get("permission_id") or params.get("id") or req_id
-        decision = params.get("decision", "deny")  # allow_once, allow_session, deny
+        decision = params.get("decision", "deny")
         granted = decision in ("allow_once", "allow_session", True)
-        self.send_response(req_id, result={"status": "recorded", "granted": granted})
+        if perm_id is not None:
+            self._handle_client_response(str(perm_id), {"decision": decision, "granted": granted}, None)
+        self.send_response(req_id, result={"status": "recorded", "permission_id": perm_id, "granted": granted})
 
     def request_permission(
         self,
@@ -480,10 +413,7 @@ class AcpServer:
         risk_level: int = 2,
         timeout: float = 30.0,
     ) -> bool:
-        """
-        Sends interactive 'request_permission' request to client IDE/editor.
-        Blocks until client responds or timeout expires.
-        """
+        """Sends interactive 'request_permission' request to client IDE/editor."""
         req_id = self.send_request(
             "request_permission",
             {
@@ -504,11 +434,11 @@ class AcpServer:
             self._pending_client_requests.pop(req_id, None)
 
         if not signaled:
-            logger.warning(f"[ACPServer] Permission request '{req_id}' timed out after {timeout}s.")
+            logger.warning("[ACPServer] Permission request '%s' timed out after %ss.", req_id, timeout)
             return False
 
         if pending["error"]:
-            logger.warning(f"[ACPServer] Permission request '{req_id}' returned error: {pending['error']}")
+            logger.warning("[ACPServer] Permission request '%s' returned error: %s", req_id, pending["error"])
             return False
 
         res = pending["result"]
@@ -519,23 +449,31 @@ class AcpServer:
 
     def run_stdio_loop(self) -> None:
         """Main blocking stdio event loop reading from stdin."""
-        self.enable_permission_prompts = True
-        logger.info("[ACPServer] Listening on stdin for JSON-RPC 2.0 messages...")
-        for line in sys.stdin:
-            self.handle_message(line)
+        logger.info("[ACPServer] Listening on stdin for JSON-RPC 2.0 messages (workspace=%s)...", self.workspace_root)
+        try:
+            for line in sys.stdin:
+                self.handle_message(line)
+        finally:
+            self.shutdown()
 
 
-if __name__ == "__main__":
-    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+def run_acp_stdio(*, workspace_root: Optional[str | Path] = None, require_auth: bool = False) -> int:
+    """Entrypoint for `monika acp` stdio JSON-RPC 2.0 server."""
     from monika.core.config.settings import load_settings
 
     loaded_settings = load_settings()
-    acp_loop = UnifiedAgentLoop(
-        llm_client=None,
+    acp_loop = AgentRuntimeFacade.create_acp_default_loop(loaded_settings)
+    server = AcpServer(
+        unified_loop=acp_loop,
         settings=loaded_settings,
-        domain_profile="coding",
-        task_role="coding_agent",
-        guard_context={"allow_broker_write": False, "domain_profile": "coding"},
+        workspace_root=workspace_root,
+        enable_permission_prompts=True,
     )
-    server = AcpServer(unified_loop=acp_loop, settings=loaded_settings)
+    if not require_auth and not (os.getenv("ACP_AUTH_TOKEN") or os.getenv("DASHBOARD_API_KEY")):
+        server.is_authenticated = True
     server.run_stdio_loop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_acp_stdio())

@@ -445,7 +445,7 @@ def normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict:
             f"Unknown alert action '{raw_dir}'. Rejecting unverified action under Mechanical Fortress Principle."
         )
 
-    # 3. Volume normalization (Fail-Closed)
+    # 3. Volume normalization (Fail-Closed: never fabricate fallback lot size)
     raw_vol = _get_val("volume", "contracts", "lots", "qty", "amount", "order_contracts", default=None)
     if raw_vol is not None:
         try:
@@ -455,10 +455,7 @@ def normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict:
         if volume <= 0:
             raise ValueError("Volume order harus berupa angka positif.")
     else:
-        if direction != "CLOSE":
-            volume = 0.01
-        else:
-            volume = None
+        volume = None
 
     # 4. Price normalization
     raw_price = _get_val("price", "entry_price", "close", default=None)

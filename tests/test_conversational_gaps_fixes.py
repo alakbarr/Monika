@@ -9,7 +9,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from tests.conftest import create_mock_async_session
-from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import (
     OPERATOR_INTERACTIVE_TOOLS,
     CALCULATE_POSITION_SIZE,

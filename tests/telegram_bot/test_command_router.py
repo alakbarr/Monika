@@ -1,7 +1,13 @@
-import pytest
-from unittest.mock import MagicMock, patch
 import os
-from monika.interfaces.telegram.command_router import CommandRouter, CommandType, ParsedCommand
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from monika.interfaces.telegram.command_router import (
+    COMMAND_REGISTRY,
+    CommandRouter,
+    CommandType,
+)
 
 
 class TestCommandRouter:
@@ -24,83 +30,72 @@ class TestCommandRouter:
         assert router2.is_authorized(123)
         assert not router2.is_authorized(456)
 
-    def test_parse_no_message(self):
-        router = CommandRouter(admin_chat_id=123)
-        update = MagicMock()
-        update.message = None
-        assert router.parse(update) is None
-
-        update.message = MagicMock()
-        update.message.text = ""
-        assert router.parse(update) is None
-
-    def test_parse_unauthorized(self):
-        router = CommandRouter(admin_chat_id=123)
-        update = MagicMock()
-        update.message.text = "/status"
-        update.effective_user.id = 999
-        assert router.parse(update) is None
-
-    @patch.dict(os.environ, {"TELEGRAM_ALLOWED_USERS": "", "TELEGRAM_ADMIN_CHAT_ID": ""}, clear=False)
-    def test_parse_known_command(self):
-        router = CommandRouter(admin_chat_id=123)
-        update = MagicMock()
-        update.message.text = "/status"
-        update.effective_user.id = 123
-
-        parsed = router.parse(update)
-        assert parsed is not None
-        assert parsed.command == "status"
-        assert parsed.command_type == CommandType.DIRECT
-        assert not parsed.requires_admin
-        assert parsed.args == []
-
-    @patch.dict(os.environ, {"TELEGRAM_ALLOWED_USERS": "", "TELEGRAM_ADMIN_CHAT_ID": ""}, clear=False)
-    def test_parse_admin_command_allowed(self):
-        router = CommandRouter(admin_chat_id=123)
-        update = MagicMock()
-        update.message.text = "/kill"
-        update.effective_user.id = 123
-
-        parsed = router.parse(update)
-        assert parsed is not None
-        assert parsed.command == "kill"
-        assert parsed.command_type == CommandType.ADMIN
-        assert parsed.requires_admin
-
-    def test_parse_admin_command_denied(self):
+    def test_is_admin(self):
         router = CommandRouter(admin_chat_id=123, allowed_user_ids={123, 456})
-        update = MagicMock()
-        update.message.text = "/kill"
-        update.effective_user.id = 456
+        assert router.is_admin(123) is True
+        assert router.is_admin(456) is False
+        assert router.is_admin(None) is False
 
-        parsed = router.parse(update)
-        assert parsed is not None
-        assert parsed.command == "_unauthorized_admin"
-        assert parsed.requires_admin
-
-    @patch.dict(os.environ, {"TELEGRAM_ALLOWED_USERS": "", "TELEGRAM_ADMIN_CHAT_ID": ""}, clear=False)
-    def test_parse_unknown_command(self):
+    @pytest.mark.asyncio
+    async def test_wrap_handler_blocks_unauthorized(self):
         router = CommandRouter(admin_chat_id=123)
-        update = MagicMock()
-        update.message.text = "/unknown_cmd"
-        update.effective_user.id = 123
+        spec = COMMAND_REGISTRY.get("status")
+        assert spec is not None
 
-        parsed = router.parse(update)
-        assert parsed.command == "chat"
-        assert parsed.command_type == CommandType.CHAT
+        called = False
 
-    @patch.dict(os.environ, {"TELEGRAM_ALLOWED_USERS": "", "TELEGRAM_ADMIN_CHAT_ID": ""}, clear=False)
-    def test_parse_chat(self):
-        router = CommandRouter(admin_chat_id=123)
-        update = MagicMock()
-        update.message.text = "Hello Claude"
-        update.effective_user.id = 123
+        async def _status(_upd, _ctx):
+            nonlocal called
+            called = True
 
-        parsed = router.parse(update)
-        assert parsed.command == "chat"
-        assert parsed.command_type == CommandType.CHAT
-        assert parsed.raw_text == "Hello Claude"
+        class _Bot:
+            def _is_authorized(self, upd):
+                return router.is_authorized(upd.effective_user.id)
+
+            def _is_admin(self, upd):
+                return router.is_admin(upd.effective_user.id)
+
+        guarded = COMMAND_REGISTRY.wrap_handler(_Bot(), spec, _status)
+        upd = MagicMock()
+        upd.effective_user.id = 999
+        await guarded(upd, MagicMock())
+        assert called is False
+
+    @pytest.mark.asyncio
+    async def test_wrap_handler_enforces_admin_only(self):
+        router = CommandRouter(admin_chat_id=123, allowed_user_ids={123, 456})
+        spec = COMMAND_REGISTRY.get("kill")
+        assert spec is not None
+        assert spec.command_type == CommandType.ADMIN
+        assert spec.admin_only is True
+        assert spec.bypass_guards is True
+
+        calls: list[int] = []
+
+        async def _kill(upd, _ctx):
+            calls.append(upd.effective_user.id)
+
+        class _Bot:
+            def _is_authorized(self, upd):
+                return router.is_authorized(upd.effective_user.id)
+
+            def _is_admin(self, upd):
+                return router.is_admin(upd.effective_user.id)
+
+        guarded = COMMAND_REGISTRY.wrap_handler(_Bot(), spec, _kill)
+
+        upd_user = MagicMock()
+        upd_user.effective_user.id = 456
+        upd_user.effective_message = None
+        upd_user.message = MagicMock()
+        upd_user.message.reply_text = AsyncMock()
+        await guarded(upd_user, MagicMock())
+        assert calls == []
+
+        upd_admin = MagicMock()
+        upd_admin.effective_user.id = 123
+        await guarded(upd_admin, MagicMock())
+        assert calls == [123]
 
     def test_build_help_text(self):
         text = CommandRouter.build_help_text()
@@ -119,38 +114,22 @@ class TestCommandRouter:
         kb2 = CommandRouter.build_close_keyboard(999)
         assert kb2.inline_keyboard[0][0].callback_data == "close:999"
 
-    def test_parse_market_intelligence_commands(self):
-        router = CommandRouter(admin_chat_id=123, allowed_user_ids={123})
+    def test_registry_market_intelligence_commands(self):
         for cmd in ["fedwatch", "yields", "fear_greed", "cot"]:
-            update = MagicMock()
-            update.message.text = f"/{cmd}"
-            update.effective_user.id = 123
-            parsed = router.parse(update)
-            assert parsed is not None
-            assert parsed.command == cmd
-            assert parsed.command_type == CommandType.DIRECT
-            assert not parsed.requires_admin
+            spec = COMMAND_REGISTRY.get(cmd)
+            assert spec is not None
+            assert spec.name == cmd
+            assert spec.command_type == CommandType.DIRECT
+            assert not spec.admin_only
 
-    def test_parse_playbook_and_skill_commands(self):
-        router = CommandRouter(admin_chat_id=123, allowed_user_ids={123})
-        # playbooks & crystallized are direct
+    def test_registry_playbook_and_skill_commands(self):
         for cmd in ["playbooks", "crystallized"]:
-            update = MagicMock()
-            update.message.text = f"/{cmd}"
-            update.effective_user.id = 123
-            parsed = router.parse(update)
-            assert parsed is not None
-            assert parsed.command == cmd
-            assert parsed.command_type == CommandType.DIRECT
-            assert not parsed.requires_admin
+            spec = COMMAND_REGISTRY.get(cmd)
+            assert spec is not None
+            assert spec.command_type == CommandType.DIRECT
+            assert not spec.admin_only
 
-        # rollback is admin
-        update = MagicMock()
-        update.message.text = "/rollback eurusd_trend"
-        update.effective_user.id = 123
-        parsed = router.parse(update)
-        assert parsed is not None
-        assert parsed.command == "rollback"
-        assert parsed.args == ["eurusd_trend"]
-        assert parsed.command_type == CommandType.ADMIN
-        assert parsed.requires_admin
+        rb = COMMAND_REGISTRY.get("rollback")
+        assert rb is not None
+        assert rb.command_type == CommandType.ADMIN
+        assert rb.admin_only is True

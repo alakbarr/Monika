@@ -8,7 +8,7 @@ from monika.application.analysis.tools.tools_definitions import PROPOSE_ACTION, 
 
 @pytest.fixture(autouse=True)
 def mock_chat_agent_db_session():
-    with patch("monika.interfaces.telegram.chat_agent.get_session") as mock_get_session:
+    with patch("monika.application.agent.chat_agent.get_session") as mock_get_session:
         mock_sess = create_mock_async_session()
         mock_get_session.return_value.__aenter__.return_value = mock_sess
         yield mock_sess
@@ -19,7 +19,7 @@ async def test_run_tier_deep_research_parallel_workers():
     from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
     settings = {}
-    with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
+    with patch("monika.application.agent.chat_agent.get_client_for_task") as mock_get_client:
         mock_client = MagicMock()
         mock_client.model = "test-model"
         mock_client.model_name = "test-model"
@@ -76,7 +76,7 @@ async def test_run_tier_deep_research_parallel_workers():
 async def test_classify_query_complexity_macro_events():
     """Verify macro event probability queries (including contoh_pertanyaan.md) route to deep_research."""
     settings = {}
-    with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
+    with patch("monika.application.agent.chat_agent.get_client_for_task") as mock_get_client:
         mock_client = AsyncMock()
         mock_get_client.return_value = mock_client
         agent = ChatAgent(settings, 12345)
@@ -139,7 +139,7 @@ async def test_classify_query_complexity_macro_events():
 async def test_is_macro_event_query_and_inject_macro_playbooks():
     """Verify _is_macro_event_query detection and dynamic playbook injection into system prompt."""
     settings = {}
-    with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
+    with patch("monika.application.agent.chat_agent.get_client_for_task") as mock_get_client:
         mock_client = AsyncMock()
         mock_get_client.return_value = mock_client
         agent = ChatAgent(settings, 12345)
@@ -190,7 +190,7 @@ async def test_run_tier_deep_research_synthesizer_tools_and_trading_plan():
     from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
     settings = {}
-    with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
+    with patch("monika.application.agent.chat_agent.get_client_for_task") as mock_get_client:
         mock_client = MagicMock()
         mock_client.model = "test-model"
         mock_client.model_name = "test-model"
@@ -301,7 +301,7 @@ async def test_run_tier_deep_research_synthesizer_tools_and_trading_plan():
 async def test_system_prompt_relaxed_character_limit():
     """Verify _build_system_prompt relaxes <= 3000 chars restriction for deep research / macro event investigations."""
     settings = {}
-    with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
+    with patch("monika.application.agent.chat_agent.get_client_for_task") as mock_get_client:
         mock_client = AsyncMock()
         mock_get_client.return_value = mock_client
         agent = ChatAgent(settings, 12345)

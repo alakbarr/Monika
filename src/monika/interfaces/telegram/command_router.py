@@ -1,243 +1,461 @@
 # ==============================================================================
-# File: telegram_bot/command_router.py
+# File: interfaces/telegram/command_router.py
+# Description: SSOT CommandRegistry, Auth Wrappers, Help Builder & Keyboards
 # ==============================================================================
 
-"""
-Command Router — Telegram Command and Interaction Routing.
+"""Single Source of Truth for Telegram commands, authorization guards, /help text, and keyboards."""
 
-Command Categories:
-1. DIRECT COMMANDS (instant deterministic execution):
-   /start, /status, /positions, /pause, /resume, /kill, etc.
+from __future__ import annotations
 
-2. CHAT MODE (conversational reasoning & interactive QA):
-   Unstructured natural text routed to ChatAgent.
-   Equipped with read-only tools and confirmation-gated mutation actions.
-
-Security & Access Control:
-- Whitelist authorization enforced via ALLOWED_USER_IDS.
-- Unauthorized users silently dropped without disclosure.
-- Critical operations restricted to ADMIN_CHAT_ID.
-"""
-
+import inspect
 import logging
 import os
-from dataclasses import dataclass, field
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
 from enum import Enum
+from functools import wraps
 from typing import Any, Optional
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.constants import ParseMode
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import CommandHandler, ContextTypes
 
 logger = logging.getLogger("TradingAgent.CommandRouter")
 
 
 class CommandType(Enum):
-    DIRECT = "direct"  # Instant rule-based response
-    CHAT = "chat"  # Dispatched to conversational AI agent
-    ADMIN = "admin"  # Restricted administrative command
+    DIRECT = "direct"
+    CHAT = "chat"
+    ADMIN = "admin"
 
 
-@dataclass
-class ParsedCommand:
-    command: str  # e.g., "status", "kill", "chat"
-    args: list[str]  # Arguments following the command name
-    raw_text: str  # Original raw message string
-    command_type: CommandType
-    requires_admin: bool = False
+@dataclass(frozen=True)
+class CommandSpec:
+    """Single Source of Truth metadata for one Telegram slash command."""
+
+    name: str
+    handler_attr: str
+    help_text: str
+    admin_only: bool = False
+    command_type: CommandType = CommandType.DIRECT
+    bypass_guards: bool = False
+    allow_unauthorized: bool = False
+    aliases: tuple[str, ...] = ()
+    menu_description: str = ""
 
 
-# ---------------------------------------------------------------------------
-# Command registry
-# ---------------------------------------------------------------------------
+class CommandRegistry:
+    """Central SSOT registry producing PTB handlers, /help docs, BotCommand menus, and auth wrappers."""
 
-DIRECT_COMMANDS: dict[str, dict] = {
-    "start": {"type": CommandType.DIRECT, "admin_only": False},
-    "help": {"type": CommandType.DIRECT, "admin_only": False},
-    "status": {"type": CommandType.DIRECT, "admin_only": False},
-    "positions": {"type": CommandType.DIRECT, "admin_only": False},
-    "history": {"type": CommandType.DIRECT, "admin_only": False},
-    "brief": {"type": CommandType.DIRECT, "admin_only": False},
-    "risk": {"type": CommandType.DIRECT, "admin_only": False},
-    "vix": {"type": CommandType.DIRECT, "admin_only": False},
-    "tokens": {"type": CommandType.DIRECT, "admin_only": False},
-    # Perintah khusus admin
-    "backtest": {"type": CommandType.ADMIN, "admin_only": True},
-    "pause": {"type": CommandType.ADMIN, "admin_only": True},
-    "resume": {"type": CommandType.ADMIN, "admin_only": True},
-    "kill": {"type": CommandType.ADMIN, "admin_only": True},
-    "close": {"type": CommandType.ADMIN, "admin_only": True},  # /close <ticket>
-    "run": {"type": CommandType.ADMIN, "admin_only": True},  # /run — paksa siklus analisis manual
-    "analysis": {"type": CommandType.DIRECT, "admin_only": False},
-    "pipeline": {"type": CommandType.DIRECT, "admin_only": False},
-    "approve": {"type": CommandType.ADMIN, "admin_only": True},
-    "reject": {"type": CommandType.ADMIN, "admin_only": True},
-    "report": {"type": CommandType.DIRECT, "admin_only": False},
-    "tearsheet": {"type": CommandType.DIRECT, "admin_only": False},
-    "stats": {"type": CommandType.DIRECT, "admin_only": False},
-    "cost": {"type": CommandType.DIRECT, "admin_only": False},
-    "calibration": {"type": CommandType.DIRECT, "admin_only": False},
-    "edge": {"type": CommandType.DIRECT, "admin_only": False},
-    "emergency": {"type": CommandType.ADMIN, "admin_only": True},
-    "intel": {"type": CommandType.DIRECT, "admin_only": False},
-    "research": {"type": CommandType.CHAT, "admin_only": False},
-    "archive_intel": {"type": CommandType.ADMIN, "admin_only": True},
-    "unsuspend": {"type": CommandType.ADMIN, "admin_only": True},
-    "credits": {"type": CommandType.DIRECT, "admin_only": False},
-    "interrupt": {"type": CommandType.DIRECT, "admin_only": False},
-    "resume_proposals": {"type": CommandType.DIRECT, "admin_only": False},
-    "override": {"type": CommandType.ADMIN, "admin_only": True},
-    "regime": {"type": CommandType.DIRECT, "admin_only": False},
-    "audit": {"type": CommandType.DIRECT, "admin_only": False},
-    "closeall": {"type": CommandType.ADMIN, "admin_only": True},
-    "steer": {"type": CommandType.ADMIN, "admin_only": True},
-    "calendar": {"type": CommandType.DIRECT, "admin_only": False},
-    "skills": {"type": CommandType.DIRECT, "admin_only": False},
-    "plugins": {"type": CommandType.DIRECT, "admin_only": False},
-    "plugin_catalog": {"type": CommandType.DIRECT, "admin_only": False},
-    "plugin_install": {"type": CommandType.ADMIN, "admin_only": True},
-    "plugin_uninstall": {"type": CommandType.ADMIN, "admin_only": True},
-    "plugin_toggle": {"type": CommandType.ADMIN, "admin_only": True},
-    "memory": {"type": CommandType.DIRECT, "admin_only": False},
-    "strategies": {"type": CommandType.DIRECT, "admin_only": False},
-    "profile": {"type": CommandType.ADMIN, "admin_only": True},
-    "fuzzy_suggest": {"type": CommandType.DIRECT, "admin_only": False},
-    "risk_deep": {"type": CommandType.DIRECT, "admin_only": False},
-    "approvals": {"type": CommandType.ADMIN, "admin_only": True},
-    "trailing": {"type": CommandType.DIRECT, "admin_only": False},
-    "reconcile": {"type": CommandType.ADMIN, "admin_only": True},
-    "fedwatch": {"type": CommandType.DIRECT, "admin_only": False},
-    "yields": {"type": CommandType.DIRECT, "admin_only": False},
-    "fear_greed": {"type": CommandType.DIRECT, "admin_only": False},
-    "cot": {"type": CommandType.DIRECT, "admin_only": False},
-    "playbooks": {"type": CommandType.DIRECT, "admin_only": False},
-    "rollback": {"type": CommandType.ADMIN, "admin_only": True},
-    "crystallized": {"type": CommandType.DIRECT, "admin_only": False},
-    "model": {"type": CommandType.ADMIN, "admin_only": True},
-    "pair": {"type": CommandType.DIRECT, "admin_only": False},
-    "suspend": {"type": CommandType.ADMIN, "admin_only": True},
-    "macro_weekly": {"type": CommandType.DIRECT, "admin_only": False},
-    "weekly_macro": {"type": CommandType.DIRECT, "admin_only": False},
-    "counterfactual": {"type": CommandType.DIRECT, "admin_only": False},
-    "chronicle": {"type": CommandType.DIRECT, "admin_only": False},
-    "monte_carlo": {"type": CommandType.DIRECT, "admin_only": False},
-    "montecarlo": {"type": CommandType.DIRECT, "admin_only": False},
-    "export_chat": {"type": CommandType.DIRECT, "admin_only": False},
-    "export": {"type": CommandType.DIRECT, "admin_only": False},
-    "undo": {"type": CommandType.DIRECT, "admin_only": False},
-    "backup": {"type": CommandType.ADMIN, "admin_only": True},
-    "stress_test": {"type": CommandType.DIRECT, "admin_only": False},
-    "stresstest": {"type": CommandType.DIRECT, "admin_only": False},
-    "cron": {"type": CommandType.ADMIN, "admin_only": True},
-    "cancel": {"type": CommandType.ADMIN, "admin_only": True},
-    "reset": {"type": CommandType.ADMIN, "admin_only": False},
-    "clear_session": {"type": CommandType.ADMIN, "admin_only": False},
-    "new": {"type": CommandType.ADMIN, "admin_only": False},
-    "account": {"type": CommandType.DIRECT, "admin_only": False},
-    "tasks": {"type": CommandType.DIRECT, "admin_only": False},
-    "debate": {"type": CommandType.DIRECT, "admin_only": False},
-    "orders": {"type": CommandType.DIRECT, "admin_only": False},
-    "chart": {"type": CommandType.DIRECT, "admin_only": False},
-    "smc": {"type": CommandType.DIRECT, "admin_only": False},
-    "factors": {"type": CommandType.DIRECT, "admin_only": False},
-    "alpha": {"type": CommandType.DIRECT, "admin_only": False},
+    def __init__(self, specs: tuple[CommandSpec, ...]) -> None:
+        self._specs: tuple[CommandSpec, ...] = specs
+        self._by_name: dict[str, CommandSpec] = {}
+        for spec in specs:
+            self._by_name[spec.name] = spec
+            for alias in spec.aliases:
+                self._by_name[alias] = spec
+
+    @property
+    def specs(self) -> tuple[CommandSpec, ...]:
+        return self._specs
+
+    def get(self, name: str) -> Optional[CommandSpec]:
+        return self._by_name.get(name.lower().lstrip("/"))
+
+    def build_direct_commands_map(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for name, spec in self._by_name.items():
+            out[name] = {
+                "type": spec.command_type,
+                "admin_only": spec.admin_only,
+                "bypass_guards": spec.bypass_guards,
+            }
+        return out
+
+    def build_command_help_map(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for spec in self._specs:
+            if spec.help_text:
+                out[spec.name] = spec.help_text
+        out["(any text)"] = "[Chat] Diskusi dengan asisten AI terkait pasar dan trading"
+        return out
+
+    def build_bot_commands(self) -> list[BotCommand]:
+        cmds: list[BotCommand] = []
+        for spec in self._specs:
+            if spec.menu_description:
+                cmds.append(BotCommand(spec.name, spec.menu_description[:256]))
+        return cmds
+
+    @staticmethod
+    def wrap_handler(
+        bot: Any,
+        spec: CommandSpec,
+        raw_handler: Callable[[Update, ContextTypes.DEFAULT_TYPE], Coroutine[Any, Any, Any]],
+    ) -> Callable[[Update, ContextTypes.DEFAULT_TYPE], Coroutine[Any, Any, Any]]:
+        """Enforce authorization & admin RBAC automatically around every registered handler."""
+
+        @wraps(raw_handler)
+        async def _guarded(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Any:
+            if not spec.allow_unauthorized:
+                is_auth_fn = getattr(bot, "_is_authorized", None)
+                if callable(is_auth_fn) and not is_auth_fn(update):
+                    reject_fn = getattr(bot, "_reject_unauthorized", None)
+                    if callable(reject_fn):
+                        maybe_coro = reject_fn(update)
+                        if inspect.isawaitable(maybe_coro):
+                            return await maybe_coro
+                    return None
+                if spec.admin_only:
+                    is_admin_fn = getattr(bot, "_is_admin", None)
+                    if callable(is_admin_fn) and not is_admin_fn(update):
+                        msg = getattr(update, "effective_message", None) or getattr(update, "message", None)
+                        if msg is not None:
+                            await msg.reply_text("Forbidden: Perintah ini khusus Administrator.")
+                        return None
+            return await raw_handler(update, ctx)
+
+        return _guarded
+
+    def register_ptb_handlers(self, app: Any, bot: Any) -> int:
+        """Register every CommandSpec and alias onto the PTB Application with RBAC wrappers."""
+        registered = 0
+        for spec in self._specs:
+            raw_handler = getattr(bot, spec.handler_attr, None)
+            if raw_handler is None:
+                logger.warning("[CommandRegistry] Missing handler '%s' on %s", spec.handler_attr, type(bot).__name__)
+                continue
+            wrapped = self.wrap_handler(bot, spec, raw_handler)
+            for cmd_name in (spec.name, *spec.aliases):
+                app.add_handler(CommandHandler(cmd_name, wrapped))
+                registered += 1
+        return registered
+
+
+DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
+    CommandSpec("start", "_cmd_start", "", menu_description="Mulai & cek status bot"),
+    CommandSpec("help", "_cmd_help", "", menu_description="Tampilkan daftar perintah"),
+    CommandSpec(
+        "status",
+        "_cmd_status",
+        "[Status] Tampilkan status agent, posisi aktif, dan state risiko",
+        menu_description="Status agent & risiko",
+    ),
+    CommandSpec(
+        "positions",
+        "_cmd_positions",
+        "[Posisi] Daftar semua posisi terbuka beserta PnL",
+        menu_description="Daftar posisi terbuka",
+    ),
+    CommandSpec("brief", "_cmd_brief", "[Brief] Ringkasan fundamental terkini dari analisis AI"),
+    CommandSpec("analysis", "_cmd_analysis", "[Analisis] Analisis terkini untuk simbol: /analysis <symbol>"),
+    CommandSpec("pipeline", "_cmd_pipeline", "[Pipeline] Ringkasan alur graf DAG LangGraph dan status node pipeline"),
+    CommandSpec("history", "_cmd_history", "[Riwayat] 10 aktivitas terakhir"),
+    CommandSpec(
+        "risk",
+        "_cmd_risk",
+        "[Risiko] Status risiko terkini (PnL harian, drawdown)",
+        menu_description="Telemetry risiko harian",
+    ),
+    CommandSpec("vix", "_cmd_vix", "[VIX] Data VIX terkini"),
+    CommandSpec("tokens", "_cmd_tokens", "[Token] Penggunaan token API AI hari ini"),
+    CommandSpec("report", "_cmd_report", "[Laporan] Ringkasan mingguan PnL dan performa"),
+    CommandSpec(
+        "tearsheet", "_cmd_tearsheet", "[Tearsheet] Institutional quant tearsheet & risk metrics: /tearsheet [days]"
+    ),
+    CommandSpec("stats", "_cmd_stats", "[Statistik] Statistik performa paper trading"),
+    CommandSpec("cost", "_cmd_cost", "[Biaya] Laporan biaya API dan proyeksi bulanan"),
+    CommandSpec("credits", "_cmd_credits", "[Credits] Cek status saldo dan sisa kredit OpenRouter / LLM"),
+    CommandSpec("edge", "_cmd_edge", "[Edge] Metrik statistical edge dan scoring aset"),
+    CommandSpec("calibration", "_cmd_calibration", "[Kalibrasi] Status kalibrasi dan batas kepercayaan"),
+    CommandSpec("intel", "_cmd_intel", "[Intel] Daftar intelijen pasar aktif yang disimpan operator"),
+    CommandSpec(
+        "archive_intel",
+        "_cmd_archive_intel",
+        "[Admin] Arsipkan intelijen pasar berdasarkan ID: /archive_intel <id>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec("regime", "_cmd_regime", "[Rezim] Deteksi rezim makro dan volatilitas terkini"),
+    CommandSpec("audit", "_cmd_audit", "[Audit] Jejak audit penalaran trade: /audit <ticket>"),
+    CommandSpec(
+        "pause",
+        "_cmd_pause",
+        "[Admin] Pause eksekusi trading baru",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+        bypass_guards=True,
+    ),
+    CommandSpec(
+        "resume", "_cmd_resume", "[Admin] Resume eksekusi trading", admin_only=True, command_type=CommandType.ADMIN
+    ),
+    CommandSpec(
+        "suspend",
+        "_cmd_suspend",
+        "[Admin] Tangguhkan simbol trading: /suspend <symbol> <durasi> [alasan]",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "unsuspend",
+        "_cmd_unsuspend",
+        "[Admin] Buka blokir aset tersuspensi: /unsuspend <symbol|all>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "kill",
+        "_cmd_kill",
+        "[Admin] DARURAT: Tutup semua posisi segera",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+        bypass_guards=True,
+        menu_description="Emergency Kill-Switch",
+    ),
+    CommandSpec(
+        "emergency",
+        "_cmd_emergency",
+        "[Admin] Mode darurat dan evaluasi risiko sistem",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+        bypass_guards=True,
+    ),
+    CommandSpec(
+        "close",
+        "_cmd_close",
+        "[Admin] Tutup posisi tertentu: /close <ticket>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "closeall",
+        "_cmd_closeall",
+        "[Close All] Tutup seluruh posisi aktif",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+        bypass_guards=True,
+    ),
+    CommandSpec(
+        "override",
+        "_cmd_override",
+        "[Override] Ubah parameter risiko (misal: /override max_risk 1.5)",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "run", "_cmd_run", "[Admin] Paksa eksekusi siklus analisis", admin_only=True, command_type=CommandType.ADMIN
+    ),
+    CommandSpec(
+        "backtest",
+        "_cmd_backtest",
+        "[Admin] Jalankan historical backtest: /backtest <days>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "approvals",
+        "_cmd_approvals",
+        "[Admin] Daftar antrian trade & system approval proposal pending",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "approve",
+        "_cmd_approve",
+        "[Admin] Eksekusi proposal trade: /approve <analysis_id>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "reject",
+        "_cmd_reject",
+        "[Admin] Tolak proposal trade: /reject <analysis_id>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "steer",
+        "_cmd_steer",
+        "[Admin] Pandu analisis in-flight secara real-time: /steer <symbol> <instruksi>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "interrupt", "_cmd_interrupt", "[Interrupt] Hentikan eksekusi AI turn yang sedang berjalan", bypass_guards=True
+    ),
+    CommandSpec("resume_proposals", "_cmd_resume_proposals", "[Proposals] Aktifkan kembali auto-proposals trade"),
+    CommandSpec("calendar", "_cmd_calendar", "[Kalender] Event ekonomi makro mendatang: /calendar [currency]"),
+    CommandSpec("skills", "_cmd_skills", "[Skills] Daftar autonomous skills & playbooks AI yang terdaftar"),
+    CommandSpec("plugins", "_cmd_plugins", "[Plugins] Daftar plugin & interaktif ON/OFF toggle keyboard"),
+    CommandSpec("plugin_catalog", "_cmd_plugin_catalog", "[Katalog] Marketplace & install plugin resmi/komunitas"),
+    CommandSpec(
+        "plugin_install",
+        "_cmd_plugin_install",
+        "[Admin] Install plugin via pip: /plugin_install <pkg_name>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "plugin_uninstall",
+        "_cmd_plugin_uninstall",
+        "[Admin] Uninstall plugin: /plugin_uninstall <pkg_name>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "plugin_toggle",
+        "_cmd_plugin_toggle",
+        "[Admin] Toggle aktif/nonaktif plugin: /plugin_toggle <id>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec("memory", "_cmd_memory", "[Memory] Cari atau tampilkan refleksi & pelajaran trading: /memory [query]"),
+    CommandSpec(
+        "strategies", "_cmd_strategies", "[Strategi] Daftar profil & strategi kuantitatif aktif (Core + Playbooks)"
+    ),
+    CommandSpec(
+        "profile",
+        "_cmd_profile",
+        "[Admin] Pilih profil strategi quant (/profile [a|b|c|ai_only] [hybrid|quant_profile])",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec("risk_deep", "_cmd_risk_deep", "[Risk Deep] Evaluasi 22-point deterministic scorecard & token budget"),
+    CommandSpec(
+        "trailing",
+        "_cmd_trailing",
+        "[Trailing] Status & override trailing stop ATR posisi aktif (Admin)",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "reconcile",
+        "_cmd_reconcile",
+        "[Admin] Rekonsiliasi sinkronisasi posisi MT5 vs Database",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec("fedwatch", "_cmd_fedwatch", "[FedWatch] Probabilitas keputusan suku bunga FOMC (CME FedWatch)"),
+    CommandSpec("yields", "_cmd_yields", "[Yields] Kurva yield US Treasury & 2s10s spread inversion"),
+    CommandSpec(
+        "macro_weekly",
+        "_cmd_macro_weekly",
+        "[Macro] Ringkasan rilis makro ekonomi mingguan: /macro_weekly [days]",
+        aliases=("weekly_macro",),
+    ),
+    CommandSpec("fear_greed", "_cmd_fear_greed", "[Fear & Greed] Sentimen pasar dan klasifikasi (Alternative.me)"),
+    CommandSpec("cot", "_cmd_cot", "[COT] Positioning institusional CFTC Commitments of Traders: /cot [market_code]"),
+    CommandSpec("playbooks", "_cmd_playbooks", "[Playbooks] Status FSM, win rate, dan cooldown playbooks"),
+    CommandSpec(
+        "rollback",
+        "_cmd_rollback",
+        "[Rollback] 1-click rollback playbook ke versi sebelumnya: /rollback <name>",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "crystallized", "_cmd_crystallized", "[Crystallized] Daftar skill procedural hasil closed-loop learning"
+    ),
+    CommandSpec(
+        "cron",
+        "_cmd_cron",
+        "[Cron] Jadwal tugas otomatis & cron expressions: /cron",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "counterfactual",
+        "_cmd_counterfactual",
+        "[Counterfactual] Simulasi trade 'what-if' bila SL/TP berbeda: /counterfactual <id>",
+    ),
+    CommandSpec(
+        "chronicle", "_cmd_chronicle", "[Chronicle] Narasi ringkasan pasar bulanan historis: /chronicle [month] [year]"
+    ),
+    CommandSpec(
+        "monte_carlo",
+        "_cmd_monte_carlo",
+        "[Monte Carlo] Simulasi risiko drawdown & ruin bootstrap 1,000 run",
+        aliases=("montecarlo",),
+    ),
+    CommandSpec(
+        "export_chat",
+        "_cmd_export_chat",
+        "[Export] Ekspor riwayat percakapan format ShareGPT JSON",
+        aliases=("export",),
+    ),
+    CommandSpec("undo", "_cmd_undo", "[Undo] Hapus giliran obrolan terakhir dari konteks AI"),
+    CommandSpec(
+        "reset",
+        "_cmd_reset",
+        "[Reset] Bersihkan riwayat chat dan reset memori sesi obrolan: /reset",
+        command_type=CommandType.ADMIN,
+        aliases=("clear_session", "new"),
+    ),
+    CommandSpec(
+        "backup",
+        "_cmd_backup",
+        "[Admin] Buat snapshot backup database manual: /backup",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "stress_test",
+        "_cmd_stress_test",
+        "[Stress Test] Uji ketahanan feed & spread ekstrem: /stress_test [symbol]",
+        aliases=("stresstest",),
+    ),
+    CommandSpec(
+        "model",
+        "_cmd_model",
+        "[Model] Model routing hot-swap: /model [set <role> <model>|reset]",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "pair", "_cmd_pair", "[Pair] Pairing DM Telegram dengan Monika via kode OTP konsol", allow_unauthorized=True
+    ),
+    CommandSpec("cancel", "_cmd_cancel", "", admin_only=True, command_type=CommandType.ADMIN),
+    CommandSpec("account", "_cmd_account", "[Account] Ringkasan akun broker MT5 & margin"),
+    CommandSpec("tasks", "_cmd_tasks", "[Tasks] Status antrian background task"),
+    CommandSpec("debate", "_cmd_debate", "[Debate] Ringkasan argumen bull/bear & verdict terakhir"),
+    CommandSpec("chart", "_cmd_chart", "[Chart] Buat grafik candlestick OHLCV teknikal: /chart <simbol> [timeframe]"),
+    CommandSpec("smc", "_cmd_smc", "[SMC] Visualisasi zona Smart Money Concepts (OB & FVG): /smc <simbol> [timeframe]"),
+    CommandSpec("orders", "_cmd_orders", "[Orders] Daftar pending order MT5 aktif & tombol pembatalan"),
+    CommandSpec(
+        "factors", "_cmd_factors", "[Factors] Rincian faktor konfluensi dan scoring multi-timeframe: /factors <simbol>"
+    ),
+    CommandSpec("alpha", "_cmd_alpha", "[Alpha] Evaluasi sinyal Alpha Zoo kuantitatif: /alpha <simbol> <factor_name>"),
+    # Chat-routed model hint aliases
+    CommandSpec(
+        "research",
+        "_handle_chat",
+        "[Research] Riset mendalam ad-hoc & intelijen pasar: /research <topik>",
+        command_type=CommandType.CHAT,
+    ),
+    CommandSpec(
+        "fast",
+        "_handle_chat",
+        "",
+        command_type=CommandType.CHAT,
+        aliases=("quick", "medium", "mid", "analyze", "analisis"),
+    ),
+)
+
+COMMAND_REGISTRY = CommandRegistry(DEFAULT_COMMAND_SPECS)
+DIRECT_COMMANDS: dict[str, dict[str, Any]] = {
+    **COMMAND_REGISTRY.build_direct_commands_map(),
+    "fuzzy_suggest": {"type": CommandType.DIRECT, "admin_only": False, "bypass_guards": False},
 }
-
-COMMAND_HELP: dict[str, str] = {
-    "status": "[Status] Tampilkan status agent, posisi aktif, dan state risiko",
-    "positions": "[Posisi] Daftar semua posisi terbuka beserta PnL",
-    "brief": "[Brief] Ringkasan fundamental terkini dari analisis AI",
-    "analysis": "[Analisis] Analisis terkini untuk simbol: /analysis <symbol>",
-    "model": "[Model] Model routing hot-swap: /model [set <role> <model>|reset]",
-    "reset": "[Reset] Bersihkan riwayat chat dan reset memori sesi obrolan: /reset",
-    "pair": "[Pair] Pairing DM Telegram dengan Monika via kode OTP konsol",
-    "pipeline": "[Pipeline] Ringkasan alur graf DAG LangGraph dan status node pipeline",
-    "history": "[Riwayat] 10 aktivitas terakhir",
-    "risk": "[Risiko] Status risiko terkini (PnL harian, drawdown)",
-    "risk_deep": "[Risk Deep] Evaluasi 22-point deterministic scorecard & token budget",
-    "regime": "[Rezim] Deteksi rezim makro dan volatilitas terkini",
-    "override": "[Override] Ubah parameter risiko (misal: /override max_risk 1.5)",
-    "audit": "[Audit] Jejak audit penalaran trade: /audit <ticket>",
-    "closeall": "[Close All] Tutup seluruh posisi aktif",
-    "vix": "[VIX] Data VIX terkini",
-    "tokens": "[Token] Penggunaan token API AI hari ini",
-    "credits": "[Credits] Cek status saldo dan sisa kredit OpenRouter / LLM",
-    "intel": "[Intel] Daftar intelijen pasar aktif yang disimpan operator",
-    "research": "[Research] Riset mendalam ad-hoc & intelijen pasar: /research <topik>",
-    "archive_intel": "[Admin] Arsipkan intelijen pasar berdasarkan ID: /archive_intel <id>",
-    "pause": "[Admin] Pause eksekusi trading baru",
-    "resume": "[Admin] Resume eksekusi trading",
-    "suspend": "[Admin] Tangguhkan simbol trading: /suspend <symbol> <durasi> [alasan]",
-    "unsuspend": "[Admin] Buka blokir aset tersuspensi: /unsuspend <symbol|all>",
-    "backup": "[Admin] Buat snapshot backup database manual: /backup",
-    "kill": "[Admin] DARURAT: Tutup semua posisi segera",
-    "close": "[Admin] Tutup posisi tertentu: /close <ticket>",
-    "run": "[Admin] Paksa eksekusi siklus analisis",
-    "backtest": "[Admin] Jalankan historical backtest: /backtest <days>",
-    "approvals": "[Admin] Daftar antrian trade & system approval proposal pending",
-    "approve": "[Admin] Eksekusi proposal trade: /approve <analysis_id>",
-    "reject": "[Admin] Tolak proposal trade: /reject <analysis_id>",
-    "steer": "[Admin] Pandu analisis in-flight secara real-time: /steer <symbol> <instruksi>",
-    "trailing": "[Trailing] Status trailing stop ATR & breakeven posisi aktif",
-    "reconcile": "[Admin] Rekonsiliasi sinkronisasi posisi MT5 vs Database",
-    "report": "[Laporan] Ringkasan mingguan PnL dan performa",
-    "tearsheet": "[Tearsheet] Institutional quant tearsheet & risk metrics: /tearsheet [days]",
-    "stats": "[Statistik] Statistik performa paper trading",
-    "cost": "[Biaya] Laporan biaya API dan proyeksi bulanan",
-    "calibration": "[Kalibrasi] Status kalibrasi dan batas kepercayaan",
-    "edge": "[Edge] Metrik statistical edge dan scoring aset",
-    "emergency": "[Admin] Mode darurat dan evaluasi risiko sistem",
-    "interrupt": "[Interrupt] Hentikan eksekusi AI turn yang sedang berjalan",
-    "resume_proposals": "[Proposals] Aktifkan kembali auto-proposals trade",
-    "calendar": "[Kalender] Event ekonomi makro mendatang: /calendar [currency]",
-    "macro_weekly": "[Macro] Ringkasan rilis makro ekonomi mingguan: /macro_weekly [days]",
-    "fedwatch": "[FedWatch] Probabilitas keputusan suku bunga FOMC (CME FedWatch)",
-    "yields": "[Yields] Kurva yield US Treasury & 2s10s spread inversion",
-    "fear_greed": "[Fear & Greed] Sentimen pasar dan klasifikasi (Alternative.me)",
-    "cot": "[COT] Positioning institusional CFTC Commitments of Traders: /cot [market_code]",
-    "skills": "[Skills] Daftar autonomous skills & playbooks AI yang terdaftar",
-    "plugins": "[Plugins] Daftar plugin & interaktif ON/OFF toggle keyboard",
-    "plugin_catalog": "[Katalog] Marketplace & install plugin resmi/komunitas",
-    "plugin_install": "[Admin] Install plugin via pip: /plugin_install <pkg_name>",
-    "plugin_uninstall": "[Admin] Uninstall plugin: /plugin_uninstall <pkg_name>",
-    "plugin_toggle": "[Admin] Toggle aktif/nonaktif plugin: /plugin_toggle <id>",
-    "memory": "[Memory] Cari atau tampilkan refleksi & pelajaran trading: /memory [query]",
-    "strategies": "[Strategi] Daftar profil & strategi kuantitatif aktif (Core + Playbooks)",
-    "profile": "[Admin] Pilih profil strategi quant (/profile [a|b|c|ai_only] [hybrid|quant_profile])",
-    "playbooks": "[Playbooks] Status FSM, win rate, dan cooldown playbooks",
-    "rollback": "[Rollback] 1-click rollback playbook ke versi sebelumnya: /rollback <name>",
-    "crystallized": "[Crystallized] Daftar skill procedural hasil closed-loop learning",
-    "counterfactual": "[Counterfactual] Simulasi trade 'what-if' bila SL/TP berbeda: /counterfactual <id>",
-    "chronicle": "[Chronicle] Narasi ringkasan pasar bulanan historis: /chronicle [month] [year]",
-    "monte_carlo": "[Monte Carlo] Simulasi risiko drawdown & ruin bootstrap 1,000 run",
-    "stress_test": "[Stress Test] Uji ketahanan feed & spread ekstrem: /stress_test [symbol]",
-    "export_chat": "[Export] Ekspor riwayat percakapan format ShareGPT JSON",
-    "undo": "[Undo] Hapus giliran obrolan terakhir dari konteks AI",
-    "cron": "[Cron] Jadwal tugas otomatis & cron expressions: /cron",
-    "orders": "[Orders] Daftar pending order MT5 aktif & tombol pembatalan",
-    "chart": "[Chart] Buat grafik candlestick OHLCV teknikal: /chart <simbol> [timeframe]",
-    "smc": "[SMC] Visualisasi zona Smart Money Concepts (OB & FVG): /smc <simbol> [timeframe]",
-    "factors": "[Factors] Rincian faktor konfluensi dan scoring multi-timeframe: /factors <simbol>",
-    "alpha": "[Alpha] Evaluasi sinyal Alpha Zoo kuantitatif: /alpha <simbol> <factor_name>",
-    "(any text)": "[Chat] Diskusi dengan asisten AI terkait pasar dan trading",
-}
+COMMAND_HELP: dict[str, str] = COMMAND_REGISTRY.build_command_help_map()
 
 
 class CommandRouter:
-    """
-    Parser dan router pesan Telegram.
-
-    Penggunaan:
-        router = CommandRouter(admin_chat_id=int, allowed_user_ids=set)
-        parsed = router.parse(update)
-        if not parsed:
-            return  # unauthorized
-    """
+    """Authorization guard, SSOT help renderer, and Telegram inline keyboard factory."""
 
     def __init__(
         self,
         admin_chat_id: Optional[int] = None,
         allowed_user_ids: Optional[set[int]] = None,
-    ):
+    ) -> None:
         raw_admin = admin_chat_id or os.getenv("TELEGRAM_ADMIN_CHAT_ID")
         self.admin_chat_id: Optional[int] = int(raw_admin) if raw_admin else None
 
@@ -250,12 +468,11 @@ class CommandRouter:
                 raw_allowed = set()
         self.allowed_user_ids: set[int] = raw_allowed
 
-        # If no whitelist set, default to admin only
         if self.admin_chat_id and not self.allowed_user_ids:
             self.allowed_user_ids = {self.admin_chat_id}
 
     def is_authorized(self, user_id: int) -> bool:
-        """Cek apakah user diizinkan mengakses bot (whitelist atau paired DM)."""
+        """Return True if user_id is in whitelist or completed out-of-band pairing."""
         if self.allowed_user_ids and user_id in self.allowed_user_ids:
             return True
         try:
@@ -268,86 +485,8 @@ class CommandRouter:
         return False
 
     def is_admin(self, user_id: int) -> bool:
-        """Cek apakah user adalah admin."""
+        """Return True if user_id matches TELEGRAM_ADMIN_CHAT_ID."""
         return self.admin_chat_id is not None and user_id == self.admin_chat_id
-
-    def parse(self, update: Update) -> Optional[ParsedCommand]:
-        """
-        Mengurai update Telegram menjadi objek ParsedCommand.
-        Returns None jika user tidak terotorisasi.
-        """
-        if not update.message or not update.message.text:
-            return None
-
-        if not update.effective_user:
-            return None
-
-        user_id = update.effective_user.id
-        raw_text = update.message.text.strip()
-
-        # Izinkan /pair tanpa syarat otorisasi awal agar stranger dapat memverifikasi kode OTP konsol
-        is_pairing_attempt = raw_text.startswith("/pair")
-
-        if not self.is_authorized(user_id) and not is_pairing_attempt:
-            logger.warning(f"Unauthorized access attempt from user_id={user_id}")
-            return None
-
-        # Parsing command '/' (slash command)
-        if raw_text.startswith("/"):
-            parts = raw_text.lstrip("/").split()
-            cmd = parts[0].lower().split("@")[0]  # hapus suffix @BotName
-            args = parts[1:] if len(parts) > 1 else []
-
-            info = DIRECT_COMMANDS.get(cmd)
-            if info is None:
-                from monika.interfaces.telegram.fuzzy_router import FuzzyCommandRouter
-
-                fuzzy_router = FuzzyCommandRouter()
-                matched_def, suggestions = fuzzy_router.resolve(cmd)
-                if matched_def and matched_def.command in DIRECT_COMMANDS:
-                    cmd = matched_def.command
-                    info = DIRECT_COMMANDS[cmd]
-                elif suggestions:
-                    return ParsedCommand(
-                        command="fuzzy_suggest",
-                        args=suggestions,
-                        raw_text=raw_text,
-                        command_type=CommandType.DIRECT,
-                    )
-                else:
-                    return ParsedCommand(
-                        command="chat",
-                        args=[],
-                        raw_text=raw_text,
-                        command_type=CommandType.CHAT,
-                    )
-
-            # Pengecekan khusus admin
-            requires_admin = info.get("admin_only", False)
-            if requires_admin and not self.is_admin(user_id):
-                return ParsedCommand(
-                    command="_unauthorized_admin",
-                    args=[],
-                    raw_text=raw_text,
-                    command_type=CommandType.DIRECT,
-                    requires_admin=True,
-                )
-
-            return ParsedCommand(
-                command=cmd,
-                args=args,
-                raw_text=raw_text,
-                command_type=info["type"],
-                requires_admin=requires_admin,
-            )
-
-        # Teks biasa → obrolan asisten AI (chat)
-        return ParsedCommand(
-            command="chat",
-            args=[],
-            raw_text=raw_text,
-            command_type=CommandType.CHAT,
-        )
 
     @staticmethod
     def build_help_text() -> str:
@@ -395,3 +534,15 @@ class CommandRouter:
                 ]
             ]
         )
+
+
+__all__ = [
+    "COMMAND_HELP",
+    "COMMAND_REGISTRY",
+    "CommandRegistry",
+    "CommandRouter",
+    "CommandSpec",
+    "CommandType",
+    "DEFAULT_COMMAND_SPECS",
+    "DIRECT_COMMANDS",
+]

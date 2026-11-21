@@ -1935,29 +1935,15 @@ Monika/
 │       │   │   │   └── websocket.py
 │       │   │   ├── __init__.py
 │       │   │   ├── api.py
-│       │   │   ├── log_streamer.py
 │       │   │   ├── rbac.py
 │       │   │   ├── schemas.py
 │       │   │   └── ws_ticket.py
 │       │   ├── gateway/
-│       │   │   ├── platforms/
-│       │   │   │   ├── __init__.py
-│       │   │   │   ├── discord_adapter.py
-│       │   │   │   ├── slack_adapter.py
-│       │   │   │   ├── telegram_adapter.py
-│       │   │   │   └── webhook_adapter.py
 │       │   │   ├── __init__.py
 │       │   │   ├── acp_server.py
 │       │   │   ├── api_server.py
-│       │   │   ├── bot_loop_guard.py
-│       │   │   ├── channel_router.py
-│       │   │   ├── delivery_ledger.py
-│       │   │   ├── omnichannel_router.py
 │       │   │   ├── omnichannel_streamer.py
 │       │   │   ├── pairing.py
-│       │   │   ├── platform_base.py
-│       │   │   ├── stream_consumer.py
-│       │   │   ├── turn_lease.py
 │       │   │   └── webhook_ingress.py
 │       │   ├── telegram/
 │       │   │   ├── formatters/
@@ -1971,19 +1957,10 @@ Monika/
 │       │   │   │   ├── media_handlers.py
 │       │   │   │   ├── system_commands.py
 │       │   │   │   └── trading_commands.py
-│       │   │   ├── routers/
-│       │   │   │   ├── __init__.py
-│       │   │   │   ├── admin_router.py
-│       │   │   │   ├── market_router.py
-│       │   │   │   ├── quant_router.py
-│       │   │   │   ├── risk_router.py
-│       │   │   │   └── trading_router.py
 │       │   │   ├── __init__.py
 │       │   │   ├── base.py
 │       │   │   ├── bot.py
 │       │   │   ├── chat_agent.py
-│       │   │   ├── chat_compaction.py
-│       │   │   ├── chat_tool_router.py
 │       │   │   ├── command_router.py
 │       │   │   ├── fuzzy_router.py
 │       │   │   ├── message_formatter.py
@@ -1999,9 +1976,6 @@ Monika/
 │   │   ├── icons.svg
 │   │   └── mobius-master.svg
 │   ├── src/
-│   │   ├── assets/
-│   │   │   ├── react.svg
-│   │   │   └── vite.svg
 │   │   ├── components/
 │   │   │   ├── charts/
 │   │   │   │   ├── candlestick/
@@ -2027,8 +2001,7 @@ Monika/
 │   │   │   │   ├── GlobalStatusBar.tsx
 │   │   │   │   ├── Header.tsx
 │   │   │   │   ├── MobileNavDrawer.tsx
-│   │   │   │   ├── navigation.ts
-│   │   │   │   └── Sidebar.tsx
+│   │   │   │   └── navigation.ts
 │   │   │   ├── panels/
 │   │   │   │   ├── config/
 │   │   │   │   │   ├── ConfigDiffModal.tsx
@@ -2080,16 +2053,13 @@ Monika/
 │   │   │       ├── ErrorBoundary.tsx
 │   │   │       ├── Icons.tsx
 │   │   │       ├── KeyboardShortcutsPanel.tsx
-│   │   │       ├── LedgerTable.tsx
 │   │   │       ├── ManualOrderDrawer.tsx
 │   │   │       ├── MarkdownRenderer.tsx
-│   │   │       ├── MetricCard.tsx
 │   │   │       ├── MonikaInfiniteIcon.tsx
 │   │   │       ├── SegmentedProgressBar.tsx
 │   │   │       ├── Skeleton.tsx
 │   │   │       ├── StatusIndicator.tsx
 │   │   │       ├── ThemeToggle.tsx
-│   │   │       ├── TickerTape.tsx
 │   │   │       ├── TypewriterButton.tsx
 │   │   │       ├── VuMeter.tsx
 │   │   │       ├── WeekendGapBanner.tsx
@@ -2707,7 +2677,8 @@ Monika/
 │   │   └── test_workspace_chart_service.py
 │   ├── interfaces/
 │   │   ├── test_design_token_drift.py
-│   │   └── test_wave0_safety_and_graduation_ssot.py
+│   │   ├── test_wave0_safety_and_graduation_ssot.py
+│   │   └── test_wave1_security_hardening.py
 │   ├── llm/
 │   │   ├── test_cache_warmer_integration.py
 │   │   ├── test_chat_cache_invariance.py
@@ -3418,4 +3389,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 319 | **Total Tracked Files**: 3069
+**Total Tracked Directories**: 316 | **Total Tracked Files**: 3043

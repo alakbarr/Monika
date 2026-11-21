@@ -21,23 +21,22 @@ import secrets
 import time
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from monika.application.services.agent_runtime_service import AgentRuntimeFacade
 from monika.core.security.http_auth import resolve_client_locality
+from monika.core.streaming.bot_loop_guard import BotLoopGuard
+from monika.core.streaming.session_keys import SessionSource, build_session_key
+from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
 from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, resolve_role
 
 logger = logging.getLogger("TradingAgent.Gateway.ApiServer")
 
 gateway_router = APIRouter(tags=["Gateway & Ingress"])
-
-app = FastAPI(
-    title="Monika AI Trading Agent API Server",
-    description="OpenAI-compatible inference and quantitative trading API server.",
-    version="2.0.0",
-)
+_api_loop_guard = BotLoopGuard()
 
 _allowed_origins_raw = os.getenv("GATEWAY_ALLOWED_ORIGINS") or os.getenv("DASHBOARD_ALLOWED_ORIGINS", "")
 _allowed_origins = [o.strip() for o in _allowed_origins_raw.split(",") if o.strip() and o.strip() != "*"] or [
@@ -51,21 +50,6 @@ _allowed_origins = [o.strip() for o in _allowed_origins_raw.split(",") if o.stri
     "http://127.0.0.1:8000",
 ]
 
-
-def _is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
-    origin = websocket.headers.get("origin")
-    if not origin:
-        return is_localhost
-    return origin in _allowed_origins
-
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 AVAILABLE_MODELS = [
     {"id": "monika-trader", "object": "model", "owned_by": "monika-system"},
@@ -250,132 +234,14 @@ async def _execute_gateway_unified_agent(
     metadata: Dict[str, Any],
     on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
 ) -> tuple[str, Dict[str, int]]:
-    """Run real ChatAgent gateway turn through UnifiedAgentLoop with multi-turn history and usage."""
-    from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
-    from monika.application.agent.chat_tool_router import ChatToolRouter
-    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-    from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
-    from monika.application.analysis.tools.tool_executor import ToolExecutor
-    from monika.infrastructure.database.db import get_session
-
-    settings = getattr(agent, "settings", {}) or {}
-    is_admin = bool((metadata or {}).get("is_admin", False) or getattr(agent, "is_admin", False))
-    raw_msgs_obj = metadata.get("messages")
-    raw_messages: List[Dict[str, Any]] = (
-        [m for m in raw_msgs_obj if isinstance(m, dict)] if isinstance(raw_msgs_obj, list) else []
+    """Run real ChatAgent gateway turn through AgentRuntimeFacade (zero infra imports in gateway)."""
+    return await AgentRuntimeFacade.run_gateway_unified_turn(
+        agent=agent,
+        session_id=session_id,
+        user_text=user_text,
+        metadata=metadata,
+        on_text_delta=on_text_delta,
     )
-    system_notes = [
-        str(m.get("content", "")).strip()
-        for m in raw_messages
-        if str(m.get("role", "")).lower() == "system" and m.get("content")
-    ]
-    conversation_msgs: List[Dict[str, Any]] = [
-        {"role": str(m.get("role", "user")).lower(), "content": m.get("content", "")}
-        for m in raw_messages
-        if str(m.get("role", "")).lower() in ("user", "assistant", "tool")
-    ]
-    if not conversation_msgs:
-        conversation_msgs = [{"role": "user", "content": user_text}]
-
-    plan_mode = bool((metadata or {}).get("plan_mode", False))
-    raw_explicit_dom = (metadata or {}).get("explicit_domain")
-    explicit_domain = str(raw_explicit_dom).strip().lower() if isinstance(raw_explicit_dom, str) else None
-    requested_tier = str((metadata or {}).get("requested_tier") or "").strip().lower()
-    domain_profile, resolved_role = agent._resolve_domain_intent(
-        user_text, explicit_domain=explicit_domain, plan_mode=plan_mode
-    )
-    if requested_tier == "tier_lite" and domain_profile in ("trading", "general"):
-        resolved_role = "chat_interactive_fast"
-    elif requested_tier == "tier_deep" and domain_profile in ("trading", "general"):
-        resolved_role = "chat_interactive_reasoning"
-    elif requested_tier == "tier_medium" and domain_profile in ("trading", "general"):
-        resolved_role = "chat_interactive_balanced"
-    client = agent.get_domain_client(resolved_role, plan_mode=plan_mode)
-    model_str = str(metadata.get("model") or getattr(client, "model", "") or "")
-    prov_str = str(getattr(client, "provider_name", "") or "")
-
-    requested_tools = metadata.get("tools")
-    if isinstance(requested_tools, list) and requested_tools:
-        routed_tools = [dict(t) for t in requested_tools if isinstance(t, dict)][:16]
-    else:
-        from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
-
-        router = getattr(agent, "_tool_router", None) or ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
-        routed_tools = list(
-            router.route_tools_for_query(
-                user_text,
-                domain=domain_profile,
-                model_name=model_str,
-                provider_name=prov_str,
-            )
-        )[:16]
-
-    compiled = compile_four_block_prompt(
-        task_role=resolved_role,
-        domain_profile=domain_profile,
-        task_prompt=user_text,
-        extra_static_sections=tuple(system_notes),
-        settings=settings,
-        model_name=model_str,
-        provider_name=prov_str,
-        include_skills_index=True,
-        include_workspace_instructions=(domain_profile == "coding"),
-    )
-    sys_prompt = compiled.system_prompt
-    conversation_msgs = compiled.apply_to_messages(conversation_msgs, task_text=user_text)
-
-    async with get_session() as db_session:
-        tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_str or None)
-        tool_exec.is_admin = is_admin
-        if hasattr(agent, "_instrument_executor"):
-            agent._instrument_executor(tool_exec)
-
-        harness = UnifiedAgentLoop(
-            llm_client=client,
-            tool_executor=tool_exec,
-            settings=settings,
-            domain_profile=domain_profile,
-            task_role=resolved_role,
-            db_session=db_session,
-            guard_context={
-                "allow_broker_write": False,
-                "gateway_api": True,
-                "interactive_chat": True,
-                "is_plan_mode": plan_mode,
-                "plan_mode": plan_mode,
-                "domain_profile": domain_profile,
-                "task_role": resolved_role,
-                "is_admin": is_admin,
-            },
-        )
-        loop_res = await harness.run_loop(
-            session=db_session,
-            system_prompt=sys_prompt,
-            messages=conversation_msgs,
-            tools=routed_tools,
-            stage_name=f"gateway_{domain_profile}",
-            temperature=metadata.get("temperature"),
-            max_tokens=metadata.get("max_tokens"),
-            tool_choice=metadata.get("tool_choice"),
-            on_text_delta=on_text_delta,
-        )
-
-    reply = str(loop_res.get("final_text") or "")
-    pending = loop_res.get("proposed_action") or getattr(agent, "_last_intercepted_pending", None)
-    if pending:
-        action_desc = (
-            getattr(pending, "description", None)
-            or f"{getattr(pending, 'direction', '')} {getattr(pending, 'symbol', '')}"
-        )
-        reply += f"\n\n[Action Proposed]: {action_desc}"
-    usage_stats = {
-        "prompt_tokens": int(loop_res.get("input_tokens", 0) or 0),
-        "completion_tokens": int(loop_res.get("output_tokens", 0) or 0),
-        "cached_tokens": int(loop_res.get("cached_tokens", 0) or 0),
-        "total_tokens": int(loop_res.get("input_tokens", 0) or 0) + int(loop_res.get("output_tokens", 0) or 0),
-    }
-    _ = PromptBuilderMixin  # keep explicit import traceability for domain intent helpers
-    return reply, usage_stats
 
 
 async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any]) -> str:
@@ -466,8 +332,12 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
         raise HTTPException(status_code=400, detail="No user message found in messages array.")
 
     raw_session_hdr = (request.headers.get("X-Session-ID") or "default").strip()
-    safe_session_suffix = "".join(c for c in raw_session_hdr if c.isalnum() or c in "-_:")[:48] or "default"
-    session_id = f"api:{role.value}:{safe_session_suffix}"
+    session_id = build_session_key(
+        SessionSource(platform="api", chat_id=raw_session_hdr, chat_type="dm", user_id=role.value)
+    )
+    guard_ok, guard_reason = _api_loop_guard.check_and_record("api", session_id, role.value, last_user_msg)
+    if not guard_ok:
+        raise HTTPException(status_code=429, detail=f"LoopGuard blocked repeated request: {guard_reason}")
     raw_messages = [{"role": m.role, "content": m.content} for m in req.messages]
     metadata: Dict[str, Any] = {
         "model": req.model,
@@ -530,7 +400,13 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
 
             return StreamingResponse(_stream_with_task(), media_type="text/event-stream")
 
-        response_text = await execute_query(session_id, clean_user_msg, metadata)
+        async with get_stream_lease_coordinator().acquire_lease(
+            session_id,
+            owner=f"gateway_api:{role.value}",
+            timeout_sec=10.0,
+            duration_sec=180.0,
+        ):
+            response_text = await execute_query(session_id, clean_user_msg, metadata)
         words = response_text.split(" ")
         chunks = [w + " " for w in words]
         return StreamingResponse(
@@ -538,7 +414,13 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
             media_type="text/event-stream",
         )
 
-    response_text = await execute_query(session_id, clean_user_msg, metadata)
+    async with get_stream_lease_coordinator().acquire_lease(
+        session_id,
+        owner=f"gateway_api:{role.value}",
+        timeout_sec=10.0,
+        duration_sec=180.0,
+    ):
+        response_text = await execute_query(session_id, clean_user_msg, metadata)
     usage_out = metadata.get("_usage_out") if isinstance(metadata.get("_usage_out"), dict) else None
     if usage_out and (usage_out.get("prompt_tokens", 0) > 0 or usage_out.get("completion_tokens", 0) > 0):
         usage_payload: Dict[str, Any] = {
@@ -718,132 +600,30 @@ async def general_webhook_ingress(request: Request):
     )
 
 
-# ---------------------------------------------------------------------------
-# Interactive PTY Terminal WebSocket Endpoint
-# ---------------------------------------------------------------------------
-@app.websocket("/ws/terminal")
-async def terminal_websocket(websocket: WebSocket):
-    """
-    WebSocket endpoint for bidirectional interactive terminal console streaming (opt-in only).
-    """
-    from monika.infrastructure.sandboxes.pty_bridge import get_pty_bridge_manager
-    from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
-
-    direct_host = websocket.client.host if websocket.client else "127.0.0.1"
-    client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)
-
-    if os.getenv("MONIKA_ENABLE_WEB_PTY", "false").strip().lower() != "true":
-        logger.warning(f"[ApiServer] Rejected disabled Web PTY attempt from {client_host}")
-        try:
-            await websocket.close(
-                code=1008,
-                reason="Forbidden: Web PTY terminal is disabled by default (set MONIKA_ENABLE_WEB_PTY=true to enable)",
-            )
-        except Exception:
-            pass
-        return
-
-    if not _is_origin_allowed(websocket, is_localhost):
-        logger.warning(f"[ApiServer] Disallowed Origin '{websocket.headers.get('origin')}' from {client_host}")
-        await websocket.close(code=1008, reason="Forbidden: Origin not allowed")
-        return
-
-    if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
-        await websocket.close(
-            code=1008,
-            reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
-        )
-        return
-
-    ticket_mgr = get_ws_ticket_manager()
-    role = None
-    authenticated = False
-
-    ticket_param = websocket.query_params.get("ticket")
-    if ticket_param:
-        ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
-        if ticket_payload:
-            role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
-            authenticated = True
-
-    if not authenticated:
-        auth_header = websocket.headers.get("authorization", "")
-        bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-        client_key = websocket.headers.get("x-api-key") or bearer_key or ""
-
-        # Terminal shell requires explicit token or ticket even on localhost to prevent CSWSH attacks
-        if not client_key and not ticket_param:
-            logger.warning(
-                f"[ApiServer] Rejected terminal shell connection on localhost without explicit token or ticket from {client_host}"
-            )
-            await websocket.close(code=1008, reason="Forbidden: Terminal shell requires explicit ticket or API key")
-            return
-
-        try:
-            role = resolve_role(str(client_key), is_localhost=is_localhost)
-            authenticated = True
-        except PermissionError:
-            logger.warning(f"[ApiServer] Unauthorized terminal connection attempt from {client_host}")
-            await websocket.close(code=1008, reason="Unauthorized: Invalid API key")
-            return
-
-    if role != Role.ADMIN:
-        logger.warning(f"[ApiServer] Forbidden: Role '{role}' cannot access terminal shell from {client_host}")
-        await websocket.close(code=1008, reason="Forbidden: ADMIN role required for terminal shell")
-        return
-
-    await websocket.accept()
-    manager = get_pty_bridge_manager()
-    session = await manager.create_session()
-
-    try:
-        # Initial greeting banner
-        await websocket.send_text(
-            "\r\n\x1b[1;36m=== MONIKA INTERACTIVE CONSOLE INITIALIZED ===\x1b[0m\r\n"
-            f"\x1b[33mSession ID:\x1b[0m {session.session_id}\r\n"
-            "\x1b[90mConnected to Monika Trading Intelligence Core. Type help or exit.\x1b[0m\r\n\r\nmonika> "
-        )
-
-        while True:
-            data = await websocket.receive_text()
-            if not data:
-                continue
-
-            clean_data = data.strip()
-            if clean_data in ("exit", "quit"):
-                await websocket.send_text("\r\n\x1b[33mClosing terminal session. Goodbye!\x1b[0m\r\n")
-                break
-
-            synthetic_resps = session.append_output(data)
-            for resp in synthetic_resps:
-                await websocket.send_bytes(resp)
-
-            if clean_data:
-                if clean_data in ("help", "?"):
-                    resp_text = "\r\nAvailable commands: status, positions, risk, kill, health, exit\r\nmonika> "
-                elif clean_data == "status":
-                    resp_text = (
-                        "\r\n\x1b[32m[SYSTEM STATUS]\x1b[0m Fortress active, all engines operational.\r\nmonika> "
-                    )
-                elif clean_data == "health":
-                    resp_text = "\r\n\x1b[32m[HEALTH]\x1b[0m Memory nominal, database connected.\r\nmonika> "
-                else:
-                    resp_text = f"\r\nExecuted: {clean_data}\r\nmonika> "
-                await websocket.send_text(resp_text)
-
-    except WebSocketDisconnect:
-        logger.info(f"[ApiServer] Terminal WebSocket disconnected: session {session.session_id}")
-    except Exception as e:
-        logger.warning(f"[ApiServer] Terminal WebSocket error: {e}")
-    finally:
-        await manager.close_session(session.session_id)
+def create_gateway_app() -> FastAPI:
+    """Create the standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal)."""
+    gateway_app = FastAPI(
+        title="Monika AI Trading Agent API Server",
+        description="OpenAI-compatible inference and quantitative trading API server.",
+        version="2.0.0",
+    )
+    gateway_app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    gateway_app.include_router(gateway_router)
+    return gateway_app
 
 
-# Mount routes onto the standalone api_server app
-app.include_router(gateway_router)
+app = create_gateway_app()
+
 
 __all__ = [
     "app",
+    "create_gateway_app",
     "gateway_router",
     "set_agent_runner",
     "get_default_chat_agent",

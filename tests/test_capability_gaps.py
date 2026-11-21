@@ -272,7 +272,7 @@ async def test_tool_executor_dispatch():
 
 def test_chat_tool_router_routing():
     from monika.application.analysis.tools.tools_definitions import OPERATOR_INTERACTIVE_TOOLS
-    from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+    from monika.application.agent.chat_tool_router import ChatToolRouter
 
     router = ChatToolRouter(OPERATOR_INTERACTIVE_TOOLS)
 

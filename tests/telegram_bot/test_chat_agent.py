@@ -12,7 +12,7 @@ from datetime import datetime, timezone, timedelta
 
 class TestChatAgent:
     @pytest.mark.asyncio
-    @patch("monika.interfaces.telegram.chat_agent.get_client_for_task")
+    @patch("monika.application.agent.chat_agent.get_client_for_task")
     async def test_init(self, mock_get_client):
         settings = {}
         agent = ChatAgent(settings, 123)
@@ -34,8 +34,8 @@ class TestChatAgent:
         assert action.is_expired()
 
     @pytest.mark.asyncio
-    @patch("monika.interfaces.telegram.chat_agent.get_session")
-    @patch("monika.interfaces.telegram.chat_agent.get_client_for_task")
+    @patch("monika.application.agent.chat_agent.get_session")
+    @patch("monika.application.agent.chat_agent.get_client_for_task")
     async def test_handle_success(self, mock_get_client, mock_get_session):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
@@ -92,7 +92,7 @@ class TestChatAgent:
 
     @pytest.mark.asyncio
     @patch("monika.application.execution.execution_service.ExecutionService")
-    @patch("monika.interfaces.telegram.chat_agent.get_session")
+    @patch("monika.application.agent.chat_agent.get_session")
     async def test_confirm_action_success(self, mock_get_session, mock_exec_cls):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
@@ -124,7 +124,7 @@ class TestChatAgent:
         assert "expired" in msg
 
     @pytest.mark.asyncio
-    @patch("monika.interfaces.telegram.chat_agent.get_session")
+    @patch("monika.application.agent.chat_agent.get_session")
     async def test_reject_action(self, mock_get_session):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
@@ -142,7 +142,7 @@ class TestChatAgent:
 
     @pytest.mark.asyncio
     @patch("monika.infrastructure.database.models.SystemConfig.upsert", new_callable=AsyncMock)
-    @patch("monika.interfaces.telegram.chat_agent.get_session")
+    @patch("monika.application.agent.chat_agent.get_session")
     async def test_pending_action_persistence_and_restore(self, mock_get_session, mock_upsert):
         mock_session = create_mock_async_session()
         mock_ctx = AsyncMock()
@@ -254,7 +254,7 @@ class TestChatAgentHistoryMemory:
 
 
 @pytest.mark.asyncio
-@patch("monika.interfaces.telegram.chat_agent.get_session")
+@patch("monika.application.agent.chat_agent.get_session")
 async def test_chat_agent_adhoc_pipeline_routing(mock_get_session):
     mock_session = create_mock_async_session()
     mock_ctx = AsyncMock()
@@ -287,7 +287,7 @@ async def test_chat_agent_adhoc_pipeline_routing(mock_get_session):
 
 
 @pytest.mark.asyncio
-@patch("monika.interfaces.telegram.chat_agent.get_session")
+@patch("monika.application.agent.chat_agent.get_session")
 async def test_chat_agent_conversational_inquiry_does_not_hijack_adhoc(mock_get_session):
     mock_session = create_mock_async_session()
     mock_ctx = AsyncMock()
@@ -315,7 +315,7 @@ async def test_chat_agent_conversational_inquiry_does_not_hijack_adhoc(mock_get_
 
 
 @pytest.mark.asyncio
-@patch("monika.interfaces.telegram.chat_agent.get_session")
+@patch("monika.application.agent.chat_agent.get_session")
 async def test_chat_agent_reset_session(mock_get_session):
     mock_session = create_mock_async_session()
     mock_exec_res = MagicMock()
@@ -342,7 +342,7 @@ async def test_chat_agent_reset_session(mock_get_session):
 
 
 @pytest.mark.asyncio
-@patch("monika.interfaces.telegram.chat_agent.get_session")
+@patch("monika.application.agent.chat_agent.get_session")
 async def test_chat_agent_sticky_session_routing(mock_get_session):
     mock_session = create_mock_async_session()
     mock_ctx = AsyncMock()

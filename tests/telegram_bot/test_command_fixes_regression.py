@@ -120,23 +120,13 @@ def test_telegram_direct_commands_registered():
 
 
 def test_command_router_parses_new_direct_commands():
-    router = CommandRouter(admin_chat_id=123, allowed_user_ids={123})
+    from monika.interfaces.telegram.command_router import COMMAND_REGISTRY
 
-    for cmd in ["/orders", "/chart EURUSD", "/smc XAUUSD", "/factors USDJPY", "/alpha EURUSD alpha_001"]:
-        update = MagicMock(spec=Update)
-        message = MagicMock(spec=Message)
-        message.text = cmd
-        update.message = message
-        user = MagicMock(spec=User)
-        user.id = 123
-        update.effective_user = user
-        chat = MagicMock(spec=Chat)
-        chat.id = 123
-        update.effective_chat = chat
-
-        parsed = router.parse(update)
-        assert parsed is not None
-        assert parsed.command_type == CommandType.DIRECT
+    for cmd in ["orders", "chart", "smc", "factors", "alpha"]:
+        spec = COMMAND_REGISTRY.get(cmd)
+        assert spec is not None
+        assert spec.command_type == CommandType.DIRECT
+        assert spec.admin_only is False
 
 
 # ==============================================================================

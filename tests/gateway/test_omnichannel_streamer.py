@@ -5,12 +5,15 @@
 import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock
+from monika.core.streaming.streaming_lease import (
+    LeaseAcquisitionTimeoutError,
+    StreamWriterLeaseCoordinator,
+)
 from monika.interfaces.gateway.omnichannel_streamer import (
     OmnichannelStreamer,
-    scrub_thinking_tokens,
     balance_code_fences,
+    scrub_thinking_tokens,
 )
-from monika.interfaces.gateway.turn_lease import TurnLeaseManager
 
 
 def test_scrub_thinking_tokens():
@@ -115,20 +118,14 @@ async def test_omnichannel_streamer_3_strikes_flood_control():
 
 
 @pytest.mark.asyncio
-async def test_turn_lease_wait_timeout():
-    mgr = TurnLeaseManager(default_ttl=5.0)
+async def test_stream_writer_lease_wait_timeout():
+    coordinator = StreamWriterLeaseCoordinator(default_duration_sec=5.0)
 
-    # Holder 1 acquires lease
-    acq1 = await mgr.acquire_lease("conv_1", "holder_1", ttl_seconds=1.0)
-    assert acq1 is True
+    async with coordinator.acquire_lease("conv_1", owner="holder_1", duration_sec=1.0) as h1:
+        assert h1.is_valid is True
+        with pytest.raises(LeaseAcquisitionTimeoutError):
+            async with coordinator.acquire_lease("conv_1", owner="holder_2", timeout_sec=0.05):
+                pass
 
-    # Holder 2 tries to acquire with short wait_timeout while holder_1 still holds it
-    acq2 = await mgr.acquire_lease("conv_1", "holder_2", wait_timeout=0.05)
-    assert acq2 is False
-
-    # Now holder 1 releases lease
-    await mgr.release_lease("conv_1", "holder_1")
-
-    # Holder 2 should now acquire immediately
-    acq3 = await mgr.acquire_lease("conv_1", "holder_2", wait_timeout=0.1)
-    assert acq3 is True
+    async with coordinator.acquire_lease("conv_1", owner="holder_2", timeout_sec=0.1) as h2:
+        assert h2.is_valid is True

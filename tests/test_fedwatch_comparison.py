@@ -24,7 +24,7 @@ from monika.application.analysis.tools.handlers.macro_tools import (
 )
 from monika.application.analysis.tools.handlers.news_tools import handle_get_news_items
 from monika.application.analysis.tools.handlers.market_data_tools import handle_get_price_history
-from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import OPERATOR_INTERACTIVE_TOOLS
 from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
 

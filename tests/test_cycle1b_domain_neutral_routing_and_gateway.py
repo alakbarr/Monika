@@ -169,4 +169,4 @@ def test_gateway_router_does_not_duplicate_ws_terminal_route() -> None:
     assert "/ws/terminal" not in router_ws_paths
 
     standalone_ws_paths = {getattr(r, "path", "") for r in api_app.routes}
-    assert "/ws/terminal" in standalone_ws_paths
+    assert "/ws/terminal" not in standalone_ws_paths

@@ -54,7 +54,7 @@ TRADING_COMMAND_DESCRIPTORS: Dict[str, CommandDescriptor] = {
     "override": CommandDescriptor("override", True, "Override status intervensi manual", "/override <alasan>"),
     "run": CommandDescriptor("run", True, "Jalankan siklus analisis dan trading manual secara paksa", "/run"),
     "orders": CommandDescriptor("orders", False, "Daftar order aktif dan pending", "/orders"),
-    "trailing": CommandDescriptor("trailing", False, "Status dan pengaturan trailing stop", "/trailing [simbol]"),
+    "trailing": CommandDescriptor("trailing", True, "Status dan pengaturan trailing stop", "/trailing [simbol]"),
     "reconcile": CommandDescriptor("reconcile", True, "Rekonsiliasi posisi antara DB dan broker MT5", "/reconcile"),
 }
 

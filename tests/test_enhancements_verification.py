@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 # Ensure path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.domain.indicators.technical import detect_rsi_divergence
 from monika.domain.indicators.smc_advanced import detect_smt_divergence
 from monika.application.analysis.tools.handlers.system_info import (

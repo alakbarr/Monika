@@ -172,11 +172,9 @@
 - [`src/monika/interfaces/dashboard/routes`](#folder-srcmonikainterfacesdashboardroutes)
 - [`src/monika/interfaces/dashboard/routes/trading_endpoints`](#folder-srcmonikainterfacesdashboardroutestradingendpoints)
 - [`src/monika/interfaces/gateway`](#folder-srcmonikainterfacesgateway)
-- [`src/monika/interfaces/gateway/platforms`](#folder-srcmonikainterfacesgatewayplatforms)
 - [`src/monika/interfaces/telegram`](#folder-srcmonikainterfacestelegram)
 - [`src/monika/interfaces/telegram/formatters`](#folder-srcmonikainterfacestelegramformatters)
 - [`src/monika/interfaces/telegram/handlers`](#folder-srcmonikainterfacestelegramhandlers)
-- [`src/monika/interfaces/telegram/routers`](#folder-srcmonikainterfacestelegramrouters)
 - [`src/monika`](#folder-srcmonika)
 
 ---
@@ -9392,6 +9390,7 @@
     - `check_database_url_and_offline_integrity(settings: Optional[dict]) -> None` - *Validate DATABASE_URL formatting and perform offline file/integrity checks.*
     - `async check_redis(settings: dict) -> None` - *Verify Redis cache connectivity if configured or using localhost.*
     - `async check_price_data_integrity() -> None` - *Verify that price_ohlcv has 0 duplicate bars and canonical timestamps.*
+    - `async check_delivery_dead_letters() -> None` - *Non-blocking diagnostic check for notification delivery dead-letter queue.*
     - `async run_diagnostics() -> List[DiagnosticItem]` - *Runs the entire unified battery of doctor checks.*
 
 ### Folder: `src/monika/application/evals` <a id="folder-srcmonikaapplicationevals"></a>
@@ -13667,6 +13666,7 @@
     - `build_confirm_keyboard(action_id: str)` - *Create inline keyboard for AI action proposal confirmation (3-Tier Session Gate).*
     - `build_trade_proposal_keyboard(analysis_id: Any)` - *Create clean inline keyboard with Approve and Reject buttons for trade proposals.*
 - **Top-Level Functions**:
+  - `validate_notifier_webhook_url(raw_url: str, allowed_hosts: frozenset[str]) -> Optional[str]`: Validate an outbound Discord/Slack webhook URL against strict HTTPS + host allowlist (anti-SSRF).
   - `get_notifier() -> AgentNotifier`: Helper factory function to get an AgentNotifier instance.
 
 ### Folder: `src/monika/infrastructure/providers` <a id="folder-srcmonikainfrastructureproviders"></a>
@@ -14715,6 +14715,7 @@
   - `class ColumnSpec`
 - **Top-Level Functions**:
   - `compute_progressive_width_budget(terminal_width: Optional[int], columns: Optional[List[ColumnSpec]], padding_per_col: int) -> Dict[str, int]`: Computes exact character width allocations for each column based on available terminal width.
+  - `build_responsive_table(title: str, specs: Sequence[ColumnSpec], rows: Iterable[Mapping[str, object]]) -> object`: Build a Rich Table whose active columns and widths adapt progressively to terminal width.
 
 ### Folder: `src/monika/interfaces/cli/chat` <a id="folder-srcmonikainterfacesclichat"></a>
 
@@ -15072,17 +15073,6 @@
   - `run_dashboard(host: Optional[str], port: Optional[int], reload: bool)`: Start API server dari script main (sync mode).
   - `async run_dashboard_async(host: Optional[str], port: Optional[int], shutdown_event: Optional[asyncio.Event])`: Start API server di event loop yang ada (async mode).
 
-#### `log_streamer.py` - *Asynchronous Incremental Log File Tailer and Streamer.*
-- **Path**: [`src/monika/interfaces/dashboard/log_streamer.py`](src/monika/interfaces/dashboard/log_streamer.py)
-- **Classes**:
-  - `class LogStreamer`: Asynchronous file tailer for streaming runtime logs with secret redaction.
-    - `__init__(log_path: Path, min_level: str)`
-    - `stop() -> None`
-    - `should_emit(line: str) -> bool`
-    - `async tail(poll_interval_seconds: float, max_lines_per_tick: int) -> AsyncGenerator[str, None]` - *Asynchronously yields new lines appended to the log file.*
-- **Top-Level Functions**:
-  - `parse_log_line_level(line: str) -> str`: Extracts log severity level from standard log line format.
-
 #### `rbac.py` - *Role-Based Access Control (RBAC) middleware and utilities for Dashboard API.*
 - **Path**: [`src/monika/interfaces/dashboard/rbac.py`](src/monika/interfaces/dashboard/rbac.py)
 - **Top-Level Functions**:
@@ -15279,6 +15269,7 @@
   - `async get_metrics()`: Prometheus metrics scrape endpoint.
   - `async get_health()`: Mengecek uptime, koneksi DB, dan status koneksi MT5 (Liveness Probe).
   - `async get_health_diagnostics()`: Diagnostik internal mendalam: kuota LLM, freshness data, heartbeat, biaya API.
+  - `async get_system_logs(request: Request, file: Optional[str], level: str, ...) -> Dict[str, Any]`: Return read-only secret-redacted runtime log lines confined strictly to logs/.
   - `async get_gemini_quota()`: Cek kuota rate limiter API Gemini (harian).
   - `async get_vix(limit: int)`: Data historis VIX untuk chart sparkline.
   - `async get_brief()`: Ringkasan Stage 1 (Fundamental Brief) paling baru.
@@ -15328,6 +15319,7 @@
   - `async websocket_agent_chat(websocket: WebSocket)`: Bidirectional streaming chat with Trading Agent for dashboard.
   - `async list_sessions(request: Request, source: Optional[str], limit: int)`: List conversation sessions with message counts, activity times, and preview.
   - `async get_session_messages(session_id: str, request: Request, limit: int)`: Retrieve conversation transcript for a given session.
+  - `async websocket_system_logs(websocket: WebSocket)`: Read-only redacted live log streamer (requires Role.OPERATOR + strict Origin + logs/ confinement).
   - `async websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str])`: Interactive bidirectional PTY terminal console streaming via PtyBridgeManager (opt-in only).
 
 ### Folder: `src/monika/interfaces/dashboard/routes/trading_endpoints` <a id="folder-srcmonikainterfacesdashboardroutestradingendpoints"></a>
@@ -15414,14 +15406,17 @@
 #### `acp_server.py` - *Agent Client Protocol (ACP) Server.*
 - **Path**: [`src/monika/interfaces/gateway/acp_server.py`](src/monika/interfaces/gateway/acp_server.py)
 - **Classes**:
-  - `class AcpServer`: JSON-RPC stdio protocol server for editor integration.
-    - `__init__(agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]], unified_loop: Optional[Any], settings: Optional[Dict[str, Any]])`
-    - `send_response(request_id: Any, result: Any, error: Optional[Dict[str, Any]]) -> None` - *Emits a formatted JSON-RPC response to stdout.*
-    - `send_notification(method: str, params: Any) -> None` - *Emits an asynchronous JSON-RPC notification to stdout.*
+  - `class AcpServer`: Hardened JSON-RPC 2.0 stdio protocol server for editor integration.
+    - `__init__(agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]], unified_loop: Optional[Any], settings: Optional[Dict[str, Any]]) -> None`
+    - `shutdown() -> None`
+    - `send_response(request_id: Any, result: Any, error: Optional[Dict[str, Any]]) -> None` - *Emits a formatted JSON-RPC response to stdout safely under _stdout_lock.*
+    - `send_notification(method: str, params: Any) -> None` - *Emits an asynchronous JSON-RPC notification to stdout safely under _stdout_lock.*
     - `send_request(method: str, params: Any) -> str` - *Emits an outbound JSON-RPC request to editor client and returns request id.*
     - `handle_message(raw_line: str) -> None` - *Parses and dispatches a JSON-RPC message from editor.*
     - `request_permission(session_id: str, tool_name: str, tool_args: Dict[str, Any], ...) -> bool` - *Sends interactive 'request_permission' request to client IDE/editor.*
     - `run_stdio_loop() -> None` - *Main blocking stdio event loop reading from stdin.*
+- **Top-Level Functions**:
+  - `run_acp_stdio() -> int`: Entrypoint for `monika acp` stdio JSON-RPC 2.0 server.
 
 #### `api_server.py` - *OpenAI-Compatible Chat Completions API Server.*
 - **Path**: [`src/monika/interfaces/gateway/api_server.py`](src/monika/interfaces/gateway/api_server.py)
@@ -15442,57 +15437,7 @@
   - `async chat_completions(req: ChatCompletionRequest, request: Request)`: OpenAI-compatible Chat Completions endpoint.
   - `async tradingview_webhook(request: Request)`: Ingress point for TradingView Webhook Alerts.
   - `async general_webhook_ingress(request: Request)`: General purpose webhook ingress endpoint for external integrations.
-  - `async terminal_websocket(websocket: WebSocket)`: WebSocket endpoint for bidirectional interactive terminal console streaming (opt-in only).
-
-#### `bot_loop_guard.py` - *Omnichannel Bot Ping-Pong Loop Guard & Message Echo Breaker.*
-- **Path**: [`src/monika/interfaces/gateway/bot_loop_guard.py`](src/monika/interfaces/gateway/bot_loop_guard.py)
-- **Classes**:
-  - `class MessageFingerprint`
-  - `class BotLoopGuard`: Monitors incoming message cadence and similarity to detect and break infinite bot loops.
-    - `__init__(window_seconds: float, max_messages: int, similarity_threshold: float)`
-    - `check_and_record(platform: str, chat_id: str, sender_id: str, ...) -> Tuple[bool, Optional[str]]` - *Evaluates whether an incoming message is part of an automated loop.*
-
-#### `channel_router.py` - *Unified Channel Router & Session Multiplexer.*
-- **Path**: [`src/monika/interfaces/gateway/channel_router.py`](src/monika/interfaces/gateway/channel_router.py)
-- **Classes**:
-  - `class ChannelRouter`: Multi-platform session dispatcher.
-    - `__init__(db: SessionDbWal)`
-    - `register_adapter(adapter: BasePlatformAdapter) -> None` - *Register a platform adapter with this router.*
-    - `set_pipeline(pipeline_fn: Callable[[str, str, Dict[str, Any]], Any]) -> None` - *Set the agent execution callback (session_id, user_text, metadata) -> reply_text.*
-    - `resolve_session_id(platform: str, channel_id: str) -> str` - *Resolve or create a deterministic session ID for a channel.*
-    - `async handle_incoming_message(sender_id: str, channel_id: str, text: str, ...) -> str` - *Handle incoming message from any registered platform.*
-
-#### `delivery_ledger.py` - *Omnichannel Message Delivery Ledger & At-Least-Once Reliability Engine.*
-- **Path**: [`src/monika/interfaces/gateway/delivery_ledger.py`](src/monika/interfaces/gateway/delivery_ledger.py)
-- **Classes**:
-  - `class DeliveryStatus(str, Enum)`
-  - `class DeliveryRecord`
-  - `class DeliveryLedger`: Transactional SQLite WAL-backed ledger for idempotent omnichannel message delivery
-    - `__init__(db_path: str)`
-    - `extract_flood_wait(error_str: str, default: float) -> Optional[float]` - *Extracts seconds from 429 / flood control error messages.*
-    - `generate_idempotency_key(platform: str, recipient_id: str, content: str) -> str` - *Generates a deterministic SHA-256 idempotency key.*
-    - `register_intent(idempotency_key: str, platform: str, recipient_id: str, ...) -> Tuple[bool, Optional[DeliveryRecord]]` - *Registers intent to deliver a message.*
-    - `mark_delivered(idempotency_key: str) -> None` - *Marks message as successfully delivered.*
-    - `mark_flood_delayed(idempotency_key: str, wait_seconds: float) -> None` - *Postpones delivery attempt due to 429 Flood Control without consuming attempt budget.*
-    - `mark_failed(idempotency_key: str, error: str) -> DeliveryStatus` - *Increments attempt counter and sets status to FAILED or DEAD_LETTER.*
-    - `get_pending_deliveries(limit: int) -> List[DeliveryRecord]` - *Fetches pending or retryable failed deliveries whose flood delay has elapsed.*
-    - `get_record(idempotency_key: str) -> Optional[DeliveryRecord]` - *Fetches a specific delivery record by its idempotency key.*
-    - `list_dead_letters(limit: int) -> List[DeliveryRecord]` - *Fetches records that have exceeded max_attempts and entered DEAD_LETTER state.*
-
-#### `omnichannel_router.py` - *Omnichannel Message Router & Multi-Tenant Session Key Manager.*
-- **Path**: [`src/monika/interfaces/gateway/omnichannel_router.py`](src/monika/interfaces/gateway/omnichannel_router.py)
-- **Classes**:
-  - `class MessageType(str, enum.Enum)`
-  - `class SessionSource`
-  - `class MessageEvent`
-  - `class OmnichannelRouter`: Central hub for message normalization, session dispatch, and outbound streaming.
-    - `__init__()`
-    - `register_handler(platform: str, handler: Callable[[MessageEvent, str], Any]) -> None` - *Registers a platform-specific delivery handler.*
-    - `route_incoming_message(event: MessageEvent) -> str` - *Calculates session key for incoming event and dispatches to appropriate pipeline.*
-    - `format_outbound_stream_chunk(chunk_text: str, is_final: bool) -> str` - *Sanitizes and prepares streaming delta for external chat platforms.*
-- **Top-Level Functions**:
-  - `build_session_key(source: SessionSource, group_sessions_per_user: bool, thread_sessions_per_user: bool) -> str`: Computes a deterministic, collision-free session key across multi-platform traffic.
-  - `ensure_closed_code_fences(markdown_text: str) -> str`: Scans in-flight streaming markdown and ensures any unclosed triple-backtick (```)
+  - `create_gateway_app() -> FastAPI`: Create the standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal).
 
 #### `omnichannel_streamer.py` - *Omnichannel Adaptive Stream Consumer with 3-Strikes Flood Fallback.*
 - **Path**: [`src/monika/interfaces/gateway/omnichannel_streamer.py`](src/monika/interfaces/gateway/omnichannel_streamer.py)
@@ -15526,39 +15471,6 @@
   - `get_pairing_manager(store_path: str) -> PairingManager`: Returns global singleton PairingManager.
   - `reset_pairing_manager() -> None`: Resets global singleton for testing purposes.
 
-#### `platform_base.py` - *Base Platform Adapter Interface for Omnichannel Messaging Gateway.*
-- **Path**: [`src/monika/interfaces/gateway/platform_base.py`](src/monika/interfaces/gateway/platform_base.py)
-- **Classes**:
-  - `class BasePlatformAdapter(abc.ABC)`: Abstract interface for messaging platforms.
-    - `__init__(platform_name: str)`
-    - `register_handler(handler: Callable[[str, str, str, Dict[str, Any]], Any]) -> None` - *Register the message intake callback (sender_id, channel_id, text, metadata).*
-    - `async start() -> None` - *Connect to the platform API/websocket/polling loop.*
-    - `async stop() -> None` - *Disconnect and clean up platform connections.*
-    - `async send_message(target_id: str, content: str, metadata: Optional[Dict[str, Any]]) -> bool` - *Send outgoing message to a channel or user.*
-
-#### `stream_consumer.py` - *Omni-Channel Streaming Consumer with Code Fence Balancing & Rate-Limit Throttling.*
-- **Path**: [`src/monika/interfaces/gateway/stream_consumer.py`](src/monika/interfaces/gateway/stream_consumer.py)
-- **Classes**:
-  - `class LiveStreamConsumer`: Throttled streaming accumulator for platform message dispatching with optional think scrubbing.
-    - `__init__(flush_interval_seconds: float, publisher_callback: Optional[Callable[[str, bool], Coroutine[Any, Any, None]]], scrub_thinking: bool)`
-    - `async feed_token(token: str) -> None` - *Feed a new streaming token into the accumulator.*
-    - `async finish() -> str` - *Signal end of stream and perform final flush.*
-    - `accumulated_text() -> str`
-- **Top-Level Functions**:
-  - `scrub_thinking_tags(text: str) -> Tuple[str, str]`: Separates internal thinking tokens (<think>...</think>) from user-facing answer text.
-  - `ensure_closed_code_fences(text: str) -> str`: Balances unclosed markdown code blocks for partial streaming message previews.
-
-#### `turn_lease.py` - *Conversation Turn Lease Manager & Concurrency Fence.*
-- **Path**: [`src/monika/interfaces/gateway/turn_lease.py`](src/monika/interfaces/gateway/turn_lease.py)
-- **Classes**:
-  - `class LeaseRecord`
-  - `class TurnLeaseManager`: Manages exclusive execution leases for conversation turns.
-    - `__init__(default_ttl: float)`
-    - `async acquire_lease(conversation_id: str, holder_id: str, ttl_seconds: Optional[float], ...) -> bool` - *Attempts to acquire an exclusive turn lease for a conversation.*
-    - `async renew_lease(conversation_id: str, holder_id: str, extension_seconds: float) -> bool` - *Extends lease expiration for a long-running turn.*
-    - `async release_lease(conversation_id: str, holder_id: str) -> bool` - *Releases the turn lease if held by the caller and notifies waiting turns.*
-    - `async is_lease_active(conversation_id: str) -> bool` - *Checks if a valid, unexpired lease exists for a conversation.*
-
 #### `webhook_ingress.py` - *Secure Webhook Ingress & Omnichannel Event Receiver.*
 - **Path**: [`src/monika/interfaces/gateway/webhook_ingress.py`](src/monika/interfaces/gateway/webhook_ingress.py)
 - **Classes**:
@@ -15579,55 +15491,6 @@
 - **Top-Level Functions**:
   - `normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict`: Normalizes a TradingView Pine Script webhook alert payload into Monika's standard trade_signal structure.
   - `get_webhook_router() -> WebhookIngressRouter`: Singleton getter for the global WebhookIngressRouter (fail-closed, dynamic secret rotation).
-
-### Folder: `src/monika/interfaces/gateway/platforms` <a id="folder-srcmonikainterfacesgatewayplatforms"></a>
-
-#### `__init__.py`
-- **Path**: [`src/monika/interfaces/gateway/platforms/__init__.py`](src/monika/interfaces/gateway/platforms/__init__.py)
-
-#### `discord_adapter.py` - *Discord Platform Adapter for Omnichannel Gateway.*
-- **Path**: [`src/monika/interfaces/gateway/platforms/discord_adapter.py`](src/monika/interfaces/gateway/platforms/discord_adapter.py)
-- **Classes**:
-  - `class DiscordPlatformAdapter(BasePlatformAdapter)`: Adapter for Discord bot and webhook channels.
-    - `__init__(bot_token: Optional[str], webhook_url: Optional[str])`
-    - `async start() -> None` - *Initialize HTTP client for Discord communication.*
-    - `async stop() -> None` - *Close HTTP client and clean up connections.*
-    - `async send_message(target_id: str, content: str, metadata: Optional[Dict[str, Any]]) -> bool` - *Send outgoing message to a Discord channel or webhook.*
-    - `async handle_inbound_interaction(payload: Dict[str, Any]) -> Dict[str, Any]` - *Handle inbound webhook/interaction payload from Discord.*
-    - `async simulate_incoming(user_id: str, channel_id: str, message: str) -> str` - *Simulate or inject incoming message from Discord.*
-
-#### `slack_adapter.py` - *Slack Platform Adapter for Omnichannel Gateway.*
-- **Path**: [`src/monika/interfaces/gateway/platforms/slack_adapter.py`](src/monika/interfaces/gateway/platforms/slack_adapter.py)
-- **Classes**:
-  - `class SlackPlatformAdapter(BasePlatformAdapter)`: Adapter for Slack messaging channels.
-    - `__init__(bot_token: Optional[str], webhook_url: Optional[str])`
-    - `async start() -> None` - *Initialize HTTP client for Slack communication.*
-    - `async stop() -> None` - *Close HTTP client and clean up connections.*
-    - `async send_message(target_id: str, content: str, metadata: Optional[Dict[str, Any]]) -> bool` - *Send outgoing message to a Slack channel or webhook.*
-    - `async handle_inbound_event(payload: Dict[str, Any]) -> Dict[str, Any]` - *Handle inbound Slack Events API payload.*
-    - `async simulate_incoming(user_id: str, channel_id: str, message: str) -> str` - *Simulate or inject incoming message from Slack.*
-
-#### `telegram_adapter.py` - *Telegram Platform Adapter for Omnichannel Gateway.*
-- **Path**: [`src/monika/interfaces/gateway/platforms/telegram_adapter.py`](src/monika/interfaces/gateway/platforms/telegram_adapter.py)
-- **Classes**:
-  - `class TelegramPlatformAdapter(BasePlatformAdapter)`: Adapter bridging Telegram messaging into the unified ChannelRouter.
-    - `__init__(bot_token: Optional[str], turn_lease_manager: Optional[TurnLeaseManager], bot_loop_guard: Optional[BotLoopGuard], ...)`
-    - `attach_bot_instance(bot: Any) -> None` - *Attach active TelegramBot runtime instance.*
-    - `async start() -> None`
-    - `async stop() -> None`
-    - `async send_message(target_id: str, content: str, metadata: Optional[Dict[str, Any]]) -> bool`
-    - `async handle_debounced_incoming(chat_id: str, user_id: str, message: str) -> str` - *Ingest incoming message with debouncing & batching.*
-    - `async simulate_incoming(chat_id: str, user_id: str, message: str) -> str` - *Process incoming telegram message through loop guard, turn lease, and router.*
-
-#### `webhook_adapter.py` - *REST Webhook Adapter for Omnichannel Gateway.*
-- **Path**: [`src/monika/interfaces/gateway/platforms/webhook_adapter.py`](src/monika/interfaces/gateway/platforms/webhook_adapter.py)
-- **Classes**:
-  - `class WebhookPlatformAdapter(BasePlatformAdapter)`: Adapter for HTTP Webhook integrations.
-    - `__init__(platform_name: str)`
-    - `async start() -> None`
-    - `async stop() -> None`
-    - `async send_message(target_id: str, content: str, metadata: Optional[Dict[str, Any]]) -> bool`
-    - `async inject_incoming_webhook(sender_id: str, channel_id: str, text: str, ...) -> str` - *Entry point called by HTTP server upon receiving an inbound webhook POST.*
 
 ### Folder: `src/monika/interfaces/telegram` <a id="folder-srcmonikainterfacestelegram"></a>
 
@@ -15652,22 +15515,24 @@
 - **Classes**:
   - `class TelegramChatAgent(CoreChatAgent)`: Telegram-specialized ChatAgent presentation adapter.
 
-#### `chat_compaction.py` - *Micro-Compaction for Telegram Chat Sessions — Backward-compatible facade.*
-- **Path**: [`src/monika/interfaces/telegram/chat_compaction.py`](src/monika/interfaces/telegram/chat_compaction.py)
-
-#### `chat_tool_router.py` - *Chat Tool Router — Backward-compatible facade for Telegram Chat Agent.*
-- **Path**: [`src/monika/interfaces/telegram/chat_tool_router.py`](src/monika/interfaces/telegram/chat_tool_router.py)
-
-#### `command_router.py` - *Command Router — Telegram Command and Interaction Routing.*
+#### `command_router.py` - *Single Source of Truth for Telegram commands, authorization guards, /help text, and keyboards.*
 - **Path**: [`src/monika/interfaces/telegram/command_router.py`](src/monika/interfaces/telegram/command_router.py)
 - **Classes**:
   - `class CommandType(Enum)`
-  - `class ParsedCommand`
-  - `class CommandRouter`: Parser dan router pesan Telegram.
-    - `__init__(admin_chat_id: Optional[int], allowed_user_ids: Optional[set[int]])`
-    - `is_authorized(user_id: int) -> bool` - *Cek apakah user diizinkan mengakses bot (whitelist atau paired DM).*
-    - `is_admin(user_id: int) -> bool` - *Cek apakah user adalah admin.*
-    - `parse(update: Update) -> Optional[ParsedCommand]` - *Mengurai update Telegram menjadi objek ParsedCommand.*
+  - `class CommandSpec`: Single Source of Truth metadata for one Telegram slash command.
+  - `class CommandRegistry`: Central SSOT registry producing PTB handlers, /help docs, BotCommand menus, and auth wrappers.
+    - `__init__(specs: tuple[CommandSpec, ...]) -> None`
+    - `specs() -> tuple[CommandSpec, ...]`
+    - `get(name: str) -> Optional[CommandSpec]`
+    - `build_direct_commands_map() -> dict[str, dict[str, Any]]`
+    - `build_command_help_map() -> dict[str, str]`
+    - `build_bot_commands() -> list[BotCommand]`
+    - `wrap_handler(bot: Any, spec: CommandSpec, raw_handler: Callable[[Update, ContextTypes.DEFAULT_TYPE], Coroutine[Any, Any, Any]]) -> Callable[[Update, ContextTypes.DEFAULT_TYPE], Coroutine[Any, Any, Any]]` - *Enforce authorization & admin RBAC automatically around every registered handler.*
+    - `register_ptb_handlers(app: Any, bot: Any) -> int` - *Register every CommandSpec and alias onto the PTB Application with RBAC wrappers.*
+  - `class CommandRouter`: Authorization guard, SSOT help renderer, and Telegram inline keyboard factory.
+    - `__init__(admin_chat_id: Optional[int], allowed_user_ids: Optional[set[int]]) -> None`
+    - `is_authorized(user_id: int) -> bool` - *Return True if user_id is in whitelist or completed out-of-band pairing.*
+    - `is_admin(user_id: int) -> bool` - *Return True if user_id matches TELEGRAM_ADMIN_CHAT_ID.*
     - `build_help_text() -> str`
     - `build_confirm_keyboard(action_id: str) -> InlineKeyboardMarkup` - *Create inline keyboard for AI action proposal confirmation (3-Tier Session Gate).*
     - `build_trade_proposal_keyboard(analysis_id: Any) -> InlineKeyboardMarkup` - *Create clean inline keyboard with Approve and Reject buttons for trade proposals.*
@@ -15785,46 +15650,6 @@
   - `class TelegramTradingCommandsMixin(_TelegramBotMixinBase)`: Mixin providing execution and trading operation command handlers for TelegramBot.
 - **Top-Level Functions**:
   - `async execute_trading_command(command: str, args: list[str], session: Any, ...) -> Dict[str, Any]`: Execute trading operational command through TradingService and PortfolioService.
-
-### Folder: `src/monika/interfaces/telegram/routers` <a id="folder-srcmonikainterfacestelegramrouters"></a>
-
-#### `__init__.py` - *Modular Telegram Sub-Routers for Command Handling and Dispatch.*
-- **Path**: [`src/monika/interfaces/telegram/routers/__init__.py`](src/monika/interfaces/telegram/routers/__init__.py)
-
-#### `admin_router.py` - *Modular Telegram Sub-Router for Administrative & Lifecycle Commands.*
-- **Path**: [`src/monika/interfaces/telegram/routers/admin_router.py`](src/monika/interfaces/telegram/routers/admin_router.py)
-- **Classes**:
-  - `class AdminRouter`: Dispatches administrative, pairing, authorization, and lifecycle management commands.
-    - `can_handle(command: str) -> bool`
-    - `async handle(command: str, args: List[str], session: Any, ...) -> Dict[str, Any]`
-
-#### `market_router.py` - *Modular Telegram Sub-Router for Market Intelligence & Data Commands.*
-- **Path**: [`src/monika/interfaces/telegram/routers/market_router.py`](src/monika/interfaces/telegram/routers/market_router.py)
-- **Classes**:
-  - `class MarketRouter`: Dispatches and processes market quotes, factors, calendar, and economic intelligence.
-    - `can_handle(command: str) -> bool`
-    - `async handle(command: str, args: List[str], session: Any, ...) -> Dict[str, Any]`
-
-#### `quant_router.py` - *Modular Telegram Sub-Router for Quantitative & Backtest Commands.*
-- **Path**: [`src/monika/interfaces/telegram/routers/quant_router.py`](src/monika/interfaces/telegram/routers/quant_router.py)
-- **Classes**:
-  - `class QuantRouter`: Dispatches quantitative analysis, backtesting, alpha factor ranking, and model evaluations.
-    - `can_handle(command: str) -> bool`
-    - `async handle(command: str, args: List[str], session: Any, ...) -> Dict[str, Any]`
-
-#### `risk_router.py` - *Modular Telegram Sub-Router for Risk & Circuit Breaker Commands.*
-- **Path**: [`src/monika/interfaces/telegram/routers/risk_router.py`](src/monika/interfaces/telegram/routers/risk_router.py)
-- **Classes**:
-  - `class RiskRouter`: Dispatches and processes risk controls, drawdown safety, and emergency halt commands.
-    - `can_handle(command: str) -> bool`
-    - `async handle(command: str, args: List[str], session: Any, ...) -> Dict[str, Any]`
-
-#### `trading_router.py` - *Modular Telegram Sub-Router for Trading Commands.*
-- **Path**: [`src/monika/interfaces/telegram/routers/trading_router.py`](src/monika/interfaces/telegram/routers/trading_router.py)
-- **Classes**:
-  - `class TradingRouter`: Dispatches and processes trading execution commands.
-    - `can_handle(command: str) -> bool`
-    - `async handle(command: str, args: List[str], session: Any, ...) -> Dict[str, Any]`
 
 ### Folder: `src/monika` <a id="folder-srcmonika"></a>
 

@@ -115,9 +115,9 @@ async def _cmd_sessions(args: Any) -> None:
                     ~TelegramConversation.telegram_user_id.like("cli%"),
                 )
 
-            rows = (await session.execute(query)).all()
+            db_rows = (await session.execute(query)).all()
             sessions_data = []
-            for r in rows:
+            for r in db_rows:
                 uid = str(r.telegram_user_id)
                 latest = (
                     await session.execute(
@@ -139,21 +139,20 @@ async def _cmd_sessions(args: Any) -> None:
                     }
                 )
 
-    table = Table(
-        title=f"[{PHOSPHOR_AMBER}]Conversation Sessions[/]",
-        box=get_ledger_box(),
-        header_style=f"bold {PHOSPHOR_AMBER}",
-    )
-    table.add_column("Session ID", style=PAPER)
-    table.add_column("Source", justify="center")
-    table.add_column("Messages", justify="right", style=f"bold {BRASS}")
-    table.add_column("Last Active", style=MUTED)
-    table.add_column("Last Message", style=PAPER)
+    from monika.interfaces.cli.width_budget import ColumnSpec, build_responsive_table
 
     if not sessions_data:
         console.print(f"[{MUTED}]No active conversation sessions found.[/]")
         return
 
+    specs = [
+        ColumnSpec("session_id", "Session ID", min_width=14, max_width=32, priority=1, flex=2),
+        ColumnSpec("source", "Source", min_width=8, max_width=12, priority=1, flex=1),
+        ColumnSpec("message_count", "Messages", min_width=6, max_width=10, priority=1, flex=1),
+        ColumnSpec("last_active", "Last Active", min_width=12, max_width=19, priority=2, flex=1),
+        ColumnSpec("last_message", "Last Message", min_width=16, max_width=60, priority=3, flex=3),
+    ]
+    rows: List[Dict[str, object]] = []
     for s in sessions_data:
         src = str(s.get("source", "unknown")).upper()
         if src == "DASHBOARD":
@@ -163,13 +162,26 @@ async def _cmd_sessions(args: Any) -> None:
         else:
             src_badge = stamp_info("TELEGRAM")
 
-        table.add_row(
-            str(s.get("session_id", "N/A")),
-            src_badge,
-            str(s.get("message_count", 0)),
-            str(s.get("last_active", "N/A"))[:19].replace("T", " "),
-            str(s.get("last_message", "")),
+        rows.append(
+            {
+                "session_id": str(s.get("session_id", "N/A")),
+                "source": src_badge,
+                "message_count": str(s.get("message_count", 0)),
+                "last_active": str(s.get("last_active", "N/A"))[:19].replace("T", " "),
+                "last_message": str(s.get("last_message", "")),
+            }
         )
+
+    table = build_responsive_table(
+        f"[{PHOSPHOR_AMBER}]Conversation Sessions[/]",
+        specs,
+        rows,
+        console_width=getattr(console, "width", None),
+        justify_map={"source": "center", "message_count": "right"},
+        style_map={"session_id": PAPER, "message_count": f"bold {BRASS}", "last_active": MUTED, "last_message": PAPER},
+        box_style=get_ledger_box(),
+        header_style=f"bold {PHOSPHOR_AMBER}",
+    )
 
     console.print()
     console.print(table)
@@ -177,14 +189,48 @@ async def _cmd_sessions(args: Any) -> None:
 
 
 async def _cmd_logs(args: Any) -> None:
-    """Stream or tail live activity logs."""
+    """Stream or tail live activity logs from DB or redacted runtime log file."""
     _ensure_inspect_imported()
+    from rich.markup import escape
+    from monika.application.services.log_stream_service import LogStreamService
+
     console = cli_main.get_console()
 
     lines = getattr(args, "lines", 20)
     follow = getattr(args, "follow", False)
     category = getattr(args, "category", None)
     severity = getattr(args, "severity", None)
+    source = str(getattr(args, "source", "db") or "db").lower()
+
+    if source == "file":
+        filename = getattr(args, "file", "monika.log") or "monika.log"
+        min_level = (severity or "INFO").upper()
+        try:
+            snapshot = await LogStreamService.read_recent_lines(
+                filename=filename,
+                min_level=min_level,
+                limit=int(lines or 50),
+            )
+        except (PermissionError, ValueError) as path_err:
+            console.print(f"{stamp_err('SECURITY')} {escape(str(path_err))}")
+            return
+        line_entries = snapshot.get("lines")
+        if isinstance(line_entries, list):
+            for entry in line_entries:
+                if isinstance(entry, dict):
+                    lvl = str(entry.get("level", "INFO"))
+                    txt = str(entry.get("line", ""))
+                    console.print(f"[{MUTED}]{escape(lvl)}[/] [{PAPER}]{escape(txt)}[/]")
+        if not follow:
+            return
+        console.print(f"[{MUTED}]Tailing redacted log file '{escape(filename)}' (Press Ctrl+C to stop)...[/]")
+        streamer = LogStreamService.create_streamer(filename=filename, min_level=min_level)
+        try:
+            async for redacted_line in streamer.tail(poll_interval_seconds=0.5):
+                console.print(f"[{PAPER}]{escape(redacted_line)}[/]")
+        except KeyboardInterrupt, asyncio.CancelledError:
+            streamer.stop()
+        return
 
     await cli_main.init_db()
 

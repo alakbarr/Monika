@@ -511,7 +511,7 @@ class TestEndToEndRoutingAndMacroIntegration:
     def test_contoh_pertanyaan_end_to_end_worker_macro_pipeline(self):
         """Verify real-world macro prompt from contoh_pertanyaan.md propagates all 4 tools and checklist to worker_macro."""
         from monika.application.analysis.tools.tools_definitions import OPERATOR_INTERACTIVE_TOOLS
-        from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+        from monika.application.agent.chat_tool_router import ChatToolRouter
 
         router = ChatToolRouter(OPERATOR_INTERACTIVE_TOOLS)
         real_query = (

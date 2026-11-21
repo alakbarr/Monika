@@ -275,6 +275,19 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
         "-f", "--follow", action="store_true", default=False, help="Follow log output in real time"
     )
     logs_parser.add_argument(
+        "--source",
+        type=str,
+        choices=["db", "file"],
+        default="db",
+        help="Read from SQL ActivityLog ('db') or redacted runtime log file ('file')",
+    )
+    logs_parser.add_argument(
+        "--file",
+        type=str,
+        default="monika.log",
+        help="Target log filename inside logs/ directory when --source file is used",
+    )
+    logs_parser.add_argument(
         "--category", type=str, default=None, help="Filter by category (e.g. trading, risk, system, analysis)"
     )
     logs_parser.add_argument(
@@ -541,6 +554,33 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
             "agy",
         ],
         help="Provider name to logout",
+    )
+
+    # Command: harness-audit
+    ha_parser = subparsers.add_parser("harness-audit", help="Run hermetic agent-harness invariant audit")
+    ha_parser.add_argument("--json", action="store_true", default=False, help="Print full report as JSON")
+    ha_parser.add_argument("--strict", action="store_true", default=False, help="Exit non-zero if any check fails")
+    ha_parser.add_argument(
+        "--include-wiring",
+        action="store_true",
+        default=False,
+        help="Also run extended runtime wiring and capability probes",
+    )
+    ha_parser.add_argument("--output", type=str, default=None, help="Write JSON report inside workspace/data dir")
+
+    # Command: acp
+    acp_parser = subparsers.add_parser("acp", help="Run Agent Client Protocol (ACP) stdio JSON-RPC 2.0 bridge")
+    acp_parser.add_argument(
+        "--workspace-root",
+        type=str,
+        default=None,
+        help="Restrict ACP session CWD inside this workspace directory (defaults to CWD)",
+    )
+    acp_parser.add_argument(
+        "--require-auth",
+        action="store_true",
+        default=False,
+        help="Require explicit authenticate RPC handshake before session creation",
     )
 
     # Modular subcommands registry

@@ -135,6 +135,14 @@ async def _run_dashboard_startup_recovery() -> None:
     except Exception as err:
         logger.warning(f"[DashboardAPI] Startup journal/ledger recovery skipped: {err}")
 
+    try:
+        from monika.application.services.webhook_signal_service import WebhookSignalService
+        from monika.interfaces.gateway.webhook_ingress import get_webhook_router
+
+        WebhookSignalService().register_with_router(get_webhook_router())
+    except Exception as wh_err:
+        logger.warning(f"[DashboardAPI] WebhookSignalService wiring skipped: {wh_err}")
+
 
 from contextlib import asynccontextmanager
 

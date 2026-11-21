@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import sys
 from typing import Any, Optional, Union
 
 try:
@@ -34,7 +33,6 @@ except ImportError:
     RetryAfter = _FallbackRetryAfter
     BadRequest = _FallbackBadRequest
 
-from monika.application.agent import chat_agent as _core_agent
 from monika.application.agent.chat_agent import (
     HISTORY_WINDOW,
     MAX_HISTORY_CHARS,
@@ -54,29 +52,7 @@ TELEGRAM_MAX_CHARS = 4096
 _sanitize_telegram_format = _sanitize_chat_format
 
 
-class _TelegramChatAgentMeta(type):
-    """Metaclass to transparently synchronize class-level patches (e.g. ChatAgent.handle) to CoreChatAgent."""
-
-    _orig_attrs: dict[str, Any] = {}
-
-    def __setattr__(cls, name: str, value: Any) -> None:
-        if name not in cls._orig_attrs and hasattr(CoreChatAgent, name):
-            cls._orig_attrs[name] = getattr(CoreChatAgent, name)
-        super().__setattr__(name, value)
-        if hasattr(CoreChatAgent, name) and name not in ("__module__", "__doc__"):
-            if name in cls._orig_attrs and value is cls._orig_attrs[name]:
-                setattr(CoreChatAgent, name, cls._orig_attrs.pop(name))
-            else:
-                setattr(CoreChatAgent, name, value)
-
-    def __delattr__(cls, name: str) -> None:
-        super().__delattr__(name)
-        if name in cls._orig_attrs:
-            orig = cls._orig_attrs.pop(name)
-            setattr(CoreChatAgent, name, orig)
-
-
-class TelegramChatAgent(CoreChatAgent, metaclass=_TelegramChatAgentMeta):
+class TelegramChatAgent(CoreChatAgent):
     """
     Telegram-specialized ChatAgent presentation adapter.
     Enriches CoreChatAgent with Telegram-specific message streaming,
@@ -275,34 +251,3 @@ __all__ = [
     "get_client_for_task",
     "get_session",
 ]
-
-
-# Module proxy to mirror unittest.mock patches on telegram_bot.chat_agent
-# directly to agent.chat_agent and modular chat submodules for seamless backward compatibility.
-class _TelegramChatAgentModule(sys.modules[__name__].__class__):
-    def __setattr__(self, name: str, value: Any) -> None:
-        super().__setattr__(name, value)
-        if name in ("get_client_for_task", "get_session"):
-            setattr(_core_agent, name, value)
-            if "monika.application.agent.chat" in sys.modules:
-                setattr(sys.modules["monika.application.agent.chat"], name, value)
-            for sub in (
-                "coordinator",
-                "action_state",
-                "action_execution",
-                "history",
-                "tiers",
-                "streaming",
-                "prompt_builder",
-            ):
-                m_name = f"monika.application.agent.chat.{sub}"
-                if m_name in sys.modules:
-                    setattr(sys.modules[m_name], name, value)
-        elif name == "ChatAgent":
-            if value is TelegramChatAgent:
-                setattr(_core_agent, "ChatAgent", CoreChatAgent)
-            else:
-                setattr(_core_agent, "ChatAgent", value)
-
-
-sys.modules[__name__].__class__ = _TelegramChatAgentModule

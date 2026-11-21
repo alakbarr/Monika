@@ -14,18 +14,13 @@ import asyncio
 import hashlib
 import hmac
 import json
-import os
-import tempfile
 import time
-import pytest
 
-from monika.interfaces.gateway.delivery_ledger import DeliveryLedger, DeliveryStatus
-from monika.interfaces.gateway.webhook_ingress import (
-    WebhookIngressRouter,
-    WebhookIngressStatus,
-    WebhookSignatureVerifier,
-)
-from monika.interfaces.gateway.acp_server import AcpServer
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from monika.domain.ports.delivery_ledger_port import DeliveryStatus
+from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
 from monika.domain.risk.approval_transport import (
     ApprovalDecisionPayload,
     ApprovalRequestPayload,
@@ -33,7 +28,16 @@ from monika.domain.risk.approval_transport import (
     canonical_json,
     compute_sha256_digest,
 )
-from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
+from monika.infrastructure.database.models import Base
+from monika.infrastructure.database.repositories.delivery_ledger_repo import (
+    SqlAlchemyDeliveryLedgerRepository,
+)
+from monika.interfaces.gateway.acp_server import AcpServer
+from monika.interfaces.gateway.webhook_ingress import (
+    WebhookIngressRouter,
+    WebhookIngressStatus,
+    WebhookSignatureVerifier,
+)
 
 
 # ==============================================================================
@@ -42,7 +46,7 @@ from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
 
 
 def test_delivery_ledger_flood_wait_extraction():
-    ledger = DeliveryLedger(db_path=":memory:")
+    ledger = SqlAlchemyDeliveryLedgerRepository()
 
     # Telegram error pattern
     err_tg = "Too Many Requests: retry after 42"
@@ -57,14 +61,17 @@ def test_delivery_ledger_flood_wait_extraction():
     assert ledger.extract_flood_wait(err_other) is None
 
 
-def test_delivery_ledger_mark_flood_delayed():
-    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
-        db_path = tf.name
+@pytest.mark.asyncio
+async def test_delivery_ledger_mark_flood_delayed():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     try:
-        ledger = DeliveryLedger(db_path=db_path)
+        ledger = SqlAlchemyDeliveryLedgerRepository(session_factory=maker)
         key = ledger.generate_idempotency_key("telegram", "chat_123", "Trading Alert")
-        is_new, record = ledger.register_intent(
+        is_new, record = await ledger.register_intent(
             idempotency_key=key,
             platform="telegram",
             recipient_id="chat_123",
@@ -74,24 +81,18 @@ def test_delivery_ledger_mark_flood_delayed():
         assert record.status == DeliveryStatus.PENDING
         assert record.attempts == 0
 
-        # Mark as flood delayed with 60s wait
         now = time.time()
-        ledger.mark_flood_delayed(
-            idempotency_key=key,
-            wait_seconds=60.0,
-        )
-        delayed = ledger.get_record(key)
+        await ledger.mark_flood_delayed(idempotency_key=key, wait_seconds=60.0)
+        delayed = await ledger.get_record(key)
         assert delayed is not None
         assert delayed.status == DeliveryStatus.PENDING
-        assert delayed.attempts == 0  # Crucial: 429 must not burn through max_attempts!
+        assert delayed.attempts == 0
         assert delayed.flood_not_before >= now + 59.0
 
-        # Verify pending queries exclude records where flood_not_before > now
-        pending = ledger.get_pending_deliveries()
+        pending = await ledger.get_pending_deliveries()
         assert not any(p.idempotency_key == key for p in pending)
     finally:
-        if os.path.exists(db_path):
-            os.remove(db_path)
+        await engine.dispose()
 
 
 # ==============================================================================
@@ -282,11 +283,12 @@ async def test_webhook_ingress_replay_prevention():
 
 
 def test_acp_server_protocol_lifecycle():
-    server = AcpServer()
+    server = AcpServer(workspace_root="/workspace")
 
     # Capture outputs by intercepting sys.stdout
     import io
     import sys
+    from pathlib import Path
 
     fake_stdout = io.StringIO()
     old_stdout = sys.stdout
@@ -336,7 +338,7 @@ def test_acp_server_protocol_lifecycle():
     load_res = output_lines[2]
     assert load_res["id"] == 3
     assert load_res["result"]["session_id"] == "test_sess_01"
-    assert load_res["result"]["cwd"] == "/workspace"
+    assert load_res["result"]["cwd"] == str(Path("/workspace").resolve())
 
 
 def test_acp_server_client_permission_resolution():

@@ -48,14 +48,8 @@ def test_cross_consistency_with_direct_commands():
             assert desc.admin_only == DIRECT_COMMANDS[name]["admin_only"]
 
 
-@pytest.mark.asyncio
-async def test_quant_router_handles_profile_and_strategy():
-    from monika.interfaces.telegram.routers.quant_router import QuantRouter
+def test_command_registry_contains_profile_and_strategy():
+    from monika.interfaces.telegram.command_router import COMMAND_REGISTRY
 
-    assert QuantRouter.can_handle("profile") is True
-    assert QuantRouter.can_handle("strategy") is True
-    res = await QuantRouter.handle("profile", ["b"])
-    assert res["status"] == "success"
-    assert res["profile_id"] == "profile_b_optimal"
-    bad = await QuantRouter.handle("profile", ["does_not_exist"])
-    assert bad["status"] == "error"
+    assert COMMAND_REGISTRY.get("profile") is not None
+    assert COMMAND_REGISTRY.get("strategies") is not None

@@ -251,6 +251,13 @@ export const api = {
       `/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}`
     ),
 
+  // Read-only redacted system logs
+  systemLogs: (file?: string, level = 'INFO', limit = 200) => {
+    const params = new URLSearchParams({ level, limit: String(limit) });
+    if (file) params.set('file', file);
+    return get<{ file: string; available_files: string[]; min_level: string; count: number; lines: { level: string; line: string }[] }>(`/system/logs?${params.toString()}`);
+  },
+
   // Operational Actions
   triggerCycle: (forced = true, reason = 'Triggered from Dashboard') =>
     post<{ status: string; message: string }>('/actions/trigger-cycle', { forced, reason }),

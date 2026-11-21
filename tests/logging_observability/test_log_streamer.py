@@ -17,7 +17,7 @@ from monika.interfaces.dashboard.ws_ticket import (
     WsTicketManager,
     get_ws_ticket_manager,
 )
-from monika.interfaces.dashboard.log_streamer import (
+from monika.application.services.log_stream_service import (
     LogStreamer,
     parse_log_line_level,
 )

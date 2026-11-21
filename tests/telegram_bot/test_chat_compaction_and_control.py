@@ -5,7 +5,7 @@ Unit tests for Chat Compaction (H1), Denial Circuit Breaker (M3), and Turn Inter
 import pytest
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
-from monika.interfaces.telegram.chat_compaction import ChatMicroCompactor
+from monika.application.agent.chat_compaction import ChatMicroCompactor
 from monika.interfaces.telegram.chat_agent import ChatAgent
 
 

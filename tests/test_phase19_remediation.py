@@ -3,18 +3,14 @@
 # Description: Regression & Unit Tests for Phase 19 Security, Safety & Architecture Fixes
 # ==============================================================================
 
-from collections import deque
 import json
 from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
-from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
-from monika.interfaces.gateway.webhook_ingress import normalize_tradingview_payload
 from monika.interfaces.gateway.acp_server import AcpServer
-from monika.interfaces.gateway.platforms.discord_adapter import DiscordPlatformAdapter
-from monika.interfaces.gateway.platforms.telegram_adapter import TelegramPlatformAdapter
-from monika.interfaces.gateway.platforms.slack_adapter import SlackPlatformAdapter
-from monika.interfaces.gateway.platforms.webhook_adapter import WebhookPlatformAdapter
+from monika.interfaces.gateway.webhook_ingress import normalize_tradingview_payload
+from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
 
 
 def test_voice_safety_gate_strict_fail_closed():
@@ -48,19 +44,6 @@ def test_tradingview_webhook_fail_closed():
 
     with pytest.raises(ValueError, match="Volume order harus berupa angka positif"):
         normalize_tradingview_payload({"ticker": "EURUSD", "action": "buy", "volume": "0"})
-
-
-def test_platform_adapters_bounded_deque():
-    """Verify platform adapters use bounded deques (maxlen=100) to prevent memory leaks."""
-    adapters = [
-        DiscordPlatformAdapter(webhook_url="https://mock"),
-        TelegramPlatformAdapter(bot_token="mock_token"),
-        SlackPlatformAdapter(webhook_url="https://mock"),
-        WebhookPlatformAdapter(platform_name="webhook"),
-    ]
-    for adapter in adapters:
-        assert isinstance(adapter.sent_messages, deque)
-        assert adapter.sent_messages.maxlen == 100
 
 
 def test_acp_server_authenticate(monkeypatch):

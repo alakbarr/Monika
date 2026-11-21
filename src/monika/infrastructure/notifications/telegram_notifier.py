@@ -19,20 +19,40 @@ import re
 from collections import deque
 from pathlib import Path
 from typing import Any, ClassVar, Optional
+from urllib.parse import urlparse
 
 import aiohttp
 from telegram import Bot
-from telegram.error import BadRequest, Forbidden, TelegramError
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 
 from monika.core.paths import atomic_write_text, get_data_dir
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.streaming.sanitizer import sanitize_telegram_html
 from monika.core.telemetry.activity_logger import get_activity_logger
 from monika.domain.ports import NotifierPort
+from monika.domain.ports.delivery_ledger_port import compute_idempotency_key
 
 logger = logging.getLogger("TradingAgent.Notifier")
 
 _TELEGRAM_MAX_LEN = 4096
+_DISCORD_ALLOWED_HOSTS: frozenset[str] = frozenset(
+    {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
+)
+_SLACK_ALLOWED_HOSTS: frozenset[str] = frozenset({"hooks.slack.com", "hooks.slack-gov.com"})
+
+
+def validate_notifier_webhook_url(raw_url: str, allowed_hosts: frozenset[str]) -> Optional[str]:
+    """Validate an outbound Discord/Slack webhook URL against strict HTTPS + host allowlist (anti-SSRF)."""
+    clean = (raw_url or "").strip()
+    if not clean:
+        return None
+    parsed = urlparse(clean)
+    if parsed.scheme.lower() != "https" or parsed.username or parsed.password:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host not in allowed_hosts:
+        return None
+    return clean
 
 
 def _get_outbox_file() -> Path:
@@ -176,8 +196,10 @@ class AgentNotifier(NotifierPort):
                 logger.debug(f"Periodic outbox flusher encountered non-fatal error: {e}")
 
     async def _forward_discord(self, full_msg: str) -> None:
-        discord_url = os.getenv("DISCORD_WEBHOOK_URL")
+        discord_url = validate_notifier_webhook_url(os.getenv("DISCORD_WEBHOOK_URL", ""), _DISCORD_ALLOWED_HOSTS)
         if not discord_url:
+            if os.getenv("DISCORD_WEBHOOK_URL", "").strip():
+                logger.warning("[Notifier] Blocked DISCORD_WEBHOOK_URL failing strict HTTPS allowlist check.")
             return
         try:
             from monika.infrastructure.network.http_client_factory import HttpClientFactory
@@ -198,16 +220,70 @@ class AgentNotifier(NotifierPort):
         except Exception as d_err:
             logger.debug(f"Discord webhook dispatch non-fatal error: {d_err}")
 
+    async def _forward_slack(self, full_msg: str) -> None:
+        slack_url = validate_notifier_webhook_url(os.getenv("SLACK_WEBHOOK_URL", ""), _SLACK_ALLOWED_HOSTS)
+        if not slack_url:
+            if os.getenv("SLACK_WEBHOOK_URL", "").strip():
+                logger.warning("[Notifier] Blocked SLACK_WEBHOOK_URL failing strict HTTPS allowlist check.")
+            return
+        try:
+            from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+            plain_text = redact_sensitive_text(re.sub(r"<[^>]+>", "", full_msg))[:3500]
+            session = await HttpClientFactory.get_instance().get_session()
+            async with asyncio.timeout(5.0):
+                async with session.post(
+                    slack_url,
+                    json={"text": plain_text},
+                    headers={"User-Agent": "Monika-Notifier/1.0"},
+                    timeout=aiohttp.ClientTimeout(total=5.0),
+                ) as resp:
+                    if resp.status >= 400:
+                        logger.debug(f"Slack webhook returned HTTP {resp.status}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as s_err:
+            logger.debug(f"Slack webhook dispatch non-fatal error: {s_err}")
+
+    def _get_delivery_ledger(self) -> Any:
+        try:
+            from monika.infrastructure.database.repositories.delivery_ledger_repo import (
+                SqlAlchemyDeliveryLedgerRepository,
+            )
+
+            return SqlAlchemyDeliveryLedgerRepository()
+        except Exception:
+            return None
+
     async def _send(self, message: str, prefix: str = "", reply_markup=None, *, critical: bool = False):
         redacted_msg = redact_sensitive_text(message)
         full_msg = f"{prefix}\n{redacted_msg}" if prefix else redacted_msg
 
-        # Forward to Discord independently of Telegram credentials if webhook URL is configured
+        # Forward to Discord and Slack independently of Telegram credentials if configured
         await self._forward_discord(full_msg)
+        await self._forward_slack(full_msg)
 
         if not self.bot or not self.admin_id:
             logger.debug(f"Notifier skipping Telegram dispatch (no token/admin): {redacted_msg}")
             return
+
+        ledger = self._get_delivery_ledger()
+        idem_key = compute_idempotency_key("telegram", str(self.admin_id), full_msg)
+        ledger_registered = False
+        if ledger is not None:
+            try:
+                is_new, _rec = await ledger.register_intent(
+                    idem_key,
+                    "telegram",
+                    str(self.admin_id),
+                    {"prefix": prefix, "len": len(full_msg)},
+                )
+                ledger_registered = True
+                if not is_new and not critical:
+                    logger.debug("[Notifier] Skipping duplicate already-delivered Telegram notification.")
+                    return
+            except Exception as ledger_err:
+                logger.debug(f"Delivery ledger registration skipped: {ledger_err}")
 
         await self.flush_outbox()
         clamped_raw = _clamp_telegram_message(full_msg)
@@ -245,6 +321,8 @@ class AgentNotifier(NotifierPort):
                             text=plain_text,
                         )
             except TelegramError as e:
+                if isinstance(e, RetryAfter):
+                    raise
                 logger.warning(f"Telegram send error ({e}), retrying plain text...")
                 plain_text = _clamp_telegram_message(re.sub(r"<[^>]+>", "", clamped_raw))
                 async with asyncio.timeout(10.0):
@@ -260,6 +338,12 @@ class AgentNotifier(NotifierPort):
                             text=plain_text,
                         )
 
+            if ledger_registered and ledger is not None:
+                try:
+                    await ledger.mark_delivered(idem_key)
+                except Exception:
+                    pass
+
             try:
                 clean_msg = redact_sensitive_text(re.sub(r"<[^>]+>", "", clamped_raw))
                 await get_activity_logger().telegram(clean_msg[:500], actor="system")
@@ -268,9 +352,29 @@ class AgentNotifier(NotifierPort):
 
         except asyncio.CancelledError:
             raise
+        except RetryAfter as flood_err:
+            wait_s = float(getattr(flood_err, "retry_after", 30.0) or 30.0)
+            if ledger_registered and ledger is not None:
+                try:
+                    await ledger.mark_flood_delayed(idem_key, wait_s)
+                except Exception:
+                    pass
+            logger.warning(f"Telegram flood control RetryAfter({wait_s}s); enqueuing to outbox.")
+            self._enqueue_outbox_item(clamped_raw, prefix=prefix, critical=critical)
+            await asyncio.to_thread(self._save_outbox_to_disk)
         except (BadRequest, Forbidden) as client_err:
+            if ledger_registered and ledger is not None:
+                try:
+                    await ledger.mark_failed(idem_key, str(client_err))
+                except Exception:
+                    pass
             logger.error(f"Dropping rejected Telegram notification (non-retryable {client_err})")
         except Exception as e:
+            if ledger_registered and ledger is not None:
+                try:
+                    await ledger.mark_failed(idem_key, str(e))
+                except Exception:
+                    pass
             logger.error(f"Failed to send Telegram notification: {e}. Enqueuing to outbox.")
             self._enqueue_outbox_item(clamped_raw, prefix=prefix, critical=critical)
             await asyncio.to_thread(self._save_outbox_to_disk)

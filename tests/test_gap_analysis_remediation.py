@@ -137,7 +137,7 @@ async def test_doctor_redis_check():
 
 def test_indonesian_intent_routing_patterns():
     """Verify P5: Indonesian NLP routing for debate, memory, and skill creation."""
-    from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+    from monika.application.agent.chat_tool_router import ChatToolRouter
     import re
 
     # Test intelligence pattern ("ingat bahwa...")

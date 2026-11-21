@@ -480,21 +480,19 @@ class ChatCommandRouter:
             self.renderer.render_notice("No open positions found or gateway unreachable.", level="info")
             return
 
-        table = Table(
-            title=f"[bold {p.primary}]{GLYPH_AGENT} OPEN TRADING POSITIONS[/]",
-            box=box.ROUNDED,
-            border_style=p.border,
-            header_style=f"bold {p.accent}",
-        )
-        table.add_column("Ticket", style=f"dim {p.muted}")
-        table.add_column("Symbol", style=f"bold {p.text}")
-        table.add_column("Direction")
-        table.add_column("Volume", justify="right")
-        table.add_column("Entry Price", justify="right")
-        table.add_column("SL", justify="right")
-        table.add_column("TP", justify="right")
-        table.add_column("PnL ($)", justify="right")
+        from monika.interfaces.cli.width_budget import ColumnSpec, build_responsive_table
 
+        specs = [
+            ColumnSpec("ticket", "Ticket", min_width=7, max_width=14, priority=2, flex=1),
+            ColumnSpec("symbol", "Symbol", min_width=7, max_width=12, priority=1, flex=1),
+            ColumnSpec("direction", "Direction", min_width=5, max_width=10, priority=1, flex=1),
+            ColumnSpec("volume", "Volume", min_width=5, max_width=9, priority=1, flex=1),
+            ColumnSpec("entry", "Entry Price", min_width=8, max_width=14, priority=1, flex=1),
+            ColumnSpec("sl", "SL", min_width=7, max_width=13, priority=2, flex=1),
+            ColumnSpec("tp", "TP", min_width=7, max_width=13, priority=3, flex=1),
+            ColumnSpec("pnl", "PnL ($)", min_width=7, max_width=12, priority=1, flex=1),
+        ]
+        rows: List[Dict[str, object]] = []
         for pos in positions:
             direction = str(pos.get("direction", "")).upper()
             dir_style = f"bold {p.success}" if direction in ("BUY", "LONG") else f"bold {p.danger}"
@@ -507,16 +505,29 @@ class ChatCommandRouter:
             else:
                 pnl_str = "[dim]---[/]"
 
-            table.add_row(
-                str(pos.get("mt5_ticket") or pos.get("id", "N/A")),
-                str(pos.get("symbol", "N/A")),
-                f"[{dir_style}]{direction}[/]",
-                str(pos.get("volume", "0.0")),
-                str(pos.get("entry_price", "0.0")),
-                str(pos.get("sl", "---")),
-                str(pos.get("tp", "---")),
-                pnl_str,
+            rows.append(
+                {
+                    "ticket": str(pos.get("mt5_ticket") or pos.get("id", "N/A")),
+                    "symbol": str(pos.get("symbol", "N/A")),
+                    "direction": f"[{dir_style}]{direction}[/]",
+                    "volume": str(pos.get("volume", "0.0")),
+                    "entry": str(pos.get("entry_price", "0.0")),
+                    "sl": str(pos.get("sl", "---")),
+                    "tp": str(pos.get("tp", "---")),
+                    "pnl": pnl_str,
+                }
             )
+
+        table = build_responsive_table(
+            f"[bold {p.primary}]{GLYPH_AGENT} OPEN TRADING POSITIONS[/]",
+            specs,
+            rows,
+            console_width=getattr(console, "width", None),
+            justify_map={"volume": "right", "entry": "right", "sl": "right", "tp": "right", "pnl": "right"},
+            style_map={"ticket": f"dim {p.muted}", "symbol": f"bold {p.text}"},
+            box_style=box.ROUNDED,
+            header_style=f"bold {p.accent}",
+        )
 
         console.print()
         console.print(table)

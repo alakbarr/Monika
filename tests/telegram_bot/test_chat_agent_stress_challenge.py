@@ -18,7 +18,7 @@ from monika.interfaces.telegram.chat_agent import ChatAgent
 
 @pytest.fixture
 def agent():
-    with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
+    with patch("monika.application.agent.chat_agent.get_client_for_task") as mock_get_client:
         mock_client = AsyncMock()
         mock_get_client.return_value = mock_client
         return ChatAgent({}, 12345)

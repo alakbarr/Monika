@@ -257,19 +257,18 @@ async def _cmd_benchmark_leaderboard(args: Any) -> None:
                 if sc >= 0.70:
                     st["passed"] += 1
 
-        tbl = Table(
-            title=f"[{PHOSPHOR_AMBER}]LLM Benchmark Leaderboard (Run #{run_id})[/]",
-            box=get_ledger_box(),
-            header_style=f"bold {PHOSPHOR_AMBER}",
-        )
-        tbl.add_column("Rank", justify="center", style=MUTED)
-        tbl.add_column("Model", style=f"bold {PAPER}")
-        tbl.add_column("Avg Score", justify="center")
-        tbl.add_column("Pass Rate", justify="right", style=f"bold {BRASS}")
-        tbl.add_column("Avg Latency", justify="right")
-        tbl.add_column("Avg Cost", justify="right")
-        tbl.add_column("Tasks", justify="right", style=MUTED)
+        from monika.interfaces.cli.width_budget import ColumnSpec, build_responsive_table
 
+        lb_specs = [
+            ColumnSpec("rank", "Rank", min_width=4, max_width=6, priority=1, flex=1),
+            ColumnSpec("model", "Model", min_width=14, max_width=36, priority=1, flex=3),
+            ColumnSpec("score", "Avg Score", min_width=9, max_width=14, priority=1, flex=1),
+            ColumnSpec("pass_rate", "Pass Rate", min_width=9, max_width=12, priority=1, flex=1),
+            ColumnSpec("latency", "Avg Latency", min_width=9, max_width=14, priority=2, flex=1),
+            ColumnSpec("cost", "Avg Cost", min_width=8, max_width=12, priority=3, flex=1),
+            ColumnSpec("tasks", "Tasks", min_width=5, max_width=8, priority=2, flex=1),
+        ]
+        lb_rows: List[Dict[str, object]] = []
         sorted_models = sorted(model_stats.items(), key=lambda x: x[1]["score"] / max(x[1]["tasks"], 1), reverse=True)
         for idx, (m, st) in enumerate(sorted_models, 1):
             cnt = max(st["tasks"], 1)
@@ -286,15 +285,34 @@ async def _cmd_benchmark_leaderboard(args: Any) -> None:
                 else stamp_err(f"{(avg_sc * 100):.1f}%")
             )
 
-            tbl.add_row(
-                str(idx),
-                m,
-                score_badge,
-                f"{pass_rt:.1f}%",
-                f"{avg_lat:.2f}s",
-                f"${avg_cst:.4f}",
-                str(st["tasks"]),
+            lb_rows.append(
+                {
+                    "rank": str(idx),
+                    "model": m,
+                    "score": score_badge,
+                    "pass_rate": f"{pass_rt:.1f}%",
+                    "latency": f"{avg_lat:.2f}s",
+                    "cost": f"${avg_cst:.4f}",
+                    "tasks": str(st["tasks"]),
+                }
             )
+        tbl = build_responsive_table(
+            f"[{PHOSPHOR_AMBER}]LLM Benchmark Leaderboard (Run #{run_id})[/]",
+            lb_specs,
+            lb_rows,
+            console_width=getattr(console, "width", None),
+            justify_map={
+                "rank": "center",
+                "score": "center",
+                "pass_rate": "right",
+                "latency": "right",
+                "cost": "right",
+                "tasks": "right",
+            },
+            style_map={"rank": MUTED, "model": f"bold {PAPER}", "pass_rate": f"bold {BRASS}", "tasks": MUTED},
+            box_style=get_ledger_box(),
+            header_style=f"bold {PHOSPHOR_AMBER}",
+        )
 
         console.print()
         console.print(tbl)

@@ -11,6 +11,7 @@ thinking scrubber, tool tree cards, and single-turn interrupt handling.
 
 import asyncio
 import base64
+import inspect
 import json
 import logging
 import os
@@ -568,21 +569,24 @@ class ChatReplSession:
 
         try:
             handle_fn = getattr(self.local_agent, "handle", None)
-            is_mock = type(handle_fn).__name__ in ("AsyncMock", "MagicMock", "Mock")
-            if is_mock:
-                self.renderer.clear_thinking_spinner()
-                reply_text, pending = await self.local_agent.handle(text)
-                if reply_text and not full_content_chunks:
-                    sys.stdout.write(reply_text)
-                    sys.stdout.flush()
-            else:
+            accepts_callback = False
+            if callable(handle_fn):
                 try:
-                    reply_text, pending = await self.local_agent.handle(text, token_callback=_token_push)
-                except TypeError:
-                    reply_text, pending = await self.local_agent.handle(text)
-                    if reply_text and not full_content_chunks:
-                        sys.stdout.write(reply_text)
-                        sys.stdout.flush()
+                    sig = inspect.signature(handle_fn)
+                    accepts_callback = "token_callback" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                    )
+                except TypeError, ValueError:
+                    accepts_callback = False
+
+            if accepts_callback:
+                reply_text, pending = await self.local_agent.handle(text, token_callback=_token_push)
+            else:
+                reply_text, pending = await self.local_agent.handle(text)
+            self.renderer.clear_thinking_spinner()
+            if reply_text and not full_content_chunks:
+                sys.stdout.write(reply_text)
+                sys.stdout.flush()
 
             sys.stdout.write("\n")
             sys.stdout.flush()

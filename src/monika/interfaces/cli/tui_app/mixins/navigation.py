@@ -31,9 +31,39 @@ class NavigationMixin(_TuiMixinBase):
 
     def on_resize(self, event: events.Resize) -> None:
         """Handle dynamic terminal resize using progressive width budget."""
+        from monika.interfaces.cli.width_budget import ColumnSpec, compute_progressive_width_budget
+
         self.terminal_width = event.size.width
         self._refresh_status_bar()
-        new_narrow = event.size.width < 130
+        pos_budget = compute_progressive_width_budget(
+            terminal_width=event.size.width,
+            columns=[
+                ColumnSpec("id", "ID", min_width=4, max_width=8, priority=3, flex=1),
+                ColumnSpec("type", "Type", min_width=5, max_width=8, priority=2, flex=1),
+                ColumnSpec("symbol", "Symbol", min_width=7, max_width=12, priority=1, flex=1),
+                ColumnSpec("side", "Side", min_width=5, max_width=8, priority=1, flex=1),
+                ColumnSpec("lots", "Lots", min_width=5, max_width=8, priority=1, flex=1),
+                ColumnSpec("entry", "Entry", min_width=8, max_width=14, priority=1, flex=1),
+                ColumnSpec("sl", "SL", min_width=7, max_width=12, priority=3, flex=1),
+                ColumnSpec("tp", "TP", min_width=7, max_width=12, priority=3, flex=1),
+                ColumnSpec("pnl", "PnL", min_width=7, max_width=12, priority=1, flex=1),
+            ],
+        )
+        sig_budget = compute_progressive_width_budget(
+            terminal_width=event.size.width,
+            columns=[
+                ColumnSpec("id", "ID", min_width=4, max_width=8, priority=3, flex=1),
+                ColumnSpec("symbol", "Symbol", min_width=7, max_width=12, priority=1, flex=1),
+                ColumnSpec("side", "Side", min_width=5, max_width=8, priority=1, flex=1),
+                ColumnSpec("confidence", "Confidence", min_width=6, max_width=12, priority=2, flex=1),
+                ColumnSpec("price", "Price", min_width=8, max_width=14, priority=1, flex=1),
+                ColumnSpec("sl", "SL", min_width=7, max_width=12, priority=3, flex=1),
+                ColumnSpec("tp", "TP", min_width=7, max_width=12, priority=3, flex=1),
+                ColumnSpec("status", "Status", min_width=8, max_width=16, priority=1, flex=1),
+                ColumnSpec("timestamp", "Timestamp", min_width=10, max_width=20, priority=3, flex=2),
+            ],
+        )
+        new_narrow = "sl" not in pos_budget or event.size.width < 130
         try:
             panels = self.query_one("#main_panels")
             if event.size.width < 100:
@@ -52,6 +82,9 @@ class NavigationMixin(_TuiMixinBase):
                     table.add_columns("Symbol", "Side", "Lots", "Entry", "PnL")
                 else:
                     table.add_columns("ID", "Type", "Symbol", "Side", "Lots", "Entry", "SL", "TP", "PnL")
+                sig_table = self.query_one("#signals_table", DataTable)
+                for col, width_val in zip(sig_table.columns.values(), sig_budget.values()):
+                    col.width = width_val
                 if self.is_running:
                     asyncio.create_task(self.refresh_data())
             except Exception:

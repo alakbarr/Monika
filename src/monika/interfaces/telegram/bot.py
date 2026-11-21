@@ -28,15 +28,17 @@ from telegram.ext import (
     Application,
     ApplicationBuilder,
     CallbackQueryHandler,
-    CommandHandler,
     ContextTypes,
     MessageHandler,
     TypeHandler,
     filters,
 )
+from monika.core.streaming.bot_loop_guard import BotLoopGuard
+from monika.core.streaming.message_debouncer import MessageDebouncer
+from monika.core.streaming.streaming_lease import StreamWriterLeaseCoordinator
 from monika.interfaces.telegram.base import _TelegramBotMixinBase
 from monika.interfaces.telegram.chat_agent import ChatAgent
-from monika.interfaces.telegram.command_router import CommandRouter
+from monika.interfaces.telegram.command_router import COMMAND_REGISTRY, CommandRouter
 from monika.interfaces.telegram.formatters.text_builders import TelegramFormatterMixin
 from monika.interfaces.telegram.handlers.admin_commands import TelegramAdminCommandsMixin
 from monika.interfaces.telegram.handlers.callback_handler import TelegramCallbackHandlerMixin
@@ -161,10 +163,15 @@ class TelegramBot(
         self._outbound_worker_task: Optional[asyncio.Task] = None
         self._last_send_global: float = 0.0
         self._last_send_per_chat: dict[int, float] = {}
+        self._chat_flood_until: dict[int, float] = {}
         self._offline_queue_file: str = os.path.join("data", "telegram_offline_queue.jsonl")
         self._offline_flush_lock: asyncio.Lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._consecutive_network_errors: int = 0
+        self._loop_guard: BotLoopGuard = BotLoopGuard()
+        debounce_win = float(((self.settings or {}).get("telegram", {}) or {}).get("debounce_window_s", 0.35))
+        self._message_debouncer: MessageDebouncer[Any] = MessageDebouncer(window_s=debounce_win)
+        self._stream_leases: StreamWriterLeaseCoordinator = StreamWriterLeaseCoordinator()
 
         if not self.token or self.token.startswith("your_"):
             logger.warning("TELEGRAM_BOT_TOKEN not set — bot will not connect")
@@ -225,96 +232,8 @@ class TelegramBot(
             return
         # Global update hook (group -1) to track connection recovery
         app.add_handler(TypeHandler(Update, self._on_any_update), group=-1)
-        # Direct commands
-        app.add_handler(CommandHandler("start", self._cmd_start))
-        app.add_handler(CommandHandler("help", self._cmd_help))
-        app.add_handler(CommandHandler("status", self._cmd_status))
-        app.add_handler(CommandHandler("positions", self._cmd_positions))
-        app.add_handler(CommandHandler("brief", self._cmd_brief))
-        app.add_handler(CommandHandler("analysis", self._cmd_analysis))
-        app.add_handler(CommandHandler("pipeline", self._cmd_pipeline))
-        app.add_handler(CommandHandler("history", self._cmd_history))
-        app.add_handler(CommandHandler("risk", self._cmd_risk))
-        app.add_handler(CommandHandler("vix", self._cmd_vix))
-        app.add_handler(CommandHandler("tokens", self._cmd_tokens))
-        app.add_handler(CommandHandler("report", self._cmd_report))
-        app.add_handler(CommandHandler("tearsheet", self._cmd_tearsheet))
-        app.add_handler(CommandHandler("stats", self._cmd_stats))
-        app.add_handler(CommandHandler("cost", self._cmd_cost))
-        app.add_handler(CommandHandler("credits", self._cmd_credits))
-        app.add_handler(CommandHandler("edge", self._cmd_edge))
-        app.add_handler(CommandHandler("calibration", self._cmd_calibration))
-        app.add_handler(CommandHandler("intel", self._cmd_intel))
-        app.add_handler(CommandHandler("archive_intel", self._cmd_archive_intel))
-        app.add_handler(CommandHandler("regime", self._cmd_regime))
-        app.add_handler(CommandHandler("audit", self._cmd_audit))
-        app.add_handler(CommandHandler("pause", self._cmd_pause))
-        app.add_handler(CommandHandler("resume", self._cmd_resume))
-        app.add_handler(CommandHandler("suspend", self._cmd_suspend))
-        app.add_handler(CommandHandler("unsuspend", self._cmd_unsuspend))
-        app.add_handler(CommandHandler("kill", self._cmd_kill))
-        app.add_handler(CommandHandler("emergency", self._cmd_emergency))
-        app.add_handler(CommandHandler("close", self._cmd_close))
-        app.add_handler(CommandHandler("closeall", self._cmd_closeall))
-        app.add_handler(CommandHandler("override", self._cmd_override))
-        app.add_handler(CommandHandler("run", self._cmd_run))
-        app.add_handler(CommandHandler("backtest", self._cmd_backtest))
-        app.add_handler(CommandHandler("approve", self._cmd_approve))
-        app.add_handler(CommandHandler("reject", self._cmd_reject))
-        app.add_handler(CommandHandler("steer", self._cmd_steer))
-        app.add_handler(CommandHandler("interrupt", self._cmd_interrupt))
-        app.add_handler(CommandHandler("resume_proposals", self._cmd_resume_proposals))
-        app.add_handler(CommandHandler("calendar", self._cmd_calendar))
-        app.add_handler(CommandHandler("skills", self._cmd_skills))
-        app.add_handler(CommandHandler("plugins", self._cmd_plugins))
-        app.add_handler(CommandHandler("plugin_catalog", self._cmd_plugin_catalog))
-        app.add_handler(CommandHandler("plugin_install", self._cmd_plugin_install))
-        app.add_handler(CommandHandler("plugin_uninstall", self._cmd_plugin_uninstall))
-        app.add_handler(CommandHandler("plugin_toggle", self._cmd_plugin_toggle))
-        app.add_handler(CommandHandler("memory", self._cmd_memory))
-        app.add_handler(CommandHandler("strategies", self._cmd_strategies))
-        app.add_handler(CommandHandler("profile", self._cmd_profile))
-        app.add_handler(CommandHandler("risk_deep", self._cmd_risk_deep))
-        app.add_handler(CommandHandler("approvals", self._cmd_approvals))
-        app.add_handler(CommandHandler("trailing", self._cmd_trailing))
-        app.add_handler(CommandHandler("reconcile", self._cmd_reconcile))
-        app.add_handler(CommandHandler("fedwatch", self._cmd_fedwatch))
-        app.add_handler(CommandHandler("yields", self._cmd_yields))
-        app.add_handler(CommandHandler("macro_weekly", self._cmd_macro_weekly))
-        app.add_handler(CommandHandler("weekly_macro", self._cmd_macro_weekly))
-        app.add_handler(CommandHandler("fear_greed", self._cmd_fear_greed))
-        app.add_handler(CommandHandler("cot", self._cmd_cot))
-        app.add_handler(CommandHandler("playbooks", self._cmd_playbooks))
-        app.add_handler(CommandHandler("rollback", self._cmd_rollback))
-        app.add_handler(CommandHandler("crystallized", self._cmd_crystallized))
-        app.add_handler(CommandHandler("cron", self._cmd_cron))
-        app.add_handler(CommandHandler("counterfactual", self._cmd_counterfactual))
-        app.add_handler(CommandHandler("chronicle", self._cmd_chronicle))
-        app.add_handler(CommandHandler("monte_carlo", self._cmd_monte_carlo))
-        app.add_handler(CommandHandler("montecarlo", self._cmd_monte_carlo))
-        app.add_handler(CommandHandler("export_chat", self._cmd_export_chat))
-        app.add_handler(CommandHandler("export", self._cmd_export_chat))
-        app.add_handler(CommandHandler("undo", self._cmd_undo))
-        app.add_handler(CommandHandler("reset", self._cmd_reset))
-        app.add_handler(CommandHandler("clear_session", self._cmd_reset))
-        app.add_handler(CommandHandler("new", self._cmd_reset))
-        app.add_handler(CommandHandler("backup", self._cmd_backup))
-        app.add_handler(CommandHandler("stress_test", self._cmd_stress_test))
-        app.add_handler(CommandHandler("stresstest", self._cmd_stress_test))
-        app.add_handler(CommandHandler("model", self._cmd_model))
-        app.add_handler(CommandHandler("pair", self._cmd_pair))
-        app.add_handler(CommandHandler("cancel", self._cmd_cancel))
-        app.add_handler(CommandHandler("account", self._cmd_account))
-        app.add_handler(CommandHandler("tasks", self._cmd_tasks))
-        app.add_handler(CommandHandler("debate", self._cmd_debate))
-        app.add_handler(CommandHandler("chart", self._cmd_chart))
-        app.add_handler(CommandHandler("smc", self._cmd_smc))
-        app.add_handler(CommandHandler("orders", self._cmd_orders))
-        app.add_handler(CommandHandler("factors", self._cmd_factors))
-        app.add_handler(CommandHandler("alpha", self._cmd_alpha))
-        # Model override commands → routed to chat with prefix intact
-        for cmd in ("fast", "quick", "medium", "mid", "analyze", "analisis", "research"):
-            app.add_handler(CommandHandler(cmd, self._handle_chat))
+        # Register all slash commands & RBAC wrappers from SSOT CommandRegistry
+        COMMAND_REGISTRY.register_ptb_handlers(app, self)
         # Callback queries (inline keyboards)
         app.add_handler(CallbackQueryHandler(self._handle_callback))
         # Free-text → AI chat
@@ -516,6 +435,8 @@ class TelegramBot(
     async def stop(self) -> None:
         """Stop the telegram bot application cleanly."""
         self._is_running = False
+        if hasattr(self, "_message_debouncer") and self._message_debouncer:
+            await self._message_debouncer.shutdown()
         if hasattr(self, "_stop_event") and self._stop_event:
             self._stop_event.set()
         if self._outbound_worker_task and not self._outbound_worker_task.done():
@@ -555,6 +476,27 @@ class TelegramBot(
             extra_kwargs = item.get("extra_kwargs", {})
             is_critical = item.get("is_critical", False)
 
+            def _schedule_delayed_requeue(payload_item: dict[str, Any], delay_s: float) -> None:
+                async def _delayed_put() -> None:
+                    try:
+                        await asyncio.sleep(max(0.01, delay_s))
+                        if self._is_running:
+                            self._outbound_queue.put_nowait(payload_item)
+                    except asyncio.CancelledError, asyncio.QueueFull:
+                        return
+
+                t = asyncio.create_task(_delayed_put())
+                self._background_tasks.add(t)
+                t.add_done_callback(self._background_tasks.discard)
+
+            # Non-blocking per-chat flood window check (does not stall other chats)
+            if isinstance(chat_id, int):
+                flood_until = getattr(self, "_chat_flood_until", {}).get(chat_id, 0.0)
+                rem_flood = flood_until - time.monotonic()
+                if rem_flood > 0.0 and not is_critical:
+                    _schedule_delayed_requeue(item, rem_flood)
+                    continue
+
             # Global rate limit: 25 msgs/sec -> min interval 0.04s
             now = time.time()
             global_delta = now - self._last_send_global
@@ -586,15 +528,17 @@ class TelegramBot(
                         retry_seconds = float(raw_retry)
                     except TypeError, ValueError:
                         retry_seconds = 1.0
-                logger.warning(f"[TelegramOutbound] FloodControl RetryAfter({retry_seconds}s). Pausing queue...")
+                logger.warning(
+                    f"[TelegramOutbound] FloodControl RetryAfter({retry_seconds}s) for chat={chat_id}. Deferring per-chat..."
+                )
+                if isinstance(chat_id, int):
+                    if not hasattr(self, "_chat_flood_until"):
+                        self._chat_flood_until = {}
+                    self._chat_flood_until[chat_id] = time.monotonic() + retry_seconds + 0.05
                 if is_critical:
                     self._save_to_offline_buffer(item)
-                await asyncio.sleep(retry_seconds + 0.1)
-                if not is_critical:
-                    try:
-                        self._outbound_queue.put_nowait(item)
-                    except asyncio.QueueFull:
-                        logger.warning("[TelegramOutbound] Queue full during FloodControl requeue; dropping item.")
+                else:
+                    _schedule_delayed_requeue(item, retry_seconds + 0.05)
             except (TimedOut, NetworkError) as net_err:
                 if is_critical:
                     logger.warning(

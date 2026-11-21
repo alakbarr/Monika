@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence
 
 
 @dataclass
@@ -35,10 +35,13 @@ def compute_progressive_width_budget(
     columns: Optional[List[ColumnSpec]] = None,
     padding_per_col: int = 2,
 ) -> Dict[str, int]:
-    """
-    Computes exact character width allocations for each column based on available terminal width.
-    """
-    width = terminal_width if terminal_width is not None else shutil.get_terminal_size((100, 24)).columns
+    """Computes exact character width allocations for each column based on available terminal width."""
+    raw_width = (
+        terminal_width
+        if isinstance(terminal_width, int) and not isinstance(terminal_width, bool)
+        else shutil.get_terminal_size((100, 24)).columns
+    )
+    width = 100 if raw_width <= 0 else max(1, int(raw_width))
     if columns is not None:
         specs = columns
     else:
@@ -92,3 +95,46 @@ def compute_progressive_width_budget(
         allocations[s.id] = new_width
 
     return allocations
+
+
+def build_responsive_table(
+    title: str,
+    specs: Sequence[ColumnSpec],
+    rows: Iterable[Mapping[str, object]],
+    *,
+    console_width: Optional[int] = None,
+    justify_map: Optional[Dict[str, str]] = None,
+    style_map: Optional[Dict[str, str]] = None,
+    box_style: object = None,
+    header_style: str = "bold",
+) -> object:
+    """Build a Rich Table whose active columns and widths adapt progressively to terminal width."""
+    from typing import Literal
+    from rich.box import Box
+    from rich.table import Table
+
+    spec_list = list(specs)
+    allocs = compute_progressive_width_budget(terminal_width=console_width, columns=spec_list)
+    active_specs = [s for s in spec_list if s.id in allocs]
+    resolved_box = box_style if isinstance(box_style, Box) else None
+    table = Table(title=title, box=resolved_box, header_style=header_style)
+    j_map = justify_map or {}
+    s_map = style_map or {}
+    for spec in active_specs:
+        raw_j = j_map.get(spec.id, "left")
+        col_justify: Literal["default", "left", "center", "right", "full"] = (
+            "right"
+            if raw_j == "right"
+            else ("center" if raw_j == "center" else ("full" if raw_j == "full" else "left"))
+        )
+        col_style = s_map.get(spec.id)
+        table.add_column(
+            spec.title,
+            justify=col_justify,
+            style=col_style,
+            max_width=allocs[spec.id],
+            overflow="ellipsis",
+        )
+    for row in rows:
+        table.add_row(*[str(row.get(spec.id, "")) for spec in active_specs])
+    return table

@@ -12,7 +12,7 @@ All stress test scenarios execute as full assertion tests verifying 100% routing
 """
 
 import pytest
-from monika.interfaces.telegram.chat_tool_router import ChatToolRouter
+from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import OPERATOR_INTERACTIVE_TOOLS
 
 
