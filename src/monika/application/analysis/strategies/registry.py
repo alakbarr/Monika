@@ -536,10 +536,9 @@ class StrategyRegistry:
 
                 decay_mon = get_strategy_decay_monitor()
                 if not decay_mon.is_tradeable(strat_id):
-                    logger.debug(
-                        f"[{strat_name}] Suppressed by StrategyDecayMonitor "
-                        f"(state={decay_mon.get_health(strat_id).state.value})"
-                    )
+                    peeked = decay_mon.peek_health(strat_id)
+                    state_label = peeked.state.value if peeked is not None else "unmonitored"
+                    logger.debug(f"[{strat_name}] Suppressed by StrategyDecayMonitor (state={state_label})")
                     continue
 
                 try:

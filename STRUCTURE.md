@@ -2337,6 +2337,7 @@ Monika/
 │   │   ├── test_event_broadcaster.py
 │   │   ├── test_exact_decimal_math.py
 │   │   ├── test_fallback_restore.py
+│   │   ├── test_fase8_schema_threshold_ssot.py
 │   │   ├── test_fedwatch_chronological_and_sticky_sync.py
 │   │   ├── test_float_coercion.py
 │   │   ├── test_frozen_memory_snapshot.py
@@ -2421,6 +2422,7 @@ Monika/
 │   │   ├── test_stage2_structural_fixes.py
 │   │   ├── test_stage2_submission_and_verifiers_fixes.py
 │   │   ├── test_stall_guard.py
+│   │   ├── test_strategy_admission_and_fail_closed.py
 │   │   ├── test_streaming.py
 │   │   ├── test_structured_output_degradation.py
 │   │   ├── test_subagent_blackboard.py
@@ -2898,6 +2900,7 @@ Monika/
 │   │   ├── test_fase3_security_hardening.py
 │   │   ├── test_fase4_central_config_and_security.py
 │   │   ├── test_fase5_redteam_and_invariants.py
+│   │   ├── test_fase8_prompt_memory_sql_security.py
 │   │   ├── test_p0d_security_ingress.py
 │   │   ├── test_ptc_sandbox_escape.py
 │   │   ├── test_security_guards.py
@@ -3417,4 +3420,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3065
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3068

@@ -115,6 +115,7 @@ class StrategyDecayMonitor:
         self.min_incubation_trades = min_incubation_trades or self.MIN_INCUBATION_TRADES
         self._health_map: Dict[str, StrategyHealth] = {}
         self._db_loaded: bool = False
+        self._db_load_failed: bool = False
 
     @property
     def strategies(self) -> list[str]:
@@ -124,6 +125,10 @@ class StrategyDecayMonitor:
     def is_monitored(self, strategy_id: str) -> bool:
         """Check if strategy has explicit health tracking registered."""
         return strategy_id in self._health_map
+
+    def peek_health(self, strategy_id: str) -> Optional[StrategyHealth]:
+        """Read-only lookup of tracked strategy health without mutating _health_map."""
+        return self._health_map.get(strategy_id)
 
     def get_health(self, strategy_id: str) -> StrategyHealth:
         health = self._health_map.get(strategy_id)
@@ -166,9 +171,11 @@ class StrategyDecayMonitor:
         """
         ACTIVE and MONITORING states are allowed to emit signals.
         DECAYED, DISABLED, and QUARANTINED states are suppressed from execution.
-        Fail-closed: unknown strategies without an explicit health record are
-        blocked unless they hold VALIDATED tier in StrategyRegistry.
+        Fail-closed: blocks all strategies if DB load failed, and blocks unknown
+        strategies without an explicit health record unless VALIDATED in StrategyRegistry.
         """
+        if self._db_load_failed:
+            return False
         if strategy_id in QUARANTINED_STRATEGY_IDS:
             return False
         health = self._health_map.get(strategy_id)
@@ -362,8 +369,10 @@ class StrategyDecayMonitor:
                 self.from_dict(data)
                 logger.info(f"[StrategyDecay] Loaded decay state for {len(self._health_map)} strategies from DB.")
             self._db_loaded = True
+            self._db_load_failed = False
         except Exception as e:
             self._db_loaded = False
+            self._db_load_failed = True
             logger.debug(f"[StrategyDecay] Failed to load decay state from DB: {e}")
 
     _instance: Optional["StrategyDecayMonitor"] = None

@@ -35,6 +35,9 @@ class TestEdgeStrategyRunner:
             rationale="Test signal",
         )
 
+        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+        get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
 
         # Mock validate_data_freshness -> ready: True
@@ -80,6 +83,9 @@ class TestEdgeStrategyRunner:
             rationale="Test signal",
         )
 
+        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+        get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
 
         with (
@@ -127,6 +133,9 @@ class TestEdgeStrategyRunner:
             rationale="Test signal",
         )
 
+        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+        get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
         mock_session.commit = AsyncMock()
         mock_session.refresh = AsyncMock()
@@ -161,6 +170,9 @@ class TestEdgeStrategyRunner:
             rationale="Test signal",
         )
 
+        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+        get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
 
         with (
@@ -201,6 +213,9 @@ class TestEdgeStrategyRunner:
 
         recent_dt = clock.now() - timedelta(minutes=10)
 
+        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+        get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
         mock_res = MagicMock()
         mock_res.scalar_one_or_none.return_value = recent_dt
@@ -226,6 +241,9 @@ class TestEdgeStrategyRunner:
             tags=["trend"],
         )
 
+        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+        get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
         mock_res = MagicMock()
         mock_res.scalar_one_or_none.return_value = None
@@ -285,6 +303,9 @@ class TestEdgeStrategyRunner:
             rationale="Sub-optimal RR signal",
         )
 
+        from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+        get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
         await runner._materialize_and_route(mock_session, signal)
 

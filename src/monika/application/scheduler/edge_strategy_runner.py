@@ -433,8 +433,10 @@ class EdgeStrategyRunner:
                         # Check StrategyDecayMonitor
                         decay_mon = get_strategy_decay_monitor()
                         if not decay_mon.is_tradeable(sig.strategy_id):
+                            peeked = decay_mon.peek_health(sig.strategy_id)
+                            state_label = peeked.state.value if peeked is not None else "unmonitored"
                             logger.debug(
-                                f"[{sig.strategy_id}] Suppressed by StrategyDecayMonitor (state={decay_mon.get_health(sig.strategy_id).state.value})"
+                                f"[{sig.strategy_id}] Suppressed by StrategyDecayMonitor (state={state_label})"
                             )
                             continue
 

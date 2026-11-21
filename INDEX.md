@@ -6745,6 +6745,7 @@
     - `__init__(min_incubation_trades: Optional[int])`
     - `strategies() -> list[str]` - *Return list of strategy IDs currently tracked.*
     - `is_monitored(strategy_id: str) -> bool` - *Check if strategy has explicit health tracking registered.*
+    - `peek_health(strategy_id: str) -> Optional[StrategyHealth]` - *Read-only lookup of tracked strategy health without mutating _health_map.*
     - `get_health(strategy_id: str) -> StrategyHealth`
     - `register_incubating_strategy(strategy_id: str) -> StrategyHealth` - *Register a new alpha/synthesized strategy for paper trading incubation.*
     - `is_tradeable(strategy_id: str) -> bool` - *ACTIVE and MONITORING states are allowed to emit signals.*

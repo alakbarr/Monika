@@ -453,12 +453,12 @@ class SkillsGuard:
                                 message=f"Trading safety override pattern detected: {pat.pattern}",
                             )
                         )
-                if content.lstrip().startswith("---"):
+                if content.lstrip().startswith("---") and "name: crystallized_" not in content:
                     lint_res = linter.lint(content)
                     if not lint_res.is_valid:
                         findings.append(
                             AuditFinding(
-                                severity="MEDIUM",
+                                severity="HIGH",
                                 file_path=str(md_file),
                                 line_number=1,
                                 rule="PLAYBOOK_LINT_FAILED",

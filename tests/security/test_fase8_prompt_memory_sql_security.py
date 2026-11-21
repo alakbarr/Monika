@@ -33,6 +33,15 @@ def test_skills_guard_blocks_winreg_and_trading_safety_override(tmp_path: Path):
     assert "FORBIDDEN_IMPORT" in rules
 
 
+def test_skills_guard_rejects_invalid_playbook_frontmatter_as_unsafe(tmp_path: Path):
+    """Playbook failing PlaybookLinter must return is_safe=False (HIGH severity)."""
+    md_file = tmp_path / "BAD_PLAYBOOK.md"
+    md_file.write_text("---\nsymbol: EURUSD\n---\n# Trigger\nBuy.\n# Invalidation\nSL.\n", encoding="utf-8")
+    report = SkillsGuard.audit_skill_directory(str(tmp_path), skill_name="bad_pb")
+    assert report.is_safe is False
+    assert any(f.rule == "PLAYBOOK_LINT_FAILED" and f.severity == "HIGH" for f in report.findings)
+
+
 def test_playbook_ledger_blocks_path_traversal(tmp_path: Path):
     pb_dir = tmp_path / "playbooks"
     pb_dir.mkdir()

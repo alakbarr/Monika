@@ -30,6 +30,21 @@ def test_decay_monitor_unloaded_db_blocks_non_validated_strategy():
 
 
 @pytest.mark.asyncio
+async def test_decay_monitor_peek_health_does_not_mutate_and_db_failure_blocks_validated():
+    """Repeated is_tradeable()+peek_health() never flips unmonitored to True; DB failure blocks VALIDATED."""
+    mon = StrategyDecayMonitor()
+    assert mon.is_tradeable("experimental_unvalidated_strat") is False
+    assert mon.peek_health("experimental_unvalidated_strat") is None
+    assert mon.is_tradeable("experimental_unvalidated_strat") is False
+
+    bad_session = MagicMock()
+    bad_session.execute = AsyncMock(side_effect=RuntimeError("db_down"))
+    await mon.load_from_db(bad_session)
+    assert mon._db_load_failed is True
+    assert mon.is_tradeable("asia_brk_metals") is False
+
+
+@pytest.mark.asyncio
 async def test_edge_strategy_runner_blocks_experimental_in_live_mode_run_once():
     """EXPERIMENTAL non-alpha strategy must be blocked in live mode at run_once admission."""
     settings = {
