@@ -9,15 +9,16 @@ import re
 import shutil
 import sys
 import tempfile
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import yaml
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import (
     _get_settings_path as default_get_settings_path,
 )
@@ -28,7 +29,11 @@ from monika.interfaces.dashboard.routes.common import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Config")
 
-router = APIRouter(prefix="/api/v1/config", tags=["Config"])
+router = APIRouter(
+    prefix="/api/v1/config",
+    tags=["Config"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 config_router = router
 
 
@@ -125,9 +130,10 @@ def reload_runtime_components(merged_settings: Dict[str, Any]) -> bool:
 
 SENSITIVE_KEY_PATTERN = re.compile(
     r"(^|_)("
-    r"api_key|secret_key|secret|password|credential|passwd|"
-    r"private_key|auth_token|token|passphrase|webhook_url|webhook|"
-    r"database_url|db_url|conn_str|connection_string"
+    r"api_keys?|secret_keys?|secrets?|passwords?|credentials?|passwds?|"
+    r"private_keys?|auth_tokens?|access_tokens?|refresh_tokens?|bearer_tokens?|tokens?|"
+    r"passphrases?|webhook_urls?|webhooks?|signing_keys?|encryption_keys?|"
+    r"database_urls?|db_urls?|conn_strs?|connection_strings?|bot_tokens?|chat_ids?"
     r")($|_)",
     re.IGNORECASE,
 )
@@ -149,70 +155,132 @@ NON_SENSITIVE_KEYS = {
 }
 
 
-def _mask_sensitive_data(obj: Any) -> Any:
-    """Recursively mask sensitive values in dicts, lists, or primitives with '********'."""
+def _is_sensitive_key(key: str) -> bool:
+    lowered = key.lower()
+    if lowered in NON_SENSITIVE_KEYS or any(nsk in lowered for nsk in ("max_tokens", "token_budget", "tokens_per_")):
+        return False
+    return bool(SENSITIVE_KEY_PATTERN.search(key))
+
+
+def _redact_string_secrets(text: str) -> str:
+    try:
+        from monika.core.security.log_redactor import redact_sensitive_text
+
+        text = redact_sensitive_text(text)
+    except Exception:
+        pass
+    try:
+        from monika.core.security.credential_vault import vault
+
+        text = vault.redact(text)
+    except Exception:
+        pass
+    return text
+
+
+def _mask_sensitive_data(obj: Any, parent_key: Optional[str] = None) -> Any:
+    """Recursively mask sensitive values (including plural keys and lists) with '********'."""
     if isinstance(obj, dict):
-        masked = {}
+        masked: Dict[Any, Any] = {}
         for k, v in obj.items():
-            if isinstance(k, str) and k.lower() in NON_SENSITIVE_KEYS:
-                masked[k] = _mask_sensitive_data(v)
+            key_str = k if isinstance(k, str) else None
+            if key_str and not _is_sensitive_key(key_str):
+                masked[k] = _mask_sensitive_data(v, parent_key=key_str)
             elif isinstance(v, (int, float, bool)):
-                # Never mask numerical configuration parameters or booleans
                 masked[k] = v
-            elif isinstance(k, str) and SENSITIVE_KEY_PATTERN.search(k):
-                if isinstance(v, str) and v.strip():
-                    masked[k] = "********"
-                elif isinstance(v, dict):
-                    masked[k] = _mask_sensitive_data(v)
+            elif key_str and _is_sensitive_key(key_str):
+                if isinstance(v, dict):
+                    masked[k] = _mask_sensitive_data(v, parent_key=key_str)
+                elif isinstance(v, list):
+                    masked[k] = _mask_sensitive_data(v, parent_key=key_str)
+                elif v is None or (isinstance(v, str) and not v.strip()):
+                    masked[k] = v
                 else:
                     masked[k] = "********"
             else:
-                masked[k] = _mask_sensitive_data(v)
+                masked[k] = _mask_sensitive_data(v, parent_key=key_str)
         return masked
-    elif isinstance(obj, list):
-        return [_mask_sensitive_data(item) for item in obj]
+    if isinstance(obj, list):
+        parent_sensitive = bool(parent_key and _is_sensitive_key(parent_key))
+        out_list = []
+        for item in obj:
+            if isinstance(item, (dict, list)):
+                out_list.append(_mask_sensitive_data(item, parent_key=parent_key))
+            elif parent_sensitive and item is not None and not isinstance(item, bool):
+                if isinstance(item, str) and not item.strip():
+                    out_list.append(item)
+                else:
+                    out_list.append("********")
+            elif isinstance(item, str):
+                out_list.append(_redact_string_secrets(item))
+            else:
+                out_list.append(item)
+        return out_list
+    if isinstance(obj, str):
+        if parent_key and _is_sensitive_key(parent_key) and obj.strip():
+            return "********"
+        return _redact_string_secrets(obj)
     return obj
 
 
 def _mask_yaml_text(text: str) -> str:
-    """Mask sensitive values in raw YAML string representation."""
+    """Mask sensitive key/value pairs and YAML list entries in raw YAML text."""
     if not text:
         return text
 
-    pattern = re.compile(
-        r"^(\s*([\w\.\-_]+)\s*:\s*)(['\"]?)(.+?)\3(\s*(?:#.*)?)$",
-        re.MULTILINE,
-    )
+    kv_pattern = re.compile(r"^(\s*([\w\.\-_]+)\s*:\s*)(['\"]?)(.+?)\3(\s*(?:#.*)?)$")
+    list_item_pattern = re.compile(r"^(\s*-\s*)(['\"]?)(.+?)\2(\s*(?:#.*)?)$")
 
-    def _repl(match: re.Match) -> str:
-        prefix = match.group(1)
-        key_name = match.group(2).lower()
-        quote = match.group(3)
-        val = match.group(4)
-        comment = match.group(5)
+    out_lines: list[str] = []
+    sensitive_block_indent: Optional[int] = None
+    for line in text.splitlines(keepends=True):
+        line_ending = "\n" if line.endswith("\n") else ""
+        stripped_line = line.rstrip("\r\n")
+        raw_content = stripped_line.strip()
+        indent = len(stripped_line) - len(stripped_line.lstrip(" "))
 
-        # Skip non-sensitive tokens like max_tokens, token_budget
-        if key_name in NON_SENSITIVE_KEYS or any(
-            nsk in key_name for nsk in ("max_tokens", "token_budget", "tokens_per_")
-        ):
-            return match.group(0)
+        if raw_content and not raw_content.startswith("#"):
+            if (
+                sensitive_block_indent is not None
+                and indent <= sensitive_block_indent
+                and not raw_content.startswith("-")
+            ):
+                sensitive_block_indent = None
 
-        # Check if sensitive pattern matches key_name
-        if SENSITIVE_KEY_PATTERN.search(key_name):
-            if not val.strip():
-                return match.group(0)
-            return f"{prefix}{quote}********{quote}{comment}"
+        kv_match = kv_pattern.match(stripped_line)
+        if kv_match:
+            prefix, key_name, quote, val, comment = kv_match.groups()
+            val_stripped = val.strip()
+            if _is_sensitive_key(key_name):
+                if val_stripped:
+                    if val_stripped.startswith("[") and val_stripped.endswith("]"):
+                        out_lines.append(f"{prefix}[********]{comment}{line_ending}")
+                    else:
+                        out_lines.append(f"{prefix}{quote}********{quote}{comment}{line_ending}")
+                    continue
+                sensitive_block_indent = indent
+                out_lines.append(line)
+                continue
+            out_lines.append(line)
+            continue
 
-        return match.group(0)
+        if sensitive_block_indent is not None and indent > sensitive_block_indent:
+            list_match = list_item_pattern.match(stripped_line)
+            if list_match:
+                l_prefix, l_quote, l_val, l_comment = list_match.groups()
+                if l_val.strip():
+                    out_lines.append(f"{l_prefix}{l_quote}********{l_quote}{l_comment}{line_ending}")
+                    continue
 
-    masked_text = pattern.sub(_repl, text)
-    try:
-        from monika.core.security.credential_vault import vault
+        # Also handle empty `sensitive_keys:` block headers that didn't match kv_pattern with non-empty val
+        header_match = re.match(r"^(\s*([\w\.\-_]+)\s*:\s*(?:#.*)?)$", stripped_line)
+        if header_match:
+            key_name = header_match.group(2)
+            sensitive_block_indent = indent if _is_sensitive_key(key_name) else None
 
-        masked_text = vault.redact(masked_text)
-    except Exception:
-        pass
-    return masked_text
+        out_lines.append(line)
+
+    return _redact_string_secrets("".join(out_lines))
 
 
 @router.get("/settings", tags=["Config"])
@@ -251,8 +319,11 @@ async def get_config_schema(request: Request):
 
         return TradingAgentConfig.model_json_schema()
     except Exception as e:
-        logger.error(f"Failed generating TradingAgentConfig JSON schema: {e}")
-        return JSONResponse(status_code=500, content={"status": "error", "message": str(e)})
+        err_id = uuid.uuid4().hex[:8]
+        logger.error(f"Failed generating TradingAgentConfig JSON schema [ErrorID: {err_id}]: {e}")
+        return JSONResponse(
+            status_code=500, content={"status": "error", "message": "Failed to generate schema", "error_id": err_id}
+        )
 
 
 @router.get("/plugins/schemas", tags=["Config"])
@@ -350,9 +421,11 @@ async def update_config_settings(payload: ConfigUpdateRequest, request: Request)
             },
         )
     except Exception as e:
+        err_id = uuid.uuid4().hex[:8]
+        logger.warning(f"[ConfigUpdate] Validation failed [ErrorID: {err_id}]: {e}")
         return JSONResponse(
             status_code=422,
-            content={"status": "validation_error", "message": f"Validation failed: {str(e)}"},
+            content={"status": "validation_error", "message": "Configuration validation failed", "error_id": err_id},
         )
 
     await broadcast_live_event(

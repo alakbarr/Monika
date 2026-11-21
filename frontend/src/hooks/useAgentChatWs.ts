@@ -195,17 +195,31 @@ export function useAgentChatWs() {
           }
 
           case 'file_download': {
-            const rawFile = data.data || data.url || data.download_url;
-            const fileUrl = rawFile?.startsWith('data:') ? rawFile : rawFile ? `data:application/octet-stream;base64,${rawFile}` : undefined;
+            const rawData = typeof data.data === 'string' ? data.data.trim() : '';
+            const rawUrl = typeof (data.url || data.download_url) === 'string' ? String(data.url || data.download_url).trim() : '';
+            let safeFileUrl = '#';
+            if (rawData && /^[A-Za-z0-9+/=\s]+$/.test(rawData)) {
+              safeFileUrl = `data:application/octet-stream;base64,${rawData.replace(/\s+/g, '')}`;
+            } else if (rawUrl) {
+              try {
+                const parsed = new URL(rawUrl, window.location.origin);
+                if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'blob:') {
+                  safeFileUrl = parsed.href;
+                }
+              } catch {
+                // Reject malformed or dangerous URL scheme (e.g. javascript:, data:text/html)
+              }
+            }
+            const safeFilename = String(data.filename || 'report.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
             setMessages((prev) => [
               ...prev,
               {
                 id: String(Date.now()),
                 role: 'assistant',
-                text: data.text || `📥 Berkas siap diunduh: ${data.filename || 'download'}`,
+                text: data.text || `📥 Berkas siap diunduh: ${safeFilename}`,
                 file_download: {
-                  url: fileUrl || '#',
-                  filename: data.filename || 'report.pdf',
+                  url: safeFileUrl,
+                  filename: safeFilename,
                 },
                 timestamp: new Date().toISOString(),
               },

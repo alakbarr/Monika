@@ -48,7 +48,10 @@ def test_websocket_connection_established_includes_tier_models():
 
     env = {"DASHBOARD_API_KEYS": "operator:ops_key", "DASHBOARD_API_KEY": ""}
     with patch.dict(os.environ, env):
-        with client.websocket_connect("/ws/agent-chat?token=ops_key&session_id=dash:test_tier_models") as ws:
+        with client.websocket_connect(
+            "/ws/agent-chat?session_id=dash:test_tier_models",
+            headers={"X-API-Key": "ops_key"},
+        ) as ws:
             init_msg = ws.receive_json()
             assert init_msg["type"] == "connection_established"
             assert init_msg["role"] == "operator"

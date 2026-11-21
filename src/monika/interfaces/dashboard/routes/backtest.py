@@ -8,18 +8,22 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import BacktestRun, BacktestTrade
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import _safe_json
 
 logger = logging.getLogger("TradingAgent.Dashboard.Backtest")
 
-backtest_router = APIRouter(prefix="/api/v1/backtest", tags=["Backtest"])
+backtest_router = APIRouter(
+    prefix="/api/v1/backtest",
+    tags=["Backtest"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 
 
 class BacktestRunRequest(BaseModel):

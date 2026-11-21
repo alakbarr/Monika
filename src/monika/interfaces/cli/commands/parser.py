@@ -223,7 +223,18 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
 
     get_parser = config_sub.add_parser("get", help="Retrieve specific configuration parameter")
     get_parser.add_argument("key", type=str, help="Parameter key path (e.g. trading.risk.risk_percent_per_trade)")
-    get_parser.add_argument("--raw", action="store_true", default=False, help="Show raw unmasked value")
+    get_parser.add_argument(
+        "--raw",
+        action="store_true",
+        default=False,
+        help="Show raw unmasked format (secrets remain masked unless --reveal-secrets is passed)",
+    )
+    get_parser.add_argument(
+        "--reveal-secrets",
+        action="store_true",
+        default=False,
+        help="Explicitly reveal unmasked secret values when combined with --raw",
+    )
     get_parser.add_argument("--config", type=str, default=None, help="Optional custom path to settings.yaml")
 
     unset_parser = config_sub.add_parser("unset", help="Unset a configuration parameter")

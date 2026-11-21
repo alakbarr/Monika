@@ -11,6 +11,7 @@ Handles PostgreSQL transition, Web Dashboard compilation, 9Router, and TimesFM.
 import argparse
 import asyncio
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -129,7 +130,8 @@ class UpgradeSubcommand(Subcommand):
             console.print(
                 f"  [{MUTED}]Current DB is SQLite. Full Package requires PostgreSQL for concurrent processing.[/{MUTED}]"
             )
-            default_pg = "postgresql+asyncpg://postgres:postgres@localhost:5432/trading_agent"
+            generated_pg_password = secrets.token_urlsafe(24)
+            default_pg = f"postgresql+asyncpg://postgres:{generated_pg_password}@localhost:5432/monika_trading"
             pg_url = (
                 default_pg if auto_yes else Prompt.ask("PostgreSQL Connection URL (asyncpg format)", default=default_pg)
             )
@@ -162,9 +164,9 @@ class UpgradeSubcommand(Subcommand):
                                 "--name",
                                 "monika-postgres",
                                 "-e",
-                                "POSTGRES_PASSWORD=postgres",
+                                f"POSTGRES_PASSWORD={generated_pg_password}",
                                 "-e",
-                                "POSTGRES_DB=trading_agent",
+                                "POSTGRES_DB=monika_trading",
                                 "-p",
                                 "5432:5432",
                                 "postgres:16-alpine",
@@ -229,22 +231,29 @@ class UpgradeSubcommand(Subcommand):
             )
         else:
             node_modules = os.path.join(frontend_dir, "node_modules")
-            if not os.path.exists(node_modules) or Confirm.ask(
-                "Install/update Web Dashboard npm dependencies?", default=True
-            ):
+            should_install_npm = (not os.path.exists(node_modules)) or (
+                True if auto_yes else Confirm.ask("Install/update Web Dashboard npm dependencies?", default=True)
+            )
+            if should_install_npm:
                 console.print(f"  {stamp_info('NPM')} Installing dashboard dependencies in {frontend_dir}...")
                 try:
-                    # Windows shell handling
                     npm_cmd = "npm.cmd" if sys.platform == "win32" else "npm"
-                    n_res = subprocess.run(
-                        [npm_cmd, "install", "--silent"], cwd=frontend_dir, capture_output=True, text=True
+                    proc = await asyncio.create_subprocess_exec(
+                        npm_cmd,
+                        "install",
+                        "--silent",
+                        cwd=frontend_dir,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
                     )
-                    if n_res.returncode == 0:
+                    _stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=300)
+                    if proc.returncode == 0:
                         console.print(f"  {stamp_ok('NPM')} Web Dashboard dependencies ready.")
                     else:
-                        console.print(f"  {stamp_warn('NPM')} npm install reported warnings: {n_res.stderr[:200]}")
+                        stderr_txt = (stderr_b or b"").decode("utf-8", errors="replace")[:200]
+                        console.print(f"  {stamp_warn('NPM')} npm install reported warnings: {escape(stderr_txt)}")
                 except Exception as npm_err:
-                    console.print(f"  {stamp_warn('NPM')} Could not run npm: {npm_err}")
+                    console.print(f"  {stamp_warn('NPM')} Could not run npm: {escape(str(npm_err))}")
             else:
                 console.print(f"  {stamp_ok('NPM')} node_modules already exists.")
 
@@ -253,8 +262,12 @@ class UpgradeSubcommand(Subcommand):
         npx_bin = shutil.which("npx")
         router_bin = shutil.which("9router")
         if router_bin or npx_bin:
-            enable_9r = Confirm.ask(
-                "Enable 9Router AI Gateway (localhost:20128) for smart model load balancing?", default=True
+            enable_9r = (
+                True
+                if auto_yes
+                else Confirm.ask(
+                    "Enable 9Router AI Gateway (localhost:20128) for smart model load balancing?", default=True
+                )
             )
             if enable_9r:
                 settings_updates.setdefault("llm", {}).setdefault("nine_router", {})["enabled"] = True
@@ -301,10 +314,11 @@ class UpgradeSubcommand(Subcommand):
         # ── 5. Save Configuration & Marker ──
         console.print(f"\n{stamp_info('PERSIST')} [bold {BRASS}]Finalizing Upgrade Settings[/]")
         if env_updates:
-            EnvFileManager.update_env_values(env_updates, allow_bootstrap_vars=True)
+            target_env = EnvFileManager.get_active_env_path()
+            EnvFileManager.update_env_values(env_updates, env_path=target_env, allow_bootstrap_vars=True)
             for k, v in env_updates.items():
                 os.environ[k] = v
-            console.print(f"  {stamp_ok('ENV')} Environment credentials updated in .env.")
+            console.print(f"  {stamp_ok('ENV')} Environment credentials updated in {escape(target_env)}.")
 
         from monika.core.config.settings import resolve_config_path
 

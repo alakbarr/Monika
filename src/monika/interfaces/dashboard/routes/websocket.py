@@ -14,6 +14,11 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 
+from monika.core.security.http_auth import (
+    LOCAL_SESSION_COOKIE_NAME,
+    get_ws_ticket_manager,
+    resolve_client_locality,
+)
 from monika.core.serialization import fast_json
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
@@ -31,6 +36,9 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket")
 router = APIRouter()
 websocket_router = router
 
+MAX_ACTIVE_WEBSOCKETS = 100
+_VALID_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9:_-]{1,96}$")
+
 
 def _is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
     origin = websocket.headers.get("origin")
@@ -38,7 +46,7 @@ def _is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
         # Direct non-browser clients (CLI, automated scripts, backend integration tests)
         return True
     allowed_raw = os.getenv("DASHBOARD_ALLOWED_ORIGINS", "")
-    allowed = [o.strip() for o in allowed_raw.split(",") if o.strip()] or [
+    allowed = [o.strip() for o in allowed_raw.split(",") if o.strip() and o.strip() != "*"] or [
         "http://localhost:5173",
         "http://localhost:4173",
         "http://localhost:3000",
@@ -48,8 +56,6 @@ def _is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
         "http://127.0.0.1:3000",
         "http://127.0.0.1:8000",
     ]
-    if "*" in allowed:
-        return True
     return origin in allowed
 
 
@@ -57,12 +63,12 @@ def _is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
 @require_role(Role.VIEWER)
 async def create_ws_ticket(request: Request):
     """Generate an ephemeral, single-use ticket for secure WebSocket connection."""
-    from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
-
     manager = get_ws_ticket_manager()
     role_val = getattr(request.state, "role", Role.VIEWER)
     role_str = role_val.value if isinstance(role_val, Role) else str(role_val)
-    ticket = manager.create_ticket(role=role_str)
+    raw_uid = getattr(request.state, "user_id", None) or request.headers.get("X-User-Id") or f"dash_{role_str}"
+    user_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_uid))[:48] or f"dash_{role_str}"
+    ticket = manager.create_ticket(user_id=user_id, role=role_str)
     return {
         "status": "success",
         "ticket": ticket,
@@ -74,8 +80,8 @@ async def create_ws_ticket(request: Request):
 @router.websocket("/ws/live-feed")
 async def websocket_live_feed(websocket: WebSocket):
     """Real-time WebSocket stream untuk push updates tick, posisi, dan activity logs with auth verification."""
-    client_host = websocket.client.host if websocket.client else "127.0.0.1"
-    is_localhost = client_host in ("127.0.0.1", "::1", "localhost", "testclient")
+    direct_host = websocket.client.host if websocket.client else "127.0.0.1"
+    client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)
 
     if not _is_origin_allowed(websocket, is_localhost):
         logger.warning(f"[Dashboard WS] Disallowed Origin '{websocket.headers.get('origin')}' from {client_host}")
@@ -85,7 +91,16 @@ async def websocket_live_feed(websocket: WebSocket):
             pass
         return
 
-    from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
+    if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
+        logger.warning(f"[Dashboard WS] Rejected query parameter auth (?token=/api_key=) from {client_host}")
+        try:
+            await websocket.close(
+                code=1008,
+                reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
+            )
+        except Exception:
+            pass
+        return
 
     ticket_mgr = get_ws_ticket_manager()
 
@@ -100,15 +115,10 @@ async def websocket_live_feed(websocket: WebSocket):
             authenticated = True
 
     if not authenticated:
-        token_param = websocket.query_params.get("token") or websocket.query_params.get("api_key")
         auth_header = websocket.headers.get("authorization", "")
         bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-        client_key = token_param or websocket.headers.get("x-api-key") or bearer_key or ""
-
-        if token_param:
-            logger.warning(
-                "[Dashboard WS] DeprecationWarning: Query parameter auth ('?token=...') is deprecated. Use ephemeral ticket or handshake authenticate message."
-            )
+        cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
+        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
 
         try:
             role = resolve_role(str(client_key), is_localhost=is_localhost)
@@ -122,6 +132,14 @@ async def websocket_live_feed(websocket: WebSocket):
                     pass
                 return
             authenticated = False
+
+    if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
+        logger.warning(f"[Dashboard WS] Max concurrent WebSocket limit ({MAX_ACTIVE_WEBSOCKETS}) reached")
+        try:
+            await websocket.close(code=1013, reason="Server busy: WebSocket connection limit reached")
+        except Exception:
+            pass
+        return
 
     await websocket.accept()
 
@@ -395,11 +413,35 @@ class TokenCoalescingBuffer:
         await self.flush(final=True)
 
 
+def _authorize_ws_chat_session(
+    requested_sid: Optional[str],
+    role: Optional[Role],
+    principal_uid: Optional[str],
+) -> tuple[bool, str, str]:
+    """Validate and authorize WebSocket agent-chat session_id (anti-IDOR)."""
+    role_val = role.value if role else "viewer"
+    caller_uid = (principal_uid or f"dash_{role_val}").strip() or f"dash_{role_val}"
+    if not requested_sid:
+        return True, f"dash:{role_val}:{uuid.uuid4().hex[:8]}", ""
+    clean_sid = requested_sid.strip()
+    if not _VALID_SESSION_ID_RE.match(clean_sid):
+        return False, "", "Forbidden: Invalid session_id format"
+    if role == Role.ADMIN:
+        return True, clean_sid, ""
+    if not clean_sid.startswith("dash:"):
+        return False, "", "Forbidden: Cross-channel session access requires Admin role"
+    parts = clean_sid.split(":")
+    generic_principals = {"viewer", "operator", "admin", "dash_viewer", "dash_operator", "dash_admin"}
+    if len(parts) >= 3 and caller_uid not in generic_principals and parts[1] not in (caller_uid, role_val):
+        return False, "", "Forbidden: session_id belongs to another principal"
+    return True, clean_sid, ""
+
+
 @router.websocket("/ws/agent-chat")
 async def websocket_agent_chat(websocket: WebSocket):
     """Bidirectional streaming chat with Trading Agent for dashboard."""
-    client_host = websocket.client.host if websocket.client else "127.0.0.1"
-    is_localhost = client_host in ("127.0.0.1", "::1", "localhost", "testclient")
+    direct_host = websocket.client.host if websocket.client else "127.0.0.1"
+    client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)
 
     if not _is_origin_allowed(websocket, is_localhost):
         logger.warning(f"[AgentChat WS] Disallowed Origin '{websocket.headers.get('origin')}' from {client_host}")
@@ -409,11 +451,21 @@ async def websocket_agent_chat(websocket: WebSocket):
             pass
         return
 
-    from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
+    if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
+        logger.warning(f"[AgentChat WS] Rejected query parameter auth (?token=/api_key=) from {client_host}")
+        try:
+            await websocket.close(
+                code=1008,
+                reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
+            )
+        except Exception:
+            pass
+        return
 
     ticket_mgr = get_ws_ticket_manager()
 
-    role = None
+    role: Optional[Role] = None
+    principal_uid: Optional[str] = None
     authenticated = False
 
     ticket_param = websocket.query_params.get("ticket")
@@ -421,18 +473,14 @@ async def websocket_agent_chat(websocket: WebSocket):
         ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
         if ticket_payload:
             role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+            principal_uid = ticket_payload.user_id
             authenticated = True
 
     if not authenticated:
-        token_param = websocket.query_params.get("token") or websocket.query_params.get("api_key")
         auth_header = websocket.headers.get("authorization", "")
         bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-        client_key = token_param or websocket.headers.get("x-api-key") or bearer_key or ""
-
-        if token_param:
-            logger.warning(
-                "[AgentChat WS] DeprecationWarning: Query parameter auth ('?token=...') is deprecated. Use ephemeral ticket or handshake authenticate message."
-            )
+        cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
+        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
 
         try:
             role = resolve_role(str(client_key), is_localhost=is_localhost)
@@ -447,6 +495,30 @@ async def websocket_agent_chat(websocket: WebSocket):
                 return
             authenticated = False
 
+    if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
+        logger.warning(f"[AgentChat WS] Max concurrent WebSocket limit ({MAX_ACTIVE_WEBSOCKETS}) reached")
+        try:
+            await websocket.close(code=1013, reason="Server busy: WebSocket connection limit reached")
+        except Exception:
+            pass
+        return
+
+    requested_sid_param = websocket.query_params.get("session_id")
+    session_id = ""
+    if authenticated:
+        ok_sid, session_id, sid_err = _authorize_ws_chat_session(
+            requested_sid_param,
+            role,
+            principal_uid,
+        )
+        if not ok_sid:
+            logger.warning(f"[AgentChat WS] Rejected session access from {client_host}: {sid_err}")
+            try:
+                await websocket.close(code=1008, reason=sid_err)
+            except Exception:
+                pass
+            return
+
     await websocket.accept()
 
     if not authenticated:
@@ -460,6 +532,7 @@ async def websocket_agent_chat(websocket: WebSocket):
                         role = (
                             Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
                         )
+                        principal_uid = ticket_payload.user_id
                         authenticated = True
                     else:
                         try:
@@ -493,9 +566,18 @@ async def websocket_agent_chat(websocket: WebSocket):
                 pass
             return
 
-    session_id = (
-        websocket.query_params.get("session_id") or f"dash:{role.value if role else 'unknown'}:{uuid.uuid4().hex[:8]}"
-    )
+        ok_sid, session_id, sid_err = _authorize_ws_chat_session(
+            requested_sid_param,
+            role,
+            principal_uid,
+        )
+        if not ok_sid:
+            logger.warning(f"[AgentChat WS] Rejected session access from {client_host}: {sid_err}")
+            try:
+                await websocket.close(code=1008, reason=sid_err)
+            except Exception:
+                pass
+            return
     tier_models = {}
     try:
         from monika.core.config.settings import load_settings
@@ -613,6 +695,15 @@ async def websocket_agent_chat(websocket: WebSocket):
                 continue
 
             if event_type == "interrupt":
+                user_role_level = ROLE_HIERARCHY.get(role, 0) if role is not None else 0
+                if user_role_level < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Forbidden: Interrupting the agent requires Operator or Admin role.",
+                        }
+                    )
+                    continue
                 interrupted = agent.interrupt("Turn interrupted by dashboard user.")
                 if turn_task and not turn_task.done():
                     turn_task.cancel()
@@ -626,6 +717,15 @@ async def websocket_agent_chat(websocket: WebSocket):
                 continue
 
             if event_type in ("reset_session", "clear_session", "clear"):
+                user_role_level = ROLE_HIERARCHY.get(role, 0) if role is not None else 0
+                if user_role_level < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Forbidden: Resetting chat session requires Operator or Admin role.",
+                        }
+                    )
+                    continue
                 if turn_task and not turn_task.done():
                     turn_task.cancel()
                 deleted_count = await agent.reset(session_id=session_id)
@@ -824,13 +924,15 @@ async def websocket_agent_chat(websocket: WebSocket):
                                 }
                             )
                     except asyncio.CancelledError:
-                        pass
+                        raise
                     except Exception as err:
-                        logger.error(f"[AgentChat WS] Error during turn: {err}", exc_info=True)
+                        err_id = uuid.uuid4().hex[:8]
+                        logger.error(f"[AgentChat WS] Error during turn [ErrorID: {err_id}]: {err}", exc_info=True)
                         await websocket.send_json(
                             {
                                 "type": "error",
-                                "message": f"Agent error: {str(err)}",
+                                "message": f"Agent turn failed (error_id={err_id})",
+                                "error_id": err_id,
                                 "timestamp": datetime.now(timezone.utc).isoformat(),
                             }
                         )
@@ -941,20 +1043,38 @@ async def get_session_messages(
 @router.websocket("/ws/terminal")
 @router.websocket("/ws/pty/{session_id}")
 async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str] = None):
-    """Interactive bidirectional PTY terminal console streaming via PtyBridgeManager with admin verification."""
+    """Interactive bidirectional PTY terminal console streaming via PtyBridgeManager (opt-in only)."""
     from monika.infrastructure.sandboxes.pty_bridge import get_pty_bridge_manager
-    from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
 
-    client_host = websocket.client.host if websocket.client else "127.0.0.1"
-    is_localhost = client_host in ("127.0.0.1", "::1", "localhost", "testclient")
+    direct_host = websocket.client.host if websocket.client else "127.0.0.1"
+    client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)
+
+    if os.getenv("MONIKA_ENABLE_WEB_PTY", "false").strip().lower() != "true":
+        logger.warning(f"[PtyBridge] Rejected disabled Web PTY attempt from {client_host}")
+        try:
+            await websocket.close(
+                code=1008,
+                reason="Forbidden: Web PTY terminal is disabled by default (set MONIKA_ENABLE_WEB_PTY=true to enable)",
+            )
+        except Exception:
+            pass
+        return
 
     if not _is_origin_allowed(websocket, is_localhost):
         logger.warning(f"[PtyBridge] Disallowed Origin '{websocket.headers.get('origin')}' from {client_host}")
         await websocket.close(code=1008, reason="Forbidden: Origin not allowed")
         return
 
+    if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
+        logger.warning(f"[PtyBridge] Rejected query parameter auth (?token=/api_key=) from {client_host}")
+        await websocket.close(
+            code=1008,
+            reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
+        )
+        return
+
     ticket_mgr = get_ws_ticket_manager()
-    role = None
+    role: Optional[Role] = None
     authenticated = False
 
     ticket_param = websocket.query_params.get("ticket")
@@ -965,10 +1085,10 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
             authenticated = True
 
     if not authenticated:
-        token_param = websocket.query_params.get("token") or websocket.query_params.get("api_key")
         auth_header = websocket.headers.get("authorization", "")
         bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-        client_key = token_param or websocket.headers.get("x-api-key") or bearer_key or ""
+        cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
+        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
 
         # Terminal shell requires explicit token or ticket even on localhost to prevent CSWSH attacks
         if not client_key and not ticket_param:
@@ -995,6 +1115,8 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
     sid = session_id or str(uuid.uuid4())
     manager = get_pty_bridge_manager()
     pty_session = await manager.get_or_create_session(sid)
+    recv_task: Optional[asyncio.Task[None]] = None
+    flush_task: Optional[asyncio.Task[None]] = None
 
     try:
         await websocket.send_text(f"\x1b[33m[Monika PTY Bridge] Connected session {sid}\x1b[0m\r\n")
@@ -1003,7 +1125,7 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
         if history:
             await websocket.send_text(history)
 
-        async def _receiver():
+        async def _receiver() -> None:
             while not pty_session.is_closed:
                 try:
                     data = await websocket.receive_text()
@@ -1014,12 +1136,12 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                         try:
                             msg = json.loads(data)
                             if msg.get("type") == "resize":
-                                cols = int(msg.get("cols", 80))
-                                rows = int(msg.get("rows", 24))
+                                cols = max(20, min(int(msg.get("cols", 80)), 500))
+                                rows = max(5, min(int(msg.get("rows", 24)), 200))
                                 await pty_session.resize(cols, rows)
                                 continue
                             elif msg.get("type") == "input":
-                                data = msg.get("data", "")
+                                data = str(msg.get("data", ""))
                         except Exception:
                             pass
                     await pty_session.write_input(data)
@@ -1029,11 +1151,13 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                             await websocket.send_bytes(resp)
                 except WebSocketDisconnect:
                     break
+                except asyncio.CancelledError:
+                    raise
                 except Exception as e:
                     logger.debug(f"[PtyBridge] Receiver error: {e}")
                     break
 
-        async def _flusher():
+        async def _flusher() -> None:
             # If real subprocess is attached, stream its stdout chunks and record into buffer
             if pty_session.process and pty_session.process.stdout:
                 while not pty_session.is_closed:
@@ -1044,6 +1168,8 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                         text = chunk.decode("utf-8", errors="replace")
                         pty_session.append_output(text)
                         await websocket.send_text(text)
+                    except asyncio.CancelledError:
+                        raise
                     except Exception:
                         break
             else:
@@ -1056,10 +1182,22 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                         except WebSocketDisconnect, ConnectionResetError, RuntimeError:
                             break
 
-        await asyncio.gather(_receiver(), _flusher(), return_exceptions=True)
+        recv_task = asyncio.create_task(_receiver())
+        flush_task = asyncio.create_task(_flusher())
+        _done, pending = await asyncio.wait(
+            {recv_task, flush_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
     except Exception as e:
         logger.warning(f"[PtyBridge] WebSocket error: {e}")
     finally:
+        for task in (recv_task, flush_task):
+            if task is not None and not task.done():
+                task.cancel()
         await manager.close_session(sid)
         try:
             await websocket.close()

@@ -6,10 +6,11 @@
 import asyncio
 import json
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 
@@ -25,12 +26,16 @@ from monika.application.benchmark.runner import run_benchmark
 from monika.application.benchmark.task_specs import TASKS
 from monika.core.config.settings import load_all_config
 from monika.infrastructure.database.db import get_session
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import _safe_json, broadcast_live_event
 
 logger = logging.getLogger("TradingAgent.Dashboard.Benchmark")
 
-benchmark_router = APIRouter(prefix="/api/v1/benchmark", tags=["Benchmark"])
+benchmark_router = APIRouter(
+    prefix="/api/v1/benchmark",
+    tags=["Benchmark"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 
 
 class BenchmarkRunRequest(BaseModel):
@@ -274,12 +279,13 @@ async def compare_task_benchmarks(
                 "comparisons": comparisons,
             }
     except Exception as e:
-        logger.warning(f"Error querying benchmark comparisons: {e}")
+        err_id = uuid.uuid4().hex[:8]
+        logger.warning(f"Error querying benchmark comparisons [ErrorID: {err_id}]: {e}")
         return {
             "task_id": task_id,
             "total_evaluations": 0,
             "comparisons": [],
-            "error": str(e),
+            "error": f"Failed to query benchmark comparisons (error_id={err_id})",
         }
 
 
@@ -448,11 +454,12 @@ async def _execute_background_benchmark(
         )
         logger.info(f"Dashboard-triggered benchmark completed successfully: run_id={run_id}")
     except Exception as e:
-        logger.error(f"Background benchmark run failed: {e}", exc_info=True)
+        err_id = uuid.uuid4().hex[:8]
+        logger.error(f"Background benchmark run failed [ErrorID: {err_id}]: {e}", exc_info=True)
         await broadcast_live_event(
             "benchmark_failed",
             {
-                "error": str(e),
+                "error": f"Benchmark execution failed (error_id={err_id})",
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             },
         )

@@ -342,12 +342,23 @@ async def test_api_server_chat_completions_api_key_auth(monkeypatch):
             assert "Authenticated response." in res_ok.json()["choices"][0]["message"]["content"]
 
 
-def test_api_server_ws_terminal_security():
+def test_api_server_ws_terminal_security(monkeypatch: pytest.MonkeyPatch):
     from starlette.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
     from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
 
     client = TestClient(api_server_app)
+
+    # 0. Default disabled Web PTY (MONIKA_ENABLE_WEB_PTY=false) -> closed with 1008
+    monkeypatch.delenv("MONIKA_ENABLE_WEB_PTY", raising=False)
+    ticket_disabled = get_ws_ticket_manager().create_ticket(role="admin")
+    with pytest.raises(WebSocketDisconnect) as exc_disabled:
+        with client.websocket_connect(f"/ws/terminal?ticket={ticket_disabled}"):
+            pass
+    assert exc_disabled.value.code == 1008
+
+    # Enable opt-in Web PTY for terminal security tests
+    monkeypatch.setenv("MONIKA_ENABLE_WEB_PTY", "true")
 
     # 1. Disallowed origin -> closed with 1008
     with pytest.raises(WebSocketDisconnect) as exc_origin:

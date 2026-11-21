@@ -232,60 +232,104 @@ def resolve_role(api_key: str, is_localhost: bool = False) -> Role:
     raise PermissionError("Invalid or missing API key")
 
 
+DEFAULT_TICKET_TTL_SECONDS = 30.0
+
+
 @dataclass(frozen=True)
-class WsTicketPayload:
-    role: Role
+class TicketPayload:
+    role: str
     user_id: str
-    expires_monotonic: float
+    created_at: float
+    expires_at: float
+
+
+WsTicketPayload = TicketPayload
 
 
 class WsTicketManager:
     """Single-use, short-lived WebSocket ticket store bound to (user_id, role)."""
 
-    MAX_TICKETS = 256
-    DEFAULT_TTL_SECONDS = 30
+    MAX_TICKETS = 1000
+    DEFAULT_TTL_SECONDS = DEFAULT_TICKET_TTL_SECONDS
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        default_ttl: float = DEFAULT_TICKET_TTL_SECONDS,
+        max_tickets: int = MAX_TICKETS,
+    ) -> None:
+        self.default_ttl = float(default_ttl)
+        self.max_tickets = max(1, int(max_tickets))
         self._lock = threading.Lock()
-        self._tickets: OrderedDict[str, WsTicketPayload] = OrderedDict()
+        self._tickets: OrderedDict[str, TicketPayload] = OrderedDict()
 
     def _evict_expired(self, now: float) -> None:
-        expired = [k for k, v in self._tickets.items() if now > v.expires_monotonic]
+        expired = [k for k, v in self._tickets.items() if now > v.expires_at]
         for k in expired:
             self._tickets.pop(k, None)
 
-    def issue_ticket(
+    def create_ticket(
         self,
-        role: Role,
-        user_id: Optional[str] = None,
-        ttl_seconds: int = DEFAULT_TTL_SECONDS,
-    ) -> tuple[str, int, str]:
-        ttl = max(5, min(int(ttl_seconds), 60))
-        resolved_uid = (user_id or f"dash_{role.value}").strip() or f"dash_{role.value}"
-        ticket = secrets.token_urlsafe(24)
+        user_id: str = "operator",
+        role: str = "viewer",
+        ttl_seconds: Optional[float] = None,
+    ) -> str:
+        """Issue a single-use cryptographic ticket bound to user_id and role."""
+        ttl = float(ttl_seconds) if ttl_seconds is not None else self.default_ttl
+        ttl = max(0.01, min(ttl, 300.0))
+        resolved_uid = (user_id or f"dash_{role}").strip() or f"dash_{role}"
+        ticket = secrets.token_urlsafe(32)
         now = time.monotonic()
         with self._lock:
             self._evict_expired(now)
-            while len(self._tickets) >= self.MAX_TICKETS:
+            while len(self._tickets) >= self.max_tickets:
                 self._tickets.popitem(last=False)
-            self._tickets[ticket] = WsTicketPayload(
+            self._tickets[ticket] = TicketPayload(
                 role=role,
                 user_id=resolved_uid,
-                expires_monotonic=now + ttl,
+                created_at=now,
+                expires_at=now + ttl,
             )
-        return ticket, ttl, resolved_uid
+        return ticket
 
-    def consume_ticket(self, ticket: str) -> Optional[tuple[Role, str]]:
-        clean = (ticket or "").strip()
+    def validate_and_consume(self, ticket_id: str) -> Optional[TicketPayload]:
+        """Validate and atomically consume a ticket (single-use invariant)."""
+        clean = (ticket_id or "").strip()
         if not clean:
             return None
         now = time.monotonic()
         with self._lock:
             self._evict_expired(now)
             payload = self._tickets.pop(clean, None)
-            if payload is None or now > payload.expires_monotonic:
+            if payload is None or now > payload.expires_at:
                 return None
-            return payload.role, payload.user_id
+            return payload
+
+    def active_ticket_count(self) -> int:
+        now = time.monotonic()
+        with self._lock:
+            self._evict_expired(now)
+            return len(self._tickets)
+
+    def issue_ticket(
+        self,
+        role: Role,
+        user_id: Optional[str] = None,
+        ttl_seconds: int = 30,
+    ) -> tuple[str, int, str]:
+        resolved_uid = (user_id or f"dash_{role.value}").strip() or f"dash_{role.value}"
+        ttl = max(5, min(int(ttl_seconds), 60))
+        ticket = self.create_ticket(user_id=resolved_uid, role=role.value, ttl_seconds=float(ttl))
+        return ticket, ttl, resolved_uid
+
+    def consume_ticket(self, ticket: str) -> Optional[tuple[Role, str]]:
+        payload = self.validate_and_consume(ticket)
+        if payload is None:
+            return None
+        try:
+            role = Role(payload.role)
+        except ValueError:
+            role = Role.VIEWER
+        return role, payload.user_id
 
     def clear(self) -> None:
         with self._lock:
@@ -300,11 +344,13 @@ def get_ws_ticket_manager() -> WsTicketManager:
 
 
 __all__ = [
+    "DEFAULT_TICKET_TTL_SECONDS",
     "LOCAL_SESSION_COOKIE_NAME",
     "LocalAdminTokenManager",
     "ROLE_HIERARCHY",
     "Role",
     "TRUSTED_LOOPBACK_HOSTS",
+    "TicketPayload",
     "WsTicketManager",
     "WsTicketPayload",
     "get_ws_ticket_manager",

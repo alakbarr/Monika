@@ -7,18 +7,22 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, or_, select
 
 from monika.infrastructure.database.db import AsyncSessionLocal
 from monika.infrastructure.database.models import CandidateLesson, DecisionReflection, PlaybookRuleAttribution
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import get_dashboard_dependency
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Memory")
 
-memory_router = APIRouter(prefix="/api/v1/memory", tags=["Memory"])
+memory_router = APIRouter(
+    prefix="/api/v1/memory",
+    tags=["Memory"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 
 
 class MemorySearchRequest(BaseModel):

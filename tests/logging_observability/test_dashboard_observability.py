@@ -290,16 +290,21 @@ def test_websocket_agent_chat_auth_and_messaging(client):
     """Verify /ws/agent-chat authentication and bidirectional interaction."""
     env = {"DASHBOARD_API_KEYS": "operator:ops_key", "DASHBOARD_API_KEY": ""}
     with patch.dict(os.environ, env):
-        # 1. Invalid key -> 1008
+        # 1. Invalid key or query-param token -> 1008
         import starlette.websockets
 
         with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc:
-            with client.websocket_connect("/ws/agent-chat?token=bad_key"):
+            with client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "bad_key"}):
                 pass
         assert exc.value.code == 1008
 
-        # 2. Valid key -> receives connection_established and handles ping
-        with client.websocket_connect("/ws/agent-chat?token=ops_key") as ws:
+        with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_qp:
+            with client.websocket_connect("/ws/agent-chat?token=ops_key"):
+                pass
+        assert exc_qp.value.code == 1008
+
+        # 2. Valid key via header -> receives connection_established and handles ping
+        with client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "ops_key"}) as ws:
             init_msg = ws.receive_json()
             assert init_msg["type"] == "connection_established"
             assert init_msg["role"] == "operator"
@@ -333,7 +338,7 @@ def test_websocket_agent_chat_rbac_enforcement(client):
     """Verify viewer cannot send messages to agent chat (requires Operator/Admin) (H-12)."""
     env = {"DASHBOARD_API_KEYS": "viewer:view_key,operator:ops_key", "DASHBOARD_API_KEY": ""}
     with patch.dict(os.environ, env):
-        with client.websocket_connect("/ws/agent-chat?token=view_key") as ws:
+        with client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "view_key"}) as ws:
             init_msg = ws.receive_json()
             assert init_msg["type"] == "connection_established"
             assert init_msg["role"] == "viewer"

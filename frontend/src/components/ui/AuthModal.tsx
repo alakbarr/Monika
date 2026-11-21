@@ -14,7 +14,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
 }) => {
   const [apiKey, setApiKey] = useState('');
-  const [remember, setRemember] = useState(true);
+  const [persistInSessionTab, setPersistInSessionTab] = useState(true);
   const [showKey, setShowKey] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const modalRef = useRef<HTMLDivElement>(null);
@@ -71,7 +71,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMsg('API key cannot be empty.');
       return;
     }
-    const storageType: TokenStorageType = remember ? 'local' : 'session';
+    const storageType: TokenStorageType = persistInSessionTab ? 'session' : 'memory';
     setStoredToken(trimmed, storageType);
     onSuccess();
     if (onClose) onClose();
@@ -207,15 +207,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <input
               id="remember-token"
               type="checkbox"
-              checked={remember}
-              onChange={(e) => setRemember(e.target.checked)}
+              checked={persistInSessionTab}
+              onChange={(e) => setPersistInSessionTab(e.target.checked)}
               style={{ cursor: 'pointer' }}
             />
             <label
               htmlFor="remember-token"
               style={{ fontSize: '12px', color: 'var(--color-ink)', cursor: 'pointer' }}
             >
-              Remember key on this browser (localStorage)
+              Keep key for current browser tab only (sessionStorage; memory-only if unchecked)
             </label>
           </div>
 

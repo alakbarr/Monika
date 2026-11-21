@@ -32,6 +32,7 @@ from monika.core.paths import resolve_data_path
 logger = logging.getLogger("TradingAgent.Gateway.WebhookIngress")
 
 DEFAULT_REPLAY_WINDOW_SECONDS = 300.0  # 5 minutes
+MAX_FUTURE_SKEW_SECONDS = 30.0
 MAX_NONCE_CACHE_SIZE = 10000
 
 
@@ -130,13 +131,19 @@ class WebhookSignatureVerifier:
 
             try:
                 dt = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
                 ts = dt.timestamp()
             except Exception as exc:
                 return False, f"Malformed timestamp format: {exc}"
 
-        drift = abs(current_time - ts)
-        if drift > self.max_drift_seconds:
-            return False, f"Timestamp drift exceeds window: drift={drift:.1f}s > allowed={self.max_drift_seconds}s"
+        future_skew = ts - current_time
+        if future_skew > MAX_FUTURE_SKEW_SECONDS:
+            return False, f"Timestamp future skew exceeds limit: +{future_skew:.1f}s > +{MAX_FUTURE_SKEW_SECONDS:.0f}s"
+
+        past_drift = current_time - ts
+        if past_drift > self.max_drift_seconds:
+            return False, f"Timestamp drift exceeds window: drift={past_drift:.1f}s > allowed={self.max_drift_seconds}s"
 
         return True, "Timestamp valid."
 
@@ -198,6 +205,8 @@ class WebhookIngressRouter:
         self._nonce_db_path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.closing(sqlite3.connect(str(self._nonce_db_path), timeout=5.0)) as conn:
             if not self._nonce_db_initialized:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
                 conn.execute(
                     "CREATE TABLE IF NOT EXISTS webhook_nonces (nonce TEXT PRIMARY KEY, seen_at REAL NOT NULL)"
                 )
@@ -253,6 +262,7 @@ class WebhookIngressRouter:
         norm_headers = {k.lower(): v for k, v in headers.items()}
 
         # 1. Signature Verification
+        sig_norm = ""
         if self.enforce_signature:
             if not self.verifier:
                 return WebhookIngressResult(
@@ -271,10 +281,12 @@ class WebhookIngressRouter:
                     status=WebhookIngressStatus.INVALID_SIGNATURE,
                     message="Cryptographic signature verification failed.",
                 )
+            sig_norm = sig_header.strip().lower().removeprefix("sha256=")
+
+        ts_header = norm_headers.get("x-timestamp") or norm_headers.get("x-request-timestamp") or ""
 
         # 2. Timestamp Verification
         if self.enforce_timestamp and self.verifier:
-            ts_header = norm_headers.get("x-timestamp") or norm_headers.get("x-request-timestamp") or ""
             valid_ts, ts_msg = self.verifier.verify_timestamp(ts_header, now=current_time)
             if not valid_ts:
                 logger.warning(f"[WebhookIngress] Webhook rejected: {ts_msg}")
@@ -283,13 +295,10 @@ class WebhookIngressRouter:
                     message=ts_msg,
                 )
 
-        # 3. Replay Protection / Nonce Check
-        nonce = (
-            norm_headers.get("x-nonce")
-            or norm_headers.get("x-delivery-id")
-            or norm_headers.get("x-request-id")
-            or hashlib.sha256(raw_body + norm_headers.get("x-timestamp", "").encode()).hexdigest()
-        )
+        # 3. Replay Protection (bound to HMAC-signed body + timestamp + normalized signature, never untrusted outer headers)
+        nonce = hashlib.sha256(
+            raw_body + b"|" + ts_header.encode("utf-8") + b"|" + sig_norm.encode("utf-8")
+        ).hexdigest()
         is_fresh = await self._check_and_record_nonce(nonce, current_time)
         if not is_fresh:
             logger.warning(f"[WebhookIngress] Webhook rejected: replay attack detected for nonce '{nonce}'.")
@@ -504,9 +513,12 @@ def normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict:
 
 
 def get_webhook_router() -> WebhookIngressRouter:
-    """Singleton getter for the global WebhookIngressRouter (fail-closed)."""
+    """Singleton getter for the global WebhookIngressRouter (fail-closed, dynamic secret rotation)."""
     import os
 
-    secret = os.getenv("WEBHOOK_SECRET") or os.getenv("GATEWAY_WEBHOOK_SECRET")
-    verifier = WebhookSignatureVerifier(primary_secret=secret) if secret else None
-    return WebhookIngressRouter.get_instance(verifier=verifier, enforce_signature=True, enforce_timestamp=True)
+    primary = (os.getenv("WEBHOOK_SECRET") or os.getenv("GATEWAY_WEBHOOK_SECRET") or "").strip()
+    secondary = (os.getenv("WEBHOOK_SECONDARY_SECRET") or os.getenv("GATEWAY_WEBHOOK_SECONDARY_SECRET") or "").strip()
+    verifier = WebhookSignatureVerifier(primary_secret=primary, secondary_secret=secondary or None) if primary else None
+    instance = WebhookIngressRouter.get_instance(verifier=verifier, enforce_signature=True, enforce_timestamp=True)
+    instance.verifier = verifier
+    return instance

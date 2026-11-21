@@ -532,15 +532,17 @@ class ChatCommandRouter:
         from rich.markup import escape
 
         from monika.core.security.log_redactor import redact_sensitive_text
+        from monika.interfaces.cli.context import validate_cli_export_path
 
         raw_name = filepath.strip()
         if not raw_name:
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             out_path = Path(f"monika_chat_export_{timestamp}.md")
         else:
-            out_path = Path(raw_name)
-            if out_path.name in (".env", "settings.yaml", "kill_switch.flag") or out_path.name.startswith(".env."):
-                self.renderer.render_notice("Refusing to overwrite protected configuration file.", level="error")
+            try:
+                out_path = validate_cli_export_path(raw_name)
+            except ValueError as path_err:
+                self.renderer.render_notice(escape(str(path_err)), level="error")
                 return
 
         safe_history = [

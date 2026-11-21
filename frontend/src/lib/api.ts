@@ -1,6 +1,6 @@
 const BASE = '/api/v1';
 
-export type TokenStorageType = 'session' | 'memory' | 'local';
+export type TokenStorageType = 'session' | 'memory';
 
 let inMemoryToken: string | null = null;
 let preferredStorage: TokenStorageType = 'session';
@@ -13,10 +13,10 @@ export function getStoredToken(): string {
   if (typeof window === 'undefined') return inMemoryToken || '';
   if (inMemoryToken) return inMemoryToken;
   try {
+    // Purge any legacy persisted localStorage API keys on read
+    localStorage.removeItem('dashboard_api_key');
     const sessionVal = sessionStorage.getItem('dashboard_api_key');
     if (sessionVal) return sessionVal;
-    const localVal = localStorage.getItem('dashboard_api_key');
-    if (localVal) return localVal;
   } catch {
     // Storage access blocked or unavailable
   }
@@ -27,14 +27,11 @@ export function setStoredToken(token: string, storageType: TokenStorageType = pr
   inMemoryToken = token;
   if (typeof window === 'undefined') return;
   try {
+    localStorage.removeItem('dashboard_api_key');
     if (storageType === 'session') {
       sessionStorage.setItem('dashboard_api_key', token);
-      localStorage.removeItem('dashboard_api_key');
-    } else if (storageType === 'local') {
-      localStorage.setItem('dashboard_api_key', token);
     } else if (storageType === 'memory') {
       sessionStorage.removeItem('dashboard_api_key');
-      localStorage.removeItem('dashboard_api_key');
     }
   } catch {
     // Storage access blocked

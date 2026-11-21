@@ -11,15 +11,21 @@ import logging
 import uuid
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 
 logger = logging.getLogger("TradingAgent.Dashboard.MCP")
 
-mcp_router = APIRouter(prefix="/api/v1/mcp", tags=["Model Context Protocol"])
+MAX_ACTIVE_MCP_SESSIONS = 32
+
+mcp_router = APIRouter(
+    prefix="/api/v1/mcp",
+    tags=["Model Context Protocol"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 
 # Session queue store for active SSE client connections
 _active_mcp_sessions: Dict[str, asyncio.Queue] = {}
@@ -61,6 +67,8 @@ async def list_mcp_tools(request: Request):
 @require_role(Role.OPERATOR)
 async def mcp_sse_endpoint(request: Request):
     """Server-Sent Events (SSE) endpoint for standard MCP client connections."""
+    if len(_active_mcp_sessions) >= MAX_ACTIVE_MCP_SESSIONS:
+        raise HTTPException(status_code=503, detail="Too many active MCP SSE sessions")
     session_id = str(uuid.uuid4())
     queue: asyncio.Queue = asyncio.Queue(maxsize=500)
     _active_mcp_sessions[session_id] = queue
@@ -103,10 +111,14 @@ async def mcp_post_message(request: Request, sessionId: Optional[str] = Query(No
     """Receives JSON-RPC requests from MCP clients and returns response."""
     try:
         payload = await request.json()
-    except Exception as e:
+    except Exception:
         return JSONResponse(
             status_code=400,
-            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {e}"}},
+            content={
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": "Parse error: malformed JSON payload"},
+            },
         )
 
     dispatcher = get_dispatcher()

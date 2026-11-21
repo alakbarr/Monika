@@ -558,9 +558,11 @@ class SetupWizard:
                             default=True,
                         ):
                             try:
+                                import secrets
                                 import subprocess
                                 import time
 
+                                pg_password = secrets.token_urlsafe(24)
                                 console.print(
                                     f"{stamp_info('DOCKER')} Spawning PostgreSQL Docker container (monika-postgres)..."
                                 )
@@ -572,9 +574,9 @@ class SetupWizard:
                                         "--name",
                                         "monika-postgres",
                                         "-e",
-                                        "POSTGRES_PASSWORD=postgres",
+                                        f"POSTGRES_PASSWORD={pg_password}",
                                         "-e",
-                                        "POSTGRES_DB=trading_agent",
+                                        "POSTGRES_DB=monika_trading",
                                         "-p",
                                         "5432:5432",
                                         "postgres:16-alpine",
@@ -587,7 +589,9 @@ class SetupWizard:
                                         f"{stamp_ok('DOCKER')} Container monika-postgres started! Waiting 3s..."
                                     )
                                     time.sleep(3)
-                                    db_url = "postgresql+asyncpg://postgres:postgres@localhost:5432/trading_agent"
+                                    db_url = (
+                                        f"postgresql+asyncpg://postgres:{pg_password}@localhost:5432/monika_trading"
+                                    )
                                     env_updates["DATABASE_URL"] = db_url
                                     self._test_db_connection(db_url)
                                 else:
@@ -1170,15 +1174,16 @@ class SetupWizard:
         # ── ATOMIC PERSISTENCE ──
         console.print(f"{stamp_info('PERSIST')} Saving configuration and credentials securely...")
 
-        # 1. Update .env atomically
+        # 1. Update .env atomically (respecting active profile)
         if env_updates:
+            target_env = EnvFileManager.get_active_env_path()
             try:
-                env_ok = EnvFileManager.update_env_values(env_updates, allow_bootstrap_vars=True)
+                env_ok = EnvFileManager.update_env_values(env_updates, env_path=target_env, allow_bootstrap_vars=True)
             except Exception as env_err:
                 console.print(f"  {stamp_err('ENV ERROR')} Failed to save credentials: {env_err}")
                 return False
             if env_ok:
-                console.print(f"  {stamp_ok('ENV SAVED')} Credentials securely written to .env.")
+                console.print(f"  {stamp_ok('ENV SAVED')} Credentials securely written to {target_env}.")
                 for k, v in env_updates.items():
                     os.environ[k] = v
             else:

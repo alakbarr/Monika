@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -472,19 +473,24 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         Marks a crystallized skill as deprecated on disk and invalidates cache.
         Deprecated skills are excluded from get_crystallized_skills_for_symbol.
         """
-        clean_name = skill_name.lower().replace(".md", "")
-        candidates = [
-            self.SKILLS_DIR / f"{clean_name}.md",
-            self.SKILLS_DIR / f"{clean_name.replace('crystallized_', '')}.md",
-            get_static_skills_dir() / "crystallized" / f"{clean_name}.md",
-            get_static_skills_dir() / "crystallized" / f"{clean_name.replace('crystallized_', '')}.md",
-            get_skills_dir() / "crystallized" / f"{clean_name}.md",
-            get_skills_dir() / "crystallized" / f"{clean_name.replace('crystallized_', '')}.md",
+        clean_name = re.sub(r"\.md$", "", skill_name.strip().lower())
+        if not re.match(r"^[a-z0-9_-]{1,80}$", clean_name):
+            logger.warning("[SkillCrystallizer] Rejected invalid skill name for deprecation")
+            return False
+        base_dirs = (self.SKILLS_DIR, get_static_skills_dir() / "crystallized", get_skills_dir() / "crystallized")
+        raw_candidates = [
+            (self.SKILLS_DIR, self.SKILLS_DIR / f"{clean_name}.md"),
+            (self.SKILLS_DIR, self.SKILLS_DIR / f"{clean_name.replace('crystallized_', '')}.md"),
+            (base_dirs[1], base_dirs[1] / f"{clean_name}.md"),
+            (base_dirs[1], base_dirs[1] / f"{clean_name.replace('crystallized_', '')}.md"),
+            (base_dirs[2], base_dirs[2] / f"{clean_name}.md"),
+            (base_dirs[2], base_dirs[2] / f"{clean_name.replace('crystallized_', '')}.md"),
         ]
         target_path = None
-        for p in candidates:
-            if p.exists():
-                target_path = p
+        for root_dir, p in raw_candidates:
+            resolved_p = p.resolve()
+            if resolved_p.is_relative_to(root_dir.resolve()) and resolved_p.exists():
+                target_path = resolved_p
                 break
 
         if not target_path:

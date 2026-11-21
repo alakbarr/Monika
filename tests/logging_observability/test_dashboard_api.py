@@ -278,13 +278,14 @@ class TestDashboardAPI:
             # Missing / invalid token -> connection closed with 1008
             import starlette.websockets
 
-            with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc:
-                with client.websocket_connect("/ws/live-feed?token=wrong_key"):
+            # Query parameter token auth is explicitly rejected (1008)
+            with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_qp:
+                with client.websocket_connect("/ws/live-feed?token=secret123"):
                     pass
-            assert exc.value.code == 1008
+            assert exc_qp.value.code == 1008
 
-            # Valid token via query param -> connection accepted
-            with client.websocket_connect("/ws/live-feed?token=secret123") as ws:
+            # Valid key via header -> connection accepted
+            with client.websocket_connect("/ws/live-feed", headers={"X-API-Key": "secret123"}) as ws:
                 init_msg = ws.receive_json()
                 assert init_msg["type"] == "connection_established"
 
@@ -669,11 +670,19 @@ class TestDashboardAPI:
             import starlette.websockets
 
             with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc:
-                with client.websocket_connect("/ws/agent-chat?token=bad_key"):
+                with client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "bad_key"}):
                     pass
             assert exc.value.code == 1008
 
-            with client.websocket_connect("/ws/agent-chat?token=ops_key&session_id=dash:custom_session") as ws:
+            with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_qp:
+                with client.websocket_connect("/ws/agent-chat?token=ops_key&session_id=dash:custom_session"):
+                    pass
+            assert exc_qp.value.code == 1008
+
+            with client.websocket_connect(
+                "/ws/agent-chat?session_id=dash:custom_session",
+                headers={"X-API-Key": "ops_key"},
+            ) as ws:
                 init_msg = ws.receive_json()
                 assert init_msg["type"] == "connection_established"
                 assert init_msg["role"] == "operator"

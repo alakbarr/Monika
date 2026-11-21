@@ -4,11 +4,12 @@
 # ==============================================================================
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import desc, select
 
 from monika.application.plugins.manifest import load_manifest_file
@@ -28,7 +29,7 @@ from monika.infrastructure.database.models import (
     TradeOutcome,
     TreasuryYield,
 )
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import (
     CrystallizeSkillRequest,
     DeprecateSkillRequest,
@@ -38,7 +39,13 @@ from monika.interfaces.dashboard.routes.common import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Intelligence")
 
-intelligence_router = APIRouter(prefix="/api/v1", tags=["Intelligence & Market Data"])
+_VALID_SKILL_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
+
+intelligence_router = APIRouter(
+    prefix="/api/v1",
+    tags=["Intelligence & Market Data"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 
 
 @intelligence_router.get("/calendar/events", tags=["Calendar"])
@@ -655,9 +662,12 @@ async def get_crystallized_skills():
 
 @intelligence_router.get("/skills/{name}/stats", tags=["Skills"])
 @require_role(Role.VIEWER)
-async def get_skill_stats(name: str):
+async def get_skill_stats(name: str, request: Request):
     """Retrieve live empirical attribution statistics for a crystallized skill."""
-    clean_name = name.lower().replace(".md", "")
+    raw_clean = re.sub(r"\.md$", "", name.strip())
+    if not _VALID_SKILL_NAME_RE.match(raw_clean):
+        raise HTTPException(status_code=400, detail="Invalid skill name")
+    clean_name = raw_clean.lower()
     reg_key = f"skill_attribution_{clean_name}"
 
     async with AsyncSessionLocal() as session:
@@ -707,8 +717,11 @@ async def deprecate_crystallized_skill(name: str, payload: DeprecateSkillRequest
     """Manually deprecate an underperforming or stale crystallized skill."""
     from monika.application.analysis.memory.skill_crystallizer import SkillCrystallizer
 
+    raw_clean = re.sub(r"\.md$", "", name.strip())
+    if not _VALID_SKILL_NAME_RE.match(raw_clean):
+        raise HTTPException(status_code=400, detail="Invalid skill name")
+    clean_name = raw_clean.lower()
     crystallizer = SkillCrystallizer()
-    clean_name = name.lower().replace(".md", "")
     success = crystallizer.deprecate_skill(clean_name, reason=payload.reason or "Operator manual deprecation")
 
     async with AsyncSessionLocal() as session:

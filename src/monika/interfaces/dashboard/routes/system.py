@@ -8,14 +8,15 @@ import json
 import logging
 import os
 import time
+import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import _start_time
 from monika.interfaces.dashboard.schemas import (
     ActionStatusResponse,
@@ -53,7 +54,7 @@ async def ping():
     return {"status": "pong", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
-@router.get("/metrics", tags=["Observability"])
+@router.get("/metrics", tags=["Observability"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
 async def get_metrics():
     """Prometheus metrics scrape endpoint."""
     from monika.core.telemetry.metrics_exporter import metrics
@@ -108,7 +109,7 @@ async def get_health():
     }
 
 
-@router.get("/health/diagnostics", tags=["System"])
+@router.get("/health/diagnostics", tags=["System"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
 async def get_health_diagnostics():
     """Diagnostik internal mendalam: kuota LLM, freshness data, heartbeat, biaya API."""
     from monika.infrastructure.database.db import get_engine
@@ -225,7 +226,7 @@ async def get_health_diagnostics():
     }
 
 
-@router.get("/gemini-quota", tags=["System"])
+@router.get("/gemini-quota", tags=["System"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
 async def get_gemini_quota():
     """Cek kuota rate limiter API Gemini (harian)."""
     from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
@@ -249,11 +250,12 @@ async def get_gemini_quota():
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
     except Exception as e:
-        logger.error(f"Failed to get gemini quota: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        err_id = uuid.uuid4().hex[:8]
+        logger.error(f"Failed to get gemini quota [ErrorID: {err_id}]: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to get gemini quota (error_id={err_id})")
 
 
-@router.get("/vix", tags=["Market Data"])
+@router.get("/vix", tags=["Market Data"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
 async def get_vix(limit: int = Query(default=30, ge=1, le=90)):
     """Data historis VIX untuk chart sparkline."""
     from sqlalchemy import select
@@ -277,7 +279,7 @@ async def get_vix(limit: int = Query(default=30, ge=1, le=90)):
         ]
 
 
-@router.get("/brief", tags=["Analysis"])
+@router.get("/brief", tags=["Analysis"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
 async def get_brief():
     """Ringkasan Stage 1 (Fundamental Brief) paling baru."""
     from sqlalchemy import select
@@ -311,7 +313,9 @@ async def get_brief():
         }
 
 
-@router.get("/auth/role", response_model=AuthRoleResponse, tags=["Auth"])
+@router.get(
+    "/auth/role", response_model=AuthRoleResponse, tags=["Auth"], dependencies=[Depends(require_role_dep(Role.VIEWER))]
+)
 async def get_auth_role(request: Request):
     """Retrieve authenticated caller's current role and environment status."""
     role = getattr(request.state, "role", Role.VIEWER) if request else Role.ADMIN

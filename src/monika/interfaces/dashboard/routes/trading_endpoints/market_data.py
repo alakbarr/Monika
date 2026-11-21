@@ -360,7 +360,7 @@ async def get_chart_workspace_config_bundle(
 
 
 @market_data_router.put("/api/v1/market/chart-config", tags=["Market Data"])
-@require_role(Role.VIEWER)
+@require_role(Role.OPERATOR)
 async def save_chart_workspace_config(
     payload: ChartConfigSaveRequest,
     request: Request,
@@ -381,7 +381,7 @@ async def save_chart_workspace_config(
 
 
 @market_data_router.delete("/api/v1/market/chart-config/{symbol}", tags=["Market Data"])
-@require_role(Role.VIEWER)
+@require_role(Role.OPERATOR)
 async def delete_chart_workspace_override(
     symbol: str,
     request: Request,

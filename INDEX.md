@@ -356,6 +356,7 @@
 - **Classes**:
   - `class EnvFileManager`: Atomic updater and validator for environment configuration files.
     - `get_default_env_path() -> str` - *Returns the canonical root .env file path.*
+    - `get_active_env_path() -> str` - *Resolve .env path respecting active ProfileManager profile before root .env.*
     - `update_env_values(updates: Dict[str, str], env_path: Optional[str]) -> bool` - *Atomically updates or inserts key-value pairs into the target .env file.*
     - `is_configured(env_path: Optional[str]) -> bool` - *Checks if essential runtime credentials are present.*
 
@@ -947,6 +948,31 @@
   - `arm_estop(reason: str, actor: str) -> Path`: Create the ESTOP sentinel file atomically with metadata.
   - `disarm_estop() -> bool`: Remove all ESTOP sentinel files found across candidate paths.
   - `check_estop_or_raise(action_label: str) -> None`: Convenience assertion: raises ESTOPActiveError if ESTOP is armed.
+
+#### `http_auth.py`
+- **Path**: [`src/monika/core/security/http_auth.py`](src/monika/core/security/http_auth.py)
+- **Classes**:
+  - `class Role(str, Enum)`
+  - `class LocalAdminTokenManager`: Per-boot ephemeral localhost admin token stored in ``data/runtime_admin_token``.
+    - `get_token_path() -> Path`
+    - `get_or_create_token() -> str`
+    - `read_token() -> Optional[str]`
+    - `verify_token(candidate: str) -> bool`
+    - `reset_for_tests() -> None`
+  - `class TicketPayload`
+  - `class WsTicketManager`: Single-use, short-lived WebSocket ticket store bound to (user_id, role).
+    - `__init__(default_ttl: float, max_tickets: int) -> None`
+    - `create_ticket(user_id: str, role: str, ttl_seconds: Optional[float]) -> str` - *Issue a single-use cryptographic ticket bound to user_id and role.*
+    - `validate_and_consume(ticket_id: str) -> Optional[TicketPayload]` - *Validate and atomically consume a ticket (single-use invariant).*
+    - `active_ticket_count() -> int`
+    - `issue_ticket(role: Role, user_id: Optional[str], ttl_seconds: int) -> tuple[str, int, str]`
+    - `consume_ticket(ticket: str) -> Optional[tuple[Role, str]]`
+    - `clear() -> None`
+- **Top-Level Functions**:
+  - `resolve_client_locality(direct_ip: Optional[str], headers: Optional[Mapping[str, str]]) -> tuple[str, bool]`: Resolve effective client IP and whether the request is genuinely direct localhost.
+  - `is_localhost_url(url: Optional[str]) -> bool`: Return True only when URL explicitly targets loopback host.
+  - `resolve_role(api_key: str, is_localhost: bool) -> Role`: Resolve client API key to a Role.
+  - `get_ws_ticket_manager() -> WsTicketManager`
 
 #### `log_redactor.py` - *Log Redaction Utility (H7).*
 - **Path**: [`src/monika/core/security/log_redactor.py`](src/monika/core/security/log_redactor.py)
@@ -10747,6 +10773,20 @@
 #### `__init__.py` - *Monika Application Service Layer.*
 - **Path**: [`src/monika/application/services/__init__.py`](src/monika/application/services/__init__.py)
 
+#### `config_management_service.py`
+- **Path**: [`src/monika/application/services/config_management_service.py`](src/monika/application/services/config_management_service.py)
+- **Classes**:
+  - `class PaperGraduationGateError(PermissionError)`: Raised when transitioning from PAPER to LIVE without satisfying FR-5.3 or audited override.
+    - `__init__(message: str) -> None`
+  - `class PaperGraduationStatus`
+  - `class ConfigManagementService`: Application facade governing settings.yaml mutations, Paper Graduation Gate, and hot reload.
+    - `reload_runtime_components(merged_settings: Dict[str, Any]) -> bool` - *Sync RiskGate, reloader, ConfigManager, StrategyRegistry, and CostTracker.*
+    - `async check_paper_graduation(session: Any, settings: Optional[Dict[str, Any]]) -> PaperGraduationStatus` - *Evaluate FR-5.3 Paper Graduation Gate using canonical get_paper_graduation_thresholds SSOT.*
+    - `async update_settings() -> Dict[str, Any]` - *Validate, enforce Paper Graduation Gate on LIVE transition, rotate backups, write atomically, and reload.*
+    - `async set_trading_mode() -> Dict[str, Any]` - *Switch trading execution mode ('paper' or 'live') through the graduation gate.*
+- **Top-Level Functions**:
+  - `is_paper_mode_enabled(settings: Optional[Dict[str, Any]]) -> bool`: Resolve canonical paper_trading.enabled state (fail-closed -> True).
+
 #### `market_data_service.py` - *Market Data Application Service.*
 - **Path**: [`src/monika/application/services/market_data_service.py`](src/monika/application/services/market_data_service.py)
 - **Classes**:
@@ -10804,6 +10844,22 @@
     - `async get_active_orders(session: AsyncSession, symbol: Optional[str], limit: int) -> List[OrderEntity]` - *Fetch pending or in-flight orders.*
     - `async get_order_logs(session: AsyncSession, limit: int, action: Optional[str]) -> Sequence[Any]` - *Fetch latest raw broker order audit logs.*
     - `async get_portfolio_exposure(session: AsyncSession, is_paper: Optional[bool]) -> Dict[str, Any]` - *Aggregate total exposure, gross lots, net lots, and by-symbol breakdown.*
+
+#### `risk_control_service.py`
+- **Path**: [`src/monika/application/services/risk_control_service.py`](src/monika/application/services/risk_control_service.py)
+- **Classes**:
+  - `class RiskOverrideBounds(BaseModel)`: Strict, finite, bounded validation schema for runtime risk overrides.
+  - `class TrailingOverrideBounds(BaseModel)`: Strict, finite bounds for per-ticket trailing stop overrides.
+  - `class EmergencyKillOutcome`: Structured outcome of an emergency kill invocation across ESTOP, disk, DB, and broker.
+  - `class RiskControlService`: Application facade governing emergency kill-switch, pause/resume, and bounded risk overrides.
+    - `async emergency_kill(reason: str, actor: str) -> EmergencyKillOutcome` - *Execute 3-step fail-closed kill switch:*
+    - `async resume_trading(session: Any) -> Dict[str, Any]` - *Atomically resume trading and clear kill-switch / ESTOP flags only if authorized and verified.*
+    - `async pause_trading(session: Any, reason: str, actor: str) -> Dict[str, Any]` - *Pause trading in database via TradingService.*
+    - `validate_risk_override_fields(payload_dict: Dict[str, Any], base_settings: Optional[Dict[str, Any]]) -> Dict[str, Any]` - *Validate override fields strictly against RiskOverrideBounds and RiskConfig.*
+    - `async apply_risk_override(session: Any, payload_dict: Dict[str, Any]) -> Dict[str, Any]` - *Validate, persist, and hot-reload risk parameter overrides.*
+    - `async set_trailing_override(session: Any, ticket: int, params: Optional[Dict[str, Any]]) -> Dict[str, Any]` - *Validate strict finite trailing bounds and persist override via TradingService.*
+- **Top-Level Functions**:
+  - `latch_disk_kill_flag(reason: str, actor: str) -> tuple[bool, bool]`: Step 1 (<5ms): Arm in-memory ESTOP and atomically write+fsync ``data/kill_switch.flag``.
 
 #### `system_status_service.py` - *System Status Application Service.*
 - **Path**: [`src/monika/application/services/system_status_service.py`](src/monika/application/services/system_status_service.py)
@@ -14503,6 +14559,7 @@
   - `ensure_daemon_running(args: Any, console: Any) -> bool`: Ensure that Monika trading daemon is active before executing client commands.
   - `latch_disk_kill_switch(reason: str) -> bool`: Atomically write and fsync data/kill_switch.flag and arm in-memory ESTOP (<5ms).
   - `resolve_api_headers(token: Optional[str], settings: Optional[dict[str, Any]], api_url: Optional[str]) -> dict[str, str]`: Resolve X-API-Key header from explicit token, env, settings, or per-boot local admin token.
+  - `validate_cli_export_path(raw_path: str) -> Any`: Validate that a CLI export/output path stays inside CWD or get_data_dir() and avoids protected files.
 
 #### `doctor.py` - *CLI presentation layer for Monika System Doctor.*
 - **Path**: [`src/monika/interfaces/cli/doctor.py`](src/monika/interfaces/cli/doctor.py)
@@ -15057,17 +15114,8 @@
   - `class TokenSummaryResponse(BaseSchema)`
   - `class ChartConfigSaveRequest(BaseModel)`: Request payload for saving global or per-symbol chart workspace configuration.
 
-#### `ws_ticket.py` - *Single-Use Ephemeral WebSocket Ticket Authentication Manager.*
+#### `ws_ticket.py` - *Compatibility re-export of single-use WebSocket ticket manager from core.security.*
 - **Path**: [`src/monika/interfaces/dashboard/ws_ticket.py`](src/monika/interfaces/dashboard/ws_ticket.py)
-- **Classes**:
-  - `class TicketPayload`
-  - `class WsTicketManager`: Manages ephemeral, single-use tickets for secure WebSocket handshakes.
-    - `__init__(default_ttl: float, max_tickets: int)`
-    - `create_ticket(user_id: str, role: str, ttl_seconds: Optional[float]) -> str` - *Issues a single-use ticket string with Least Privilege default role (viewer).*
-    - `validate_and_consume(ticket_id: str) -> Optional[TicketPayload]` - *Validates and immediately consumes the ticket.*
-    - `active_ticket_count() -> int`
-- **Top-Level Functions**:
-  - `get_ws_ticket_manager() -> WsTicketManager`
 
 ### Folder: `src/monika/interfaces/dashboard/routes` <a id="folder-srcmonikainterfacesdashboardroutes"></a>
 
@@ -15160,7 +15208,7 @@
   - `async get_market_fear_greed()`: Retrieve market Fear & Greed index.
   - `async get_market_sentiment_composite()`: Retrieve multi-asset sentiment composite (Crypto, Forex, and Institutional COT).
   - `async get_crystallized_skills()`: Retrieve all autonomously crystallized skills with attribution & win-rate metrics.
-  - `async get_skill_stats(name: str)`: Retrieve live empirical attribution statistics for a crystallized skill.
+  - `async get_skill_stats(name: str, request: Request)`: Retrieve live empirical attribution statistics for a crystallized skill.
   - `async curate_crystallized_skills(request: Request)`: Evaluate and prune degraded crystallized skills whose win rate dropped below threshold.
   - `async deprecate_crystallized_skill(name: str, payload: DeprecateSkillRequest, request: Request)`: Manually deprecate an underperforming or stale crystallized skill.
   - `async crystallize_skills_now(request: Request, payload: Optional[CrystallizeSkillRequest])`: Trigger on-demand skill crystallization for a symbol or all resolved profitable setups.
@@ -15264,7 +15312,7 @@
 - **Classes**:
   - `class UploadRefResponse(BaseModel)`: Structured reference returned after sanitizing and storing an uploaded image.
 - **Top-Level Functions**:
-  - `async upload_image(file: Annotated[UploadFile, File(...)], session_id: Annotated[str, Form()]) -> UploadRefResponse`: Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB).
+  - `async upload_image(request: Request, file: Annotated[UploadFile, File(...)], session_id: Annotated[str, Form()]) -> UploadRefResponse`: Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB).
 
 #### `websocket.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/websocket.py`](src/monika/interfaces/dashboard/routes/websocket.py)
@@ -15280,7 +15328,7 @@
   - `async websocket_agent_chat(websocket: WebSocket)`: Bidirectional streaming chat with Trading Agent for dashboard.
   - `async list_sessions(request: Request, source: Optional[str], limit: int)`: List conversation sessions with message counts, activity times, and preview.
   - `async get_session_messages(session_id: str, request: Request, limit: int)`: Retrieve conversation transcript for a given session.
-  - `async websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str])`: Interactive bidirectional PTY terminal console streaming via PtyBridgeManager with admin verification.
+  - `async websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str])`: Interactive bidirectional PTY terminal console streaming via PtyBridgeManager (opt-in only).
 
 ### Folder: `src/monika/interfaces/dashboard/routes/trading_endpoints` <a id="folder-srcmonikainterfacesdashboardroutestradingendpoints"></a>
 
@@ -15394,7 +15442,7 @@
   - `async chat_completions(req: ChatCompletionRequest, request: Request)`: OpenAI-compatible Chat Completions endpoint.
   - `async tradingview_webhook(request: Request)`: Ingress point for TradingView Webhook Alerts.
   - `async general_webhook_ingress(request: Request)`: General purpose webhook ingress endpoint for external integrations.
-  - `async terminal_websocket(websocket: WebSocket)`: WebSocket endpoint for bidirectional interactive terminal console streaming.
+  - `async terminal_websocket(websocket: WebSocket)`: WebSocket endpoint for bidirectional interactive terminal console streaming (opt-in only).
 
 #### `bot_loop_guard.py` - *Omnichannel Bot Ping-Pong Loop Guard & Message Echo Breaker.*
 - **Path**: [`src/monika/interfaces/gateway/bot_loop_guard.py`](src/monika/interfaces/gateway/bot_loop_guard.py)
@@ -15470,8 +15518,8 @@
     - `is_user_paired(platform: str, user_id: str) -> bool` - *Checks if a given platform user has already completed OTP pairing.*
     - `get_paired_user(platform: str, user_id: str) -> Optional[PairedUserRecord]` - *Retrieves pairing details for an authorized user.*
     - `generate_otp_code() -> str` - *Generates a high-entropy 8-character OTP (format: XXXX-XXXX, excluding confusing chars).*
-    - `create_pairing_request(platform: str, user_id: str, username: Optional[str], ...) -> Tuple[str, str]` - *Creates an active OTP challenge for an unverified user.*
-    - `verify_pairing_code(platform: str, user_id: str, input_code: str) -> Tuple[bool, str]` - *Verifies input OTP code against active challenge.*
+    - `create_pairing_request(platform: str, user_id: str, username: Optional[str], ...) -> Tuple[str, str]` - *Creates an active OTP challenge for an unverified user with rate limiting & lockout.*
+    - `verify_pairing_code(platform: str, user_id: str, input_code: str) -> Tuple[bool, str]` - *Verifies input OTP code against active challenge with exponential lockout on exhaustion.*
     - `unpair_user(platform: str, user_id: str) -> bool` - *Revokes authorization for a paired user.*
     - `list_paired_users(platform: Optional[str]) -> List[PairedUserRecord]` - *Lists all authorized users, optionally filtered by platform.*
 - **Top-Level Functions**:
@@ -15530,7 +15578,7 @@
     - `async process_event(raw_body: bytes, headers: Dict[str, str], now: Optional[float], ...) -> WebhookIngressResult` - *Processes an incoming webhook HTTP request:*
 - **Top-Level Functions**:
   - `normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict`: Normalizes a TradingView Pine Script webhook alert payload into Monika's standard trade_signal structure.
-  - `get_webhook_router() -> WebhookIngressRouter`: Singleton getter for the global WebhookIngressRouter (fail-closed).
+  - `get_webhook_router() -> WebhookIngressRouter`: Singleton getter for the global WebhookIngressRouter (fail-closed, dynamic secret rotation).
 
 ### Folder: `src/monika/interfaces/gateway/platforms` <a id="folder-srcmonikainterfacesgatewayplatforms"></a>
 

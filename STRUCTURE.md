@@ -843,12 +843,14 @@ Monika/
 │       │   │   │   ├── presets.py
 │       │   │   │   └── serializer.py
 │       │   │   ├── __init__.py
+│       │   │   ├── config_management_service.py
 │       │   │   ├── market_data_service.py
 │       │   │   ├── market_intel_service.py
 │       │   │   ├── market_snapshot_service.py
 │       │   │   ├── market_structure_service.py
 │       │   │   ├── order_flow_service.py
 │       │   │   ├── portfolio_service.py
+│       │   │   ├── risk_control_service.py
 │       │   │   ├── system_status_service.py
 │       │   │   ├── technical_indicator_service.py
 │       │   │   ├── trading_service.py
@@ -982,6 +984,7 @@ Monika/
 │       │   │   ├── credential_vault.py
 │       │   │   ├── env_sanitizer.py
 │       │   │   ├── estop.py
+│       │   │   ├── http_auth.py
 │       │   │   ├── log_redactor.py
 │       │   │   ├── nt_guard.py
 │       │   │   ├── prompt_injection_scanner.py
@@ -2703,7 +2706,8 @@ Monika/
 │   │   ├── test_timesfm_engine.py
 │   │   └── test_workspace_chart_service.py
 │   ├── interfaces/
-│   │   └── test_design_token_drift.py
+│   │   ├── test_design_token_drift.py
+│   │   └── test_wave0_safety_and_graduation_ssot.py
 │   ├── llm/
 │   │   ├── test_cache_warmer_integration.py
 │   │   ├── test_chat_cache_invariance.py
@@ -3414,4 +3418,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 319 | **Total Tracked Files**: 3065
+**Total Tracked Directories**: 319 | **Total Tracked Files**: 3069

@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { api, getStoredToken } from '../../lib/api';
+import { api } from '../../lib/api';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME } from '../../theme/tokens';
 
@@ -63,10 +63,13 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
         }
         if (ticketRes?.ticket) {
           authParam = `?ticket=${encodeURIComponent(ticketRes.ticket)}`;
+        } else {
+          term.writeln('\x1b[33m[AUTH] Ephemeral WebSocket ticket unavailable.\x1b[0m\r\n');
+          return;
         }
       } catch {
-        const token = getStoredToken();
-        if (token) authParam = `?token=${encodeURIComponent(token)}`;
+        term.writeln('\x1b[31m[AUTH] Could not acquire ephemeral WebSocket ticket for terminal.\x1b[0m\r\n');
+        return;
       }
 
       if (isCancelled) return;
@@ -95,7 +98,12 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       };
 
       ws.onclose = (event) => {
-        if (event.code === 1008) {
+        if (event.code === 1008 && (event.reason || '').toLowerCase().includes('disabled')) {
+          term.writeln(
+            '\r\n\x1b[1;33m[WEB PTY DISABLED] Interactive Web PTY is disabled by default for security (MONIKA_ENABLE_WEB_PTY=false).\x1b[0m'
+          );
+          term.writeln('\x1b[33mUse System -> Live Logs or CLI for read-only diagnostics.\x1b[0m');
+        } else if (event.code === 1008) {
           term.writeln('\r\n\x1b[1;31m[ACCESS DENIED] Admin role required to access terminal shell.\x1b[0m');
         } else {
           term.writeln('\r\n\x1b[1;33m[DISCONNECTED] Terminal session closed.\x1b[0m');

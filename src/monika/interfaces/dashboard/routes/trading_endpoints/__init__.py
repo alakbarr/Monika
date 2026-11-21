@@ -9,7 +9,9 @@ Subpackage grouping modular trading routes by domain.
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from monika.interfaces.dashboard.rbac import Role, require_role_dep
 
 from monika.interfaces.dashboard.routes.trading_endpoints.actions import (
     action_approve_trade,
@@ -71,7 +73,7 @@ from monika.interfaces.dashboard.routes.trading_endpoints.risk import (
     risk_router,
 )
 
-trading_router = APIRouter()
+trading_router = APIRouter(dependencies=[Depends(require_role_dep(Role.VIEWER))])
 trading_router.include_router(overview_router)
 trading_router.include_router(positions_router)
 trading_router.include_router(orders_router)

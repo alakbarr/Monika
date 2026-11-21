@@ -6,13 +6,18 @@ Solves gap: querying slow or failed LLM calls with granular filters.
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from monika.core.telemetry.tracing.exporters import global_trace_store
+from monika.interfaces.dashboard.rbac import Role, require_role_dep
 
 logger = logging.getLogger("TradingAgent.Dashboard.TraceSearch")
 
-trace_search_router = APIRouter(prefix="/api/v1/traces", tags=["trace-search"])
+trace_search_router = APIRouter(
+    prefix="/api/v1/traces",
+    tags=["trace-search"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 
 
 @trace_search_router.get("/search")

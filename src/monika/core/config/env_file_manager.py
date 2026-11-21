@@ -15,9 +15,10 @@ import logging
 import os
 import re
 import tempfile
+from pathlib import Path
 from typing import Dict, List, Optional
 
-from monika.core.paths import get_repo_root
+from monika.core.paths import get_profiles_dir, get_repo_root
 
 logger = logging.getLogger("TradingAgent.Utils.EnvFileManager")
 
@@ -29,6 +30,22 @@ class EnvFileManager:
     def get_default_env_path() -> str:
         """Returns the canonical root .env file path."""
         return str(get_repo_root() / ".env")
+
+    @classmethod
+    def get_active_env_path(cls) -> str:
+        """Resolve .env path respecting active ProfileManager profile before root .env."""
+        marker_candidates = [Path("profiles/active_profile"), get_profiles_dir() / "active_profile"]
+        for marker in marker_candidates:
+            if marker.is_file():
+                try:
+                    profile_name = marker.read_text(encoding="utf-8").strip()
+                    if profile_name and profile_name != "default":
+                        profile_env = marker.parent / profile_name / ".env"
+                        if profile_env.exists() or (marker.parent / profile_name).is_dir():
+                            return str(profile_env)
+                except OSError:
+                    pass
+        return cls.get_default_env_path()
 
     @staticmethod
     def _format_env_value(val: str) -> str:

@@ -50,6 +50,39 @@ _parent_dir = os.path.dirname(
 )
 
 
+def _is_sensitive_config_key(key_path: str) -> bool:
+    import re
+
+    pattern = re.compile(
+        r"(^|[._])("
+        r"api_keys?|secret_keys?|secrets?|passwords?|credentials?|passwds?|"
+        r"private_keys?|auth_tokens?|access_tokens?|refresh_tokens?|bearer_tokens?|tokens?|"
+        r"passphrases?|webhook_urls?|webhooks?|signing_keys?|encryption_keys?|"
+        r"database_url|db_url|redis_url|conn_str|connection_string"
+        r")($|[._])",
+        re.IGNORECASE,
+    )
+    non_sensitive = {
+        "max_tokens",
+        "token_limit",
+        "max_output_tokens",
+        "token_budget",
+        "tokens",
+        "prompt_tokens",
+        "completion_tokens",
+        "reasoning_tokens",
+        "total_tokens",
+        "tokens_per_second",
+        "tps",
+        "token_coalescing_ms",
+        "max_token_budget",
+    }
+    leaf = key_path.split(".")[-1].lower()
+    if leaf in non_sensitive:
+        return False
+    return bool(pattern.search(key_path))
+
+
 def _mask_config_secrets(obj: Any, parent_key: str = "") -> Any:
     """Recursively mask sensitive configuration fields before terminal display."""
     if isinstance(obj, dict):
@@ -57,11 +90,8 @@ def _mask_config_secrets(obj: Any, parent_key: str = "") -> Any:
         for k, v in obj.items():
             kl = str(k).lower()
             full_key = f"{parent_key}.{kl}" if parent_key else kl
-            if any(
-                tok in full_key
-                for tok in ("key", "password", "secret", "token", "passphrase", "webhook", "database.url", "redis_url")
-            ):
-                if isinstance(v, dict):
+            if _is_sensitive_config_key(full_key):
+                if isinstance(v, (dict, list)):
                     masked[k] = _mask_config_secrets(v, full_key)
                 else:
                     masked[k] = "********" if v else ""
@@ -69,7 +99,13 @@ def _mask_config_secrets(obj: Any, parent_key: str = "") -> Any:
                 masked[k] = _mask_config_secrets(v, full_key)
         return masked
     if isinstance(obj, list):
-        return [_mask_config_secrets(i, parent_key) for i in obj]
+        parent_sensitive = bool(parent_key and _is_sensitive_config_key(parent_key))
+        return [
+            "********"
+            if (parent_sensitive and i and not isinstance(i, (dict, list, bool)))
+            else _mask_config_secrets(i, parent_key)
+            for i in obj
+        ]
     return obj
 
 
@@ -283,6 +319,7 @@ async def _cmd_config_get(args: Any) -> int:
     console = cli_main.get_console()
     key_path = getattr(args, "key", "")
     is_raw = getattr(args, "raw", False)
+    reveal_secrets = getattr(args, "reveal_secrets", False)
     if not key_path:
         console.print(f"{stamp_warn('CONFIG')} No configuration key specified.")
         return 2
@@ -297,12 +334,22 @@ async def _cmd_config_get(args: Any) -> int:
             console.print(f"{stamp_err('NOT FOUND')} Key '{escape(key_path)}' not found in configuration.")
             return 1
 
-    if not is_raw:
-        if any(
-            s in key_path.lower()
-            for s in ("key", "password", "secret", "token", "passphrase", "webhook", "database.url", "redis_url")
-        ):
-            val = "********" if val else ""
+    should_mask = not (is_raw and reveal_secrets)
+    if is_raw and not reveal_secrets:
+        console.print(
+            f"{stamp_warn('SECURITY')} Secret fields remain masked by default; pass --raw --reveal-secrets to display plaintext."
+        )
+    elif is_raw and reveal_secrets:
+        console.print(
+            f"{stamp_warn('SECURITY')} Displaying unmasked secret value(s) — ensure terminal output is not recorded."
+        )
+
+    if should_mask:
+        if _is_sensitive_config_key(key_path):
+            if isinstance(val, (dict, list)):
+                val = _mask_config_secrets(val, key_path.lower())
+            else:
+                val = "********" if val else ""
         elif isinstance(val, (dict, list)):
             val = _mask_config_secrets(val, key_path.lower())
 
@@ -400,7 +447,22 @@ async def _cmd_config_edit(args: Any) -> int:
         is_plugin = False
 
     editor = os.environ.get("EDITOR") or ("notepad" if sys.platform == "win32" else "nano")
-    console.print(f"{stamp_info('EDIT')} Opening {escape(edit_target)} with {escape(editor)}...")
+    if any(ch in editor for ch in (";", "&", "|", "`", "$", "<", ">", "\n", "\r")):
+        console.print(f"{stamp_err('SECURITY')} Rejected unsafe $EDITOR value containing shell metacharacters.")
+        return 2
+    editor_cmd = shlex.split(editor, posix=(sys.platform != "win32"))
+    if not editor_cmd:
+        console.print(f"{stamp_err('SECURITY')} Empty $EDITOR command.")
+        return 2
+    import shutil
+
+    resolved_exe = shutil.which(editor_cmd[0])
+    if resolved_exe is None and not Path(editor_cmd[0]).is_file():
+        console.print(f"{stamp_err('SECURITY')} $EDITOR executable '{escape(editor_cmd[0])}' not found on PATH.")
+        return 2
+    editor_cmd[0] = resolved_exe or str(Path(editor_cmd[0]).resolve())
+
+    console.print(f"{stamp_info('EDIT')} Opening {escape(edit_target)} with {escape(editor_cmd[0])}...")
     backup_path: Optional[str] = None
     if os.path.exists(edit_target):
         try:
@@ -408,7 +470,6 @@ async def _cmd_config_edit(args: Any) -> int:
         except Exception:
             backup_path = None
     try:
-        editor_cmd = shlex.split(editor, posix=(sys.platform != "win32"))
         res = await asyncio.to_thread(subprocess.run, [*editor_cmd, edit_target])
         if res.returncode != 0:
             console.print(f"{stamp_err('EDIT')} Editor exited with status {res.returncode}.")

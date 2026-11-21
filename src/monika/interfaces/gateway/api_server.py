@@ -26,7 +26,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from monika.interfaces.dashboard.rbac import Role, resolve_role
+from monika.core.security.http_auth import resolve_client_locality
+from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, resolve_role
 
 logger = logging.getLogger("TradingAgent.Gateway.ApiServer")
 
@@ -39,7 +40,7 @@ app = FastAPI(
 )
 
 _allowed_origins_raw = os.getenv("GATEWAY_ALLOWED_ORIGINS") or os.getenv("DASHBOARD_ALLOWED_ORIGINS", "")
-_allowed_origins = [o.strip() for o in _allowed_origins_raw.split(",") if o.strip()] or [
+_allowed_origins = [o.strip() for o in _allowed_origins_raw.split(",") if o.strip() and o.strip() != "*"] or [
     "http://localhost:5173",
     "http://localhost:4173",
     "http://localhost:3000",
@@ -55,8 +56,6 @@ def _is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
     origin = websocket.headers.get("origin")
     if not origin:
         return is_localhost
-    if "*" in _allowed_origins:
-        return True
     return origin in _allowed_origins
 
 
@@ -415,8 +414,9 @@ async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any
             reply += f"\n\n[Action Proposed]: {action_desc}"
         return reply
     except Exception as e:
-        logger.warning(f"[ApiServer] ChatAgent error for query '{user_text[:60]}': {e}")
-        return f"Monika Trading Intelligence: Error processing query '{user_text[:60]}': {e}"
+        err_id = secrets.token_hex(4)
+        logger.warning(f"[ApiServer] ChatAgent error [ErrorID: {err_id}]: {e}")
+        return f"Monika Trading Intelligence: Error processing query (error_id={err_id})."
 
 
 @gateway_router.post("/v1/chat/completions")
@@ -425,18 +425,30 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
     OpenAI-compatible Chat Completions endpoint.
     Supports both standard JSON and Server-Sent Events (SSE) streaming.
     """
-    client_ip = request.client.host if request.client else "127.0.0.1"
-    is_localhost = client_ip in ("127.0.0.1", "::1", "localhost", "testclient")
+    direct_ip = request.client.host if request.client else "127.0.0.1"
+    client_ip, is_localhost = resolve_client_locality(direct_ip, request.headers)
+
+    if request.query_params.get("token") or request.query_params.get("api_key"):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: Query parameter API keys (?token=/api_key=) are disabled; use X-API-Key or Bearer header.",
+        )
 
     auth_header = request.headers.get("Authorization", "")
     bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-    client_key = request.headers.get("X-API-Key") or bearer_key or request.query_params.get("token") or ""
+    client_key = request.headers.get("X-API-Key") or bearer_key or ""
 
     try:
         role = resolve_role(str(client_key), is_localhost=is_localhost)
         request.state.role = role
     except PermissionError:
         raise HTTPException(status_code=401, detail="Unauthorized: Invalid or missing API key.")
+
+    if ROLE_HIERARCHY.get(role, 0) < ROLE_HIERARCHY[Role.OPERATOR]:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Forbidden: /v1/chat/completions requires Operator or Admin role, current role is '{role.value}'.",
+        )
 
     if not req.messages:
         raise HTTPException(status_code=400, detail="Messages array cannot be empty.")
@@ -453,8 +465,9 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
     if not last_user_msg.strip():
         raise HTTPException(status_code=400, detail="No user message found in messages array.")
 
-    session_id = request.headers.get("X-Session-ID") or "api_client"
-    client_ip = request.client.host if request.client else "127.0.0.1"
+    raw_session_hdr = (request.headers.get("X-Session-ID") or "default").strip()
+    safe_session_suffix = "".join(c for c in raw_session_hdr if c.isalnum() or c in "-_:")[:48] or "default"
+    session_id = f"api:{role.value}:{safe_session_suffix}"
     raw_messages = [{"role": m.role, "content": m.content} for m in req.messages]
     metadata: Dict[str, Any] = {
         "model": req.model,
@@ -570,7 +583,17 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
 # ---------------------------------------------------------------------------
 def _webhook_http_status(status: Any) -> int:
     """Map WebhookIngressStatus to fail-closed HTTP status code."""
-    val = getattr(status, "value", str(status))
+    from monika.interfaces.gateway.webhook_ingress import WebhookIngressStatus
+
+    if status in (WebhookIngressStatus.INVALID_SIGNATURE, WebhookIngressStatus.EXPIRED_TIMESTAMP):
+        return 401
+    if status == WebhookIngressStatus.REPLAY_DETECTED:
+        return 409
+    if status == WebhookIngressStatus.INVALID_PAYLOAD:
+        return 400
+    if status == WebhookIngressStatus.HANDLER_ERROR:
+        return 500
+    val = str(getattr(status, "value", status)).lower()
     if val in ("invalid_signature", "expired_timestamp"):
         return 401
     if val == "replay_detected":
@@ -701,19 +724,35 @@ async def general_webhook_ingress(request: Request):
 @app.websocket("/ws/terminal")
 async def terminal_websocket(websocket: WebSocket):
     """
-    WebSocket endpoint for bidirectional interactive terminal console streaming.
-    Integrates with PtyBridgeManager and PtyQueryResponder.
-    Requires origin validation and Role.ADMIN authorization.
+    WebSocket endpoint for bidirectional interactive terminal console streaming (opt-in only).
     """
     from monika.infrastructure.sandboxes.pty_bridge import get_pty_bridge_manager
     from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
 
-    client_host = websocket.client.host if websocket.client else "127.0.0.1"
-    is_localhost = client_host in ("127.0.0.1", "::1", "localhost", "testclient")
+    direct_host = websocket.client.host if websocket.client else "127.0.0.1"
+    client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)
+
+    if os.getenv("MONIKA_ENABLE_WEB_PTY", "false").strip().lower() != "true":
+        logger.warning(f"[ApiServer] Rejected disabled Web PTY attempt from {client_host}")
+        try:
+            await websocket.close(
+                code=1008,
+                reason="Forbidden: Web PTY terminal is disabled by default (set MONIKA_ENABLE_WEB_PTY=true to enable)",
+            )
+        except Exception:
+            pass
+        return
 
     if not _is_origin_allowed(websocket, is_localhost):
         logger.warning(f"[ApiServer] Disallowed Origin '{websocket.headers.get('origin')}' from {client_host}")
         await websocket.close(code=1008, reason="Forbidden: Origin not allowed")
+        return
+
+    if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
+        await websocket.close(
+            code=1008,
+            reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
+        )
         return
 
     ticket_mgr = get_ws_ticket_manager()
@@ -728,10 +767,9 @@ async def terminal_websocket(websocket: WebSocket):
             authenticated = True
 
     if not authenticated:
-        token_param = websocket.query_params.get("token") or websocket.query_params.get("api_key")
         auth_header = websocket.headers.get("authorization", "")
         bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-        client_key = token_param or websocket.headers.get("x-api-key") or bearer_key or ""
+        client_key = websocket.headers.get("x-api-key") or bearer_key or ""
 
         # Terminal shell requires explicit token or ticket even on localhost to prevent CSWSH attacks
         if not client_key and not ticket_param:

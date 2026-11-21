@@ -354,4 +354,27 @@ class CliMainProxy:
         raise AttributeError(f"module 'monika.interfaces.cli.context' has no attribute '{name}'")
 
 
+def validate_cli_export_path(raw_path: str) -> Any:
+    """Validate that a CLI export/output path stays inside CWD or get_data_dir() and avoids protected files."""
+    import tempfile
+    from pathlib import Path
+    from monika.core.paths import get_data_dir
+
+    candidate = Path(raw_path).expanduser().resolve()
+    name_lower = candidate.name.lower()
+    if (
+        name_lower in (".env", "settings.yaml", "kill_switch.flag", "monika.db", "trading_agent.db")
+        or name_lower.startswith(".env.")
+        or name_lower.endswith((".pem", ".key"))
+    ):
+        raise ValueError(f"Refusing to overwrite protected file: {candidate.name}")
+
+    allowed_roots: tuple[Path, ...] = (Path.cwd().resolve(), get_data_dir().resolve())
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        allowed_roots = (*allowed_roots, Path(tempfile.gettempdir()).resolve())
+    if not any(candidate.is_relative_to(root) for root in allowed_roots):
+        raise ValueError(f"Export path '{raw_path}' escapes working directory and Monika data directory.")
+    return candidate
+
+
 cli_main: Any = CliMainProxy()

@@ -107,23 +107,29 @@ async def test_cmd_pair_lifecycle(temp_pairing_mgr):
     assert "Kode pairing tidak valid" in reply_text2
     assert not temp_pairing_mgr.is_user_paired("telegram", str(stranger_id))
 
-    # Step 3: Attempt with correct code (retrieve from in-memory challenge)
-    # We reconstruct the raw code or extract it from generate_otp_code mock if needed,
-    # but we can test verify_pairing_code directly with a fresh code
-    user_msg, raw_code = temp_pairing_mgr.create_pairing_request("telegram", str(stranger_id), username=username)
+    # Step 3: Cooldown blocks resetting an active challenge for the same user,
+    # while a fresh user pairing challenge succeeds when given the valid OTP
+    msg_cd, raw_cd = temp_pairing_mgr.create_pairing_request("telegram", str(stranger_id), username=username)
+    assert raw_cd == ""
+    assert "COOLDOWN" in msg_cd
 
-    update3 = make_mock_update(stranger_id, f"/pair {raw_code}", username=username)
+    fresh_id = 88889
+    fresh_user = "stranger_jane"
+    _user_msg, raw_code = temp_pairing_mgr.create_pairing_request("telegram", str(fresh_id), username=fresh_user)
+    assert raw_code != ""
+
+    update3 = make_mock_update(fresh_id, f"/pair {raw_code}", username=fresh_user)
     ctx3 = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
     ctx3.args = [raw_code]
 
     await bot._cmd_pair(update3, ctx3)
     reply_text3 = update3.message.reply_text.call_args[0][0]
     assert "Pairing Berhasil" in reply_text3
-    assert temp_pairing_mgr.is_user_paired("telegram", str(stranger_id))
-    assert bot._router.is_authorized(stranger_id)
+    assert temp_pairing_mgr.is_user_paired("telegram", str(fresh_id))
+    assert bot._router.is_authorized(fresh_id)
 
     # Step 4: Already paired user runs /pair again
-    update4 = make_mock_update(stranger_id, "/pair", username=username)
+    update4 = make_mock_update(fresh_id, "/pair", username=fresh_user)
     ctx4 = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
     ctx4.args = []
 

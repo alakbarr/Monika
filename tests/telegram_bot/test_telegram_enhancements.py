@@ -317,7 +317,8 @@ class TestBotTopicRouting:
 
             mock_tm.get_session_for_topic.assert_called_once_with(777, 88)
             mock_tm.create_topic_session.assert_called_once_with(777, 88, topic_name="Topic-88")
-            assert "tg_topic_777_88" in bot._chat_agents
+            # F9-HIGH-10: topic agents are isolated per (session_id, user_id, role) to prevent cross-user admin leak
+            assert any(str(k).startswith("tg_topic_777_88:12345:") for k in bot._chat_agents)
 
             # Handle called with session_id="tg_topic_777_88"
             assert mock_handle.call_args[1].get("session_id") == "tg_topic_777_88"

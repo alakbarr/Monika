@@ -88,6 +88,7 @@ class PairingManager:
         self._lock = threading.RLock()
         self._paired_users: Dict[str, PairedUserRecord] = {}  # key: f"{platform}:{user_id}"
         self._pending_requests: Dict[str, ActivePairingRequest] = {}  # key: f"{platform}:{user_id}"
+        self._lockouts: Dict[str, Tuple[int, float]] = {}  # key -> (failure_count, locked_until_epoch)
         self._load_store()
 
     def _make_key(self, platform: str, user_id: str) -> str:
@@ -158,63 +159,94 @@ class PairingManager:
         ttl_seconds: int = 300,
     ) -> Tuple[str, str]:
         """
-        Creates an active OTP challenge for an unverified user.
-        Prints the OTP to the operator's local terminal/log for security.
-
-        Returns:
-            (instructions_for_user: str, raw_otp_for_operator: str)
+        Creates an active OTP challenge for an unverified user with rate limiting & lockout.
+        Does NOT log the cleartext OTP to system logs; writes out-of-band challenge locally.
         """
         key = self._make_key(platform, user_id)
         now = time.time()
 
-        # Generate fresh OTP and salt
-        raw_otp = self.generate_otp_code()
-        salt = secrets.token_hex(8)
-        otp_hash = self._hash_otp(raw_otp, salt)
-
-        req = ActivePairingRequest(
-            platform=platform,
-            user_id=str(user_id),
-            username=username,
-            salt=salt,
-            otp_hash=otp_hash,
-            created_at=now,
-            expires_at=now + ttl_seconds,
-            attempts=0,
-            max_attempts=3,
-        )
-
         with self._lock:
+            lock_entry = self._lockouts.get(key)
+            if lock_entry is not None:
+                _failures, locked_until = lock_entry
+                if now < locked_until:
+                    wait_sec = max(1, int(locked_until - now))
+                    return (
+                        f"[TERKUNCI] Terlalu banyak percobaan pairing gagal. Coba lagi dalam {wait_sec} detik.",
+                        "",
+                    )
+
+            existing = self._pending_requests.get(key)
+            if existing is not None and now < existing.expires_at:
+                if existing.attempts > 0 or (now - existing.created_at) < 30.0:
+                    return (
+                        "[COOLDOWN] Permintaan pairing aktif masih berlaku. Gunakan kode sebelumnya atau tunggu sebelum meminta ulang.",
+                        "",
+                    )
+
+            # Generate fresh OTP and salt
+            raw_otp = self.generate_otp_code()
+            salt = secrets.token_hex(8)
+            otp_hash = self._hash_otp(raw_otp, salt)
+
+            req = ActivePairingRequest(
+                platform=platform,
+                user_id=str(user_id),
+                username=username,
+                salt=salt,
+                otp_hash=otp_hash,
+                created_at=now,
+                expires_at=now + ttl_seconds,
+                attempts=0,
+                max_attempts=3,
+            )
             self._pending_requests[key] = req
 
-        # Security invariant: Print OTP to host console / system logs
-        logger.warning(
-            f"\n=======================================================\n"
-            f"[SECURITY PAIRING CHALLENGE]\n"
-            f"Platform: {platform.upper()} | User ID: {user_id} | Username: @{username or 'N/A'}\n"
-            f"One-Time Pairing Code: >>>  {raw_otp}  <<<\n"
-            f"Expires in {ttl_seconds} seconds. Enter '/pair {raw_otp}' in chat.\n"
-            f"======================================================="
+        # Write out-of-band OTP to local owner-restricted file instead of system logs
+        try:
+            challenge_path = Path(self.store_path).parent / "pairing_challenge.txt"
+            challenge_path.parent.mkdir(parents=True, exist_ok=True)
+            challenge_path.write_text(
+                f"Platform: {platform.upper()} | User ID: {user_id} | Username: @{username or 'N/A'}\n"
+                f"One-Time Pairing Code: {raw_otp}\n"
+                f"Expires in {ttl_seconds} seconds.\n",
+                encoding="utf-8",
+            )
+            if os.name != "nt":
+                os.chmod(challenge_path, 0o600)
+        except Exception as oob_err:
+            logger.debug(f"[PairingManager] Could not write out-of-band pairing file: {oob_err}")
+
+        logger.info(
+            "[PairingManager] Out-of-band OTP pairing challenge issued for %s (User: @%s, TTL: %ss). Check data/pairing_challenge.txt.",
+            key,
+            username or "N/A",
+            ttl_seconds,
         )
 
         user_message = (
             "**[OTORISASI DIPERLUKAN] Pairing Authorization Required (Pemasangan Akun)**\n\n"
             "Sistem Monika memerlukan otorisasi sebelum memproses instruksi pada channel ini.\n"
-            "Kode otorisasi (8 karakter) telah ditampilkan pada konsol server Monika.\n\n"
-            "Silakan periksa konsol server Anda dan balas dengan format:\n"
+            "Kode otorisasi (8 karakter) telah disimpan pada file out-of-band lokal server Monika.\n\n"
+            "Silakan periksa konsol/file challenge server Anda dan balas dengan format:\n"
             "`/pair <KODE>`"
         )
         return user_message, raw_otp
 
     def verify_pairing_code(self, platform: str, user_id: str, input_code: str) -> Tuple[bool, str]:
         """
-        Verifies input OTP code against active challenge.
+        Verifies input OTP code against active challenge with exponential lockout on exhaustion.
         On success, registers user permanently to the authorized store.
         """
         key = self._make_key(platform, user_id)
         now = time.time()
 
         with self._lock:
+            lock_entry = self._lockouts.get(key)
+            if lock_entry is not None and now < lock_entry[1]:
+                wait_sec = max(1, int(lock_entry[1] - now))
+                return False, f"[TERKUNCI] Akun terkunci sementara karena percobaan gagal berulang ({wait_sec}s)."
+
             req = self._pending_requests.get(key)
             if not req:
                 return False, "[GAGAL] Tidak ditemukan permintaan pairing aktif. Silakan minta kode baru."
@@ -227,7 +259,7 @@ class PairingManager:
             calculated_hash = self._hash_otp(input_code, req.salt)
 
             if secrets.compare_digest(calculated_hash, req.otp_hash):
-                # Correct OTP! Authorize permanently
+                # Correct OTP! Authorize permanently and clear lockout state
                 record = PairedUserRecord(
                     platform=req.platform,
                     user_id=req.user_id,
@@ -237,6 +269,7 @@ class PairingManager:
                 )
                 self._paired_users[key] = record
                 self._pending_requests.pop(key, None)
+                self._lockouts.pop(key, None)
                 self._save_store()
                 logger.info(f"[PairingManager] Successfully authorized user {key} (User: @{req.username})")
                 return True, "[BERHASIL] Pairing berhasil! Akun Anda kini telah terotorisasi sebagai operator Monika."
@@ -245,7 +278,12 @@ class PairingManager:
             remaining = req.max_attempts - req.attempts
             if remaining <= 0:
                 self._pending_requests.pop(key, None)
-                logger.warning(f"[PairingManager] Max pairing attempts exceeded for {key}. Request revoked.")
+                prev_failures = self._lockouts.get(key, (0, 0.0))[0] + 1
+                backoff_sec = min(3600.0, 60.0 * (2 ** (prev_failures - 1)))
+                self._lockouts[key] = (prev_failures, now + backoff_sec)
+                logger.warning(
+                    f"[PairingManager] Max pairing attempts exceeded for {key}. Locked out for {int(backoff_sec)}s."
+                )
                 return False, "[GAGAL] Kode tidak valid. Batas percobaan habis. Permintaan dibatalkan."
 
             return False, f"[GAGAL] Kode pairing tidak valid. Tersisa {remaining} kesempatan lagi."

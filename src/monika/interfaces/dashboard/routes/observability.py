@@ -7,15 +7,19 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Observability")
 
-observability_router = APIRouter(prefix="/api/v1", tags=["Observability"])
+observability_router = APIRouter(
+    prefix="/api/v1",
+    tags=["Observability"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 
 
 # ---------------------------------------------------------------------------

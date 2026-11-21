@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
@@ -145,8 +146,12 @@ async def action_steer(body: SteerRequest, request: Request):
             )
             await session.commit()
     except Exception as e:
-        logger.error(f"Failed to persist operator steer directive: {e}")
-        return JSONResponse(status_code=500, content={"status": "error", "message": str(e)})
+        err_id = uuid.uuid4().hex[:8]
+        logger.error(f"Failed to persist operator steer directive [ErrorID: {err_id}]: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "message": f"Failed to persist steer directive (error_id={err_id})"},
+        )
 
     await broadcast_live_event(
         "steer_injected",

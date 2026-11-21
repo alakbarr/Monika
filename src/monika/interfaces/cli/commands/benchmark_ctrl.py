@@ -174,15 +174,17 @@ async def _cmd_benchmark_run(args: Any) -> None:
     from pathlib import Path
 
     from monika.core.paths import get_data_dir
+    from monika.interfaces.cli.context import validate_cli_export_path
 
     report = await build_report(run_id)
     out_arg = getattr(args, "output", None)
     if out_arg:
-        out_path = Path(out_arg)
+        out_path = validate_cli_export_path(str(out_arg))
     else:
         out_dir = get_data_dir() / "benchmark_results"
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"benchmark_report_{run_id}.md"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     await asyncio.to_thread(out_path.write_text, report, "utf-8")
 
     console.print(f"\n{stamp_ok('COMPLETE')} Benchmark run #{run_id} finished successfully!")

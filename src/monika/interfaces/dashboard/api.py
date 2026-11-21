@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import uvicorn
-from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -116,7 +115,6 @@ from monika.interfaces.dashboard.routes.websocket import (
     websocket_live_feed,
 )
 
-load_dotenv()
 logger = logging.getLogger("TradingAgent.DashboardAPI")
 
 _is_prod = os.getenv("ENVIRONMENT", "").lower() in ("production", "live")
@@ -157,7 +155,9 @@ app = FastAPI(
     lifespan=_dashboard_lifespan,
 )
 
-_allowed_origins = [o.strip() for o in os.getenv("DASHBOARD_ALLOWED_ORIGINS", "").split(",") if o.strip()] or [
+_allowed_origins = [
+    o.strip() for o in os.getenv("DASHBOARD_ALLOWED_ORIGINS", "").split(",") if o.strip() and o.strip() != "*"
+] or [
     "http://localhost:5173",
     "http://localhost:4173",
     "http://localhost:3000",
@@ -193,15 +193,17 @@ async def verify_api_key(request: Request, call_next):
     direct_ip = request.client.host if request.client else "unknown"
     client_host, is_localhost = resolve_client_locality(direct_ip, request.headers)
     path = request.url.path
+    norm_path = path.lower()
 
     # Always allow CORS preflight and health pings without auth hurdles
     is_static_asset = (
-        path == "/"
-        or path.startswith("/assets/")
-        or path == "/favicon.ico"
+        norm_path == "/"
+        or norm_path.startswith("/assets/")
+        or norm_path == "/favicon.ico"
         or (
-            not path.startswith(("/api/", "/ws/", "/v1/", "/webhooks/"))
-            and path.endswith((".js", ".css", ".png", ".jpg", ".svg", ".ico", ".woff", ".woff2"))
+            ".." not in norm_path
+            and not norm_path.startswith(("/api/", "/ws/", "/v1/", "/webhooks/"))
+            and norm_path.endswith((".js", ".css", ".png", ".jpg", ".svg", ".ico", ".woff", ".woff2"))
         )
     )
     if (
@@ -211,6 +213,12 @@ async def verify_api_key(request: Request, call_next):
         or is_static_asset
     ):
         return await call_next(request)
+
+    if request.query_params.get("token") or request.query_params.get("api_key"):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Unauthorized: Query parameter authentication (?token= / ?api_key=) is disabled."},
+        )
 
     if allowed_ips and not is_localhost:
         import ipaddress
@@ -492,7 +500,6 @@ def _resolve_frontend_dist() -> Path:
     candidates = [
         repo_root / "frontend" / "dist",
         Path(__file__).parent / "frontend" / "dist",
-        repo_root / "trading-agent" / "logging_observability" / "dashboard" / "frontend" / "dist",
     ]
     for cand in candidates:
         if cand.exists():

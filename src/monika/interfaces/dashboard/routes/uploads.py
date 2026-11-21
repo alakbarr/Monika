@@ -7,19 +7,25 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from monika.application.analysis.tools.domain.multimodal_tools import (
     MAX_UPLOAD_BYTES,
     store_validated_upload,
 )
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Uploads")
 
-uploads_router = APIRouter(prefix="/api/v1", tags=["Uploads"])
+uploads_router = APIRouter(
+    prefix="/api/v1",
+    tags=["Uploads"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 
 
 class UploadRefResponse(BaseModel):
@@ -35,11 +41,14 @@ class UploadRefResponse(BaseModel):
 
 
 @uploads_router.post("/uploads", response_model=UploadRefResponse)
+@require_role(Role.OPERATOR)
 async def upload_image(
+    request: Request,
     file: Annotated[UploadFile, File(...)],
     session_id: Annotated[str, Form()] = "default",
 ) -> UploadRefResponse:
     """Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB)."""
+    safe_session_id = re.sub(r"[^a-zA-Z0-9_.:-]", "", session_id)[:64] or "default"
     chunks: list[bytes] = []
     total = 0
     while True:
@@ -62,7 +71,7 @@ async def upload_image(
         metadata = await asyncio.to_thread(
             store_validated_upload,
             raw_bytes,
-            session_id=session_id,
+            session_id=safe_session_id,
             max_bytes=MAX_UPLOAD_BYTES,
         )
     except ValueError as exc:

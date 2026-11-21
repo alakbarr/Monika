@@ -5,9 +5,10 @@
 
 import asyncio
 import logging
+import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from monika.application.plugins.engine.installer import (
@@ -18,7 +19,7 @@ from monika.application.plugins.engine.installer import (
     toggle_plugin_state,
     validate_package_spec,
 )
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import (
     _get_settings_path,
     broadcast_live_event,
@@ -26,7 +27,11 @@ from monika.interfaces.dashboard.routes.common import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Plugins")
 
-router = APIRouter(prefix="/api/v1/plugins", tags=["Plugins"])
+router = APIRouter(
+    prefix="/api/v1/plugins",
+    tags=["Plugins"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 plugins_router = router
 
 
@@ -58,8 +63,9 @@ async def get_plugins(request: Request) -> Dict[str, Any]:
             "plugins": plugins,
         }
     except Exception as e:
-        logger.error(f"Error fetching plugins list: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        err_id = uuid.uuid4().hex[:8]
+        logger.error(f"Error fetching plugins list [ErrorID: {err_id}]: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve plugins (error_id={err_id})")
 
 
 @router.get("/catalog")
@@ -74,8 +80,9 @@ async def get_plugin_catalog(request: Request) -> Dict[str, Any]:
             "catalog": catalog,
         }
     except Exception as e:
-        logger.error(f"Error fetching plugin catalog: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        err_id = uuid.uuid4().hex[:8]
+        logger.error(f"Error fetching plugin catalog [ErrorID: {err_id}]: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve plugin catalog (error_id={err_id})")
 
 
 @router.post("/toggle")
@@ -143,6 +150,10 @@ async def install_plugin(request: Request, body: PluginInstallRequest) -> Dict[s
 @require_role(Role.ADMIN)
 async def uninstall_plugin(request: Request, body: PluginUninstallRequest) -> Dict[str, Any]:
     """Execute asynchronous pip uninstall."""
+    is_valid, err_msg = validate_package_spec(body.package_name)
+    if not is_valid:
+        raise HTTPException(status_code=400, detail=err_msg)
+
     success, output = await asyncio.to_thread(run_pip_uninstall, body.package_name)
 
     try:
