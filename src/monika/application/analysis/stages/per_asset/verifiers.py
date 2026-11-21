@@ -207,17 +207,18 @@ class VerifiersMixin:
                             symbol, cds_score, breakdown, force_wait=force_wait
                         )
 
-                    async with get_session() as _mon_sess:
-                        mon_key = f"context_drift_{symbol}_{_get_clock().now().strftime('%Y%m%d_%H')}"
-                        mon_val = _j.dumps(
-                            {
-                                "cds_score": cds_score,
-                                "breakdown": breakdown,
-                                "timestamp": _get_clock().now().isoformat(),
-                            }
-                        )
-                        await SystemConfig.upsert(_mon_sess, key=mon_key, value=mon_val)
-                        await _mon_sess.commit()
+                    if not _get_clock().is_simulated():
+                        async with get_session() as _mon_sess:
+                            mon_key = f"context_drift_{symbol}_{_get_clock().now().strftime('%Y%m%d_%H')}"
+                            mon_val = _j.dumps(
+                                {
+                                    "cds_score": cds_score,
+                                    "breakdown": breakdown,
+                                    "timestamp": _get_clock().now().isoformat(),
+                                }
+                            )
+                            await SystemConfig.upsert(_mon_sess, key=mon_key, value=mon_val)
+                            await _mon_sess.commit()
         except Exception as _cdc_err:
             logger.debug(f"[{symbol}] SSVP Context coherence check failed (non-fatal): {_cdc_err}")
         return coherence_injection
@@ -231,7 +232,10 @@ class VerifiersMixin:
         # Cek apakah ada data harga
         last_price = (
             await session.execute(
-                select(PriceOHLCV).where(PriceOHLCV.symbol == symbol).order_by(PriceOHLCV.timestamp.desc()).limit(1)
+                select(PriceOHLCV)
+                .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timestamp <= _get_clock().now())
+                .order_by(PriceOHLCV.timestamp.desc())
+                .limit(1)
             )
         ).scalar_one_or_none()
         if not last_price:

@@ -53,12 +53,18 @@ class UniversalCentralBankDiffer:
         Extracts consecutive documents and performs sentence-level redline diffing.
         Answers: What changed in the monetary statement/minutes compared to the previous meeting?
         """
+        import monika.core.primitives.clock as clock
+
+        eff_current = current_date or clock.now()
         bank_clean = bank.strip().upper() if bank else "FED"
         if not doc_type:
-            # Auto-detect latest available doc_type for this bank
+            # Auto-detect latest available doc_type for this bank (point-in-time)
             latest_type_stmt = (
                 select(CentralBankDocument.doc_type)
-                .where(CentralBankDocument.bank == bank_clean)
+                .where(
+                    CentralBankDocument.bank == bank_clean,
+                    CentralBankDocument.meeting_date <= eff_current,
+                )
                 .order_by(CentralBankDocument.meeting_date.desc())
                 .limit(1)
             )
@@ -68,16 +74,34 @@ class UniversalCentralBankDiffer:
             doc_clean = doc_type.strip().upper()
 
         # Ensure documents are available via JIT if router configured
-        if self.router is not None:
+        if self.router is not None and not clock.is_simulated():
             await self.router.ensure_cb_document_available(bank=bank_clean, doc_type=doc_clean)
 
         stmt = (
             select(CentralBankDocument)
-            .where(CentralBankDocument.bank == bank_clean, CentralBankDocument.doc_type == doc_clean)
+            .where(
+                CentralBankDocument.bank == bank_clean,
+                CentralBankDocument.doc_type == doc_clean,
+                CentralBankDocument.meeting_date <= eff_current,
+            )
             .order_by(CentralBankDocument.meeting_date.desc())
             .limit(2)
         )
-        docs = (await self.session.execute(stmt)).scalars().all()
+        docs = list((await self.session.execute(stmt)).scalars().all())
+        if previous_date is not None and docs:
+            prev_stmt = (
+                select(CentralBankDocument)
+                .where(
+                    CentralBankDocument.bank == bank_clean,
+                    CentralBankDocument.doc_type == doc_clean,
+                    CentralBankDocument.meeting_date <= previous_date,
+                )
+                .order_by(CentralBankDocument.meeting_date.desc())
+                .limit(1)
+            )
+            prev_doc = (await self.session.execute(prev_stmt)).scalar_one_or_none()
+            if prev_doc is not None:
+                docs = [docs[0], prev_doc]
 
         if not docs:
             return {

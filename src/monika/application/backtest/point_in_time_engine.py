@@ -73,11 +73,16 @@ class PointInTimeBacktestEngine:
         self.equity_curve: List[Dict[str, Any]] = [{"timestamp": start_date, "equity": initial_equity}]
         self.run_record = None
         self.sizer = PositionSizer(self.settings)
+        enforce_risk_gate = bool(self.settings.get("backtest", {}).get("enforce_risk_gate", True))
         try:
             from monika.domain.risk.risk_gate import RiskGate
 
             self.gate = RiskGate(settings=self.settings, mt5_client=None)
-        except Exception:
+        except Exception as gate_err:
+            if enforce_risk_gate:
+                raise RuntimeError(
+                    f"PointInTimeBacktestEngine fail-closed: RiskGate initialization failed: {gate_err}"
+                ) from gate_err
             self.gate = None
 
         # Phase 3: Research-to-Live Parity Engine via SimulatedBrokerAdapter and ExecutionService
@@ -310,10 +315,11 @@ class PointInTimeBacktestEngine:
         # Settle all trades up to the end of time
         self._settle_trades_up_to(datetime.max.replace(tzinfo=timezone.utc))
 
-        # Resolve any remaining trades that were not settled/evaluated inline
-        for trade in self.trades:
-            if trade.exit_time is None:
-                await self._resolve_trade(trade, self._evaluator)
+        # Resolve any remaining trades that were not settled/evaluated inline in chronological order
+        unresolved = [t for t in self.trades if t.exit_time is None]
+        unresolved.sort(key=lambda t: t.entry_time or datetime.min.replace(tzinfo=timezone.utc))
+        for trade in unresolved:
+            await self._resolve_trade(trade, self._evaluator)
 
         # Ensure equity curve is strictly chronological
         self.equity_curve.sort(key=lambda x: x["timestamp"])
@@ -1380,6 +1386,7 @@ class PointInTimeBacktestEngine:
                                         or AI_DISCRETIONARY_SLOT,
                                         decision_source=res.get("decision_source"),
                                         is_paper=True,
+                                        is_backtest=True,
                                         as_of=current_time,
                                     )
                                     if sizing.is_valid:
@@ -1401,6 +1408,15 @@ class PointInTimeBacktestEngine:
                                                     stop_loss=sl_p,
                                                     take_profit=tp_p,
                                                 )
+                                                sim_positions = [
+                                                    {
+                                                        "symbol": t.symbol,
+                                                        "direction": t.direction,
+                                                        "volume": float(getattr(t, "executed_lots", 0.0) or 0.0),
+                                                        "risk_usd": float(getattr(t, "risk_usd", 0.0) or 0.0),
+                                                    }
+                                                    for t, _ in self._unsettled_trades
+                                                ]
                                                 gate_verdict = await self.gate.check(
                                                     session=session,
                                                     symbol=sym,
@@ -1411,6 +1427,7 @@ class PointInTimeBacktestEngine:
                                                     as_of=current_time,
                                                     simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
                                                     simulated_equity=self.equity,
+                                                    simulated_positions=sim_positions,
                                                     is_backtest=True,
                                                 )
                                                 if not gate_verdict.approved:

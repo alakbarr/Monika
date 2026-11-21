@@ -40,11 +40,13 @@ class TimeMachine:
     def __init__(self, virtual_time: datetime):
         self.virtual_time = virtual_time
         self._token: contextvars.Token[datetime | None] | None = None
+        self._prev_clock_now: datetime | None = None
 
     async def __aenter__(self):
         self._token = _virtual_time.set(self.virtual_time)
-        from monika.core.primitives.clock import set_simulated_now
+        from monika.core.primitives.clock import get_simulated_now, set_simulated_now
 
+        self._prev_clock_now = get_simulated_now()
         set_simulated_now(self.virtual_time)
         return self
 
@@ -53,4 +55,4 @@ class TimeMachine:
             _virtual_time.reset(self._token)
         from monika.core.primitives.clock import set_simulated_now
 
-        set_simulated_now(None)
+        set_simulated_now(self._prev_clock_now)

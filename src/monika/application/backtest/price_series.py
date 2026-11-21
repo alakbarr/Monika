@@ -14,8 +14,8 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 import polars as pl
-from monika.core.dataframe.polars_bridge import to_polars
-from monika.application.validation.data_validator import _is_nyse_holiday
+from monika.application.validation.data_validator import is_crypto_symbol
+from monika.core.validation.market_calendar import is_nyse_holiday
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -147,7 +147,7 @@ class CanonicalPriceLoader:
         if not expected_delta:
             return
 
-        is_crypto = any(c in symbol for c in ("BTC", "ETH", "SOL", "XRP"))
+        is_crypto = is_crypto_symbol(symbol)
         sym_up = (symbol or "").strip().upper()
         is_eq = is_equity_cfd_symbol(sym_up) or sym_up in ("US500", "USTEC", "US30", "SPX500", "NAS100")
         times = list(df.index)
@@ -175,7 +175,7 @@ class CanonicalPriceLoader:
                             all_closed = True
                             check_d = prev_d + timedelta(days=1)
                             while check_d < curr_d:
-                                if check_d.weekday() < 5 and not _is_nyse_holiday(check_d):
+                                if check_d.weekday() < 5 and not is_nyse_holiday(check_d):
                                     all_closed = False
                                     break
                                 check_d += timedelta(days=1)
@@ -221,4 +221,4 @@ class CanonicalPriceLoader:
             min_bars=min_bars,
             max_gap_pct=max_gap_pct,
         )
-        return to_polars(pdf)
+        return pl.from_pandas(pdf.reset_index())

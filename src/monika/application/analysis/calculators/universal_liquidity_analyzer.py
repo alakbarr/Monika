@@ -39,18 +39,26 @@ class UniversalLiquidityAnalyzer:
         self.session = session
         self.router = router if router is not None else _DefaultLiquidityRouter(session)
 
-    async def analyze_fed_net_liquidity(self, lookback_weeks: int = 8) -> Dict[str, Any]:
+    async def analyze_fed_net_liquidity(
+        self, lookback_weeks: int = 8, as_of: Optional[datetime] = None
+    ) -> Dict[str, Any]:
         """
         Calculates Net Liquidity trajectory and its expected cross-asset market regime.
         Formula: Net Liquidity = WALCL - TGA - ON_RRP.
         """
+        import monika.core.primitives.clock as clock
+
+        eff_as_of = as_of or clock.now()
         # Ensure liquidity metrics are available via JIT if router configured
-        if self.router is not None:
+        if self.router is not None and not clock.is_simulated():
             await self.router.ensure_liquidity_and_stress_available()
 
         stmt = (
             select(MacroLiquidityCreditMetric)
-            .where(MacroLiquidityCreditMetric.metric_type == "FED_NET_LIQUIDITY")
+            .where(
+                MacroLiquidityCreditMetric.metric_type == "FED_NET_LIQUIDITY",
+                MacroLiquidityCreditMetric.record_date <= eff_as_of,
+            )
             .order_by(MacroLiquidityCreditMetric.record_date.desc())
             .limit(lookback_weeks)
         )
@@ -64,15 +72,21 @@ class UniversalLiquidityAnalyzer:
         delta_b = latest.change_value or 0.0
         regime = latest.regime or ("EXPANSIONARY" if delta_b >= 0 else "CONTRACTIONARY")
 
-        # Fetch underlying components
+        # Fetch underlying components (point-in-time)
         stmt_comp = (
             select(MacroLiquidityCreditMetric)
-            .where(MacroLiquidityCreditMetric.metric_type.in_(["FED_WALCL", "FED_TGA", "FED_ON_RRP"]))
+            .where(
+                MacroLiquidityCreditMetric.metric_type.in_(["FED_WALCL", "FED_TGA", "FED_ON_RRP"]),
+                MacroLiquidityCreditMetric.record_date <= eff_as_of,
+            )
             .order_by(MacroLiquidityCreditMetric.record_date.desc())
-            .limit(3)
+            .limit(15)
         )
         comps = (await self.session.execute(stmt_comp)).scalars().all()
-        comp_dict = {c.metric_type: c.value for c in comps}
+        comp_dict: Dict[str, float] = {}
+        for c in comps:
+            if c.metric_type not in comp_dict:
+                comp_dict[c.metric_type] = c.value
 
         walcl = comp_dict.get("FED_WALCL")
         tga = comp_dict.get("FED_TGA")

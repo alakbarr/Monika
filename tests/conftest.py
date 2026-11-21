@@ -766,3 +766,13 @@ def isolate_cost_tracker():
     CostTracker.invalidate_cache()
     yield
     CostTracker.invalidate_cache()
+
+
+@pytest.fixture(autouse=True)
+def isolate_strategy_decay_monitor():
+    """Ensure StrategyDecayMonitor singleton state (_db_load_failed/_health_map) does not leak across tests."""
+    from monika.application.analysis.strategies.decay_monitor import StrategyDecayMonitor
+
+    StrategyDecayMonitor.reset()
+    yield
+    StrategyDecayMonitor.reset()

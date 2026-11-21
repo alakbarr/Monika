@@ -58,6 +58,12 @@ class MonteCarloStressTester:
             ruin_drawdown_pct = ruin_drawdown_pct / 100.0
 
         returns_arr = np.array(trade_returns, dtype=float)
+        if not np.all(np.isfinite(returns_arr)):
+            raise ValueError("trade_returns contains non-finite (NaN/Inf) values")
+        if np.max(np.abs(returns_arr)) > 1.0:
+            raise ValueError(
+                "trade_returns must be fractional equity returns (e.g. 0.01 for 1%), not percentage points"
+            )
         ruin_barrier = initial_equity * (1.0 - ruin_drawdown_pct)
         use_replacement = mode.lower() == "bootstrap"
         is_block = mode.lower() in ("block_bootstrap", "cbb")
@@ -135,6 +141,12 @@ class MonteCarloStressTester:
         """
         mults = slippage_multipliers if slippage_multipliers is not None else [1.0, 2.0, 3.0, 5.0]
         returns_arr = np.array(trade_returns, dtype=float)
+        if not np.all(np.isfinite(returns_arr)):
+            raise ValueError("trade_returns contains non-finite (NaN/Inf) values")
+        if np.max(np.abs(returns_arr)) > 1.0:
+            raise ValueError(
+                "trade_returns must be fractional equity returns (e.g. 0.01 for 1%), not percentage points"
+            )
         results = {}
 
         for mult in mults:

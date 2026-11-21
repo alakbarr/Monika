@@ -200,14 +200,18 @@ class WalkForwardEngine:
             )
             is_rep.calculate_metrics()
             is_days = max(1.0, (is_end - is_start).total_seconds() / 86400.0)
-            is_total_pnl = sum(float(t.pnl_pct or 0.0) for t in is_trades)
+            is_init_eq = float(getattr(is_run_rec, "initial_equity", 10000.0) or 10000.0)
+            is_total_usd = sum(float(getattr(t, "pnl_usd", 0.0) or 0.0) for t in is_trades)
+            is_total_pnl = (is_total_usd / is_init_eq) * 100.0 if is_init_eq > 0 else 0.0
+            is_ratio = max(0.0, 1.0 + (is_total_pnl / 100.0))
+            is_cagr_pct = ((is_ratio ** (365.25 / is_days)) - 1.0) * 100.0 if is_ratio > 0 else -100.0
             is_metrics = {
                 "sharpe_ratio": getattr(is_run_rec, "sharpe_ratio", 0.0) or 0.0,
                 "sortino_ratio": getattr(is_rep, "sortino_ratio", 0.0) or 0.0,
                 "win_rate": getattr(is_run_rec, "win_rate", 0.0) or 0.0,
                 "profit_factor": getattr(is_run_rec, "profit_factor", 0.0) or 0.0,
                 "total_pnl_pct": is_total_pnl,
-                "annualized_return_pct": (is_total_pnl / is_days) * 365.0,
+                "annualized_return_pct": is_cagr_pct,
                 "max_drawdown_pct": getattr(is_run_rec, "max_drawdown_pct", 0.0) or 0.0,
             }
 
@@ -241,14 +245,18 @@ class WalkForwardEngine:
             )
             oos_rep.calculate_metrics()
             oos_days = max(1.0, (oos_end - oos_start).total_seconds() / 86400.0)
-            oos_total_pnl = sum(float(t.pnl_pct or 0.0) for t in oos_trades)
+            oos_init_eq = float(getattr(oos_run_rec, "initial_equity", 10000.0) or 10000.0)
+            oos_total_usd = sum(float(getattr(t, "pnl_usd", 0.0) or 0.0) for t in oos_trades)
+            oos_total_pnl = (oos_total_usd / oos_init_eq) * 100.0 if oos_init_eq > 0 else 0.0
+            oos_ratio = max(0.0, 1.0 + (oos_total_pnl / 100.0))
+            oos_cagr_pct = ((oos_ratio ** (365.25 / oos_days)) - 1.0) * 100.0 if oos_ratio > 0 else -100.0
             oos_metrics = {
                 "sharpe_ratio": getattr(oos_run_rec, "sharpe_ratio", 0.0) or 0.0,
                 "sortino_ratio": getattr(oos_rep, "sortino_ratio", 0.0) or 0.0,
                 "win_rate": getattr(oos_run_rec, "win_rate", 0.0) or 0.0,
                 "profit_factor": getattr(oos_run_rec, "profit_factor", 0.0) or 0.0,
                 "total_pnl_pct": oos_total_pnl,
-                "annualized_return_pct": (oos_total_pnl / oos_days) * 365.0,
+                "annualized_return_pct": oos_cagr_pct,
                 "max_drawdown_pct": getattr(oos_run_rec, "max_drawdown_pct", 0.0) or 0.0,
             }
 

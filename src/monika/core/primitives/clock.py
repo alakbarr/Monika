@@ -107,6 +107,36 @@ async def async_frozen_time(dt: datetime | None):
         _simulated_now.reset(token)
 
 
+@contextmanager
+def simulated_clock(dt: datetime | None):
+    """Token-restoring synchronous simulated clock context manager (supports nesting)."""
+    global _global_simulated_now
+    prev_global = _global_simulated_now
+    norm_dt = ensure_utc(dt)
+    token = _simulated_now.set(norm_dt)
+    _global_simulated_now = norm_dt
+    try:
+        yield
+    finally:
+        _simulated_now.reset(token)
+        _global_simulated_now = prev_global
+
+
+@asynccontextmanager
+async def async_simulated_clock(dt: datetime | None):
+    """Token-restoring asynchronous simulated clock context manager (supports nesting)."""
+    global _global_simulated_now
+    prev_global = _global_simulated_now
+    norm_dt = ensure_utc(dt)
+    token = _simulated_now.set(norm_dt)
+    _global_simulated_now = norm_dt
+    try:
+        yield
+    finally:
+        _simulated_now.reset(token)
+        _global_simulated_now = prev_global
+
+
 class _Clock:
     """Namespace object providing access to clock methods."""
 
@@ -137,6 +167,14 @@ class _Clock:
     @staticmethod
     def frozen_time(dt: datetime | None):
         return frozen_time(dt)
+
+    @staticmethod
+    def simulated_clock(dt: datetime | None):
+        return simulated_clock(dt)
+
+    @staticmethod
+    def async_simulated_clock(dt: datetime | None):
+        return async_simulated_clock(dt)
 
     @staticmethod
     def async_frozen_time(dt: datetime | None):

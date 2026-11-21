@@ -227,8 +227,8 @@ def resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDi
                             )
                         )
                     return res
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(f"ZeroLookaheadSliceSession failed to parse time filter (fail-closed): {exc}") from exc
 
         chunks = [h1_candles[i : i + factor] for i in range(0, len(h1_candles), factor)]
 
@@ -598,8 +598,8 @@ class ZeroLookaheadSliceSession(AsyncSession):
                 t_lte = datetime.fromisoformat(m_lte.group(1)).replace(tzinfo=timezone.utc)
                 if not (filtered and (last_ct := _get_time(filtered[-1])) is not None and last_ct <= t_lte):
                     filtered = [c for c in filtered if (ct := _get_time(c)) is not None and ct <= t_lte]
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(f"ZeroLookaheadSliceSession failed to parse time filter (fail-closed): {exc}") from exc
 
         # Which columns are actually selected? The SQL text cannot answer this:
         # every time-filtered query mentions price_ohlcv.timestamp in its WHERE
@@ -978,18 +978,28 @@ class IsolatedStrategyBacktestHarness:
                 slice_cutoff = cur_time
 
             while (
-                m15_idx < len(m15_candles) and (_coerce_candle_dt(m15_candles[m15_idx]) or slice_cutoff) <= slice_cutoff
+                m15_idx < len(m15_candles)
+                and (_coerce_candle_dt(m15_candles[m15_idx]) or slice_cutoff) + timedelta(minutes=15) <= slice_cutoff
             ):
                 m15_idx += 1
-            while h1_idx < len(h1_candles) and (_coerce_candle_dt(h1_candles[h1_idx]) or slice_cutoff) <= slice_cutoff:
+            while (
+                h1_idx < len(h1_candles)
+                and (_coerce_candle_dt(h1_candles[h1_idx]) or slice_cutoff) + timedelta(hours=1) <= slice_cutoff
+            ):
                 h1_idx += 1
-            while h4_idx < len(h4_candles) and (_coerce_candle_dt(h4_candles[h4_idx]) or slice_cutoff) <= slice_cutoff:
+            while (
+                h4_idx < len(h4_candles)
+                and (_coerce_candle_dt(h4_candles[h4_idx]) or slice_cutoff) + timedelta(hours=4) <= slice_cutoff
+            ):
                 h4_idx += 1
-            while d1_idx < len(d1_candles) and (_coerce_candle_dt(d1_candles[d1_idx]) or slice_cutoff) <= slice_cutoff:
+            while (
+                d1_idx < len(d1_candles)
+                and (_coerce_candle_dt(d1_candles[d1_idx]) or slice_cutoff) + timedelta(days=1) <= slice_cutoff
+            ):
                 d1_idx += 1
             while (
                 us500_idx < len(us500_d1_candles)
-                and (_coerce_candle_dt(us500_d1_candles[us500_idx]) or slice_cutoff) <= slice_cutoff
+                and (_coerce_candle_dt(us500_d1_candles[us500_idx]) or slice_cutoff) + timedelta(days=1) <= slice_cutoff
             ):
                 us500_idx += 1
 

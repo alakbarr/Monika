@@ -544,7 +544,7 @@ class SpecialistPipelineMixin:
             weighted_bearish = sum(_weight(n) for n in specialist_biases if specialist_biases[n] == "bearish")
             distinct_biases = set(v for v in specialist_biases.values() if v in ("bullish", "bearish"))
             significant_disagreement = len(distinct_biases) >= 2 and weighted_bullish >= 0.6 and weighted_bearish >= 0.6
-            if significant_disagreement:
+            if significant_disagreement and not _get_clock().is_simulated():
                 try:
                     from sqlalchemy import select as _sel3
 
@@ -565,34 +565,37 @@ class SpecialistPipelineMixin:
                     logger.debug(f"Failed to persist specialist disagreement flag: {e}")
 
             consensus_summary = compute_specialist_consensus_summary(specialist_biases)
-            try:
-                from sqlalchemy import select as _sel_biases
+            if not _get_clock().is_simulated():
+                try:
+                    from sqlalchemy import select as _sel_biases
 
-                from monika.infrastructure.database.models import SystemConfig
+                    from monika.infrastructure.database.models import SystemConfig
 
-                biases_payload = json.dumps(
-                    {
-                        "biases": specialist_biases,
-                        "confidence": specialist_confidence,
-                        "synergy_state": consensus_summary["synergy_state"],
-                        "consensus": consensus_summary["consensus"],
-                        "unanimous_agreement": consensus_summary["unanimous_agreement"],
-                        "majority_agreement": consensus_summary["majority_agreement"],
-                        "trust_weights_used": {k: round(specialist_trust.get(k, 1.0), 3) for k in specialist_biases},
-                        "computed_at": _get_clock().now().isoformat(),
-                    }
-                )
-                _biases_key = f"pending_specialist_biases_{symbol}"
-                _biases_cfg = (
-                    await session.execute(_sel_biases(SystemConfig).where(SystemConfig.key == _biases_key))
-                ).scalar_one_or_none()
-                if _biases_cfg:
-                    _biases_cfg.value = biases_payload
-                else:
-                    session.add(SystemConfig(key=_biases_key, value=biases_payload))
-                await session.commit()
-            except Exception as e:
-                logger.debug(f"[{symbol}] Failed to persist specialist biases for trust tracking: {e}")
+                    biases_payload = json.dumps(
+                        {
+                            "biases": specialist_biases,
+                            "confidence": specialist_confidence,
+                            "synergy_state": consensus_summary["synergy_state"],
+                            "consensus": consensus_summary["consensus"],
+                            "unanimous_agreement": consensus_summary["unanimous_agreement"],
+                            "majority_agreement": consensus_summary["majority_agreement"],
+                            "trust_weights_used": {
+                                k: round(specialist_trust.get(k, 1.0), 3) for k in specialist_biases
+                            },
+                            "computed_at": _get_clock().now().isoformat(),
+                        }
+                    )
+                    _biases_key = f"pending_specialist_biases_{symbol}"
+                    _biases_cfg = (
+                        await session.execute(_sel_biases(SystemConfig).where(SystemConfig.key == _biases_key))
+                    ).scalar_one_or_none()
+                    if _biases_cfg:
+                        _biases_cfg.value = biases_payload
+                    else:
+                        session.add(SystemConfig(key=_biases_key, value=biases_payload))
+                    await session.commit()
+                except Exception as e:
+                    logger.debug(f"[{symbol}] Failed to persist specialist biases for trust tracking: {e}")
 
             # Specialist Distillation Contract: compact reports to prevent context bloat
             from monika.application.agent.harness.anti_slop_gate import smart_distill_text

@@ -25,16 +25,14 @@ def test_outcome_evaluator_gold_friction_and_dollar_pnl():
 
     # Simulating TP exit at 2020.0
     # Price move = +20.0
-    # Gold friction = 30.0 spread + 10.0 slippage = 40.0 pips ($0.40)
-    # Gross USD = 0.5 * 100 * 20.0 = $1000
-    # Friction USD = 0.5 * 100 * 0.40 = $20.00
-    # Net USD = $980.00
+    # Symmetric half-spread parity: Gold friction = 30.0/2 spread + 10.0 slippage = 25.0 pips ($0.25)
+    # Gross USD = 0.5 * 100 * 20.0 = $1000; Friction USD = $12.50 -> Net USD = $987.50
     outcome = evaluator._calculate_outcome(trade, start + timedelta(hours=4), 2020.0, "tp_hit", apply_costs=True)
 
     assert outcome["exit_reason"] == "tp_hit"
     assert outcome["pnl_pips"] > 0
-    assert outcome["pnl_usd"] == 980.00
-    assert outcome["friction_pips"] == 40.0
+    assert outcome["pnl_usd"] == 987.50
+    assert outcome["friction_pips"] == 25.0
 
 
 def test_outcome_evaluator_btc_friction_and_dollar_pnl():
@@ -53,15 +51,13 @@ def test_outcome_evaluator_btc_friction_and_dollar_pnl():
     trade.executed_lots = 0.2  # 0.2 BTC
 
     # Simulating TP exit at 60000.0 (Buy trade, price gained 2000)
-    # BTC friction = 20.0 spread + 10.0 slippage = 30.0 pips ($30)
-    # Gross USD = 0.2 * 1 * 2000 = $400
-    # Friction USD = 0.2 * 1 * 30 = $6.00
-    # Net USD = $394.00
+    # Symmetric half-spread parity: BTC friction = 20.0/2 spread + 10.0 slippage = 20.0 pips ($20)
+    # Gross USD = 0.2 * 1 * 2000 = $400; Friction USD = $4.00 -> Net USD = $396.00
     outcome = evaluator._calculate_outcome(trade, start + timedelta(hours=6), 60000.0, "tp_hit", apply_costs=True)
 
     assert outcome["exit_reason"] == "tp_hit"
-    assert outcome["pnl_usd"] == 394.00
-    assert outcome["friction_pips"] == 30.0
+    assert outcome["pnl_usd"] == 396.00
+    assert outcome["friction_pips"] == 20.0
 
 
 def test_outcome_evaluator_latency_and_commission_fee_model():

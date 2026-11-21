@@ -22,12 +22,17 @@ class ReportGenerator:
         equity_curve: Optional[List[Dict[str, Any]]] = None,
         start_date: Optional[datetime] = None,
         end_date: Optional[datetime] = None,
+        benchmark_returns: Optional[List[float]] = None,
+        benchmark_symbol: str = "BENCHMARK",
     ):
         self.run = run
         self.trades = trades or []
         self.equity_curve = equity_curve or []
         self.start_date = start_date or getattr(run, "start_date", None)
         self.end_date = end_date or getattr(run, "end_date", None)
+        self.benchmark_returns = benchmark_returns
+        self.benchmark_symbol = benchmark_symbol
+        self.benchmark_metrics: Optional[Dict[str, Any]] = None
         self.wilson_lower = 0.0
         self.wilson_upper = 0.0
         self.expectancy_r = 0.0
@@ -65,6 +70,9 @@ class ReportGenerator:
                 return float(t.pnl_usd)
             if hasattr(t, "pnl") and getattr(t, "pnl", None) is not None:
                 return float(t.pnl)
+            eq_pct = getattr(t, "pnl_equity_pct", None)
+            if eq_pct is not None:
+                return (float(eq_pct) / 100.0) * initial_eq
             pnl_pct = getattr(t, "pnl_pct", None)
             return (float(pnl_pct or 0.0) / 100.0) * initial_eq
 
@@ -263,16 +271,26 @@ class ReportGenerator:
     def _resample_daily_returns(self, initial_equity: float) -> List[float]:
         """
         Resamples the irregular trade equity curve into calendar daily returns.
+        Never falls back to per-trade returns when date bounds are missing (prevents Sharpe inflation).
         """
-        if not self.start_date or not self.end_date or self.start_date >= self.end_date:
-            # Fallback to trade-level returns if date bounds are unavailable
-            if not self.equity_curve or len(self.equity_curve) < 2:
-                return []
-            eqs = [p.get("equity", initial_equity) if isinstance(p, dict) else float(p) for p in self.equity_curve]
-            return [float((eqs[i] - eqs[i - 1]) / eqs[i - 1]) for i in range(1, len(eqs))]
+        eff_start = self.start_date
+        eff_end = self.end_date
+        if (not eff_start or not eff_end or eff_start >= eff_end) and self.trades:
+            times = []
+            for t in self.trades:
+                for attr in ("entry_time", "exit_time"):
+                    val = getattr(t, attr, None)
+                    if isinstance(val, datetime):
+                        times.append(val)
+            if len(times) >= 2:
+                eff_start = min(times)
+                eff_end = max(times)
 
-        start_dt = self.start_date.date() if isinstance(self.start_date, datetime) else self.start_date
-        end_dt = self.end_date.date() if isinstance(self.end_date, datetime) else self.end_date
+        if not eff_start or not eff_end or eff_start >= eff_end:
+            return []
+
+        start_dt = eff_start.date() if isinstance(eff_start, datetime) else eff_start
+        end_dt = eff_end.date() if isinstance(eff_end, datetime) else eff_end
 
         total_days = max(1, (end_dt - start_dt).days + 1)
         daily_equity: Dict[str, float] = {}
@@ -348,7 +366,78 @@ class ReportGenerator:
             "final_equity": getattr(self.run, "final_equity", 10000.0),
             "initial_equity": getattr(self.run, "initial_equity", 10000.0),
             "monte_carlo": getattr(self, "monte_carlo_results", {}),
+            "benchmark_metrics": self.benchmark_metrics or {},
         }
+
+    def compute_benchmark_comparison(
+        self,
+        benchmark_returns: Optional[List[float]] = None,
+        benchmark_symbol: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Compute benchmark-relative metrics via BenchmarkTracker when benchmark returns exist."""
+        b_rets = benchmark_returns if benchmark_returns is not None else self.benchmark_returns
+        if not b_rets:
+            return None
+        from monika.application.backtest.benchmark_tracker import BenchmarkTracker
+
+        initial_eq = float(getattr(self.run, "initial_equity", 10000.0) or 10000.0)
+        strat_rets = self._resample_daily_returns(initial_eq)
+        if not strat_rets:
+            return None
+        tracker = BenchmarkTracker(benchmark_symbol=benchmark_symbol or self.benchmark_symbol)
+        self.benchmark_metrics = tracker.compute_metrics(strat_rets, b_rets).to_dict()
+        return self.benchmark_metrics
+
+    def build_run_card(
+        self,
+        strategy_name: str,
+        symbols: List[str],
+        timeframe: str = "H1",
+        data_objects: Optional[List[Any]] = None,
+    ) -> Any:
+        """Build a signed BacktestRunCard with SHA-256 provenance."""
+        from monika.core.telemetry.run_card import (
+            BacktestRunCard,
+            CostAssumptions,
+            QuantitativeMetrics,
+            _get_git_info,
+            compute_data_fingerprint,
+        )
+        from monika.core.paths import get_repo_root
+
+        git_commit = _get_git_info(str(get_repo_root())).get("commit_hash", "unknown")
+        initial_eq = float(getattr(self.run, "initial_equity", 10000.0) or 10000.0)
+        final_eq = float(getattr(self.run, "final_equity", initial_eq) or initial_eq)
+        total_ret = ((final_eq - initial_eq) / initial_eq) * 100.0 if initial_eq > 0 else 0.0
+        wins = sum(1 for t in self.trades if (getattr(t, "pnl_usd", None) or getattr(t, "pnl_pct", 0.0) or 0.0) > 0)
+        card = BacktestRunCard(
+            run_id=str(getattr(self.run, "id", "bt_run")),
+            strategy_name=strategy_name,
+            git_commit=git_commit,
+            created_at=datetime.now(timezone.utc).isoformat(),
+            symbols=symbols,
+            timeframe=timeframe,
+            start_date=self.start_date.isoformat()
+            if isinstance(self.start_date, datetime)
+            else str(self.start_date or ""),
+            end_date=self.end_date.isoformat() if isinstance(self.end_date, datetime) else str(self.end_date or ""),
+            data_fingerprint=compute_data_fingerprint(data_objects or []),
+            cost_assumptions=CostAssumptions(),
+            metrics=QuantitativeMetrics(
+                sharpe_ratio=float(getattr(self.run, "sharpe_ratio", 0.0) or 0.0),
+                sortino_ratio=float(self.sortino_ratio),
+                calmar_ratio=float(self.calmar_ratio),
+                max_drawdown_pct=float(getattr(self.run, "max_drawdown_pct", 0.0) or 0.0),
+                total_return_pct=round(total_ret, 2),
+                win_rate_pct=float(getattr(self.run, "win_rate", 0.0) or 0.0),
+                profit_factor=float(getattr(self.run, "profit_factor", 0.0) or 0.0),
+                total_trades=int(getattr(self.run, "total_trades", 0) or 0),
+                winning_trades=wins,
+                losing_trades=max(0, len(self.trades) - wins),
+                cvar_95_pct=float(self.cvar_95),
+            ),
+        )
+        return card.finalize()
 
     def print_summary(self):
         """Prints the summary report to console."""

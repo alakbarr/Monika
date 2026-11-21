@@ -106,9 +106,8 @@ async def calculate_macro_priced_in_baseline(session: AsyncSession, as_of: Optio
         notes.append(f"USD basket momentum: {proxy.get('weighted_usd_change_pct', 0):+.2f}% ({proxy.get('direction')})")
 
     # Method 4: News saturation — baca dari digest_metadata yang sudah dihitung news_digest.py
-    digest_stmt = select(NewsDigest)
-    if sim_time is not None:
-        digest_stmt = digest_stmt.where(NewsDigest.generated_at <= sim_time)
+    eff_sim_time = sim_time or clock.now()
+    digest_stmt = select(NewsDigest).where(NewsDigest.generated_at <= eff_sim_time)
     digest = (await session.execute(digest_stmt.order_by(NewsDigest.generated_at.desc()).limit(1))).scalar_one_or_none()
     if digest and digest.digest_text and "digest_metadata" in digest.digest_text:
         try:

@@ -58,6 +58,21 @@ class BenchmarkTracker:
 
         rs = np.array(strategy_returns[:n], dtype=float)
         rb = np.array(benchmark_returns[:n], dtype=float)
+        valid_mask = np.isfinite(rs) & np.isfinite(rb)
+        rs = rs[valid_mask]
+        rb = rb[valid_mask]
+        if len(rs) < 3:
+            return BenchmarkMetrics(
+                benchmark_symbol=self.benchmark_symbol,
+                strategy_return_ann_pct=0.0,
+                benchmark_return_ann_pct=0.0,
+                alpha_ann_pct=0.0,
+                beta=0.0,
+                tracking_error_pct=0.0,
+                information_ratio=0.0,
+                up_capture_pct=0.0,
+                down_capture_pct=0.0,
+            )
 
         mean_rs = float(np.mean(rs))
         mean_rb = float(np.mean(rb))
@@ -67,11 +82,12 @@ class BenchmarkTracker:
         var_b = float(np.var(rb, ddof=1))
         cov_sb = float(np.cov(rs, rb)[0, 1]) if var_b > 1e-12 else 0.0
 
-        beta = round(cov_sb / var_b, 3) if var_b > 1e-12 else 1.0
+        raw_beta = (cov_sb / var_b) if var_b > 1e-12 else 0.0
+        beta = round(raw_beta, 3)
 
-        # Annualized Jensen's Alpha: (R_s - R_f) - beta * (R_b - R_f)
+        # Annualized Jensen's Alpha: (R_s - R_f) - beta * (R_b - R_f) using unrounded beta
         rf_daily = risk_free_rate / self.ann_factor
-        alpha_daily = (mean_rs - rf_daily) - beta * (mean_rb - rf_daily)
+        alpha_daily = (mean_rs - rf_daily) - raw_beta * (mean_rb - rf_daily)
         alpha_ann = round(alpha_daily * self.ann_factor * 100.0, 2)
 
         # Tracking Error: std(rs - rb) * sqrt(ann_factor)
@@ -82,19 +98,19 @@ class BenchmarkTracker:
         # Information Ratio: (strat_ann - bench_ann) / tracking_error
         info_ratio = round((strat_ann - bench_ann) / tracking_error, 2) if tracking_error > 1e-6 else 0.0
 
-        # Up / Down Capture
+        # Up / Down Capture (fail-closed 0.0 when no up/down benchmark days)
         up_mask = rb > 0
         down_mask = rb < 0
 
         if np.any(up_mask) and np.mean(rb[up_mask]) > 1e-8:
             up_capture = round(float(np.mean(rs[up_mask]) / np.mean(rb[up_mask])) * 100.0, 1)
         else:
-            up_capture = 100.0
+            up_capture = 0.0
 
         if np.any(down_mask) and abs(np.mean(rb[down_mask])) > 1e-8:
             down_capture = round(float(np.mean(rs[down_mask]) / np.mean(rb[down_mask])) * 100.0, 1)
         else:
-            down_capture = 100.0
+            down_capture = 0.0
 
         return BenchmarkMetrics(
             benchmark_symbol=self.benchmark_symbol,

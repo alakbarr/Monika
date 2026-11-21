@@ -16,6 +16,7 @@ async def test_evaluate_buy_tp_hit():
         entry_price=100.0,
         stop_loss=90.0,
         take_profit=110.0,
+        executed_lots=0.1,
     )
 
     bar = PriceOHLCV(timestamp=datetime(2023, 1, 1, 1, 0, tzinfo=timezone.utc), low=95.0, high=115.0, close=110.0)
@@ -45,6 +46,7 @@ async def test_evaluate_buy_sl_hit():
         entry_price=100.0,
         stop_loss=90.0,
         take_profit=110.0,
+        executed_lots=0.1,
     )
 
     bar = PriceOHLCV(
@@ -79,6 +81,7 @@ async def test_evaluate_buy_with_default_realistic_costs():
         entry_price=100.0,
         stop_loss=90.0,
         take_profit=110.0,
+        executed_lots=0.1,
     )
     bar = PriceOHLCV(
         timestamp=datetime(2023, 1, 1, 1, 0, tzinfo=timezone.utc),

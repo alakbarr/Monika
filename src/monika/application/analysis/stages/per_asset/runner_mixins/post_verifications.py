@@ -328,27 +328,28 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                     f"{missing_fields}. Auto-execute will be blocked. "
                     f"Review system prompt to reinforce mandatory scorecard requirements."
                 )
-                try:
-                    key = f"ai_compliance_missing_fields_{symbol}"
-                    existing = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == key))
-                    ).scalar_one_or_none()
-                    count = 1
-                    if existing and existing.value:
-                        try:
-                            count = json.loads(existing.value).get("count", 0) + 1
-                        except Exception:
-                            pass
-                    data = json.dumps(
-                        {"count": count, "last_seen": _get_clock().now().isoformat(), "fields": missing_fields}
-                    )
-                    if existing:
-                        existing.value = data
-                    else:
-                        session.add(SystemConfig(key=key, value=data))
-                    await session.commit()
-                except Exception as e:
-                    logger.debug(f"Failed to track AI compliance: {e}")
+                if not _get_clock().is_simulated():
+                    try:
+                        key = f"ai_compliance_missing_fields_{symbol}"
+                        existing = (
+                            await session.execute(select(SystemConfig).where(SystemConfig.key == key))
+                        ).scalar_one_or_none()
+                        count = 1
+                        if existing and existing.value:
+                            try:
+                                count = json.loads(existing.value).get("count", 0) + 1
+                            except Exception:
+                                pass
+                        data = json.dumps(
+                            {"count": count, "last_seen": _get_clock().now().isoformat(), "fields": missing_fields}
+                        )
+                        if existing:
+                            existing.value = data
+                        else:
+                            session.add(SystemConfig(key=key, value=data))
+                        await session.commit()
+                    except Exception as e:
+                        logger.debug(f"Failed to track AI compliance: {e}")
 
         if analysis.decision in ("buy", "sell", "wait"):
             try:
@@ -500,7 +501,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                                 flagged_at = flagged_at.replace(tzinfo=timezone.utc)
                             if (_get_clock().now() - flagged_at).total_seconds() < 900:
                                 significant_disagreement_flag = True
-                            else:
+                            elif not _get_clock().is_simulated():
                                 await session.delete(cfg)
                         else:
                             significant_disagreement_flag = True

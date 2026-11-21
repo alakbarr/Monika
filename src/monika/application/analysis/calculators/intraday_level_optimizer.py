@@ -179,13 +179,17 @@ async def compute_optimal_levels(
     existing_tp: Optional[float] = None,
     trade_style: str = "intraday",
     min_rr: float = 1.8,
+    as_of: Optional[datetime] = None,
 ) -> dict:
+    import monika.core.primitives.clock as clock
+
+    eff_as_of = as_of or clock.now()
     direction = str(direction or "").strip().lower()
     atr = await _get_atr(session, symbol)
     if not atr or atr <= 0:
         atr = 0.005 * entry_price
     try:
-        adr_ctx = await compute_daily_range_context(session, symbol, settings, atr_h4=atr)
+        adr_ctx = await compute_daily_range_context(session, symbol, settings, atr_h4=atr, as_of=eff_as_of)
     except TypeError:
         adr_ctx = await compute_daily_range_context(session, symbol, settings)
     if "error" in adr_ctx:
@@ -195,7 +199,7 @@ async def compute_optimal_levels(
     try:
         from monika.application.analysis.calculators.liquidity_sweep_detector import detect_liquidity_sweep
 
-        sweep = await detect_liquidity_sweep(session, symbol, settings)
+        sweep = await detect_liquidity_sweep(session, symbol, settings, as_of=eff_as_of)
         if sweep.get("sweep_detected") and sweep.get("sweep_price"):
             pad = (atr * 0.15) if atr else abs(sweep["sweep_price"]) * 0.0005
             zones.append(
@@ -246,7 +250,9 @@ async def compute_optimal_levels(
         from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
 
         tfm_engine = TimesFMEngine(settings)
-        tfm_forecast = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
+        tfm_forecast = await tfm_engine.get_latest_forecast(
+            session, symbol, timeframe="H1", max_age_hours=8.0, as_of=eff_as_of
+        )
     except Exception as tfm_err:
         logger.debug(f"[{symbol}] TimesFM lookup in level optimizer failed (non-fatal): {tfm_err}")
 

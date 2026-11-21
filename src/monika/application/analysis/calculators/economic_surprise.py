@@ -9,6 +9,7 @@ Menghitung selisih persentase antara nilai aktual dan ekspektasi (forecast).
 
 import logging
 import re
+from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import select, update
@@ -133,13 +134,20 @@ async def compute_surprise_scores(session: AsyncSession) -> int:
         updated += 1
 
     if updated:
-        await session.commit()
+        import monika.core.primitives.clock as clock
+
+        if not clock.is_simulated():
+            await session.commit()
 
     return updated
 
 
 async def compute_cesi_index(
-    session: AsyncSession, currency: str, window_days: int = 90, half_life_days: float = 30.0
+    session: AsyncSession,
+    currency: str,
+    window_days: int = 90,
+    half_life_days: float = 30.0,
+    as_of: Optional[datetime] = None,
 ) -> dict:
     """
     Menghitung Citigroup-style Economic Surprise Index (CESI) untuk suatu mata uang
@@ -151,7 +159,7 @@ async def compute_cesi_index(
     import monika.core.primitives.clock as clock
 
     curr = currency.strip().upper()
-    now = clock.now()
+    now = as_of or clock.now()
     cutoff = now - timedelta(days=window_days)
 
     events = (
@@ -161,6 +169,7 @@ async def compute_cesi_index(
                 .where(EconomicCalendar.currency == curr)
                 .where(EconomicCalendar.surprise_score.is_not(None))
                 .where(EconomicCalendar.event_time >= cutoff)
+                .where(EconomicCalendar.event_time <= now)
                 .order_by(EconomicCalendar.event_time.asc())
             )
         )

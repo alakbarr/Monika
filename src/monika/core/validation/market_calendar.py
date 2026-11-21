@@ -51,7 +51,7 @@ def _last_weekday(year: int, month: int, weekday: int) -> date:
     return last_day - timedelta(days=offset)
 
 
-def _is_nyse_holiday(d: date) -> bool:
+def is_nyse_holiday(d: date) -> bool:
     """Check standard annual NYSE full-day market holidays."""
     y = d.year
     holidays = {
@@ -68,6 +68,9 @@ def _is_nyse_holiday(d: date) -> bool:
         _observed_date(date(y, 12, 25)),  # Christmas Day
     }
     return d in holidays
+
+
+_is_nyse_holiday = is_nyse_holiday
 
 
 def is_equity_market_closed(dt: datetime) -> bool:

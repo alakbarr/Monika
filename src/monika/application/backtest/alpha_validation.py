@@ -166,15 +166,18 @@ def validate_alpha(
     # 3. Cost Stress Test (Profitable under 2.0x friction)
     stress_pnls = []
     for t in trades:
-        pnl_pct = getattr(t, "pnl_pct", None) if not isinstance(t, dict) else t.get("pnl_pct")
         pnl_usd = getattr(t, "pnl_usd", None) if not isinstance(t, dict) else t.get("pnl_usd")
         if pnl_usd is None and hasattr(t, "realized_pnl"):
             pnl_usd = getattr(t, "realized_pnl", None)
+        eq_pct = getattr(t, "pnl_equity_pct", None) if not isinstance(t, dict) else t.get("pnl_equity_pct")
+        pnl_pct = getattr(t, "pnl_pct", None) if not isinstance(t, dict) else t.get("pnl_pct")
 
-        if pnl_pct is not None:
-            base_pnl_usd = (float(pnl_pct) / 100.0) * initial_equity
-        elif pnl_usd is not None:
+        if pnl_usd is not None:
             base_pnl_usd = float(pnl_usd)
+        elif eq_pct is not None:
+            base_pnl_usd = (float(eq_pct) / 100.0) * initial_equity
+        elif pnl_pct is not None:
+            base_pnl_usd = (float(pnl_pct) / 100.0) * initial_equity
         else:
             raw_pnl = getattr(t, "pnl", 0.0) if not isinstance(t, dict) else t.get("pnl", 0.0)
             base_pnl_usd = float(raw_pnl or 0.0)
@@ -194,18 +197,15 @@ def validate_alpha(
                 if isinstance(t, dict)
                 else getattr(t, "executed_lots", getattr(t, "lots", None))
             )
-            lots = float(raw_lots if raw_lots is not None else 0.1)
+            if raw_lots is not None and float(raw_lots) <= 0:
+                raise ValueError(f"Invalid executed_lots={raw_lots!r} in cost stress test (must be > 0, fail-closed)")
+            lots = float(raw_lots) if raw_lots is not None else 0.1
             if sym:
-                from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
+                from monika.domain.execution.market_friction import default_friction_for_symbol
                 from monika.domain.risk.position_sizing import get_instrument_spec
 
                 sym_u = str(sym).upper()
-                default_prof = (
-                    {"spread_pips": 2.0, "slippage_pips": 1.0}
-                    if is_equity_cfd_symbol(sym_u)
-                    else {"spread_pips": 1.5, "slippage_pips": 0.5}
-                )
-                profile = ASSET_FRICTION_PROFILE.get(sym_u, default_prof)
+                profile = default_friction_for_symbol(sym_u)
                 spec = get_instrument_spec(sym_u)
                 pip_val = float(getattr(spec, "pip_value_per_lot", 10.0) or 10.0)
                 total_pips = float(profile.get("spread_pips", 1.5)) + float(profile.get("slippage_pips", 0.5))

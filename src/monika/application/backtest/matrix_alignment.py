@@ -134,8 +134,7 @@ class MatrixAlignmentEngine:
         close_arr = grid.select([f"close_{sym}" for sym in instruments]).to_numpy().astype(np.float64)
         vol_arr = grid.select([f"volume_{sym}" for sym in instruments]).fill_null(0.0).to_numpy().astype(np.float64)
 
-        ts_series = grid["timestamp"].to_pandas()
-        ts_arr = pd.DatetimeIndex(ts_series).to_numpy()
+        ts_arr = grid["timestamp"].to_numpy()
 
         return AlignedMarketMatrix(
             timestamps=ts_arr,
@@ -155,15 +154,25 @@ class MatrixAlignmentEngine:
         symbols: Sequence[str],
         timeframe: str = "H1",
         limit_per_symbol: int = 1000,
+        as_of: Optional[datetime] = None,
     ) -> AlignedMarketMatrix:
-        """Pulls OHLCV bars directly from the database and aligns them in memory."""
-        df_dict: Dict[str, pd.DataFrame] = {}
+        """Pulls point-in-time OHLCV bars directly from the database and aligns them in memory."""
+        import monika.core.primitives.clock as clock
+        from monika.domain.market.instrument_identity import symbol_query_aliases
+
+        eff_as_of = as_of or clock.now()
+        df_dict: Dict[str, pl.DataFrame] = {}
 
         for sym in symbols:
             norm_sym = sym.upper().replace("/", "")
+            aliases = symbol_query_aliases(norm_sym)
             stmt = (
                 select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == norm_sym, PriceOHLCV.timeframe == timeframe.upper())
+                .where(
+                    PriceOHLCV.symbol.in_(aliases),
+                    PriceOHLCV.timeframe == timeframe.upper(),
+                    PriceOHLCV.timestamp <= eff_as_of,
+                )
                 .order_by(PriceOHLCV.timestamp.desc())
                 .limit(limit_per_symbol)
             )
@@ -172,16 +181,16 @@ class MatrixAlignmentEngine:
                 continue
 
             rows = list(reversed(rows))
-            data = {
-                "timestamp": [r.timestamp for r in rows],
-                "open": [float(r.open) for r in rows],
-                "high": [float(r.high) for r in rows],
-                "low": [float(r.low) for r in rows],
-                "close": [float(r.close) for r in rows],
-                "volume": [float(r.volume or 0.0) for r in rows],
-            }
-            df = pd.DataFrame(data).set_index("timestamp")
-            df_dict[norm_sym] = df
+            df_dict[norm_sym] = pl.DataFrame(
+                {
+                    "timestamp": [r.timestamp for r in rows],
+                    "open": [float(r.open) for r in rows],
+                    "high": [float(r.high) for r in rows],
+                    "low": [float(r.low) for r in rows],
+                    "close": [float(r.close) for r in rows],
+                    "volume": [float(r.volume or 0.0) for r in rows],
+                }
+            )
 
         if not df_dict:
             raise ValueError(f"No OHLCV records found in DB for symbols: {symbols}")

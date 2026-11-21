@@ -541,6 +541,8 @@ class MacroPreprocessor:
             "computed_at": clock.now().isoformat(),
         }
 
+        if clock.is_simulated():
+            return
         payload_str = json.dumps(combined)
         for key in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
             cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
@@ -576,7 +578,7 @@ class MacroPreprocessor:
                 else:
                     last_cfg.value = latest_date_str
 
-        if should_recompute:
+        if should_recompute and not clock.is_simulated():
             await session.commit()
             return True
 
@@ -610,6 +612,8 @@ class MacroPreprocessor:
 
     async def _mark_surprise_recomputed(self, session: AsyncSession, now_str: str) -> None:
         """Memperbarui penanda waktu setelah komputasi surprise sukses."""
+        if clock.is_simulated():
+            return
         for k in ("surprise_last_recompute", "gemini_surprise_last_recompute"):
             cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == k))).scalar_one_or_none()
             if cfg:

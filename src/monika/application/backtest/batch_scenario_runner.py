@@ -53,25 +53,71 @@ def _execute_single_scenario_worker(
     scenario_data: Dict[str, Any],
     eval_fn_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Isolated worker function executed inside ProcessPoolExecutor."""
+    """Isolated worker function executed inside ProcessPoolExecutor.
+
+    Routes DB-backed scenarios through PointInTimeBacktestEngine; for synthetic tick
+    stress tests, applies MarketFrictionModel and RiskGate drawdown bounds.
+    """
+    import asyncio
+    from datetime import datetime, timezone
+
     start_t = time.monotonic()
     scenario_id = scenario_data.get("scenario_id", "unknown")
     symbol = scenario_data.get("symbol", "XAUUSD")
 
     try:
-        # Standard deterministic backtest logic simulation
-        # Evaluate risk gates, drawdown limits, and price action
         ticks = scenario_data.get("synthetic_ticks") or []
+        if not ticks and scenario_data.get("start_time") and scenario_data.get("end_time"):
+            from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
+
+            start_dt = datetime.fromisoformat(str(scenario_data["start_time"]).replace("Z", "+00:00"))
+            end_dt = datetime.fromisoformat(str(scenario_data["end_time"]).replace("Z", "+00:00"))
+            if start_dt.tzinfo is None:
+                start_dt = start_dt.replace(tzinfo=timezone.utc)
+            if end_dt.tzinfo is None:
+                end_dt = end_dt.replace(tzinfo=timezone.utc)
+            engine = PointInTimeBacktestEngine(
+                start_date=start_dt,
+                end_date=end_dt,
+                symbols=[symbol],
+                settings=scenario_data.get("parameters") or {},
+            )
+            run_rec = asyncio.run(engine.run())
+            duration = int((time.monotonic() - start_t) * 1000)
+            init_eq = float(getattr(run_rec, "initial_equity", 10000.0) or 10000.0)
+            final_eq = float(getattr(run_rec, "final_equity", init_eq) or init_eq)
+            max_dd_pct = float(getattr(run_rec, "max_drawdown_pct", 0.0) or 0.0)
+            res = ScenarioResult(
+                scenario_id=scenario_id,
+                symbol=symbol,
+                status="passed" if max_dd_pct < 10.0 else "vetoed",
+                total_trades=int(getattr(run_rec, "total_trades", 0) or 0),
+                win_rate=float(getattr(run_rec, "win_rate", 0.0) or 0.0),
+                net_pnl_usd=round(final_eq - init_eq, 2),
+                max_drawdown_pct=max_dd_pct,
+                sharpe_ratio=float(getattr(run_rec, "sharpe_ratio", 0.0) or 0.0),
+                risk_violations=0 if max_dd_pct < 10.0 else 1,
+                duration_ms=duration,
+            )
+            return asdict(res)
+
+        from monika.domain.execution.market_friction import default_friction_for_symbol
+
+        friction = default_friction_for_symbol(symbol)
+        spread_drag = float(friction.get("spread_pips", 1.5)) * 0.5
         net_pnl = 0.0
         wins = 0
         trades = len(ticks) if ticks else 1
         max_dd = 0.0
         peak = 0.0
+        pnls: List[float] = []
 
         for t in ticks:
-            delta = float(t.get("price_delta", 0.0))
-            net_pnl += delta
-            if delta > 0:
+            raw_delta = float(t.get("price_delta", 0.0))
+            adj_delta = raw_delta - (spread_drag * 0.01)
+            pnls.append(adj_delta)
+            net_pnl += adj_delta
+            if adj_delta > 0:
                 wins += 1
             if net_pnl > peak:
                 peak = net_pnl
@@ -80,7 +126,6 @@ def _execute_single_scenario_worker(
                 max_dd = dd
 
         duration = int((time.monotonic() - start_t) * 1000)
-        pnls = [float(t.get("price_delta", 0.0)) for t in ticks]
         if len(pnls) >= 2:
             import numpy as np
 
@@ -98,7 +143,7 @@ def _execute_single_scenario_worker(
             status="passed" if max_dd < 500.0 else "vetoed",
             total_trades=trades,
             win_rate=win_rate,
-            net_pnl_usd=net_pnl,
+            net_pnl_usd=round(net_pnl, 2),
             max_drawdown_pct=min(100.0, (max_dd / 10000.0) * 100.0),
             sharpe_ratio=sharpe,
             risk_violations=0 if max_dd < 500.0 else 1,

@@ -11,6 +11,11 @@ from sqlalchemy import select
 
 from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 from monika.core.risk.trailing_math import AI_R_RATCHET_MODE, R_TRAILING_MODES, compute_r_ratchet_stop
+from monika.domain.execution.market_friction import (
+    ASSET_FRICTION_PROFILE,
+    MarketFrictionModel,
+    default_friction_for_symbol,
+)
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
 from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS, get_instrument_spec
 from monika.infrastructure.database.db import get_session
@@ -18,39 +23,8 @@ from monika.infrastructure.database.models import BacktestTrade, PriceOHLCV
 
 logger = logging.getLogger("TradingAgent.OutcomeEvaluator")
 
-# Realistic broker market friction profile across asset classes (FX, Metals, Energy, Crypto, Indices)
-ASSET_FRICTION_PROFILE = {
-    # Major & Minor FX
-    "EURUSD": {"spread_pips": 1.2, "slippage_pips": 0.4},
-    "GBPUSD": {"spread_pips": 1.5, "slippage_pips": 0.5},
-    "USDJPY": {"spread_pips": 1.3, "slippage_pips": 0.4},
-    "AUDUSD": {"spread_pips": 1.4, "slippage_pips": 0.5},
-    "NZDUSD": {"spread_pips": 1.8, "slippage_pips": 0.6},
-    "USDCAD": {"spread_pips": 1.6, "slippage_pips": 0.5},
-    "USDCHF": {"spread_pips": 1.5, "slippage_pips": 0.5},
-    "EURJPY": {"spread_pips": 1.8, "slippage_pips": 0.6},
-    "GBPJPY": {"spread_pips": 2.2, "slippage_pips": 0.8},
-    # Commodities & Metals & Indices
-    "XAUUSD": {"spread_pips": 30.0, "slippage_pips": 10.0},
-    "XAGUSD": {"spread_pips": 3.0, "slippage_pips": 1.5},
-    "XTIUSD": {"spread_pips": 4.0, "slippage_pips": 2.0},
-    "XBRUSD": {"spread_pips": 4.0, "slippage_pips": 2.0},
-    "US500": {"spread_pips": 0.5, "slippage_pips": 0.2},
-    # Crypto (wider spreads + volatility slippage)
-    "BTCUSD": {"spread_pips": 20.0, "slippage_pips": 10.0},
-    "ETHUSD": {"spread_pips": 15.0, "slippage_pips": 8.0},
-    "SOLUSD": {"spread_pips": 12.0, "slippage_pips": 6.0},
-}
 DEFAULT_FRICTION_PROFILE = ASSET_FRICTION_PROFILE
-
-
-def _default_friction_for_symbol(symbol: str, friction_map: Dict[str, Dict[str, float]]) -> Dict[str, float]:
-    sym_u = (symbol or "").upper()
-    if sym_u in friction_map:
-        return friction_map[sym_u]
-    if is_equity_cfd_symbol(sym_u):
-        return {"spread_pips": 2.0, "slippage_pips": 1.0}
-    return {"spread_pips": 1.5, "slippage_pips": 0.5}
+_default_friction_for_symbol = default_friction_for_symbol
 
 
 class OutcomeEvaluator:
@@ -445,6 +419,7 @@ class OutcomeEvaluator:
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
+                        current_sl=cur_sl,
                     )
                     break
                 elif sl_hit:
@@ -456,6 +431,7 @@ class OutcomeEvaluator:
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
+                        current_sl=cur_sl,
                     )
                     break
                 elif tp_hit:
@@ -484,6 +460,7 @@ class OutcomeEvaluator:
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
+                        current_sl=cur_sl,
                     )
                     break
                 elif sl_hit:
@@ -495,6 +472,7 @@ class OutcomeEvaluator:
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
+                        current_sl=cur_sl,
                     )
                     break
                 elif tp_hit:
@@ -599,7 +577,12 @@ class OutcomeEvaluator:
                 from monika.domain.market.swap_estimator import estimate_swap_cost
 
                 holding_hours = max(1.0, (outcome["exit_time"] - trade_entry_time).total_seconds() / 3600.0)
-                lots = getattr(trade, "executed_lots", None) or 0.1
+                raw_lots = getattr(trade, "executed_lots", None)
+                if raw_lots is None or float(raw_lots) <= 0:
+                    raise ValueError(
+                        f"Invalid executed_lots={raw_lots!r} for {trade.symbol} (must be > 0, fail-closed)"
+                    )
+                lots = float(raw_lots)
                 cs = self._get_contract_size(trade.symbol)
                 swap = await estimate_swap_cost(
                     trade.symbol,
@@ -611,11 +594,21 @@ class OutcomeEvaluator:
                     contract_size=cs,
                 )
                 outcome["swap_cost_usd"] = round(swap, 2)
-                # Deduct swap from pnl_usd and update net pnl_pct
                 outcome["pnl_usd"] = round(outcome["pnl_usd"] + swap, 2)
-                notional = float(trade.entry_price or 0.0) * float(lots) * float(cs)
-                if notional > 0:
-                    outcome["pnl_pct"] = round((outcome["pnl_usd"] / notional) * 100.0, 4)
+                entry_equity = getattr(trade, "entry_equity", None)
+                breakdown = MarketFrictionModel.compute_pnl_breakdown(
+                    net_usd=outcome["pnl_usd"],
+                    entry_price=float(trade.entry_price or 0.0),
+                    lots=lots,
+                    contract_size=cs,
+                    entry_equity=float(entry_equity) if entry_equity is not None else None,
+                )
+                outcome["pnl_notional_pct"] = breakdown["pnl_notional_pct"]
+                if breakdown["pnl_equity_pct"] is not None:
+                    outcome["pnl_equity_pct"] = breakdown["pnl_equity_pct"]
+                    outcome["pnl_pct"] = breakdown["pnl_equity_pct"]
+                else:
+                    outcome["pnl_pct"] = breakdown["pnl_notional_pct"]
             except Exception as e:
                 logger.debug(f"Swap estimation failed: {e}")
                 outcome["swap_cost_usd"] = 0.0
@@ -625,47 +618,21 @@ class OutcomeEvaluator:
         return outcome
 
     def _get_session_spread_multiplier(self, dt: datetime) -> float:
-        """
-        Dynamic spread multiplier based on trading session and rollover hours.
-        Rollover (20:55 - 21:30 UTC): 3.5x spread widening
-        Asian session (21:30 - 06:00 UTC): 1.8x spread
-        London/NY overlap (12:00 - 16:00 UTC): 1.0x baseline (maximum liquidity)
-        Other hours: 1.2x
-        """
-        hour = dt.hour
-        minute = dt.minute
-        if (hour == 20 and minute >= 55) or (hour == 21 and minute <= 30):
-            return 3.5
-        if hour >= 21 or hour < 6:
-            return 1.8
-        if 12 <= hour <= 16:
-            return 1.0
-        return 1.2
+        return MarketFrictionModel.session_spread_multiplier(dt)
 
     def _get_volatility_slippage(
         self, bar: PriceOHLCV, base_slippage: float, pip_size: float, atr_pips: Optional[float] = None
     ) -> float:
-        """Dynamic slippage scaling with intraday bar range volatility and ATR."""
         if not bar or pip_size <= 0:
             return base_slippage
-        bar_range_pips = (bar.high - bar.low) / pip_size
-        typical_range_pips = atr_pips if (atr_pips is not None and atr_pips > 0) else 20.0
-        ratio = max(1.0, min(4.0, bar_range_pips / typical_range_pips))
-        return round(base_slippage * ratio, 2)
+        return MarketFrictionModel.volatility_slippage_pips(
+            float(bar.high), float(bar.low), base_slippage, pip_size, atr_pips=atr_pips
+        )
 
     def _get_volatility_spread_multiplier(self, bar: Optional[PriceOHLCV], pip_size: float) -> float:
-        """
-        Dynamic spread widening multiplier based on intraday bar volatility shock.
-        During news events or volatility surges (bar range > 2x typical), market makers widen spreads significantly.
-        """
         if not bar or pip_size <= 0:
             return 1.0
-        bar_range_pips = (bar.high - bar.low) / pip_size
-        typical_range_pips = 20.0
-        if bar_range_pips > typical_range_pips * 2.0:
-            # Spread widens up to 2.5x during extreme volatility shocks
-            return min(2.5, 1.0 + ((bar_range_pips - (typical_range_pips * 2.0)) / (typical_range_pips * 3.0)))
-        return 1.0
+        return MarketFrictionModel.volatility_spread_multiplier(float(bar.high), float(bar.low), pip_size)
 
     def _calculate_outcome(
         self,
@@ -676,6 +643,7 @@ class OutcomeEvaluator:
         bar: Optional[PriceOHLCV] = None,
         apply_costs: Optional[bool] = None,
         atr_pips: Optional[float] = None,
+        current_sl: Optional[float] = None,
     ) -> Dict[str, Any]:
         if apply_costs is None:
             apply_costs = getattr(self, "apply_costs", True)
@@ -684,82 +652,75 @@ class OutcomeEvaluator:
         pip_size = float(getattr(spec, "pip_size", 0.0001) or 0.0001)
         contract_size = self.get_contract_size(trade.symbol)
 
-        # Realistic Weekend Gap Slippage Check (Non-crypto)
+        raw_lots = getattr(trade, "executed_lots", None)
+        if raw_lots is None or float(raw_lots) <= 0:
+            raise ValueError(f"Invalid executed_lots={raw_lots!r} for {trade.symbol} (must be > 0, fail-closed)")
+        lots = float(raw_lots)
+
+        # Realistic Weekend Gap Slippage Check against active cur_sl (Non-crypto)
+        effective_sl = float(current_sl) if current_sl is not None else float(trade.stop_loss)
         if bar and getattr(bar, "open", None) is not None and "BTC" not in trade.symbol and "ETH" not in trade.symbol:
-            # Check if bar opened with gap past stop loss
             if trade.direction.lower() == "buy" and reason in ("sl_hit", "be_sl_hit"):
-                if bar.open < trade.stop_loss:
-                    exit_price = bar.open  # Gapped through SL -> filled at open price
+                if bar.open < effective_sl:
+                    exit_price = bar.open
             elif trade.direction.lower() == "sell" and reason in ("sl_hit", "be_sl_hit"):
-                if bar.open > trade.stop_loss:
-                    exit_price = bar.open  # Gapped through SL -> filled at open price
+                if bar.open > effective_sl:
+                    exit_price = bar.open
 
         if trade.direction.lower() == "buy":
             gross_pnl_pips = (exit_price - trade.entry_price) / pip_size
-            price_delta = exit_price - trade.entry_price
         else:
             gross_pnl_pips = (trade.entry_price - exit_price) / pip_size
-            price_delta = trade.entry_price - exit_price
 
         friction_pips = 0.0
         commission_usd = 0.0
-        lots = getattr(trade, "executed_lots", None) or 0.1
         if apply_costs:
             friction_cfg = _default_friction_for_symbol(trade.symbol, self.friction_profile)
             base_spread = friction_cfg.get("spread_pips", getattr(spec, "stops_level_pips", 1.5) or 1.5)
             base_slippage = friction_cfg.get("slippage_pips", 0.5)
 
-            # Session-aware and volatility-shock spread multiplier
             session_mult = self._get_session_spread_multiplier(exit_time)
             vol_spread_mult = self._get_volatility_spread_multiplier(bar, pip_size) if bar else 1.0
             effective_spread = base_spread * session_mult * vol_spread_mult
 
-            # Volatility-adjusted slippage with ATR
             effective_slippage = (
                 self._get_volatility_slippage(bar, base_slippage, pip_size, atr_pips=atr_pips) if bar else base_slippage
             )
-
-            # Latency model: execution latency delay induces micro-slippage penalty
             latency_slippage_pips = (self.latency_ms / 1000.0) * (base_slippage * 0.2)
-
-            if trade.direction.lower() == "sell" and reason in ("sl_hit", "be_sl_hit", "tp_hit"):
-                # Spread is already factored into Ask-based SL/TP exit trigger
-                friction_pips = effective_slippage + latency_slippage_pips
-            else:
-                friction_pips = effective_spread + effective_slippage + latency_slippage_pips
+            friction_pips = MarketFrictionModel.symmetric_exit_friction_pips(
+                direction=trade.direction,
+                reason=reason,
+                effective_spread=effective_spread,
+                effective_slippage=effective_slippage,
+                latency_slippage_pips=latency_slippage_pips,
+            )
             commission_usd = round(self.commission_per_lot_usd * lots, 2)
 
         net_pnl_pips = gross_pnl_pips - friction_pips
-        friction_price = friction_pips * pip_size
-        net_price_delta = price_delta - friction_price
-
-        # Calculate exact dollar PnL using instrument pip value per lot
-        pip_val = getattr(spec, "pip_value_per_lot", None)
-        if not pip_val or pip_val <= 0:
-            if pip_size > 0 and exit_price > 0:
-                if trade.symbol.endswith("USD"):
-                    pip_val = pip_size * contract_size
-                elif trade.symbol.startswith("USD"):
-                    pip_val = (pip_size * contract_size) / exit_price
-                elif trade.symbol.endswith("JPY"):
-                    # Convert JPY pip value (e.g. 1000 JPY) to USD using approximate rate (~150)
-                    pip_val = (pip_size * contract_size) / 150.0
-                else:
-                    pip_val = 10.0
-            else:
-                pip_val = 10.0
+        pip_val = MarketFrictionModel.pip_value_per_lot(
+            symbol=trade.symbol,
+            pip_size=pip_size,
+            contract_size=contract_size,
+            exit_price=float(exit_price),
+            spec_pip_value=getattr(spec, "pip_value_per_lot", None),
+        )
 
         net_usd = (lots * net_pnl_pips * pip_val) - commission_usd
-        gross_usd = lots * gross_pnl_pips * pip_val
         friction_usd = (lots * friction_pips * pip_val) + commission_usd
 
-        notional = float(trade.entry_price or 0.0) * float(lots) * float(contract_size)
-        if notional > 0:
-            net_pnl_pct = (net_usd / notional) * 100.0
-        elif trade.entry_price > 0:
-            net_pnl_pct = (net_price_delta / trade.entry_price) * 100.0
-        else:
-            net_pnl_pct = 0.0
+        entry_equity = getattr(trade, "entry_equity", None)
+        breakdown = MarketFrictionModel.compute_pnl_breakdown(
+            net_usd=net_usd,
+            entry_price=float(trade.entry_price or 0.0),
+            lots=lots,
+            contract_size=contract_size,
+            entry_equity=float(entry_equity) if entry_equity is not None else None,
+        )
+        net_pnl_pct = (
+            breakdown["pnl_equity_pct"]
+            if breakdown["pnl_equity_pct"] is not None
+            else (breakdown["pnl_notional_pct"] or 0.0)
+        )
 
         norm_exit_time = (
             exit_time.replace(tzinfo=timezone.utc)
@@ -771,8 +732,10 @@ class OutcomeEvaluator:
             "exit_price": exit_price,
             "exit_reason": reason,
             "pnl_pips": round(net_pnl_pips, 1),
-            "pnl_pct": round(net_pnl_pct, 4),
-            "pnl_usd": round(net_usd, 2),
+            "pnl_pct": round(float(net_pnl_pct), 4),
+            "pnl_equity_pct": breakdown["pnl_equity_pct"],
+            "pnl_notional_pct": breakdown["pnl_notional_pct"],
+            "pnl_usd": breakdown["pnl_usd"],
             "friction_pips": round(friction_pips, 1),
             "friction_usd": round(friction_usd, 2),
             "commission_usd": round(commission_usd, 2),

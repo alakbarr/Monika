@@ -91,6 +91,7 @@ def compute_trade_statistics(
         and bool(window_days)
         and float(window_days or 0.0) >= MIN_WINDOW_DAYS_FOR_RELIABILITY
         and std > 1e-12
+        and abs(t_statistic) >= MIN_T_STATISTIC_FOR_EVIDENCE
     )
 
     return {

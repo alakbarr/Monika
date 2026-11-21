@@ -713,6 +713,8 @@
   - `ensure_utc(dt: datetime | None) -> datetime | None`: Ensures datetime is timezone-aware in UTC.
   - `frozen_time(dt: datetime | None)`: Synchronous context manager to freeze simulated time deterministically per task/thread.
   - `async async_frozen_time(dt: datetime | None)`: Asynchronous context manager to freeze simulated time deterministically per coroutine.
+  - `simulated_clock(dt: datetime | None)`: Token-restoring synchronous simulated clock context manager (supports nesting).
+  - `async async_simulated_clock(dt: datetime | None)`: Token-restoring asynchronous simulated clock context manager (supports nesting).
 
 #### `compaction.py` - *Package: monika.core.primitives*
 - **Path**: [`src/monika/core/primitives/compaction.py`](src/monika/core/primitives/compaction.py)
@@ -1171,9 +1173,19 @@
     - `verify(card_data: dict[str, Any]) -> tuple[bool, str]` - *Validates the integrity and signature of a cryptographic run card.*
     - `save(card_data: dict[str, Any], filepath: str) -> str` - *Saves run card dictionary to disk.*
     - `load(filepath: str) -> dict[str, Any]` - *Loads run card dictionary from disk.*
+  - `class CostAssumptions`
+  - `class QuantitativeMetrics`
+  - `class BacktestRunCard`
+    - `compute_verification_hash() -> str` - *Computes deterministic SHA-256 over all non-hash fields.*
+    - `finalize() -> BacktestRunCard` - *Locks and signs the backtest run card.*
+    - `verify() -> bool` - *Verifies that the stored verification_hash matches current fields.*
+    - `to_dict() -> Dict[str, Any]`
+    - `render_markdown() -> str` - *Renders GitHub-flavored markdown report.*
+    - `export(output_dir: Union[str, Path]) -> Tuple[Path, Path]`
 - **Top-Level Functions**:
   - `generate_run_card(settings: dict[str, Any] | None, base_dir: str | None, output_path: str | None) -> dict[str, Any]`: Top-level convenience function.
   - `verify_run_card(card_data: dict[str, Any]) -> tuple[bool, str]`: Top-level convenience function.
+  - `compute_data_fingerprint(data_objects: Sequence[Any]) -> str`: Computes a deterministic SHA-256 hash over OHLCV bars or data records.
 
 #### `sinks.py` - *Abstract Telemetry Sinks for decoupled observability.*
 - **Path**: [`src/monika/core/telemetry/sinks.py`](src/monika/core/telemetry/sinks.py)
@@ -1345,6 +1357,7 @@
 #### `market_calendar.py` - *Pure market-session and exchange holiday calendar helpers.*
 - **Path**: [`src/monika/core/validation/market_calendar.py`](src/monika/core/validation/market_calendar.py)
 - **Top-Level Functions**:
+  - `is_nyse_holiday(d: date) -> bool`: Check standard annual NYSE full-day market holidays.
   - `is_equity_market_closed(dt: datetime) -> bool`: Cek apakah sesi reguler saham AS (NYSE/NASDAQ: 09:30 - 16:00 America/New_York) sedang tutup,
   - `is_forex_market_closed(dt: datetime) -> bool`: Cek apakah pasar Forex/Komoditas sedang tutup (Weekend).
   - `is_market_reopen_window(dt: datetime) -> bool`: Jendela pembukaan kembali pasar Forex (Minggu 22:00 UTC - Senin 04:00 UTC).
@@ -5438,7 +5451,7 @@
 - **Classes**:
   - `class UniversalLiquidityAnalyzer`: Institutional liquidity and debt market analytics calculator.
     - `__init__(session: AsyncSession, router: Optional[Any])`
-    - `async analyze_fed_net_liquidity(lookback_weeks: int) -> Dict[str, Any]` - *Calculates Net Liquidity trajectory and its expected cross-asset market regime.*
+    - `async analyze_fed_net_liquidity(lookback_weeks: int, as_of: Optional[datetime]) -> Dict[str, Any]` - *Calculates Net Liquidity trajectory and its expected cross-asset market regime.*
     - `async analyze_credit_and_funding_stress() -> Dict[str, Any]` - *Evaluates corporate credit spreads (HY OAS) and SOFR overnight rate.*
     - `async analyze_treasury_auction_demand(tenor: str, limit: int) -> Dict[str, Any]` - *Retrieves recent US Treasury debt auctions and inspects tail spread and indirect bidder demand.*
     - `async analyze_ecb_balance_sheet_and_qt(lookback_weeks: int) -> Dict[str, Any]` - *Analyzes European Central Bank (ECB) total balance sheet trend and Quantitative Tightening (QT) progress.*
@@ -8823,7 +8836,7 @@
     - `get_bar_dict(t_idx: int, symbol: str) -> Optional[Dict[str, Any]]`
   - `class MatrixAlignmentEngine`: Pre-aligns multi-instrument time series into unified matrix representations.
     - `align_dataframes(df_dict: Mapping[str, Union[pd.DataFrame, pl.DataFrame]], method: str) -> AlignedMarketMatrix` - *Aligns a dictionary of symbol DataFrames {sym: df} having columns (open, high, low, close, volume).*
-    - `async load_and_align_from_db(session: AsyncSession, symbols: Sequence[str], timeframe: str, ...) -> AlignedMarketMatrix` - *Pulls OHLCV bars directly from the database and aligns them in memory.*
+    - `async load_and_align_from_db(session: AsyncSession, symbols: Sequence[str], timeframe: str, ...) -> AlignedMarketMatrix` - *Pulls point-in-time OHLCV bars directly from the database and aligns them in memory.*
 
 #### `monte_carlo_engine.py` - *Institutional Monte Carlo Stress Tester & Scenario Shock Engine.*
 - **Path**: [`src/monika/application/backtest/monte_carlo_engine.py`](src/monika/application/backtest/monte_carlo_engine.py)
@@ -8883,6 +8896,8 @@
     - `calculate_metrics()` - *Calculates institutional backtesting performance metrics.*
     - `compute_monte_carlo_drawdowns(num_simulations: int) -> Dict[str, float]` - *Runs Monte Carlo trade permutation to estimate 95% and 99% VaR Max Drawdown.*
     - `to_dict() -> Dict[str, Any]` - *Returns comprehensive dictionary of calculated metrics.*
+    - `compute_benchmark_comparison(benchmark_returns: Optional[List[float]], benchmark_symbol: Optional[str]) -> Optional[Dict[str, Any]]` - *Compute benchmark-relative metrics via BenchmarkTracker when benchmark returns exist.*
+    - `build_run_card(strategy_name: str, symbols: List[str], timeframe: str, ...) -> Any` - *Build a signed BacktestRunCard with SHA-256 provenance.*
     - `print_summary()` - *Prints the summary report to console.*
 
 #### `run_card.py` - *Backtesting Run Card Standard & Anti-Tamper Provenance.*
@@ -8939,22 +8954,9 @@
 
 #### `crypto_engine.py` - *Crypto Spot & Perpetual Derivatives Simulation Engine:*
 - **Path**: [`src/monika/application/backtest/engines/crypto_engine.py`](src/monika/application/backtest/engines/crypto_engine.py)
-- **Classes**:
-  - `class CryptoMarketRules`
-  - `class CryptoEngine`: Calculates crypto perpetual execution costs, funding fees, and liquidation.
-    - `calculate_commission(notional_usd: float, is_taker: bool) -> float`
-    - `calculate_funding_payment(notional_usd: float, action: str, funding_rate: float) -> float` - *Calculates 8-hour funding cashflow settlement.*
-    - `check_liquidation(entry_price: float, current_price: float, action: str, ...) -> bool` - *Returns True if position has breached maintenance margin boundary.*
 
 #### `equity_engine.py` - *Cash Equity Simulation Engine:*
 - **Path**: [`src/monika/application/backtest/engines/equity_engine.py`](src/monika/application/backtest/engines/equity_engine.py)
-- **Classes**:
-  - `class EquityMarketRules`
-  - `class EquityEngine`: Calculates exchange execution constraints and settlement rules for stocks.
-    - `quantize_shares(requested_shares: float, allow_odd_lots: bool) -> int`
-    - `can_liquidate_under_t1(purchase_date: date, current_date: date, allow_day_trading: bool) -> bool` - *Enforces T+1 settlement hold unless day trading/CFD mode is permitted.*
-    - `calculate_regulatory_fees(notional_usd: float, shares: int, is_sell: bool) -> float` - *Calculates SEC Section 31 and FINRA TAF transaction fees upon sale.*
-    - `calculate_short_borrow_cost(notional_usd: float, days_held: float, annual_borrow_rate: float) -> float` - *Calculates short borrow fee charged against overnight short positions.*
 
 #### `forex_engine.py` - *Foreign Exchange (FX) Simulation Engine:*
 - **Path**: [`src/monika/application/backtest/engines/forex_engine.py`](src/monika/application/backtest/engines/forex_engine.py)
@@ -8967,11 +8969,6 @@
 
 #### `futures_engine.py` - *Futures Exchange Simulation Engine:*
 - **Path**: [`src/monika/application/backtest/engines/futures_engine.py`](src/monika/application/backtest/engines/futures_engine.py)
-- **Classes**:
-  - `class FuturesContractSpec`
-  - `class FuturesEngine`: Calculates contract multipliers, margin requirements, and mark-to-market PnL.
-    - `get_spec(symbol: str) -> FuturesContractSpec`
-    - `calculate_dollar_pnl(symbol: str, entry_price: float, exit_price: float, ...) -> float`
 
 ### Folder: `src/monika/application/benchmark` <a id="folder-srcmonikaapplicationbenchmark"></a>
 
