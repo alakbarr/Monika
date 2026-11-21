@@ -150,15 +150,9 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
             if len(args) > 1 and args[1].strip().isdigit():
                 days = int(args[1].strip())
 
-        from monika.application.analysis.tools.handlers.macro_tools import handle_get_weekly_macro_summary
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        async with get_session() as session:
-            res = await handle_get_weekly_macro_summary(
-                {"days_ahead": days, "currencies": curr},
-                session=session,
-                settings=self.settings,
-            )
+        res = await TelegramCommandService.get_weekly_macro_summary(days, curr, self.settings)
         text = res.get("formatted_summary") or "[ FAILED ] Tidak dapat menyusun ringkasan makro mingguan."
         await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
 
@@ -254,23 +248,11 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         tf = args[1].strip().upper() if len(args) > 1 else "H1"
 
         try:
-            from sqlalchemy import select
-
             from monika.application.analytics.chart_generator import generate_candlestick_chart_async
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import PriceOHLCV
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            rows = []
-            async with get_session() as session:
-                stmt = (
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == tf)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(80)
-                )
-                db_rows = (await session.execute(stmt)).scalars().all()
-                if db_rows:
-                    rows = list(reversed(db_rows))
+            ohlcv_res = await TelegramCommandService.get_ohlcv_and_smc_data(sym, tf, include_smc=False, limit=80)
+            rows = list(ohlcv_res.get("rows") or [])
 
             if not rows and self.execution_service and hasattr(self.execution_service, "mt5_client"):
                 client = self.execution_service.mt5_client
@@ -322,47 +304,13 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         tf = args[1].strip().upper() if len(args) > 1 else "H1"
 
         try:
-            from sqlalchemy import select
-
             from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import FVGZone, OrderBlock, PriceOHLCV
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            rows = []
-            fvg_list = []
-            ob_list = []
-            async with get_session() as session:
-                stmt = (
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == tf)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(80)
-                )
-                db_rows = (await session.execute(stmt)).scalars().all()
-                if db_rows:
-                    rows = list(reversed(db_rows))
-
-                # FVGs for requested timeframe
-                fvg_stmt = (
-                    select(FVGZone)
-                    .where(FVGZone.symbol == sym, FVGZone.timeframe == tf)
-                    .order_by(FVGZone.formed_at.desc())
-                    .limit(10)
-                )
-                fvg_rows = (await session.execute(fvg_stmt)).scalars().all()
-                for f in fvg_rows:
-                    fvg_list.append({"top": float(f.gap_high), "bottom": float(f.gap_low), "type": f.direction})
-
-                # Order Blocks for requested timeframe
-                ob_stmt = (
-                    select(OrderBlock)
-                    .where(OrderBlock.symbol == sym, OrderBlock.timeframe == tf)
-                    .order_by(OrderBlock.formed_at.desc())
-                    .limit(10)
-                )
-                ob_rows = (await session.execute(ob_stmt)).scalars().all()
-                for o in ob_rows:
-                    ob_list.append({"high": float(o.price_high), "low": float(o.price_low), "type": o.direction})
+            smc_res = await TelegramCommandService.get_ohlcv_and_smc_data(sym, tf, include_smc=True, limit=80)
+            rows = list(smc_res.get("rows") or [])
+            fvg_list = list(smc_res.get("fvg_list") or [])
+            ob_list = list(smc_res.get("ob_list") or [])
 
             if not rows or len(rows) < 2:
                 await update.message.reply_text(
@@ -475,24 +423,11 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
 
         try:
             import pandas as pd
-            from sqlalchemy import select
 
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import PriceOHLCV
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            async with get_session() as session:
-                rows = (
-                    (
-                        await session.execute(
-                            select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == tf)
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(100)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+            ohlcv_res = await TelegramCommandService.get_ohlcv_and_smc_data(sym, tf, include_smc=False, limit=100)
+            rows = list(ohlcv_res.get("rows") or [])
 
             if not rows:
                 await update.message.reply_text(
@@ -501,7 +436,6 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
                 )
                 return
 
-            rows = list(reversed(rows))
             df = pd.DataFrame(
                 [
                     {
@@ -569,7 +503,7 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         username = update.effective_user.username
         args = ctx.args or []
 
-        from monika.interfaces.gateway.pairing import get_pairing_manager
+        from monika.application.services.pairing_service import get_pairing_manager
 
         mgr = get_pairing_manager()
 
@@ -611,23 +545,9 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_unauthorized(update)
         await update.message.chat.send_action(ChatAction.TYPING)
 
-        from sqlalchemy import or_, select
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        import monika.core.primitives.clock as clock
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import UserMarketIntel
-
-        now = clock.now()
-        async with get_session() as session:
-            stmt = (
-                select(UserMarketIntel)
-                .where(
-                    UserMarketIntel.is_active == True,
-                    or_(UserMarketIntel.expires_at.is_(None), UserMarketIntel.expires_at > now),
-                )
-                .order_by(UserMarketIntel.created_at.desc())
-            )
-            records = (await session.execute(stmt)).scalars().all()
+        records = await TelegramCommandService.get_active_market_intel()
 
         if not records:
             await update.message.reply_text(
@@ -671,31 +591,16 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
             return
 
         intel_id = int(ctx.args[0].strip())
-        from sqlalchemy import select
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import ActivityLog, UserMarketIntel
-
-        async with get_session() as session:
-            stmt = select(UserMarketIntel).where(UserMarketIntel.id == intel_id)
-            intel = (await session.execute(stmt)).scalar_one_or_none()
-            if not intel:
-                await update.message.reply_text(f"[GAGAL] Market Intelligence #{intel_id} tidak ditemukan.")
-                return
-            if not intel.is_active:
-                await update.message.reply_text(f"[INFORMASI] Market Intelligence #{intel_id} sudah tidak aktif.")
-                return
-
-            intel.is_active = False
-            user_id_str = str(update.effective_user.id) if update.effective_user else "unknown"
-            session.add(
-                ActivityLog(
-                    category="intel",
-                    description=f"Market Intelligence #{intel_id} deactivated via /archive_intel by user {user_id_str}",
-                    actor="telegram_bot",
-                )
-            )
-            await session.commit()
+        user_id_str = str(update.effective_user.id) if update.effective_user else "unknown"
+        status = await TelegramCommandService.archive_market_intel(intel_id, user_id_str)
+        if status == "not_found":
+            await update.message.reply_text(f"[GAGAL] Market Intelligence #{intel_id} tidak ditemukan.")
+            return
+        if status == "already_inactive":
+            await update.message.reply_text(f"[INFORMASI] Market Intelligence #{intel_id} sudah tidak aktif.")
+            return
 
         await update.message.reply_text(
             f"[BERHASIL] Market Intelligence *#{intel_id}* berhasil dinonaktifkan.", parse_mode=ParseMode.MARKDOWN
@@ -713,34 +618,15 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
             f"[TELUSURI] Menganalisis rezim pasar untuk *{symbol}*...", parse_mode=ParseMode.MARKDOWN
         )
 
-        from sqlalchemy import desc, select
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import FundamentalBrief, VIXData
-
-        async with get_session() as session:
-            try:
-                regime_data = await classify_market_regime(session, symbol, settings=self.settings)
-                final_regime = regime_data.get("regime", "UNKNOWN")
-                quality = regime_data.get("composite_quality", 0.0)
-                adx = regime_data.get("adx")
-                vol_ratio = regime_data.get("vol_ratio")
-            except Exception as e:
-                final_regime = f"Calculated ({e})"
-                quality = 0.0
-                adx = None
-                vol_ratio = None
-
-            vix_row = (
-                await session.execute(select(VIXData).order_by(desc(VIXData.date)).limit(1))
-            ).scalar_one_or_none()
-            vix_val = vix_row.close if vix_row else None
-
-            brief_row = (
-                await session.execute(select(FundamentalBrief).order_by(desc(FundamentalBrief.generated_at)).limit(1))
-            ).scalar_one_or_none()
-            macro_sentiment = (brief_row.risk_sentiment or "neutral") if brief_row else "neutral"
+        snap = await TelegramCommandService.get_regime_snapshot(symbol, self.settings)
+        final_regime = snap.get("regime", "UNKNOWN")
+        quality = snap.get("quality", 0.0)
+        adx = snap.get("adx")
+        vol_ratio = snap.get("vol_ratio")
+        vix_val = snap.get("vix_val")
+        macro_sentiment = snap.get("macro_sentiment", "neutral")
 
         vix_str = f"{vix_val:.2f}" if vix_val is not None else "N/A"
         lines = [
@@ -888,49 +774,36 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
 
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import AsyncSessionLocal
-        from monika.infrastructure.database.models import EconomicCalendar
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         currency = ctx.args[0].upper() if ctx.args else None
-        now = datetime.now(timezone.utc)
-        until = now + timedelta(hours=36)
 
         try:
-            async with AsyncSessionLocal() as session:
-                q = select(EconomicCalendar).where(
-                    EconomicCalendar.event_time >= now - timedelta(hours=2), EconomicCalendar.event_time <= until
+            events = await TelegramCommandService.get_upcoming_calendar_36h(currency)
+            if not events:
+                filter_txt = f" untuk {currency}" if currency else ""
+                await update.message.reply_text(
+                    f"[INFORMASI] Tidak ada event kalender signifikan dalam 36 jam ke depan{filter_txt}."
                 )
-                if currency:
-                    q = q.where(EconomicCalendar.currency.contains(currency))
-                q = q.order_by(EconomicCalendar.event_time.asc()).limit(15)
-                events = (await session.execute(q)).scalars().all()
+                return
 
-                if not events:
-                    filter_txt = f" untuk {currency}" if currency else ""
-                    await update.message.reply_text(
-                        f"[INFORMASI] Tidak ada event kalender signifikan dalam 36 jam ke depan{filter_txt}."
-                    )
-                    return
+            lines = ["[KALENDER] <b>Jadwal Kalender Ekonomi Makro (Next 36h):</b>\n"]
+            for e in events:
+                impact_emoji = (
+                    "[KRITIS]"
+                    if (e.impact or "").lower() == "high"
+                    else "[WASPADA]"
+                    if (e.impact or "").lower() == "medium"
+                    else "[NONAKTIF]"
+                )
+                t_str = e.event_time.strftime("%d %b %H:%M UTC") if e.event_time else "TBD"
+                act = f" | Act: {e.actual}" if e.actual else ""
+                fcst = f" | Fct: {e.forecast}" if e.forecast else ""
+                lines.append(
+                    f"{impact_emoji} <b>[{e.currency}]</b> {e.event_name}\n   [WAKTU] <code>{t_str}</code>{fcst}{act}"
+                )
 
-                lines = ["[KALENDER] <b>Jadwal Kalender Ekonomi Makro (Next 36h):</b>\n"]
-                for e in events:
-                    impact_emoji = (
-                        "[KRITIS]"
-                        if (e.impact or "").lower() == "high"
-                        else "[WASPADA]"
-                        if (e.impact or "").lower() == "medium"
-                        else "[NONAKTIF]"
-                    )
-                    t_str = e.event_time.strftime("%d %b %H:%M UTC") if e.event_time else "TBD"
-                    act = f" | Act: {e.actual}" if e.actual else ""
-                    fcst = f" | Fct: {e.forecast}" if e.forecast else ""
-                    lines.append(
-                        f"{impact_emoji} <b>[{e.currency}]</b> {e.event_name}\n   [WAKTU] <code>{t_str}</code>{fcst}{act}"
-                    )
-
-                await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+            await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
         except Exception as e:
             logger.error(f"Error fetching calendar: {e}", exc_info=True)
             await update.message.reply_text(f"[GAGAL] Gagal memuat kalender ekonomi: {e}")

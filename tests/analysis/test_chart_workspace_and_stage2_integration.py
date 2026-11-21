@@ -748,14 +748,15 @@ async def test_fastapi_chart_config_and_workspace_endpoints() -> None:
         mock_req.state.role = Role.VIEWER
         mock_req.state.is_localhost = False
 
-        # 1. GET /api/v1/market/chart-config
+        # 1. GET /api/v1/market/chart-config (VIEWER allowed)
         bundle_resp = await get_chart_workspace_config_bundle(request=mock_req, session=session)
         assert "global" in bundle_resp
         assert "symbols" in bundle_resp
         assert "presets" in bundle_resp
         assert "updated_at" in bundle_resp
 
-        # 2. PUT /api/v1/market/chart-config (save XAUUSD override)
+        # 2. PUT /api/v1/market/chart-config requires OPERATOR (save XAUUSD override)
+        mock_req.state.role = Role.OPERATOR
         save_req = ChartConfigSaveRequest(
             scope="symbol",
             symbol="XAUUSD",

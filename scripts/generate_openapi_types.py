@@ -26,10 +26,11 @@ sys.path.insert(0, str(ROOT_DIR / "src"))
 
 
 def get_openapi_spec() -> Dict[str, Any]:
-    """Import FastAPI app and generate OpenAPI dictionary."""
+    """Import FastAPI app via unified composition root and generate OpenAPI dictionary."""
     os.environ["FASTAPI_DOCS_DISABLE"] = "false"
-    from monika.interfaces.dashboard.api import app
+    from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 
+    app = assemble_unified_dashboard_app()
     return app.openapi()
 
 

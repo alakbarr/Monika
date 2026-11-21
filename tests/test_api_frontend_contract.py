@@ -23,7 +23,9 @@ from typing import Any, Set
 import pytest
 from fastapi.routing import APIRoute
 
-from monika.interfaces.dashboard.api import app
+from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
+
+app = assemble_unified_dashboard_app()
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 API_TS_PATH = ROOT_DIR / "frontend" / "src" / "lib" / "api.ts"

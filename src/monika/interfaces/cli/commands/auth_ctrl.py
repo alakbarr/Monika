@@ -41,26 +41,14 @@ from monika.interfaces.cli.theme import (
 
 if TYPE_CHECKING:
     from monika.core.security.credential_vault import vault
-    from monika.infrastructure.auth import (
-        DEFAULT_ANTIGRAVITY_PROXY_URL,
-        check_antigravity_bridge_health,
-        clear_oauth_accounts,
-        delete_oauth_tokens,
-        exchange_codex_code,
-        find_agy_binary,
-        get_antigravity_home,
-        get_codex_cli_auth_path,
-        get_oauth_accounts,
-        get_oauth_tokens,
-        get_token_expiry_timestamp,
-        is_antigravity_installed,
-        is_token_expiring,
-        poll_codex_authorization,
-        probe_agy_cli_auth_status,
-        read_codex_cli_credentials,
-        request_codex_device_code,
-        save_oauth_tokens,
-    )
+
+DEFAULT_ANTIGRAVITY_PROXY_URL = "http://127.0.0.1:8787"
+
+
+def _get_auth() -> Any:
+    from monika.application.services.cli_runtime_service import CliRuntimeService
+
+    return CliRuntimeService.get_auth_module()
 
 
 def _ensure_auth_imported() -> None:
@@ -71,30 +59,74 @@ def _ensure_auth_imported() -> None:
         from monika.core.security.credential_vault import vault
 
         globals()["vault"] = vault
-    import monika.infrastructure.auth as _auth
 
-    for attr in [
-        "DEFAULT_ANTIGRAVITY_PROXY_URL",
-        "check_antigravity_bridge_health",
-        "clear_oauth_accounts",
-        "delete_oauth_tokens",
-        "exchange_codex_code",
-        "find_agy_binary",
-        "get_antigravity_home",
-        "get_codex_cli_auth_path",
-        "get_oauth_accounts",
-        "get_oauth_tokens",
-        "get_token_expiry_timestamp",
-        "is_antigravity_installed",
-        "is_token_expiring",
-        "poll_codex_authorization",
-        "probe_agy_cli_auth_status",
-        "read_codex_cli_credentials",
-        "request_codex_device_code",
-        "save_oauth_tokens",
-    ]:
-        if hasattr(_auth, attr) and attr not in globals():
-            globals()[attr] = getattr(_auth, attr)
+
+def check_antigravity_bridge_health(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().check_antigravity_bridge_health(*args, **kwargs)
+
+
+def clear_oauth_accounts(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().clear_oauth_accounts(*args, **kwargs)
+
+
+def delete_oauth_tokens(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().delete_oauth_tokens(*args, **kwargs)
+
+
+def exchange_codex_code(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().exchange_codex_code(*args, **kwargs)
+
+
+def find_agy_binary(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().find_agy_binary(*args, **kwargs)
+
+
+def get_antigravity_home(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().get_antigravity_home(*args, **kwargs)
+
+
+def get_codex_cli_auth_path(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().get_codex_cli_auth_path(*args, **kwargs)
+
+
+def get_oauth_accounts(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().get_oauth_accounts(*args, **kwargs)
+
+
+def get_oauth_tokens(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().get_oauth_tokens(*args, **kwargs)
+
+
+def get_token_expiry_timestamp(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().get_token_expiry_timestamp(*args, **kwargs)
+
+
+def is_antigravity_installed(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().is_antigravity_installed(*args, **kwargs)
+
+
+def is_token_expiring(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().is_token_expiring(*args, **kwargs)
+
+
+def poll_codex_authorization(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().poll_codex_authorization(*args, **kwargs)
+
+
+def probe_agy_cli_auth_status(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().probe_agy_cli_auth_status(*args, **kwargs)
+
+
+def read_codex_cli_credentials(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().read_codex_cli_credentials(*args, **kwargs)
+
+
+def request_codex_device_code(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().request_codex_device_code(*args, **kwargs)
+
+
+def save_oauth_tokens(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().save_oauth_tokens(*args, **kwargs)
 
 
 def __getattr__(name: str) -> Any:

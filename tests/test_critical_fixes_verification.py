@@ -49,7 +49,7 @@ def test_backtest_rbac_protection(client):
             assert res_post_ok.json()["status"] == "queued"
 
         # 3. Viewer CAN access read endpoints
-        with patch("monika.interfaces.dashboard.routes.backtest.get_session") as mock_get_sess:
+        with patch("monika.infrastructure.database.db.get_session") as mock_get_sess:
             mock_sess = create_mock_async_session()
             mock_get_sess.return_value.__aenter__.return_value = mock_sess
 

@@ -20,7 +20,7 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
 from monika.interfaces.telegram.base import _TelegramBotMixinBase
-from monika.interfaces.telegram.sanitizer import sanitize_telegram_html
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 
 logger = logging.getLogger(__name__)
 
@@ -136,14 +136,11 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
         await update.message.chat.send_action(ChatAction.TYPING)
 
         try:
-            from monika.infrastructure.database.cost_tracker import CostTracker
-            from monika.infrastructure.database.db import get_session
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            async with get_session() as session:
-                b_stat = await CostTracker.check_and_update_budget_status(session, self.settings)
-                rolling = await CostTracker.get_rolling_7day_cost(session)
-                budget = b_stat["monthly_budget"]
-                daily_budget = b_stat["daily_budget"]
+            b_stat, rolling = await TelegramCommandService.get_cost_report(self.settings)
+            budget = b_stat["monthly_budget"]
+            daily_budget = b_stat["daily_budget"]
 
             text = (
                 f"[SALDO] *API Cost Report*\n\n"
@@ -178,76 +175,9 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
         await update.message.chat.send_action(ChatAction.TYPING)
 
         try:
-            import json as _json
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            from sqlalchemy import select
-
-            from monika.application.analytics.agent_performance_monitor import get_currency_confidence_ceiling
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import SystemConfig
-
-            async with get_session() as session:
-                cal_cfg = (
-                    await session.execute(
-                        select(SystemConfig).where(SystemConfig.key == "news_tier_calibration_directives")
-                    )
-                ).scalar_one_or_none()
-
-                lines = [f"[KONFIGURASI] *System Calibration States*"]
-                if cal_cfg and cal_cfg.value:
-                    cal_data = _json.loads(cal_cfg.value)
-                    if cal_data:
-                        lines.append("\n[BERITA] *News Directives:*")
-                        for k, v in cal_data.items():
-                            lines.append(f"• `{k}`: {v}")
-
-                ceilings = await get_currency_confidence_ceiling(session, days_back=30)
-                if ceilings:
-                    lines.append("\n[TARGET] *Confidence Ceilings:*")
-                    for cur, cap in ceilings.items():
-                        lines.append(f"• `{cur}`: Max {cap}")
-
-                from monika.application.protocol.enhanced_cds import get_cds_thresholds_async
-
-                cds_thr = await get_cds_thresholds_async(session, self.settings)
-                lines.append("\n[ANALISIS] *SSVP CDS Thresholds:*")
-                for k, v in cds_thr.items():
-                    lines.append(f"• `{k}`: {v}")
-
-                from monika.application.analytics.specialist_tracker import compute_specialist_reliability
-
-                spec_rel = await compute_specialist_reliability(session)
-                if spec_rel.get("specialists"):
-                    lines.append("\n[OPERATOR]‍[PORTOFOLIO] *Specialist Trust Weights:*")
-                    for name, d in spec_rel["specialists"].items():
-                        flag = " [PERINGATAN] CHRONIC" if d.get("chronically_unreliable") else ""
-                        lines.append(
-                            f"• `{name}`: {d['trust_weight']} (acc={d['accuracy_pct']}%, n={d['total']}){flag}"
-                        )
-
-                infl_cfg = (
-                    await session.execute(
-                        select(SystemConfig).where(SystemConfig.key == "score_inflation_correction_threshold")
-                    )
-                ).scalar_one_or_none()
-                if infl_cfg and infl_cfg.value:
-                    infl_data = _json.loads(infl_cfg.value)
-                    lines.append(
-                        f"\n[LAPORAN] *Score Inflation Correction:* threshold={infl_data.get('threshold')} (set {infl_data.get('set_at', '')[:10]})"
-                    )
-
-                try:
-                    from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
-
-                    cal_rep = await compute_confidence_calibration(session)
-                    brier = cal_rep.get("brier_score")
-                    ece = cal_rep.get("ece")
-                    if brier is not None:
-                        ece_str = f", ECE={ece:.4f}" if ece is not None else ""
-                        lines.append(f"\n[TARGET] *Confidence Calibration:* Brier={brier:.4f}{ece_str}")
-                except Exception:
-                    pass
-
+            lines = await TelegramCommandService.get_calibration_lines(self.settings)
             text = "\n".join(lines) if len(lines) > 1 else "No active calibration directives."
             await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
         except Exception as e:
@@ -258,20 +188,11 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
             return
         if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
-        from monika.application.analytics.analysis_tracker import (
-            compute_factor_effectiveness,
-            get_direction_accuracy_report,
-        )
-        from monika.application.analytics.paper_tracker import PaperTracker
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         await update.message.reply_text("[MEMPROSES] Menghitung edge assessment... (bisa memakan waktu beberapa detik)")
 
-        async with get_session() as session:
-            dir_acc = await get_direction_accuracy_report(session, 14)
-            factors = await compute_factor_effectiveness(session, 30)
-            tracker = PaperTracker()
-            stats = await tracker.get_statistics(session)
+        stats, dir_acc, factors = await TelegramCommandService.get_edge_assessment()
 
         msg = "[LAPORAN] *EDGE ASSESSMENT*\n\n"
         msg += f"• *Win Rate (Paper):* {stats.get('win_rate_pct', 0)}% (Total: {stats.get('total_trades', 0)})\n"
@@ -310,18 +231,12 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_unauthorized(update)
         await update.message.chat.send_action(ChatAction.TYPING)
 
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import Position
+        from monika.application.services.telegram_command_service import TelegramCommandService
         from monika.interfaces.telegram.message_formatter import format_positions_slip
 
         positions = []
         try:
-            from monika.application.services.portfolio_service import PortfolioService
-
-            async with get_session() as session:
-                positions = await PortfolioService.get_open_positions(session)
+            positions = await TelegramCommandService.get_open_positions()
         except Exception as e:
             await update.message.reply_text(f"[ GAGAL ] Error: {e}")
             return
@@ -478,33 +393,27 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
             parse_mode=ParseMode.MARKDOWN,
         )
 
-        from monika.application.graph.nodes.debate.subgraph import DebateOrchestrator
-        from monika.application.analysis.prefetch.pipeline import prefetch_pipeline
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         try:
-            async with get_session() as session:
-                market_data = await prefetch_pipeline.get_market_context(symbol, session=session)
-                orchestrator = DebateOrchestrator(self.settings)
-                result = await orchestrator.run_symbol_debate(symbol, market_data=market_data, session=session)
+            result = await TelegramCommandService.run_debate(symbol, self.settings)
+            decision = result.get("decision", "WAIT").upper()
+            confidence = result.get("confidence", 0.0)
+            rationale = result.get("rationale", "-")
+            bull_arg = result.get("bull_summary", "-")
+            bear_arg = result.get("bear_summary", "-")
 
-                decision = result.get("decision", "WAIT").upper()
-                confidence = result.get("confidence", 0.0)
-                rationale = result.get("rationale", "-")
-                bull_arg = result.get("bull_summary", "-")
-                bear_arg = result.get("bear_summary", "-")
-
-                text = (
-                    f"[DEBAT] *HASIL MULTI-AGENT DEBATE: {symbol}*\n"
-                    f"━━━━━━━━━━━━━━━━━━━━\n"
-                    f"[HASIL] *Keputusan Judge:* `{decision}` (Conf: `{confidence:.1%}`)\n\n"
-                    f"[BULL] *Bull Thesis:*\n_{bull_arg[:300]}_\n\n"
-                    f"[BEAR] *Bear Thesis:*\n_{bear_arg[:300]}_\n\n"
-                    f"[ARBITRASE] *Rationale:*\n{rationale[:400]}\n"
-                    f"━━━━━━━━━━━━━━━━━━━━"
-                )
-                for chunk in self._chunk_text(text):
-                    await update.message.reply_text(chunk, parse_mode=ParseMode.MARKDOWN)
+            text = (
+                f"[DEBAT] *HASIL MULTI-AGENT DEBATE: {symbol}*\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"[HASIL] *Keputusan Judge:* `{decision}` (Conf: `{confidence:.1%}`)\n\n"
+                f"[BULL] *Bull Thesis:*\n_{bull_arg[:300]}_\n\n"
+                f"[BEAR] *Bear Thesis:*\n_{bear_arg[:300]}_\n\n"
+                f"[ARBITRASE] *Rationale:*\n{rationale[:400]}\n"
+                f"━━━━━━━━━━━━━━━━━━━━"
+            )
+            for chunk in self._chunk_text(text):
+                await update.message.reply_text(chunk, parse_mode=ParseMode.MARKDOWN)
         except Exception as e:
             logger.error(f"Error handling /debate: {e}", exc_info=True)
             await update.message.reply_text(f"[GAGAL] Error menjalankan debate: {e}")
@@ -516,63 +425,50 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
         if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
 
-        from sqlalchemy import desc, select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import AssetAnalysis, Position
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         ticket_arg = int(ctx.args[0]) if ctx.args and ctx.args[0].isdigit() else None
+        audit_data = await TelegramCommandService.get_audit_trail(ticket=ticket_arg)
 
-        from monika.infrastructure.database.repositories import PositionRepository
-
-        async with get_session() as session:
-            pos_repo = PositionRepository(session)
-            if ticket_arg:
-                pos = await pos_repo.get_by_ticket(ticket_arg)
-
-                if not pos:
-                    await update.message.reply_text(f"[GAGAL] Posisi dengan ticket *#{ticket_arg}* tidak ditemukan.")
-                    return
-
-                analysis = None
-                if pos.analysis_id:
-                    analysis = await session.get(AssetAnalysis, pos.analysis_id)
-
-                lines = [
-                    f"[LOG] *Audit Trail — Ticket #{ticket_arg}*",
-                    f"• Simbol: `{pos.symbol}` | Side: `{pos.direction}` | Lot: `{pos.volume}`",
-                    f"• Entry: `{pos.entry_price}` | SL: `{pos.sl}` | TP: `{pos.tp}`",
-                    f"• Status: `{pos.status}` | PnL: `${pos.pnl:,.2f}`"
-                    if pos.pnl is not None
-                    else f"• Status: `{pos.status}`",
-                    f"• Waktu Buka: `{pos.opened_at.strftime('%Y-%m-%d %H:%M:%S UTC')}`" if pos.opened_at else "",
-                ]
-                if analysis:
-                    lines.extend(
-                        [
-                            f"\n[KEYAKINAN] *AI Reasoning:*",
-                            f"• Confluence Score: `{analysis.confluence_score}`",
-                            f"• Confidence: `{analysis.confidence:.0%}`",
-                            f"• Regime: `{analysis.market_regime_at_analysis or 'N/A'}`",
-                            f"• Rasional: _{analysis.rationale[:250]}..._" if analysis.rationale else "",
-                        ]
-                    )
-                await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
-            else:
-                positions = await pos_repo.get_recent_positions(limit=5)
-
-                if not positions:
-                    await update.message.reply_text("[INFORMASI] Belum ada riwayat posisi untuk diaudit.")
-                    return
-
-                lines = ["[LOG] *Audit 5 Posisi Terakhir:*"]
-                for p in positions:
-                    pnl_str = f"+${p.pnl:,.2f}" if p.pnl and p.pnl >= 0 else f"-${abs(p.pnl or 0):,.2f}"
-                    lines.append(
-                        f"• `#{p.mt5_ticket or p.id}` {p.symbol} {p.direction} {p.volume}L — {p.status} ({pnl_str})"
-                    )
-                lines.append("\nKetik `/audit <ticket>` untuk detail lengkap satu posisi.")
-                await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+        if ticket_arg:
+            if not audit_data["found"]:
+                await update.message.reply_text(f"[GAGAL] Posisi dengan ticket *#{ticket_arg}* tidak ditemukan.")
+                return
+            pos = audit_data["pos"]
+            analysis = audit_data["analysis"]
+            lines = [
+                f"[LOG] *Audit Trail — Ticket #{ticket_arg}*",
+                f"• Simbol: `{pos.symbol}` | Side: `{pos.direction}` | Lot: `{pos.volume}`",
+                f"• Entry: `{pos.entry_price}` | SL: `{pos.sl}` | TP: `{pos.tp}`",
+                f"• Status: `{pos.status}` | PnL: `${pos.pnl:,.2f}`"
+                if pos.pnl is not None
+                else f"• Status: `{pos.status}`",
+                f"• Waktu Buka: `{pos.opened_at.strftime('%Y-%m-%d %H:%M:%S UTC')}`" if pos.opened_at else "",
+            ]
+            if analysis:
+                lines.extend(
+                    [
+                        f"\n[KEYAKINAN] *AI Reasoning:*",
+                        f"• Confluence Score: `{analysis.confluence_score}`",
+                        f"• Confidence: `{analysis.confidence:.0%}`",
+                        f"• Regime: `{analysis.market_regime_at_analysis or 'N/A'}`",
+                        f"• Rasional: _{analysis.rationale[:250]}..._" if analysis.rationale else "",
+                    ]
+                )
+            await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+        else:
+            positions = audit_data.get("positions", [])
+            if not positions:
+                await update.message.reply_text("[INFORMASI] Belum ada riwayat posisi untuk diaudit.")
+                return
+            lines = ["[LOG] *Audit 5 Posisi Terakhir:*"]
+            for p in positions:
+                pnl_str = f"+${p.pnl:,.2f}" if p.pnl and p.pnl >= 0 else f"-${abs(p.pnl or 0):,.2f}"
+                lines.append(
+                    f"• `#{p.mt5_ticket or p.id}` {p.symbol} {p.direction} {p.volume}L — {p.status} ({pnl_str})"
+                )
+            lines.append("\nKetik `/audit <ticket>` untuk detail lengkap satu posisi.")
+            await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
 
     async def _cmd_tearsheet(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
@@ -588,38 +484,11 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
             except ValueError:
                 days = 30
 
-        from sqlalchemy import select
-
+        from monika.application.services.telegram_command_service import TelegramCommandService
         from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import PaperTradeRecord, Position
-
-        since = datetime.now(timezone.utc) - timedelta(days=days)
 
         try:
-            async with get_session() as session:
-                trades = (
-                    (
-                        await session.execute(
-                            select(PaperTradeRecord)
-                            .where(PaperTradeRecord.status == "closed")
-                            .where(PaperTradeRecord.closed_at >= since)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-
-                if not trades:
-                    trades = (
-                        (
-                            await session.execute(
-                                select(Position).where(Position.status == "closed").where(Position.closed_at >= since)
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
+            trades = await TelegramCommandService.get_tearsheet_trades(days=days)
 
             if not trades:
                 await update.message.reply_text(f"[INFORMASI] Belum ada trade closed dalam {days} hari terakhir.")

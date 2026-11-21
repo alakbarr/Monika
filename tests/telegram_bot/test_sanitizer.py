@@ -4,7 +4,7 @@
 # ==============================================================================
 
 import pytest
-from monika.interfaces.telegram.sanitizer import strip_emojis_and_emoticons, sanitize_telegram_html
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html, strip_emojis_and_emoticons
 
 
 def test_strip_unicode_emojis():

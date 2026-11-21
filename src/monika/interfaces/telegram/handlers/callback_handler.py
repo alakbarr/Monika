@@ -93,16 +93,13 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             if not stored or time.time() > stored.get("expires", 0):
                 await query.edit_message_text("[PERINGATAN] Confirmation expired or invalid.")
                 return
-            from monika.application.analytics.paper_tracker import PaperTracker
-            from monika.infrastructure.database.db import get_session
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            tracker = PaperTracker(self.settings)
-            async with get_session() as session:
-                cleared = await tracker.unsuspend_all(session)
-                if cleared:
-                    await query.edit_message_text(f"[ OK ] Berhasil membuka blokir semua simbol: {', '.join(cleared)}")
-                else:
-                    await query.edit_message_text("[ INFO ] Tidak ada simbol yang sedang tersuspensi.")
+            cleared = await TelegramCommandService.unsuspend_all(settings=self.settings)
+            if cleared:
+                await query.edit_message_text(f"[ OK ] Berhasil membuka blokir semua simbol: {', '.join(cleared)}")
+            else:
+                await query.edit_message_text("[ INFO ] Tidak ada simbol yang sedang tersuspensi.")
             return
 
         if data.startswith("profile:confirm:"):
@@ -117,11 +114,10 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             profile_id = str(stored.get("profile_id") or "")
             raw_dm = stored.get("decision_mode")
 
+            from monika.application.services.config_management_service import ConfigManagementService
+            from monika.application.services.telegram_command_service import TelegramCommandService
             from monika.core.config.settings import load_settings
             from monika.core.config.strategy_profiles import DecisionMode, StrategyProfileService
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import ActivityLog
-            from monika.interfaces.dashboard.routes.config import reload_runtime_components
 
             dm_override: DecisionMode | None = None
             if raw_dm == "quant_profile":
@@ -141,17 +137,13 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             if hasattr(self, "settings") and isinstance(self.settings, dict):
                 self.settings.clear()
                 self.settings.update(updated_settings)
-            reloaded = reload_runtime_components(updated_settings)
+            reloaded = ConfigManagementService.reload_runtime_components(updated_settings)
 
-            async with get_session() as session:
-                session.add(
-                    ActivityLog(
-                        category="system",
-                        description=f"Strategy profile '{profile_id}' confirmed via Telegram (reloaded={reloaded})",
-                        actor="telegram_admin",
-                    )
-                )
-                await session.commit()
+            await TelegramCommandService.record_system_activity(
+                "system",
+                f"Strategy profile '{profile_id}' confirmed via Telegram (reloaded={reloaded})",
+                actor="telegram_admin",
+            )
 
             eff_dm = dm_override or updated_settings.get("trading", {}).get("decision_mode", "quant_profile")
             await query.edit_message_text(
@@ -174,21 +166,15 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             updated_fields = stored.get("updated_fields", {})
             param = stored.get("param", "")
 
-            from monika.application.services.risk_control_service import RiskControlService
-            from monika.infrastructure.database.db import get_session
-            from monika.interfaces.dashboard.routes.config import reload_runtime_components
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
             try:
-                async with get_session() as session:
-                    await RiskControlService.apply_risk_override(
-                        session=session,
-                        payload_dict=updated_fields,
-                        actor="telegram_admin",
-                        reason=f"Risk override confirmed via Telegram: {updated_fields if param != 'reset' else 'RESET'}",
-                        settings=self.settings if isinstance(getattr(self, "settings", None), dict) else None,
-                        reset=(param == "reset"),
-                        reload_fn=reload_runtime_components,
-                    )
+                await TelegramCommandService.apply_risk_override(
+                    payload_dict=updated_fields,
+                    reason=f"Risk override confirmed via Telegram: {updated_fields if param != 'reset' else 'RESET'}",
+                    settings=self.settings if isinstance(getattr(self, "settings", None), dict) else None,
+                    reset=(param == "reset"),
+                )
             except Exception as val_err:
                 await query.edit_message_text(f"[GAGAL] Override ditolak: {val_err}")
                 return
@@ -377,14 +363,14 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                     duration_desc = entry.get("duration_desc", "")
                 self._active_nonces.pop(nonce, None)
 
-            from monika.application.bootstrap import resolve_shared_risk_gate
-            from monika.infrastructure.database.db import get_session
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            gate = getattr(getattr(self, "execution_service", None), "risk_gate", None) or resolve_shared_risk_gate(
-                self.settings
+            await TelegramCommandService.pause_trading(
+                settings=self.settings,
+                execution_service=getattr(self, "execution_service", None),
+                reason=reason,
+                duration_hours=duration_hours,
             )
-            async with get_session() as session:
-                await gate.pause_trading(session, reason, duration_hours=duration_hours)
             dur_msg = f"\nDurasi: {duration_desc} (auto-unpause aktif)" if duration_desc else ""
             await query.edit_message_text(
                 f"[DIJEDA] *Trading berhasil dijeda.*\nAlasan: {reason}{dur_msg}", parse_mode=ParseMode.MARKDOWN
@@ -426,17 +412,10 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                 self._active_nonces.pop(nonce, None)
 
             await query.edit_message_text("[MEMPROSES] Menjalankan kill switch...")
-            from monika.application.services.trading_service import TradingService
-            from monika.infrastructure.database.db import get_session
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            try:
-                async with get_session() as session:
-                    await TradingService.emergency_kill(session, reason="Telegram kill switch", actor="telegram_admin")
-            except Exception as e:
-                logger.warning(f"[TelegramBot] TradingService kill switch record: {e}")
-
-            if self.execution_service:
-                result = await self.execution_service.kill_switch("Telegram kill switch")
+            result = await TelegramCommandService.trigger_emergency_kill_callback(self.execution_service)
+            if result is not None:
                 await query.edit_message_text(
                     f"[BERHENTI] *Kill switch selesai.*\nDitutup: {result['closed']}/{result['total']} posisi",
                     parse_mode=ParseMode.MARKDOWN,
@@ -539,7 +518,7 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             if not self._is_admin(update):
                 await query.answer("[AKSES DITOLAK] Penggantian model hanya diizinkan untuk Admin.", show_alert=True)
                 return
-            from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
             role_labels = [
                 ("chat_telegram", "Chat Bot Assistant"),
@@ -551,7 +530,7 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                 ("macro_analyst", "Macro Analyst"),
             ]
             task_roles_cfg = (self.settings or {}).get("llm", {}).get("task_roles", {})
-            overrides = RuntimeModelRegistry.get_instance().get_all_overrides()
+            overrides = TelegramCommandService.get_runtime_model_registry().get_all_overrides()
             roles: list[tuple[str, str]] = []
             seen_roles: set[str] = set()
             for r, label in role_labels:
@@ -579,13 +558,13 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             if not self._is_admin(update):
                 await query.answer("[AKSES DITOLAK] Penggantian model hanya diizinkan untuk Admin.", show_alert=True)
                 return
-            from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
             role = data.split(":", 2)[2]
             task_roles_cfg = (self.settings or {}).get("llm", {}).get("task_roles", {})
             role_cfg = task_roles_cfg.get(role, {}) if isinstance(task_roles_cfg, dict) else {}
             catalog_cfg = (self.settings or {}).get("model_catalog", {})
-            registry = RuntimeModelRegistry.get_instance()
+            registry = TelegramCommandService.get_runtime_model_registry()
 
             raw_candidates: list[str] = []
             active_override = registry.get_role_model(role, slot="primary")
@@ -636,9 +615,9 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             parts = data.split(":", 3)
             role = parts[2]
             model_name = parts[3]
-            from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            RuntimeModelRegistry.get_instance().set_role_model(role, model_name, slot="primary")
+            TelegramCommandService.get_runtime_model_registry().set_role_model(role, model_name, slot="primary")
             await query.edit_message_text(
                 f"✅ <b>Model Berhasil Diganti</b>\nRole: <code>{role}</code>\nPrimary Model: <code>{model_name}</code>",
                 parse_mode=ParseMode.HTML,
@@ -649,9 +628,9 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             if not self._is_admin(update):
                 await query.answer("[AKSES DITOLAK] Reset model hanya diizinkan untuk Admin.", show_alert=True)
                 return
-            from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            RuntimeModelRegistry.get_instance().clear_overrides()
+            TelegramCommandService.get_runtime_model_registry().clear_overrides()
             await query.edit_message_text(
                 "♻️ Seluruh model override telah direset ke default settings.yaml.", parse_mode=ParseMode.HTML
             )
@@ -756,39 +735,25 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                                 )
                                 return
 
-                        from monika.infrastructure.database.db import get_session
-                        from monika.infrastructure.database.models import AssetAnalysis
+                        from monika.application.services.telegram_command_service import TelegramCommandService
 
-                        async with get_session() as session:
-                            entry_zone_dict: dict[str, Any] = {"type": "market"}
-                            if effective_lots > 0:
-                                entry_zone_dict["lots"] = effective_lots
-                                entry_zone_dict["lot_size"] = effective_lots
-                            analysis = AssetAnalysis(
-                                symbol=symbol,
-                                generated_at=datetime.now(timezone.utc),
-                                decision=direction,
-                                confidence=0.85,
-                                entry_zone=json.dumps(entry_zone_dict),
-                                stop_loss=sl,
-                                take_profit=tp,
-                                rationale=f"Voice Note Approval Execution: {trade.get('transcript', '')}",
+                        res = await TelegramCommandService.execute_voice_approved_analysis(
+                            symbol=symbol,
+                            direction=direction,
+                            sl=sl,
+                            tp=tp,
+                            effective_lots=effective_lots,
+                            transcript=str(trade.get("transcript", "")),
+                            execution_service=self.execution_service,
+                        )
+                        if res.executed:
+                            await query.edit_message_text(
+                                f"[BERHASIL] Order {res.decision.upper()} {res.executed_lots} lot {res.symbol} berhasil dieksekusi!\n"
+                                f"Harga: {res.executed_price} | Ticket: #{res.mt5_ticket}"
                             )
-                            session.add(analysis)
-                            await session.flush()
-                            exec_kwargs = {}
-                            if effective_lots > 0:
-                                exec_kwargs["lots"] = effective_lots
-                                exec_kwargs["lot_size"] = effective_lots
-                            res = await self.execution_service.execute_analysis(session, analysis, **exec_kwargs)
-                            if res.executed:
-                                await query.edit_message_text(
-                                    f"[BERHASIL] Order {res.decision.upper()} {res.executed_lots} lot {res.symbol} berhasil dieksekusi!\n"
-                                    f"Harga: {res.executed_price} | Ticket: #{res.mt5_ticket}"
-                                )
-                            else:
-                                reasons = "; ".join(res.risk_rejection_reasons) or res.mt5_error or "Ditolak RiskGate"
-                                await query.edit_message_text(f"[GAGAL] Order diblokir RiskGate: {reasons}")
+                        else:
+                            reasons = "; ".join(res.risk_rejection_reasons) or res.mt5_error or "Ditolak RiskGate"
+                            await query.edit_message_text(f"[GAGAL] Order diblokir RiskGate: {reasons}")
                     except Exception as exec_err:
                         logger.error(f"[Bot] Failed to execute approved voice order: {exec_err}", exc_info=True)
                         await query.edit_message_text(f"[PERINGATAN] Approval sukses tetapi eksekusi gagal: {exec_err}")
@@ -856,42 +821,12 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             agent = await self._resolve_action_agent(user_id, action_id, query)
             if not agent:
                 if action_id.isdigit():
-                    from sqlalchemy import update as sql_update
+                    from monika.application.services.telegram_command_service import TelegramCommandService
 
-                    from monika.infrastructure.database.db import get_session
-                    from monika.infrastructure.database.models import ActivityLog, AssetAnalysis, PaperTradeRecord
-
-                    async with get_session() as session:
-                        session.add(
-                            ActivityLog(
-                                category="trading",
-                                description=f"Trade proposal #{action_id} REJECTED by admin via Telegram inline button",
-                                actor="telegram_admin",
-                            )
-                        )
-                        try:
-                            await session.execute(
-                                sql_update(AssetAnalysis)
-                                .where(AssetAnalysis.id == int(action_id))
-                                .values(
-                                    execution_status="rejected", execution_notes="Rejected via Telegram inline button"
-                                )
-                            )
-                            await session.execute(
-                                sql_update(PaperTradeRecord)
-                                .where(PaperTradeRecord.analysis_id == int(action_id))
-                                .where(PaperTradeRecord.status == "open")
-                                .values(
-                                    status="closed",
-                                    closed_at=datetime.now(timezone.utc),
-                                    exit_reason="rejected_by_admin",
-                                    pnl_pct=0.0,
-                                    pnl_pct_num=Decimal("0.0000"),
-                                )
-                            )
-                        except Exception:
-                            pass
-                        await session.commit()
+                    await TelegramCommandService.reject_trade_proposal(
+                        action_id,
+                        description=f"Trade proposal #{action_id} REJECTED by admin via Telegram inline button",
+                    )
                     await query.edit_message_text(f"[GAGAL] Analisis #{action_id} ditolak.")
                     return
                 await query.edit_message_text("[GAGAL] Sesi tidak ditemukan.")

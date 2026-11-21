@@ -1087,11 +1087,39 @@
 #### `__init__.py` - *Streaming utilities for Monika trading agent.*
 - **Path**: [`src/monika/core/streaming/__init__.py`](src/monika/core/streaming/__init__.py)
 
+#### `bot_loop_guard.py`
+- **Path**: [`src/monika/core/streaming/bot_loop_guard.py`](src/monika/core/streaming/bot_loop_guard.py)
+- **Classes**:
+  - `class MessageFingerprint`
+  - `class BotLoopGuard`: Monitors incoming message cadence and similarity using monotonic clocks,
+    - `__init__(window_seconds: float, max_messages: int, similarity_threshold: float, ...) -> None`
+    - `check_and_record(platform: str, chat_id: str, sender_id: str, ...) -> Tuple[bool, Optional[str]]` - *Evaluate whether an incoming message is part of an automated loop.*
+
+#### `message_debouncer.py`
+- **Path**: [`src/monika/core/streaming/message_debouncer.py`](src/monika/core/streaming/message_debouncer.py)
+- **Classes**:
+  - `class MessageDebouncer(Generic[T])`: Coalesces consecutive rapid text bubbles for the same key into one batch turn.
+    - `__init__(window_s: float, max_batch_chars: int) -> None`
+    - `async submit(key: str, message: str, handler: Callable[[str], Awaitable[T]]) -> T` - *Submit incoming text for coalescing; slash commands execute immediately.*
+    - `async shutdown() -> None` - *Cancel all pending debounce timers and futures cleanly.*
+
 #### `sanitizer.py` - *Text Sanitizer and Unicode/Emoji Stripper.*
 - **Path**: [`src/monika/core/streaming/sanitizer.py`](src/monika/core/streaming/sanitizer.py)
 - **Top-Level Functions**:
   - `strip_emojis_and_emoticons(text: str) -> str`: Remove all Unicode emojis and text-based ASCII emoticons from text.
   - `sanitize_telegram_html(text: str) -> str`: Safely converts Markdown/plain-text into Telegram ParseMode.HTML compliant markup,
+
+#### `session_keys.py`
+- **Path**: [`src/monika/core/streaming/session_keys.py`](src/monika/core/streaming/session_keys.py)
+- **Classes**:
+  - `class SessionScope(str, enum.Enum)`
+  - `class MessageType(str, enum.Enum)`
+  - `class SessionSource`
+  - `class MessageEvent`
+- **Top-Level Functions**:
+  - `build_session_key(source: SessionSource) -> str`: Compute a deterministic, collision-free session key across channels.
+  - `parse_session_key(session_key: str) -> Optional[dict[str, Optional[str]]]`: Parse canonical build_session_key() output into structured components.
+  - `assert_session_owner(session_key: str) -> None`: Fail-closed ownership check preventing cross-user session IDOR.
 
 #### `stream_scrubber.py` - *File: src/monika/core/streaming/stream_scrubber.py*
 - **Path**: [`src/monika/core/streaming/stream_scrubber.py`](src/monika/core/streaming/stream_scrubber.py)
@@ -3599,6 +3627,24 @@
 - **Top-Level Functions**:
   - `register_benchmark_repository_port_factory(factory: Any) -> None`
   - `get_benchmark_repository_port(session: Any) -> Optional[BenchmarkRepositoryPort]`
+
+#### `delivery_ledger_port.py`
+- **Path**: [`src/monika/domain/ports/delivery_ledger_port.py`](src/monika/domain/ports/delivery_ledger_port.py)
+- **Classes**:
+  - `class DeliveryStatus(str, Enum)`
+  - `class DeliveryEntry`
+  - `class DeliveryLedgerPort(Protocol)`: Port interface for idempotent outbound notification delivery tracking.
+    - `async register_intent(idempotency_key: str, platform: str, recipient_id: str, ...) -> tuple[bool, Optional[DeliveryEntry]]`
+    - `async mark_delivered(idempotency_key: str) -> None`
+    - `async mark_flood_delayed(idempotency_key: str, wait_seconds: float) -> None`
+    - `async mark_failed(idempotency_key: str, error: str) -> DeliveryStatus`
+    - `async get_pending_deliveries(limit: int) -> list[DeliveryEntry]`
+    - `async get_record(idempotency_key: str) -> Optional[DeliveryEntry]`
+    - `async list_dead_letters(limit: int) -> list[DeliveryEntry]`
+    - `async count_dead_letters() -> int`
+- **Top-Level Functions**:
+  - `extract_flood_wait(error_str: str, default: float) -> Optional[float]`: Extract wait duration in seconds from HTTP 429 / RetryAfter errors.
+  - `compute_idempotency_key(platform: str, recipient_id: str, content: str) -> str`: Compute deterministic SHA-256 idempotency key for outbound notifications.
 
 #### `event_publisher.py` - *Domain Event Publisher Port.*
 - **Path**: [`src/monika/domain/ports/event_publisher.py`](src/monika/domain/ports/event_publisher.py)
@@ -10772,6 +10818,15 @@
 #### `__init__.py` - *Monika Application Service Layer.*
 - **Path**: [`src/monika/application/services/__init__.py`](src/monika/application/services/__init__.py)
 
+#### `agent_runtime_service.py`
+- **Path**: [`src/monika/application/services/agent_runtime_service.py`](src/monika/application/services/agent_runtime_service.py)
+- **Classes**:
+  - `class AgentRuntimeFacade`: Application facade isolating interface layers from infrastructure LLM/DB wiring.
+    - `resolve_llm_client(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
+    - `create_acp_default_loop(settings: Optional[Dict[str, Any]]) -> UnifiedAgentLoop`
+    - `async run_acp_turn() -> str`
+    - `async run_gateway_unified_turn() -> tuple[str, Dict[str, int]]` - *Execute a gateway OpenAI chat-completions turn cleanly inside application layer.*
+
 #### `config_management_service.py`
 - **Path**: [`src/monika/application/services/config_management_service.py`](src/monika/application/services/config_management_service.py)
 - **Classes**:
@@ -10785,6 +10840,22 @@
     - `async set_trading_mode() -> Dict[str, Any]` - *Switch trading execution mode ('paper' or 'live') through the graduation gate.*
 - **Top-Level Functions**:
   - `is_paper_mode_enabled(settings: Optional[Dict[str, Any]]) -> bool`: Resolve canonical paper_trading.enabled state (fail-closed -> True).
+
+#### `log_stream_service.py`
+- **Path**: [`src/monika/application/services/log_stream_service.py`](src/monika/application/services/log_stream_service.py)
+- **Classes**:
+  - `class LogStreamer`: Asynchronous file tailer for streaming runtime logs with strict confinement and redaction.
+    - `__init__(log_path: Path, min_level: str) -> None`
+    - `stop() -> None`
+    - `should_emit(line: str) -> bool`
+    - `async tail(poll_interval_seconds: float, max_lines_per_tick: int) -> AsyncGenerator[str, None]` - *Yield redacted log lines appended to log_path, re-raising CancelledError cleanly.*
+  - `class LogStreamService`: Application facade for listing safe log files, reading redacted snapshots, and live tailing.
+    - `list_available_logs() -> list[str]`
+    - `async read_recent_lines() -> dict[str, object]`
+    - `create_streamer() -> LogStreamer`
+- **Top-Level Functions**:
+  - `parse_log_line_level(line: str) -> str`: Extract severity level from standard Monika log line format.
+  - `resolve_safe_log_path(filename_or_path: Optional[str | Path]) -> Path`: Resolve and strictly confine a log file path inside allowed_dir (default: get_logs_dir()).
 
 #### `market_data_service.py` - *Market Data Application Service.*
 - **Path**: [`src/monika/application/services/market_data_service.py`](src/monika/application/services/market_data_service.py)
@@ -10909,6 +10980,18 @@
     - `ensure_hydrated() -> VectorFactorEngine` - *Hydrate FactorRegistry from JSON catalog once and return the VectorFactorEngine singleton.*
     - `evaluate_sync(df: pd.DataFrame, symbol: str, regime: str, ...) -> VectorFactorResult` - *Synchronous evaluation entry point after catalog hydration.*
     - `async evaluate_async(df: pd.DataFrame, symbol: str, regime: str, ...) -> Optional[VectorFactorResult]` - *Run factor evaluation on a worker thread with timeout to keep the async event loop unblocked.*
+
+#### `webhook_signal_service.py`
+- **Path**: [`src/monika/application/services/webhook_signal_service.py`](src/monika/application/services/webhook_signal_service.py)
+- **Classes**:
+  - `class WebhookSignalService`: Processes authenticated webhook alerts without ever bypassing RiskGate.
+    - `__init__() -> None`
+    - `async handle_trade_signal(payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]` - *Handle verified 'trade_signal': always proposal-first ('pending_approval') or intel-only.*
+    - `async handle_close_signal(payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]` - *Handle verified 'close_signal': advisory only unless webhook_allow_close_position=True.*
+    - `async handle_generic_event(payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]` - *Audit-log generic verified webhook payloads up to 16 KB.*
+    - `register_with_router(router: Any) -> None` - *Register canonical signal handlers onto WebhookIngressRouter.*
+- **Top-Level Functions**:
+  - `create_webhook_nonce_store(db_path: Any) -> SqliteWebhookNonceStore`: Factory creating durable SQLite WAL nonce store via infrastructure.
 
 ### Folder: `src/monika/application/services/pattern_similarity` <a id="folder-srcmonikaapplicationservicespatternsimilarity"></a>
 
@@ -12781,6 +12864,22 @@
     - `async save_benchmark_result(payload: Dict[str, Any]) -> None`
     - `async get_benchmark_results(run_id: str, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
 
+#### `delivery_ledger_repo.py`
+- **Path**: [`src/monika/infrastructure/database/repositories/delivery_ledger_repo.py`](src/monika/infrastructure/database/repositories/delivery_ledger_repo.py)
+- **Classes**:
+  - `class SqlAlchemyDeliveryLedgerRepository`: Async repository over canonical `delivery_records` table (idempotent + 429 flood-aware).
+    - `__init__(session_factory: Optional[Callable[[], Any]]) -> None`
+    - `extract_flood_wait(error_str: str, default: float) -> Optional[float]`
+    - `generate_idempotency_key(platform: str, recipient_id: str, content: str) -> str`
+    - `async register_intent(idempotency_key: str, platform: str, recipient_id: str, ...) -> tuple[bool, Optional[DeliveryEntry]]`
+    - `async mark_delivered(idempotency_key: str) -> None`
+    - `async mark_flood_delayed(idempotency_key: str, wait_seconds: float) -> None`
+    - `async mark_failed(idempotency_key: str, error: str) -> DeliveryStatus`
+    - `async get_pending_deliveries(limit: int) -> list[DeliveryEntry]`
+    - `async get_record(idempotency_key: str) -> Optional[DeliveryEntry]`
+    - `async list_dead_letters(limit: int) -> list[DeliveryEntry]`
+    - `async count_dead_letters() -> int`
+
 #### `harness_experience_repository.py` - *Harness Experience Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/harness_experience_repository.py`](src/monika/infrastructure/database/repositories/harness_experience_repository.py)
 - **Classes**:
@@ -14507,9 +14606,10 @@
 #### `__init__.py` - *Monika Interfaces Layer.*
 - **Path**: [`src/monika/interfaces/__init__.py`](src/monika/interfaces/__init__.py)
 
-#### `runtime_wiring.py` - *Interface-layer composition wiring for Telegram and Dashboard ports.*
+#### `runtime_wiring.py` - *Interface-layer composition wiring for Telegram, Gateway, and Dashboard ports.*
 - **Path**: [`src/monika/interfaces/runtime_wiring.py`](src/monika/interfaces/runtime_wiring.py)
 - **Top-Level Functions**:
+  - `assemble_unified_dashboard_app() -> FastAPI`: Mount gateway routes and wire WebhookSignalService onto the Dashboard FastAPI app (idempotent).
   - `build_interface_overrides() -> Dict[str, Any]`: Build ServiceContainer overrides wiring presentation interfaces into the orchestrator.
 
 ### Folder: `src/monika/interfaces/cli` <a id="folder-srcmonikainterfacescli"></a>
@@ -14551,6 +14651,9 @@
 - **Classes**:
   - `class CliMainProxy`: Transparent proxy for CLI command modules to access runtime context.
 - **Top-Level Functions**:
+  - `async init_db() -> None`
+  - `async close_db() -> None`
+  - `get_session() -> Any`
   - `silence_cli_console_logs() -> None`: Silence console stream handlers attached by monika.application.main or root loggers.
   - `get_pid_file_path() -> str`: Resolve active or expected PID file path for the trading daemon.
   - `get_daemon_pid() -> Optional[int]`: Retrieve daemon PID if process is actively running.
@@ -14801,6 +14904,23 @@
 #### `auth_ctrl.py` - *CLI Authentication Controller for Subscription & OAuth Providers.*
 - **Path**: [`src/monika/interfaces/cli/commands/auth_ctrl.py`](src/monika/interfaces/cli/commands/auth_ctrl.py)
 - **Top-Level Functions**:
+  - `check_antigravity_bridge_health() -> Any`
+  - `clear_oauth_accounts() -> Any`
+  - `delete_oauth_tokens() -> Any`
+  - `exchange_codex_code() -> Any`
+  - `find_agy_binary() -> Any`
+  - `get_antigravity_home() -> Any`
+  - `get_codex_cli_auth_path() -> Any`
+  - `get_oauth_accounts() -> Any`
+  - `get_oauth_tokens() -> Any`
+  - `get_token_expiry_timestamp() -> Any`
+  - `is_antigravity_installed() -> Any`
+  - `is_token_expiring() -> Any`
+  - `poll_codex_authorization() -> Any`
+  - `probe_agy_cli_auth_status() -> Any`
+  - `read_codex_cli_credentials() -> Any`
+  - `request_codex_device_code() -> Any`
+  - `save_oauth_tokens() -> Any`
   - `handle_auth_command(args) -> int`: Entrypoint dispatcher for 'monika auth' subcommands.
   - `show_auth_status() -> int`: Display comprehensive status table for all supported subscription & OAuth providers.
   - `login_provider(provider: Optional[str], api_key: Optional[str], no_input: bool) -> int`: Authenticate with a specific subscription provider.
@@ -15130,20 +15250,14 @@
   - `async list_benchmark_models(request: Request) -> Dict[str, Any]`: List model registry candidates, tiers, and router matrices.
   - `async list_benchmark_runs(request: Request, limit: int, offset: int) -> Dict[str, Any]`: List past benchmark runs.
   - `async get_benchmark_run_detail(run_id: int, request: Request) -> Dict[str, Any]`: Get full details and individual results for a benchmark run.
-  - `async compare_task_benchmarks(request: Request, task_id: str, limit: int) -> Dict[str, Any]`: Compare all models evaluated on a specific task_role across benchmark runs,
+  - `async compare_task_benchmarks(request: Request, task_id: str, limit: int) -> Dict[str, Any]`: Compare all models evaluated on a specific task_role across benchmark runs.
   - `async get_benchmark_quadrant_chart_data(run_id: int, request: Request) -> Dict[str, Any]`: Get quadrant matrix data (Cost / Latency vs Quality Score) for bubble chart visualization.
-  - `async get_benchmark_leaderboard(request: Request, run_id: Optional[int]) -> Dict[str, Any]`: Get aggregated model rankings across tasks (Accuracy, Cost, Latency, ELO).
+  - `async get_benchmark_leaderboard(request: Request, run_id: Optional[int]) -> Dict[str, Any]`: Aggregate leaderboard metrics per model for a benchmark run.
   - `async trigger_benchmark_run(req: BenchmarkRunRequest, background_tasks: BackgroundTasks, request: Request) -> Dict[str, Any]`: Trigger a new asynchronous benchmark execution.
 
 #### `common.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/common.py`](src/monika/interfaces/dashboard/routes/common.py)
 - **Classes**:
-  - `class StreamSequenceManager`: Manages monotonic sequence counter and ring buffer for live websocket stream events.
-    - `get_seq() -> int`
-    - `next_seq() -> int`
-    - `record_event(message: dict) -> dict`
-    - `get_events_since(since_seq: int) -> List[dict]`
-    - `reset() -> None`
   - `class TriggerCycleRequest(BaseModel)`
   - `class OverrideRiskRequest(BaseModel)`
   - `class ClosePositionRequest(BaseModel)`
@@ -15158,13 +15272,9 @@
   - `class CrystallizeSkillRequest(BaseModel)`
   - `class HarnessCycleRequest(BaseModel)`
 - **Top-Level Functions**:
-  - `get_current_stream_seq() -> int`: Return latest monotonic WebSocket event sequence number.
-  - `get_buffered_events_since(since_seq: int) -> List[dict]`: Retrieve buffered events strictly newer than since_seq for reconnect replay.
-  - `record_stream_event(message: dict) -> dict`: Stamp message with monotonic seq and as_of_seq and append to ring buffer.
   - `attach_dashboard_event_listeners(event_bus: Any) -> None`: Wire EventBus events to dashboard WebSocket live broadcast.
   - `set_dashboard_dependencies() -> None`: Register runtime agent dependencies for interactive dashboard endpoints.
   - `get_dashboard_dependency(name: str) -> Optional[Any]`: Retrieve runtime agent dependency by name.
-  - `async broadcast_live_event(event_type: str, payload: dict) -> None`: Broadcast an event to all connected dashboard live-feed WebSockets non-blockingly via per-client queues.
 
 #### `config.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/config.py`](src/monika/interfaces/dashboard/routes/config.py)
@@ -15209,11 +15319,11 @@
 #### `mcp_server.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/mcp_server.py`](src/monika/interfaces/dashboard/routes/mcp_server.py)
 - **Classes**:
-  - `class McpDispatcherRuntime`: Manages lazy singleton lifecycle for MonikaMcpDispatcher.
-    - `get() -> MonikaMcpDispatcher`
+  - `class McpDispatcherRuntime`: Manages lazy singleton lifecycle via ObservabilityQueryService.
+    - `get() -> Any`
     - `reset() -> None`
 - **Top-Level Functions**:
-  - `get_dispatcher() -> MonikaMcpDispatcher`
+  - `get_dispatcher() -> Any`
   - `async list_mcp_tools(request: Request)`: List all MCP tools exposed by Monika.
   - `async mcp_sse_endpoint(request: Request)`: Server-Sent Events (SSE) endpoint for standard MCP client connections.
   - `async mcp_post_message(request: Request, sessionId: Optional[str])`: Receives JSON-RPC requests from MCP clients and returns response.
@@ -15343,8 +15453,8 @@
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/analysis.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/analysis.py)
 - **Top-Level Functions**:
   - `async get_analysis(limit: int, symbol: Optional[str])`: Riwayat analisis Stage 2 AI per aset.
-  - `async get_decision_dossier(analysis_id: str, ticket: Optional[int])`: 1-Click Decision Dossier (Phase 4):
-  - `async get_decision_distribution()`
+  - `async get_decision_dossier(analysis_id: str, ticket: Optional[int])`: 1-Click Decision Dossier aggregating full decision lineage across Stages 1-5.
+  - `async get_decision_distribution()`: Return 30-day decision distribution per symbol.
   - `async get_debate_outcomes(limit: int)`: Ambil ringkasan hasil debate bull/bear & adjudikasi spesialis (M-4).
   - `async get_mt5_signals(limit: int)`: Ambil riwayat sinyal dan korelasi eksekusi MT5 yang diperkaya dengan analisis AI (M-4).
   - `async get_trade_triggers(status: Optional[str], limit: int)`: Ambil daftar trade triggers kondisional (M-4).
@@ -15352,13 +15462,13 @@
 #### `market_data.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/market_data.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/market_data.py)
 - **Top-Level Functions**:
-  - `async get_db_session() -> AsyncGenerator[AsyncSession, None]`: Yield database session for FastAPI dependency injection.
+  - `async get_db_session() -> AsyncGenerator[Any, None]`: Yield database session for FastAPI dependency injection.
   - `async get_technical_indicators_snapshot(symbol: str, timeframe: str)`: Retrieve computed technical indicators (MA, RSI, MACD, BB, ATR) for a symbol.
-  - `async get_market_structure_levels(symbol: str, timeframe: str)`: Retrieve SMC market structure levels: Order Blocks, FVGs, and Structure Breaks.
+  - `async get_market_structure_levels(symbol: str, timeframe: str)`: Retrieve active Order Blocks, Structure Breaks, Fair Value Gaps, and TimesFM cone.
   - `async get_market_candles(symbol: str, timeframe: str, count: int)`: Retrieve OHLCV candlestick bars for financial Canvas charts.
-  - `async get_chart_workspace_config_bundle(request: Request, session: AsyncSession) -> dict[str, Any]`: Retrieve saved global and per-symbol chart workspace configurations with preset definitions.
-  - `async save_chart_workspace_config(payload: ChartConfigSaveRequest, request: Request, session: AsyncSession) -> dict[str, Any]`: Save or update chart workspace configuration at global or per-symbol scope.
-  - `async delete_chart_workspace_override(symbol: str, request: Request, session: AsyncSession) -> dict[str, Any]`: Remove symbol-specific chart workspace layout override to revert to global layout.
+  - `async get_chart_workspace_config_bundle(request: Request, session: Any) -> dict[str, Any]`: Retrieve saved global and per-symbol chart workspace configurations with preset definitions.
+  - `async save_chart_workspace_config(payload: ChartConfigSaveRequest, request: Request, session: Any) -> dict[str, Any]`: Save or update chart workspace configuration at global or per-symbol scope.
+  - `async delete_chart_workspace_override(symbol: str, request: Request, session: Any) -> dict[str, Any]`: Remove symbol-specific chart workspace layout override to revert to global layout.
   - `async get_chart_workspace(symbol: str, request: Request, timeframe: Optional[str], ...) -> dict[str, Any]`: Unified institutional chart workspace payload combining candles, technical indicator series,
 
 #### `orders.py`
@@ -15403,20 +15513,8 @@
 #### `__init__.py`
 - **Path**: [`src/monika/interfaces/gateway/__init__.py`](src/monika/interfaces/gateway/__init__.py)
 
-#### `acp_server.py` - *Agent Client Protocol (ACP) Server.*
+#### `acp_server.py` - *Thin interface facade delegating to canonical application.services.acp_service.*
 - **Path**: [`src/monika/interfaces/gateway/acp_server.py`](src/monika/interfaces/gateway/acp_server.py)
-- **Classes**:
-  - `class AcpServer`: Hardened JSON-RPC 2.0 stdio protocol server for editor integration.
-    - `__init__(agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]], unified_loop: Optional[Any], settings: Optional[Dict[str, Any]]) -> None`
-    - `shutdown() -> None`
-    - `send_response(request_id: Any, result: Any, error: Optional[Dict[str, Any]]) -> None` - *Emits a formatted JSON-RPC response to stdout safely under _stdout_lock.*
-    - `send_notification(method: str, params: Any) -> None` - *Emits an asynchronous JSON-RPC notification to stdout safely under _stdout_lock.*
-    - `send_request(method: str, params: Any) -> str` - *Emits an outbound JSON-RPC request to editor client and returns request id.*
-    - `handle_message(raw_line: str) -> None` - *Parses and dispatches a JSON-RPC message from editor.*
-    - `request_permission(session_id: str, tool_name: str, tool_args: Dict[str, Any], ...) -> bool` - *Sends interactive 'request_permission' request to client IDE/editor.*
-    - `run_stdio_loop() -> None` - *Main blocking stdio event loop reading from stdin.*
-- **Top-Level Functions**:
-  - `run_acp_stdio() -> int`: Entrypoint for `monika acp` stdio JSON-RPC 2.0 server.
 
 #### `api_server.py` - *OpenAI-Compatible Chat Completions API Server.*
 - **Path**: [`src/monika/interfaces/gateway/api_server.py`](src/monika/interfaces/gateway/api_server.py)
@@ -15439,37 +15537,11 @@
   - `async general_webhook_ingress(request: Request)`: General purpose webhook ingress endpoint for external integrations.
   - `create_gateway_app() -> FastAPI`: Create the standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal).
 
-#### `omnichannel_streamer.py` - *Omnichannel Adaptive Stream Consumer with 3-Strikes Flood Fallback.*
+#### `omnichannel_streamer.py` - *Backward-compatible re-export of canonical core.streaming.omnichannel_streamer.*
 - **Path**: [`src/monika/interfaces/gateway/omnichannel_streamer.py`](src/monika/interfaces/gateway/omnichannel_streamer.py)
-- **Classes**:
-  - `class OmnichannelStreamer`: Adaptive live-stream consumer with:
-    - `__init__(send_message_fn: Callable[[str], Coroutine[Any, Any, Any]], edit_message_fn: Optional[Callable[[Any, str], Coroutine[Any, Any, Any]]], initial_interval: float, ...)`
-    - `is_fallback_tail_only() -> bool`
-    - `async feed_token(token: str) -> None` - *Process an incoming token from the streaming generator.*
-    - `async finish() -> str` - *Finalizes streaming, removes cursor, and commits clean text to message.*
-- **Top-Level Functions**:
-  - `scrub_thinking_tokens(text: str) -> Tuple[str, str]`: Separates internal thinking tokens (<think>...</think> or <thought>...</thought>)
-  - `balance_code_fences(text: str) -> str`: Balances unclosed markdown code blocks for partial streaming message previews.
 
-#### `pairing.py` - *Production Paired DM Authorization and Direct Message Security Gateway.*
+#### `pairing.py` - *Thin interface facade delegating to canonical application.services.pairing_service.*
 - **Path**: [`src/monika/interfaces/gateway/pairing.py`](src/monika/interfaces/gateway/pairing.py)
-- **Classes**:
-  - `class PairedUserRecord`: Record of a verified and authorized user for a specific platform.
-  - `class ActivePairingRequest`: In-memory active OTP challenge waiting for user input.
-  - `class PairingManager`: Manages user authorization via secure out-of-band console OTP pairing.
-    - `get_instance(store_path: str) -> PairingManager`
-    - `reset() -> None`
-    - `__init__(store_path: str)`
-    - `is_user_paired(platform: str, user_id: str) -> bool` - *Checks if a given platform user has already completed OTP pairing.*
-    - `get_paired_user(platform: str, user_id: str) -> Optional[PairedUserRecord]` - *Retrieves pairing details for an authorized user.*
-    - `generate_otp_code() -> str` - *Generates a high-entropy 8-character OTP (format: XXXX-XXXX, excluding confusing chars).*
-    - `create_pairing_request(platform: str, user_id: str, username: Optional[str], ...) -> Tuple[str, str]` - *Creates an active OTP challenge for an unverified user with rate limiting & lockout.*
-    - `verify_pairing_code(platform: str, user_id: str, input_code: str) -> Tuple[bool, str]` - *Verifies input OTP code against active challenge with exponential lockout on exhaustion.*
-    - `unpair_user(platform: str, user_id: str) -> bool` - *Revokes authorization for a paired user.*
-    - `list_paired_users(platform: Optional[str]) -> List[PairedUserRecord]` - *Lists all authorized users, optionally filtered by platform.*
-- **Top-Level Functions**:
-  - `get_pairing_manager(store_path: str) -> PairingManager`: Returns global singleton PairingManager.
-  - `reset_pairing_manager() -> None`: Resets global singleton for testing purposes.
 
 #### `webhook_ingress.py` - *Secure Webhook Ingress & Omnichannel Event Receiver.*
 - **Path**: [`src/monika/interfaces/gateway/webhook_ingress.py`](src/monika/interfaces/gateway/webhook_ingress.py)
@@ -15574,18 +15646,8 @@
   - `format_rollback_slip(result: Dict[str, Any], width: int) -> str`: Format playbook rollback result as teletype slip.
   - `format_pipeline_slip(data: Dict[str, Any], width: int) -> str`: Format LangGraph Analysis Pipeline DAG execution flow as teletype slip.
 
-#### `sanitizer.py` - *Message Sanitizer and Telegram HTML Formatter.*
-- **Path**: [`src/monika/interfaces/telegram/sanitizer.py`](src/monika/interfaces/telegram/sanitizer.py)
-
-#### `topic_manager.py` - *Telegram Forum Topic Mode — maps topics to separate agent sessions.*
+#### `topic_manager.py` - *Thin interface facade re-exporting TopicManager from application.services.topic_binding_service.*
 - **Path**: [`src/monika/interfaces/telegram/topic_manager.py`](src/monika/interfaces/telegram/topic_manager.py)
-- **Classes**:
-  - `class TopicManager`: Maps Telegram forum topics to isolated ChatAgent sessions.
-    - `__init__(session_factory: Optional[Any])`
-    - `async get_session_for_topic(chat_id: int, topic_id: Optional[int]) -> Optional[str]` - *Look up existing session ID for this topic.*
-    - `async create_topic_session(chat_id: int, topic_id: int, topic_name: str) -> str` - *Create new session for topic (or return existing), return session_id.*
-    - `async cleanup_deleted_topic(chat_id: int, topic_id: int) -> None` - *Prune binding when Telegram topic is deleted.*
-    - `async list_topics_for_chat(chat_id: int) -> List[TelegramTopicBinding]` - *List all topic bindings for a specific chat/group.*
 
 #### `voice_handler.py` - *Voice memo transcription pipeline.*
 - **Path**: [`src/monika/interfaces/telegram/voice_handler.py`](src/monika/interfaces/telegram/voice_handler.py)

@@ -44,32 +44,9 @@ class ActionsMixin(_TuiMixinBase):
 
         if not dispatched:
             try:
-                from monika.infrastructure.database.db import get_session
-                from monika.infrastructure.database.models import ActivityLog as DBLog
-                from monika.infrastructure.database.models import UserMarketIntel, _utcnow
+                from monika.application.services.cli_runtime_service import CliRuntimeService
 
-                async with get_session() as session:
-                    session.add(
-                        UserMarketIntel(
-                            telegram_user_id="tui_operator",
-                            intel_type="tactical_directive",
-                            title="TUI Operator Steer",
-                            summary=msg,
-                            directive="neutral",
-                            target_cycle="next_cycle_only" if mode == "follow_up" else "continuous",
-                            affected_symbols="ALL",
-                            is_active=True,
-                            created_at=_utcnow(),
-                        )
-                    )
-                    session.add(
-                        DBLog(
-                            category="analysis",
-                            description=f"TUI Steer injected ({mode}): {msg[:100]}",
-                            actor="operator_tui",
-                        )
-                    )
-                    await session.commit()
+                await CliRuntimeService.inject_tui_steer(msg, mode)
                 dispatched = True
             except Exception as dbe:
                 logger.debug(f"[TUI] DB steer fallback error: {dbe}")
@@ -101,8 +78,7 @@ class ActionsMixin(_TuiMixinBase):
         if not force_hotkey and self._is_input_focused():
             return
         self._safe_write_log("[bold yellow]\\[PAUSED] Pausing system trading...[/]")
-        from monika.application.services.trading_service import TradingService
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.cli_runtime_service import CliRuntimeService
         from monika.interfaces.cli.context import resolve_api_headers
 
         base_url = (getattr(self, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
@@ -110,8 +86,7 @@ class ActionsMixin(_TuiMixinBase):
 
         async def _db_pause() -> bool:
             async with asyncio.timeout(3.0):
-                async with get_session() as session:
-                    await TradingService.pause_trading(session, reason="TUI Pause Action", actor="tui_operator")
+                await CliRuntimeService.pause_trading(reason="TUI Pause Action", actor="tui_operator")
                 return True
 
         async def _api_pause() -> tuple[bool, Optional[int]]:
@@ -155,8 +130,7 @@ class ActionsMixin(_TuiMixinBase):
 
     async def _execute_kill(self) -> None:
         """Execute emergency kill switch after confirmation (fail-closed, never blocked by DOM or DB)."""
-        from monika.application.services.trading_service import TradingService
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.cli_runtime_service import CliRuntimeService
         from monika.interfaces.cli.context import latch_disk_kill_switch
 
         # Step 1 (<5ms): Latch disk kill_switch.flag and ESTOP BEFORE any DB/API/DOM call
@@ -167,8 +141,7 @@ class ActionsMixin(_TuiMixinBase):
 
         async def _db_kill() -> bool:
             async with asyncio.timeout(3.0):
-                async with get_session() as session:
-                    await TradingService.emergency_kill(session, reason="TUI Emergency Kill", actor="tui_operator")
+                await CliRuntimeService.emergency_kill(reason="TUI Emergency Kill", actor="tui_operator")
                 return True
 
         async def _api_kill() -> tuple[bool, Optional[int]]:
@@ -321,12 +294,9 @@ class ActionsMixin(_TuiMixinBase):
             await self.action_pause()
         elif cmd in ("res", "resume"):
             activity_log.write("[bold green]▶ Resuming system trading...[/]")
-            from monika.application.services.trading_service import TradingService
-            from monika.infrastructure.database.db import get_session, init_db
+            from monika.application.services.cli_runtime_service import CliRuntimeService
 
-            await init_db()
-            async with get_session() as session:
-                await TradingService.resume_trading(session, actor="tui_operator")
+            await CliRuntimeService.resume_trading(actor="tui_operator")
             try:
                 headers = {"X-API-Key": self.api_key} if getattr(self, "api_key", None) else {}
                 base_url = (getattr(self, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
@@ -412,28 +382,14 @@ class ActionsMixin(_TuiMixinBase):
                 activity_log.write(f"[red]Failed reading config: {escape(str(e))}[/]")
         elif cmd == "sessions":
             try:
-                from sqlalchemy import desc, func, select
+                from monika.application.services.cli_runtime_service import CliRuntimeService
 
-                from monika.infrastructure.database.db import get_session
-                from monika.infrastructure.database.models import TelegramConversation
-
-                async with get_session() as session:
-                    rows = (
-                        await session.execute(
-                            select(
-                                TelegramConversation.telegram_user_id,
-                                func.count(TelegramConversation.id).label("cnt"),
-                            )
-                            .group_by(TelegramConversation.telegram_user_id)
-                            .order_by(desc("cnt"))
-                            .limit(5)
-                        )
-                    ).all()
-                    if rows:
-                        sess_info = ", ".join(f"{r.telegram_user_id} ({r.cnt} msgs)" for r in rows)
-                        activity_log.write(f"[bold cyan] Active Sessions:[/] {sess_info}")
-                    else:
-                        activity_log.write("[dim]No active conversation sessions recorded.[/]")
+                rows = await CliRuntimeService.get_tui_active_sessions_summary(limit=5)
+                if rows:
+                    sess_info = ", ".join(f"{r['session_id']} ({r['count']} msgs)" for r in rows)
+                    activity_log.write(f"[bold cyan] Active Sessions:[/] {sess_info}")
+                else:
+                    activity_log.write("[dim]No active conversation sessions recorded.[/]")
             except Exception as e:
                 activity_log.write(f"[yellow]Sessions lookup: {e}[/]")
         elif cmd == "logs":

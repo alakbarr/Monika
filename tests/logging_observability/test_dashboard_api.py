@@ -609,18 +609,16 @@ class TestDashboardAPI:
             mock_session_ctx.return_value.__aenter__.return_value = mock_session
 
             row = MagicMock()
-            row.telegram_user_id = "dash:operator"
+            row.uid = "dash:operator"
+            row.latest_message = "Hello agent"
+            row.latest_role = "user"
             row.message_count = 5
             row.last_active = None
             row.first_active = None
 
-            mock_res1 = MagicMock()
-            mock_res1.all.return_value = [row]
-
-            mock_res2 = MagicMock()
-            mock_res2.first.return_value = MagicMock(message="Hello agent", role="user")
-
-            mock_session.execute.side_effect = [mock_res1, mock_res2]
+            mock_res = MagicMock()
+            mock_res.all.return_value = [row]
+            mock_session.execute = AsyncMock(return_value=mock_res)
 
             res = client.get("/api/v1/sessions")
             assert res.status_code == 200
@@ -630,6 +628,8 @@ class TestDashboardAPI:
             assert items[0]["source"] == "dashboard"
             assert items[0]["message_count"] == 5
             assert items[0]["last_message"] == "Hello agent"
+            assert items[0]["last_role"] == "user"
+            assert mock_session.execute.call_count == 1
 
     def test_get_session_messages(self):
         with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:

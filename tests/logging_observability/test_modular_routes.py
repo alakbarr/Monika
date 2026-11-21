@@ -126,7 +126,7 @@ def test_steer_endpoint():
 def test_calendar_upcoming_endpoint():
     """Verify /api/calendar/upcoming responds with event list."""
     client = TestClient(app)
-    with patch("monika.interfaces.dashboard.routes.intelligence.AsyncSessionLocal") as mock_sess_cls:
+    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_sess_cls:
         mock_session = create_mock_async_session()
         mock_sess_cls.return_value.__aenter__.return_value = mock_session
         mock_result = MagicMock()

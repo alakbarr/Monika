@@ -8,70 +8,27 @@ import json
 import logging
 import os
 import time
-from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import WebSocket
 from pydantic import BaseModel, Field
+
 from monika.core.serialization import fast_json
+from monika.core.streaming.live_event_hub import (
+    StreamSequenceManager,
+    _active_websockets,
+    _client_queues,
+    broadcast_live_event,
+    get_buffered_events_since,
+    get_current_stream_seq,
+    record_stream_event,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Routes")
 
 _start_time = time.time()
 _dependencies: Dict[str, Any] = {}
-_active_websockets: set[WebSocket] = set()
-_client_queues: Dict[WebSocket, asyncio.Queue] = {}
-
-
-# WebSocket Monotonic Sequence Watermark & Replay Buffer (Phase 7.3)
-class StreamSequenceManager:
-    """Manages monotonic sequence counter and ring buffer for live websocket stream events."""
-
-    _seq: int = 0
-    _buffer: deque = deque(maxlen=500)
-
-    @classmethod
-    def get_seq(cls) -> int:
-        return cls._seq
-
-    @classmethod
-    def next_seq(cls) -> int:
-        cls._seq += 1
-        return cls._seq
-
-    @classmethod
-    def record_event(cls, message: dict) -> dict:
-        seq = cls.next_seq()
-        message["seq"] = seq
-        message["as_of_seq"] = seq
-        cls._buffer.append(dict(message))
-        return message
-
-    @classmethod
-    def get_events_since(cls, since_seq: int) -> List[dict]:
-        return [ev for ev in list(cls._buffer) if ev.get("seq", 0) > since_seq]
-
-    @classmethod
-    def reset(cls) -> None:
-        cls._seq = 0
-        cls._buffer.clear()
-
-
-def get_current_stream_seq() -> int:
-    """Return latest monotonic WebSocket event sequence number."""
-    return StreamSequenceManager.get_seq()
-
-
-def get_buffered_events_since(since_seq: int) -> List[dict]:
-    """Retrieve buffered events strictly newer than since_seq for reconnect replay."""
-    return StreamSequenceManager.get_events_since(since_seq)
-
-
-def record_stream_event(message: dict) -> dict:
-    """Stamp message with monotonic seq and as_of_seq and append to ring buffer."""
-    return StreamSequenceManager.record_event(message)
 
 
 def attach_dashboard_event_listeners(event_bus: Any) -> None:
@@ -176,55 +133,6 @@ def _safe_json(raw: Optional[str], default: Any = None) -> Any:
         return fast_json.loads(raw)
     except Exception:
         return default if default is not None else raw
-
-
-async def broadcast_live_event(event_type: str, payload: dict) -> None:
-    """Broadcast an event to all connected dashboard live-feed WebSockets non-blockingly via per-client queues."""
-    # Fast-path: if no dashboard clients are connected, skip ephemeral tick broadcasting completely
-    if not _active_websockets and not _client_queues and event_type == "tick":
-        return
-
-    message = {
-        "type": event_type,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "payload": payload,
-    }
-    record_stream_event(message)
-
-    if not _active_websockets and not _client_queues:
-        return
-
-    # Pre-encode once using fast_json
-    encoded = fast_json.dumps(message)
-
-    dead = []
-    for ws, q in list(_client_queues.items()):
-        try:
-            q.put_nowait(encoded)
-        except asyncio.QueueFull:
-            logger.warning("[Dashboard WS] Client queue full, marking dead")
-            dead.append(ws)
-        except Exception:
-            dead.append(ws)
-
-    # Fallback for any raw websockets without queues
-    for ws in list(_active_websockets):
-        if ws not in _client_queues:
-            try:
-                if hasattr(ws, "send_json"):
-                    await ws.send_json(message)
-                else:
-                    await ws.send_text(encoded)
-            except Exception:
-                dead.append(ws)
-
-    for ws in dead:
-        _active_websockets.discard(ws)
-        _client_queues.pop(ws, None)
-        try:
-            await ws.close()
-        except Exception:
-            pass
 
 
 try:

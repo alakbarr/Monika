@@ -46,12 +46,9 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             trade_id = int(args[0])
             sl_delta = float(args[1]) if len(args) > 1 else 10.0
             tp_delta = float(args[2]) if len(args) > 2 else 0.0
-            from monika.application.analysis.memory.counterfactual_simulator import CounterfactualSimulator
-            from monika.infrastructure.database.db import get_session
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            sim = CounterfactualSimulator()
-            async with get_session() as sess:
-                res = await sim.simulate_single_trade_counterfactual(sess, trade_id, sl_delta, tp_delta)
+            res = await TelegramCommandService.simulate_counterfactual(trade_id, sl_delta, tp_delta)
             if res.get("status") == "error":
                 await update.message.reply_text(f"[GAGAL] {res.get('message')}")
                 return
@@ -129,11 +126,8 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
         import io
         import json
 
-        from sqlalchemy import select
-
         from monika.application.analysis.memory.sharegpt_exporter import ShareGptExporter
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import TelegramConversation
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         user_id = str(update.effective_user.id)
         limit = 50
@@ -143,25 +137,11 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             except ValueError:
                 pass
 
-        async with get_session() as session:
-            rows = (
-                (
-                    await session.execute(
-                        select(TelegramConversation)
-                        .where(TelegramConversation.telegram_user_id == user_id)
-                        .order_by(TelegramConversation.timestamp.desc())
-                        .limit(limit)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-
-        if not rows:
+        msgs = await TelegramCommandService.export_user_chat(user_id, limit)
+        if not msgs:
             await update.message.reply_text("Tidak ada riwayat percakapan untuk diekspor.")
             return
 
-        msgs = [{"role": r.role, "content": r.message} for r in reversed(rows)]
         sharegpt_data = ShareGptExporter.to_sharegpt_format(msgs)
 
         json_bytes = json.dumps(sharegpt_data, indent=2, ensure_ascii=False).encode("utf-8")
@@ -180,48 +160,17 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_unauthorized(update)
         await update.message.chat.send_action(ChatAction.TYPING)
 
-        from sqlalchemy import delete, select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import TelegramConversation
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         user_id = str(update.effective_user.id)
-        async with get_session() as session:
-            recent = (
-                (
-                    await session.execute(
-                        select(TelegramConversation)
-                        .where(TelegramConversation.telegram_user_id == user_id)
-                        .order_by(TelegramConversation.timestamp.desc())
-                        .limit(2)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-
-            if not recent:
-                await update.message.reply_text("Tidak ada pesan sebelumnya yang dapat di-undo.")
-                return
-
-            ids_to_del = [r.id for r in recent]
-            await session.execute(delete(TelegramConversation).where(TelegramConversation.id.in_(ids_to_del)))
-            await session.commit()
-
-        try:
-            from monika.application.agent.state_rewind import StateRewindManager
-            from monika.infrastructure.database.session_db_wal import DEFAULT_SESSION_DB_PATH, get_session_db_wal
-
-            if DEFAULT_SESSION_DB_PATH.exists():
-                wal_db = get_session_db_wal()
-                rewinder = StateRewindManager(wal_db)
-                await asyncio.to_thread(rewinder.rewind_session, user_id)
-        except Exception:
-            pass
+        deleted_turns = await TelegramCommandService.undo_user_chat(user_id)
+        if deleted_turns <= 0:
+            await update.message.reply_text("Tidak ada pesan sebelumnya yang dapat di-undo.")
+            return
 
         await update.message.reply_text(
             "↩ *Percakapan Berhasil Di-Undo*\n"
-            f"• Pesan terakhir ({len(ids_to_del)} giliran) dihapus dari memori konteks.\n"
+            f"• Pesan terakhir ({deleted_turns} giliran) dihapus dari memori konteks.\n"
             "• _Catatan: Transaksi broker MT5 tetap permanen di ledger._",
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -272,9 +221,9 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_non_admin(update)
         await update.message.chat.send_action(ChatAction.TYPING)
 
-        from monika.infrastructure.database.backup import create_backup
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        res = await create_backup(self.settings, force=True)
+        res = await TelegramCommandService.create_db_backup(self.settings)
         if res.get("success"):
             text = (
                 f"[SIMPAN] *Database Backup Sukses!*\n"
@@ -464,10 +413,10 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
         await update.message.chat.send_action(ChatAction.TYPING)
 
         try:
+            from monika.application.services.telegram_command_service import TelegramCommandService
             from monika.core.config.settings import get_settings
-            from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
 
-            registry = RuntimeModelRegistry.get_instance()
+            registry = TelegramCommandService.get_runtime_model_registry()
             args = ctx.args or []
 
             if not args or args[0].lower() == "list":
@@ -714,34 +663,14 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_unauthorized(update)
 
         query = " ".join(ctx.args).strip() if ctx.args else ""
-        from sqlalchemy import or_, select
-
-        from monika.infrastructure.database.db import AsyncSessionLocal
-        from monika.infrastructure.database.models import DecisionReflection
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         try:
-            async with AsyncSessionLocal() as session:
-                if query:
-                    q = (
-                        select(DecisionReflection)
-                        .where(
-                            or_(
-                                DecisionReflection.symbol.ilike(f"%{query}%"),
-                                DecisionReflection.reflection_text.ilike(f"%{query}%"),
-                                DecisionReflection.specific_lesson.ilike(f"%{query}%"),
-                            )
-                        )
-                        .order_by(DecisionReflection.id.desc())
-                        .limit(5)
-                    )
-                else:
-                    q = select(DecisionReflection).order_by(DecisionReflection.id.desc()).limit(5)
+            reflections = await TelegramCommandService.search_memory_reflections(query)
 
-                reflections = (await session.execute(q)).scalars().all()
-
-                if not reflections:
-                    await update.message.reply_text("[INFORMASI] Belum ada rekaman refleksi memori yang cocok.")
-                    return
+            if not reflections:
+                await update.message.reply_text("[INFORMASI] Belum ada rekaman refleksi memori yang cocok.")
+                return
 
                 lines = [f"[PASAR] <b>Autonomous Memory Vault ({len(reflections)} Terkini)</b>\n"]
                 for r in reflections:
@@ -769,13 +698,10 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
         if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
 
-        from sqlalchemy import select
-
         import monika.application.analysis.strategies  # noqa: F401
         from monika.application.analysis.strategies.registry import StrategyRegistry
+        from monika.application.services.telegram_command_service import TelegramCommandService
         from monika.core.config.settings import load_settings
-        from monika.infrastructure.database.db import AsyncSessionLocal
-        from monika.infrastructure.database.models import PlaybookRuleAttribution
 
         try:
             settings = (
@@ -811,36 +737,24 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
                     lines.append(f"• <code>{html.escape(sid)}</code> [<b>{badge}</b>] ({html.escape(tier)})")
                 lines.append("")
 
-            async with AsyncSessionLocal() as session:
-                rules = (
-                    (
-                        await session.execute(
-                            select(PlaybookRuleAttribution)
-                            .order_by(PlaybookRuleAttribution.times_triggered.desc())
-                            .limit(10)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-
-                if rules:
-                    lines.append("<b>Empirical Playbook Rules:</b>")
-                    for rule in rules:
-                        wr = (rule.win_rate or 0.0) * 100
-                        pnl = rule.total_pnl or 0.0
-                        rule_snippet = (rule.rule_text[:90] + "...") if len(rule.rule_text) > 90 else rule.rule_text
-                        safe_sym = html.escape(str(rule.symbol or ""))
-                        safe_status = html.escape(str(rule.status or "").upper())
-                        safe_rule = html.escape(rule_snippet or "")
-                        lines.append(
-                            f"• <b>[{safe_sym}]</b> <code>{safe_status}</code>: <i>{safe_rule}</i> "
-                            f"(WR: <b>{wr:.1f}%</b> | PnL: <code>${pnl:+,.2f}</code>)"
-                        )
-                else:
+            rules = await TelegramCommandService.get_playbook_attributions(limit=10)
+            if rules:
+                lines.append("<b>Empirical Playbook Rules:</b>")
+                for rule in rules:
+                    wr = (rule.win_rate or 0.0) * 100
+                    pnl = rule.total_pnl or 0.0
+                    rule_snippet = (rule.rule_text[:90] + "...") if len(rule.rule_text) > 90 else rule.rule_text
+                    safe_sym = html.escape(str(rule.symbol or ""))
+                    safe_status = html.escape(str(rule.status or "").upper())
+                    safe_rule = html.escape(rule_snippet or "")
                     lines.append(
-                        "<i>Belum ada empirical playbook rules tambahan di DB. Gunakan /profile untuk pilih profil.</i>"
+                        f"• <b>[{safe_sym}]</b> <code>{safe_status}</code>: <i>{safe_rule}</i> "
+                        f"(WR: <b>{wr:.1f}%</b> | PnL: <code>${pnl:+,.2f}</code>)"
                     )
+            else:
+                lines.append(
+                    "<i>Belum ada empirical playbook rules tambahan di DB. Gunakan /profile untuk pilih profil.</i>"
+                )
 
             await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
         except Exception as e:
@@ -950,7 +864,7 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             return
 
         try:
-            from monika.interfaces.dashboard.routes.config import reload_runtime_components
+            from monika.application.services.config_management_service import ConfigManagementService
 
             written = StrategyProfileService.apply_profile(
                 spec.profile_id,
@@ -962,7 +876,7 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             if hasattr(self, "settings") and isinstance(self.settings, dict):
                 self.settings.clear()
                 self.settings.update(updated)
-            reload_runtime_components(updated)
+            ConfigManagementService.reload_runtime_components(updated)
             await update.message.reply_text(
                 f"[BERHASIL] Profil aktif diubah ke `{spec.profile_id}` (decision_mode=`{eff_dm}`, paper/live preserved).",
                 parse_mode=ParseMode.MARKDOWN,

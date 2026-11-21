@@ -262,8 +262,8 @@ async def _cmd_config_set(args: Any) -> None:
             api_success = False
 
     if not api_success:
+        from monika.application.services.cli_runtime_service import CliRuntimeService
         from monika.core.config.settings import _deep_merge, validate_config
-        from monika.infrastructure.database.models import ActivityLog
 
         settings_path = getattr(args, "config", None)
         if not settings_path:
@@ -295,16 +295,11 @@ async def _cmd_config_set(args: Any) -> None:
             return
 
         try:
-            await cli_main.init_db()
-            async with cli_main.get_session() as session:
-                session.add(
-                    ActivityLog(
-                        category="system",
-                        description=f"Config updated via CLI: {assignments} ({reason})",
-                        actor="cli_operator",
-                    )
-                )
-                await session.commit()
+            await CliRuntimeService.log_activity(
+                "system",
+                f"Config updated via CLI: {assignments} ({reason})",
+                actor="cli_operator",
+            )
         except Exception:
             pass
 

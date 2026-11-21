@@ -390,7 +390,7 @@ async def update_config_settings(payload: ConfigUpdateRequest, request: Request)
         ConfigManagementService,
         PaperGraduationGateError,
     )
-    from monika.infrastructure.database.db import AsyncSessionLocal
+    from monika.application.services.onboarding_service import OnboardingService
 
     settings_path = _resolve_settings_path()
     reload_deps = {
@@ -407,7 +407,7 @@ async def update_config_settings(payload: ConfigUpdateRequest, request: Request)
             actor="dashboard_admin",
             force_graduation_override=bool(payload.force_graduation_override),
             override_reason=payload.override_reason,
-            session_factory=AsyncSessionLocal,
+            session_factory=OnboardingService.get_async_session_factory(),
             reload_deps=reload_deps,
         )
     except PaperGraduationGateError as grad_err:
@@ -510,10 +510,9 @@ async def select_strategy_profile(payload: StrategyProfileSelectRequest, request
     """Switch active strategy profile atomically while strictly preserving paper_trading.enabled."""
     from pathlib import Path
 
+    from monika.application.services.dashboard_query_service import DashboardQueryService
     from monika.core.config.settings import load_settings
     from monika.core.config.strategy_profiles import DecisionMode, StrategyProfileService
-    from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.models import ActivityLog
 
     dm_override: DecisionMode | None = None
     if payload.decision_mode is not None:
@@ -560,18 +559,11 @@ async def select_strategy_profile(payload: StrategyProfileSelectRequest, request
 
     reloaded = reload_runtime_components(updated_settings)
 
-    try:
-        async with AsyncSessionLocal() as session:
-            session.add(
-                ActivityLog(
-                    category="system",
-                    description=f"Strategy profile switched to {spec.profile_id} ({payload.reason})",
-                    actor="dashboard_admin",
-                )
-            )
-            await session.commit()
-    except Exception as e:
-        logger.debug(f"Failed writing activity log: {e}")
+    await DashboardQueryService.record_activity(
+        category="system",
+        description=f"Strategy profile switched to {spec.profile_id} ({payload.reason})",
+        actor="dashboard_admin",
+    )
 
     await broadcast_live_event(
         "config_updated",
@@ -602,11 +594,10 @@ async def toggle_strategy_state(payload: StrategyToggleRequest, request: Request
     import copy
     from pathlib import Path
 
+    from monika.application.services.dashboard_query_service import DashboardQueryService
     from monika.core.config.atomic_writer import AtomicConfigWriter
     from monika.core.config.schemas import TradingAgentConfig
     from monika.core.config.settings import load_settings
-    from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.models import ActivityLog
 
     sid = (payload.strategy_id or "").strip()
     if not sid:
@@ -642,18 +633,11 @@ async def toggle_strategy_state(payload: StrategyToggleRequest, request: Request
 
     reloaded = reload_runtime_components(updated_settings)
 
-    try:
-        async with AsyncSessionLocal() as session:
-            session.add(
-                ActivityLog(
-                    category="system",
-                    description=f"Strategy '{sid}' {'enabled' if payload.enabled else 'disabled'} ({payload.reason})",
-                    actor="dashboard_admin",
-                )
-            )
-            await session.commit()
-    except Exception as e:
-        logger.debug(f"Failed writing activity log: {e}")
+    await DashboardQueryService.record_activity(
+        category="system",
+        description=f"Strategy '{sid}' {'enabled' if payload.enabled else 'disabled'} ({payload.reason})",
+        actor="dashboard_admin",
+    )
 
     await broadcast_live_event(
         "config_updated",

@@ -115,74 +115,47 @@ class SetupWizard:
             stamp_warn,
         )
 
+        from monika.application.services.onboarding_service import OnboardingService
+
         console = get_console()
-        try:
-            from monika.infrastructure.brokers.mt5_compat import ensure_mt5_module
-
-            mt5: Any = ensure_mt5_module()
-        except ImportError:
-            console.print(f"{stamp_err('MT5 PKG')} MetaTrader5 Python package or mt5linux bridge is not installed.")
-            return False
-
-        init_kwargs: Dict[str, Any] = {}
-        if path and os.path.exists(path):
-            init_kwargs["path"] = path
-
         console.print(f"{stamp_info('PROBE')} Initializing MetaTrader 5 terminal...")
-        if not mt5.initialize(**init_kwargs):
-            err = mt5.last_error()
-            console.print(f"{stamp_err('INIT FAIL')} MT5 initialize failed: {err}")
-            return False
-
-        if account and password:
-            try:
-                acc_num = int(account)
-                authorized = mt5.login(login=acc_num, password=password, server=server)
-                if not authorized:
-                    err = mt5.last_error()
-                    console.print(
-                        f"{stamp_err('LOGIN FAIL')} Login failed for account {acc_num} on server '{server}': {err}"
-                    )
-                    mt5.shutdown()
-                    return False
-            except ValueError:
-                console.print(f"{stamp_err('INVALID ACC')} Account number must be integer.")
-                mt5.shutdown()
-                return False
-
-        acc_info = mt5.account_info()
-        term_info = mt5.terminal_info()
-
-        if acc_info:
-            trade_mode = "DEMO" if acc_info.trade_mode == 0 else ("CONTEST" if acc_info.trade_mode == 1 else "REAL")
-            console.print(f"\n  [bold {BRASS}]Broker:[/] {acc_info.company} ({server})")
-            console.print(f"  [bold {BRASS}]Account:[/] {acc_info.login} [{trade_mode}]")
-            console.print(
-                f"  [bold {BRASS}]Balance:[/] {acc_info.balance:.2f} {acc_info.currency} (Leverage 1:{acc_info.leverage})"
-            )
-
-        if term_info:
-            if not term_info.trade_allowed:
+        diag = OnboardingService.probe_mt5_connection(account, password, server, path)
+        if not diag.get("ok"):
+            stage = diag.get("stage", "unknown")
+            err = diag.get("error", "unknown error")
+            if stage == "import":
+                console.print(f"{stamp_err('MT5 PKG')} MetaTrader5 Python package or mt5linux bridge is not installed.")
+            elif stage == "initialize":
+                console.print(f"{stamp_err('INIT FAIL')} MT5 initialize failed: {err}")
+            elif stage == "login":
                 console.print(
-                    f"\n{stamp_warn('ALGO TRADING OFF')} 'Algo Trading' button in MT5 toolbar is currently DISABLED!"
-                )
-                console.print(
-                    f"  [{MUTED}]Automated order execution requires Algo Trading. Click 'Algo Trading' in MT5 toolbar so it turns green.[/]"
+                    f"{stamp_err('LOGIN FAIL')} Login failed for account {account} on server '{server}': {err}"
                 )
             else:
-                console.print(f"{stamp_ok('ALGO TRADING')} Automated trading is enabled in MT5 terminal.")
+                console.print(f"{stamp_err('MT5 FAIL')} MT5 probe failed ({stage}): {err}")
+            return False
 
-        # Probe key symbol
-        probe_sym = "EURUSD" if mt5.symbol_info("EURUSD") else ("XAUUSD" if mt5.symbol_info("XAUUSD") else None)
+        console.print(f"\n  [bold {BRASS}]Broker:[/] {diag.get('company', '')} ({diag.get('server') or server})")
+        console.print(f"  [bold {BRASS}]Account:[/] {diag.get('login')}")
+        console.print(
+            f"  [bold {BRASS}]Balance:[/] {float(diag.get('balance') or 0.0):.2f} {diag.get('currency', 'USD')} (Leverage 1:{diag.get('leverage', 100)})"
+        )
+        if not diag.get("trade_allowed"):
+            console.print(
+                f"\n{stamp_warn('ALGO TRADING OFF')} 'Algo Trading' button in MT5 toolbar is currently DISABLED!"
+            )
+            console.print(
+                f"  [{MUTED}]Automated order execution requires Algo Trading. Click 'Algo Trading' in MT5 toolbar so it turns green.[/]"
+            )
+        else:
+            console.print(f"{stamp_ok('ALGO TRADING')} Automated trading is enabled in MT5 terminal.")
+
+        probe_sym = diag.get("probe_symbol")
         if probe_sym:
-            s_info = mt5.symbol_info(probe_sym)
-            if s_info:
-                spread = s_info.spread
-                console.print(
-                    f"{stamp_ok('MARKET WATCH')} Symbol {probe_sym} active (Spread: {spread} points, Bid: {s_info.bid}, Ask: {s_info.ask})"
-                )
+            console.print(
+                f"{stamp_ok('MARKET WATCH')} Symbol {probe_sym} active (Spread: {diag.get('probe_spread')} points)"
+            )
 
-        mt5.shutdown()
         console.print(f"{stamp_ok('HANDSHAKE')} MT5 Broker connection test successful!\n")
         return True
 
@@ -196,15 +169,10 @@ class SetupWizard:
             import asyncio
             import concurrent.futures
 
-            from sqlalchemy import text
-            from sqlalchemy.ext.asyncio import create_async_engine
+            from monika.application.services.onboarding_service import OnboardingService
 
-            async def _ping():
-                engine = create_async_engine(db_url, pool_pre_ping=True)
-                async with engine.connect() as conn:
-                    res = await conn.execute(text("SELECT 1"))
-                    res.scalar()
-                await engine.dispose()
+            async def _ping() -> Optional[str]:
+                return await OnboardingService.test_database_connectivity(db_url)
 
             try:
                 loop = asyncio.get_running_loop()
@@ -214,9 +182,13 @@ class SetupWizard:
             if loop and loop.is_running():
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(lambda: asyncio.run(_ping()))
-                    future.result(timeout=10.0)
+                    err = future.result(timeout=10.0)
             else:
-                asyncio.run(_ping())
+                err = asyncio.run(_ping())
+
+            if err is not None:
+                console.print(f"{stamp_err('DB FAIL')} Database connection failed: {err}\n")
+                return False
 
             console.print(f"{stamp_ok('DATABASE')} Database connection successful (SELECT 1 OK).\n")
             return True
@@ -941,16 +913,10 @@ class SetupWizard:
                         import asyncio
                         from concurrent.futures import ThreadPoolExecutor
 
-                        from monika.application.services.config_management_service import ConfigManagementService
-                        from monika.infrastructure.database.db import AsyncSessionLocal, init_db
+                        from monika.application.services.cli_runtime_service import CliRuntimeService
 
                         async def _check_grad() -> tuple[bool, str]:
-                            await init_db()
-                            async with AsyncSessionLocal() as session:
-                                status_obj = await ConfigManagementService.check_paper_graduation(
-                                    session, settings_updates
-                                )
-                                return status_obj.passed, status_obj.reason
+                            return await CliRuntimeService.check_paper_graduation(settings_updates)
 
                         try:
                             asyncio.get_running_loop()

@@ -14,7 +14,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
+from monika.application.services.observability_query_service import ObservabilityQueryService
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 
 logger = logging.getLogger("TradingAgent.Dashboard.MCP")
@@ -32,25 +32,18 @@ _active_mcp_sessions: Dict[str, asyncio.Queue] = {}
 
 
 class McpDispatcherRuntime:
-    """Manages lazy singleton lifecycle for MonikaMcpDispatcher."""
-
-    _dispatcher: Optional[MonikaMcpDispatcher] = None
+    """Manages lazy singleton lifecycle via ObservabilityQueryService."""
 
     @classmethod
-    def get(cls) -> MonikaMcpDispatcher:
-        if cls._dispatcher is None:
-            from monika.application.bootstrap import ensure_infra_ports_registered
-
-            ensure_infra_ports_registered()
-            cls._dispatcher = MonikaMcpDispatcher()
-        return cls._dispatcher
+    def get(cls) -> Any:
+        return ObservabilityQueryService.get_mcp_dispatcher()
 
     @classmethod
     def reset(cls) -> None:
-        cls._dispatcher = None
+        ObservabilityQueryService.reset_mcp_dispatcher()
 
 
-def get_dispatcher() -> MonikaMcpDispatcher:
+def get_dispatcher() -> Any:
     return McpDispatcherRuntime.get()
 
 

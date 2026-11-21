@@ -193,7 +193,7 @@ class VoiceHandler:
                     if not is_streaming and reply:
                         from telegram.constants import ParseMode
 
-                        from monika.interfaces.telegram.sanitizer import sanitize_telegram_html
+                        from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 
                         chunks = [reply]
                         if self.bot and hasattr(self.bot, "_chunk_text"):
@@ -250,17 +250,11 @@ class VoiceHandler:
             "BTCUSD, XTIUSD, NFP, CPI, FOMC, SL, TP, PnL, lot size, FVG, BOS. Return only the transcription text."
         )
 
-        # 1. Try via LLM provider factory
-        try:
-            from monika.infrastructure.providers.llm_factory import get_client_for_task
+        from monika.application.services.telegram_query_service import TelegramQueryService
 
-            task_roles = (self.settings or {}).get("llm", {}).get("task_roles", {})
-            if "voice_transcription" in task_roles:
-                client = get_client_for_task("voice_transcription", self.settings)
-            else:
-                client = get_client_for_task("chat_telegram", self.settings)
-        except Exception:
-            client = None
+        # 1. Resolve LLM provider client & fallback keys via Application service
+        voice_ctx = TelegramQueryService.resolve_voice_client_and_keys(self.settings)
+        client = voice_ctx["client"]
 
         if client:
             client_any: Any = client
@@ -311,19 +305,8 @@ class VoiceHandler:
                     candidate_models.append(live_m)
 
         # Resolve API keys
-        openrouter_key = self.settings.get("api_keys", {}).get("openrouter") or os.getenv("OPENROUTER_API_KEY")
-        if not openrouter_key:
-            from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import get_free_keys, get_paid_key
-
-            openrouter_key = get_paid_key() or (get_free_keys()[0] if get_free_keys() else None)
-
-        groq_key = self.settings.get("api_keys", {}).get("groq") or os.getenv("GROQ_API_KEY")
-        if not groq_key:
-            from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import get_api_keys
-
-            g_keys = get_api_keys()
-            if g_keys:
-                groq_key = g_keys[0]
+        openrouter_key = voice_ctx["openrouter_key"]
+        groq_key = voice_ctx["groq_key"]
 
         gemini_key = self.settings.get("api_keys", {}).get("gemini") or os.getenv("GEMINI_API_KEY")
         if not gemini_key:

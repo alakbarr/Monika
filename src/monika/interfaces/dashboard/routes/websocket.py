@@ -953,55 +953,9 @@ async def list_sessions(
     limit: int = Query(default=50, ge=1, le=200),
 ):
     """List conversation sessions with message counts, activity times, and preview."""
-    from sqlalchemy import desc, func, select
+    from monika.application.services.session_history_service import SessionHistoryService
 
-    from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.models import TelegramConversation
-
-    async with AsyncSessionLocal() as session:
-        query = (
-            select(
-                TelegramConversation.telegram_user_id,
-                func.count(TelegramConversation.id).label("message_count"),
-                func.max(TelegramConversation.timestamp).label("last_active"),
-                func.min(TelegramConversation.timestamp).label("first_active"),
-            )
-            .group_by(TelegramConversation.telegram_user_id)
-            .order_by(desc("last_active"))
-            .limit(limit)
-        )
-
-        if source == "dashboard":
-            query = query.where(TelegramConversation.telegram_user_id.like("dash%"))
-        elif source == "telegram":
-            query = query.where(~TelegramConversation.telegram_user_id.like("dash%"))
-
-        rows = (await session.execute(query)).all()
-
-        results = []
-        for row in rows:
-            uid = row.telegram_user_id
-            latest = (
-                await session.execute(
-                    select(TelegramConversation.message, TelegramConversation.role)
-                    .where(TelegramConversation.telegram_user_id == uid)
-                    .order_by(TelegramConversation.timestamp.desc())
-                    .limit(1)
-                )
-            ).first()
-
-            results.append(
-                {
-                    "session_id": uid,
-                    "source": "dashboard" if uid.startswith("dash") else "telegram",
-                    "message_count": row.message_count,
-                    "last_active": row.last_active.isoformat() if row.last_active else None,
-                    "first_active": row.first_active.isoformat() if row.first_active else None,
-                    "last_message": latest.message[:120] if latest else "",
-                    "last_role": latest.role if latest else "",
-                }
-            )
-        return results
+    return await SessionHistoryService.list_sessions(source=source, limit=limit)
 
 
 @router.get("/api/v1/sessions/{session_id}/messages", tags=["Sessions"])
@@ -1012,29 +966,9 @@ async def get_session_messages(
     limit: int = Query(default=100, ge=1, le=500),
 ):
     """Retrieve conversation transcript for a given session."""
-    from sqlalchemy import select
+    from monika.application.services.session_history_service import SessionHistoryService
 
-    from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.models import TelegramConversation
-
-    async with AsyncSessionLocal() as session:
-        stmt = (
-            select(TelegramConversation)
-            .where(TelegramConversation.telegram_user_id == session_id)
-            .order_by(TelegramConversation.timestamp.asc())
-            .limit(limit)
-        )
-        msgs = (await session.execute(stmt)).scalars().all()
-        return [
-            {
-                "id": m.id,
-                "session_id": m.telegram_user_id,
-                "role": m.role,
-                "message": m.message,
-                "timestamp": m.timestamp.isoformat() if m.timestamp else None,
-            }
-            for m in msgs
-        ]
+    return await SessionHistoryService.get_session_messages(session_id=session_id, limit=limit)
 
 
 @router.websocket("/ws/logs")
@@ -1120,7 +1054,9 @@ async def websocket_system_logs(websocket: WebSocket):
 @router.websocket("/ws/pty/{session_id}")
 async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str] = None):
     """Interactive bidirectional PTY terminal console streaming via PtyBridgeManager (opt-in only)."""
-    from monika.infrastructure.sandboxes.pty_bridge import get_pty_bridge_manager
+    from monika.application.services.onboarding_service import OnboardingService
+
+    get_pty_bridge_manager = OnboardingService.get_pty_bridge_manager
 
     direct_host = websocket.client.host if websocket.client else "127.0.0.1"
     client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)

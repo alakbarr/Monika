@@ -476,7 +476,7 @@ class CommandRouter:
         if self.allowed_user_ids and user_id in self.allowed_user_ids:
             return True
         try:
-            from monika.interfaces.gateway.pairing import get_pairing_manager
+            from monika.application.services.pairing_service import get_pairing_manager
 
             if get_pairing_manager().is_user_paired("telegram", str(user_id)):
                 return True

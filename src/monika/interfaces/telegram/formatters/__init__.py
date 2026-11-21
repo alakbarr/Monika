@@ -16,7 +16,7 @@ from monika.interfaces.telegram.message_formatter import (
     make_footer,
     make_header,
 )
-from monika.interfaces.telegram.sanitizer import sanitize_telegram_html
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 
 __all__ = [
     "TelegramFormatterMixin",

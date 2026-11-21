@@ -20,8 +20,22 @@ _repo_root = os.path.dirname(
 )
 _parent_dir = _repo_root
 
+from monika.application.services.onboarding_service import OnboardingService
 from monika.core.config.settings import load_all_config, load_settings
-from monika.infrastructure.database.db import close_db, get_session, init_db
+
+
+async def init_db() -> None:
+    await OnboardingService.init_db()
+
+
+async def close_db() -> None:
+    await OnboardingService.close_db()
+
+
+def get_session() -> Any:
+    return OnboardingService.get_session()
+
+
 from monika.interfaces.cli.theme import (
     MUTED,
     get_console,

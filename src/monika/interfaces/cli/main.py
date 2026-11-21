@@ -92,14 +92,6 @@ if TYPE_CHECKING:
         run_startup_checks,
     )
     from monika.core.config.settings import load_all_config, load_settings
-    from monika.infrastructure.database.db import close_db, get_session, init_db
-    from monika.infrastructure.database.models import (
-        PaperTradeRecord,
-        Position,
-        RiskState,
-        SystemConfig,
-    )
-    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier as TelegramNotifier
     from monika.interfaces.cli.commands import (
         MonikaArgumentParser,
         _acli_run,
@@ -203,18 +195,19 @@ MonikaArgumentParser = RichMonikaArgumentParser
 
 
 def __getattr__(name: str) -> Any:
-    # 1. Database
+    # 1. Database via Application OnboardingService
     if name in ("init_db", "close_db", "get_session"):
-        from monika.infrastructure.database import db
+        from monika.application.services.onboarding_service import OnboardingService
 
-        val = getattr(db, name)
+        val = getattr(OnboardingService, name)
         globals()[name] = val
         return val
 
-    # 2. Database models
+    # 2. Database models via Application OnboardingService
     if name in ("PaperTradeRecord", "Position", "RiskState", "SystemConfig"):
-        from monika.infrastructure.database import models
+        from monika.application.services.onboarding_service import OnboardingService
 
+        models = OnboardingService.get_database_models()
         val = getattr(models, name)
         globals()[name] = val
         return val
@@ -241,12 +234,13 @@ def __getattr__(name: str) -> Any:
         globals()[name] = val
         return val
 
-    # 5. Notifications
+    # 5. Notifications via Application CliRuntimeService
     if name == "TelegramNotifier":
-        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+        from monika.application.services.cli_runtime_service import CliRuntimeService
 
-        globals()[name] = AgentNotifier
-        return AgentNotifier
+        notifier_cls = CliRuntimeService.get_telegram_notifier_class()
+        globals()[name] = notifier_cls
+        return notifier_cls
 
     # 6. Context helpers
     if name in (
@@ -396,7 +390,7 @@ async def _dispatch_cli(args: Any) -> None:
             exit_code = int(harness_audit_main(ha_argv))
         elif cmd == "acp":
             import asyncio
-            from monika.interfaces.gateway.acp_server import run_acp_stdio
+            from monika.application.services.acp_service import run_acp_stdio
 
             exit_code = int(
                 await asyncio.to_thread(
@@ -406,14 +400,11 @@ async def _dispatch_cli(args: Any) -> None:
                 )
             )
         elif cmd in ("mcp-serve", "mcp_serve"):
-            from monika.application.bootstrap import ensure_infra_ports_registered
-            from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
+            from monika.application.services.onboarding_service import OnboardingService
 
             cfg_fn = getattr(this_mod, "load_settings")
             cfg = cfg_fn(getattr(args, "config", None))
-            ensure_infra_ports_registered(cfg)
-            dispatcher = MonikaMcpDispatcher(settings=cfg)
-            await dispatcher.run_stdio()
+            await OnboardingService.run_mcp_stdio(cfg)
         elif cmd == "plugin":
             from monika.interfaces.cli.plugins import handle_plugin_command
 

@@ -190,8 +190,8 @@ class TelegramChatAgent(CoreChatAgent):
         response_generator: Any,
     ) -> str:
         """Stream LLM tokens via OmnichannelStreamer with adaptive throttle, 3-strikes 429 flood control, and splitting."""
-        from monika.interfaces.gateway.omnichannel_streamer import OmnichannelStreamer
-        from monika.interfaces.telegram.sanitizer import sanitize_telegram_html
+        from monika.core.streaming.omnichannel_streamer import OmnichannelStreamer
+        from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 
         initial_msg: Optional[Any] = None
         if hasattr(update, "message") and update.message:

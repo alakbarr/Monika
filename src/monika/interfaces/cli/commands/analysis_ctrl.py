@@ -234,13 +234,13 @@ async def _cmd_stress_test(args: Any) -> None:
 
 async def _cmd_backup(args: Any) -> None:
     """Create database backup snapshot."""
-    from monika.infrastructure.database.backup import create_backup
+    from monika.application.services.cli_runtime_service import CliRuntimeService
 
     cfg = cli_main.load_all_config()
     dest = getattr(args, "dest", None)
     if dest:
         cfg.setdefault("database", {}).setdefault("backup", {})["backup_dir"] = dest
-    res = await create_backup(cfg, force=getattr(args, "force", True))
+    res = await CliRuntimeService.create_db_backup(cfg, force=getattr(args, "force", True))
     console = cli_main.get_console()
     if res.get("success"):
         console.print(

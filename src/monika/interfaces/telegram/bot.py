@@ -46,7 +46,7 @@ from monika.interfaces.telegram.handlers.market_commands import TelegramMarketCo
 from monika.interfaces.telegram.handlers.media_handlers import TelegramMediaHandlerMixin
 from monika.interfaces.telegram.handlers.system_commands import TelegramSystemCommandsMixin
 from monika.interfaces.telegram.handlers.trading_commands import TelegramTradingCommandsMixin
-from monika.interfaces.telegram.sanitizer import sanitize_telegram_html
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 from monika.interfaces.telegram.topic_manager import TopicManager
 from monika.interfaces.telegram.voice_handler import VoiceHandler
 

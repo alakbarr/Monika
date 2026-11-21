@@ -34,12 +34,9 @@ class McpSubcommand(Subcommand):
             if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
                 handler.setStream(sys.stderr)
 
-        from monika.application.bootstrap import ensure_infra_ports_registered
+        from monika.application.services.onboarding_service import OnboardingService
         from monika.core.config.settings import load_settings
-        from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 
         cfg = load_settings(getattr(args, "config", None))
-        ensure_infra_ports_registered(cfg)
-        dispatcher = MonikaMcpDispatcher(settings=cfg)
-        await dispatcher.run_stdio()
+        await OnboardingService.run_mcp_stdio(cfg)
         return 0

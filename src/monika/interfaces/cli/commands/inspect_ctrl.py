@@ -33,9 +33,6 @@ from monika.interfaces.cli.theme import (
 )
 
 if TYPE_CHECKING:
-    from sqlalchemy import desc, func, select
-
-    from monika.infrastructure.database.models import ActivityLog, TelegramConversation
     from monika.interfaces.cli.context import cli_main
 
 
@@ -47,17 +44,6 @@ def _ensure_inspect_imported() -> None:
     from monika.interfaces.cli.context import silence_cli_console_logs
 
     silence_cli_console_logs()
-    if "select" not in globals():
-        import sqlalchemy
-
-        globals()["select"] = sqlalchemy.select
-        globals()["desc"] = sqlalchemy.desc
-        globals()["func"] = sqlalchemy.func
-    if "ActivityLog" not in globals():
-        from monika.infrastructure.database.models import ActivityLog, TelegramConversation
-
-        globals()["ActivityLog"] = ActivityLog
-        globals()["TelegramConversation"] = TelegramConversation
 
 
 def __getattr__(name: str) -> Any:
@@ -93,51 +79,9 @@ async def _cmd_sessions(args: Any) -> None:
             sessions_data = None
 
     if sessions_data is None:
-        await cli_main.init_db()
-        async with cli_main.get_session() as session:
-            query = (
-                select(
-                    TelegramConversation.telegram_user_id,
-                    func.count(TelegramConversation.id).label("message_count"),
-                    func.max(TelegramConversation.timestamp).label("last_active"),
-                )
-                .group_by(TelegramConversation.telegram_user_id)
-                .order_by(desc("last_active"))
-                .limit(limit)
-            )
-            if source == "dashboard":
-                query = query.where(TelegramConversation.telegram_user_id.like("dash%"))
-            elif source == "cli":
-                query = query.where(TelegramConversation.telegram_user_id.like("cli%"))
-            elif source == "telegram":
-                query = query.where(
-                    ~TelegramConversation.telegram_user_id.like("dash%"),
-                    ~TelegramConversation.telegram_user_id.like("cli%"),
-                )
+        from monika.application.services.cli_runtime_service import CliRuntimeService
 
-            db_rows = (await session.execute(query)).all()
-            sessions_data = []
-            for r in db_rows:
-                uid = str(r.telegram_user_id)
-                latest = (
-                    await session.execute(
-                        select(TelegramConversation.message)
-                        .where(TelegramConversation.telegram_user_id == uid)
-                        .order_by(TelegramConversation.timestamp.desc())
-                        .limit(1)
-                    )
-                ).first()
-                sessions_data.append(
-                    {
-                        "session_id": uid,
-                        "source": "dashboard"
-                        if uid.startswith("dash")
-                        else ("cli" if uid.startswith("cli") else "telegram"),
-                        "message_count": r.message_count,
-                        "last_active": r.last_active.isoformat() if r.last_active else "N/A",
-                        "last_message": latest[0][:80] if latest else "",
-                    }
-                )
+        sessions_data = await CliRuntimeService.get_cli_sessions(source=source, limit=limit)
 
     from monika.interfaces.cli.width_budget import ColumnSpec, build_responsive_table
 
@@ -232,7 +176,7 @@ async def _cmd_logs(args: Any) -> None:
             streamer.stop()
         return
 
-    await cli_main.init_db()
+    from monika.application.services.cli_runtime_service import CliRuntimeService
 
     def _render_log(log_item: Dict[str, Any]):
         ts = log_item.get("timestamp") or ""
@@ -240,7 +184,7 @@ async def _cmd_logs(args: Any) -> None:
             ts = ts.split("T")[1][:8]
         cat = str(log_item.get("category", "system")).lower()
         actor = str(log_item.get("actor", "agent"))
-        desc = str(log_item.get("description", ""))
+        desc_text = str(log_item.get("description", ""))
 
         if cat in ("error", "critical"):
             cat_badge = stamp_err("ERROR")
@@ -253,28 +197,13 @@ async def _cmd_logs(args: Any) -> None:
         else:
             cat_badge = f"[{MUTED}][ SYSTEM ][/]"
 
-        console.print(f"[{MUTED}]{ts}[/] {cat_badge} [bold {BRASS}]{actor}:[/] [{PAPER}]{desc}[/]")
+        console.print(f"[{MUTED}]{ts}[/] {cat_badge} [bold {BRASS}]{actor}:[/] [{PAPER}]{desc_text}[/]")
 
     last_seen_id = 0
-    async with cli_main.get_session() as session:
-        q = select(ActivityLog).order_by(ActivityLog.timestamp.desc()).limit(lines)
-        if category:
-            q = q.where(ActivityLog.category == category)
-        if severity:
-            sev_lower = severity.lower()
-            q = q.where(ActivityLog.category.ilike(f"%{sev_lower}%") | ActivityLog.description.ilike(f"%{sev_lower}%"))
-        items = (await session.execute(q)).scalars().all()
-        for item in reversed(items):
-            last_seen_id = max(last_seen_id, item.id)
-            _render_log(
-                {
-                    "id": item.id,
-                    "timestamp": item.timestamp.isoformat() if item.timestamp else "",
-                    "category": item.category,
-                    "actor": item.actor,
-                    "description": item.description,
-                }
-            )
+    initial_items = await CliRuntimeService.get_cli_logs(lines=lines, category=category, severity=severity)
+    for item in initial_items:
+        last_seen_id = max(last_seen_id, int(item.get("id", 0)))
+        _render_log(item)
 
     if not follow:
         return
@@ -283,27 +212,12 @@ async def _cmd_logs(args: Any) -> None:
     try:
         while True:
             await asyncio.sleep(1.5)
-            async with cli_main.get_session() as session:
-                q = select(ActivityLog).where(ActivityLog.id > last_seen_id).order_by(ActivityLog.timestamp.asc())
-                if category:
-                    q = q.where(ActivityLog.category == category)
-                if severity:
-                    sev_lower = severity.lower()
-                    q = q.where(
-                        ActivityLog.category.ilike(f"%{sev_lower}%") | ActivityLog.description.ilike(f"%{sev_lower}%")
-                    )
-                new_items = (await session.execute(q)).scalars().all()
-                for item in new_items:
-                    last_seen_id = max(last_seen_id, item.id)
-                    _render_log(
-                        {
-                            "id": item.id,
-                            "timestamp": item.timestamp.isoformat() if item.timestamp else "",
-                            "category": item.category,
-                            "actor": item.actor,
-                            "description": item.description,
-                        }
-                    )
+            new_items = await CliRuntimeService.get_cli_logs(
+                lines=lines, category=category, severity=severity, after_id=last_seen_id
+            )
+            for item in new_items:
+                last_seen_id = max(last_seen_id, int(item.get("id", 0)))
+                _render_log(item)
     except KeyboardInterrupt:
         return
 

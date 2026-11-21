@@ -38,7 +38,7 @@ def test_list_backtest_runs():
     mock_res.scalars.return_value.all.return_value = [mock_run]
     mock_session.execute = AsyncMock(return_value=mock_res)
 
-    with patch("monika.interfaces.dashboard.routes.backtest.get_session") as mock_get_session:
+    with patch("monika.infrastructure.database.db.get_session") as mock_get_session:
         mock_get_session.return_value.__aenter__.return_value = mock_session
 
         resp = client.get("/api/v1/backtest/runs")
@@ -92,7 +92,7 @@ def test_get_backtest_run_details():
     mock_res.scalars.return_value.all.return_value = [mock_trade]
     mock_session.execute = AsyncMock(return_value=mock_res)
 
-    with patch("monika.interfaces.dashboard.routes.backtest.get_session") as mock_get_session:
+    with patch("monika.infrastructure.database.db.get_session") as mock_get_session:
         mock_get_session.return_value.__aenter__.return_value = mock_session
 
         resp = client.get("/api/v1/backtest/runs/42")

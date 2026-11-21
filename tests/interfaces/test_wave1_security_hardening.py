@@ -26,7 +26,9 @@ from monika.interfaces.gateway.webhook_ingress import (
 
 
 def test_static_extension_bypass_and_query_token_blocked() -> None:
-    client = TestClient(dashboard_app)
+    from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
+
+    client = TestClient(assemble_unified_dashboard_app())
     with patch.dict("os.environ", {"DASHBOARD_API_KEY": "adm_secret", "DASHBOARD_API_KEYS": ""}):
         res_bypass = client.get("/api/v1/overview.js")
         assert res_bypass.status_code == 401
@@ -46,7 +48,9 @@ def test_resolve_client_locality_rejects_forwarded_localhost() -> None:
 
 
 def test_ws_agent_chat_rbac_and_idor_enforced() -> None:
-    client = TestClient(dashboard_app)
+    from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
+
+    client = TestClient(assemble_unified_dashboard_app())
     env = {"DASHBOARD_API_KEYS": "viewer:view_k,operator:ops_k,admin:adm_k", "DASHBOARD_API_KEY": ""}
     with patch.dict("os.environ", env):
         # 1. VIEWER cannot reset_session or interrupt
@@ -74,7 +78,9 @@ def test_ws_agent_chat_rbac_and_idor_enforced() -> None:
 
 
 def test_ws_terminal_disabled_by_default_and_no_task_leak(monkeypatch: pytest.MonkeyPatch) -> None:
-    client = TestClient(dashboard_app)
+    from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
+
+    client = TestClient(assemble_unified_dashboard_app())
     monkeypatch.delenv("MONIKA_ENABLE_WEB_PTY", raising=False)
     with patch.dict("os.environ", {"DASHBOARD_API_KEY": "adm_k"}):
         with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc:
@@ -122,7 +128,9 @@ def test_ws_terminal_disabled_by_default_and_no_task_leak(monkeypatch: pytest.Mo
 
 
 def test_uploads_chart_config_and_memory_rbac() -> None:
-    client = TestClient(dashboard_app)
+    from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
+
+    client = TestClient(assemble_unified_dashboard_app())
     env = {"DASHBOARD_API_KEYS": "viewer:view_k,operator:ops_k", "DASHBOARD_API_KEY": ""}
     with patch.dict("os.environ", env):
         # VIEWER blocked on POST /uploads
@@ -171,7 +179,9 @@ def test_config_masking_handles_plural_keys_and_lists() -> None:
 
 
 def test_skill_deprecate_and_plugin_uninstall_reject_injection() -> None:
-    client = TestClient(dashboard_app)
+    from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
+
+    client = TestClient(assemble_unified_dashboard_app())
     with patch.dict("os.environ", {"DASHBOARD_API_KEY": "adm_k"}):
         res_skill = client.post(
             "/api/v1/skills/..%5C..%5Csecrets/deprecate",
@@ -196,7 +206,9 @@ def test_gateway_chat_completions_rbac_and_webhook_status() -> None:
     assert _webhook_http_status(WebhookIngressStatus.HANDLER_ERROR) == 500
     assert _webhook_http_status(WebhookIngressStatus.SUCCESS) == 202
 
-    client = TestClient(dashboard_app)
+    from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
+
+    client = TestClient(assemble_unified_dashboard_app())
     env = {"DASHBOARD_API_KEYS": "viewer:view_k,operator:ops_k", "DASHBOARD_API_KEY": ""}
     with patch.dict("os.environ", env):
         res_viewer = client.post(

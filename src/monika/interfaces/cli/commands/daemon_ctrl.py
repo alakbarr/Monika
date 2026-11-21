@@ -34,7 +34,6 @@ from monika.interfaces.cli.theme import (
 if TYPE_CHECKING:
     from monika.application.services.portfolio_service import PortfolioService
     from monika.application.services.trading_service import TradingService
-    from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
     from monika.interfaces.cli.context import cli_main
 
 
@@ -54,10 +53,6 @@ def _ensure_daemon_imported() -> None:
         from monika.application.services.trading_service import TradingService
 
         globals()["TradingService"] = TradingService
-    if "SystemConfigRepository" not in globals():
-        from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
-
-        globals()["SystemConfigRepository"] = SystemConfigRepository
 
 
 def __getattr__(name: str) -> Any:
@@ -77,103 +72,90 @@ async def _cmd_status(args: Any) -> None:
     logging.getLogger("alembic").setLevel(logging.WARNING)
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     console = cli_main.get_console()
-    await cli_main.init_db()
-    async with cli_main.get_session() as session:
-        # 1. System configs
-        cfg_repo = SystemConfigRepository(session)
-        cfgs = await cfg_repo.get_all()
-        cfg_map = {c.key: c.value for c in cfgs}
+    from monika.application.services.cli_runtime_service import CliRuntimeService
 
-        # 2. Positions
-        open_real = await PortfolioService.get_open_positions(session, is_paper=False)
-        open_paper = await PortfolioService.get_open_positions(session, is_paper=True)
+    snap = await CliRuntimeService.get_daemon_status_snapshot()
+    cfg_map = snap["cfg_map"]
+    open_real = snap["open_real"]
+    open_paper = snap["open_paper"]
 
-        susp_raw = cfg_map.get("suspended_symbols") or "[]"
-        import json as _json
+    susp_raw = cfg_map.get("suspended_symbols") or "[]"
+    import json as _json
 
-        try:
-            susp_data = _json.loads(susp_raw)
-            susp_list = [str(s["symbol"]) for s in susp_data if isinstance(s, dict) and s.get("symbol")]
-            susp_str = ", ".join(susp_list) if susp_list else "NONE"
-        except Exception:
-            susp_str = "NONE"
+    try:
+        susp_data = _json.loads(susp_raw)
+        susp_list = [str(s["symbol"]) for s in susp_data if isinstance(s, dict) and s.get("symbol")]
+        susp_str = ", ".join(susp_list) if susp_list else "NONE"
+    except Exception:
+        susp_str = "NONE"
 
-        from rich.panel import Panel
-        from rich.table import Table
+    from rich.panel import Panel
+    from rich.table import Table
 
-        # L0 Safety Hero Telemetry
-        is_live = str(cfg_map.get("trading_mode") or "").lower() == "live"
-        mode_badge = f"[bold #C59B27]■ LIVE EXECUTION[/]" if is_live else f"[bold {PAPER}]◆ PAPER SIMULATION[/]"
-        is_killed = str(cfg_map.get("kill_switch") or "").lower() == "true"
-        kill_badge = f"[bold {BEAR_LOSS}]■ HALTED[/]" if is_killed else f"[bold {BULL_PROFIT}]ARMED (NOMINAL)[/]"
+    # L0 Safety Hero Telemetry
+    is_live = str(cfg_map.get("trading_mode") or "").lower() == "live"
+    mode_badge = f"[bold #C59B27]■ LIVE EXECUTION[/]" if is_live else f"[bold {PAPER}]◆ PAPER SIMULATION[/]"
+    is_killed = str(cfg_map.get("kill_switch") or "").lower() == "true"
+    kill_badge = f"[bold {BEAR_LOSS}]■ HALTED[/]" if is_killed else f"[bold {BULL_PROFIT}]ARMED (NOMINAL)[/]"
 
-        try:
-            from sqlalchemy import select
+    if snap.get("current_equity") is not None:
+        equity_str = f"${float(snap['current_equity']):,.2f}"
+        daily_pnl = float(snap.get("daily_pnl") or 0.0)
+        pnl_color = BULL_PROFIT if daily_pnl >= 0 else BEAR_LOSS
+        pnl_prefix = "+" if daily_pnl >= 0 else ""
+        pnl_str = f"[{pnl_color}]{pnl_prefix}${daily_pnl:,.2f}[/]"
+        snapshot_info = f"Equity: [bold {PAPER}]{equity_str}[/] · Daily P&L: {pnl_str}"
+    else:
+        snapshot_info = f"[{MUTED}]UNVERIFIED · NO SNAPSHOT[/]"
 
-            from monika.infrastructure.database.models import RiskState
-
-            res = await session.execute(select(RiskState).order_by(RiskState.id.desc()).limit(1))
-            risk_state = res.scalar_one_or_none()
-            if risk_state and risk_state.current_equity is not None:
-                equity_str = f"${float(risk_state.current_equity):,.2f}"
-                daily_pnl = float(getattr(risk_state, "daily_pnl", 0.0) or 0.0)
-                pnl_color = BULL_PROFIT if daily_pnl >= 0 else BEAR_LOSS
-                pnl_prefix = "+" if daily_pnl >= 0 else ""
-                pnl_str = f"[{pnl_color}]{pnl_prefix}${daily_pnl:,.2f}[/]"
-                snapshot_info = f"Equity: [bold {PAPER}]{equity_str}[/] · Daily P&L: {pnl_str}"
-            else:
-                snapshot_info = f"[{MUTED}]UNVERIFIED · NO SNAPSHOT[/]"
-        except Exception:
-            snapshot_info = f"[{MUTED}]UNVERIFIED · NO SNAPSHOT[/]"
-
-        hero_text = f"Mode: {mode_badge}   Kill Switch: {kill_badge}   {snapshot_info}"
-        console.print()
-        console.print(
-            Panel(
-                hero_text,
-                title=f"[{PHOSPHOR_AMBER}]AI TRADING AGENT STATUS[/]",
-                border_style=PHOSPHOR_AMBER,
-                box=get_ledger_box(),
-            )
-        )
-
-        tbl = Table(
+    hero_text = f"Mode: {mode_badge}   Kill Switch: {kill_badge}   {snapshot_info}"
+    console.print()
+    console.print(
+        Panel(
+            hero_text,
             title=f"[{PHOSPHOR_AMBER}]AI TRADING AGENT STATUS[/]",
+            border_style=PHOSPHOR_AMBER,
             box=get_ledger_box(),
-            header_style=f"bold {PHOSPHOR_AMBER}",
         )
-        tbl.add_column("Parameter", style=f"bold {BRASS}")
-        tbl.add_column("State", style=PAPER)
-        tbl.add_column("Indicator", justify="center")
+    )
 
-        def _flag_row(param: str, raw_val: Any, is_danger_when_true: bool = True):
-            val_bool = str(raw_val).lower() == "true"
-            if val_bool:
-                badge = stamp_err("ACTIVE") if is_danger_when_true else stamp_ok("ACTIVE")
-                state_str = f"[bold {'#8B261E' if is_danger_when_true else '#2D5A27'}]TRUE[/]"
-            else:
-                badge = stamp_ok("INACTIVE") if is_danger_when_true else stamp_info("STANDBY")
-                state_str = f"[{MUTED}]FALSE[/]"
-            tbl.add_row(param, state_str, badge)
+    tbl = Table(
+        title=f"[{PHOSPHOR_AMBER}]AI TRADING AGENT STATUS[/]",
+        box=get_ledger_box(),
+        header_style=f"bold {PHOSPHOR_AMBER}",
+    )
+    tbl.add_column("Parameter", style=f"bold {BRASS}")
+    tbl.add_column("State", style=PAPER)
+    tbl.add_column("Indicator", justify="center")
 
-        _flag_row("Emergency Kill Switch", cfg_map.get("kill_switch"), is_danger_when_true=True)
-        _flag_row("System Paused", cfg_map.get("system_paused"), is_danger_when_true=True)
-        _flag_row("Budget Paused", cfg_map.get("budget_pause"), is_danger_when_true=True)
-        _flag_row("Auto-Execute Mode", cfg_map.get("auto_execute"), is_danger_when_true=False)
-        tbl.add_row("Suspended Symbols", susp_str, stamp_warn("SUSPENDED") if susp_str != "NONE" else stamp_ok("CLEAR"))
-        tbl.add_row(
-            "Open Real Positions",
-            str(len(open_real)),
-            stamp_exec(f"{len(open_real)} LOT") if open_real else f"[{MUTED}][ 0 ][/]",
-        )
-        tbl.add_row(
-            "Open Paper Positions",
-            str(len(open_paper)),
-            stamp_info(f"{len(open_paper)} POS") if open_paper else f"[{MUTED}][ 0 ][/]",
-        )
+    def _flag_row(param: str, raw_val: Any, is_danger_when_true: bool = True):
+        val_bool = str(raw_val).lower() == "true"
+        if val_bool:
+            badge = stamp_err("ACTIVE") if is_danger_when_true else stamp_ok("ACTIVE")
+            state_str = f"[bold {'#8B261E' if is_danger_when_true else '#2D5A27'}]TRUE[/]"
+        else:
+            badge = stamp_ok("INACTIVE") if is_danger_when_true else stamp_info("STANDBY")
+            state_str = f"[{MUTED}]FALSE[/]"
+        tbl.add_row(param, state_str, badge)
 
-        console.print(tbl)
-        console.print()
+    _flag_row("Emergency Kill Switch", cfg_map.get("kill_switch"), is_danger_when_true=True)
+    _flag_row("System Paused", cfg_map.get("system_paused"), is_danger_when_true=True)
+    _flag_row("Budget Paused", cfg_map.get("budget_pause"), is_danger_when_true=True)
+    _flag_row("Auto-Execute Mode", cfg_map.get("auto_execute"), is_danger_when_true=False)
+    tbl.add_row("Suspended Symbols", susp_str, stamp_warn("SUSPENDED") if susp_str != "NONE" else stamp_ok("CLEAR"))
+    tbl.add_row(
+        "Open Real Positions",
+        str(len(open_real)),
+        stamp_exec(f"{len(open_real)} LOT") if open_real else f"[{MUTED}][ 0 ][/]",
+    )
+    tbl.add_row(
+        "Open Paper Positions",
+        str(len(open_paper)),
+        stamp_info(f"{len(open_paper)} POS") if open_paper else f"[{MUTED}][ 0 ][/]",
+    )
+
+    console.print(tbl)
+    console.print()
 
 
 async def _cmd_pause(args: Any) -> None:
@@ -651,42 +633,10 @@ async def _acli_run(args: Any) -> None:
         settings.setdefault("trading", {}).setdefault("paper_trading", {})["enabled"] = True
         logger.info(f"Starting in PAPER trading mode (simulation) [Tier: {active_tier.upper()}].")
 
-    # Configure Gemini Rate Limiter limits from settings
-    from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import configure_from_settings
+    from monika.application.services.onboarding_service import OnboardingService
 
-    configure_from_settings(settings)
-
-    # Auto-detect and spawn Antigravity Bridge Server in a separate terminal if needed
-    try:
-        from monika.infrastructure.auth.antigravity_bridge import (
-            ensure_antigravity_bridge_running,
-            is_antigravity_needed_in_settings,
-        )
-
-        if is_antigravity_needed_in_settings(settings):
-            logger.info(
-                "[Antigravity] Detected 'provider: antigravity' in settings.yaml. Ensuring Antigravity Bridge is running..."
-            )
-            await asyncio.to_thread(ensure_antigravity_bridge_running)
-    except Exception as exc:
-        logger.warning("[Antigravity] Notice while checking Antigravity Bridge: %s", exc)
-
-    # Auto-detect and spawn TimesFM 3.0 Sidecar if configured in settings
-    try:
-        from monika.core.config.settings import get_timesfm_config
-        from monika.infrastructure.ml.timesfm_engine import ensure_timesfm_sidecar_running
-
-        tfm_cfg = get_timesfm_config(settings)
-        if tfm_cfg.get("enabled", True) and tfm_cfg.get("mode", "sidecar") == "sidecar":
-            logger.info("[TimesFM] Ensuring TimesFM 3.0 Sidecar is running...")
-            await asyncio.to_thread(
-                ensure_timesfm_sidecar_running,
-                sidecar_url=str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002")),
-                device=str(tfm_cfg.get("device", "cpu")),
-                model_id=str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")),
-            )
-    except Exception as exc:
-        logger.warning("[TimesFM] Notice while checking TimesFM Sidecar: %s", exc)
+    OnboardingService.configure_daemon_rate_limiters(settings)
+    await OnboardingService.ensure_daemon_sidecars(settings)
 
     # 3. Init DB & Health Checks
     from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog

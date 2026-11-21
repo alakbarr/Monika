@@ -118,235 +118,21 @@ class DataSyncMixin(_TuiMixinBase):
         return await self._fetch_data_from_db()
 
     async def _fetch_data_from_db(self) -> Dict[str, Any]:
-        """Query PostgreSQL directly for positions, configs, activity logs, and tokens."""
-        from sqlalchemy import desc, func, select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import (
-            ActivityLog,
-            AssetAnalysis,
-            PaperTradeRecord,
-            Position,
-            RiskState,
-            SystemConfig,
-            TokenUsageLog,
-            VIXData,
-        )
-
-        res_data: Dict[str, Any] = {
-            "source": "db",
-            "overview": {},
-            "positions": [],
-            "activity": [],
-            "tokens": {},
-            "signals": [],
-        }
+        """Query database via CliRuntimeService for positions, configs, activity logs, and tokens."""
+        from monika.application.services.cli_runtime_service import CliRuntimeService
 
         try:
-            async with get_session() as session:
-                # 1. Configs
-                cfgs = (await session.execute(select(SystemConfig))).scalars().all()
-                cfg_map = {c.key: c.value for c in cfgs}
-
-                # 2. Positions
-                real_pos = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
-                paper_pos = (
-                    (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
-                    .scalars()
-                    .all()
-                )
-
-                all_positions = [
-                    {
-                        "id": p.id,
-                        "type": "REAL",
-                        "symbol": p.symbol,
-                        "direction": p.direction,
-                        "volume": p.volume,
-                        "entry_price": p.entry_price,
-                        "sl": p.sl,
-                        "tp": p.tp,
-                        "pnl": round(p.pnl, 2) if p.pnl is not None else 0.0,
-                    }
-                    for p in real_pos
-                ] + [
-                    {
-                        "id": p.id,
-                        "type": "PAPER",
-                        "symbol": p.symbol,
-                        "direction": p.direction,
-                        "volume": getattr(p, "lots", 0.01),
-                        "entry_price": p.entry_price,
-                        "sl": p.stop_loss,
-                        "tp": p.take_profit,
-                        "pnl": round(getattr(p, "pnl", 0.0), 2),
-                    }
-                    for p in paper_pos
-                ]
-                res_data["positions"] = all_positions
-
-                # 3. Risk & PnL
-                today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-                risk = (
-                    await session.execute(
-                        select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
-                    )
-                ).scalar_one_or_none()
-                daily_pnl = round(risk.daily_pnl, 2) if risk else 0.0
-
-                # 4. VIX
-                vix_row = (
-                    await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-                ).scalar_one_or_none()
-                vix_val = vix_row.close if vix_row else None
-
-                # 5. Activity logs
-                logs = (
-                    (await session.execute(select(ActivityLog).order_by(ActivityLog.timestamp.desc()).limit(30)))
-                    .scalars()
-                    .all()
-                )
-                res_data["activity"] = [
-                    {
-                        "id": l.id,
-                        "timestamp": l.timestamp.isoformat() if l.timestamp else None,
-                        "category": l.category,
-                        "description": l.description,
-                        "actor": l.actor,
-                    }
-                    for l in reversed(logs)
-                ]
-
-                # 6. Tokens
-                tok_row = (
-                    await session.execute(
-                        select(
-                            func.sum(TokenUsageLog.cached_tokens).label("cached"),
-                            func.sum(TokenUsageLog.input_tokens).label("inp"),
-                            func.sum(TokenUsageLog.output_tokens).label("out"),
-                            func.sum(TokenUsageLog.cost_estimate).label("cost"),
-                        )
-                    )
-                ).first()
-
-                res_data["overview"] = {
-                    "kill_switch": str(cfg_map.get("kill_switch", "false")).lower() == "true",
-                    "system_paused": str(cfg_map.get("system_paused", "false")).lower() == "true",
-                    "auto_execute": str(cfg_map.get("auto_execute", "false")).lower() == "true",
-                    "open_real_positions": len(real_pos),
-                    "open_paper_positions": len(paper_pos),
-                    "daily_pnl": daily_pnl,
-                    "daily_pnl_pct": 0.0,
-                    "vix": vix_val,
-                }
-                res_data["tokens"] = {
-                    "total_cached_tokens": (tok_row.cached or 0) if tok_row else 0,
-                    "total_input_tokens": (tok_row.inp or 0) if tok_row else 0,
-                    "total_output_tokens": (tok_row.out or 0) if tok_row else 0,
-                    "total_cost_usd": float((tok_row.cost or 0.0)) if tok_row else 0.0,
-                }
-
-                # 7. Performance metrics from closed trades
-                closed_trades = (
-                    (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "closed")))
-                    .scalars()
-                    .all()
-                )
-                total_trades = len(closed_trades)
-                wins = sum(1 for t in closed_trades if (t.pnl_pct or 0.0) > 0 or t.exit_reason == "tp_hit")
-                win_rate = (wins / total_trades * 100.0) if total_trades > 0 else 0.0
-                gross_profit = sum((t.pnl_pct or 0.0) for t in closed_trades if (t.pnl_pct or 0.0) > 0)
-                gross_loss = abs(sum((t.pnl_pct or 0.0) for t in closed_trades if (t.pnl_pct or 0.0) < 0))
-                profit_factor = (
-                    (gross_profit / gross_loss) if gross_loss > 0 else (gross_profit if gross_profit > 0 else 0.0)
-                )
-
-                recent_closed_desc = sorted(
-                    closed_trades,
-                    key=lambda x: x.closed_at or datetime.min.replace(tzinfo=timezone.utc),
-                    reverse=True,
-                )
-                consec_losses = 0
-                for t in recent_closed_desc:
-                    if (t.pnl_pct or 0.0) < 0 or t.exit_reason == "sl_hit":
-                        consec_losses += 1
-                    else:
-                        break
-
-                res_data["performance"] = {
-                    "total_trades": total_trades,
-                    "win_rate": round(win_rate, 1),
-                    "profit_factor": round(profit_factor, 2),
-                    "consecutive_losses": consec_losses,
-                }
-
-                # 8. Signals from recent analyses
-                analyses = (
-                    (await session.execute(select(AssetAnalysis).order_by(AssetAnalysis.generated_at.desc()).limit(20)))
-                    .scalars()
-                    .all()
-                )
-                res_data["signals"] = [
-                    {
-                        "id": a.id,
-                        "symbol": a.symbol,
-                        "direction": getattr(a, "direction", "HOLD") or "HOLD",
-                        "confidence": getattr(a, "confidence", 0.0) or 0.0,
-                        "entry": getattr(a, "entry_price", None),
-                        "sl": getattr(a, "stop_loss", None),
-                        "tp": getattr(a, "take_profit", None),
-                        "status": getattr(a, "status", "analyzed") or "analyzed",
-                        "timestamp": a.generated_at.strftime("%H:%M:%S") if getattr(a, "generated_at", None) else "—",
-                    }
-                    for a in analyses
-                ]
-
-                # 9. Deterministic Risk Gate Scorecard
-                try:
-                    from monika.application.bootstrap import resolve_shared_risk_gate
-
-                    cfg = load_settings()
-                    gate = resolve_shared_risk_gate(cfg)
-                    res_data["scorecard"] = await gate.get_current_scorecard(session)
-                except Exception as sc_err:
-                    logger.debug(f"[TUI] Scorecard DB fetch note: {sc_err}")
-                    res_data["scorecard"] = []
-
-                # 10. Economic Calendar
-                try:
-                    from datetime import timedelta
-
-                    from monika.infrastructure.database.models import EconomicCalendar
-
-                    now_utc = datetime.now(timezone.utc)
-                    cal_q = (
-                        select(EconomicCalendar)
-                        .where(
-                            EconomicCalendar.event_time >= now_utc - timedelta(hours=6),
-                            EconomicCalendar.event_time <= now_utc + timedelta(days=3),
-                        )
-                        .order_by(EconomicCalendar.event_time.asc())
-                        .limit(25)
-                    )
-                    cal_rows = (await session.execute(cal_q)).scalars().all()
-                    res_data["calendar"] = [
-                        {
-                            "event_time": c.event_time.isoformat() if c.event_time else "",
-                            "currency": c.currency or "USD",
-                            "event_name": c.event_name or "",
-                            "impact": (c.impact or "MEDIUM").upper(),
-                            "forecast": c.forecast or "—",
-                            "actual": c.actual or "—",
-                        }
-                        for c in cal_rows
-                    ]
-                except Exception as cal_err:
-                    logger.debug(f"[TUI] Calendar DB fetch note: {cal_err}")
-                    res_data["calendar"] = []
+            return await CliRuntimeService.get_tui_db_snapshot(load_settings())
         except Exception as e:
             logger.debug(f"[TUI] DB fetch error: {e}")
-
-        return res_data
+            return {
+                "source": "db",
+                "overview": {},
+                "positions": [],
+                "activity": [],
+                "tokens": {},
+                "signals": [],
+            }
 
     def _update_ui_state(self, data: Dict[str, Any]) -> None:
         """Distribute fetched data to DataTable, ActivityFeed, Banner, and Footer."""
@@ -518,9 +304,9 @@ class DataSyncMixin(_TuiMixinBase):
 
         # Dynamic context window gauge (from ContextTracker)
         try:
-            from monika.infrastructure.llm.context_tracker import get_context_tracker
+            from monika.application.services.cli_runtime_service import CliRuntimeService
 
-            ctx_summary = tokens.get("context_tracker") or get_context_tracker().get_summary()
+            ctx_summary = tokens.get("context_tracker") or CliRuntimeService.get_context_tracker_summary()
             if ctx_summary and ctx_summary.get("used_tokens", 0) > 0:
                 self._context_used = int(ctx_summary["used_tokens"])
                 self._context_max = int(ctx_summary["max_context_window"])

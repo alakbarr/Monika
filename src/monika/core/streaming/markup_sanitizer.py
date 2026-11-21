@@ -1,15 +1,11 @@
 # ==============================================================================
-# File: telegram_bot/sanitizer.py
-# Description: Message Sanitizer and HTML Formatter (Zero-Emoji & Clean Markdown)
+# File: core/streaming/markup_sanitizer.py
+# Description: Omnichannel Markup Sanitizer and Zero-Emoji Formatter
 # ==============================================================================
 
 """
-Message Sanitizer and Telegram HTML Formatter.
-
-1. Converts markdown-formatted text and raw content into compliant, error-free HTML
-   for Telegram's ParseMode.HTML.
-2. Unconditionally strips all Unicode emojis and ASCII emoticons across all messages.
-3. Cleans whitespace and protects against malformed HTML tags.
+Canonical omnichannel markup sanitizer re-exporting Telegram-safe HTML
+conversion and zero-emoji/emoticon stripping from core.streaming.sanitizer.
 """
 
 from monika.core.streaming.sanitizer import (

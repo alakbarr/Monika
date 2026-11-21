@@ -1,4 +1,4 @@
-"""Interface-layer composition wiring for Telegram and Dashboard ports."""
+"""Interface-layer composition wiring for Telegram, Gateway, and Dashboard ports."""
 
 from __future__ import annotations
 
@@ -7,10 +7,37 @@ import logging
 import os
 from typing import Any, Dict
 
+from fastapi import FastAPI
+
+from monika.application.services.onboarding_service import OnboardingService
+from monika.application.services.webhook_signal_service import WebhookSignalService
+from monika.interfaces.dashboard.api import app as dashboard_app
 from monika.interfaces.dashboard.api import run_dashboard_async, set_dashboard_dependencies
+from monika.interfaces.gateway.api_server import gateway_router
+from monika.interfaces.gateway.webhook_ingress import get_webhook_router
 from monika.interfaces.telegram.bot import TelegramBot
 
 logger = logging.getLogger("TradingAgent.Interfaces.RuntimeWiring")
+
+
+def assemble_unified_dashboard_app() -> FastAPI:
+    """Mount gateway routes and wire WebhookSignalService onto the Dashboard FastAPI app (idempotent)."""
+    existing_paths = {getattr(r, "path", None) for r in dashboard_app.routes}
+    if "/v1/chat/completions" not in existing_paths:
+        dashboard_app.include_router(gateway_router)
+        # Keep SPA catch-all route last so GET gateway routes (/health, /v1/models) match first.
+        catch_all = [r for r in dashboard_app.router.routes if getattr(r, "path", None) == "/{full_path:path}"]
+        if catch_all:
+            dashboard_app.router.routes[:] = [
+                r for r in dashboard_app.router.routes if getattr(r, "path", None) != "/{full_path:path}"
+            ] + catch_all
+
+    try:
+        WebhookSignalService().register_with_router(get_webhook_router())
+    except Exception as wh_err:
+        logger.warning(f"[RuntimeWiring] WebhookSignalService wiring skipped: {wh_err}")
+
+    return dashboard_app
 
 
 def build_interface_overrides(*, is_dry_run: bool) -> Dict[str, Any]:
@@ -24,6 +51,8 @@ def build_interface_overrides(*, is_dry_run: bool) -> Dict[str, Any]:
         )
 
     async def _dashboard_runner(agent: Any) -> None:
+        assemble_unified_dashboard_app()
+        await OnboardingService.run_dashboard_startup_recovery()
         rg = getattr(agent.execution_service, "risk_gate", None)
         reloader = getattr(agent, "risk_parameter_reloader", None)
         set_dashboard_dependencies(

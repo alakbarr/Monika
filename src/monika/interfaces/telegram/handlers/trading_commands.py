@@ -27,7 +27,7 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
 from monika.interfaces.telegram.base import _TelegramBotMixinBase
-from monika.interfaces.telegram.sanitizer import sanitize_telegram_html
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 
 logger = logging.getLogger(__name__)
 
@@ -198,8 +198,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         if not self._is_admin(update):
             return await self._reject_non_admin(update)
 
-        from monika.application.services.risk_control_service import RiskControlService
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         ticket_str = ctx.args[0].strip().replace("#", "")
         if not ticket_str.isdigit():
@@ -216,64 +215,62 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         ticket_num = int(ticket_str)
         arg_action = ctx.args[1].lower().strip() if len(ctx.args) > 1 else ""
 
-        async with get_session() as session:
-            if arg_action in ("reset", "default", "clear"):
-                res = await RiskControlService.set_trailing_override(
-                    session, ticket_num, reset_to_default=True, actor="telegram_admin"
-                )
-                if not res.get("success"):
-                    await update.message.reply_text(
-                        f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
-                    )
-                    return
+        if arg_action in ("reset", "default", "clear"):
+            res = await TelegramCommandService.set_trailing_override(
+                ticket_num=ticket_num, reset_to_default=True, actor="telegram_admin"
+            )
+            if not res.get("success"):
                 await update.message.reply_text(
-                    f"[BERHASIL] Trailing override untuk tiket #{ticket_num} ({res.get('symbol', '')}) di-reset ke default global."
+                    f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
                 )
                 return
+            await update.message.reply_text(
+                f"[BERHASIL] Trailing override untuk tiket #{ticket_num} ({res.get('symbol', '')}) di-reset ke default global."
+            )
+            return
 
-            if arg_action in ("off", "disable", "disabled", "stop"):
-                res = await RiskControlService.set_trailing_override(
-                    session, ticket_num, {"disabled": True, "enabled": False}, actor="telegram_admin"
-                )
-                if not res.get("success"):
-                    await update.message.reply_text(
-                        f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
-                    )
-                    return
+        if arg_action in ("off", "disable", "disabled", "stop"):
+            res = await TelegramCommandService.set_trailing_override(
+                ticket_num=ticket_num, params={"disabled": True, "enabled": False}, actor="telegram_admin"
+            )
+            if not res.get("success"):
                 await update.message.reply_text(
-                    f"[BERHENTI] Trailing stop untuk tiket #{ticket_num} ({res.get('symbol', '')}) dinonaktifkan."
+                    f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
                 )
                 return
+            await update.message.reply_text(
+                f"[BERHENTI] Trailing stop untuk tiket #{ticket_num} ({res.get('symbol', '')}) dinonaktifkan."
+            )
+            return
 
-            try:
-                trail_val = float(arg_action)
-                be_val = float(ctx.args[2]) if len(ctx.args) > 2 else 1.0
-                res = await RiskControlService.set_trailing_override(
-                    session,
-                    ticket_num,
-                    {
-                        "trail_atr_multiple": trail_val,
-                        "breakeven_atr_multiple": be_val,
-                        "enabled": True,
-                    },
-                    actor="telegram_admin",
-                )
-                if not res.get("success"):
-                    await update.message.reply_text(
-                        f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
-                    )
-                    return
+        try:
+            trail_val = float(arg_action)
+            be_val = float(ctx.args[2]) if len(ctx.args) > 2 else 1.0
+            res = await TelegramCommandService.set_trailing_override(
+                ticket_num=ticket_num,
+                params={
+                    "trail_atr_multiple": trail_val,
+                    "breakeven_atr_multiple": be_val,
+                    "enabled": True,
+                },
+                actor="telegram_admin",
+            )
+            if not res.get("success"):
                 await update.message.reply_text(
-                    f"[BERHASIL] Trailing stop override tiket #{ticket_num} ({res.get('symbol', '')}) aktif:\n"
-                    f"- Trail ATR Multiple: `{trail_val}x`\n"
-                    f"- Breakeven ATR Multiple: `{be_val}x`",
-                    parse_mode=ParseMode.MARKDOWN,
+                    f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
                 )
-            except Exception as err:
-                await update.message.reply_text(
-                    f"[PERINGATAN] Nilai trailing '{html.escape(arg_action)}' tidak valid atau di luar batas aman: {html.escape(str(err))}",
-                    parse_mode=ParseMode.HTML,
-                )
+                return
+            await update.message.reply_text(
+                f"[BERHASIL] Trailing stop override tiket #{ticket_num} ({res.get('symbol', '')}) aktif:\n"
+                f"- Trail ATR Multiple: `{trail_val}x`\n"
+                f"- Breakeven ATR Multiple: `{be_val}x`",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+        except Exception as err:
+            await update.message.reply_text(
+                f"[PERINGATAN] Nilai trailing '{html.escape(arg_action)}' tidak valid atau di luar batas aman: {html.escape(str(err))}",
+                parse_mode=ParseMode.HTML,
+            )
 
     async def _cmd_reconcile(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
@@ -293,9 +290,9 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         await update.message.chat.send_action(ChatAction.TYPING)
 
         try:
-            from monika.infrastructure.brokers.mt5_client import _get_orders
+            from monika.application.services.telegram_command_service import TelegramCommandService
 
-            orders = await asyncio.to_thread(_get_orders)
+            orders = await asyncio.to_thread(TelegramCommandService.get_broker_pending_orders)
         except Exception:
             orders = []
 
@@ -398,14 +395,14 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             )
             return
 
-        from monika.application.bootstrap import resolve_shared_risk_gate
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        gate = getattr(getattr(self, "execution_service", None), "risk_gate", None) or resolve_shared_risk_gate(
-            self.settings
+        await TelegramCommandService.pause_trading(
+            settings=self.settings,
+            execution_service=getattr(self, "execution_service", None),
+            reason=reason,
+            duration_hours=duration_hours,
         )
-        async with get_session() as session:
-            await gate.pause_trading(session, reason, duration_hours=duration_hours)
         dur_msg = f"\nDurasi: {duration_desc} (auto-unpause aktif)" if duration_desc else ""
         await update.message.reply_text(
             f"[ PAUSED ] Trading dijeda.\nAlasan: {reason}{dur_msg}", parse_mode=ParseMode.MARKDOWN
@@ -418,28 +415,12 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_unauthorized(update)
         if not self._is_admin(update):
             return await self._reject_non_admin(update)
-        from monika.application.bootstrap import resolve_shared_risk_gate
-        from monika.infrastructure.database.cost_tracker import CostTracker
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        async with get_session() as session:
-            if (
-                hasattr(self, "execution_service")
-                and self.execution_service
-                and hasattr(self.execution_service, "resume_trading")
-            ):
-                await self.execution_service.resume_trading(session, requested_by="telegram_admin")
-            else:
-                from monika.application.agent.estop import disarm_estop
-                from monika.core.paths import get_data_dir
-
-                gate = getattr(getattr(self, "execution_service", None), "risk_gate", None) or resolve_shared_risk_gate(
-                    self.settings
-                )
-                await gate.resume_trading(session, allow_clear_emergency=True, clear_disk_flag=True)
-                (get_data_dir() / "kill_switch.flag").unlink(missing_ok=True)
-                disarm_estop()
-            await CostTracker.clear_budget_pause(session)
+        await TelegramCommandService.resume_trading(
+            settings=self.settings,
+            execution_service=getattr(self, "execution_service", None),
+        )
         await update.message.reply_text(
             "[ RESUMED ] Trading & AI Budget dilanjutkan (All pause & kill flags cleared).",
             parse_mode=ParseMode.MARKDOWN,
@@ -453,14 +434,10 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         if not self._is_admin(update):
             return await self._reject_non_admin(update)
 
-        from monika.application.analytics.paper_tracker import PaperTracker
-        from monika.infrastructure.database.db import get_session
-
-        tracker = PaperTracker(self.settings)
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
         if not ctx.args:
-            async with get_session() as session:
-                suspended = await tracker.get_suspended_symbols(session)
+            suspended = await TelegramCommandService.get_suspended_symbols(self.settings)
             if suspended:
                 items_str = ", ".join(f"`{s}`" for s in suspended)
                 msg = f"[TERKUNCI] *Simbol tersuspensi saat ini ({len(suspended)}):*\n{items_str}\n\n"
@@ -497,13 +474,12 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
 
         reason = " ".join(reason_tokens) if reason_tokens else "Manual suspension via Telegram"
 
-        async with get_session() as session:
-            res = await tracker.suspend_symbol(
-                session=session,
-                symbol=target_sym,
-                duration_hours=dur_hours,
-                reason=reason,
-            )
+        res = await TelegramCommandService.suspend_symbol(
+            settings=self.settings,
+            symbol=target_sym,
+            duration_hours=dur_hours,
+            reason=reason,
+        )
 
         await update.message.reply_text(
             f"[TERKUNCI] *Simbol {target_sym} berhasil disuspend!*\n"
@@ -528,60 +504,57 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             return
 
         target = ctx.args[0].strip().upper()
-        from monika.application.analytics.paper_tracker import PaperTracker
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        tracker = PaperTracker(self.settings)
-        async with get_session() as session:
-            if target == "ALL":
-                if not ctx.args or ("-y" not in ctx.args and "--force" not in ctx.args):
-                    import secrets
-                    import time
+        if target == "ALL":
+            if not ctx.args or ("-y" not in ctx.args and "--force" not in ctx.args):
+                import secrets
+                import time
 
-                    nonce = secrets.token_hex(4)
-                    if not hasattr(self, "_active_nonces"):
-                        self._active_nonces = {}
-                    self._active_nonces[nonce] = {"action": "unsuspend_all", "expires": time.time() + 120.0}
+                nonce = secrets.token_hex(4)
+                if not hasattr(self, "_active_nonces"):
+                    self._active_nonces = {}
+                self._active_nonces[nonce] = {"action": "unsuspend_all", "expires": time.time() + 120.0}
 
-                    keyboard = InlineKeyboardMarkup(
+                keyboard = InlineKeyboardMarkup(
+                    [
                         [
-                            [
-                                InlineKeyboardButton(
-                                    "[ CONFIRM UNSUSPEND ALL ]", callback_data=f"unsuspend_all:confirm:{nonce}"
-                                ),
-                                InlineKeyboardButton("[ CANCEL ]", callback_data="cancel"),
-                            ]
+                            InlineKeyboardButton(
+                                "[ CONFIRM UNSUSPEND ALL ]", callback_data=f"unsuspend_all:confirm:{nonce}"
+                            ),
+                            InlineKeyboardButton("[ CANCEL ]", callback_data="cancel"),
                         ]
-                    )
-                    await update.message.reply_text(
-                        "[PERINGATAN] *CONFIRMATION REQUIRED: UNSUSPEND ALL*\n\n"
-                        "Are you sure you want to lift trading suspension on all instruments?",
-                        parse_mode=ParseMode.MARKDOWN,
-                        reply_markup=keyboard,
-                    )
-                    return
+                    ]
+                )
+                await update.message.reply_text(
+                    "[PERINGATAN] *CONFIRMATION REQUIRED: UNSUSPEND ALL*\n\n"
+                    "Are you sure you want to lift trading suspension on all instruments?",
+                    parse_mode=ParseMode.MARKDOWN,
+                    reply_markup=keyboard,
+                )
+                return
 
-                cleared = await tracker.unsuspend_all(session)
-                if cleared:
-                    await update.message.reply_text(
-                        f"[ OK ] Berhasil membuka blokir semua simbol: `{', '.join(cleared)}`",
-                        parse_mode=ParseMode.MARKDOWN,
-                    )
-                else:
-                    await update.message.reply_text(
-                        "[ INFO ] Tidak ada simbol yang sedang tersuspensi.", parse_mode=ParseMode.MARKDOWN
-                    )
+            cleared = await TelegramCommandService.unsuspend_all(settings=self.settings)
+            if cleared:
+                await update.message.reply_text(
+                    f"[ OK ] Berhasil membuka blokir semua simbol: `{', '.join(cleared)}`",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
             else:
-                ok = await tracker.unsuspend_symbol(session, target)
-                if ok:
-                    await update.message.reply_text(
-                        f"[ OK ] Berhasil membuka blokir simbol *{target}*.", parse_mode=ParseMode.MARKDOWN
-                    )
-                else:
-                    await update.message.reply_text(
-                        f"[ INFO ] Simbol *{target}* tidak ditemukan dalam daftar suspensi.",
-                        parse_mode=ParseMode.MARKDOWN,
-                    )
+                await update.message.reply_text(
+                    "[ INFO ] Tidak ada simbol yang sedang tersuspensi.", parse_mode=ParseMode.MARKDOWN
+                )
+        else:
+            ok = await TelegramCommandService.unsuspend_symbol(settings=self.settings, symbol=target)
+            if ok:
+                await update.message.reply_text(
+                    f"[ OK ] Berhasil membuka blokir simbol *{target}*.", parse_mode=ParseMode.MARKDOWN
+                )
+            else:
+                await update.message.reply_text(
+                    f"[ INFO ] Simbol *{target}* tidak ditemukan dalam daftar suspensi.",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
 
     async def _cmd_kill(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
@@ -626,13 +599,13 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_non_admin(update)
         await update.message.reply_text("[DARURAT] EMERGENCY CLOSE INITIATED - NO CONFIRMATION NEEDED")
 
+        from monika.application.services.onboarding_service import OnboardingService
         from monika.application.services.risk_control_service import RiskControlService
-        from monika.infrastructure.database.db import get_session
 
         outcome = await RiskControlService.emergency_kill(
             reason="EMERGENCY TELEGRAM COMMAND - INSTANT",
             actor="telegram_admin",
-            session_factory=get_session,
+            session_factory=OnboardingService.get_session,
             execution_service=getattr(self, "execution_service", None),
         )
         if outcome.executed:
@@ -685,39 +658,16 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
                     await update.message.reply_text("[GAGAL] Persentase partial close harus antara 1% dan 100%.")
                     return
                 pct = pct_val / 100.0
-                from sqlalchemy import or_, select
-
-                from monika.domain.risk.position_math import quantize_volume_down
-                from monika.domain.risk.position_sizing import get_instrument_spec
-                from monika.infrastructure.database.db import get_session
-                from monika.infrastructure.database.models import Position
+                from monika.application.services.telegram_command_service import TelegramCommandService
 
                 try:
-                    async with get_session() as session:
-                        pos = (
-                            await session.execute(
-                                select(Position)
-                                .where(or_(Position.mt5_ticket == ticket, Position.id == ticket))
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
-                        if not pos or not pos.volume:
-                            await update.message.reply_text(
-                                f"[GAGAL] Posisi #{ticket} tidak ditemukan untuk kalkulasi partial close (Fail-Closed)."
-                            )
-                            return
-                        raw_vol = float(pos.volume) * pct
-                        spec = get_instrument_spec(pos.symbol) if pos.symbol else None
-                        vol_step = spec.lot_step if (spec and spec.lot_step > 0) else 0.01
-                        vol_min = spec.min_lot if (spec and spec.min_lot > 0) else 0.01
-                        vol_max = spec.max_lot if (spec and spec.max_lot > 0) else 100.0
-                        try:
-                            volume = quantize_volume_down(raw_vol, step=vol_step, min_vol=vol_min, max_vol=vol_max)
-                        except ValueError:
-                            await update.message.reply_text(
-                                f"[DITOLAK] Volume partial close ({raw_vol:.4f}) berada di bawah minimum {vol_min} untuk {pos.symbol}."
-                            )
-                            return
+                    ok_vol, val_or_err = await TelegramCommandService.compute_partial_close_volume(
+                        ticket=ticket, pct=pct
+                    )
+                    if not ok_vol:
+                        await update.message.reply_text(str(val_or_err))
+                        return
+                    volume = float(val_or_err)
                 except Exception as db_err:
                     await update.message.reply_text(
                         f"[GAGAL] Gagal memverifikasi volume partial close (Fail-Closed): {db_err}"
@@ -956,23 +906,18 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             )
             return
 
-        from monika.infrastructure.database.db import get_session
-        from monika.interfaces.dashboard.routes.config import reload_runtime_components
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        async with get_session() as session:
-            res = await RiskControlService.apply_risk_override(
-                session=session,
-                payload_dict=updated_fields,
-                actor="telegram_admin",
-                reason=f"Risk override via Telegram: {updated_fields if param != 'reset' else 'RESET'}",
-                settings=self.settings if isinstance(getattr(self, "settings", None), dict) else None,
-                reset=(param == "reset"),
-                reload_fn=reload_runtime_components,
-            )
+        res = await TelegramCommandService.apply_risk_override(
+            payload_dict=updated_fields,
+            reason=f"Risk override via Telegram: {updated_fields if param != 'reset' else 'RESET'}",
+            settings=self.settings if isinstance(getattr(self, "settings", None), dict) else None,
+            reset=(param == "reset"),
+        )
         current_cfg = res.get("current_overrides", {})
 
         try:
-            from monika.interfaces.dashboard.routes.common import broadcast_live_event
+            from monika.core.streaming.live_event_hub import broadcast_live_event
 
             await broadcast_live_event(
                 "risk_override_updated",
@@ -1084,49 +1029,12 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         except Exception:
             pass
 
-        from monika.infrastructure.database.db import get_session
+        from monika.application.services.telegram_command_service import TelegramCommandService
 
-        async with get_session() as session:
-            from sqlalchemy import select
-            from sqlalchemy import update as sql_update
-
-            from monika.infrastructure.database.models import ActivityLog, PaperTradeRecord
-
-            session.add(
-                ActivityLog(
-                    category="trading",
-                    description=f"Trade proposal #{analysis_id_str} REJECTED by admin via Telegram",
-                    actor="telegram_admin",
-                )
-            )
-
-            try:
-                analysis_id = int(analysis_id_str)
-
-                from monika.infrastructure.database.models import AssetAnalysis
-
-                await session.execute(
-                    sql_update(AssetAnalysis)
-                    .where(AssetAnalysis.id == analysis_id)
-                    .values(execution_status="rejected", execution_notes="Rejected via Telegram by admin")
-                )
-
-                await session.execute(
-                    sql_update(PaperTradeRecord)
-                    .where(PaperTradeRecord.analysis_id == analysis_id)
-                    .where(PaperTradeRecord.status == "open")
-                    .values(
-                        status="closed",
-                        closed_at=datetime.now(timezone.utc),
-                        exit_reason="rejected_by_admin",
-                        pnl_pct=0.0,
-                        pnl_pct_num=Decimal("0.0000"),
-                    )
-                )
-            except (ValueError, Exception) as e:
-                logger.debug(f"Paper trade cleanup on reject (non-fatal): {e}")
-
-            await session.commit()
+        await TelegramCommandService.reject_trade_proposal(
+            str(analysis_id_str),
+            description=f"Trade proposal #{analysis_id_str} REJECTED by admin via Telegram",
+        )
 
         await update.message.reply_text(f"[GAGAL] Analisis #{analysis_id_str} ditolak dan tidak akan dieksekusi.")
 

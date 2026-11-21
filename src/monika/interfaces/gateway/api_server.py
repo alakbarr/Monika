@@ -27,11 +27,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from monika.application.services.agent_runtime_service import AgentRuntimeFacade
-from monika.core.security.http_auth import resolve_client_locality
+from monika.core.security.http_auth import ROLE_HIERARCHY, Role, resolve_client_locality, resolve_role
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
-from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, resolve_role
 
 logger = logging.getLogger("TradingAgent.Gateway.ApiServer")
 

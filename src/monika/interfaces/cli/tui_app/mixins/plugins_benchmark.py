@@ -25,71 +25,59 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
         try:
             bench_table = self.query_one("#benchmark_table", DataTable)
             if self.standalone:
-                from sqlalchemy import desc, select
+                from monika.application.services.cli_runtime_service import CliRuntimeService
 
-                from monika.infrastructure.database.domain_models.benchmark import BenchmarkResult, BenchmarkRun
-                from monika.infrastructure.database.db import get_session
+                bench_res = await CliRuntimeService.get_latest_benchmark_results()
+                rows = bench_res.get("results") or []
+                if not rows:
+                    return
 
-                async with get_session() as session:
-                    latest = (
-                        await session.execute(select(BenchmarkRun).order_by(desc(BenchmarkRun.started_at)).limit(1))
-                    ).scalar_one_or_none()
-                    if not latest:
-                        return
-                    rows = (
-                        (await session.execute(select(BenchmarkResult).where(BenchmarkResult.run_id == latest.id)))
-                        .scalars()
-                        .all()
+                stats: dict[str, dict[str, Any]] = {}
+                for r in rows:
+                    m = r["model_name"]
+                    if m not in stats:
+                        stats[m] = {"tasks": 0, "passed": 0, "score": 0.0, "cost": 0.0, "lat": 0.0}
+                    st = stats[m]
+                    st["tasks"] += 1
+                    st["cost"] += r.get("cost_usd") or 0.0
+                    st["lat"] += r.get("latency_s") or 0.0
+                    if not r.get("error") and r.get("overall_score"):
+                        st["score"] += r["overall_score"]
+                        if r["overall_score"] >= 0.70:
+                            st["passed"] += 1
+
+                sorted_stats = sorted(stats.items(), key=lambda x: x[1]["score"] / max(x[1]["tasks"], 1), reverse=True)
+                bench_snap = tuple(
+                    (
+                        m,
+                        st["score"] / max(st["tasks"], 1),
+                        st["passed"] / max(st["tasks"], 1),
+                        st["lat"] / max(st["tasks"], 1),
+                        st["cost"] / max(st["tasks"], 1),
+                        st["tasks"],
                     )
+                    for m, st in sorted_stats
+                )
+                if getattr(self, "_last_benchmark_snapshot", None) == bench_snap and bench_table.row_count > 0:
+                    return
+                self._last_benchmark_snapshot = bench_snap
 
-                    stats: dict[str, dict[str, Any]] = {}
-                    for r in rows:
-                        m = r.model_name
-                        if m not in stats:
-                            stats[m] = {"tasks": 0, "passed": 0, "score": 0.0, "cost": 0.0, "lat": 0.0}
-                        st = stats[m]
-                        st["tasks"] += 1
-                        st["cost"] += r.cost_usd or 0.0
-                        st["lat"] += r.latency_s or 0.0
-                        if not r.error and r.overall_score:
-                            st["score"] += r.overall_score
-                            if r.overall_score >= 0.70:
-                                st["passed"] += 1
-
-                    sorted_stats = sorted(
-                        stats.items(), key=lambda x: x[1]["score"] / max(x[1]["tasks"], 1), reverse=True
+                bench_table.clear()
+                for idx, (m, st) in enumerate(sorted_stats, 1):
+                    cnt = max(st["tasks"], 1)
+                    avg_sc = st["score"] / cnt
+                    pass_rt = (st["passed"] / cnt) * 100.0
+                    avg_lat = st["lat"] / cnt
+                    avg_cst = st["cost"] / cnt
+                    bench_table.add_row(
+                        f"#{idx}",
+                        m,
+                        Text(f"{avg_sc * 100:.1f}%", justify="right"),
+                        Text(f"{pass_rt:.1f}%", justify="right"),
+                        Text(f"{avg_lat:.2f}s", justify="right"),
+                        Text(f"${avg_cst:.4f}", justify="right"),
+                        Text(str(st["tasks"]), justify="right"),
                     )
-                    bench_snap = tuple(
-                        (
-                            m,
-                            st["score"] / max(st["tasks"], 1),
-                            st["passed"] / max(st["tasks"], 1),
-                            st["lat"] / max(st["tasks"], 1),
-                            st["cost"] / max(st["tasks"], 1),
-                            st["tasks"],
-                        )
-                        for m, st in sorted_stats
-                    )
-                    if getattr(self, "_last_benchmark_snapshot", None) == bench_snap and bench_table.row_count > 0:
-                        return
-                    self._last_benchmark_snapshot = bench_snap
-
-                    bench_table.clear()
-                    for idx, (m, st) in enumerate(sorted_stats, 1):
-                        cnt = max(st["tasks"], 1)
-                        avg_sc = st["score"] / cnt
-                        pass_rt = (st["passed"] / cnt) * 100.0
-                        avg_lat = st["lat"] / cnt
-                        avg_cst = st["cost"] / cnt
-                        bench_table.add_row(
-                            f"#{idx}",
-                            m,
-                            Text(f"{avg_sc * 100:.1f}%", justify="right"),
-                            Text(f"{pass_rt:.1f}%", justify="right"),
-                            Text(f"{avg_lat:.2f}s", justify="right"),
-                            Text(f"${avg_cst:.4f}", justify="right"),
-                            Text(str(st["tasks"]), justify="right"),
-                        )
             else:
                 headers = {"X-API-Key": self.api_key} if getattr(self, "api_key", None) else {}
                 timeout = aiohttp.ClientTimeout(total=3.0)

@@ -764,8 +764,8 @@ def test_pr7d_identity_and_parity():
 
     assert shim_ss.StatefulStreamScrubber is canon_ss.StatefulStreamScrubber
 
+    import monika.core.streaming.markup_sanitizer as canon_tgsan
     import monika.core.streaming.sanitizer as canon_san
-    import monika.interfaces.telegram.sanitizer as canon_tgsan
 
     assert canon_tgsan.strip_emojis_and_emoticons is canon_san.strip_emojis_and_emoticons
 

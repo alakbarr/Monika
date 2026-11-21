@@ -189,3 +189,64 @@ forbidden_modules =
     monika.infrastructure
     sqlalchemy
     aiohttp
+
+[importlinter:contract:16]
+name = Interfaces Layer Must Never Import Infrastructure or DB/Broker Drivers
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    monika.interfaces
+forbidden_modules =
+    monika.infrastructure
+    sqlalchemy
+    sqlite3
+    aiosqlite
+    alembic
+    MetaTrader5
+    requests
+    unittest
+
+[importlinter:contract:17]
+name = Dashboard Interface Isolation
+type = forbidden
+source_modules =
+    monika.interfaces.dashboard
+forbidden_modules =
+    monika.interfaces.cli
+    monika.interfaces.telegram
+    monika.interfaces.gateway
+
+[importlinter:contract:18]
+name = Telegram Interface Isolation
+type = forbidden
+source_modules =
+    monika.interfaces.telegram
+forbidden_modules =
+    monika.interfaces.cli
+    monika.interfaces.dashboard
+    monika.interfaces.gateway
+
+[importlinter:contract:19]
+name = Gateway Interface Isolation
+type = forbidden
+source_modules =
+    monika.interfaces.gateway
+forbidden_modules =
+    monika.interfaces.cli
+    monika.interfaces.dashboard
+    monika.interfaces.telegram
+
+[importlinter:contract:20]
+name = CLI Interface Full Isolation
+type = forbidden
+source_modules =
+    monika.interfaces.cli
+forbidden_modules =
+    monika.interfaces.dashboard
+    monika.interfaces.telegram
+    monika.interfaces.gateway
+ignore_imports =
+    monika.interfaces.runtime_wiring -> monika.interfaces.dashboard.api
+    monika.interfaces.runtime_wiring -> monika.interfaces.gateway.api_server
+    monika.interfaces.runtime_wiring -> monika.interfaces.gateway.webhook_ingress
+    monika.interfaces.runtime_wiring -> monika.interfaces.telegram.bot

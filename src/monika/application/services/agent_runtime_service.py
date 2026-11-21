@@ -74,8 +74,8 @@ class AgentRuntimeFacade:
         settings: Dict[str, Any],
         plan_mode: bool = False,
         enable_permission_prompts: bool = True,
-        on_text_delta: Optional[Callable[[str], None]] = None,
-        approval_callback: Optional[Callable[[str, str, Dict[str, Any]], bool]] = None,
+        on_text_delta: Optional[Callable[[str], Any]] = None,
+        approval_callback: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
         cancel_event: Any = None,
     ) -> str:
         acp_role = "plan_architect" if plan_mode else "coding_agent"

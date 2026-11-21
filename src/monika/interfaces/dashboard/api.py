@@ -123,25 +123,9 @@ _disable_docs = _is_prod or (os.getenv("DASHBOARD_DISABLE_DOCS", "false").lower(
 
 async def _run_dashboard_startup_recovery() -> None:
     """Run non-blocking TurnJournal and RepairLedger recovery on API startup."""
-    import asyncio
+    from monika.application.services.onboarding_service import OnboardingService
 
-    try:
-        from monika.application.agent.harness.turn_journal import get_turn_journal
-        from monika.infrastructure.database.repair_ledger import RepairLedger
-        from monika.infrastructure.database.session_db_wal import SessionDbWal
-
-        await asyncio.to_thread(get_turn_journal().recover_pending_journals)
-        await asyncio.to_thread(lambda: RepairLedger(SessionDbWal()).run_all_repairs())
-    except Exception as err:
-        logger.warning(f"[DashboardAPI] Startup journal/ledger recovery skipped: {err}")
-
-    try:
-        from monika.application.services.webhook_signal_service import WebhookSignalService
-        from monika.interfaces.gateway.webhook_ingress import get_webhook_router
-
-        WebhookSignalService().register_with_router(get_webhook_router())
-    except Exception as wh_err:
-        logger.warning(f"[DashboardAPI] WebhookSignalService wiring skipped: {wh_err}")
+    await OnboardingService.run_dashboard_startup_recovery()
 
 
 from contextlib import asynccontextmanager
@@ -332,15 +316,11 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 # ---------------------------------------------------------------------------
-# Mount Modular Routers & Unified Gateway Ingress
+# Mount Modular Routers
 # ---------------------------------------------------------------------------
 
 for router in all_routers:
     app.include_router(router)
-
-from monika.interfaces.gateway.api_server import gateway_router
-
-app.include_router(gateway_router)
 
 
 # ---------------------------------------------------------------------------
@@ -380,93 +360,12 @@ async def submit_setup_configuration(request: Request):
         return JSONResponse(status_code=400, content={"status": "error", "message": "Invalid JSON payload"})
 
     try:
-        from monika.application.services.config_management_service import (
-            ConfigManagementService,
-            PaperGraduationGateError,
-        )
-        from monika.core.config.atomic_writer import AtomicConfigWriter
-        from monika.core.config.profile_applicator import ProfileApplicator
-        from monika.core.config.env_file_manager import EnvFileManager
-        from monika.core.paths import get_data_dir
+        from monika.application.services.config_management_service import PaperGraduationGateError
+        from monika.application.services.onboarding_service import OnboardingService
 
-        env_updates: Dict[str, str] = {}
-
-        # 1. Database (canonical get_data_dir() outside source package)
-        db_type = data.get("db_type", "sqlite")
-        if db_type == "sqlite":
-            data_dir = get_data_dir()
-            data_dir.mkdir(parents=True, exist_ok=True)
-            db_file = str(data_dir / "monika.db").replace("\\", "/")
-            db_url = f"sqlite+aiosqlite:///{db_file}"
-        else:
-            db_url = data.get("db_url") or "postgresql+asyncpg://postgres:postgres@localhost:5432/monika_trading"
-
-        env_updates["DATABASE_URL"] = db_url
-
-        # 2. AI Keys
-        gemini_keys = str(data.get("gemini_keys", "")).strip()
-        if gemini_keys:
-            env_updates["GEMINI_API_KEYS"] = gemini_keys
-            first_key = [k.strip() for k in gemini_keys.split(",") if k.strip()][0]
-            env_updates["GEMINI_API_KEY"] = first_key
-            os.environ["GEMINI_API_KEYS"] = gemini_keys
-            os.environ["GEMINI_API_KEY"] = first_key
-
-        enable_9r = data.get("enable_9router", True)
-        env_updates["ENABLE_9ROUTER"] = "true" if enable_9r else "false"
-
-        for k, env_name in [
-            ("openrouter_key", "OPENROUTER_API_KEY"),
-            ("groq_key", "GROQ_API_KEY"),
-            ("anthropic_key", "ANTHROPIC_API_KEY"),
-            ("deepseek_key", "DEEPSEEK_API_KEY"),
-        ]:
-            val = str(data.get(k, "")).strip()
-            if val:
-                env_updates[env_name] = val
-                os.environ[env_name] = val
-
-        # 3. MT5 parameters
-        mt5_acc = str(data.get("mt5_account", "")).strip()
-        mt5_pwd = str(data.get("mt5_password", "")).strip()
-        mt5_srv = str(data.get("mt5_server", "")).strip()
-        mt5_pth = str(data.get("mt5_path", "")).strip()
-
-        if mt5_acc:
-            env_updates["MT5_ACCOUNT"] = mt5_acc
-        if mt5_pwd:
-            env_updates["MT5_PASSWORD"] = mt5_pwd
-        if mt5_srv:
-            env_updates["MT5_SERVER"] = mt5_srv
-        if mt5_pth:
-            clean_path = mt5_pth.replace("\\", "/")
-            env_updates["MT5_PATH"] = clean_path
-
-        # Write .env atomically
-        EnvFileManager.update_env_values(env_updates)
-
-        # 4. Apply 49 Task Roles according to chosen profile
-        profile = data.get("profile", "low_latency_cheap")
         settings_path = _get_settings_path()
-
-        from monika.infrastructure.auth import detect_subscription_provider_flags
-
-        provs = ProfileApplicator.detect_available_providers(credential_probe=detect_subscription_provider_flags)
-        ProfileApplicator.apply_profile_to_settings(settings_path, profile, provs)
-
-        # 5. Paper trading setting (enforced via Paper Graduation Gate FR-5.3)
-        trade_mode = str(data.get("trade_mode", "paper") or "paper").strip().lower()
-        target_mode = "live" if trade_mode == "live" else "paper"
-        force_override = bool(data.get("force_graduation_override", False))
-        override_reason = str(data.get("override_reason") or "").strip() or None
         try:
-            await ConfigManagementService.set_trading_mode(
-                settings_path=settings_path,
-                mode=target_mode,
-                actor="web_setup_wizard",
-                force_graduation_override=force_override,
-                override_reason=override_reason,
-            )
+            return await OnboardingService.submit_web_setup(data, settings_path=settings_path)
         except PaperGraduationGateError as grad_err:
             return JSONResponse(
                 status_code=403,
@@ -477,16 +376,6 @@ async def submit_setup_configuration(request: Request):
                     "win_rate_pct": grad_err.win_rate_pct,
                 },
             )
-
-        # 6. Initialize database tables
-        try:
-            from monika.infrastructure.database.db import init_db
-
-            await init_db()
-        except Exception as dberr:
-            logger.warning(f"Database init warning during web setup: {dberr}")
-
-        return {"status": "ok", "message": "Konfigurasi Monika berhasil disimpan.", "profile": profile, "db": db_type}
 
     except Exception as e:
         logger.error(f"Error saving setup configuration: {e}", exc_info=True)

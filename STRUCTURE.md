@@ -843,7 +843,9 @@ Monika/
 │       │   │   │   ├── presets.py
 │       │   │   │   └── serializer.py
 │       │   │   ├── __init__.py
+│       │   │   ├── agent_runtime_service.py
 │       │   │   ├── config_management_service.py
+│       │   │   ├── log_stream_service.py
 │       │   │   ├── market_data_service.py
 │       │   │   ├── market_intel_service.py
 │       │   │   ├── market_snapshot_service.py
@@ -854,7 +856,8 @@ Monika/
 │       │   │   ├── system_status_service.py
 │       │   │   ├── technical_indicator_service.py
 │       │   │   ├── trading_service.py
-│       │   │   └── vector_factor_service.py
+│       │   │   ├── vector_factor_service.py
+│       │   │   └── webhook_signal_service.py
 │       │   ├── skills/
 │       │   │   ├── __init__.py
 │       │   │   ├── instruction_loader.py
@@ -997,7 +1000,10 @@ Monika/
 │       │   │   └── fast_json.py
 │       │   ├── streaming/
 │       │   │   ├── __init__.py
+│       │   │   ├── bot_loop_guard.py
+│       │   │   ├── message_debouncer.py
 │       │   │   ├── sanitizer.py
+│       │   │   ├── session_keys.py
 │       │   │   ├── stream_scrubber.py
 │       │   │   └── streaming_lease.py
 │       │   ├── telemetry/
@@ -1399,6 +1405,7 @@ Monika/
 │       │   │   ├── analysis_repository.py
 │       │   │   ├── backtest_port.py
 │       │   │   ├── benchmark_repository.py
+│       │   │   ├── delivery_ledger_port.py
 │       │   │   ├── event_publisher.py
 │       │   │   ├── execution.py
 │       │   │   ├── harness_ports.py
@@ -1622,6 +1629,7 @@ Monika/
 │       │   │   │   ├── asset_analysis_repository.py
 │       │   │   │   ├── backtest_repository.py
 │       │   │   │   ├── benchmark_repository.py
+│       │   │   │   ├── delivery_ledger_repo.py
 │       │   │   │   ├── harness_experience_repository.py
 │       │   │   │   ├── macro_data_repository.py
 │       │   │   │   ├── market_data_repository.py
@@ -1964,7 +1972,6 @@ Monika/
 │       │   │   ├── command_router.py
 │       │   │   ├── fuzzy_router.py
 │       │   │   ├── message_formatter.py
-│       │   │   ├── sanitizer.py
 │       │   │   ├── topic_manager.py
 │       │   │   ├── voice_handler.py
 │       │   │   └── voice_safety_gate.py
@@ -2678,7 +2685,8 @@ Monika/
 │   ├── interfaces/
 │   │   ├── test_design_token_drift.py
 │   │   ├── test_wave0_safety_and_graduation_ssot.py
-│   │   └── test_wave1_security_hardening.py
+│   │   ├── test_wave1_security_hardening.py
+│   │   └── test_wave2_wiring_and_extractions.py
 │   ├── llm/
 │   │   ├── test_cache_warmer_integration.py
 │   │   ├── test_chat_cache_invariance.py
@@ -3389,4 +3397,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 316 | **Total Tracked Files**: 3043
+**Total Tracked Directories**: 316 | **Total Tracked Files**: 3051

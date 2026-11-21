@@ -126,6 +126,10 @@ export interface ClosePositionRequest {
 }
 
 export interface ConfigUpdateRequest {
+  /** Explicit audited Admin override to bypass FR-5.3 Paper Graduation Gate */
+  force_graduation_override?: boolean;
+  /** Mandatory audit justification when force_graduation_override=True */
+  override_reason?: string | null;
   /** Reason for activity audit log */
   reason?: string | null;
   /** Full settings dictionary to validate and persist */
@@ -206,11 +210,15 @@ export interface ManualOrderSubmitRequest {
   lots?: number | null;
   /** 'buy', 'sell', 'buy_limit', 'sell_limit', 'buy_stop', 'sell_stop' */
   order_type?: string;
+  /** HMAC preview confirmation token */
+  preview_token?: string | null;
   /** Order execution/limit/stop price */
   price?: number | null;
   /** Stop loss price */
   sl?: number | null;
   symbol: string;
+  /** Preview token expiration epoch seconds */
+  token_expires_at?: number | null;
   /** Take profit price */
   tp?: number | null;
   /** Order volume alias */
@@ -249,8 +257,6 @@ export interface OverrideRiskRequest {
   auto_execute?: boolean | null;
   /** Remove fixed USD risk cap (max_risk_amount_usd=None) for pure % compounding */
   clear_max_risk_usd_cap?: boolean;
-  /** Arbitrary additional risk parameters */
-  custom_overrides?: Record<string, unknown> | null;
   /** TTL duration in seconds before override reverts */
   duration_seconds?: number | null;
   /** ISO timestamp when override expires */
@@ -438,6 +444,9 @@ export interface ApiEndpoints {
   };
   'GET /api/v1/analysis/decision-dossier/{analysis_id}': {
     summary: 'Get Decision Dossier';
+  };
+  'POST /api/v1/auth/local-session': {
+    summary: 'Create Local Admin Session';
   };
   'GET /api/v1/auth/role': {
     summary: 'Get Auth Role';
@@ -735,6 +744,9 @@ export interface ApiEndpoints {
   };
   'GET /api/v1/ssvp-health': {
     summary: 'Get Ssvp Health';
+  };
+  'GET /api/v1/system/logs': {
+    summary: 'Get System Logs';
   };
   'GET /api/v1/tokens/context-tracker': {
     summary: 'Get Context Tracker Metrics';

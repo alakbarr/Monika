@@ -27,7 +27,7 @@ from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.interfaces.telegram.base import _TelegramBotMixinBase
 from monika.interfaces.telegram.chat_agent import ChatAgent
 from monika.interfaces.telegram.command_router import CommandRouter
-from monika.interfaces.telegram.sanitizer import sanitize_telegram_html
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 
 logger = logging.getLogger(__name__)
 

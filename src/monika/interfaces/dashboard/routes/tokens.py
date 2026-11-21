@@ -19,10 +19,10 @@ tokens_router = router
 async def get_tokens_summary(hours: int = Query(24, ge=1, le=720, description="Time window in hours")):
     """Get global summary of token consumption, prompt cache savings, and estimated USD cost."""
     from monika.application.analytics.token_auditor import TokenAuditor
-    from monika.infrastructure.llm.context_tracker import get_context_tracker
+    from monika.application.services.observability_query_service import ObservabilityQueryService
 
     res = await TokenAuditor.get_summary(hours=hours)
-    ctx_summary = get_context_tracker().get_summary()
+    ctx_summary = ObservabilityQueryService.get_context_tracker_summary()
     res["context_tracker"] = ctx_summary
     return res
 
@@ -30,9 +30,9 @@ async def get_tokens_summary(hours: int = Query(24, ge=1, le=720, description="T
 @router.get("/api/v1/tokens/context-tracker", tags=["Token Audit"])
 async def get_context_tracker_metrics():
     """Get active cycle and session context window utilization metrics (Q5)."""
-    from monika.infrastructure.llm.context_tracker import get_context_tracker
+    from monika.application.services.observability_query_service import ObservabilityQueryService
 
-    return get_context_tracker().get_summary()
+    return ObservabilityQueryService.get_context_tracker_summary()
 
 
 @router.get("/api/v1/tokens/roles", tags=["Token Audit"])

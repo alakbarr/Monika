@@ -14,10 +14,16 @@ from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.streaming.sanitizer import sanitize_telegram_html
 from monika.infrastructure.database.db import AsyncSessionLocal
 from monika.infrastructure.database.models import ActivityLog, TradeTrigger, UserMarketIntel
+from monika.infrastructure.database.webhook_nonce_store import SqliteWebhookNonceStore
 
 logger = logging.getLogger("TradingAgent.Application.WebhookSignalService")
 
 MAX_GENERIC_PAYLOAD_BYTES = 16 * 1024
+
+
+def create_webhook_nonce_store(db_path: Any) -> SqliteWebhookNonceStore:
+    """Factory creating durable SQLite WAL nonce store via infrastructure."""
+    return SqliteWebhookNonceStore(db_path)
 
 
 class WebhookSignalService:
@@ -250,4 +256,5 @@ class WebhookSignalService:
 __all__ = [
     "MAX_GENERIC_PAYLOAD_BYTES",
     "WebhookSignalService",
+    "create_webhook_nonce_store",
 ]

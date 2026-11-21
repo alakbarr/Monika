@@ -614,6 +614,24 @@
       },
       "ConfigUpdateRequest": {
         "properties": {
+          "force_graduation_override": {
+            "default": false,
+            "description": "Explicit audited Admin override to bypass FR-5.3 Paper Graduation Gate",
+            "title": "Force Graduation Override",
+            "type": "boolean"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mandatory audit justification when force_graduation_override=True",
+            "title": "Override Reason"
+          },
           "reason": {
             "anyOf": [
               {
@@ -992,6 +1010,18 @@
             "title": "Order Type",
             "type": "string"
           },
+          "preview_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HMAC preview confirmation token",
+            "title": "Preview Token"
+          },
           "price": {
             "anyOf": [
               {
@@ -1020,6 +1050,18 @@
             "minLength": 1,
             "title": "Symbol",
             "type": "string"
+          },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Preview token expiration epoch seconds",
+            "title": "Token Expires At"
           },
           "tp": {
             "anyOf": [
@@ -1210,19 +1252,6 @@
             "description": "Remove fixed USD risk cap (max_risk_amount_usd=None) for pure % compounding",
             "title": "Clear Max Risk Usd Cap",
             "type": "boolean"
-          },
-          "custom_overrides": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Arbitrary additional risk parameters",
-            "title": "Custom Overrides"
           },
           "duration_seconds": {
             "anyOf": [
@@ -2042,7 +2071,7 @@
     },
     "/api/v1/actions/override-risk": {
       "post": {
-        "description": "Update dynamic risk parameters in SystemConfig and runtime settings with duration support.",
+        "description": "Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds.",
         "operationId": "action_override_risk_api_v1_actions_override_risk_post",
         "requestBody": {
           "content": {
@@ -2445,7 +2474,7 @@
     },
     "/api/v1/analysis/decision-dossier/{analysis_id}": {
       "get": {
-        "description": "1-Click Decision Dossier (Phase 4):\nAggregates full decision lineage and rationale across:\n- Stage 1: Macro & Fundamental Context (Brief, DXY bias, Risk sentiment)\n- Stage 2: Tactical Confluence & SMC (Factors, Entry/SL/TP, Invalidation, SSVP)\n- Stage 3: Adversarial Debate (Bull vs Bear thesis, Judge verdict)\n- Stage 4: RiskGate Mechanical Fortress (22 rules scorecard, execution notes)\n- Stage 5: Execution Telemetry & Hash Lineage (Signals, Position, SHA-256 verification)",
+        "description": "1-Click Decision Dossier aggregating full decision lineage across Stages 1-5.",
         "operationId": "get_decision_dossier_api_v1_analysis_decision_dossier__analysis_id__get",
         "parameters": [
           {
@@ -2499,6 +2528,27 @@
         "summary": "Get Decision Dossier",
         "tags": [
           "Analysis"
+        ]
+      }
+    },
+    "/api/v1/auth/local-session": {
+      "post": {
+        "description": "Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost.",
+        "operationId": "create_local_admin_session_api_v1_auth_local_session_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create Local Admin Session",
+        "tags": [
+          "System",
+          "Auth"
         ]
       }
     },
@@ -2708,7 +2758,7 @@
     },
     "/api/v1/benchmark/compare": {
       "get": {
-        "description": "Compare all models evaluated on a specific task_role across benchmark runs,\nproviding quality score, speed/latency, and dual cost (with vs without cache hit).",
+        "description": "Compare all models evaluated on a specific task_role across benchmark runs.",
         "operationId": "compare_task_benchmarks_api_v1_benchmark_compare_get",
         "parameters": [
           {
@@ -2767,10 +2817,11 @@
     },
     "/api/v1/benchmark/leaderboard": {
       "get": {
-        "description": "Get aggregated model rankings across tasks (Accuracy, Cost, Latency, ELO).",
+        "description": "Aggregate leaderboard metrics per model for a benchmark run.",
         "operationId": "get_benchmark_leaderboard_api_v1_benchmark_leaderboard_get",
         "parameters": [
           {
+            "description": "Specific run ID (defaults to latest run)",
             "in": "query",
             "name": "run_id",
             "required": false,
@@ -2783,6 +2834,7 @@
                   "type": "null"
                 }
               ],
+              "description": "Specific run ID (defaults to latest run)",
               "title": "Run Id"
             }
           }
@@ -3302,7 +3354,7 @@
         ]
       },
       "put": {
-        "description": "Validate payload, create .bak backup, write settings.yaml, trigger hot-reload, and log.",
+        "description": "Validate payload, enforce FR-5.3 Paper Graduation Gate, rotate backups, write settings.yaml, and reload.",
         "operationId": "update_config_settings_api_v1_config_settings_put",
         "requestBody": {
           "content": {
@@ -3490,6 +3542,7 @@
     },
     "/api/v1/decision-distribution": {
       "get": {
+        "description": "Return 30-day decision distribution per symbol.",
         "operationId": "get_decision_distribution_api_v1_decision_distribution_get",
         "responses": {
           "200": {
@@ -3509,7 +3562,7 @@
     },
     "/api/v1/edge-metrics": {
       "get": {
-        "description": "Key metrics untuk monitoring apakah sistem masih memiliki edge positif.\nIni adalah dashboard paling penting untuk trading system health.",
+        "description": "Key metrics untuk monitoring apakah sistem masih memiliki edge positif.",
         "operationId": "get_edge_metrics_api_v1_edge_metrics_get",
         "responses": {
           "200": {
@@ -4154,7 +4207,7 @@
     },
     "/api/v1/market/structure/{symbol}": {
       "get": {
-        "description": "Retrieve SMC market structure levels: Order Blocks, FVGs, and Structure Breaks.",
+        "description": "Retrieve active Order Blocks, Structure Breaks, Fair Value Gaps, and TimesFM cone.",
         "operationId": "get_market_structure_levels_api_v1_market_structure__symbol__get",
         "parameters": [
           {
@@ -4167,13 +4220,13 @@
             }
           },
           {
-            "description": "Timeframe e.g. M15, H1, H4, D1",
+            "description": "Timeframe e.g. H1, H4, D1",
             "in": "query",
             "name": "timeframe",
             "required": false,
             "schema": {
               "default": "H4",
-              "description": "Timeframe e.g. M15, H1, H4, D1",
+              "description": "Timeframe e.g. H1, H4, D1",
               "title": "Timeframe",
               "type": "string"
             }
@@ -5358,7 +5411,7 @@
     },
     "/api/v1/orders/preview": {
       "post": {
-        "description": "Preview manual order metrics: lot sizing, risk amount, reward amount, RR ratio, margin.",
+        "description": "Preview manual order metrics via TradingService (Decimal + InstrumentSpec + RiskGate + HMAC token).",
         "operationId": "preview_manual_order_api_v1_orders_preview_post",
         "requestBody": {
           "content": {
@@ -5398,7 +5451,7 @@
     },
     "/api/v1/orders/submit": {
       "post": {
-        "description": "Execute a manual trade order directly to MT5 or broker.",
+        "description": "Execute a manual trade order via TradingService with HMAC token, Paper shield, and RiskGate.",
         "operationId": "submit_manual_order_api_v1_orders_submit_post",
         "requestBody": {
           "content": {
@@ -5801,7 +5854,7 @@
     },
     "/api/v1/positions/{ticket}/modify": {
       "post": {
-        "description": "Modify Stop Loss and Take Profit levels of an active position.",
+        "description": "Modify Stop Loss and Take Profit levels of an active position (monotonic SL guard + tick rounding).",
         "operationId": "modify_position_api_v1_positions__ticket__modify_post",
         "parameters": [
           {
@@ -6424,6 +6477,85 @@
         "summary": "Get Ssvp Health",
         "tags": [
           "SSVP"
+        ]
+      }
+    },
+    "/api/v1/system/logs": {
+      "get": {
+        "description": "Return read-only secret-redacted runtime log lines confined strictly to logs/.",
+        "operationId": "get_system_logs_api_v1_system_logs_get",
+        "parameters": [
+          {
+            "description": "Log filename inside logs/",
+            "in": "query",
+            "name": "file",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Log filename inside logs/",
+              "title": "File"
+            }
+          },
+          {
+            "description": "Minimum log severity (DEBUG, INFO, WARNING, ERROR)",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "default": "INFO",
+              "description": "Minimum log severity (DEBUG, INFO, WARNING, ERROR)",
+              "title": "Level",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get System Logs Api V1 System Logs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get System Logs",
+        "tags": [
+          "System",
+          "System"
         ]
       }
     },
