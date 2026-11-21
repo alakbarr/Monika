@@ -690,12 +690,19 @@ export const ConfigSection: React.FC<ConfigSectionProps> = ({
                 type="checkbox"
                 id="paper_enabled"
                 disabled={!isAdmin}
-                checked={Boolean(getFieldValue(['trading', 'paper_trading', 'enabled'], true))}
+                checked={Boolean(
+                  getFieldValue(['paper_trading', 'enabled'], true) &&
+                    getFieldValue(['trading', 'paper_trading', 'enabled'], true)
+                )}
                 onChange={(e) => {
-                  const currentVal = Boolean(getFieldValue(['trading', 'paper_trading', 'enabled'], true));
+                  const currentVal = Boolean(
+                    getFieldValue(['paper_trading', 'enabled'], true) &&
+                      getFieldValue(['trading', 'paper_trading', 'enabled'], true)
+                  );
                   if (!e.target.checked && currentVal) {
                     setShowLiveConfirm(true);
                   } else {
+                    updateField(['paper_trading', 'enabled'], e.target.checked);
                     updateField(['trading', 'paper_trading', 'enabled'], e.target.checked);
                   }
                 }}
@@ -818,6 +825,7 @@ export const ConfigSection: React.FC<ConfigSectionProps> = ({
         confirmLabel="DISARM SHIELD & SWITCH TO LIVE"
         cancelLabel="KEEP PAPER TRADING SAFE"
         onConfirm={() => {
+          updateField(['paper_trading', 'enabled'], false);
           updateField(['trading', 'paper_trading', 'enabled'], false);
           setShowLiveConfirm(false);
         }}

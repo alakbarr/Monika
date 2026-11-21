@@ -257,6 +257,17 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         finally:
             self._closing_tickets.discard(ticket)
 
+    async def close_paper_position(
+        self,
+        session: AsyncSession,
+        db_pos: Position,
+        requested_by: str,
+        reason: str,
+        volume: Optional[float] = None,
+    ) -> dict:
+        """Public entrypoint to synthetically close a paper position."""
+        return await self._close_paper_position(session, db_pos, requested_by, reason, volume=volume)
+
     async def _close_paper_position(
         self,
         session: AsyncSession,

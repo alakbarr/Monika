@@ -19,29 +19,19 @@ Configuration via environment variables:
 
 import inspect
 import logging
-import os
-import secrets
-from enum import Enum
+from collections.abc import Awaitable
 from functools import wraps
 from typing import Any, Callable, Dict, Optional
 
 from fastapi import HTTPException, Request
 
+from monika.core.security.http_auth import (
+    ROLE_HIERARCHY,
+    Role,
+    resolve_role,
+)
+
 logger = logging.getLogger("TradingAgent.DashboardRBAC")
-
-
-class Role(str, Enum):
-    VIEWER = "viewer"
-    OPERATOR = "operator"
-    ADMIN = "admin"
-
-
-# Role hierarchy weights: admin (2) > operator (1) > viewer (0)
-ROLE_HIERARCHY: Dict[Role, int] = {
-    Role.VIEWER: 0,
-    Role.OPERATOR: 1,
-    Role.ADMIN: 2,
-}
 
 # Standard endpoint mappings for role requirements
 ENDPOINT_ROLES: Dict[str, Role] = {
@@ -71,52 +61,6 @@ ENDPOINT_ROLES: Dict[str, Role] = {
     "POST:/api/actions/resume": Role.ADMIN,
     "POST:/api/actions/unsuspend": Role.ADMIN,
 }
-
-
-def resolve_role(api_key: str, is_localhost: bool = False) -> Role:
-    """
-    Resolve client API key to a Role.
-
-    Supports:
-    1. DASHBOARD_API_KEYS format: "admin:key1,operator:key2,viewer:key3"
-    2. DASHBOARD_API_KEY fallback: single key mapped to Role.ADMIN (100% backward-compat)
-    3. Unconfigured localhost dev mode: defaults to Role.ADMIN
-    """
-    clean_key = (api_key or "").strip()
-    multi_keys = os.getenv("DASHBOARD_API_KEYS", "").strip()
-    single_key = os.getenv("DASHBOARD_API_KEY", "").strip()
-
-    # 1. Multi-key check
-    if multi_keys and clean_key:
-        for entry in multi_keys.split(","):
-            entry = entry.strip()
-            if not entry or ":" not in entry:
-                continue
-            role_part, key_part = entry.split(":", 1)
-            role_part = role_part.strip().lower()
-            key_part = key_part.strip()
-            if secrets.compare_digest(key_part, clean_key):
-                try:
-                    return Role(role_part)
-                except ValueError:
-                    logger.warning(f"Unknown role '{role_part}' in DASHBOARD_API_KEYS, defaulting to VIEWER")
-                    return Role.VIEWER
-
-    # 2. Single-key check (Admin role)
-    if single_key and clean_key:
-        if secrets.compare_digest(single_key, clean_key):
-            return Role.ADMIN
-
-    # 3. Localhost fallback ONLY if explicitly opted in via MONIKA_ALLOW_LOCALHOST_VIEWER=true
-    if (
-        not multi_keys
-        and not single_key
-        and is_localhost
-        and os.getenv("MONIKA_ALLOW_LOCALHOST_VIEWER", "false").lower() == "true"
-    ):
-        return Role.VIEWER
-
-    raise PermissionError("Invalid or missing API key")
 
 
 def require_role(minimum: Role):
@@ -149,7 +93,7 @@ def require_role(minimum: Role):
                 try:
                     role = Role(role)
                 except ValueError:
-                    role = Role.VIEWER
+                    raise HTTPException(status_code=403, detail="Forbidden: Invalid role context")
 
             if ROLE_HIERARCHY.get(role, -1) < ROLE_HIERARCHY.get(minimum, 0):
                 raise HTTPException(
@@ -174,3 +118,35 @@ def require_role(minimum: Role):
         return wrapper
 
     return decorator
+
+
+def require_role_dep(minimum: Role) -> Callable[[Request], Awaitable[Role]]:
+    """FastAPI router-level dependency enforcing minimum RBAC role."""
+
+    async def _dependency(request: Request) -> Role:
+        role = getattr(request.state, "role", None)
+        if role is None:
+            raise HTTPException(status_code=401, detail="Unauthorized: Role not found or not authenticated")
+        if isinstance(role, str):
+            try:
+                role = Role(role)
+            except ValueError:
+                raise HTTPException(status_code=403, detail="Forbidden: Invalid role context")
+        if ROLE_HIERARCHY.get(role, -1) < ROLE_HIERARCHY.get(minimum, 0):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Forbidden: Action requires '{minimum.value}' role, current role is '{role.value}'",
+            )
+        return role
+
+    return _dependency
+
+
+__all__ = [
+    "ENDPOINT_ROLES",
+    "ROLE_HIERARCHY",
+    "Role",
+    "require_role",
+    "require_role_dep",
+    "resolve_role",
+]

@@ -195,14 +195,11 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
             return
 
-        # Handle per-ticket override: /trailing <ticket> <trail_mult> [be_mult]
-        # or /trailing <ticket> disable / reset
-        import json
+        if not self._is_admin(update):
+            return await self._reject_non_admin(update)
 
-        from sqlalchemy import or_, select
-
+        from monika.application.services.risk_control_service import RiskControlService
         from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import Position
 
         ticket_str = ctx.args[0].strip().replace("#", "")
         if not ticket_str.isdigit():
@@ -220,54 +217,62 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         arg_action = ctx.args[1].lower().strip() if len(ctx.args) > 1 else ""
 
         async with get_session() as session:
-            stmt = (
-                select(Position)
-                .where(or_(Position.mt5_ticket == ticket_num, Position.id == ticket_num), Position.closed_at.is_(None))
-                .limit(1)
-            )
-            pos = (await session.execute(stmt)).scalar_one_or_none()
-            if not pos:
-                await update.message.reply_text(
-                    f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
-                )
-                return
-
             if arg_action in ("reset", "default", "clear"):
-                pos.trailing_override_json = None
-                await session.commit()
+                res = await RiskControlService.set_trailing_override(
+                    session, ticket_num, reset_to_default=True, actor="telegram_admin"
+                )
+                if not res.get("success"):
+                    await update.message.reply_text(
+                        f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
+                    )
+                    return
                 await update.message.reply_text(
-                    f"[BERHASIL] Trailing override untuk tiket #{ticket_num} ({pos.symbol}) di-reset ke default global."
+                    f"[BERHASIL] Trailing override untuk tiket #{ticket_num} ({res.get('symbol', '')}) di-reset ke default global."
                 )
                 return
 
             if arg_action in ("off", "disable", "disabled", "stop"):
-                pos.trailing_override_json = json.dumps({"disabled": True})
-                await session.commit()
+                res = await RiskControlService.set_trailing_override(
+                    session, ticket_num, {"disabled": True, "enabled": False}, actor="telegram_admin"
+                )
+                if not res.get("success"):
+                    await update.message.reply_text(
+                        f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
+                    )
+                    return
                 await update.message.reply_text(
-                    f"[BERHENTI] Trailing stop untuk tiket #{ticket_num} ({pos.symbol}) dinonaktifkan."
+                    f"[BERHENTI] Trailing stop untuk tiket #{ticket_num} ({res.get('symbol', '')}) dinonaktifkan."
                 )
                 return
 
             try:
                 trail_val = float(arg_action)
                 be_val = float(ctx.args[2]) if len(ctx.args) > 2 else 1.0
-                override_data = {
-                    "trail_atr_multiple": trail_val,
-                    "breakeven_atr_multiple": be_val,
-                    "disabled": False,
-                }
-                pos.trailing_override_json = json.dumps(override_data)
-                await session.commit()
+                res = await RiskControlService.set_trailing_override(
+                    session,
+                    ticket_num,
+                    {
+                        "trail_atr_multiple": trail_val,
+                        "breakeven_atr_multiple": be_val,
+                        "enabled": True,
+                    },
+                    actor="telegram_admin",
+                )
+                if not res.get("success"):
+                    await update.message.reply_text(
+                        f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
+                    )
+                    return
                 await update.message.reply_text(
-                    f"[BERHASIL] Trailing stop override tiket #{ticket_num} ({pos.symbol}) aktif:\n"
+                    f"[BERHASIL] Trailing stop override tiket #{ticket_num} ({res.get('symbol', '')}) aktif:\n"
                     f"- Trail ATR Multiple: `{trail_val}x`\n"
                     f"- Breakeven ATR Multiple: `{be_val}x`",
                     parse_mode=ParseMode.MARKDOWN,
                 )
-            except ValueError:
+            except Exception as err:
                 await update.message.reply_text(
-                    f"[PERINGATAN] Nilai multiple ATR '{arg_action}' tidak valid. Masukkan angka (misal: 1.5).",
-                    parse_mode=ParseMode.MARKDOWN,
+                    f"[PERINGATAN] Nilai trailing '{html.escape(arg_action)}' tidak valid atau di luar batas aman: {html.escape(str(err))}",
+                    parse_mode=ParseMode.HTML,
                 )
 
     async def _cmd_reconcile(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -357,6 +362,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             else:
                 reason = " ".join(clean_args)
 
+        uid = update.effective_user.id if update.effective_user else 0
         if not ctx.args or ("-y" not in ctx.args and "--force" not in ctx.args):
             import secrets
             import time
@@ -366,6 +372,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
                 self._active_nonces = {}
             self._active_nonces[nonce] = {
                 "action": "pause",
+                "user_id": uid,
                 "reason": reason,
                 "duration_hours": duration_hours,
                 "duration_desc": duration_desc,
@@ -587,10 +594,11 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         import secrets
         import time
 
+        uid = update.effective_user.id if update.effective_user else 0
         nonce = secrets.token_hex(4)
         if not hasattr(self, "_active_nonces"):
             self._active_nonces = {}
-        self._active_nonces[nonce] = {"action": "killswitch", "expires": time.time() + 120.0}
+        self._active_nonces[nonce] = {"action": "killswitch", "user_id": uid, "expires": time.time() + 120.0}
 
         # Two-step confirm for kill switch with single-use nonce
         keyboard = InlineKeyboardMarkup(
@@ -612,17 +620,34 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
     async def _cmd_emergency(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
             return
+        if not self._is_authorized(update):
+            return await self._reject_unauthorized(update)
         if not self._is_admin(update):
             return await self._reject_non_admin(update)
-        # Langsung execute tanpa konfirmasi
         await update.message.reply_text("[DARURAT] EMERGENCY CLOSE INITIATED - NO CONFIRMATION NEEDED")
-        if self.execution_service:
-            result = await self.execution_service.kill_switch("EMERGENCY TELEGRAM COMMAND - INSTANT")
+
+        from monika.application.services.risk_control_service import RiskControlService
+        from monika.infrastructure.database.db import get_session
+
+        outcome = await RiskControlService.emergency_kill(
+            reason="EMERGENCY TELEGRAM COMMAND - INSTANT",
+            actor="telegram_admin",
+            session_factory=get_session,
+            execution_service=getattr(self, "execution_service", None),
+        )
+        if outcome.executed:
+            liq = outcome.liquidation_result
             await update.message.reply_text(
-                f"[VOLATILITAS] Emergency close done: {result['closed']}/{result['total']} positions closed"
+                f"[VOLATILITAS] Emergency close done: {liq.get('closed', 0)}/{liq.get('total', 0)} positions closed"
+            )
+        elif outcome.timed_out:
+            await update.message.reply_text(
+                "[PERINGATAN] ESTOP + kill_switch.flag aktif, namun likuidasi broker timeout (15s). Periksa MT5 segera!"
             )
         else:
-            await update.message.reply_text("[PERINGATAN] ExecutionService tidak terhubung.")
+            await update.message.reply_text(
+                "[PERINGATAN] ESTOP + kill_switch.flag aktif, namun ExecutionService tidak terhubung."
+            )
 
     async def _cmd_close(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
@@ -645,17 +670,29 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             await update.message.reply_text("[GAGAL] Ticket harus berupa angka.")
             return
 
-        volume = None
+        volume: Optional[float] = None
         if len(ctx.args) > 1:
             vol_arg = ctx.args[1].strip()
             if vol_arg.endswith("%"):
                 try:
-                    pct = float(vol_arg.rstrip("%")) / 100.0
-                    from sqlalchemy import or_, select
+                    pct_val = float(vol_arg.rstrip("%"))
+                except ValueError:
+                    await update.message.reply_text(
+                        "[GAGAL] Format persentase partial close tidak valid (Fail-Closed)."
+                    )
+                    return
+                if not math.isfinite(pct_val) or pct_val <= 0.0 or pct_val > 100.0:
+                    await update.message.reply_text("[GAGAL] Persentase partial close harus antara 1% dan 100%.")
+                    return
+                pct = pct_val / 100.0
+                from sqlalchemy import or_, select
 
-                    from monika.infrastructure.database.db import get_session
-                    from monika.infrastructure.database.models import Position
+                from monika.domain.risk.position_math import quantize_volume_down
+                from monika.domain.risk.position_sizing import get_instrument_spec
+                from monika.infrastructure.database.db import get_session
+                from monika.infrastructure.database.models import Position
 
+                try:
                     async with get_session() as session:
                         pos = (
                             await session.execute(
@@ -664,45 +701,40 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
                                 .limit(1)
                             )
                         ).scalar_one_or_none()
-                        if pos and pos.volume:
-                            if not math.isfinite(pct) or pct <= 0 or pct > 1.0:
-                                await update.message.reply_text(
-                                    "[GAGAL] Persentase partial close harus antara 1% dan 100%."
-                                )
-                                return
-                            raw_vol = float(pos.volume) * pct
-                            vol_step = 0.01
-                            vol_min = 0.01
-                            try:
-                                from monika.infrastructure.brokers.mt5_compat import get_mt5_module
-
-                                mt5 = get_mt5_module()
-                                info = await asyncio.to_thread(mt5.symbol_info, pos.symbol)
-                                if info is not None:
-                                    raw_step = getattr(info, "volume_step", 0.01)
-                                    if isinstance(raw_step, (int, float)) and raw_step > 0:
-                                        vol_step = float(raw_step)
-                                    raw_min = getattr(info, "volume_min", 0.01)
-                                    if isinstance(raw_min, (int, float)) and raw_min > 0:
-                                        vol_min = float(raw_min)
-                            except Exception:
-                                pass
-                            steps = math.floor((raw_vol / vol_step) + 1e-9)
-                            decimals = 2 if vol_step >= 0.01 else (3 if vol_step >= 0.001 else 0)
-                            floored_vol = round(steps * vol_step, decimals)
-                            if steps <= 0 or floored_vol < vol_min:
-                                await update.message.reply_text(
-                                    f"[DITOLAK] Volume partial close ({raw_vol:.4f}) berada di bawah minimum {vol_min} untuk {pos.symbol}."
-                                )
-                                return
-                            volume = floored_vol
-                except Exception:
-                    volume = None
+                        if not pos or not pos.volume:
+                            await update.message.reply_text(
+                                f"[GAGAL] Posisi #{ticket} tidak ditemukan untuk kalkulasi partial close (Fail-Closed)."
+                            )
+                            return
+                        raw_vol = float(pos.volume) * pct
+                        spec = get_instrument_spec(pos.symbol) if pos.symbol else None
+                        vol_step = spec.lot_step if (spec and spec.lot_step > 0) else 0.01
+                        vol_min = spec.min_lot if (spec and spec.min_lot > 0) else 0.01
+                        vol_max = spec.max_lot if (spec and spec.max_lot > 0) else 100.0
+                        try:
+                            volume = quantize_volume_down(raw_vol, step=vol_step, min_vol=vol_min, max_vol=vol_max)
+                        except ValueError:
+                            await update.message.reply_text(
+                                f"[DITOLAK] Volume partial close ({raw_vol:.4f}) berada di bawah minimum {vol_min} untuk {pos.symbol}."
+                            )
+                            return
+                except Exception as db_err:
+                    await update.message.reply_text(
+                        f"[GAGAL] Gagal memverifikasi volume partial close (Fail-Closed): {db_err}"
+                    )
+                    return
             else:
                 try:
-                    volume = float(vol_arg)
+                    parsed_vol = float(vol_arg)
                 except ValueError:
-                    volume = None
+                    await update.message.reply_text(
+                        "[GAGAL] Volume harus berupa angka positif yang valid (Fail-Closed)."
+                    )
+                    return
+                if not math.isfinite(parsed_vol) or parsed_vol <= 0.0:
+                    await update.message.reply_text("[GAGAL] Volume harus bernilai finite > 0 (Fail-Closed).")
+                    return
+                volume = parsed_vol
 
         from monika.interfaces.telegram.command_router import CommandRouter
 
@@ -857,6 +889,8 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             "auto_execute": "auto_execute",
         }
 
+        from monika.application.services.risk_control_service import RiskControlService
+
         updated_fields: dict[str, Any] = {}
         if param == "reset":
             updated_fields = {}
@@ -869,8 +903,16 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
                     updated_fields[key] = int(val_str)
                 else:
                     updated_fields[key] = float(val_str)
-            except ValueError:
-                await update.message.reply_text(f"[GAGAL] Nilai tidak valid untuk `{param}`: {val_str}")
+                updated_fields = RiskControlService.validate_risk_override_fields(
+                    updated_fields,
+                    base_settings=getattr(self, "settings", None)
+                    if isinstance(getattr(self, "settings", None), dict)
+                    else None,
+                )
+            except Exception as val_err:
+                await update.message.reply_text(
+                    f"[GAGAL] Nilai tidak valid atau di luar batas aman untuk `{param}`: {val_err}"
+                )
                 return
         else:
             await update.message.reply_text(
@@ -878,6 +920,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             )
             return
 
+        uid = update.effective_user.id if update.effective_user else 0
         if "-y" not in ctx.args and "--force" not in ctx.args:
             import secrets
             import time
@@ -887,6 +930,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
                 self._active_nonces = {}
             self._active_nonces[nonce] = {
                 "action": "override",
+                "user_id": uid,
                 "param": param,
                 "val_str": val_str,
                 "updated_fields": updated_fields,
@@ -912,50 +956,20 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             )
             return
 
-        import json
-
-        from sqlalchemy import select
-
         from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import ActivityLog, SystemConfig
+        from monika.interfaces.dashboard.routes.config import reload_runtime_components
 
         async with get_session() as session:
-            cfg_row = (
-                await session.execute(select(SystemConfig).where(SystemConfig.key == "risk_override"))
-            ).scalar_one_or_none()
-
-            current_cfg = {}
-            if cfg_row and cfg_row.value:
-                try:
-                    current_cfg = json.loads(cfg_row.value)
-                except Exception:
-                    pass
-
-            if param == "reset":
-                current_cfg.clear()
-            else:
-                current_cfg.update(updated_fields)
-
-            if cfg_row:
-                cfg_row.value = json.dumps(current_cfg)
-            else:
-                session.add(SystemConfig(key="risk_override", value=json.dumps(current_cfg)))
-
-            session.add(
-                ActivityLog(
-                    category="risk",
-                    description=f"Risk override via Telegram: {updated_fields if param != 'reset' else 'RESET'}",
-                    actor="telegram_admin",
-                )
+            res = await RiskControlService.apply_risk_override(
+                session=session,
+                payload_dict=updated_fields,
+                actor="telegram_admin",
+                reason=f"Risk override via Telegram: {updated_fields if param != 'reset' else 'RESET'}",
+                settings=self.settings if isinstance(getattr(self, "settings", None), dict) else None,
+                reset=(param == "reset"),
+                reload_fn=reload_runtime_components,
             )
-            await session.commit()
-
-        if hasattr(self, "settings") and isinstance(self.settings, dict):
-            trading_risk = self.settings.setdefault("trading", {}).setdefault("risk", {})
-            trading_risk.update(current_cfg)
-            from monika.interfaces.dashboard.routes.config import reload_runtime_components
-
-            reload_runtime_components(self.settings)
+        current_cfg = res.get("current_overrides", {})
 
         try:
             from monika.interfaces.dashboard.routes.common import broadcast_live_event

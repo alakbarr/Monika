@@ -27,6 +27,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from monika.core.security.http_auth import (
+    LOCAL_SESSION_COOKIE_NAME,
+    LocalAdminTokenManager,
+    resolve_client_locality,
+)
 from monika.interfaces.dashboard.rbac import Role, require_role, resolve_role
 from monika.interfaces.dashboard.routes import (
     ClosePositionRequest,
@@ -186,15 +191,7 @@ async def verify_api_key(request: Request, call_next):
     allowed_ips = [ip.strip() for ip in allowed_ips_raw.split(",") if ip.strip()]
 
     direct_ip = request.client.host if request.client else "unknown"
-    trusted_proxies = ("127.0.0.1", "::1", "localhost", "testclient")
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded and direct_ip in trusted_proxies:
-        ips = [ip.strip() for ip in forwarded.split(",") if ip.strip()]
-        client_host = ips[0] if ips else direct_ip
-    else:
-        client_host = direct_ip
-
-    is_localhost = direct_ip in ("127.0.0.1", "::1", "localhost", "testclient") and not forwarded
+    client_host, is_localhost = resolve_client_locality(direct_ip, request.headers)
     path = request.url.path
 
     # Always allow CORS preflight and health pings without auth hurdles
@@ -202,7 +199,10 @@ async def verify_api_key(request: Request, call_next):
         path == "/"
         or path.startswith("/assets/")
         or path == "/favicon.ico"
-        or path.endswith((".js", ".css", ".png", ".jpg", ".svg", ".ico", ".woff", ".woff2"))
+        or (
+            not path.startswith(("/api/", "/ws/", "/v1/", "/webhooks/"))
+            and path.endswith((".js", ".css", ".png", ".jpg", ".svg", ".ico", ".woff", ".woff2"))
+        )
     )
     if (
         request.method == "OPTIONS"
@@ -240,22 +240,41 @@ async def verify_api_key(request: Request, call_next):
                 status_code=403, content={"detail": f"Forbidden: IP address {client_host} is not authorized."}
             )
 
+    auth_header = request.headers.get("Authorization", "")
+    bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
+    header_key = (request.headers.get("X-API-Key") or bearer_key or "").strip()
+
     if not api_key and not multi_keys:
         if not is_localhost:
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Forbidden: DASHBOARD_API_KEY must be configured for remote network access."},
             )
+        cookie_key = (request.cookies.get(LOCAL_SESSION_COOKIE_NAME) or "").strip()
+        candidate_key = header_key or cookie_key
+        if candidate_key:
+            # Anti-CSRF guard for cookie-authenticated state-changing requests
+            if not header_key and cookie_key and request.method in ("POST", "PUT", "DELETE", "PATCH"):
+                sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if sec_fetch_site and sec_fetch_site not in ("same-origin", "same-site", "none"):
+                    return JSONResponse(status_code=403, content={"detail": "Forbidden: Cross-site request blocked."})
+                origin = (request.headers.get("Origin") or "").strip()
+                if origin and not any(origin.startswith(p) for p in ("http://localhost", "http://127.0.0.1")):
+                    return JSONResponse(status_code=403, content={"detail": "Forbidden: Untrusted origin."})
+            try:
+                role = resolve_role(candidate_key, is_localhost=True)
+                request.state.role = role
+                request.state.is_localhost = True
+                return await call_next(request)
+            except PermissionError:
+                if header_key:
+                    return JSONResponse(status_code=401, content={"detail": "Unauthorized: Invalid local admin token"})
         request.state.role = Role.VIEWER
         request.state.is_localhost = True
         return await call_next(request)
 
-    auth_header = request.headers.get("Authorization", "")
-    bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-    client_key = request.headers.get("X-API-Key") or bearer_key or request.query_params.get("token") or ""
-
     try:
-        role = resolve_role(str(client_key), is_localhost=is_localhost)
+        role = resolve_role(header_key, is_localhost=is_localhost)
         request.state.role = role
         request.state.is_localhost = is_localhost
     except PermissionError:
@@ -345,19 +364,23 @@ async def submit_setup_configuration(request: Request):
         return JSONResponse(status_code=400, content={"status": "error", "message": "Invalid JSON payload"})
 
     try:
+        from monika.application.services.config_management_service import (
+            ConfigManagementService,
+            PaperGraduationGateError,
+        )
         from monika.core.config.atomic_writer import AtomicConfigWriter
         from monika.core.config.profile_applicator import ProfileApplicator
         from monika.core.config.env_file_manager import EnvFileManager
+        from monika.core.paths import get_data_dir
 
         env_updates: Dict[str, str] = {}
 
-        # 1. Database
+        # 1. Database (canonical get_data_dir() outside source package)
         db_type = data.get("db_type", "sqlite")
-        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         if db_type == "sqlite":
-            data_dir = os.path.join(base_dir, "data")
-            os.makedirs(data_dir, exist_ok=True)
-            db_file = os.path.join(data_dir, "monika.db").replace("\\", "/")
+            data_dir = get_data_dir()
+            data_dir.mkdir(parents=True, exist_ok=True)
+            db_file = str(data_dir / "monika.db").replace("\\", "/")
             db_url = f"sqlite+aiosqlite:///{db_file}"
         else:
             db_url = data.get("db_url") or "postgresql+asyncpg://postgres:postgres@localhost:5432/monika_trading"
@@ -415,22 +438,29 @@ async def submit_setup_configuration(request: Request):
         provs = ProfileApplicator.detect_available_providers(credential_probe=detect_subscription_provider_flags)
         ProfileApplicator.apply_profile_to_settings(settings_path, profile, provs)
 
-        # 5. Paper trading setting (sync both top-level and trading.paper_trading cleanly)
-        trade_mode = data.get("trade_mode", "paper")
-        is_paper = trade_mode == "paper"
-        AtomicConfigWriter.update_in_place(
-            settings_path,
-            {
-                "paper_trading": {
-                    "enabled": is_paper,
+        # 5. Paper trading setting (enforced via Paper Graduation Gate FR-5.3)
+        trade_mode = str(data.get("trade_mode", "paper") or "paper").strip().lower()
+        target_mode = "live" if trade_mode == "live" else "paper"
+        force_override = bool(data.get("force_graduation_override", False))
+        override_reason = str(data.get("override_reason") or "").strip() or None
+        try:
+            await ConfigManagementService.set_trading_mode(
+                settings_path=settings_path,
+                mode=target_mode,
+                actor="web_setup_wizard",
+                force_graduation_override=force_override,
+                override_reason=override_reason,
+            )
+        except PaperGraduationGateError as grad_err:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "status": "graduation_blocked",
+                    "message": str(grad_err),
+                    "closed_trades": grad_err.closed_trades,
+                    "win_rate_pct": grad_err.win_rate_pct,
                 },
-                "trading": {
-                    "paper_trading": {
-                        "enabled": is_paper,
-                    }
-                },
-            },
-        )
+            )
 
         # 6. Initialize database tables
         try:

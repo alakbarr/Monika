@@ -677,24 +677,47 @@ class ChatCommandRouter:
 
         if target_mode == "live" and (len(tokens) < 2 or tokens[1] != "confirm"):
             self.renderer.render_notice(
-                "Switching to LIVE mode requires explicit confirmation: type '/mode live confirm'.",
+                "Switching to LIVE mode requires explicit confirmation: type '/mode live confirm' (or '/mode live confirm --force <reason>' for audited override).",
                 level="warn",
             )
             return
 
+        force_override = "--force" in tokens
+        override_reason = ""
+        if force_override:
+            force_idx = tokens.index("--force")
+            raw_tokens = arg.strip().split()
+            if force_idx + 1 < len(raw_tokens):
+                override_reason = " ".join(raw_tokens[force_idx + 1 :]).strip()
+            if len(override_reason) < 5:
+                self.renderer.render_notice(
+                    "Audited override requires a reason (min 5 chars): /mode live confirm --force <reason>",
+                    level="error",
+                )
+                return
+
         mode_upper = target_mode.upper()
         headers = self._build_headers()
+        payload: dict[str, Any] = {
+            "settings": {
+                "paper_trading": {"enabled": (mode_upper == "PAPER")},
+                "trading": {"paper_trading": {"enabled": (mode_upper == "PAPER")}},
+            }
+        }
+        if force_override:
+            payload["force_graduation_override"] = True
+            payload["override_reason"] = override_reason
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3.0)) as session:
                 async with session.put(
                     f"{self.api_url}/api/v1/config/settings",
-                    json={"settings": {"paper_trading": {"enabled": (mode_upper == "PAPER")}}},
+                    json=payload,
                     headers=headers,
                 ) as resp:
                     if resp.status >= 400:
                         err_body = await resp.text()
                         self.renderer.render_notice(
-                            f"Failed to switch mode to {mode_upper} (HTTP {resp.status}): {err_body[:160]}",
+                            f"Failed to switch mode to {mode_upper} (HTTP {resp.status}): {err_body[:200]}",
                             level="error",
                         )
                         return

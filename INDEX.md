@@ -529,9 +529,12 @@
 
 #### `settings.py`
 - **Path**: [`src/monika/core/config/settings.py`](src/monika/core/config/settings.py)
+- **Classes**:
+  - `class PaperGraduationThresholds`: Single source of truth for FR-5.3 paper-to-live graduation requirements.
 - **Top-Level Functions**:
   - `resolve_config_path() -> str`: Resolve the active settings YAML path respecting ProfileManager before canonical config/.
   - `get_paper_trading_config(settings: dict[str, Any] | None) -> dict[str, Any]`: Extract and normalize paper_trading configuration safely whether specified
+  - `get_paper_graduation_thresholds(settings: dict[str, Any] | None) -> PaperGraduationThresholds`: Resolve canonical paper graduation thresholds (trades + win rate) from settings.
   - `validate_config(settings: dict[str, Any]) -> TradingAgentConfig`: Validate settings dict against TradingAgentConfig schema and return strongly-typed model.
   - `load_settings(path: Union[str, dict[str, Any], None], validate: bool) -> TradingAgentConfig`
   - `load_settings(path: Union[str, dict[str, Any], None], validate: bool, return_model: Literal[False]) -> dict[str, Any]`
@@ -9598,6 +9601,7 @@
   - `class EmergencyManagerMixin(_ExecutionServiceMixinBase)`: Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal.
     - `get_ticket_lock(ticket: int) -> asyncio.Lock` - *Get or create canonical per-ticket mutex lock to synchronize order actions.*
     - `async close_position_by_ticket(ticket: int, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi spesifik berdasarkan tiket MT5 (penuh atau sebagian).*
+    - `async close_paper_position(session: AsyncSession, db_pos: Position, requested_by: str, ...) -> dict` - *Public entrypoint to synthetically close a paper position.*
     - `async trigger_circuit_breaker(reason: str, cooldown_seconds: int) -> dict` - *Mengaktifkan karantina trading otomatis saat circuit breaker (mis. FlashCrash) terpicu.*
     - `async kill_switch(reason: str) -> dict` - *DARURAT: Tutup SEMUA posisi terbuka segera (baik MT5 live maupun DB paper/synthetic).*
     - `async resume_trading(session: Optional[AsyncSession], requested_by: str) -> dict` - *Universal resume handler:*
@@ -10832,10 +10836,10 @@
   - `class TradingService`: Canonical Application Service orchestrating order placement and safety.
     - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str` - *Generate HMAC-SHA256 signature bound to full 7-tuple order parameters.*
     - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool` - *Verify validity, non-expiration, and full 7-tuple integrity of confirmation token.*
-    - `async preview_manual_order(session: AsyncSession, symbol: str, action: str, ...) -> OrderPreviewResult` - *Calculate margin requirements, risk/reward ratios, and generate a signed*
-    - `async submit_order(session: AsyncSession, symbol: str, action: str, ...) -> TradeExecutionResult` - *Execute an order after verifying pre-trade confirmation token and risk parameters.*
+    - `async preview_manual_order(session: AsyncSession, symbol: str, action: str, ...) -> OrderPreviewResult` - *Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and*
+    - `async submit_order(session: AsyncSession, symbol: str, action: str, ...) -> TradeExecutionResult` - *Execute an order after verifying pre-trade confirmation token, Decimal ROUND_DOWN*
     - `async close_position(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool` - *Close open position and record realization in repository.*
-    - `async modify_position(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, sl: Optional[float], ...) -> bool` - *Modify stop loss and/or take profit of an open position.*
+    - `async modify_position(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, sl: Optional[float], ...) -> bool` - *Modify stop loss and/or take profit of an open position with monotonic SL guard & tick rounding.*
     - `async close_positions_batch(session: Union[AsyncSession, UnitOfWorkPort], tickets: Sequence[int], reason: str, ...) -> Dict[str, Any]` - *Close multiple positions selectively in a single batch request.*
     - `async bulk_breakeven(session: Union[AsyncSession, UnitOfWorkPort], symbol: Optional[str], actor: str, ...) -> Dict[str, Any]` - *Move Stop Loss to Entry Price across open positions and synchronize with broker.*
     - `async set_trailing_override(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, override_data: Optional[Dict[str, Any]], ...) -> Optional[PositionEntity]` - *Set or reset dynamic/static trailing stop override per position ticket.*
@@ -14498,7 +14502,7 @@
   - `spawn_daemon_background(mode: str, config_path: Optional[str]) -> Optional[int]`: Spawn the Monika trading daemon as a persistent background process.
   - `ensure_daemon_running(args: Any, console: Any) -> bool`: Ensure that Monika trading daemon is active before executing client commands.
   - `latch_disk_kill_switch(reason: str) -> bool`: Atomically write and fsync data/kill_switch.flag and arm in-memory ESTOP (<5ms).
-  - `resolve_api_headers(token: Optional[str], settings: Optional[dict[str, Any]]) -> dict[str, str]`: Resolve X-API-Key header from explicit token, environment, or settings.
+  - `resolve_api_headers(token: Optional[str], settings: Optional[dict[str, Any]], api_url: Optional[str]) -> dict[str, str]`: Resolve X-API-Key header from explicit token, env, settings, or per-boot local admin token.
 
 #### `doctor.py` - *CLI presentation layer for Monika System Doctor.*
 - **Path**: [`src/monika/interfaces/cli/doctor.py`](src/monika/interfaces/cli/doctor.py)
@@ -15024,11 +15028,9 @@
 
 #### `rbac.py` - *Role-Based Access Control (RBAC) middleware and utilities for Dashboard API.*
 - **Path**: [`src/monika/interfaces/dashboard/rbac.py`](src/monika/interfaces/dashboard/rbac.py)
-- **Classes**:
-  - `class Role(str, Enum)`
 - **Top-Level Functions**:
-  - `resolve_role(api_key: str, is_localhost: bool) -> Role`: Resolve client API key to a Role.
   - `require_role(minimum: Role)`: Decorator for FastAPI endpoint handlers.
+  - `require_role_dep(minimum: Role) -> Callable[[Request], Awaitable[Role]]`: FastAPI router-level dependency enforcing minimum RBAC role.
 
 #### `schemas.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas.py`](src/monika/interfaces/dashboard/schemas.py)
@@ -15138,7 +15140,7 @@
   - `async get_config_schema(request: Request)`: Return Pydantic TradingAgentConfig as JSON Schema for form rendering.
   - `async get_all_plugin_config_schemas(request: Request)`: Return dictionary of plugin_id -> JSON Schema for registered plugins.
   - `async get_plugin_config_schema(plugin_id: str, request: Request)`: Return JSON Schema for a specific plugin configuration if available.
-  - `async update_config_settings(payload: ConfigUpdateRequest, request: Request)`: Validate payload, create .bak backup, write settings.yaml, trigger hot-reload, and log.
+  - `async update_config_settings(payload: ConfigUpdateRequest, request: Request)`: Validate payload, enforce FR-5.3 Paper Graduation Gate, rotate backups, write settings.yaml, and reload.
   - `async list_strategy_profiles(request: Request)`: List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags.
   - `async select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request)`: Switch active strategy profile atomically while strictly preserving paper_trading.enabled.
   - `async toggle_strategy_state(payload: StrategyToggleRequest, request: Request)`: Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.
@@ -15233,6 +15235,7 @@
   - `async get_vix(limit: int)`: Data historis VIX untuk chart sparkline.
   - `async get_brief()`: Ringkasan Stage 1 (Fundamental Brief) paling baru.
   - `async get_auth_role(request: Request)`: Retrieve authenticated caller's current role and environment status.
+  - `async create_local_admin_session(request: Request)`: Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost.
   - `async shutdown_system(request: Request)`: Gracefully request system/daemon shutdown.
 
 #### `tokens.py`
@@ -15322,8 +15325,8 @@
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/orders.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/orders.py)
 - **Top-Level Functions**:
   - `async get_orders(limit: int, action: Optional[str])`: Audit trail percobaan order (sukses & gagal/tolak).
-  - `async preview_manual_order(payload: ManualOrderPreviewRequest, request: Request)`: Preview manual order metrics: lot sizing, risk amount, reward amount, RR ratio, margin.
-  - `async submit_manual_order(payload: ManualOrderSubmitRequest, request: Request)`: Execute a manual trade order directly to MT5 or broker.
+  - `async preview_manual_order(payload: ManualOrderPreviewRequest, request: Request)`: Preview manual order metrics via TradingService (Decimal + InstrumentSpec + RiskGate + HMAC token).
+  - `async submit_manual_order(payload: ManualOrderSubmitRequest, request: Request)`: Execute a manual trade order via TradingService with HMAC token, Paper shield, and RiskGate.
 
 #### `overview.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/overview.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/overview.py)
@@ -15345,7 +15348,7 @@
   - `async action_bulk_breakeven(payload: BulkBreakevenRequest, request: Request)`: Move Stop Loss to Entry Price across profitable positions.
   - `async action_trailing_override(ticket: int, payload: TrailingOverrideRequest, request: Request)`: Set dynamic or static trailing stop override per position ticket.
   - `async action_close_batch(payload: BatchCloseRequest, request: Request)`: Close multiple positions selectively in a single batch request.
-  - `async modify_position(ticket: int, payload: ModifyPositionRequest, request: Request)`: Modify Stop Loss and Take Profit levels of an active position.
+  - `async modify_position(ticket: int, payload: ModifyPositionRequest, request: Request)`: Modify Stop Loss and Take Profit levels of an active position (monotonic SL guard + tick rounding).
 
 #### `risk.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/risk.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/risk.py)
@@ -15353,7 +15356,7 @@
   - `async get_risk()`: State PnL hari ini, status auto-trading (paused/active), margin, dan parameter risiko.
   - `async get_risk_scorecard(symbol: str)`: Evaluate 22-point deterministic Risk Gate rules scorecard for live telemetry.
   - `async get_risk_correlation_matrix()`: Compute rolling cross-asset correlation matrix and aggregate portfolio heat score.
-  - `async action_override_risk(payload: OverrideRiskRequest, request: Request)`: Update dynamic risk parameters in SystemConfig and runtime settings with duration support.
+  - `async action_override_risk(payload: OverrideRiskRequest, request: Request)`: Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds.
 
 ### Folder: `src/monika/interfaces/gateway` <a id="folder-srcmonikainterfacesgateway"></a>
 

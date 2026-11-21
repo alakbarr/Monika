@@ -185,10 +185,13 @@ class CycleScheduler:
                 if not freshness["ready"]:
                     msg = f"Data freshness validation failed: {freshness['errors']}. Will attempt to fetch in data_gathering node."
                     logger.warning(msg)
+        from monika.core.config.settings import get_paper_graduation_thresholds
+
+        thresholds = get_paper_graduation_thresholds(self.settings)
         paper_trades = 0
         paper_wr = 0.0
-        min_paper_trades = self.settings.get("trading", {}).get("min_paper_trades_before_live", 40)
-        min_paper_wr = self.settings.get("trading", {}).get("min_paper_win_rate_pct", 45.0)
+        min_paper_trades = thresholds.min_trades
+        min_paper_wr = thresholds.min_win_rate_pct
         for attempt in range(2):
             try:
                 from sqlalchemy import select

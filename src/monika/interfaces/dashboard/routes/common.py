@@ -255,7 +255,6 @@ class OverrideRiskRequest(BaseModel):
         default=None, ge=0.5, le=25.0, description="Max portfolio heat ceiling in % (0.5 - 25.0)"
     )
     max_lot_per_symbol: Optional[float] = Field(default=None, description="Max lot size per symbol")
-    custom_overrides: Optional[Dict[str, Any]] = Field(default=None, description="Arbitrary additional risk parameters")
     max_risk_amount_usd: Optional[float] = Field(
         None, ge=0.0, le=50000.0, description="USD risk cap per trade (0 or clear_max_risk_usd_cap=true removes cap)"
     )
@@ -340,6 +339,8 @@ class ManualOrderSubmitRequest(BaseModel):
     tp: Optional[float] = Field(default=None, description="Take profit price")
     comment: str = Field(default="Manual:Dashboard", description="Order comment")
     is_paper: Optional[bool] = Field(default=None, description="Explicit paper trading toggle")
+    preview_token: Optional[str] = Field(default=None, description="HMAC preview confirmation token")
+    token_expires_at: Optional[float] = Field(default=None, description="Preview token expiration epoch seconds")
 
 
 class DeprecateSkillRequest(BaseModel):

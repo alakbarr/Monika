@@ -16,17 +16,20 @@ import hashlib
 import hmac
 import inspect
 import logging
+import math
 import os
 import time
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.domain.entities.position import PositionEntity
 from monika.domain.ports import UnitOfWorkPort
+from monika.domain.risk.position_math import quantize_price, quantize_volume_down
 from monika.domain.risk.position_sizing import get_instrument_spec
 from monika.domain.risk.trade_proposal import TradeProposal
 from monika.infrastructure.database.repositories.activity_log_repository import ActivityLogRepository
@@ -54,6 +57,10 @@ class OrderPreviewResult:
     preview_token: str
     expires_at: float
     is_paper: bool
+    sl_distance_pips: Optional[float] = None
+    tp_distance_pips: Optional[float] = None
+    risk_gate_allowed: bool = False
+    risk_gate_reason: str = "RiskGate unavailable; orders rejected by default"
 
 
 @dataclass
@@ -168,41 +175,121 @@ class TradingService:
         stop_loss: Optional[float] = None,
         take_profit: Optional[float] = None,
         is_paper: bool = True,
+        broker_adapter: Any = None,
+        risk_gate: Any = None,
     ) -> OrderPreviewResult:
         """
-        Calculate margin requirements, risk/reward ratios, and generate a signed
-        preview confirmation token with a 60-second TTL.
+        Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and
+        generate a signed preview confirmation token with a 60-second TTL.
         """
-        sym = symbol.upper()
-        act = action.upper()
-        expires_at = time.time() + 60.0  # 60s TTL
+        sym = symbol.strip().upper().replace("/", "")
+        act = action.strip().upper()
+        if not math.isfinite(float(entry_price)) or float(entry_price) <= 0.0:
+            raise ValueError(f"Invalid entry_price for {sym}: {entry_price}")
 
         spec = get_instrument_spec(sym)
         if spec is None:
             raise ValueError(f"Unknown symbol '{sym}': instrument specifications unavailable for order preview")
-        pip_size = spec.pip_size if spec.pip_size > 0 else 0.0001
-        pip_val = spec.pip_value_usd if spec.pip_value_usd > 0 else 10.0
-        contract_size = spec.contract_size if spec.contract_size > 0 else 100_000.0
 
-        # Calculate estimated risk / reward
-        est_risk = 0.0
-        est_reward = 0.0
-        if stop_loss and entry_price:
-            diff = abs(entry_price - stop_loss)
-            pips = diff / pip_size
-            est_risk = pips * pip_val * volume
-        if take_profit and entry_price:
-            diff = abs(take_profit - entry_price)
-            pips = diff / pip_size
-            est_reward = pips * pip_val * volume
+        quant_vol = quantize_volume_down(
+            float(volume),
+            step=spec.lot_step if spec.lot_step > 0 else 0.01,
+            min_vol=spec.min_lot if spec.min_lot > 0 else 0.01,
+            max_vol=spec.max_lot if spec.max_lot > 0 else 100.0,
+        )
 
-        rr_ratio = (est_reward / est_risk) if est_risk > 0 else 0.0
-        margin_est = (entry_price * volume * contract_size) / 100.0  # Standard 1:100 leverage estimate
+        expires_at = time.time() + 60.0  # 60s TTL
+        d_pip_size = Decimal(str(spec.pip_size if spec.pip_size > 0 else 0.0001))
+        d_pip_val = Decimal(str(spec.pip_value_usd if spec.pip_value_usd > 0 else 10.0))
+        d_contract = Decimal(str(spec.contract_size if spec.contract_size > 0 else 100_000.0))
+        d_entry = Decimal(str(entry_price))
+        d_vol = Decimal(str(quant_vol))
+
+        sl_pips: Optional[float] = None
+        tp_pips: Optional[float] = None
+        d_est_risk = Decimal("0")
+        d_est_reward = Decimal("0")
+
+        if stop_loss is not None and math.isfinite(float(stop_loss)) and float(stop_loss) > 0.0:
+            d_sl = Decimal(str(stop_loss))
+            d_sl_pips = abs(d_entry - d_sl) / d_pip_size
+            sl_pips = float(d_sl_pips.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+            d_est_risk = d_sl_pips * d_pip_val * d_vol
+
+        if take_profit is not None and math.isfinite(float(take_profit)) and float(take_profit) > 0.0:
+            d_tp = Decimal(str(take_profit))
+            d_tp_pips = abs(d_tp - d_entry) / d_pip_size
+            tp_pips = float(d_tp_pips.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+            d_est_reward = d_tp_pips * d_pip_val * d_vol
+
+        d_rr = (d_est_reward / d_est_risk) if d_est_risk > 0 else Decimal("0")
+        d_margin = (d_entry * d_vol * d_contract) / Decimal("100")
+
+        est_risk_f = float(d_est_risk.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        est_reward_f = float(d_est_reward.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        rr_f = float(d_rr.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        margin_f = float(d_margin.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+        # Full RiskGate evaluation (never just is_trading_paused!)
+        gate_allowed = False
+        gate_reason = "RiskGate unavailable; orders rejected by default"
+        if risk_gate is not None:
+            if stop_loss is None or stop_loss <= 0.0:
+                gate_allowed = False
+                gate_reason = "Order requires a strictly positive stop_loss for risk protection."
+            else:
+                try:
+                    prop_dir = "BUY" if act == "BUY" else ("SELL" if act == "SELL" else "WAIT")
+                    tp_val = 0.0 if (take_profit is None or take_profit <= 0.0) else float(take_profit)
+                    proposal = TradeProposal(
+                        symbol=sym,
+                        direction=prop_dir,
+                        entry_price=float(entry_price),
+                        stop_loss=float(stop_loss),
+                        take_profit=tp_val,
+                        lot_size=quant_vol,
+                        allow_open_tp=(tp_val == 0.0),
+                        metadata={"source": "TradingService.preview_manual_order", "manual_operator": True},
+                    )
+                    resolved_eq: Optional[float] = None
+                    if is_paper:
+                        pt_cfg = (getattr(risk_gate, "settings", None) or {}).get("paper_trading", {}) or {}
+                        raw_bal = pt_cfg.get("initial_balance")
+                        if raw_bal is not None:
+                            try:
+                                bal_f = float(raw_bal)
+                                if bal_f > 0.0:
+                                    resolved_eq = bal_f
+                            except TypeError, ValueError:
+                                resolved_eq = None
+                    elif broker_adapter is not None and hasattr(broker_adapter, "get_account_info"):
+                        acc_info = await broker_adapter.get_account_info()
+                        raw_eq = (
+                            acc_info.get("equity") if isinstance(acc_info, dict) else getattr(acc_info, "equity", None)
+                        )
+                        if raw_eq is not None and float(raw_eq) > 0.0:
+                            resolved_eq = float(raw_eq)
+
+                    verdict = await risk_gate.evaluate_proposal(
+                        session,
+                        proposal,
+                        account_equity=resolved_eq,
+                        is_paper=is_paper,
+                    )
+                    if verdict.approved:
+                        gate_allowed = True
+                        gate_reason = "Order within risk thresholds"
+                    else:
+                        gate_allowed = False
+                        gate_reason = "; ".join(verdict.rejection_reasons) or "Rejected by RiskGate"
+                except Exception as gate_err:
+                    gate_allowed = False
+                    gate_reason = f"Risk evaluation failed closed: {gate_err}"
 
         token = cls.generate_preview_token(
             sym,
             act,
-            volume,
+            quant_vol,
             expires_at,
             price=entry_price,
             stop_loss=stop_loss,
@@ -213,17 +300,21 @@ class TradingService:
         return OrderPreviewResult(
             symbol=sym,
             action=act,
-            volume=volume,
+            volume=quant_vol,
             entry_price=entry_price,
             stop_loss=stop_loss,
             take_profit=take_profit,
-            estimated_risk_usd=round(est_risk, 2),
-            estimated_reward_usd=round(est_reward, 2),
-            risk_reward_ratio=round(rr_ratio, 2),
-            margin_required=round(margin_est, 2),
+            estimated_risk_usd=est_risk_f,
+            estimated_reward_usd=est_reward_f,
+            risk_reward_ratio=rr_f,
+            margin_required=margin_f,
             preview_token=token,
             expires_at=expires_at,
             is_paper=is_paper,
+            sl_distance_pips=sl_pips,
+            tp_distance_pips=tp_pips,
+            risk_gate_allowed=gate_allowed,
+            risk_gate_reason=gate_reason,
         )
 
     @classmethod
@@ -242,13 +333,14 @@ class TradingService:
         actor: str = "system",
         broker_adapter: Any = None,
         risk_gate: Any = None,
+        require_preview_token: bool = False,
     ) -> TradeExecutionResult:
         """
-        Execute an order after verifying pre-trade confirmation token and risk parameters.
-        Enforces paper mode isolation and mechanical fortress validation.
+        Execute an order after verifying pre-trade confirmation token, Decimal ROUND_DOWN
+        volume quantization, and Mechanical Fortress RiskGate parameters.
         """
-        sym = symbol.upper()
-        act = action.upper()
+        sym = symbol.strip().upper().replace("/", "")
+        act = action.strip().upper()
 
         async with cls._get_order_lock():
             now = datetime.now(timezone.utc)
@@ -261,11 +353,16 @@ class TradingService:
                 activity_repo = ActivityLogRepository(session)
                 cfg_repo = SystemConfigRepository(session)
 
-            # 1. Enforce Emergency Kill Switch status first
+            # 1. Enforce Emergency Kill Switch / ESTOP / disk flag FIRST
+            from monika.core import paths as core_paths
+            from monika.core.security.estop import is_estop_active
+
             is_kill_active = await cfg_repo.is_kill_switch_active()
             if not is_kill_active:
                 emergency_kill = await cfg_repo.get("emergency_kill_active")
                 is_kill_active = bool(emergency_kill and emergency_kill.lower() == "true")
+            if not is_kill_active:
+                is_kill_active = is_estop_active() or (core_paths.get_data_dir() / "kill_switch.flag").exists()
             if is_kill_active:
                 logger.warning("[TradingService] Order rejected: Emergency kill switch is active.")
                 return TradeExecutionResult(
@@ -276,18 +373,46 @@ class TradingService:
                     error_message="Rejected: Emergency kill switch is currently active.",
                 )
 
-            # 2. Enforce confirmation token if provided
-            if preview_token and token_expires_at:
-                if not cls.verify_preview_token(
-                    preview_token,
-                    sym,
-                    act,
-                    volume,
-                    token_expires_at,
-                    is_live=not is_paper,
-                    price=entry_price,
-                    stop_loss=stop_loss,
-                    take_profit=take_profit,
+            # 2. Enforce broker step ROUND_DOWN volume quantization (fail-closed)
+            spec = get_instrument_spec(sym)
+            step = spec.lot_step if (spec and spec.lot_step > 0) else 0.01
+            min_vol = spec.min_lot if (spec and spec.min_lot > 0) else 0.01
+            max_vol = spec.max_lot if (spec and spec.max_lot > 0) else 100.0
+            try:
+                volume = quantize_volume_down(float(volume), step=step, min_vol=min_vol, max_vol=max_vol)
+            except (TypeError, ValueError) as vol_err:
+                return TradeExecutionResult(
+                    success=False,
+                    symbol=sym,
+                    action=act,
+                    volume=0.0,
+                    error_message=f"Rejected: Invalid order volume ({vol_err}).",
+                )
+
+            # 3. Enforce confirmation token (mandatory when require_preview_token=True, or whenever provided)
+            if require_preview_token and (not preview_token or not token_expires_at):
+                return TradeExecutionResult(
+                    success=False,
+                    symbol=sym,
+                    action=act,
+                    volume=volume,
+                    error_message="Missing required pre-trade preview confirmation token.",
+                )
+            if preview_token or token_expires_at:
+                if (
+                    not preview_token
+                    or not token_expires_at
+                    or not cls.verify_preview_token(
+                        preview_token,
+                        sym,
+                        act,
+                        volume,
+                        token_expires_at,
+                        is_live=not is_paper,
+                        price=entry_price,
+                        stop_loss=stop_loss,
+                        take_profit=take_profit,
+                    )
                 ):
                     return TradeExecutionResult(
                         success=False,
@@ -353,6 +478,7 @@ class TradingService:
                 proposal_meta: Dict[str, Any] = {
                     "actor": actor,
                     "source": "TradingService.submit_order",
+                    "manual_operator": True,
                 }
 
                 proposal = TradeProposal(
@@ -362,7 +488,6 @@ class TradingService:
                     stop_loss=stop_loss,
                     take_profit=tp_val,
                     lot_size=volume,
-                    confluence_score=15.0,
                     allow_open_tp=bool(is_open_ended_tp),
                     metadata=proposal_meta,
                 )
@@ -648,8 +773,16 @@ class TradingService:
         tp: Optional[float] = None,
         actor: str = "operator",
         broker_adapter: Any = None,
+        allow_sl_widen: bool = False,
     ) -> bool:
-        """Modify stop loss and/or take profit of an open position."""
+        """Modify stop loss and/or take profit of an open position with monotonic SL guard & tick rounding."""
+        if sl is not None and (not math.isfinite(float(sl)) or float(sl) <= 0.0):
+            logger.warning("[TradingService] Rejected invalid SL=%s for ticket #%s", sl, ticket)
+            return False
+        if tp is not None and (not math.isfinite(float(tp)) or float(tp) <= 0.0):
+            logger.warning("[TradingService] Rejected invalid TP=%s for ticket #%s", tp, ticket)
+            return False
+
         if isinstance(session, UnitOfWorkPort):
             pos_repo = session.positions
             activity_repo = session.activity_logs
@@ -662,13 +795,41 @@ class TradingService:
             logger.warning(f"[TradingService] Open position with ticket {ticket} not found.")
             return False
 
+        spec = get_instrument_spec(pos.symbol) if getattr(pos, "symbol", None) else None
+        eff_digits = spec.digits if spec else 5
+        eff_sl = quantize_price(float(sl), digits=eff_digits) if sl is not None else None
+        eff_tp = quantize_price(float(tp), digits=eff_digits) if tp is not None else None
+
+        # Monotonic SL-widening guard (fail-closed)
+        raw_cur_sl = pos.sl
+        if eff_sl is not None and not allow_sl_widen and raw_cur_sl is not None:
+            cur_sl = float(raw_cur_sl)
+            if math.isfinite(cur_sl) and cur_sl > 0.0:
+                pos_dir = str(getattr(pos, "direction", "") or "").lower()
+                if pos_dir == "buy" and eff_sl < (cur_sl - 1e-9):
+                    logger.warning(
+                        "[MonotonicSL] Rejected BUY SL widening on ticket=%s: %s -> %s",
+                        ticket,
+                        cur_sl,
+                        eff_sl,
+                    )
+                    return False
+                if pos_dir == "sell" and eff_sl > (cur_sl + 1e-9):
+                    logger.warning(
+                        "[MonotonicSL] Rejected SELL SL widening on ticket=%s: %s -> %s",
+                        ticket,
+                        cur_sl,
+                        eff_sl,
+                    )
+                    return False
+
         if not pos.is_paper:
             if broker_adapter is None:
                 logger.error(f"[TradingService] Live modification refused for #{ticket}: broker_adapter unavailable")
                 return False
             try:
                 if hasattr(broker_adapter, "modify_position"):
-                    res = await broker_adapter.modify_position(ticket=ticket, sl=sl, tp=tp)
+                    res = await broker_adapter.modify_position(ticket=ticket, sl=eff_sl, tp=eff_tp)
                     if isinstance(res, dict) and not res.get("success", False):
                         err = res.get("error") or "Broker modification rejected"
                         logger.error(f"[TradingService] Broker modification rejected for #{ticket}: {err}")
@@ -680,11 +841,11 @@ class TradingService:
                 logger.error(f"[TradingService] Broker modification failed for #{ticket}: {e}", exc_info=True)
                 return False
 
-        await pos_repo.update_sl_tp(ticket=ticket, sl=sl, tp=tp)
+        await pos_repo.update_sl_tp(ticket=ticket, sl=eff_sl, tp=eff_tp)
 
         await activity_repo.log_activity(
             category="TRADING",
-            description=f"Modified position #{ticket}: SL={sl}, TP={tp}",
+            description=f"Modified position #{ticket}: SL={eff_sl}, TP={eff_tp}",
             actor=actor,
             related_id=ticket,
         )

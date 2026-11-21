@@ -37,7 +37,10 @@ def test_trigger_cycle_success(client):
 
     set_dashboard_dependencies(cycle_scheduler=mock_cycle_sched)
 
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
@@ -73,7 +76,10 @@ def test_override_risk_parameters(client):
     settings = {"trading": {"risk": {"risk_percent_per_trade": 1.0}}}
     set_dashboard_dependencies(settings=settings)
 
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
@@ -110,7 +116,10 @@ def test_close_position_by_ticket(client):
     mock_exec_svc.close_position_by_ticket = AsyncMock(return_value={"success": True, "profit": 150.0})
     set_dashboard_dependencies(execution_service=mock_exec_svc)
 
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
 
@@ -143,7 +152,10 @@ def test_approve_trade_trigger(client):
         status="pending",
     )
 
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
@@ -162,7 +174,10 @@ def test_approve_trade_trigger(client):
 
 def test_approve_trade_not_found(client):
     """Verify POST /api/actions/approve-trade/{id} returns 404 if ID does not match any record."""
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
 
@@ -214,7 +229,7 @@ def test_manual_order_preview(client):
 
 
 def test_manual_order_submit(client):
-    """Verify POST /api/orders/submit executes order to MT5 and logs position."""
+    """Verify POST /api/orders/submit executes order to MT5 with HMAC preview token and logs position."""
     mock_mt5 = MagicMock()
     mock_mt5.place_order = AsyncMock(return_value={"success": True, "ticket": 888777, "price": 1.0850})
 
@@ -223,12 +238,30 @@ def test_manual_order_submit(client):
     mock_risk_gate = MagicMock()
     mock_risk_gate.evaluate_proposal = AsyncMock(return_value=mock_verdict)
 
-    set_dashboard_dependencies(mt5_client=mock_mt5, risk_gate=mock_risk_gate)
+    live_settings = {"paper_trading": {"enabled": False}, "trading": {"paper_trading": {"enabled": False}}}
+    set_dashboard_dependencies(mt5_client=mock_mt5, risk_gate=mock_risk_gate, settings=live_settings)
 
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
+
+        preview_resp = client.post(
+            "/api/v1/orders/preview",
+            json={
+                "symbol": "EURUSD",
+                "direction": "buy",
+                "volume": 0.1,
+                "price": 1.0850,
+                "sl": 1.0800,
+                "tp": 1.0950,
+            },
+        )
+        assert preview_resp.status_code == 200
+        preview_data = preview_resp.json()
 
         payload = {
             "symbol": "EURUSD",
@@ -240,6 +273,8 @@ def test_manual_order_submit(client):
             "tp": 1.0950,
             "comment": "Test:manual",
             "is_paper": False,
+            "preview_token": preview_data["preview_token"],
+            "token_expires_at": preview_data["expires_at"],
         }
         resp = client.post("/api/v1/orders/submit", json=payload)
         assert resp.status_code == 200
@@ -262,10 +297,27 @@ def test_manual_order_submit_paper(client):
 
     set_dashboard_dependencies(mt5_client=mock_mt5, risk_gate=mock_risk_gate)
 
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
+
+        preview_resp = client.post(
+            "/api/v1/orders/preview",
+            json={
+                "symbol": "EURUSD",
+                "direction": "buy",
+                "volume": 0.1,
+                "price": 1.0850,
+                "sl": 1.0800,
+                "tp": 1.0950,
+            },
+        )
+        assert preview_resp.status_code == 200
+        preview_data = preview_resp.json()
 
         payload = {
             "symbol": "EURUSD",
@@ -277,6 +329,8 @@ def test_manual_order_submit_paper(client):
             "tp": 1.0950,
             "comment": "Test:paper",
             "is_paper": True,
+            "preview_token": preview_data["preview_token"],
+            "token_expires_at": preview_data["expires_at"],
         }
         resp = client.post("/api/v1/orders/submit", json=payload)
         assert resp.status_code == 200
@@ -289,7 +343,10 @@ def test_manual_order_submit_paper(client):
 
 def test_market_candles_endpoint(client):
     """Verify GET /api/market/candles/{symbol} fails closed without synthetic bars and serves live/DB OHLCV bars when available."""
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         empty_res = MagicMock()
         empty_res.scalars.return_value.all.return_value = []
@@ -336,7 +393,10 @@ def test_market_candles_endpoint(client):
 
 def test_market_structure_with_timesfm(client):
     """Verify GET /api/market/structure/{symbol} returns structure levels and timesfm cone."""
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_exec_res = MagicMock()
         mock_exec_res.scalars.return_value.all.return_value = []
@@ -361,7 +421,10 @@ def test_market_structure_with_timesfm(client):
 
 def test_decision_dossier_endpoint(client):
     """Verify GET /api/analysis/decision-dossier/{analysis_id} returns 5-stage audit lineage."""
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
 
@@ -425,7 +488,10 @@ def test_get_decision_dossier_untruncated_summary_and_json_thesis(client):
     """Verify decision-dossier preserves full summary (>400 chars) and deserializes JSON debate theses."""
     import json
 
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
 
@@ -489,7 +555,10 @@ def test_get_decision_dossier_untruncated_summary_and_json_thesis(client):
 
 def test_get_analysis_untruncated_rationale(client):
     """Verify /api/v1/analysis returns full rationale (>300 chars) without truncation."""
-    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+    with (
+        patch.dict("os.environ", {"MONIKA_ORDER_SIGNING_SECRET": "test_live_signing_secret"}),
+        patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx,
+    ):
         mock_session = create_mock_async_session()
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
 

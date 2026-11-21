@@ -5,10 +5,12 @@
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import threading
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional, Union, overload
 
@@ -202,6 +204,124 @@ def get_paper_trading_config(settings: dict[str, Any] | None) -> dict[str, Any]:
         merged = _deep_merge(merged, trading_pt)
 
     return merged
+
+
+DEFAULT_GRADUATION_MIN_TRADES: int = 50
+DEFAULT_GRADUATION_MIN_WIN_RATE_PCT: float = 55.0
+
+
+@dataclass(frozen=True)
+class PaperGraduationThresholds:
+    """Single source of truth for FR-5.3 paper-to-live graduation requirements."""
+
+    min_trades: int
+    min_win_rate_pct: float
+    min_win_rate_ratio: float
+
+
+def _parse_non_negative_int(val: Any) -> Optional[int]:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val if val >= 0 else None
+    if isinstance(val, float):
+        if not math.isfinite(val) or val < 0.0 or not val.is_integer():
+            return None
+        return int(val)
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return None
+        try:
+            f = float(s)
+        except ValueError:
+            return None
+        if not math.isfinite(f) or f < 0.0 or not f.is_integer():
+            return None
+        return int(f)
+    return None
+
+
+def _parse_win_rate_pct(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except TypeError, ValueError:
+        return None
+    if not math.isfinite(num) or num < 0.0 or num > 100.0:
+        return None
+    if 0.0 < num <= 1.0:
+        return round(num * 100.0, 4)
+    return round(num, 4)
+
+
+def get_paper_graduation_thresholds(settings: dict[str, Any] | None) -> PaperGraduationThresholds:
+    """Resolve canonical paper graduation thresholds (trades + win rate) from settings.
+
+    Precedence for trades:
+      ``trading.min_paper_trades_before_live`` -> ``paper_trading.min_trades_for_live``
+      -> ``trading.paper_trading.min_trades_for_live`` -> ``execution.min_paper_trades_before_live``
+      -> ``DEFAULT_GRADUATION_MIN_TRADES`` (50).
+
+    Precedence for win rate:
+      ``trading.min_paper_win_rate_pct`` -> ``paper_trading.min_win_rate_for_live``
+      -> ``trading.paper_trading.min_win_rate_for_live`` -> ``trading.graduation_min_win_rate``
+      -> ``execution.graduation_min_win_rate`` -> ``DEFAULT_GRADUATION_MIN_WIN_RATE_PCT`` (55.0).
+
+    Fail-closed on missing/None/non-numeric/NaN/Inf/negative/>100 values (falls back to defaults).
+    Valid configured values (including ratio 0.55 vs pct 55.0) are honored without upward clamping.
+    """
+    if not isinstance(settings, dict):
+        return PaperGraduationThresholds(
+            min_trades=DEFAULT_GRADUATION_MIN_TRADES,
+            min_win_rate_pct=DEFAULT_GRADUATION_MIN_WIN_RATE_PCT,
+            min_win_rate_ratio=round(DEFAULT_GRADUATION_MIN_WIN_RATE_PCT / 100.0, 6),
+        )
+
+    raw_trading = settings.get("trading")
+    trading_cfg: dict[str, object] = raw_trading if isinstance(raw_trading, dict) else {}
+    raw_root_pt = settings.get("paper_trading")
+    root_pt: dict[str, object] = raw_root_pt if isinstance(raw_root_pt, dict) else {}
+    raw_trading_pt = trading_cfg.get("paper_trading")
+    trading_pt: dict[str, object] = raw_trading_pt if isinstance(raw_trading_pt, dict) else {}
+    raw_exec_cfg = settings.get("execution")
+    exec_cfg: dict[str, object] = raw_exec_cfg if isinstance(raw_exec_cfg, dict) else {}
+
+    min_trades: Optional[int] = None
+    for candidate in (
+        trading_cfg.get("min_paper_trades_before_live"),
+        root_pt.get("min_trades_for_live"),
+        trading_pt.get("min_trades_for_live"),
+        exec_cfg.get("min_paper_trades_before_live"),
+    ):
+        parsed_t = _parse_non_negative_int(candidate)
+        if parsed_t is not None:
+            min_trades = parsed_t
+            break
+    if min_trades is None:
+        min_trades = DEFAULT_GRADUATION_MIN_TRADES
+
+    min_wr_pct: Optional[float] = None
+    for candidate in (
+        trading_cfg.get("min_paper_win_rate_pct"),
+        root_pt.get("min_win_rate_for_live"),
+        trading_pt.get("min_win_rate_for_live"),
+        trading_cfg.get("graduation_min_win_rate"),
+        exec_cfg.get("graduation_min_win_rate"),
+    ):
+        parsed_wr = _parse_win_rate_pct(candidate)
+        if parsed_wr is not None:
+            min_wr_pct = parsed_wr
+            break
+    if min_wr_pct is None:
+        min_wr_pct = DEFAULT_GRADUATION_MIN_WIN_RATE_PCT
+
+    return PaperGraduationThresholds(
+        min_trades=min_trades,
+        min_win_rate_pct=min_wr_pct,
+        min_win_rate_ratio=round(min_wr_pct / 100.0, 6),
+    )
 
 
 def validate_config(settings: dict[str, Any]) -> TradingAgentConfig:

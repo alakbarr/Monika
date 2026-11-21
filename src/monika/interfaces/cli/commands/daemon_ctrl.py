@@ -240,7 +240,11 @@ async def _cmd_resume(args: Any) -> int:
     )
     port = settings.get("dashboard", {}).get("port", 8000) if isinstance(settings, dict) else 8000
     base_url = (getattr(args, "url", None) or f"http://127.0.0.1:{port}" or DEFAULT_API_URL).rstrip("/")
-    headers = resolve_api_headers(getattr(args, "token", None), settings if isinstance(settings, dict) else None)
+    headers = resolve_api_headers(
+        getattr(args, "token", None),
+        settings if isinstance(settings, dict) else None,
+        api_url=base_url,
+    )
     try:
         import aiohttp
 
@@ -295,7 +299,11 @@ async def _cmd_unsuspend(args: Any) -> int:
     )
     port = settings.get("dashboard", {}).get("port", 8000) if isinstance(settings, dict) else 8000
     base_url = (getattr(args, "url", None) or f"http://127.0.0.1:{port}" or DEFAULT_API_URL).rstrip("/")
-    headers = resolve_api_headers(getattr(args, "token", None), settings if isinstance(settings, dict) else None)
+    headers = resolve_api_headers(
+        getattr(args, "token", None),
+        settings if isinstance(settings, dict) else None,
+        api_url=base_url,
+    )
     try:
         import aiohttp
 
@@ -357,7 +365,11 @@ async def _cmd_kill(args: Any) -> int:
         settings = {}
     port = settings.get("dashboard", {}).get("port", 8000) if isinstance(settings, dict) else 8000
     base_url = (getattr(args, "url", None) or f"http://127.0.0.1:{port}" or DEFAULT_API_URL).rstrip("/")
-    headers = resolve_api_headers(getattr(args, "token", None), settings if isinstance(settings, dict) else None)
+    headers = resolve_api_headers(
+        getattr(args, "token", None),
+        settings if isinstance(settings, dict) else None,
+        api_url=base_url,
+    )
 
     async def _persist_db_kill() -> bool:
         async with asyncio.timeout(3.0):

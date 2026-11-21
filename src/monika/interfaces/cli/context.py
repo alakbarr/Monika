@@ -311,11 +311,19 @@ def latch_disk_kill_switch(reason: str = "CLI emergency kill switch") -> bool:
                 pass
 
 
-def resolve_api_headers(token: Optional[str] = None, settings: Optional[dict[str, Any]] = None) -> dict[str, str]:
-    """Resolve X-API-Key header from explicit token, environment, or settings."""
+def resolve_api_headers(
+    token: Optional[str] = None,
+    settings: Optional[dict[str, Any]] = None,
+    api_url: Optional[str] = None,
+) -> dict[str, str]:
+    """Resolve X-API-Key header from explicit token, env, settings, or per-boot local admin token."""
+    from monika.core.security.http_auth import LocalAdminTokenManager, is_localhost_url
+
     key = (token or "").strip() or os.getenv("DASHBOARD_API_KEY", "").strip()
     if not key and isinstance(settings, dict):
         key = str(settings.get("dashboard", {}).get("api_key", "") or "").strip()
+    if not key and (api_url is None or is_localhost_url(api_url)):
+        key = (LocalAdminTokenManager.read_token() or "").strip()
     return {"X-API-Key": key} if key else {}
 
 

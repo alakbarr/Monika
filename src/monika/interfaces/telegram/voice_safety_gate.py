@@ -55,6 +55,21 @@ class VoiceSafetyGate:
     def extract_trade_intent(transcript: str, strict: bool = True) -> VoiceTradeProposal:
         text = transcript.lower().strip()
 
+        # Intercept emergency/risk control commands FIRST so they can never slip through to LLM
+        if re.search(
+            r"\b(kill(?:\s+switch)?|emergency\s+(?:halt|stop|kill|close)|halt\s+trading|darurat|pause(?:\s+trading)?|jeda(?:\s+trading)?|resume(?:\s+trading)?|close\s*all|tutup\s+semua|override(?:\s+risk)?|trailing)\b",
+            text,
+        ):
+            return VoiceTradeProposal(
+                is_trade_command=True,
+                action="CONTROL_BLOCKED",
+                raw_transcript=transcript,
+                error=(
+                    "Perintah kendali darurat/risiko via suara diblokir demi keamanan. "
+                    "Gunakan perintah teks resmi (/kill, /pause, /resume, /override, /trailing)."
+                ),
+            )
+
         # Analytical questions must NEVER be misclassified as imperative execution commands
         if (
             text.endswith("?")

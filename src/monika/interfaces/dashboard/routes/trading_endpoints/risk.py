@@ -96,9 +96,15 @@ async def get_risk():
             else:
                 break
 
-        # Open positions count for exposure estimation
+        # Open positions actual Decimal risk exposure calculation (fail-closed)
+        from decimal import ROUND_HALF_UP, Decimal
+
+        from monika.domain.risk.position_math import compute_proposal_risk_metrics
+        from monika.domain.risk.position_sizing import get_instrument_spec
+
         pos_repo = PositionRepository(session)
-        active_pos_count = await pos_repo.count_open_positions()
+        open_positions = list(await pos_repo.get_open_positions())
+        active_pos_count = len(open_positions)
 
         # Margin and exposure calculations
         equity = 0.0
@@ -108,19 +114,46 @@ async def get_risk():
         margin_level_pct = 0.0
         margin_usage_pct = 0.0
 
-        if account_info and isinstance(account_info, dict):
+        has_account_info = bool(account_info and isinstance(account_info, dict))
+        if has_account_info and isinstance(account_info, dict):
             equity = float(account_info.get("equity") or 0.0)
             balance = float(account_info.get("balance") or 0.0)
             margin_used = float(account_info.get("margin") or 0.0)
             margin_free = float(account_info.get("margin_free") or 0.0)
             margin_level_pct = float(account_info.get("margin_level") or 0.0)
             margin_usage_pct = (margin_used / equity * 100.0) if equity > 0 else 0.0
-        else:
-            margin_usage_pct = 0.0
 
-        total_open_risk_pct = round(active_pos_count * max_risk_pct, 2)
+        max_consecutive_losses = int(trading_risk.get("max_consecutive_losses", 3))
+
+        def _compute_actual_open_risk_pct(ref_equity: Optional[float]) -> Optional[float]:
+            if active_pos_count == 0:
+                return 0.0
+            if ref_equity is None or ref_equity <= 0.0:
+                return None
+            total_pct = Decimal("0")
+            for p in open_positions:
+                spec = get_instrument_spec(p.symbol) if getattr(p, "symbol", None) else None
+                pos_sl = getattr(p, "sl", None)
+                pos_entry = getattr(p, "entry_price", None)
+                if spec is None or not pos_sl or not pos_entry:
+                    return None
+                metrics = compute_proposal_risk_metrics(
+                    direction=str(getattr(p, "direction", "") or ""),
+                    entry_price=float(pos_entry),
+                    stop_loss=float(pos_sl),
+                    lot_size=float(p.volume or 0.0),
+                    account_equity=float(ref_equity),
+                    pip_size=spec.pip_size,
+                    pip_value_per_lot=spec.pip_value_usd,
+                    digits=spec.digits,
+                )
+                if metrics is None:
+                    return None
+                total_pct += Decimal(str(metrics[3]))
+            return float(total_pct.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
         if not risk:
+            total_open_risk_pct = _compute_actual_open_risk_pct(equity if equity > 0 else None)
             # Fail closed: missing risk state must reflect uninitialized state
             return {
                 "date": now_utc.date().isoformat(),
@@ -131,13 +164,13 @@ async def get_risk():
                 "current_drawdown": 0.0,
                 "trading_paused": True,
                 "reason": "RiskState uninitialized for current trading session (Fail-Closed)",
-                "margin_used": round(margin_used, 2) if account_info else None,
-                "margin_free": round(margin_free, 2) if account_info else None,
-                "margin_level_pct": round(margin_level_pct, 2) if account_info else None,
-                "margin_usage_pct": round(margin_usage_pct, 2) if account_info else None,
+                "margin_used": round(margin_used, 2) if has_account_info else None,
+                "margin_free": round(margin_free, 2) if has_account_info else None,
+                "margin_level_pct": round(margin_level_pct, 2) if has_account_info else None,
+                "margin_usage_pct": round(margin_usage_pct, 2) if has_account_info else None,
                 "total_open_risk_pct": total_open_risk_pct,
                 "consecutive_losses": consecutive_losses,
-                "max_consecutive_losses": 3,
+                "max_consecutive_losses": max_consecutive_losses,
                 "max_risk_pct": max_risk_pct,
                 "max_daily_drawdown_pct": max_daily_dd,
                 "max_positions": max_positions,
@@ -165,6 +198,7 @@ async def get_risk():
             if equity > 0
             else (round(verified_bal + risk.daily_pnl, 2) if verified_bal is not None else None)
         )
+        total_open_risk_pct = _compute_actual_open_risk_pct(verified_eq)
 
         return {
             "date": (
@@ -179,13 +213,13 @@ async def get_risk():
             "current_drawdown": round(risk.current_drawdown, 2),
             "trading_paused": risk.trading_paused,
             "reason": risk.reason,
-            "margin_used": round(margin_used, 2),
-            "margin_free": round(margin_free, 2),
-            "margin_level_pct": round(margin_level_pct, 2),
-            "margin_usage_pct": round(margin_usage_pct, 2),
+            "margin_used": round(margin_used, 2) if has_account_info else None,
+            "margin_free": round(margin_free, 2) if has_account_info else None,
+            "margin_level_pct": round(margin_level_pct, 2) if has_account_info else None,
+            "margin_usage_pct": round(margin_usage_pct, 2) if has_account_info else None,
             "total_open_risk_pct": total_open_risk_pct,
             "consecutive_losses": consecutive_losses,
-            "max_consecutive_losses": 3,
+            "max_consecutive_losses": max_consecutive_losses,
             "max_risk_pct": max_risk_pct,
             "max_daily_drawdown_pct": max_daily_dd,
             "max_positions": max_positions,
@@ -251,92 +285,51 @@ async def get_risk_correlation_matrix():
 @risk_router.post("/api/v1/actions/override-risk", tags=["Actions"])
 @require_role(Role.ADMIN)
 async def action_override_risk(payload: OverrideRiskRequest, request: Request):
-    """Update dynamic risk parameters in SystemConfig and runtime settings with duration support."""
+    """Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds."""
+    from monika.application.services.risk_control_service import RiskControlService
     from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
     from monika.interfaces.dashboard.routes.config import reload_runtime_components
 
-    updated_fields: Dict[str, Any] = {}
-    if payload.risk_percent_per_trade is not None:
-        updated_fields["risk_percent_per_trade"] = float(payload.risk_percent_per_trade)
-    if payload.max_daily_drawdown_percent is not None:
-        updated_fields["max_daily_drawdown_percent"] = float(payload.max_daily_drawdown_percent)
-    if payload.max_weekly_drawdown_percent is not None:
-        updated_fields["max_weekly_drawdown_percent"] = float(payload.max_weekly_drawdown_percent)
-    if payload.max_concurrent_positions is not None:
-        updated_fields["max_concurrent_positions"] = int(payload.max_concurrent_positions)
-    if payload.max_portfolio_heat_pct is not None:
-        updated_fields["max_portfolio_heat_pct"] = float(payload.max_portfolio_heat_pct)
-    if payload.max_lot_per_symbol is not None:
-        updated_fields["max_lot_per_symbol"] = float(payload.max_lot_per_symbol)
-    if payload.clear_max_risk_usd_cap or payload.max_risk_amount_usd == 0.0:
-        updated_fields["max_risk_amount_usd"] = None
-    elif payload.max_risk_amount_usd is not None:
-        if payload.max_risk_amount_usd < 10.0:
-            return JSONResponse(
-                status_code=422,
-                content={
-                    "status": "validation_error",
-                    "message": "max_risk_amount_usd must be >= 10.0 or 0 to clear cap",
-                },
-            )
-        updated_fields["max_risk_amount_usd"] = float(payload.max_risk_amount_usd)
-    if payload.auto_execute is not None:
-        updated_fields["auto_execute"] = bool(payload.auto_execute)
-    if payload.system_paused is not None:
-        updated_fields["system_paused"] = bool(payload.system_paused)
-    if payload.custom_overrides:
-        updated_fields.update(payload.custom_overrides)
-    if payload.duration_seconds is not None and payload.duration_seconds > 0:
-        exp = datetime.now(timezone.utc) + timedelta(seconds=payload.duration_seconds)
-        updated_fields["expires_at"] = exp.isoformat()
-    elif payload.expires_at is not None:
-        updated_fields["expires_at"] = str(payload.expires_at)
+    payload_dict = payload.model_dump(exclude_none=True, exclude={"reason"})
+    if not payload.clear_max_risk_usd_cap:
+        payload_dict.pop("clear_max_risk_usd_cap", None)
 
-    if not updated_fields:
+    if not payload_dict:
         return JSONResponse(
             status_code=400, content={"status": "error", "message": "No risk fields provided to override."}
         )
 
-    async with AsyncSessionLocal() as session:
-        cfg_repo = SystemConfigRepository(session)
-        act_repo = ActivityLogRepository(session)
-
-        raw_val = await cfg_repo.get("risk_override")
-        current_cfg = {}
-        if raw_val:
-            try:
-                current_cfg = fast_json.loads(raw_val)
-            except Exception:
-                pass
-        current_cfg.update(updated_fields)
-        await cfg_repo.set("risk_override", fast_json.dumps(current_cfg), description="Dynamic risk override")
-
-        settings = get_dashboard_dependency("settings")
-        if settings and isinstance(settings, dict):
-            trading_risk = settings.setdefault("trading", {}).setdefault("risk", {})
-            trading_risk.update(updated_fields)
-            reload_runtime_components(settings)
-
-        reason_text = payload.reason or f"Risk parameters overridden via Dashboard: {list(updated_fields.keys())}"
-        await act_repo.log_activity(
-            category="risk",
-            description=reason_text,
-            actor="dashboard",
+    settings = get_dashboard_dependency("settings")
+    try:
+        async with AsyncSessionLocal() as session:
+            result = await RiskControlService.apply_risk_override(
+                session=session,
+                payload_dict=payload_dict,
+                actor="dashboard",
+                reason=payload.reason,
+                settings=settings if isinstance(settings, dict) else None,
+                reload_fn=reload_runtime_components,
+            )
+    except Exception as val_err:
+        return JSONResponse(
+            status_code=422,
+            content={"status": "validation_error", "message": str(val_err)},
         )
-        await session.commit()
 
     await broadcast_live_event(
         "risk_override_updated",
         {
-            "updated_fields": updated_fields,
+            "updated_fields": result["updated"],
+            "current_overrides": result["current_overrides"],
+            "reason": payload.reason,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         },
     )
 
     return {
         "status": "success",
-        "message": "Risk parameters overridden successfully.",
-        "updated": updated_fields,
-        "effective_config": current_cfg,
+        "message": result["message"],
+        "updated": result["updated"],
+        "current_overrides": result["current_overrides"],
+        "effective_config": result["current_overrides"],
     }

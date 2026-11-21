@@ -203,61 +203,24 @@ async def action_kill_symbol(symbol: str, request: Request):
 @require_role(Role.ADMIN)
 async def action_emergency_kill(request: Request):
     """Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation."""
-    import os
-    from monika.application.agent.estop import arm_estop
+    from monika.application.services.risk_control_service import RiskControlService
     from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
 
-    # Step 1 (<5ms): Latch in-memory ESTOP and atomic write+fsync kill_switch.flag BEFORE broker calls
-    arm_estop("Dashboard emergency kill switch")
-    from monika.core.paths import get_data_dir
-
-    data_dir = get_data_dir()
-    flag_path = data_dir / "kill_switch.flag"
-    tmp_flag = data_dir / "kill_switch.flag.tmp"
-    try:
-        data_dir.mkdir(parents=True, exist_ok=True)
-        payload = f"ACTIVATED {datetime.now(timezone.utc).isoformat()} Dashboard emergency kill switch\n"
-        with open(tmp_flag, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_flag, flag_path)
-    except Exception as disk_err:
-        logger.error(f"[KillSwitch] Failed to write kill_switch.flag: {disk_err}", exc_info=True)
-    finally:
-        if tmp_flag.exists():
-            try:
-                tmp_flag.unlink()
-            except OSError:
-                pass
-
-    # Step 2: Persist kill switch state to database BEFORE broker liquidation
-    try:
-        async with AsyncSessionLocal() as session:
-            cfg_repo = SystemConfigRepository(session)
-            act_repo = ActivityLogRepository(session)
-            await cfg_repo.set_kill_switch(True)
-            await act_repo.log_activity(
-                category="system",
-                description="Emergency kill switch activated via Dashboard / CLI",
-                actor="admin",
-            )
-            await session.commit()
-    except Exception as db_err:
-        logger.error(f"Failed to persist kill switch activation to DB: {db_err}", exc_info=True)
-
-    # Step 3: Verify execution service / guardian binding; fail closed with 503 if unbound
     exec_svc = get_dashboard_dependency("execution_service")
     guardian = get_dashboard_dependency("position_guardian")
-    liquidation_result: Dict[str, Any] = {}
-    executed = False
 
-    has_exec_svc = bool(exec_svc and hasattr(exec_svc, "kill_switch"))
-    has_guardian_exec = bool(
-        guardian and hasattr(guardian, "execution_service") and hasattr(guardian.execution_service, "kill_switch")
+    outcome = await RiskControlService.emergency_kill(
+        reason="Dashboard emergency kill switch",
+        actor="admin",
+        session_factory=AsyncSessionLocal,
+        execution_service=exec_svc,
+        position_guardian=guardian,
+        db_timeout_seconds=3.0,
+        liquidation_timeout_seconds=15.0,
+        timeout_factory=asyncio.timeout,
     )
-    if not has_exec_svc and not has_guardian_exec:
+
+    if outcome.unbound_executor:
         await broadcast_live_event(
             "kill_switch_activated",
             {
@@ -270,23 +233,7 @@ async def action_emergency_kill(request: Request):
             detail="Emergency kill switch latched (ESTOP + disk flag + DB), but no execution service is bound.",
         )
 
-    try:
-        async with asyncio.timeout(15.0):
-            if exec_svc is not None and hasattr(exec_svc, "kill_switch"):
-                liquidation_result = await exec_svc.kill_switch("Dashboard emergency kill switch") or {}
-                executed = True
-            elif (
-                guardian is not None
-                and hasattr(guardian, "execution_service")
-                and guardian.execution_service is not None
-                and hasattr(guardian.execution_service, "kill_switch")
-            ):
-                liquidation_result = (
-                    await guardian.execution_service.kill_switch("Dashboard emergency kill switch") or {}
-                )
-                executed = True
-    except asyncio.TimeoutError:
-        logger.error("[KillSwitch] Broker liquidation timed out after 15 seconds (ESTOP + flag already latched)")
+    if outcome.timed_out:
         raise HTTPException(
             status_code=504,
             detail="Emergency kill switch timed out after 15 seconds. ESTOP is latched; reconcile broker state immediately.",
@@ -302,8 +249,8 @@ async def action_emergency_kill(request: Request):
     return {
         "status": "success",
         "message": "Emergency kill switch activated.",
-        "executed": executed,
-        "liquidation": liquidation_result,
+        "executed": outcome.executed,
+        "liquidation": outcome.liquidation_result,
     }
 
 
@@ -313,33 +260,31 @@ async def action_emergency_kill(request: Request):
 @require_role(Role.ADMIN)
 async def action_resume_trading(request: Request):
     """Resume system trading operations, clearing kill switch, pause flags, and resetting EffectGate."""
+    from monika.application.services.risk_control_service import RiskControlService
     from monika.infrastructure.database.db import AsyncSessionLocal
 
     exec_svc = get_dashboard_dependency("execution_service")
     risk_gate = get_dashboard_dependency("risk_gate")
+    settings = get_dashboard_dependency("settings") or {}
 
     async with AsyncSessionLocal() as session:
-        if exec_svc and hasattr(exec_svc, "resume_trading"):
-            res = await exec_svc.resume_trading(session, requested_by="dashboard_admin")
-        elif risk_gate and hasattr(risk_gate, "resume_trading"):
-            from monika.application.agent.estop import disarm_estop
-            from monika.core.paths import get_data_dir
+        res = await RiskControlService.resume_trading(
+            session,
+            clear_kill_switch=True,
+            actor="dashboard_admin",
+            execution_service=exec_svc,
+            risk_gate=risk_gate,
+            settings=settings,
+        )
 
-            await risk_gate.resume_trading(session, allow_clear_emergency=True, clear_disk_flag=True)
-            (get_data_dir() / "kill_switch.flag").unlink(missing_ok=True)
-            disarm_estop()
-            res = {"success": True, "message": "Trading resumed via RiskGate."}
-        else:
-            from monika.application.agent.estop import disarm_estop
-            from monika.application.bootstrap import resolve_shared_risk_gate
-            from monika.core.paths import get_data_dir
-
-            settings = get_dashboard_dependency("settings") or {}
-            gate = resolve_shared_risk_gate(settings)
-            await gate.resume_trading(session, allow_clear_emergency=True, clear_disk_flag=True)
-            (get_data_dir() / "kill_switch.flag").unlink(missing_ok=True)
-            disarm_estop()
-            res = {"success": True, "message": "Trading resumed."}
+    if not res.get("success", False):
+        return JSONResponse(
+            status_code=500,
+            content={
+                "status": "error",
+                "message": res.get("message") or "Failed to resume trading.",
+            },
+        )
 
     await broadcast_live_event(
         "trading_resumed",
@@ -356,13 +301,11 @@ async def action_resume_trading(request: Request):
 @require_role(Role.ADMIN)
 async def action_pause_trading(request: Request):
     """Pause system trading operations."""
+    from monika.application.services.risk_control_service import RiskControlService
     from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.repositories import SystemConfigRepository
 
     async with AsyncSessionLocal() as session:
-        cfg_repo = SystemConfigRepository(session)
-        await cfg_repo.set_system_paused(True)
-        await session.commit()
+        await RiskControlService.pause_trading(session, reason="Dashboard/CLI pause command", actor="dashboard_admin")
 
     await broadcast_live_event(
         "system_state_change",
@@ -424,12 +367,45 @@ async def action_approve_trade(trade_id: int, request: Request):
         trigger = (await session.execute(select(TradeTrigger).where(TradeTrigger.id == trade_id))).scalar_one_or_none()
 
         if trigger:
-            trigger.status = "approved"
+            if getattr(trigger, "status", None) not in (None, "pending", "pending_approval"):
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "status": "rejected",
+                        "message": f"TradeTrigger #{trade_id} is already in state '{trigger.status}'.",
+                    },
+                )
+            risk_gate = get_dashboard_dependency("risk_gate")
+            if risk_gate and hasattr(risk_gate, "is_trading_paused"):
+                if await risk_gate.is_trading_paused(session):
+                    return JSONResponse(
+                        status_code=400,
+                        content={"status": "rejected", "message": "Trading is paused by RiskGate."},
+                    )
+            exec_res_info: Dict[str, Any] = {}
+            analysis_id_raw = getattr(trigger, "asset_analysis_id", None)
+            if exec_svc and hasattr(exec_svc, "execute_by_analysis_id") and analysis_id_raw is not None:
+                exec_res = await exec_svc.execute_by_analysis_id(int(analysis_id_raw))
+                if not getattr(exec_res, "executed", False):
+                    reasons = "; ".join(getattr(exec_res, "risk_rejection_reasons", []) or []) or getattr(
+                        exec_res, "mt5_error", "Rejected by RiskGate"
+                    )
+                    return JSONResponse(
+                        status_code=400,
+                        content={"status": "rejected", "message": f"TradeTrigger #{trade_id} blocked: {reasons}"},
+                    )
+                trigger.status = "fired"
+                exec_res_info = {
+                    "executed": True,
+                    "ticket": getattr(exec_res, "mt5_ticket", None),
+                }
+            else:
+                trigger.status = "approved"
             trigger.fired_at = datetime.now(timezone.utc)
             session.add(
                 ActivityLog(
                     category="trading",
-                    description=f"TradeTrigger #{trade_id} approved via Dashboard",
+                    description=f"TradeTrigger #{trade_id} {trigger.status} via Dashboard",
                     actor="dashboard",
                     related_id=trade_id,
                 )
@@ -441,7 +417,7 @@ async def action_approve_trade(trade_id: int, request: Request):
                 {
                     "trade_id": trade_id,
                     "type": "TradeTrigger",
-                    "status": "approved",
+                    "status": trigger.status,
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 },
             )
@@ -449,7 +425,8 @@ async def action_approve_trade(trade_id: int, request: Request):
                 "status": "success",
                 "type": "TradeTrigger",
                 "id": trade_id,
-                "message": f"TradeTrigger #{trade_id} approved.",
+                "message": f"TradeTrigger #{trade_id} {trigger.status}.",
+                **exec_res_info,
             }
 
         analysis = (

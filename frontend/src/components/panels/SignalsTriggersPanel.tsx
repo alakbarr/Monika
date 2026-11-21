@@ -18,6 +18,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { DecisionDossierModal } from './DecisionDossierModal';
+import { ConfirmModal } from '../ui/ConfirmModal';
 import { fmt } from '../../lib/formatters';
 
 interface AggregatedSignalGroup {
@@ -280,6 +281,7 @@ export const SignalsTriggersPanel: React.FC = () => {
   const [signalStatusFilter, setSignalStatusFilter] = useState<string>('all');
   const [orderActionFilter, setOrderActionFilter] = useState<string>('all');
   const [approvingId, setApprovingId] = useState<number | null>(null);
+  const [confirmTriggerId, setConfirmTriggerId] = useState<number | null>(null);
   const [approveMsg, setApproveMsg] = useState<string | null>(null);
   const [dossierTarget, setDossierTarget] = useState<{ id?: number | string; symbol?: string; ticket?: number } | null>(null);
   const [selectedSignalId, setSelectedSignalId] = useState<number | null>(null);
@@ -992,7 +994,7 @@ export const SignalsTriggersPanel: React.FC = () => {
                             <button
                               type="button"
                               disabled={approvingId === t.id}
-                              onClick={() => handleApproveTrigger(t.id)}
+                              onClick={() => setConfirmTriggerId(t.id)}
                               style={{
                                 padding: '2px 8px',
                                 minHeight: '24px',
@@ -1306,6 +1308,23 @@ export const SignalsTriggersPanel: React.FC = () => {
         analysisId={dossierTarget?.id}
         symbol={dossierTarget?.symbol}
         ticket={dossierTarget?.ticket}
+      />
+
+      <ConfirmModal
+        isOpen={confirmTriggerId !== null}
+        title="CONFIRM TRADE TRIGGER APPROVAL"
+        actionSummary={`Approve TradeTrigger #${confirmTriggerId ?? ''} for RiskGate validation and execution?`}
+        danger={true}
+        confirmLabel="APPROVE & EXECUTE"
+        cancelLabel="CANCEL"
+        onConfirm={() => {
+          if (confirmTriggerId !== null) {
+            const id = confirmTriggerId;
+            setConfirmTriggerId(null);
+            handleApproveTrigger(id);
+          }
+        }}
+        onCancel={() => setConfirmTriggerId(null)}
       />
     </div>
   );

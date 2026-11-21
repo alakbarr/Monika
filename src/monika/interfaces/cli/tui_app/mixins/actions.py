@@ -103,24 +103,39 @@ class ActionsMixin(_TuiMixinBase):
         self._safe_write_log("[bold yellow]\\[PAUSED] Pausing system trading...[/]")
         from monika.application.services.trading_service import TradingService
         from monika.infrastructure.database.db import get_session
+        from monika.interfaces.cli.context import resolve_api_headers
 
-        async def _db_pause() -> None:
+        base_url = (getattr(self, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
+        headers = resolve_api_headers(token=getattr(self, "api_key", None), api_url=base_url)
+
+        async def _db_pause() -> bool:
             async with asyncio.timeout(3.0):
                 async with get_session() as session:
                     await TradingService.pause_trading(session, reason="TUI Pause Action", actor="tui_operator")
+                return True
 
-        async def _api_pause() -> None:
-            headers = {"X-API-Key": self.api_key} if getattr(self, "api_key", None) else {}
-            base_url = (getattr(self, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
+        async def _api_pause() -> tuple[bool, Optional[int]]:
             async with aiohttp.ClientSession(headers=headers) as http_sess:
                 async with http_sess.post(
                     f"{base_url}/api/v1/actions/pause",
                     timeout=aiohttp.ClientTimeout(total=2.0),
                 ) as resp:
-                    if resp.status >= 400:
-                        self._safe_write_log(f"[bold yellow]\\[WARNING] Pause API returned HTTP {resp.status}[/]")
+                    return resp.status < 400, resp.status
 
-        await asyncio.gather(_db_pause(), _api_pause(), return_exceptions=True)
+        db_res, api_res = await asyncio.gather(_db_pause(), _api_pause(), return_exceptions=True)
+        db_ok = db_res is True
+        api_ok = isinstance(api_res, tuple) and bool(api_res[0])
+        if isinstance(api_res, tuple) and not api_ok:
+            self._safe_write_log(f"[bold red]\\[ERROR] Pause API returned HTTP {api_res[1]}[/]")
+        elif isinstance(api_res, BaseException):
+            self._safe_write_log(f"[bold yellow]\\[WARNING] Pause API unreachable: {api_res}[/]")
+        if not db_ok:
+            self._safe_write_log(f"[bold red]\\[ERROR] DB pause failed: {db_res}[/]")
+        if not db_ok and not api_ok:
+            try:
+                self.notify("PAUSE FAILED across DB and API!", severity="error")
+            except Exception:
+                pass
         await self.refresh_data()
 
     def action_kill(self, force_hotkey: bool = False) -> None:
@@ -157,8 +172,10 @@ class ActionsMixin(_TuiMixinBase):
                 return True
 
         async def _api_kill() -> tuple[bool, Optional[int]]:
-            headers = {"X-API-Key": self.api_key} if getattr(self, "api_key", None) else {}
+            from monika.interfaces.cli.context import resolve_api_headers
+
             base_url = (getattr(self, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
+            headers = resolve_api_headers(token=getattr(self, "api_key", None), api_url=base_url)
             async with aiohttp.ClientSession(headers=headers) as http_sess:
                 async with http_sess.post(
                     f"{base_url}/api/v1/kill",

@@ -33,6 +33,10 @@ from monika.core.config.schemas import (
 )
 from monika.core.config.security import BLOCKED_ENV_VARS, validate_env_mutation
 from monika.core.config.settings import (
+    DEFAULT_GRADUATION_MIN_TRADES,
+    DEFAULT_GRADUATION_MIN_WIN_RATE_PCT,
+    PaperGraduationThresholds,
+    get_paper_graduation_thresholds,
     get_paper_trading_config,
     load_settings,
     resolve_config_path,
@@ -45,6 +49,10 @@ from monika.core.config.strategy_profiles import (
 
 __all__ = [
     # Settings loading
+    "DEFAULT_GRADUATION_MIN_TRADES",
+    "DEFAULT_GRADUATION_MIN_WIN_RATE_PCT",
+    "PaperGraduationThresholds",
+    "get_paper_graduation_thresholds",
     "load_settings",
     "get_paper_trading_config",
     "resolve_config_path",

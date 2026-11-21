@@ -26,6 +26,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [killModalOpen, setKillModalOpen] = useState(false);
   const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => setUtcNow(new Date()), 1000);
@@ -75,12 +76,17 @@ export const Header: React.FC<HeaderProps> = ({
   const confirmEmergencyKill = async () => {
     setKillModalOpen(false);
     setActionBusy(true);
+    setActionError(null);
     try {
+      await api.ensureLocalSession();
       await api.emergencyKill();
       sounds.playAlert();
       await fetchAll();
-    } catch {
-      // Handled by global error state
+    } catch (err: any) {
+      sounds.playAlert();
+      setActionError(
+        `EMERGENCY HALT FAILED: ${err?.message || 'Backend unreachable or unauthorized. Check API key / terminal immediately!'}`
+      );
     } finally {
       setActionBusy(false);
     }
@@ -89,12 +95,14 @@ export const Header: React.FC<HeaderProps> = ({
   const confirmResumeTrading = async () => {
     setResumeModalOpen(false);
     setActionBusy(true);
+    setActionError(null);
     try {
+      await api.ensureLocalSession();
       await api.resumeTrading();
       sounds.playClick('bell');
       await fetchAll();
-    } catch {
-      // Handled by global error state
+    } catch (err: any) {
+      setActionError(`RESUME TRADING FAILED: ${err?.message || 'Unable to resume trading.'}`);
     } finally {
       setActionBusy(false);
     }
@@ -451,6 +459,42 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </header>
+
+      {actionError && (
+        <div
+          role="alert"
+          style={{
+            background: 'var(--color-loss-bg)',
+            borderBottom: '2px solid var(--color-ledger-red)',
+            color: 'var(--color-ledger-red)',
+            padding: '10px 20px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            fontFamily: 'var(--font-mono)',
+            fontSize: '12px',
+            fontWeight: 700,
+          }}
+        >
+          <span>■ {actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            style={{
+              background: 'transparent',
+              border: '1px solid var(--color-ledger-red)',
+              color: 'var(--color-ledger-red)',
+              padding: '2px 8px',
+              cursor: 'pointer',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '11px',
+            }}
+          >
+            DISMISS
+          </button>
+        </div>
+      )}
 
       <ConfirmModal
         isOpen={killModalOpen}

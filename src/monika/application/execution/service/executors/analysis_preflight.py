@@ -151,10 +151,11 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
         # Check live execution requirements (Phase 0)
         if not self.dry_run:
-            min_paper_trades = self.settings.get("trading", {}).get(
-                "min_paper_trades_before_live",
-                self.settings.get("execution", {}).get("min_paper_trades_before_live", 50),
-            )
+            from monika.core.config.settings import get_paper_graduation_thresholds
+
+            thresholds = get_paper_graduation_thresholds(self.settings)
+            min_paper_trades = thresholds.min_trades
+            min_win_rate = thresholds.min_win_rate_ratio
             # FIX 4.10: allow explicit force_live_override
             if self.settings.get("trading", {}).get("force_live_override", False) or self.settings.get(
                 "execution", {}
@@ -210,12 +211,6 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                 except TypeError, ValueError:
                     paper_trades_count = 0
 
-                min_win_rate = float(
-                    self.settings.get("trading", {}).get(
-                        "graduation_min_win_rate",
-                        self.settings.get("execution", {}).get("graduation_min_win_rate", 0.55),
-                    )
-                )
                 raw_closed = (await session.execute(closed_stmt)).scalar()
                 try:
                     closed_count = int(raw_closed) if raw_closed is not None else 0

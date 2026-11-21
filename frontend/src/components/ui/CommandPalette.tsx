@@ -22,16 +22,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [showKillConfirm, setShowKillConfirm] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const { setActiveTab, theme, setTheme } = useDashboardStore();
 
   const handleExecuteKill = async () => {
     setShowKillConfirm(false);
+    setActionError(null);
     try {
+      await api.ensureLocalSession();
       await api.emergencyKill();
       sounds.playAlert();
-    } catch {}
-    onClose();
+      onClose();
+    } catch (err: any) {
+      sounds.playAlert();
+      setActionError(`EMERGENCY KILL FAILED: ${err?.message || 'Request rejected or unreachable.'}`);
+    }
   };
 
   const commands: CommandItem[] = useMemo(() => {
@@ -73,11 +79,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
         title: 'Trigger Immediate Analysis Cycle',
         category: 'Action',
         run: async () => {
+          setActionError(null);
           try {
             await api.triggerCycle(true, 'Command Palette');
             sounds.playClick('typewriter');
-          } catch {}
-          onClose();
+            onClose();
+          } catch (err: any) {
+            setActionError(`Trigger Cycle failed: ${err?.message || 'Error'}`);
+          }
         },
       },
       {
@@ -85,11 +94,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
         title: 'Resume Trading / Clear Pause Flags',
         category: 'Action',
         run: async () => {
+          setActionError(null);
           try {
+            await api.ensureLocalSession();
             await api.resumeTrading();
             sounds.playClick('typewriter');
-          } catch {}
-          onClose();
+            onClose();
+          } catch (err: any) {
+            setActionError(`Resume Trading failed: ${err?.message || 'Error'}`);
+          }
         },
       },
       {
@@ -230,6 +243,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
             }}
           />
         </div>
+
+        {actionError && (
+          <div
+            role="alert"
+            style={{
+              margin: '8px 12px 0',
+              padding: '8px 10px',
+              background: 'var(--color-loss-bg)',
+              border: '1px solid var(--color-ledger-red)',
+              color: 'var(--color-ledger-red)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '11px',
+              fontWeight: 700,
+            }}
+          >
+            ■ {actionError}
+          </div>
+        )}
 
         <div
           role="listbox"

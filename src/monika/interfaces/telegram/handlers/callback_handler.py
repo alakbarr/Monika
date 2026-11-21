@@ -168,48 +168,30 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             if not stored or time.time() > stored.get("expires", 0):
                 await query.edit_message_text("[PERINGATAN] Confirmation expired or invalid.")
                 return
+            if stored.get("user_id") is not None and stored.get("user_id") != user_id:
+                await query.edit_message_text("[AKSES DITOLAK] Confirmation token belongs to a different operator.")
+                return
             updated_fields = stored.get("updated_fields", {})
             param = stored.get("param", "")
 
-            from sqlalchemy import select
-
+            from monika.application.services.risk_control_service import RiskControlService
             from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import ActivityLog, SystemConfig
             from monika.interfaces.dashboard.routes.config import reload_runtime_components
 
-            async with get_session() as session:
-                cfg_row = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == "risk_override"))
-                ).scalar_one_or_none()
-                current_cfg = {}
-                if cfg_row and cfg_row.value:
-                    try:
-                        current_cfg = json.loads(cfg_row.value)
-                    except Exception:
-                        pass
-                if param == "reset":
-                    current_cfg.clear()
-                else:
-                    current_cfg.update(updated_fields)
-
-                if cfg_row:
-                    cfg_row.value = json.dumps(current_cfg)
-                else:
-                    session.add(SystemConfig(key="risk_override", value=json.dumps(current_cfg)))
-
-                session.add(
-                    ActivityLog(
-                        category="risk",
-                        description=f"Risk override confirmed via Telegram: {updated_fields if param != 'reset' else 'RESET'}",
+            try:
+                async with get_session() as session:
+                    await RiskControlService.apply_risk_override(
+                        session=session,
+                        payload_dict=updated_fields,
                         actor="telegram_admin",
+                        reason=f"Risk override confirmed via Telegram: {updated_fields if param != 'reset' else 'RESET'}",
+                        settings=self.settings if isinstance(getattr(self, "settings", None), dict) else None,
+                        reset=(param == "reset"),
+                        reload_fn=reload_runtime_components,
                     )
-                )
-                await session.commit()
-
-            if hasattr(self, "settings") and isinstance(self.settings, dict):
-                trading_risk = self.settings.setdefault("trading", {}).setdefault("risk", {})
-                trading_risk.update(current_cfg)
-                reload_runtime_components(self.settings)
+            except Exception as val_err:
+                await query.edit_message_text(f"[GAGAL] Override ditolak: {val_err}")
+                return
 
             await query.edit_message_text(
                 f"[BERHASIL] Risk parameter override applied & hot-reloaded: {updated_fields if param != 'reset' else 'RESET ALL'}"
@@ -301,11 +283,15 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                     parse_mode=ParseMode.HTML,
                 )
 
+                import html as html_lib
+
                 success, out = await asyncio.to_thread(run_pip_install, pkg)
+                safe_pkg = html_lib.escape(str(pkg))
+                safe_out = html_lib.escape(str(out)[-300:])
                 if success:
-                    res_text = f"[BERHASIL] <b>Instalasi Berhasil:</b> <code>{pkg}</code>\n\n<pre>{out[-300:]}</pre>"
+                    res_text = f"[BERHASIL] <b>Instalasi Berhasil:</b> <code>{safe_pkg}</code>\n\n<pre>{safe_out}</pre>"
                 else:
-                    res_text = f"[GAGAL] <b>Instalasi Gagal:</b> <code>{pkg}</code>\n\n<pre>{out[-300:]}</pre>"
+                    res_text = f"[GAGAL] <b>Instalasi Gagal:</b> <code>{safe_pkg}</code>\n\n<pre>{safe_out}</pre>"
 
                 kb = [[InlineKeyboardButton("[PLUGIN] Kembali ke Plugins", callback_data="plg:ref")]]
                 await query.edit_message_text(
@@ -381,6 +367,11 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                     await query.edit_message_text("[PERINGATAN] Konfirmasi jeda trading ini sudah kedaluwarsa.")
                     return
                 if isinstance(entry, dict):
+                    if entry.get("user_id") is not None and entry.get("user_id") != user_id:
+                        await query.edit_message_text(
+                            "[AKSES DITOLAK] Confirmation token belongs to a different operator."
+                        )
+                        return
                     reason = entry.get("reason", reason)
                     duration_hours = entry.get("duration_hours")
                     duration_desc = entry.get("duration_desc", "")
@@ -428,6 +419,9 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                     )
                     self._active_nonces.pop(nonce, None)
                     return
+                if isinstance(entry, dict) and entry.get("user_id") is not None and entry.get("user_id") != user_id:
+                    await query.edit_message_text("[AKSES DITOLAK] Confirmation token belongs to a different operator.")
+                    return
                 # Single-use: hapus nonce segera setelah divalidasi
                 self._active_nonces.pop(nonce, None)
 
@@ -458,8 +452,16 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                 await query.answer("[AKSES DITOLAK] Close position command only permitted for Admin.", show_alert=True)
                 return
             parts = data.split(":")
-            ticket = int(parts[1])
-            volume = float(parts[2]) if len(parts) > 2 and parts[2] != "None" else None
+            try:
+                ticket = int(parts[1])
+                if ticket <= 0:
+                    raise ValueError("ticket must be > 0")
+                volume = float(parts[2]) if len(parts) > 2 and parts[2] != "None" else None
+                if volume is not None and (not math.isfinite(volume) or volume <= 0.0):
+                    raise ValueError("volume must be finite > 0")
+            except ValueError, IndexError:
+                await query.edit_message_text("[GAGAL] Parameter penutupan posisi tidak valid (Fail-Closed).")
+                return
             if self.execution_service:
                 result = await self.execution_service.close_position_by_ticket(
                     ticket, requested_by="telegram_admin", reason="Manual close", volume=volume, lots=volume
@@ -725,8 +727,34 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                             return
 
                         effective_lots = lots
-                        sl = float(trade["stop_loss"]) if trade.get("stop_loss") is not None else None
-                        tp = float(trade["take_profit"]) if trade.get("take_profit") is not None else None
+                        try:
+                            sl = float(trade["stop_loss"]) if trade.get("stop_loss") is not None else None
+                            tp = float(trade["take_profit"]) if trade.get("take_profit") is not None else None
+                        except TypeError, ValueError:
+                            sl = None
+                            tp = None
+
+                        if sl is None or not math.isfinite(sl) or sl <= 0.0:
+                            await query.edit_message_text(
+                                "[DITOLAK] Stop Loss (SL > 0) wajib ditentukan pada proposal voice order (Fail-Closed)."
+                            )
+                            return
+                        if tp is not None and (not math.isfinite(tp) or tp <= 0.0):
+                            await query.edit_message_text(
+                                "[DITOLAK] Take Profit harus berupa angka finite positif (Fail-Closed)."
+                            )
+                            return
+                        if tp is not None:
+                            if direction == "buy" and tp <= sl:
+                                await query.edit_message_text(
+                                    "[DITOLAK] Pelanggaran geometri BUY: TP harus lebih tinggi dari SL (Fail-Closed)."
+                                )
+                                return
+                            if direction == "sell" and tp >= sl:
+                                await query.edit_message_text(
+                                    "[DITOLAK] Pelanggaran geometri SELL: TP harus lebih rendah dari SL (Fail-Closed)."
+                                )
+                                return
 
                         from monika.infrastructure.database.db import get_session
                         from monika.infrastructure.database.models import AssetAnalysis

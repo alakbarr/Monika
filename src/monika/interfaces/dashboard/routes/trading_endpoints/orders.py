@@ -83,106 +83,27 @@ async def get_orders(
 @orders_router.post("/api/v1/orders/preview", tags=["Trading"])
 @require_role(Role.OPERATOR)
 async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Request):
-    """Preview manual order metrics: lot sizing, risk amount, reward amount, RR ratio, margin."""
+    """Preview manual order metrics via TradingService (Decimal + InstrumentSpec + RiskGate + HMAC token)."""
+    import math
+
+    from monika.application.services.config_management_service import is_paper_mode_enabled
+    from monika.application.services.trading_service import TradingService
+    from monika.infrastructure.database.db import AsyncSessionLocal
+
     sym = payload.symbol.strip().upper().replace("/", "")
     direction = payload.direction.strip().lower()
-
-    mt5_client = get_dashboard_dependency("mt5_client")
-    risk_gate = get_dashboard_dependency("risk_gate")
-
-    entry_price = payload.price or payload.entry_price
-    if mt5_client:
-        try:
-            quote = await mt5_client.get_current_price(sym)
-            if quote:
-                bid = quote.get("bid")
-                ask = quote.get("ask")
-                if entry_price is None:
-                    entry_price = ask if direction == "buy" else bid
-        except Exception:
-            pass
-
-    if entry_price is None or entry_price <= 0:
+    raw_volume = payload.volume if payload.volume is not None else payload.fixed_lots
+    if raw_volume is None or not math.isfinite(float(raw_volume)) or float(raw_volume) <= 0.0:
         return JSONResponse(
             status_code=422,
             content={
                 "status": "rejected",
-                "message": f"Market price quote unavailable for {sym}. Cannot evaluate trade proposal (Fail-Closed).",
+                "message": "Order volume must be explicitly provided and > 0 (Fail-Closed).",
             },
         )
 
-    is_jpy = "JPY" in sym
-    pip_factor = 0.01 if is_jpy else 0.0001
-
-    sl_distance_pips = abs(entry_price - payload.sl) / pip_factor if payload.sl else None
-    tp_distance_pips = abs(payload.tp - entry_price) / pip_factor if payload.tp else None
-
-    volume = payload.volume or payload.fixed_lots or 0.1
-    pip_value_approx = 10.0 * volume
-
-    estimated_risk_usd = round(sl_distance_pips * pip_value_approx, 2) if sl_distance_pips else None
-    estimated_reward_usd = round(tp_distance_pips * pip_value_approx, 2) if tp_distance_pips else None
-    rr_ratio = (
-        round(tp_distance_pips / sl_distance_pips, 2)
-        if (sl_distance_pips and tp_distance_pips and sl_distance_pips > 0)
-        else None
-    )
-
-    from monika.infrastructure.database.db import AsyncSessionLocal
-
-    is_allowed = False
-    gate_reason = "Order within risk thresholds"
-    if risk_gate:
-        try:
-            async with AsyncSessionLocal() as session:
-                if hasattr(risk_gate, "is_trading_paused"):
-                    paused = await risk_gate.is_trading_paused(session)
-                    if not paused:
-                        is_allowed = True
-                    else:
-                        is_allowed = False
-                        gate_reason = "Trading is currently paused by RiskGate"
-                else:
-                    allowed, reason = await risk_gate._check_not_paused(session)
-                    if allowed:
-                        is_allowed = True
-                    else:
-                        is_allowed = False
-                        gate_reason = reason
-        except Exception as e:
-            is_allowed = False
-            gate_reason = f"Risk evaluation failed closed: {e}"
-    else:
-        is_allowed = False
-        gate_reason = "RiskGate unavailable; orders rejected by default"
-
-    return {
-        "symbol": sym,
-        "direction": direction,
-        "entry_price": entry_price,
-        "sl": payload.sl,
-        "tp": payload.tp,
-        "volume": volume,
-        "sl_distance_pips": round(sl_distance_pips, 1) if sl_distance_pips else None,
-        "tp_distance_pips": round(tp_distance_pips, 1) if tp_distance_pips else None,
-        "estimated_risk_usd": estimated_risk_usd,
-        "estimated_reward_usd": estimated_reward_usd,
-        "rr_ratio": rr_ratio,
-        "risk_gate_allowed": is_allowed,
-        "risk_gate_reason": gate_reason,
-    }
-
-
-@orders_router.post("/api/v1/orders/submit", tags=["Trading"])
-@require_role(Role.OPERATOR)
-async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Request):
-    """Execute a manual trade order directly to MT5 or broker."""
-    sym = payload.symbol.strip().upper().replace("/", "")
-    direction = payload.direction.strip().lower()
-    volume = payload.volume or payload.lots or 0.1
-
     mt5_client = get_dashboard_dependency("mt5_client")
-    exec_svc = get_dashboard_dependency("execution_service")
+    risk_gate = get_dashboard_dependency("risk_gate")
     settings = get_dashboard_dependency("settings")
     if not settings:
         try:
@@ -192,9 +113,100 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
         except Exception:
             settings = {}
 
-    from monika.domain.risk.trade_proposal import TradeProposal
+    entry_price = payload.price or payload.entry_price
+    if entry_price is None and mt5_client:
+        try:
+            quote = await mt5_client.get_current_price(sym)
+            if quote:
+                bid = quote.get("bid")
+                ask = quote.get("ask")
+                entry_price = ask if direction == "buy" else bid
+        except Exception:
+            pass
+
+    if entry_price is None or not math.isfinite(float(entry_price)) or float(entry_price) <= 0.0:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "status": "rejected",
+                "message": f"Market price quote unavailable for {sym}. Cannot evaluate trade proposal (Fail-Closed).",
+            },
+        )
+
+    is_paper = is_paper_mode_enabled(settings)
+    try:
+        async with AsyncSessionLocal() as session:
+            preview = await TradingService.preview_manual_order(
+                session=session,
+                symbol=sym,
+                action=direction,
+                volume=float(raw_volume),
+                entry_price=float(entry_price),
+                stop_loss=payload.sl,
+                take_profit=payload.tp,
+                is_paper=is_paper,
+                broker_adapter=mt5_client,
+                risk_gate=risk_gate,
+            )
+    except ValueError as val_err:
+        return JSONResponse(
+            status_code=422,
+            content={"status": "rejected", "message": str(val_err)},
+        )
+
+    return {
+        "symbol": preview.symbol,
+        "direction": preview.action.lower(),
+        "entry_price": preview.entry_price,
+        "sl": preview.stop_loss,
+        "tp": preview.take_profit,
+        "volume": preview.volume,
+        "sl_distance_pips": preview.sl_distance_pips,
+        "tp_distance_pips": preview.tp_distance_pips,
+        "estimated_risk_usd": preview.estimated_risk_usd,
+        "estimated_reward_usd": preview.estimated_reward_usd,
+        "rr_ratio": preview.risk_reward_ratio if preview.risk_reward_ratio > 0 else None,
+        "margin_required": preview.margin_required,
+        "risk_gate_allowed": preview.risk_gate_allowed,
+        "risk_gate_reason": preview.risk_gate_reason,
+        "preview_token": preview.preview_token,
+        "expires_at": preview.expires_at,
+        "is_paper": preview.is_paper,
+    }
+
+
+@orders_router.post("/api/v1/orders/submit", tags=["Trading"])
+@require_role(Role.OPERATOR)
+async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Request):
+    """Execute a manual trade order via TradingService with HMAC token, Paper shield, and RiskGate."""
+    import math
+
+    from monika.application.services.config_management_service import is_paper_mode_enabled
+    from monika.application.services.trading_service import TradingService
     from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.repositories import ActivityLogRepository
+
+    sym = payload.symbol.strip().upper().replace("/", "")
+    direction = payload.direction.strip().lower()
+    raw_volume = payload.volume if payload.volume is not None else payload.lots
+    if raw_volume is None or not math.isfinite(float(raw_volume)) or float(raw_volume) <= 0.0:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "status": "rejected",
+                "message": "Explicit positive order volume (> 0) is required (Fail-Closed).",
+            },
+        )
+    volume = float(raw_volume)
+
+    mt5_client = get_dashboard_dependency("mt5_client")
+    settings = get_dashboard_dependency("settings")
+    if not settings:
+        try:
+            from monika.core.config.settings import load_settings
+
+            settings = load_settings()
+        except Exception:
+            settings = {}
 
     risk_gate = get_dashboard_dependency("risk_gate")
     if not risk_gate:
@@ -202,19 +214,19 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
             status_code=503,
             content={
                 "status": "error",
-                "message": "RiskGate tidak tersedia. Pengiriman order diblokir oleh Mechanical Fortress Principle.",
+                "message": "RiskGate unavailable. Order submission blocked by Mechanical Fortress Principle.",
             },
         )
 
-    pt_setting = (
-        settings.get("trading", {}).get("paper_trading", {}) if isinstance(settings.get("trading"), dict) else {}
-    )
-    if isinstance(pt_setting, dict):
-        is_paper_setting = bool(pt_setting.get("enabled", True))
-    elif isinstance(pt_setting, bool):
-        is_paper_setting = pt_setting
-    else:
-        is_paper_setting = True
+    is_paper_setting = is_paper_mode_enabled(settings)
+    if payload.is_paper is False and is_paper_setting:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "status": "forbidden",
+                "message": "Live real-capital order blocked while system is in PAPER mode (Fail-Closed).",
+            },
+        )
     is_paper = payload.is_paper if payload.is_paper is not None else is_paper_setting
     if not is_paper:
         user_role = getattr(request.state, "role", None)
@@ -235,7 +247,7 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
                 entry_price = tick.get("ask") if direction == "buy" else tick.get("bid")
         except Exception:
             pass
-    if not entry_price or entry_price <= 0:
+    if not entry_price or not math.isfinite(float(entry_price)) or float(entry_price) <= 0.0:
         return JSONResponse(
             status_code=422,
             content={
@@ -243,7 +255,7 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
                 "message": f"Valid market entry price unavailable for symbol {sym}. Order submission rejected.",
             },
         )
-    if not payload.sl or payload.sl <= 0:
+    if not payload.sl or not math.isfinite(float(payload.sl)) or float(payload.sl) <= 0.0:
         return JSONResponse(
             status_code=422,
             content={
@@ -252,52 +264,14 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
             },
         )
 
-    dir_upper = direction.upper()
-    prop_dir: Literal["BUY", "SELL", "WAIT"] = (
-        "BUY" if dir_upper == "BUY" else ("SELL" if dir_upper == "SELL" else "WAIT")
-    )
-
-    try:
-        proposal = TradeProposal(
-            symbol=sym,
-            direction=prop_dir,
-            entry_price=entry_price,
-            stop_loss=payload.sl,
-            take_profit=payload.tp or 0.0,
-            lot_size=volume,
-            confluence_score=15.0,
-            allow_open_tp=(not payload.tp or payload.tp <= 0),
-            metadata={"source": "manual:dashboard"},
-        )
-    except ValueError as val_err:
+    if not payload.preview_token or not payload.token_expires_at:
         return JSONResponse(
             status_code=422,
             content={
                 "status": "rejected",
-                "message": f"Order geometry invalid for RiskGate: {val_err}",
+                "message": "Valid preview_token and token_expires_at from /orders/preview are required.",
             },
         )
-
-    async with AsyncSessionLocal() as session:
-        verdict = await risk_gate.evaluate_proposal(session, proposal, is_paper=is_paper)
-        if not verdict.approved:
-            act_repo = ActivityLogRepository(session)
-            await act_repo.log_activity(
-                category="risk",
-                description=f"Manual order rejected by RiskGate: {direction.upper()} {volume} {sym} - {', '.join(verdict.rejection_reasons)}",
-                actor="operator",
-            )
-            await session.commit()
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "status": "rejected",
-                    "message": f"Order ditolak oleh RiskGate: {', '.join(verdict.rejection_reasons)}",
-                    "rejection_reasons": verdict.rejection_reasons,
-                },
-            )
-
-    from monika.application.services.trading_service import TradingService
 
     async with AsyncSessionLocal() as session:
         exec_res = await TradingService.submit_order(
@@ -305,25 +279,36 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
             symbol=sym,
             action=direction,
             volume=volume,
-            entry_price=entry_price,
-            stop_loss=payload.sl,
-            take_profit=payload.tp,
+            entry_price=float(entry_price),
+            stop_loss=float(payload.sl),
+            take_profit=float(payload.tp) if payload.tp is not None else None,
             is_paper=is_paper,
+            preview_token=payload.preview_token,
+            token_expires_at=payload.token_expires_at,
             actor="operator:dashboard",
             broker_adapter=mt5_client,
             risk_gate=risk_gate,
+            require_preview_token=True,
         )
 
     if not exec_res.success:
+        err_msg = exec_res.error_message or "Order execution failed"
+        err_lower = err_msg.lower()
+        status_code = (
+            403
+            if ("token" in err_lower or "kill switch" in err_lower)
+            else (400 if ("riskgate" in err_lower or "geometry" in err_lower or "volume" in err_lower) else 500)
+        )
         return JSONResponse(
-            status_code=500,
-            content={"status": "error", "message": exec_res.error_message or "Order execution failed"},
+            status_code=status_code,
+            content={"status": "rejected" if status_code in (400, 403, 422) else "error", "message": err_msg},
         )
 
     res = {
         "success": True,
         "ticket": exec_res.ticket,
         "price": exec_res.price,
+        "volume": exec_res.volume,
         "is_paper": exec_res.is_paper,
         "message": "Order executed successfully via TradingService",
     }
@@ -333,7 +318,7 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
         {
             "symbol": sym,
             "direction": direction,
-            "volume": volume,
+            "volume": exec_res.volume,
             "is_paper": is_paper,
             "result": res,
             "timestamp": datetime.now(timezone.utc).isoformat(),

@@ -66,6 +66,7 @@ function getHeaders(): HeadersInit {
 async function get<T>(endpoint: string): Promise<T> {
   const res = await fetch(`${BASE}${endpoint}`, {
     headers: getHeaders(),
+    credentials: 'same-origin',
   });
   if (res.status === 401 || res.status === 403) {
     if (typeof window !== 'undefined') {
@@ -80,6 +81,7 @@ async function post<T>(endpoint: string, body?: unknown): Promise<T> {
   const res = await fetch(`${BASE}${endpoint}`, {
     method: 'POST',
     headers: getHeaders(),
+    credentials: 'same-origin',
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401 || res.status === 403) {
@@ -98,6 +100,7 @@ async function put<T>(endpoint: string, body?: unknown): Promise<T> {
   const res = await fetch(`${BASE}${endpoint}`, {
     method: 'PUT',
     headers: getHeaders(),
+    credentials: 'same-origin',
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401 || res.status === 403) {
@@ -116,6 +119,7 @@ async function del<T>(endpoint: string): Promise<T> {
   const res = await fetch(`${BASE}${endpoint}`, {
     method: 'DELETE',
     headers: getHeaders(),
+    credentials: 'same-origin',
   });
   if (res.status === 401 || res.status === 403) {
     if (typeof window !== 'undefined') {
@@ -196,14 +200,34 @@ export const api = {
   // Phase 2: RBAC & Auth
   authRole: () =>
     get<import('../types/api').AuthRoleResponse>('/auth/role'),
+  ensureLocalSession: async (): Promise<boolean> => {
+    if (getStoredToken()) return true;
+    try {
+      const res = await fetch(`${BASE}/auth/local-session`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
 
   // Phase 2: Full Config Editor
   configSettings: () =>
     get<import('../types/api').ConfigResponse>('/config/settings'),
   configSchema: () =>
     get<Record<string, unknown>>('/config/schema'),
-  updateConfigSettings: (settings: Record<string, unknown>, reason?: string) =>
-    put<import('../types/api').ConfigUpdateResult>('/config/settings', { settings, reason }),
+  updateConfigSettings: (
+    settings: Record<string, unknown>,
+    reason?: string,
+    extra?: { force_graduation_override?: boolean; override_reason?: string }
+  ) =>
+    put<import('../types/api').ConfigUpdateResult>('/config/settings', {
+      settings,
+      reason,
+      ...(extra || {}),
+    }),
   strategyProfiles: () =>
     get<import('../types/api').StrategyProfilesResponse>('/config/strategy-profiles'),
   selectStrategyProfile: (payload: {
@@ -525,10 +549,26 @@ export const api = {
       estimated_risk_usd?: number;
       estimated_reward_usd?: number;
       rr_ratio?: number;
+      margin_required?: number;
       risk_gate_allowed: boolean;
       risk_gate_reason: string;
+      preview_token?: string;
+      expires_at?: number;
+      is_paper?: boolean;
     }>('/orders/preview', req),
-  submitManualOrder: (req: { symbol: string; direction: 'buy' | 'sell' | 'BUY' | 'SELL'; volume: number; price?: number; sl?: number; tp?: number; comment?: string; order_type?: string }) =>
+  submitManualOrder: (req: {
+    symbol: string;
+    direction: 'buy' | 'sell' | 'BUY' | 'SELL';
+    volume: number;
+    price?: number;
+    sl?: number;
+    tp?: number;
+    comment?: string;
+    order_type?: string;
+    is_paper?: boolean;
+    preview_token?: string;
+    token_expires_at?: number;
+  }) =>
     post<{ status: string; message: string; ticket?: number; price?: number }>('/orders/submit', req),
   closeBatchPositions: (req: { symbol?: string; tickets?: number[]; close_all?: boolean; filter_type?: string; reason?: string }) =>
     post<{ status: string; message: string; closed_count?: number; failed_count?: number }>('/actions/close-batch', req),

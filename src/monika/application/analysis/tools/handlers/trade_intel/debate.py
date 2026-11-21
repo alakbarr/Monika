@@ -638,9 +638,12 @@ async def handle_get_graduation_status(
     if not effective_session:
         return {"status": "no_session", "graduated": False}
 
+    from monika.core.config.settings import get_paper_graduation_thresholds
+
     settings = getattr(executor, "settings", {}) or {}
-    min_trades = int(settings.get("execution", {}).get("min_paper_trades_before_live", 50))
-    min_wr = float(settings.get("execution", {}).get("graduation_min_win_rate", 0.55))
+    thresholds = get_paper_graduation_thresholds(settings)
+    min_trades = thresholds.min_trades
+    min_wr = thresholds.min_win_rate_ratio
 
     from monika.infrastructure.database.models import PaperTradeRecord
 

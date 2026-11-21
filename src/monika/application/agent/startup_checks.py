@@ -338,7 +338,11 @@ class StartupChecker:
         else:
             logger.info("  [OK] tp_detection_method=close_price (conservative, accurate)")
 
-        min_paper_trades = self.settings.get("trading", {}).get("min_paper_trades_before_live", 40)
+        from monika.core.config.settings import get_paper_graduation_thresholds
+
+        thresholds = get_paper_graduation_thresholds(self.settings)
+        min_paper_trades = thresholds.min_trades
+        min_paper_wr_pct = thresholds.min_win_rate_pct
         if min_paper_trades < 30:
             logger.warning(
                 f"  [WARN] min_paper_trades_before_live={min_paper_trades} is low. At least 30 trades recommended."
@@ -354,7 +358,7 @@ class StartupChecker:
                 stats = await tracker.get_statistics(session)
                 paper_trades = stats.get("total_trades", 0)
                 win_rate = stats.get("win_rate_pct", 0)
-                min_paper_trades_live = self.settings.get("trading", {}).get("min_paper_trades_before_live", 50)
+                min_paper_trades_live = min_paper_trades
 
                 if paper_trades == 0:
                     logger.warning(
@@ -370,7 +374,7 @@ class StartupChecker:
                     logger.info(
                         f"  [OK] Paper trades: {paper_trades} (>{min_paper_trades_live}). "
                         f"Win rate: {win_rate:.1f}%. Performance gate: "
-                        f"{'PASS' if win_rate >= self.settings.get('trading', {}).get('min_paper_win_rate_pct', 55) else 'FAIL'}"
+                        f"{'PASS' if win_rate >= min_paper_wr_pct else 'FAIL'}"
                     )
 
                 auto_execute = self.settings.get("trading", {}).get("auto_execute", False)

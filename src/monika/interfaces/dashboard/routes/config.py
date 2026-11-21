@@ -46,6 +46,14 @@ def _resolve_settings_path() -> str:
 class ConfigUpdateRequest(BaseModel):
     settings: Dict[str, Any] = Field(description="Full settings dictionary to validate and persist")
     reason: Optional[str] = Field(default="Config updated via Dashboard", description="Reason for activity audit log")
+    force_graduation_override: bool = Field(
+        default=False,
+        description="Explicit audited Admin override to bypass FR-5.3 Paper Graduation Gate",
+    )
+    override_reason: Optional[str] = Field(
+        default=None,
+        description="Mandatory audit justification when force_graduation_override=True",
+    )
 
 
 class StrategyProfileSelectRequest(BaseModel):
@@ -306,106 +314,64 @@ async def get_plugin_config_schema(plugin_id: str, request: Request):
 @router.put("/settings", tags=["Config"])
 @require_role(Role.ADMIN)
 async def update_config_settings(payload: ConfigUpdateRequest, request: Request):
-    """Validate payload, create .bak backup, write settings.yaml, trigger hot-reload, and log."""
-    from monika.core.config.settings import _deep_merge, validate_config
+    """Validate payload, enforce FR-5.3 Paper Graduation Gate, rotate backups, write settings.yaml, and reload."""
+    from monika.application.services.config_management_service import (
+        ConfigManagementService,
+        PaperGraduationGateError,
+    )
     from monika.infrastructure.database.db import AsyncSessionLocal
-    from monika.infrastructure.database.models import ActivityLog
 
     settings_path = _resolve_settings_path()
-    existing_settings: Dict[str, Any] = {}
-    if os.path.exists(settings_path):
-        try:
-            with open(settings_path, "r", encoding="utf-8") as f:
-                existing_settings = yaml.safe_load(f) or {}
-        except Exception as e:
-            logger.warning(f"Failed to read existing settings for merge: {e}")
-
-    def _unmask_against_existing(incoming: Any, baseline: Any) -> Any:
-        if isinstance(incoming, dict) and isinstance(baseline, dict):
-            unmasked: Dict[str, Any] = {}
-            for k, v in incoming.items():
-                base_v = baseline.get(k)
-                unmasked[k] = _unmask_against_existing(v, base_v)
-            return unmasked
-        elif isinstance(incoming, list) and isinstance(baseline, list):
-            return [
-                _unmask_against_existing(item, baseline[i] if i < len(baseline) else None)
-                for i, item in enumerate(incoming)
-            ]
-        elif incoming == "********" and baseline is not None:
-            return baseline
-        return incoming
-
-    clean_payload_settings = (
-        _unmask_against_existing(payload.settings, existing_settings) if existing_settings else payload.settings
-    )
-
-    # Merge payload settings into existing settings to avoid wiping unmanaged sections
-    merged_settings = (
-        _deep_merge(existing_settings, clean_payload_settings) if existing_settings else clean_payload_settings
-    )
+    reload_deps = {
+        "risk_parameter_reloader": get_dashboard_dependency("risk_parameter_reloader"),
+        "risk_gate": get_dashboard_dependency("risk_gate"),
+        "settings": get_dashboard_dependency("settings"),
+    }
 
     try:
-        validate_config(merged_settings)
+        res = await ConfigManagementService.update_settings(
+            settings_path=settings_path,
+            incoming_settings=payload.settings,
+            reason=payload.reason or "Config updated via Dashboard",
+            actor="dashboard_admin",
+            force_graduation_override=bool(payload.force_graduation_override),
+            override_reason=payload.override_reason,
+            session_factory=AsyncSessionLocal,
+            reload_deps=reload_deps,
+        )
+    except PaperGraduationGateError as grad_err:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "status": "graduation_blocked",
+                "message": str(grad_err),
+                "closed_trades": grad_err.closed_trades,
+                "win_rate_pct": grad_err.win_rate_pct,
+            },
+        )
     except Exception as e:
         return JSONResponse(
             status_code=422,
             content={"status": "validation_error", "message": f"Validation failed: {str(e)}"},
         )
 
-    ts_suffix = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    timestamped_bak = f"{settings_path}.{ts_suffix}.bak"
-    bak_path = f"{settings_path}.bak"
-
-    try:
-        if os.path.exists(settings_path):
-            shutil.copy2(settings_path, timestamped_bak)
-            shutil.copy2(settings_path, bak_path)
-    except Exception as e:
-        logger.warning(f"Failed to create config backup: {e}")
-
-    try:
-        from monika.infrastructure.database.cost_tracker import CostTracker
-        from monika.core.config.atomic_writer import AtomicConfigWriter
-
-        AtomicConfigWriter.write(settings_path, merged_settings, create_backup=False)
-        CostTracker.invalidate_cache()
-    except Exception as e:
-        return JSONResponse(
-            status_code=500,
-            content={"status": "write_error", "message": f"Failed writing settings file: {str(e)}"},
-        )
-
-    reloaded = reload_runtime_components(merged_settings)
-
-    try:
-        async with AsyncSessionLocal() as session:
-            session.add(
-                ActivityLog(
-                    category="system",
-                    description=f"Configuration updated via Dashboard ({payload.reason})",
-                    actor="dashboard_admin",
-                )
-            )
-            await session.commit()
-    except Exception as e:
-        logger.debug(f"Failed writing activity log: {e}")
-
     await broadcast_live_event(
         "config_updated",
         {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "reason": payload.reason,
-            "reloaded": reloaded,
+            "reloaded": res["reloaded"],
+            "paper_trading_enabled": res["paper_trading_enabled"],
         },
     )
 
     return {
         "status": "success",
-        "message": "Configuration validated, persisted to settings.yaml, and reloaded.",
-        "backup_path": bak_path,
-        "timestamped_backup": timestamped_bak,
-        "reloaded": reloaded,
+        "message": res["message"],
+        "backup_path": res["backup_path"],
+        "timestamped_backup": res["timestamped_backup"],
+        "reloaded": res["reloaded"],
+        "paper_trading_enabled": res["paper_trading_enabled"],
     }
 
 

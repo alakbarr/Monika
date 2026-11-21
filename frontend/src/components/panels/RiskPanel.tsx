@@ -19,7 +19,7 @@ import { Power, CheckCircle, XCircle } from 'lucide-react';
 export const RiskPanel: React.FC = () => {
   const { overview, riskState, positions, fetchAll } = useDashboardStore();
   const [toggling, setToggling] = useState(false);
-  const [toggleMsg, setToggleMsg] = useState<string | null>(null);
+  const [toggleMsg, setToggleMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [showKillConfirm, setShowKillConfirm] = useState(false);
   const [showResumeConfirm, setShowResumeConfirm] = useState(false);
 
@@ -70,25 +70,17 @@ export const RiskPanel: React.FC = () => {
 
   const isPaused = overview?.trading_paused ?? riskState?.trading_paused ?? false;
 
-  const handleToggleKillSwitch = async () => {
-    sounds.playClick('toggle');
-    if (isPaused) {
-      setShowResumeConfirm(true);
-    } else {
-      setShowKillConfirm(true);
-    }
-  };
-
   const executeResumeTrading = async () => {
     setShowResumeConfirm(false);
     setToggling(true);
     setToggleMsg(null);
     try {
+      await api.ensureLocalSession();
       await api.resumeTrading();
-      setToggleMsg('System successfully restored. Trade execution resumed.');
+      setToggleMsg({ type: 'ok', text: 'System successfully restored. Trade execution resumed.' });
       await fetchAll();
     } catch (err: any) {
-      setToggleMsg(`Failed to resume system: ${err.message}`);
+      setToggleMsg({ type: 'err', text: `Failed to resume system: ${err.message}` });
     } finally {
       setToggling(false);
     }
@@ -99,11 +91,15 @@ export const RiskPanel: React.FC = () => {
     setToggling(true);
     setToggleMsg(null);
     try {
+      await api.ensureLocalSession();
       await api.emergencyKill();
-      setToggleMsg('CRITICAL: Emergency kill switch activated! Daemon position liquidation dispatched and incoming orders blocked.');
+      setToggleMsg({
+        type: 'ok',
+        text: 'CRITICAL: Emergency kill switch activated! Daemon position liquidation dispatched and incoming orders blocked.',
+      });
       await fetchAll();
     } catch (err: any) {
-      setToggleMsg(`Failed to execute emergency kill: ${err.message}`);
+      setToggleMsg({ type: 'err', text: `EMERGENCY KILL FAILED: ${err.message}` });
     } finally {
       setToggling(false);
     }
@@ -152,22 +148,48 @@ export const RiskPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* Synchronized Circuit Breaker Action Button */}
-        <TypewriterButton
-          variant={isPaused ? 'primary' : 'danger'}
-          onClick={handleToggleKillSwitch}
-          disabled={toggling}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '8px 18px',
-            fontSize: '12px',
-          }}
-        >
-          <Power size={15} />
-          {isPaused ? 'RESUME TRADING' : 'EMERGENCY HALT'}
-        </TypewriterButton>
+        {/* Synchronized Circuit Breaker Action Buttons (EMERGENCY HALT permanently mounted) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          {isPaused && (
+            <TypewriterButton
+              variant="primary"
+              onClick={() => {
+                sounds.playClick('toggle');
+                setShowResumeConfirm(true);
+              }}
+              disabled={toggling}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 18px',
+                fontSize: '12px',
+              }}
+            >
+              <Power size={15} />
+              RESUME TRADING
+            </TypewriterButton>
+          )}
+          <TypewriterButton
+            id="risk-emergency-halt-btn"
+            variant="danger"
+            onClick={() => {
+              sounds.playClick('toggle');
+              setShowKillConfirm(true);
+            }}
+            disabled={toggling}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '8px 18px',
+              fontSize: '12px',
+            }}
+          >
+            <Power size={15} />
+            EMERGENCY HALT
+          </TypewriterButton>
+        </div>
       </div>
 
       {/* Fail-Closed Telemetry Offline Alert Banner */}
@@ -194,16 +216,19 @@ export const RiskPanel: React.FC = () => {
 
       {toggleMsg && (
         <div
+          role={toggleMsg.type === 'err' ? 'alert' : 'status'}
           style={{
             padding: '10px 14px',
-            background: 'var(--color-paper)',
-            border: '1px solid var(--color-win-yellow)',
+            background: toggleMsg.type === 'err' ? 'var(--color-loss-bg)' : 'var(--color-paper)',
+            border: `1px solid ${toggleMsg.type === 'err' ? 'var(--color-ledger-red)' : 'var(--color-win-yellow)'}`,
             borderRadius: 'var(--radius-sm)',
             fontSize: 'var(--text-xs)',
-            color: 'var(--color-ink)',
+            fontWeight: toggleMsg.type === 'err' ? 700 : 400,
+            color: toggleMsg.type === 'err' ? 'var(--color-ledger-red)' : 'var(--color-ink)',
           }}
         >
-          ℹ {toggleMsg}
+          {toggleMsg.type === 'err' ? '■ ' : 'ℹ '}
+          {toggleMsg.text}
         </div>
       )}
 

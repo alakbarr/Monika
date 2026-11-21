@@ -211,4 +211,4 @@ async def test_tui_modals_safe_default_focus_and_kill_confirm():
         await app.push_screen(k_modal)
         await pilot.pause(0.05)
         assert app.focused is not None
-        assert app.focused.id == "btn_cancel"
+        assert app.focused.id == "btn_confirm"

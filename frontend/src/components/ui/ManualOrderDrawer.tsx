@@ -36,7 +36,10 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
     tp_distance_pips?: number;
     passed_risk_gate?: boolean;
     violations?: string[];
+    preview_token?: string;
+    expires_at?: number;
   } | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   const [loadingPreview, setLoadingPreview] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -53,10 +56,14 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
     setOrderType(direction === 'BUY' ? 'buy' : 'sell');
   }, [direction]);
 
-  // Fetch live market preview
+  // Fetch live market preview (fail-closed: clears stale preview on error)
   const fetchPreview = useCallback(async () => {
-    if (!isOpen || !symbol || volume <= 0) return;
+    if (!isOpen || !symbol || volume <= 0) {
+      setPreview(null);
+      return;
+    }
     setLoadingPreview(true);
+    setPreviewError(null);
     try {
       const res = await api.previewManualOrder({
         symbol,
@@ -68,16 +75,19 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
       });
 
       setPreview({
-        risk_amount: (res as any).estimated_risk_usd ?? (res as any).risk_amount,
-        reward_amount: (res as any).estimated_reward_usd ?? (res as any).reward_amount,
-        risk_reward_ratio: (res as any).rr_ratio ?? (res as any).risk_reward_ratio,
-        sl_distance_pips: (res as any).sl_distance_pips,
-        tp_distance_pips: (res as any).tp_distance_pips,
-        passed_risk_gate: (res as any).risk_gate_allowed ?? (res as any).passed_risk_gate ?? false,
-        violations: (res as any).risk_gate_reason ? [(res as any).risk_gate_reason] : (res as any).violations ?? [],
+        risk_amount: res.estimated_risk_usd,
+        reward_amount: res.estimated_reward_usd,
+        risk_reward_ratio: res.rr_ratio,
+        sl_distance_pips: res.sl_distance_pips,
+        tp_distance_pips: res.tp_distance_pips,
+        passed_risk_gate: Boolean(res.risk_gate_allowed),
+        violations: res.risk_gate_reason ? [res.risk_gate_reason] : [],
+        preview_token: res.preview_token,
+        expires_at: res.expires_at,
       });
-    } catch {
-      // preview error handled silently
+    } catch (err: any) {
+      setPreview(null);
+      setPreviewError(err?.message || 'Preview failed — order submission blocked (Fail-Closed).');
     } finally {
       setLoadingPreview(false);
     }
@@ -132,6 +142,10 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+    if (!preview?.passed_risk_gate || !preview?.preview_token || !preview?.expires_at) {
+      setErrorMsg('Order blocked: valid RiskGate preview and confirmation token are required.');
+      return;
+    }
     setSubmitting(true);
     sounds.playClick('toggle');
 
@@ -145,6 +159,8 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
         sl: sl ? parseFloat(sl) : undefined,
         tp: tp ? parseFloat(tp) : undefined,
         comment,
+        preview_token: preview.preview_token,
+        token_expires_at: preview.expires_at,
       });
 
       if (res.status === 'success' || (res as any).result?.success) {
@@ -583,6 +599,11 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
           </div>
 
           {/* Messages */}
+          {previewError && (
+            <div style={{ padding: '8px 10px', background: 'var(--color-ledger-red-bg)', border: '1px solid var(--color-ledger-red)', color: 'var(--color-ledger-red)', fontSize: '12px' }}>
+              {previewError}
+            </div>
+          )}
           {errorMsg && (
             <div style={{ padding: '8px 10px', background: 'var(--color-ledger-red-bg)', border: '1px solid var(--color-ledger-red)', color: 'var(--color-ledger-red)', fontSize: '12px' }}>
               {errorMsg}
@@ -606,14 +627,15 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || loadingPreview || !preview?.passed_risk_gate || !preview?.preview_token}
               className="editorial-btn"
               style={{
                 flex: 2,
                 background: direction === 'BUY' ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)',
                 color: direction === 'BUY' ? 'var(--color-on-win-green)' : 'var(--color-on-win-coral)',
                 borderColor: direction === 'BUY' ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)',
-                cursor: submitting ? 'not-allowed' : 'pointer',
+                opacity: submitting || loadingPreview || !preview?.passed_risk_gate || !preview?.preview_token ? 0.55 : 1,
+                cursor: submitting || loadingPreview || !preview?.passed_risk_gate || !preview?.preview_token ? 'not-allowed' : 'pointer',
               }}
             >
               {submitting ? 'EXECUTING ORDER...' : `SUBMIT ${direction} ${volume} LOTS`}

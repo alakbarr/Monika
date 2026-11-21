@@ -171,6 +171,32 @@ export const ConfigEditorPanel: React.FC = () => {
           if (!parsed || typeof parsed !== 'object') {
             throw new Error('Root of YAML document must be a dictionary/object.');
           }
+          const isPaperEnabledIn = (obj: Record<string, unknown> | null | undefined): boolean => {
+            if (!obj || typeof obj !== 'object') return true;
+            const topPt = obj.paper_trading;
+            if (topPt && typeof topPt === 'object' && 'enabled' in topPt && (topPt as Record<string, unknown>).enabled === false) {
+              return false;
+            }
+            const tradingObj = obj.trading;
+            if (tradingObj && typeof tradingObj === 'object') {
+              const nestedPt = (tradingObj as Record<string, unknown>).paper_trading;
+              if (nestedPt && typeof nestedPt === 'object' && 'enabled' in nestedPt && (nestedPt as Record<string, unknown>).enabled === false) {
+                return false;
+              }
+            }
+            return true;
+          };
+          const wasPaper = isPaperEnabledIn(initialConfig);
+          const nextPaper = isPaperEnabledIn(parsed as Record<string, unknown>);
+          if (wasPaper && !nextPaper) {
+            const confirmed = window.confirm(
+              'WARNING: Raw YAML disables paper_trading.enabled (LIVE mode). Backend Paper Graduation Gate (FR-5.3) will enforce graduation eligibility. Proceed?'
+            );
+            if (!confirmed) {
+              setSaving(false);
+              return;
+            }
+          }
           payload = parsed;
         } catch (yamlErr: any) {
           setFeedback({

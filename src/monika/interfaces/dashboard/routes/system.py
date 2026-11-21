@@ -323,6 +323,51 @@ async def get_auth_role(request: Request):
     }
 
 
+@router.post("/auth/local-session", tags=["Auth"])
+async def create_local_admin_session(request: Request):
+    """Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost."""
+    from fastapi.responses import JSONResponse
+
+    from monika.core.security.http_auth import (
+        LOCAL_SESSION_COOKIE_NAME,
+        LocalAdminTokenManager,
+        resolve_client_locality,
+    )
+
+    direct_ip = request.client.host if request.client else "unknown"
+    _, is_localhost = resolve_client_locality(direct_ip, request.headers)
+    if not is_localhost:
+        raise HTTPException(status_code=403, detail="Forbidden: Local session issuance restricted to localhost.")
+
+    if os.getenv("DASHBOARD_API_KEY", "").strip() or os.getenv("DASHBOARD_API_KEYS", "").strip():
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: Static API key authentication is enabled; authenticate via AuthModal.",
+        )
+
+    sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch_site and sec_fetch_site not in ("same-origin", "same-site", "none"):
+        raise HTTPException(status_code=403, detail="Forbidden: Cross-site session request rejected.")
+
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin and not any(origin.startswith(p) for p in ("http://localhost", "http://127.0.0.1")):
+        raise HTTPException(status_code=403, detail="Forbidden: Untrusted origin.")
+
+    token = LocalAdminTokenManager.get_or_create_token()
+    resp = JSONResponse(
+        content={"status": "ok", "role": "admin", "mode": "local_boot_token"},
+    )
+    resp.set_cookie(
+        key=LOCAL_SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="strict",
+        secure=False,
+        path="/",
+    )
+    return resp
+
+
 @router.post("/actions/shutdown", response_model=ActionStatusResponse, tags=["System"])
 @require_role(Role.ADMIN)
 async def shutdown_system(request: Request):

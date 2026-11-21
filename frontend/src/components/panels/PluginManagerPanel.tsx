@@ -3,8 +3,11 @@ import { api } from '../../lib/api';
 import type { PluginItem, PluginCatalogItem } from '../../types/api';
 import { sounds } from '../../lib/soundEffects';
 import { ConfirmModal } from '../ui/ConfirmModal';
+import { useDashboardStore } from '../../store/dashboardStore';
 
 export const PluginManagerPanel: React.FC = () => {
+  const userRole = useDashboardStore((s) => s.userRole);
+  const isAdmin = userRole === 'admin';
   const [activeSubView, setActiveSubView] = useState<'installed' | 'marketplace' | 'custom'>('installed');
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
   const [catalog, setCatalog] = useState<PluginCatalogItem[]>([]);
@@ -13,9 +16,10 @@ export const PluginManagerPanel: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
 
-  // In-app alert banner & uninstall modal states
+  // In-app alert banner & confirm modal states
   const [statusBanner, setStatusBanner] = useState<{ type: 'ok' | 'err'; message: string } | null>(null);
   const [uninstallTarget, setUninstallTarget] = useState<string | null>(null);
+  const [installTarget, setInstallTarget] = useState<string | null>(null);
 
   // Custom package install state
   const [customPackage, setCustomPackage] = useState<string>('');
@@ -75,7 +79,17 @@ export const PluginManagerPanel: React.FC = () => {
     }
   };
 
-  const handleInstall = async (packageName: string) => {
+  const handleInstall = (packageName: string) => {
+    if (!isAdmin) {
+      setStatusBanner({ type: 'err', message: 'Forbidden: Installing plugins requires Role.ADMIN privileges.' });
+      return;
+    }
+    if (!packageName.trim() || installing) return;
+    setInstallTarget(packageName.trim());
+  };
+
+  const executeInstall = async (packageName: string) => {
+    setInstallTarget(null);
     if (!packageName.trim() || installing) return;
     sounds.playClick('toggle');
     setInstalling(true);
@@ -696,14 +710,15 @@ export const PluginManagerPanel: React.FC = () => {
                   >
                     <button
                       onClick={() => handleInstall(item.package)}
-                      disabled={installing}
+                      disabled={installing || !isAdmin}
+                      title={!isAdmin ? 'Admin role required to install plugins' : undefined}
                       className="win-btn"
                       style={{
                         fontFamily: 'var(--font-heading)',
                         fontSize: '0.82rem',
                         fontWeight: 700,
                         padding: '6px 16px',
-                        cursor: installing ? 'not-allowed' : 'pointer',
+                        cursor: installing || !isAdmin ? 'not-allowed' : 'pointer',
                         background: isInstalled ? 'var(--color-paper-subtle)' : 'var(--color-paper-raised)',
                         color: isInstalled ? 'var(--color-ink-soft)' : 'var(--color-ink)',
                       }}
@@ -775,14 +790,15 @@ export const PluginManagerPanel: React.FC = () => {
 
             <button
               onClick={() => handleInstall(customPackage)}
-              disabled={installing || !customPackage.trim()}
+              disabled={installing || !customPackage.trim() || !isAdmin}
+              title={!isAdmin ? 'Admin role required to install plugins' : undefined}
               className="win-btn"
               style={{
                 fontFamily: 'var(--font-heading)',
                 fontSize: '0.85rem',
                 fontWeight: 700,
                 padding: '8px 20px',
-                cursor: installing || !customPackage.trim() ? 'not-allowed' : 'pointer',
+                cursor: installing || !customPackage.trim() || !isAdmin ? 'not-allowed' : 'pointer',
               }}
             >
               {installing ? 'Installing...' : 'Install via pip'}
@@ -918,6 +934,21 @@ export const PluginManagerPanel: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={installTarget !== null}
+        title="CONFIRM PIP PLUGIN INSTALLATION"
+        actionSummary={`Install third-party package "${installTarget || ''}" into the runtime Python environment?`}
+        danger={true}
+        confirmLabel="INSTALL PACKAGE"
+        cancelLabel="CANCEL"
+        onConfirm={() => {
+          if (installTarget) {
+            executeInstall(installTarget);
+          }
+        }}
+        onCancel={() => setInstallTarget(null)}
+      />
 
       <ConfirmModal
         isOpen={uninstallTarget !== null}

@@ -257,7 +257,7 @@ class KillConfirmModalScreen(ModalScreen[bool]):
 
     def on_mount(self) -> None:
         try:
-            self.query_one("#btn_cancel", Button).focus()
+            self.query_one("#btn_confirm", Button).focus()
         except Exception:
             pass
 

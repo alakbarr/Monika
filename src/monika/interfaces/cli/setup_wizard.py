@@ -434,8 +434,10 @@ class SetupWizard:
                         "Enter [r] to re-detect after installing MT5, or input custom terminal64.exe path", default="r"
                     )
                     if action.lower() in ("b", "back"):
-                        current_step = 0
-                        break
+                        console.print(
+                            f"  [{MUTED}]Already at the first step. Press [s] to skip MT5 setup if needed.[/]\n"
+                        )
+                        continue
                     elif action.lower() == "r":
                         detected_mt5 = self.detect_mt5_path()
                         if detected_mt5:
@@ -837,10 +839,12 @@ class SetupWizard:
                     mock_env = {**os.environ, **env_updates}
                     detected_provs = ProfileApplicator.detect_available_providers(mock_env)
                     roles_dict = ProfileApplicator.build_task_roles_config(sel_prof, detected_provs)
-                    settings_updates["llm"] = {
-                        "active_profile": sel_prof,
-                        "task_roles": roles_dict,
-                    }
+                    settings_updates.setdefault("llm", {}).update(
+                        {
+                            "active_profile": sel_prof,
+                            "task_roles": roles_dict,
+                        }
+                    )
                     console.print(
                         f"  {stamp_ok('PROFILE')} Successfully mapped all 49 task roles for profile '{sel_prof}'."
                     )
@@ -925,27 +929,100 @@ class SetupWizard:
                     continue
                 is_paper = is_paper_str.lower() in ("y", "yes", "true", "1")
 
+                if not is_paper:
+                    # FR-5.3 Paper Graduation Gate enforcement on SetupWizard
+                    grad_passed = False
+                    grad_msg = "Paper graduation status unverified (no >=50 closed paper trades with >=55% win rate)."
+                    try:
+                        import asyncio
+                        from concurrent.futures import ThreadPoolExecutor
+
+                        from monika.application.services.config_management_service import ConfigManagementService
+                        from monika.infrastructure.database.db import AsyncSessionLocal, init_db
+
+                        async def _check_grad() -> tuple[bool, str]:
+                            await init_db()
+                            async with AsyncSessionLocal() as session:
+                                status_obj = await ConfigManagementService.check_paper_graduation(
+                                    session, settings_updates
+                                )
+                                return status_obj.passed, status_obj.reason
+
+                        try:
+                            asyncio.get_running_loop()
+                            with ThreadPoolExecutor(max_workers=1) as pool:
+                                grad_passed, grad_msg = pool.submit(lambda: asyncio.run(_check_grad())).result(
+                                    timeout=10.0
+                                )
+                        except RuntimeError:
+                            grad_passed, grad_msg = asyncio.run(_check_grad())
+                    except Exception:
+                        grad_passed = False
+
+                    if not grad_passed:
+                        console.print(f"  {stamp_err('FR-5.3 GATE')} {grad_msg}")
+                        force_override = Confirm.ask(
+                            "Paper graduation not yet met. Keep SAFE Paper Trading enabled? (Yes recommended)",
+                            default=True,
+                        )
+                        if force_override:
+                            is_paper = True
+                        else:
+                            override_reason = _ask_step(
+                                "Explicit Admin override audit reason (min 5 chars, or empty to stay Paper)",
+                                default="",
+                            ).strip()
+                            if len(override_reason) < 5:
+                                console.print(
+                                    f"  {stamp_warn('SAFE DEFAULT')} Override reason insufficient; keeping Paper Trading enabled."
+                                )
+                                is_paper = True
+                            else:
+                                console.print(
+                                    f"  {stamp_warn('AUDITED OVERRIDE')} Admin override recorded for live mode."
+                                )
+
+                from monika.core.config.settings import (
+                    DEFAULT_GRADUATION_MIN_TRADES,
+                    DEFAULT_GRADUATION_MIN_WIN_RATE_PCT,
+                )
+
                 min_trades_str = _ask_step(
-                    "Minimum paper trades target before live graduation (default: 50)", default="50"
+                    f"Minimum paper trades target before live graduation (default: {DEFAULT_GRADUATION_MIN_TRADES})",
+                    default=str(DEFAULT_GRADUATION_MIN_TRADES),
                 )
                 if min_trades_str.lower() in ("b", "back"):
                     current_step -= 1
                     continue
-                min_trades = int(min_trades_str) if min_trades_str.isdigit() else 50
+                min_trades = int(min_trades_str) if min_trades_str.isdigit() else DEFAULT_GRADUATION_MIN_TRADES
+                if min_trades < DEFAULT_GRADUATION_MIN_TRADES:
+                    console.print(
+                        f"  {stamp_warn('FR-5.3 ADVISORY')} Threshold {min_trades} is below recommended {DEFAULT_GRADUATION_MIN_TRADES} trades."
+                    )
 
                 min_wr_str = _ask_step(
-                    "Minimum win rate percent target before live graduation (default: 55.0)", default="55.0"
+                    f"Minimum win rate percent target before live graduation (default: {DEFAULT_GRADUATION_MIN_WIN_RATE_PCT})",
+                    default=str(DEFAULT_GRADUATION_MIN_WIN_RATE_PCT),
                 )
                 if min_wr_str.lower() in ("b", "back"):
                     current_step -= 1
                     continue
-                min_wr = float(min_wr_str) if min_wr_str.replace(".", "", 1).isdigit() else 55.0
+                try:
+                    min_wr = float(min_wr_str)
+                except ValueError:
+                    min_wr = DEFAULT_GRADUATION_MIN_WIN_RATE_PCT
+                if not (0.0 <= min_wr <= 100.0):
+                    min_wr = DEFAULT_GRADUATION_MIN_WIN_RATE_PCT
+                if min_wr < DEFAULT_GRADUATION_MIN_WIN_RATE_PCT:
+                    console.print(
+                        f"  {stamp_warn('FR-5.3 ADVISORY')} Threshold {min_wr:.1f}% is below recommended {DEFAULT_GRADUATION_MIN_WIN_RATE_PCT:.1f}%."
+                    )
 
-                settings_updates["paper_trading"] = {
-                    "enabled": is_paper,
-                    "min_paper_trades_before_live": min_trades,
-                    "min_paper_win_rate_pct": min_wr,
-                }
+                paper_cfg = {"enabled": is_paper}
+                settings_updates["paper_trading"] = dict(paper_cfg)
+                settings_updates.setdefault("trading", {})["paper_trading"] = dict(paper_cfg)
+                settings_updates["trading"]["min_paper_trades_before_live"] = min_trades
+                settings_updates["trading"]["min_paper_win_rate_pct"] = min_wr
                 console.print(
                     f"  {stamp_ok('PAPER GATE')} Paper Trading: {is_paper} | Gate: {min_trades} Trades @ {min_wr}% Win Rate"
                 )
