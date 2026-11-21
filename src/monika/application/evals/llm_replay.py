@@ -36,6 +36,9 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
+from monika.core.config.risk_defaults import DEFAULT_INTRADAY_MAX_SL_ADR_PCT
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+
 logger = logging.getLogger(__name__)
 
 JsonDict = dict[str, Any]
@@ -614,4 +617,13 @@ def summarize_results(results: Sequence[Mapping[str, Any]]) -> JsonDict:
         "statuses": sorted({str(result.get("status")) for result in results}),
         "risk_blocked": len(risk_blocked),
         "effective_matches": len(effective) if any("effective_match" in result for result in results) else None,
+        "max_sl_adr_pct_ssot": DEFAULT_INTRADAY_MAX_SL_ADR_PCT,
     }
+
+
+async def load_replay_record_via_port(session: Any, analysis_id: int) -> JsonDict | None:
+    """Load an analysis record for replay through AnalysisRepositoryPort."""
+    port = get_analysis_data_port(session)
+    if port is None:
+        return None
+    return await port.get_analysis_by_id(analysis_id)

@@ -298,6 +298,7 @@ def __getattr__(name: str) -> Any:
         "_cmd_benchmark_models": ("benchmark_ctrl", "_cmd_benchmark_models"),
         "_cmd_benchmark_run": ("benchmark_ctrl", "_cmd_benchmark_run"),
         "_cmd_benchmark_tasks": ("benchmark_ctrl", "_cmd_benchmark_tasks"),
+        "_cmd_eval": ("eval_ctrl", "_cmd_eval"),
         "handle_auth_command": ("auth_ctrl", "handle_auth_command"),
     }
     if name in _command_handlers:
@@ -397,6 +398,9 @@ async def _dispatch_cli(args: Any) -> None:
                 exit_code = code
         elif cmd == "benchmark":
             res = await getattr(this_mod, "_cmd_benchmark")(args)
+            exit_code = int(res) if isinstance(res, int) else 0
+        elif cmd == "eval":
+            res = await getattr(this_mod, "_cmd_eval")(args)
             exit_code = int(res) if isinstance(res, int) else 0
         elif cmd in ("stress-test", "stresstest"):
             res = await getattr(this_mod, "_cmd_stress_test")(args)

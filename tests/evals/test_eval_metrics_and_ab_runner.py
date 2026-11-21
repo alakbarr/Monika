@@ -12,8 +12,7 @@ from monika.application.evals.eval_metrics import (
     aggregate_eval_metrics,
     compare_ab_evaluations,
 )
-from monika.application.evals.eval_runner import ABEvalRunner
-from monika.application.evals.runner import get_default_golden_candidates
+from monika.application.evals.runner import ABEvalRunner, get_default_golden_candidates
 
 
 def test_brier_score_calculation():

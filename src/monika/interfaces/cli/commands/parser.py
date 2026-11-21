@@ -424,11 +424,17 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
     brun_p.add_argument(
         "--compare-routers", action="store_true", default=False, help="Compare direct provider vs OpenRouter vs 9router"
     )
+    brun_p.add_argument(
+        "--mock-llm", action="store_true", default=False, help="Run dry-run with mock LLM responses (no DB persistence)"
+    )
+    brun_p.add_argument("--judge-models", nargs="*", default=None, help="Multi-judge ensemble model list")
     brun_p.add_argument("--symbols", nargs="*", default=None, help="Symbols for per-asset analysis")
     brun_p.add_argument("--judge-model", default=None, help="Judge model name")
     brun_p.add_argument("--reference-model", default=None, help="Reference model name")
     brun_p.add_argument("--concurrency", type=int, default=4, help="Async concurrency")
-    brun_p.add_argument("--output", default="benchmark_report.md", help="Output report markdown path")
+    brun_p.add_argument(
+        "--output", default=None, help="Output report markdown path (defaults to data/benchmark_results)"
+    )
 
     blead_p = bench_sub.add_parser("leaderboard", help="Show aggregated model leaderboard")
     blead_p.add_argument("--run-id", type=int, default=None, help="Specific benchmark run ID (default: latest)")
@@ -438,6 +444,13 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
 
     bench_sub.add_parser("tasks", help="List all 45 evaluation tasks and categories")
     bench_sub.add_parser("models", help="List candidate models, tiers, and router matrix")
+
+    # Command: eval (Offline & Replay Evaluation)
+    eval_parser = subparsers.add_parser("eval", help="Run offline evaluations and point-in-time LLM decision replay")
+    eval_sub = eval_parser.add_subparsers(dest="eval_action", help="Eval actions: replay")
+    ereplay_p = eval_sub.add_parser("replay", help="Replay stored historical analyses deterministically")
+    ereplay_p.add_argument("--analysis-ids", nargs="+", type=int, required=True, help="AssetAnalysis IDs to replay")
+    ereplay_p.add_argument("--model", default=None, help="Candidate model name for replay")
 
     # Command: stress-test
     stress_parser = subparsers.add_parser(

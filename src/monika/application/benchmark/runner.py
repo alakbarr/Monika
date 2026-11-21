@@ -8,12 +8,14 @@ from monika.core.analytics.pricing import cost_usd
 from monika.domain.ports.benchmark_repository import get_benchmark_repository_port
 from monika.domain.ports.runtime_ports import check_db_connectivity, commit_session, get_db_session_scope
 
+from .config import SCORE_BLEND_DETERMINISTIC_WEIGHT, SCORE_BLEND_JUDGE_WEIGHT
 from .db_access import BenchmarkToolExecutor, guarded_tool_executor
 from .deterministic import score_trade_payload
 from .invoker import InvokeResult, invoke_agent, invoke_chat, invoke_custom, invoke_json, invoke_system_one, invoke_text
 from .judge import judge_output
 from .system_one_scorer import score_system_one
 from .task_specs import TASKS
+from .token_drift_tracker import PromptSnapshot, TokenDriftTracker
 
 logger = logging.getLogger("Benchmark.Runner")
 
@@ -233,12 +235,14 @@ async def run_one_model_for_case(
                         )
                     else:
                         row = _err_row(run_id, task_id, category, model_name, f"mode tidak dikenal: {mode}")
-                        await _save_result_row(session, row)
+                        if not mock_llm:
+                            await _save_result_row(session, row)
                         return row
                 except Exception as e:
                     logger.exception(f"[{task_id}] invoke gagal untuk {model_name}")
                     row = _err_row(run_id, task_id, category, model_name, str(e))
-                    await _save_result_row(session, row)
+                    if not mock_llm:
+                        await _save_result_row(session, row)
                     return row
 
                 if captured:
@@ -306,7 +310,9 @@ async def run_one_model_for_case(
                 if mode == "system_one" and judge_overall is not None:
                     overall = judge_overall
                 elif judge_overall is not None and det_pass is not None:
-                    overall = 0.6 * judge_overall + 0.4 * (det_pass * 10)
+                    overall = SCORE_BLEND_JUDGE_WEIGHT * judge_overall + SCORE_BLEND_DETERMINISTIC_WEIGHT * (
+                        det_pass * 10
+                    )
                 elif judge_overall is not None:
                     overall = judge_overall
                 elif det_pass is not None:
@@ -328,26 +334,35 @@ async def run_one_model_for_case(
                     cost_no_cache = 0.0
 
                 try:
-                    if actual_cached > 0:
-                        cost_with_cache = cost_usd(
-                            model_name,
-                            inv.input_tokens or 0,
-                            inv.output_tokens or 0,
-                            cached_tokens=actual_cached,
-                        )
-                    else:
-                        simulated_cached = int((inv.input_tokens or 0) * 0.85)
-                        cost_with_cache = cost_usd(
-                            model_name,
-                            inv.input_tokens or 0,
-                            inv.output_tokens or 0,
-                            cached_tokens=simulated_cached,
-                        )
+                    cost_with_cache = cost_usd(
+                        model_name,
+                        inv.input_tokens or 0,
+                        inv.output_tokens or 0,
+                        cached_tokens=actual_cached,
+                    )
                 except Exception as e:
                     logger.warning(f"Cost calculation (with-cache) failed for {model_name}: {e}")
                     cost_with_cache = cost_no_cache
 
                 cost = cost_with_cache if actual_cached > 0 else cost_no_cache
+
+                try:
+                    drift_tracker = settings.get("_token_drift_tracker")
+                    if isinstance(drift_tracker, TokenDriftTracker):
+                        snap = PromptSnapshot.from_prompts(
+                            stage_name=task_id,
+                            system_prompt=str(getattr(case, "system_prompt", "") or ""),
+                            user_prompt=str(getattr(case, "user_prompt", "") or ""),
+                            model=model_name,
+                            role=str(getattr(case, "task_role", "") or ""),
+                            actual_input_tokens=inv.input_tokens or None,
+                            cached_tokens=actual_cached,
+                        )
+                        drift_rep = drift_tracker.record_run(snap)
+                        if drift_rep.is_drift_detected or drift_rep.is_cache_invalidated:
+                            logger.warning(f"[{task_id}/{model_name}] Token drift alert: {drift_rep.violations}")
+                except Exception as drift_err:
+                    logger.debug(f"[{task_id}] Token drift tracking skipped: {drift_err}")
 
                 row = {
                     "run_id": run_id,
@@ -373,7 +388,8 @@ async def run_one_model_for_case(
                     "raw_output": json.dumps(output_for_judge, default=str)[:8000] if output_for_judge else None,
                     "error": inv.error,
                 }
-                await _save_result_row(session, row)
+                if not mock_llm:
+                    await _save_result_row(session, row)
                 logger.info(
                     f"[{task_id}] {model_name}: cost=${cost:.5f} (no-cache=${cost_no_cache:.5f}, with-cache=${cost_with_cache:.5f}) "
                     f"tok={inv.input_tokens}/{inv.output_tokens} score={overall} err={inv.error}"
@@ -408,7 +424,8 @@ async def run_one_model_for_case(
                 logger.exception(f"[{task_id}] unhandled error in benchmark post-processing for {model_name}")
                 row = _err_row(run_id, task_id, category, model_name, str(e)[:200])
                 try:
-                    await _save_result_row(session, row)
+                    if not mock_llm:
+                        await _save_result_row(session, row)
                 except Exception:
                     pass
                 return row
@@ -430,23 +447,27 @@ async def run_benchmark(
     base_settings = load_all_config()
     base_settings["_benchmark_reference_model"] = reference_model
     base_settings["_use_fixtures"] = use_fixtures or base_settings.get("benchmark", {}).get("use_fixtures", False)
-    await ensure_tables()
+    base_settings["_token_drift_tracker"] = TokenDriftTracker()
     semaphore = asyncio.Semaphore(concurrency)
 
-    async with get_db_session_scope() as session:
-        port = get_benchmark_repository_port(session)
-        if port is None:
-            raise RuntimeError("BenchmarkRepositoryPort not registered")
-        run_id_str = await port.create_benchmark_run(
-            {
-                "judge_model": (", ".join(judge_models) if judge_models else judge_model),
-                "reference_model": reference_model,
-                "tasks_json": json.dumps(task_ids),
-                "models_json": json.dumps(model_names),
-            }
-        )
-        await commit_session(session)
-        run_id = int(run_id_str)
+    if mock_llm:
+        run_id = 0
+    else:
+        await ensure_tables()
+        async with get_db_session_scope() as session:
+            port = get_benchmark_repository_port(session)
+            if port is None:
+                raise RuntimeError("BenchmarkRepositoryPort not registered")
+            run_id_str = await port.create_benchmark_run(
+                {
+                    "judge_model": (", ".join(judge_models) if judge_models else judge_model),
+                    "reference_model": reference_model,
+                    "tasks_json": json.dumps(task_ids),
+                    "models_json": json.dumps(model_names),
+                }
+            )
+            await commit_session(session)
+            run_id = int(run_id_str)
 
     syms = symbols or [None]
     jobs = []
@@ -480,11 +501,12 @@ async def run_benchmark(
         if isinstance(res, Exception):
             logger.error(f"Benchmark job {idx} raised uncaught exception: {res}")
 
-    async with get_db_session_scope() as session:
-        import monika.core.primitives.clock as clock
+    if not mock_llm:
+        async with get_db_session_scope() as session:
+            import monika.core.primitives.clock as clock
 
-        port = get_benchmark_repository_port(session)
-        if port is not None:
-            await port.update_benchmark_run(str(run_id), {"finished_at": clock.now()})
-            await commit_session(session)
+            port = get_benchmark_repository_port(session)
+            if port is not None:
+                await port.update_benchmark_run(str(run_id), {"finished_at": clock.now()})
+                await commit_session(session)
     return run_id

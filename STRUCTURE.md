@@ -107,11 +107,17 @@ Monika/
 │       │   ├── analysis/
 │       │   │   ├── arbitration/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── arbitration_concordant.py
+│       │   │   │   ├── arbitration_conflicts.py
+│       │   │   │   ├── arbitration_entry.py
+│       │   │   │   ├── arbitration_weights.py
 │       │   │   │   └── signal_arbitrator.py
 │       │   │   ├── calculators/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adaptive_policy.py
 │       │   │   │   ├── confluence_calculator.py
+│       │   │   │   ├── confluence_direction_scorer.py
+│       │   │   │   ├── confluence_priced_in.py
 │       │   │   │   ├── copula_tail_risk.py
 │       │   │   │   ├── daily_range_calculator.py
 │       │   │   │   ├── economic_surprise.py
@@ -199,23 +205,31 @@ Monika/
 │       │   │   │   │   ├── classification.py
 │       │   │   │   │   ├── constants.py
 │       │   │   │   │   ├── generation.py
+│       │   │   │   │   ├── generation_helpers.py
 │       │   │   │   │   ├── helpers.py
 │       │   │   │   │   ├── macro_context.py
 │       │   │   │   │   ├── processor.py
 │       │   │   │   │   ├── summaries.py
-│       │   │   │   │   └── verification.py
+│       │   │   │   │   ├── verification.py
+│       │   │   │   │   └── verification_escalation.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── digest_slice_generator.py
 │       │   │   │   ├── macro_preprocessor.py
 │       │   │   │   ├── pipeline.py
 │       │   │   │   ├── sentiment_aggregator.py
 │       │   │   │   ├── stage1_prefetcher.py
-│       │   │   │   └── stage2_prefetcher.py
+│       │   │   │   ├── stage2_formatters.py
+│       │   │   │   ├── stage2_prefetcher.py
+│       │   │   │   └── stage2_report.py
 │       │   │   ├── prompt/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── prompt_agentic_builders.py
 │       │   │   │   ├── prompt_assembler.py
 │       │   │   │   ├── prompt_compiler.py
+│       │   │   │   ├── prompt_compiler_templates.py
 │       │   │   │   ├── prompt_section_registry.py
+│       │   │   │   ├── prompt_sections.py
+│       │   │   │   ├── prompt_stage2_mixin.py
 │       │   │   │   └── risk_contract.py
 │       │   │   ├── recursive_harness/
 │       │   │   │   ├── __init__.py
@@ -246,15 +260,27 @@ Monika/
 │       │   │   │   │   │   ├── single_asset.py
 │       │   │   │   │   │   └── single_asset_helpers.py
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── context_blocks.py
 │       │   │   │   │   ├── context_builder.py
+│       │   │   │   │   ├── context_data_fetch.py
+│       │   │   │   │   ├── context_helpers.py
+│       │   │   │   │   ├── evaluation_context.py
+│       │   │   │   │   ├── pipeline.py
 │       │   │   │   │   ├── runner.py
 │       │   │   │   │   ├── specialist_council.py
+│       │   │   │   │   ├── specialist_helpers.py
 │       │   │   │   │   ├── specialist_pipeline.py
+│       │   │   │   │   ├── specialist_synthesis.py
 │       │   │   │   │   └── verifiers.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── fundamental_debate.py
 │       │   │   │   ├── fundamental_fallback.py
 │       │   │   │   ├── fundamental_stage.py
+│       │   │   │   ├── fundamental_stage_debate_step.py
+│       │   │   │   ├── fundamental_stage_escalation.py
+│       │   │   │   ├── fundamental_stage_finalize.py
+│       │   │   │   ├── fundamental_stage_helpers.py
+│       │   │   │   ├── fundamental_stage_setup.py
 │       │   │   │   └── preflight_gate.py
 │       │   │   ├── strategies/
 │       │   │   │   ├── catalog/
@@ -296,7 +322,11 @@ Monika/
 │       │   │   ├── subagent/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adhoc_manager.py
-│       │   │   │   └── isolated_harness.py
+│       │   │   │   ├── isolated_harness.py
+│       │   │   │   ├── spawner_general.py
+│       │   │   │   ├── spawner_models.py
+│       │   │   │   ├── spawner_research.py
+│       │   │   │   └── spawner_worker.py
 │       │   │   ├── tools/
 │       │   │   │   ├── definitions/
 │       │   │   │   │   ├── __init__.py
@@ -479,11 +509,19 @@ Monika/
 │       │   │   ├── alpha_validation.py
 │       │   │   ├── batch_scenario_runner.py
 │       │   │   ├── benchmark_tracker.py
+│       │   │   ├── isolated_harness_candle_sim.py
+│       │   │   ├── isolated_harness_models.py
+│       │   │   ├── isolated_harness_session.py
+│       │   │   ├── isolated_harness_simulation.py
+│       │   │   ├── isolated_harness_walkforward.py
 │       │   │   ├── isolated_strategy_harness.py
 │       │   │   ├── matrix_alignment.py
 │       │   │   ├── monte_carlo_engine.py
 │       │   │   ├── outcome_evaluator.py
 │       │   │   ├── performance_metrics.py
+│       │   │   ├── pit_ai_runner.py
+│       │   │   ├── pit_quant_runner.py
+│       │   │   ├── pit_replay_runner.py
 │       │   │   ├── point_in_time_engine.py
 │       │   │   ├── price_series.py
 │       │   │   ├── report_generator.py
@@ -578,7 +616,6 @@ Monika/
 │       │   │   │   └── stage2_cases.py
 │       │   │   ├── __init__.py
 │       │   │   ├── alpha_arena.py
-│       │   │   ├── benchmark_scorer.py
 │       │   │   ├── config.py
 │       │   │   ├── db_access.py
 │       │   │   ├── deterministic.py
@@ -588,7 +625,6 @@ Monika/
 │       │   │   ├── paired_evaluator.py
 │       │   │   ├── prompt_evolution.py
 │       │   │   ├── report.py
-│       │   │   ├── run_benchmark.py
 │       │   │   ├── runner.py
 │       │   │   ├── system_one_scorer.py
 │       │   │   ├── token_drift_tracker.py
@@ -617,8 +653,12 @@ Monika/
 │       │   │   │   ├── tool_safety_oracle.py
 │       │   │   │   └── trade_discipline_oracle.py
 │       │   │   ├── __init__.py
+│       │   │   ├── audit_e2e_core.py
+│       │   │   ├── audit_e2e_extended.py
+│       │   │   ├── audit_models.py
+│       │   │   ├── audit_unit_checks.py
+│       │   │   ├── audit_wiring_checks.py
 │       │   │   ├── eval_metrics.py
-│       │   │   ├── eval_runner.py
 │       │   │   ├── harness_audit.py
 │       │   │   ├── hostile_market_probe.py
 │       │   │   ├── llm_replay.py
@@ -3371,4 +3411,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 318 | **Total Tracked Files**: 3023
+**Total Tracked Directories**: 318 | **Total Tracked Files**: 3063

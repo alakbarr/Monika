@@ -16,7 +16,7 @@ if sys.stdout.encoding != "utf-8":
     except Exception:
         pass
 
-from monika.application.benchmark.benchmark_scorer import (
+from monika.application.benchmark.report import (
     generate_leaderboard_data,
     generate_leaderboard_markdown,
 )

@@ -108,7 +108,12 @@ def _score_calibration(output: Dict[str, Any], expected: Dict[str, Any]) -> floa
             out_conf = max(0.0, min(1.0, out_conf))
 
             # Did the model match the expected target?
-            is_correct = output.get(base_key) == expected.get(base_key)
+            out_val = output.get(base_key)
+            exp_val = expected.get(base_key)
+            if isinstance(out_val, str) and isinstance(exp_val, str):
+                is_correct = out_val.strip().lower() == exp_val.strip().lower()
+            else:
+                is_correct = out_val == exp_val
             outcome = 1.0 if is_correct else 0.0
             brier_terms.append((out_conf - outcome) ** 2)
 

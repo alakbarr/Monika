@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from monika.application.evals.eval_runner import ABEvalRunner
+from monika.application.evals.runner import ABEvalRunner
 from monika.core.telemetry.tracing.otlp_exporter import OTLPSpanExporter
 from monika.interfaces.dashboard.routes.common import StreamSequenceManager, get_buffered_events_since
 from monika.interfaces.dashboard.routes.websocket import websocket_router

@@ -9,7 +9,7 @@ from monika.application.evals.eval_metrics import (
     aggregate_eval_metrics,
     compute_brier_score,
 )
-from monika.application.evals.eval_runner import ABEvalRunner
+from monika.application.evals.runner import ABEvalRunner
 
 
 def _decision(decision: str, *, valid: bool, confidence: float | None) -> DecisionEvaluation:

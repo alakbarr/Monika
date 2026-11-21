@@ -694,8 +694,8 @@ def test_pr7b_identity_and_parity():
     assert shim_av.validate_alpha is canon_av.validate_alpha
 
     # 2. Evals
-    import monika.application.evals.eval_runner as shim_er
-    import monika.application.evals.eval_runner as canon_er
+    import monika.application.evals as shim_er
+    import monika.application.evals.runner as canon_er
 
     assert shim_er.ABEvalRunner is canon_er.ABEvalRunner
 

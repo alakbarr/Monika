@@ -5463,6 +5463,26 @@
 #### `__init__.py` - *Arbitration module for reconciling Quant Strategies and LLM Debate decisions.*
 - **Path**: [`src/monika/application/analysis/arbitration/__init__.py`](src/monika/application/analysis/arbitration/__init__.py)
 
+#### `arbitration_concordant.py` - *Concordant-signal pooling mixin for SignalArbitrator.*
+- **Path**: [`src/monika/application/analysis/arbitration/arbitration_concordant.py`](src/monika/application/analysis/arbitration/arbitration_concordant.py)
+
+#### `arbitration_conflicts.py` - *Conflict-resolution logic for SignalArbitrator when Quant and LLM diverge.*
+- **Path**: [`src/monika/application/analysis/arbitration/arbitration_conflicts.py`](src/monika/application/analysis/arbitration/arbitration_conflicts.py)
+
+#### `arbitration_entry.py` - *SignalArbitrator: Arbitrase Sinyal Terpusat antara Quant Strategies dan LLM Debate.*
+- **Path**: [`src/monika/application/analysis/arbitration/arbitration_entry.py`](src/monika/application/analysis/arbitration/arbitration_entry.py)
+
+#### `arbitration_weights.py` - *Arbitration result model and empirical Brier/recency weighting helpers.*
+- **Path**: [`src/monika/application/analysis/arbitration/arbitration_weights.py`](src/monika/application/analysis/arbitration/arbitration_weights.py)
+- **Classes**:
+  - `class ArbitrationResult`
+    - `final_direction() -> str`
+    - `final_confidence() -> float`
+    - `reasoning() -> str`
+    - `conflict_detected() -> bool`
+- **Top-Level Functions**:
+  - `async compute_empirical_arbitrator_weights(session, default_quant: float, default_llm: float, ...) -> tuple[float, float]`: Menghitung bobot empiris dinamis untuk Quant vs LLM berbasis inverse Brier Score (1 - Brier)
+
 #### `signal_arbitrator.py` - *SignalArbitrator: Arbitrase Sinyal Terpusat antara Quant Strategies dan LLM Debate.*
 - **Path**: [`src/monika/application/analysis/arbitration/signal_arbitrator.py`](src/monika/application/analysis/arbitration/signal_arbitrator.py)
 - **Classes**:
@@ -5490,6 +5510,16 @@
     - `async calculate_score(symbol: str, direction: Optional[str], entry_price: Optional[float], ...) -> dict`
 - **Top-Level Functions**:
   - `async calculate_confluence(session: Any, symbol: str, direction: Optional[str], ...) -> dict`: Menghitung confluence score secara deterministik.
+
+#### `confluence_direction_scorer.py` - *Per-direction confluence scoring helper extracted from confluence_calculator.*
+- **Path**: [`src/monika/application/analysis/calculators/confluence_direction_scorer.py`](src/monika/application/analysis/calculators/confluence_direction_scorer.py)
+- **Top-Level Functions**:
+  - `build_direction_confluence_scorer() -> Callable[[str, Any, Any, Any], tuple[int, list, list]]`: Return a bound per-direction confluence scorer closure.
+
+#### `confluence_priced_in.py`
+- **Path**: [`src/monika/application/analysis/calculators/confluence_priced_in.py`](src/monika/application/analysis/calculators/confluence_priced_in.py)
+- **Top-Level Functions**:
+  - `async calculate_priced_in_subscores(session: Any, symbol: str, as_of: Optional[datetime]) -> dict`: Hitung otomatis Method 1 (FedWatch), Method 2 (COT extreme), Method 3 (price momentum vs ATR).
 
 #### `copula_tail_risk.py` - *Archimedean Copula Tail Risk Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/copula_tail_risk.py`](src/monika/application/analysis/calculators/copula_tail_risk.py)
@@ -6205,11 +6235,17 @@
 - **Top-Level Functions**:
   - `prune_stage1_tools(base_tools: list[dict[str, Any]], satisfied_tools: Union[set[str], frozenset[str]], mandatory_conclusion_tool: str) -> list[dict[str, Any]]`: Health-Aware Conditional Tool Pruning for Stage 1 Fundamental Analysis.
 
+#### `stage2_formatters.py` - *Stage 2 Data Bundler (Prefetcher).*
+- **Path**: [`src/monika/application/analysis/prefetch/stage2_formatters.py`](src/monika/application/analysis/prefetch/stage2_formatters.py)
+
 #### `stage2_prefetcher.py` - *Stage 2 Data Bundler (Prefetcher).*
 - **Path**: [`src/monika/application/analysis/prefetch/stage2_prefetcher.py`](src/monika/application/analysis/prefetch/stage2_prefetcher.py)
 - **Classes**:
   - `class Stage2DataBundler(_Stage2FormattersMixin)`: Pre-fetches and formats all Stage 2 data into a compact structured report.
     - `async fetch_bundle(symbol: str, cot_code: Optional[str], read_only: Optional[bool]) -> tuple[str, dict]` - *Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total.*
+
+#### `stage2_report.py` - *Stage 2 Data Bundler (Prefetcher).*
+- **Path**: [`src/monika/application/analysis/prefetch/stage2_report.py`](src/monika/application/analysis/prefetch/stage2_report.py)
 
 ### Folder: `src/monika/application/analysis/prefetch/news_digest` <a id="folder-srcmonikaapplicationanalysisprefetchnewsdigest"></a>
 
@@ -6235,6 +6271,9 @@
 - **Classes**:
   - `class NewsDigestGenerationMixin(_NewsDigestGenerationHelpersMixin)`: Mixin providing digest generation, currency signal synthesis, and cache operations.
     - `async create_news_digest(session: Any, hours_back: int) -> Optional[str]`
+
+#### `generation_helpers.py` - *News digest cache, metadata, and consistency reconciliation helpers.*
+- **Path**: [`src/monika/application/analysis/prefetch/news_digest/generation_helpers.py`](src/monika/application/analysis/prefetch/news_digest/generation_helpers.py)
 
 #### `helpers.py` - *Text normalization, similarity, numeric claim parsing, and classification helpers.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/helpers.py`](src/monika/application/analysis/prefetch/news_digest/helpers.py)
@@ -6268,10 +6307,19 @@
 - **Classes**:
   - `class NewsClassificationVerificationMixin(_NewsClassificationEscalationMixin)`: Mixin providing classification verification, boundary cross-checks, and metrics.
 
+#### `verification_escalation.py` - *Second-pass verification, breaking news cross-checks, calendar corroboration, and metrics tracking.*
+- **Path**: [`src/monika/application/analysis/prefetch/news_digest/verification_escalation.py`](src/monika/application/analysis/prefetch/news_digest/verification_escalation.py)
+
 ### Folder: `src/monika/application/analysis/prompt` <a id="folder-srcmonikaapplicationanalysisprompt"></a>
 
 #### `__init__.py` - *Prompt Assembly and Engineering Engine.*
 - **Path**: [`src/monika/application/analysis/prompt/__init__.py`](src/monika/application/analysis/prompt/__init__.py)
+
+#### `prompt_agentic_builders.py` - *Agentic Stage 1 and Stage 2 prompt builders.*
+- **Path**: [`src/monika/application/analysis/prompt/prompt_agentic_builders.py`](src/monika/application/analysis/prompt/prompt_agentic_builders.py)
+- **Top-Level Functions**:
+  - `build_stage1_agentic_prompt(settings: Optional[Dict[str, Any]], core_memory: str, behavioral_alert: str) -> Tuple[str, str]`: Compile the Stage 1 Agentic prompt pair via the 4-block cache-invariant compiler.
+  - `build_stage2_agentic_prompt(settings: Optional[Dict[str, Any]], symbol: str, cot_code: str, ...) -> Tuple[str, str]`: Compile the Stage 2 Agentic prompt pair via the 4-block cache-invariant compiler.
 
 #### `prompt_assembler.py` - *Four-Tier Prompt Assembly Engine — Cache-optimized prompt construction.*
 - **Path**: [`src/monika/application/analysis/prompt/prompt_assembler.py`](src/monika/application/analysis/prompt/prompt_assembler.py)
@@ -6304,6 +6352,17 @@
 - **Top-Level Functions**:
   - `compile_four_block_prompt() -> FourBlockCompiledPrompt`: Assemble a deterministic 4-block prompt optimized for both Frontier KV-cache reuse
 
+#### `prompt_compiler_templates.py` - *Prompt compiler templates, SSoT parameter models, and compact scaffolds.*
+- **Path**: [`src/monika/application/analysis/prompt/prompt_compiler_templates.py`](src/monika/application/analysis/prompt/prompt_compiler_templates.py)
+- **Classes**:
+  - `class PromptSSoTParameters`: Single Source of Truth numerical parameters resolved from RiskDefaults, RiskContract, and config.
+  - `class FourBlockCompiledPrompt`: Compiled 4-block prompt bundle with deterministic cache invariance hashes.
+    - `apply_to_messages(messages: Optional[Sequence[Dict[str, Any]]]) -> List[Dict[str, Any]]` - *Inject Block 3 (volatile prefix) and Block 4 (scaffold/self-check tail) into messages.*
+- **Top-Level Functions**:
+  - `resolve_prompt_ssot_params(settings: Optional[Dict[str, Any]], symbol: str) -> PromptSSoTParameters`: Resolve authoritative numerical parameters from risk_defaults, RiskContract, and runtime settings.
+  - `render_ssot_parameter_block(params: PromptSSoTParameters, domain_profile: str) -> str`: Render immutable SSoT parameter block tailored to the active domain profile.
+  - `quarantine_volatile_context(dynamic_context: str, core_memory: str, extra_volatile: Optional[Sequence[str]]) -> Tuple[str, str]`: Separate session-stable memory from volatile per-turn metrics (heat, unrealized PnL, timestamps)
+
 #### `prompt_section_registry.py` - *Order-Indexed Prompt Section Registry & Dynamic Runtime Context Engine.*
 - **Path**: [`src/monika/application/analysis/prompt/prompt_section_registry.py`](src/monika/application/analysis/prompt/prompt_section_registry.py)
 - **Classes**:
@@ -6327,6 +6386,18 @@
     - `assemble_dynamic_context_delta(last_emitted_hash: Optional[str]) -> Tuple[Optional[str], str]` - *Compiles dynamic runtime context.*
 - **Top-Level Functions**:
   - `get_prompt_section_registry() -> PromptSectionRegistry`: Return process singleton PromptSectionRegistry.
+
+#### `prompt_sections.py` - *Prompt section models, canonical constitutions, and skill resolution helpers.*
+- **Path**: [`src/monika/application/analysis/prompt/prompt_sections.py`](src/monika/application/analysis/prompt/prompt_sections.py)
+- **Classes**:
+  - `class PromptSection`: Named system prompt section with deterministic sparse numeric ordering.
+- **Top-Level Functions**:
+  - `get_canonical_constitution(domain_profile: str) -> str`: Return the immutable Zone A constitution for the active domain profile.
+  - `compare_sections(a: PromptSection, b: PromptSection) -> int`: Sparse numeric order comparison with code-unit name tie-breaking.
+  - `compose_ordered_prompt(sections: List[PromptSection], separator: str) -> str`: Sort prompt sections deterministically by order then code-unit name.
+
+#### `prompt_stage2_mixin.py` - *Stage 2 tier and system tuple assembly methods for PromptAssembler.*
+- **Path**: [`src/monika/application/analysis/prompt/prompt_stage2_mixin.py`](src/monika/application/analysis/prompt/prompt_stage2_mixin.py)
 
 #### `risk_contract.py` - *Unified Risk Contract: Canonical single-source-of-truth for trade level boundaries.*
 - **Path**: [`src/monika/application/analysis/prompt/risk_contract.py`](src/monika/application/analysis/prompt/risk_contract.py)
@@ -6559,6 +6630,21 @@
     - `async run(session: Any, forced: bool, weekend_btc_only_mode: bool, ...) -> Optional[dict]` - *Mengeksekusi analisis fundamental.*
     - `async patch_brief(session: Any, catalyst_text: str, catalyst_type: str, ...) -> Optional[Any]` - *Surgical Macro Delta Revision (Tier 2).*
 
+#### `fundamental_stage_debate_step.py`
+- **Path**: [`src/monika/application/analysis/stages/fundamental_stage_debate_step.py`](src/monika/application/analysis/stages/fundamental_stage_debate_step.py)
+
+#### `fundamental_stage_escalation.py`
+- **Path**: [`src/monika/application/analysis/stages/fundamental_stage_escalation.py`](src/monika/application/analysis/stages/fundamental_stage_escalation.py)
+
+#### `fundamental_stage_finalize.py`
+- **Path**: [`src/monika/application/analysis/stages/fundamental_stage_finalize.py`](src/monika/application/analysis/stages/fundamental_stage_finalize.py)
+
+#### `fundamental_stage_helpers.py` - *Tahap Analisis Fundamental (Tahap 1).*
+- **Path**: [`src/monika/application/analysis/stages/fundamental_stage_helpers.py`](src/monika/application/analysis/stages/fundamental_stage_helpers.py)
+
+#### `fundamental_stage_setup.py`
+- **Path**: [`src/monika/application/analysis/stages/fundamental_stage_setup.py`](src/monika/application/analysis/stages/fundamental_stage_setup.py)
+
 #### `preflight_gate.py` - *Two-Tier Pre-Flight Turn Gate.*
 - **Path**: [`src/monika/application/analysis/stages/preflight_gate.py`](src/monika/application/analysis/stages/preflight_gate.py)
 - **Classes**:
@@ -6571,12 +6657,39 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/__init__.py`](src/monika/application/analysis/stages/per_asset/__init__.py)
 
+#### `context_blocks.py`
+- **Path**: [`src/monika/application/analysis/stages/per_asset/context_blocks.py`](src/monika/application/analysis/stages/per_asset/context_blocks.py)
+
 #### `context_builder.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/context_builder.py`](src/monika/application/analysis/stages/per_asset/context_builder.py)
 - **Classes**:
   - `class ContextBuilderMixin`: Mixin untuk menyusun prompt, konteks, dan bundle data Tahap 2.
   - `class ContextBuilder(ContextBuilderMixin)`: Component for building prompts and stage context via composition (H-1).
     - `__init__(settings: Optional[dict])`
+
+#### `context_data_fetch.py`
+- **Path**: [`src/monika/application/analysis/stages/per_asset/context_data_fetch.py`](src/monika/application/analysis/stages/per_asset/context_data_fetch.py)
+
+#### `context_helpers.py`
+- **Path**: [`src/monika/application/analysis/stages/per_asset/context_helpers.py`](src/monika/application/analysis/stages/per_asset/context_helpers.py)
+
+#### `evaluation_context.py` - *Typed per-asset evaluation context and async-task-local accessor.*
+- **Path**: [`src/monika/application/analysis/stages/per_asset/evaluation_context.py`](src/monika/application/analysis/stages/per_asset/evaluation_context.py)
+- **Classes**:
+  - `class AssetEvaluationContext`: Typed context shared across per-asset evaluation components.
+- **Top-Level Functions**:
+  - `set_active_evaluation_context(ctx: AssetEvaluationContext) -> Token[Optional[AssetEvaluationContext]]`: Bind an AssetEvaluationContext to the current async task.
+  - `reset_active_evaluation_context(token: Token[Optional[AssetEvaluationContext]]) -> None`: Restore the previous AssetEvaluationContext token.
+  - `get_active_evaluation_context(symbol: Optional[str]) -> Optional[AssetEvaluationContext]`: Return the active AssetEvaluationContext if bound (optionally matching symbol).
+
+#### `pipeline.py` - *Compositional per-asset analysis pipeline replacing deep mixin inheritance.*
+- **Path**: [`src/monika/application/analysis/stages/per_asset/pipeline.py`](src/monika/application/analysis/stages/per_asset/pipeline.py)
+- **Classes**:
+  - `class PerAssetPipeline`: Compositional coordinator delegating stage-2 steps to focused services.
+    - `__init__(runner: Any) -> None`
+    - `create_context(session: Any, symbol: str) -> AssetEvaluationContext` - *Create a fresh typed evaluation context for a symbol cycle.*
+    - `async run_one(session: Any, symbol: str) -> Dict[str, Any]` - *Run single-asset evaluation via the runner's composed services.*
+    - `async run_all(session: Any) -> Dict[str, Any]` - *Run full universe batch evaluation via the runner's batch orchestrator.*
 
 #### `runner.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner.py`](src/monika/application/analysis/stages/per_asset/runner.py)
@@ -6599,12 +6712,20 @@
   - `format_specialist_consensus_summary(summary: Dict[str, Any]) -> str`: Format human-readable specialist consensus summary highlighting synergy vs crowding.
   - `compute_specialist_consensus_summary(biases: Dict[str, Any], dealing_range_pos: Optional[float], retail_long_pct: Optional[float], ...) -> Dict[str, Any]`: Compute specialist consensus and institutional synergy classification.
 
+#### `specialist_helpers.py`
+- **Path**: [`src/monika/application/analysis/stages/per_asset/specialist_helpers.py`](src/monika/application/analysis/stages/per_asset/specialist_helpers.py)
+
 #### `specialist_pipeline.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/specialist_pipeline.py`](src/monika/application/analysis/stages/per_asset/specialist_pipeline.py)
 - **Classes**:
   - `class SpecialistPipelineMixin(_SpecialistPipelineHelpersMixin)`: Mixin encapsulating the Stage 2 specialist debate pipeline.
   - `class SpecialistPipeline(SpecialistPipelineMixin)`: Component for specialist debate pipeline orchestration via composition (H-1).
     - `__init__(settings: Optional[dict], runner: Optional[Any])`
+
+#### `specialist_synthesis.py` - *Specialist report distillation and blackboard synthesis helper.*
+- **Path**: [`src/monika/application/analysis/stages/per_asset/specialist_synthesis.py`](src/monika/application/analysis/stages/per_asset/specialist_synthesis.py)
+- **Top-Level Functions**:
+  - `async synthesize_specialist_reports(pipeline: Any) -> str`: Distill specialist outputs, attach trust weights, and update blackboard.
 
 #### `verifiers.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/verifiers.py`](src/monika/application/analysis/stages/per_asset/verifiers.py)
@@ -6978,6 +7099,30 @@
     - `async run_parallel_isolated(specs: List[Dict[str, Any]], timeout: int, session: Any) -> List[Dict[str, Any]]` - *Run multiple isolated subagents concurrently.*
 - **Top-Level Functions**:
   - `extract_completed_turn_prefix(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Returns a deep copy of messages up to the last complete turn boundary
+
+#### `spawner_general.py` - *General-domain subagent decomposition helper.*
+- **Path**: [`src/monika/application/analysis/subagent/spawner_general.py`](src/monika/application/analysis/subagent/spawner_general.py)
+- **Top-Level Functions**:
+  - `build_general_subagent_specs(pool: Any) -> Optional[List[SubagentSpec]]`: Build subagent specs for non-trading domains, or None for trading.
+
+#### `spawner_models.py` - *Data models and tool-name helper for dynamic subagent spawning.*
+- **Path**: [`src/monika/application/analysis/subagent/spawner_models.py`](src/monika/application/analysis/subagent/spawner_models.py)
+- **Classes**:
+  - `class SubagentSpec`: Specification for an ad-hoc subagent worker.
+  - `class SubagentResult`: Standardized result returned by a SubagentWorker.
+
+#### `spawner_research.py` - *Trading deep-research subagent decomposition helper.*
+- **Path**: [`src/monika/application/analysis/subagent/spawner_research.py`](src/monika/application/analysis/subagent/spawner_research.py)
+- **Top-Level Functions**:
+  - `build_trading_research_specs(pool: Any) -> List[SubagentSpec]`: Decompose a trading research query into specialist SubagentSpecs.
+
+#### `spawner_worker.py`
+- **Path**: [`src/monika/application/analysis/subagent/spawner_worker.py`](src/monika/application/analysis/subagent/spawner_worker.py)
+- **Classes**:
+  - `class SubagentWorker`: Dedicated worker executing a single specialized subtask in an isolated sandbox.
+    - `__init__(spec: SubagentSpec, client: Optional[Any], settings: Optional[dict])`
+    - `steer(message: str) -> bool` - *Inject live steering guidance into the running subagent harness or queue it before start.*
+    - `async run() -> SubagentResult` - *Executes the subagent task within an isolated UnifiedAgentLoop sandbox,*
 
 ### Folder: `src/monika/application/analysis/tools` <a id="folder-srcmonikaapplicationanalysistools"></a>
 
@@ -8786,6 +8931,41 @@
     - `__init__(benchmark_symbol: str, ann_factor: float)`
     - `compute_metrics(strategy_returns: Sequence[float], benchmark_returns: Sequence[float], risk_free_rate: float) -> BenchmarkMetrics` - *Computes benchmark relative metrics given aligned daily returns.*
 
+#### `isolated_harness_candle_sim.py` - *IsolatedStrategyBacktestHarness: Institutional Isolated Strategy Backtesting & Walk-Forward Engine.*
+- **Path**: [`src/monika/application/backtest/isolated_harness_candle_sim.py`](src/monika/application/backtest/isolated_harness_candle_sim.py)
+
+#### `isolated_harness_models.py` - *IsolatedStrategyBacktestHarness: Institutional Isolated Strategy Backtesting & Walk-Forward Engine.*
+- **Path**: [`src/monika/application/backtest/isolated_harness_models.py`](src/monika/application/backtest/isolated_harness_models.py)
+- **Classes**:
+  - `class StrategyTradeRecord`
+  - `class HarnessMetrics`
+    - `is_evaluable() -> bool` - *A strategy that raised while being evaluated produced no valid evidence.*
+    - `to_dict() -> Dict[str, Any]`
+  - `class MockIndicatorRow`
+    - `__init__(value_json: str, timestamp: Optional[datetime])`
+  - `class MockStructureBreakRow`
+    - `__init__(direction: str, formed_at: Optional[datetime])`
+  - `class MockTimesFMForecastRow`
+    - `__init__(symbol: str, generated_at: Optional[datetime], close_price: float)`
+- **Top-Level Functions**:
+  - `resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDict]`: Resamples H1 candles into higher timeframe (e.g. factor=4 for H4, factor=24 for D1).
+
+#### `isolated_harness_session.py`
+- **Path**: [`src/monika/application/backtest/isolated_harness_session.py`](src/monika/application/backtest/isolated_harness_session.py)
+- **Classes**:
+  - `class ZeroLookaheadSliceSession`: Proxy AsyncSession providing strictly zero-lookahead temporal slices across multiple timeframes.
+    - `__init__(candle_cache: Dict[tuple[str, str], List[CandleDict]], as_of_time: datetime, symbol: str)`
+    - `info() -> Dict[str, Any]`
+    - `async execute(stmt)`
+    - `async commit()`
+    - `async rollback()`
+
+#### `isolated_harness_simulation.py`
+- **Path**: [`src/monika/application/backtest/isolated_harness_simulation.py`](src/monika/application/backtest/isolated_harness_simulation.py)
+
+#### `isolated_harness_walkforward.py`
+- **Path**: [`src/monika/application/backtest/isolated_harness_walkforward.py`](src/monika/application/backtest/isolated_harness_walkforward.py)
+
 #### `isolated_strategy_harness.py` - *IsolatedStrategyBacktestHarness: Institutional Isolated Strategy Backtesting & Walk-Forward Engine.*
 - **Path**: [`src/monika/application/backtest/isolated_strategy_harness.py`](src/monika/application/backtest/isolated_strategy_harness.py)
 - **Classes**:
@@ -8830,6 +9010,15 @@
 - **Top-Level Functions**:
   - `compute_trade_statistics(returns: Iterable[float], window_days: float | None) -> dict[str, Any]`: Compute the canonical statistics of a sequence of per-trade returns.
   - `window_days_from_trades(trades: Sequence[Any]) -> float | None`: Length of the measurement window in days from trade entry/exit times.
+
+#### `pit_ai_runner.py` - *AI confluence step mixin for PointInTimeBacktestEngine.*
+- **Path**: [`src/monika/application/backtest/pit_ai_runner.py`](src/monika/application/backtest/pit_ai_runner.py)
+
+#### `pit_quant_runner.py` - *Quantitative profile execution mixin for PointInTimeBacktestEngine.*
+- **Path**: [`src/monika/application/backtest/pit_quant_runner.py`](src/monika/application/backtest/pit_quant_runner.py)
+
+#### `pit_replay_runner.py` - *Replay and LangGraph parity runner mixin for PointInTimeBacktestEngine.*
+- **Path**: [`src/monika/application/backtest/pit_replay_runner.py`](src/monika/application/backtest/pit_replay_runner.py)
 
 #### `point_in_time_engine.py` - *Point-in-Time Backtest Engine with Real Pipeline Parity and Zero Lookahead Bias.*
 - **Path**: [`src/monika/application/backtest/point_in_time_engine.py`](src/monika/application/backtest/point_in_time_engine.py)
@@ -8918,15 +9107,6 @@
   - `update_elo(rating_a: float, rating_b: float, score_a: float, ...) -> Tuple[float, float, float, float]`: Standard Elo rating calculation.
   - `async persist_tournament_leaderboard(tournament: AlphaArenaTournament, session) -> None`: Persists tournament Elo standings to SystemConfig for runtime routing.
   - `async load_arena_leaderboard(session) -> List[Dict[str, Any]]`: Loads current tournament Elo standings from SystemConfig.
-
-#### `benchmark_scorer.py` - *Deterministic Multi-Pillar Benchmark Scorer for Monika Trading Agents.*
-- **Path**: [`src/monika/application/benchmark/benchmark_scorer.py`](src/monika/application/benchmark/benchmark_scorer.py)
-- **Top-Level Functions**:
-  - `score_stage1_fundamental(payload: Optional[Dict[str, Any]], meta: Dict[str, Any]) -> Dict[str, Any]`: Evaluates Stage 1 Fundamental Brief across 4 objective pillars (0 - 100):
-  - `score_stage2_per_asset(payload: Optional[Dict[str, Any]], meta: Dict[str, Any], sizing_info: Optional[Dict[str, Any]]) -> Dict[str, Any]`: Evaluates Stage 2 Per-Asset Primary Execution across 4 objective pillars (0 - 100):
-  - `compute_composite_benchmark_score(stage1_score: float, stage2_score: float) -> float`: Weighted composite benchmark score:
-  - `generate_leaderboard_data(stage1_results: List[Dict[str, Any]], stage2_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Merges Stage 1 and Stage 2 benchmark outputs and scores each model deterministically.
-  - `generate_leaderboard_markdown(leaderboard: List[Dict[str, Any]]) -> str`: Formats the ranked leaderboard into clean GitHub-flavored Markdown.
 
 #### `config.py` - *Benchmark configuration constants — single source of truth for magic numbers.*
 - **Path**: [`src/monika/application/benchmark/config.py`](src/monika/application/benchmark/config.py)
@@ -9053,12 +9233,11 @@
 - **Path**: [`src/monika/application/benchmark/report.py`](src/monika/application/benchmark/report.py)
 - **Top-Level Functions**:
   - `async build_report(run_id: int) -> str`
-
-#### `run_benchmark.py`
-- **Path**: [`src/monika/application/benchmark/run_benchmark.py`](src/monika/application/benchmark/run_benchmark.py)
-- **Top-Level Functions**:
-  - `parse_args()`
-  - `async main()`
+  - `score_stage1_fundamental(payload: Optional[Dict[str, Any]], meta: Dict[str, Any]) -> Dict[str, Any]`: Evaluate Stage 1 Fundamental Brief deterministically across 4 pillars (0-100).
+  - `score_stage2_per_asset(payload: Optional[Dict[str, Any]], meta: Dict[str, Any], sizing_info: Optional[Dict[str, Any]]) -> Dict[str, Any]`: Evaluate Stage 2 Per-Asset output deterministically using SSoT min_rr_ratio.
+  - `compute_composite_benchmark_score(stage1_score: float, stage2_score: float) -> float`: Weighted composite benchmark score: 40% Stage 1 + 60% Stage 2.
+  - `generate_leaderboard_data(stage1_results: List[Dict[str, Any]], stage2_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Merge Stage 1 and Stage 2 benchmark outputs and rank models deterministically.
+  - `generate_leaderboard_markdown(leaderboard: List[Dict[str, Any]]) -> str`: Format ranked leaderboard into GitHub-flavored Markdown.
 
 #### `runner.py`
 - **Path**: [`src/monika/application/benchmark/runner.py`](src/monika/application/benchmark/runner.py)
@@ -9191,6 +9370,31 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/evals/__init__.py`](src/monika/application/evals/__init__.py)
 
+#### `audit_e2e_core.py` - *Core domain E2E probes (trading, coding, CUA) for the harness audit suite.*
+- **Path**: [`src/monika/application/evals/audit_e2e_core.py`](src/monika/application/evals/audit_e2e_core.py)
+
+#### `audit_e2e_extended.py` - *Extended E2E probes (model parity, subagents, gateway/cron) for harness audit.*
+- **Path**: [`src/monika/application/evals/audit_e2e_extended.py`](src/monika/application/evals/audit_e2e_extended.py)
+
+#### `audit_models.py` - *Shared models and text helpers for the hermetic agent-harness audit suite.*
+- **Path**: [`src/monika/application/evals/audit_models.py`](src/monika/application/evals/audit_models.py)
+- **Classes**:
+  - `class AuditResult`: Outcome of one harness invariant probe.
+  - `class AuditReport`: Aggregated audit output suitable for CI artifacts and dashboards.
+    - `passed() -> int`
+    - `failed() -> int`
+    - `all_passed() -> bool`
+    - `to_dict() -> Dict[str, Any]`
+- **Top-Level Functions**:
+  - `count_macro_duplicate_headers(text: str) -> Dict[str, int]`: Counts macro skill headers that must appear at most once in a prompt.
+  - `has_macro_duplication(text: str) -> bool`: True when a macro playbook is injected more than once in the same prompt.
+
+#### `audit_unit_checks.py` - *Unit-level invariant probes for the hermetic agent-harness audit suite.*
+- **Path**: [`src/monika/application/evals/audit_unit_checks.py`](src/monika/application/evals/audit_unit_checks.py)
+
+#### `audit_wiring_checks.py` - *Runtime wiring probes for the hermetic agent-harness audit suite.*
+- **Path**: [`src/monika/application/evals/audit_wiring_checks.py`](src/monika/application/evals/audit_wiring_checks.py)
+
 #### `eval_metrics.py` - *File: evals/eval_metrics.py*
 - **Path**: [`src/monika/application/evals/eval_metrics.py`](src/monika/application/evals/eval_metrics.py)
 - **Classes**:
@@ -9201,16 +9405,6 @@
   - `compute_brier_score(decisions: List[DecisionEvaluation]) -> float`: Computes Brier Score over directional (BUY/SELL) decisions only.
   - `aggregate_eval_metrics(decisions: List[DecisionEvaluation]) -> AggregateMetrics`: Aggregates per-scenario evaluations into a cohesive metrics summary.
   - `compare_ab_evaluations(baseline_results: List[DecisionEvaluation], candidate_results: List[DecisionEvaluation], name: str) -> ABReport`: Compares baseline vs candidate runs and computes relative performance deltas.
-
-#### `eval_runner.py` - *File: evals/eval_runner.py*
-- **Path**: [`src/monika/application/evals/eval_runner.py`](src/monika/application/evals/eval_runner.py)
-- **Classes**:
-  - `class ABEvalRunner`: Automated A/B Evaluation Harness.
-    - `__init__(fixtures_path: Optional[Path])`
-    - `load_fixtures() -> List[Dict[str, Any]]` - *Loads all golden scenario fixtures from the fixtures directory.*
-    - `evaluate_single_decision(fixture: Dict[str, Any], decision_data: Dict[str, Any]) -> DecisionEvaluation` - *Evaluates a single decision against a scenario fixture using all validation layers:*
-    - `run_ab_benchmark(baseline_decisions: Dict[str, Dict[str, Any]], candidate_decisions: Dict[str, Dict[str, Any]], experiment_name: str) -> ABReport` - *Executes an A/B evaluation between baseline and candidate decision sets*
-    - `async run_keyless_multi_turn_corpus() -> Dict[str, Any]` - *Execute a deterministic, keyless multi-turn CI corpus across all golden fixtures*
 
 #### `harness_audit.py` - *Hermetic Agent-Harness Audit Suite.*
 - **Path**: [`src/monika/application/evals/harness_audit.py`](src/monika/application/evals/harness_audit.py)
@@ -9254,6 +9448,7 @@
   - `parse_sl_risk_inputs(context_text: str, symbol: str, rationale: str) -> JsonDict`: Extract the point-in-time SL rule inputs from the stored prompt.
   - `async run_decision_replay(provider: ToolAgentProvider, record: Mapping[str, Any]) -> JsonDict`: Replay the final decision turn for one stored analysis.
   - `summarize_results(results: Sequence[Mapping[str, Any]]) -> JsonDict`: Aggregate raw and risk-gated replay parity, deltas, and token usage.
+  - `async load_replay_record_via_port(session: Any, analysis_id: int) -> JsonDict | None`: Load an analysis record for replay through AnalysisRepositoryPort.
 
 #### `runner.py`
 - **Path**: [`src/monika/application/evals/runner.py`](src/monika/application/evals/runner.py)
@@ -9264,6 +9459,13 @@
     - `evaluate_decision(fixture: Dict[str, Any], decision_data: Dict[str, Any]) -> Dict[str, Any]` - *Runs all deterministic oracles against a single decision for a given fixture.*
     - `run_suite(candidate_decisions: Dict[str, Dict[str, Any]]) -> Dict[str, Any]` - *Runs full test suite against provided dictionary of {scenario_id: decision_data}.*
     - `evaluate_small_model_amplification_suite(model_names: Optional[List[str]]) -> Dict[str, Any]` - *Zero-LLM offline eval suite verifying that small/free/local (<=14B, :free, Ollama, Groq)*
+    - `async run_replay(records: List[Dict[str, Any]], provider: Any) -> Dict[str, Any]` - *Run deterministic point-in-time decision replay and summarize parity metrics.*
+  - `class ABEvalRunner`: Automated A/B Evaluation Harness.
+    - `__init__(fixtures_path: Optional[Path])`
+    - `load_fixtures() -> List[Dict[str, Any]]` - *Load golden scenario fixtures from the fixtures directory.*
+    - `evaluate_single_decision(fixture: Dict[str, Any], decision_data: Dict[str, Any]) -> DecisionEvaluation` - *Evaluate a single decision against a scenario fixture using oracles and grounding.*
+    - `run_ab_benchmark(baseline_decisions: Dict[str, Dict[str, Any]], candidate_decisions: Dict[str, Dict[str, Any]], experiment_name: str) -> ABReport` - *Execute an A/B evaluation between baseline and candidate decision sets.*
+    - `async run_keyless_multi_turn_corpus(candidate_decisions: Optional[Dict[str, Dict[str, Any]]]) -> Dict[str, Any]` - *Run deterministic oracle evaluation across all golden fixtures without scripted self-grading.*
 - **Top-Level Functions**:
   - `get_default_golden_candidates() -> Dict[str, Dict[str, Any]]`: Golden candidate decisions that satisfy all scenario constraints 100%.
 

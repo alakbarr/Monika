@@ -1,3 +1,4 @@
+import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -75,7 +76,9 @@ async def invoke_text(model_name, settings, system_prompt, prompt, **role_kwargs
     usage = _attach_usage_capture(client)
     t0 = time.monotonic()
     try:
-        out = await client.generate(prompt, system=system_prompt)
+        timeout_s = float(role_kwargs.get("timeout_seconds", 120.0) or 120.0)
+        async with asyncio.timeout(timeout_s):
+            out = await client.generate(prompt, system=system_prompt)
         err = "Provider returned empty response (API call failed or quota exhausted)" if out is None else None
         return InvokeResult(
             model_name=model_name,
@@ -107,7 +110,9 @@ async def invoke_json(model_name, settings, system_prompt, prompt, schema, **rol
     usage = _attach_usage_capture(client)
     t0 = time.monotonic()
     try:
-        out = await client.classify_json(prompt, system_prompt=system_prompt, schema=schema)
+        timeout_s = float(role_kwargs.get("timeout_seconds", 120.0) or 120.0)
+        async with asyncio.timeout(timeout_s):
+            out = await client.classify_json(prompt, system_prompt=system_prompt, schema=schema)
         err = "Provider returned empty response (classification failed or quota exhausted)" if out is None else None
         return InvokeResult(
             model_name=model_name,
@@ -141,9 +146,15 @@ async def invoke_agent(
     usage = _attach_usage_capture(client)
     t0 = time.monotonic()
     try:
-        result = await client.run_agent(
-            session=session, system_prompt=system_prompt, user_message=user_message, tools=tools, stage_name=stage_name
-        )
+        timeout_s = float(role_kwargs.get("timeout_seconds", 300.0) or 300.0)
+        async with asyncio.timeout(timeout_s):
+            result = await client.run_agent(
+                session=session,
+                system_prompt=system_prompt,
+                user_message=user_message,
+                tools=tools,
+                stage_name=stage_name,
+            )
         elapsed = time.monotonic() - t0
         in_tok = (result.get("input_tokens") if isinstance(result, dict) else None) or usage.get("input_tokens", 0)
         out_tok = (result.get("output_tokens") if isinstance(result, dict) else None) or usage.get("output_tokens", 0)

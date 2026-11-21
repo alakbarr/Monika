@@ -12,7 +12,6 @@ Monitors prompt token footprints across stages and model revisions to detect:
 """
 
 import hashlib
-import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -34,6 +33,7 @@ class PromptSnapshot:
     timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     model: str = "unknown"
     role: str = ""
+    cached_tokens: int = 0
 
     @classmethod
     def from_prompts(
@@ -43,12 +43,19 @@ class PromptSnapshot:
         user_prompt: str,
         model: str = "unknown",
         role: str = "",
+        actual_input_tokens: Optional[int] = None,
+        cached_tokens: int = 0,
     ) -> "PromptSnapshot":
         sys_chars = len(system_prompt)
         user_chars = len(user_prompt)
-        # Approximate 1 token ~= 4 characters for English / code
-        sys_tokens = max(1, sys_chars // 4)
-        user_tokens = max(1, user_chars // 4)
+        # Use actual provider input_tokens when available; fallback to char estimate
+        if actual_input_tokens is not None and actual_input_tokens > 0:
+            total_chars = max(1, sys_chars + user_chars)
+            sys_tokens = max(1, int(actual_input_tokens * (sys_chars / total_chars)))
+            user_tokens = max(0, actual_input_tokens - sys_tokens)
+        else:
+            sys_tokens = max(1, sys_chars // 4)
+            user_tokens = max(1, user_chars // 4)
         h = hashlib.sha256(system_prompt.strip().encode("utf-8")).hexdigest()[:16]
 
         return cls(
@@ -60,6 +67,7 @@ class PromptSnapshot:
             user_prompt_tokens_est=user_tokens,
             model=model,
             role=role,
+            cached_tokens=max(0, int(cached_tokens or 0)),
         )
 
 

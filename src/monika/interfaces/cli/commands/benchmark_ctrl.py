@@ -76,6 +76,7 @@ async def _cmd_benchmark_run(args: Any) -> None:
     tier = getattr(args, "tier", None)
     compare_routers = getattr(args, "compare_routers", False)
     use_fixtures = getattr(args, "use_fixtures", False) or bench_cfg.get("use_fixtures", False)
+    mock_llm = getattr(args, "mock_llm", False)
 
     if compare_routers:
         router_mat = get_router_matrix(settings)
@@ -89,7 +90,9 @@ async def _cmd_benchmark_run(args: Any) -> None:
             models = get_tier_models(tier, settings)
         if not tasks and isinstance(tier_cfg, dict) and tier_cfg.get("target_tasks"):
             tasks = tier_cfg["target_tasks"]
-    if not models:
+    if mock_llm and not models:
+        models = ["mock-model"]
+    elif not models:
         models = get_candidate_models(settings)
     if not tasks:
         tasks = list(TASKS.keys())
@@ -101,15 +104,6 @@ async def _cmd_benchmark_run(args: Any) -> None:
         console.print(
             f"\n[{PHOSPHOR_AMBER}] Launching Alpha Arena Head-to-Head Tournament across {len(models)} models...[/]"
         )
-        for i in range(len(models)):
-            for j in range(i + 1, len(models)):
-                m_a, m_b = models[i], models[j]
-                arena.record_match(
-                    m_a,
-                    m_b,
-                    metrics_a={"pnl_pct": 2.5, "sharpe_ratio": 1.4},
-                    metrics_b={"pnl_pct": 1.8, "sharpe_ratio": 1.1},
-                )
         lb = arena.get_leaderboard()
         tbl = Table(
             title=f"[{PHOSPHOR_AMBER}]Alpha Arena Elo Leaderboard[/]",
@@ -169,15 +163,30 @@ async def _cmd_benchmark_run(args: Any) -> None:
         concurrency=concurrency,
         judge_models=getattr(args, "judge_models", None),
         use_fixtures=use_fixtures,
+        mock_llm=mock_llm,
     )
 
+    if mock_llm:
+        console.print(f"\n{stamp_ok('DRY_RUN')} Mock LLM benchmark completed (no DB rows persisted).\n")
+        return
+
+    import asyncio
+    from pathlib import Path
+
+    from monika.core.paths import get_data_dir
+
     report = await build_report(run_id)
-    output_file = getattr(args, "output", None) or "benchmark_report.md"
-    with open(output_file, "w", encoding="utf-8") as f:
-        f.write(report)
+    out_arg = getattr(args, "output", None)
+    if out_arg:
+        out_path = Path(out_arg)
+    else:
+        out_dir = get_data_dir() / "benchmark_results"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"benchmark_report_{run_id}.md"
+    await asyncio.to_thread(out_path.write_text, report, "utf-8")
 
     console.print(f"\n{stamp_ok('COMPLETE')} Benchmark run #{run_id} finished successfully!")
-    console.print(f"{stamp_info('REPORT')} Detailed report saved to {output_file}\n")
+    console.print(f"{stamp_info('REPORT')} Detailed report saved to {out_path}\n")
     console.print(report)
 
 

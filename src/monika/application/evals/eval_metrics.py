@@ -69,8 +69,10 @@ def compute_brier_score(decisions: List[DecisionEvaluation]) -> float:
     the scored/abstention counts so a zero-trade sample cannot masquerade as skill.
     """
     active = [d for d in decisions if (getattr(d, "decision", None) or "").upper() in ("BUY", "SELL")]
-    if not active:
+    if not decisions:
         return 0.0
+    if not active:
+        return 1.0  # Never award perfect 0.0 Brier score on 100% abstention
 
     total_sq_err = 0.0
     for d in active:

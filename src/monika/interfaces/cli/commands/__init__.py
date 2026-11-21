@@ -52,6 +52,9 @@ from monika.interfaces.cli.commands.inspect_ctrl import (
 from monika.interfaces.cli.commands.auth_ctrl import (
     handle_auth_command,
 )
+from monika.interfaces.cli.commands.eval_ctrl import (
+    _cmd_eval,
+)
 from monika.interfaces.cli.commands.parser import (
     MonikaArgumentParser,
     parse_args,

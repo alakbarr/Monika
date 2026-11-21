@@ -532,6 +532,23 @@ class GEPAEvolutionRunner:
             rolling_dd = max_dd
 
         days_since = 14
+        try:
+            from datetime import timezone
+
+            import monika.core.primitives.clock as clock
+            from monika.domain.ports.benchmark_repository import get_benchmark_repository_port
+
+            port = get_benchmark_repository_port(session)
+            ts_fn = getattr(port, "get_latest_evolution_timestamp", None) if port is not None else None
+            if ts_fn is not None:
+                last_ts = await ts_fn(target_component)
+                if last_ts is not None:
+                    now_dt = clock.now()
+                    if last_ts.tzinfo is None:
+                        last_ts = last_ts.replace(tzinfo=timezone.utc)
+                    days_since = max(0, (now_dt - last_ts).days)
+        except Exception as ts_err:
+            logger.debug(f"[GEPA] Evolution timestamp lookup failed (using fallback): {ts_err}")
 
         should_evolve, trigger_reason = self.evolver.check_evolution_triggers(
             closed_trades_count=closed_count,
