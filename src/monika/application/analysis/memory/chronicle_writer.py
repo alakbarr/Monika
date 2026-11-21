@@ -20,14 +20,12 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.models import FundamentalBrief, MarketChronicle, NewsItem
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import get_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.ChronicleWriter")
 
@@ -137,7 +135,7 @@ class ChronicleWriter:
                 return cat
         return None
 
-    async def maybe_record_news_event(self, session: AsyncSession, news_item: NewsItem) -> Optional[MarketChronicle]:
+    async def maybe_record_news_event(self, session: Any, news_item: Any) -> Optional[Any]:
         """
         Evaluasi apakah news_item layak dicatat ke dalam MarketChronicle.
         Hanya mencatat berita BREAKING atau HIGH yang memiliki signifikansi struktural.
@@ -157,17 +155,13 @@ class ChronicleWriter:
 
         # Cek apakah sudah ada chronicle serupa dalam 7 hari terakhir
         since = event_time - timedelta(days=7)
-        existing = (
-            (
-                await session.execute(
-                    select(MarketChronicle)
-                    .where(MarketChronicle.event_date >= since)
-                    .where(MarketChronicle.category == cat)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        mem_port = get_memory_store_port(session)
+        if mem_port is None:
+            return None
+        existing = [
+            SimpleNamespace(**r)
+            for r in await mem_port.list_chronicles(since=since, category=cat, include_ongoing=False)
+        ]
 
         for ex in existing:
             # Jaccard title match
@@ -181,26 +175,25 @@ class ChronicleWriter:
         severity = "critical" if news_item.impact == "BREAKING" else "high"
         narrative = (news_item.summary or news_item.title)[:400]
 
-        entry = MarketChronicle(
-            event_date=event_time,
-            category=cat,
-            headline=news_item.title[:300],
-            narrative=narrative,
-            currencies_affected=news_item.currency_tags or "MACRO",
-            severity=severity,
-            source_news_id=news_item.id,
-            is_ongoing=True,
-            created_at=now,
+        entry_dict = await mem_port.create_chronicle_entry(
+            {
+                "event_date": event_time,
+                "category": cat,
+                "headline": news_item.title[:300],
+                "narrative": narrative,
+                "currencies_affected": news_item.currency_tags or "MACRO",
+                "severity": severity,
+                "source_news_id": news_item.id,
+                "is_ongoing": True,
+                "created_at": now,
+            }
         )
-        session.add(entry)
-        await session.commit()
+        entry = SimpleNamespace(**entry_dict)
 
         logger.info(f"[ChronicleWriter] Recorded major macro event: [{cat.upper()}] {entry.headline[:60]}")
         return entry
 
-    async def maybe_record_regime_shift(
-        self, session: AsyncSession, brief: FundamentalBrief, prev_brief: Optional[FundamentalBrief]
-    ) -> Optional[MarketChronicle]:
+    async def maybe_record_regime_shift(self, session: Any, brief: Any, prev_brief: Optional[Any]) -> Optional[Any]:
         """
         Mencatat perubahan regime makro atau sentimen risiko signifikan antar brief Stage 1
         dengan proteksi hysteresis 12-jam dan auto-resolve event berumur > 7 hari.
@@ -209,83 +202,58 @@ class ChronicleWriter:
             return None
 
         now = clock.now()
+        mem_port = get_memory_store_port(session)
 
         # 1. Auto-resolve ongoing events (tactical news > 14d, policy > 30d)
-        # Structural verified regimes (without source_news_id) remain ongoing indefinitely.
-        try:
-            from sqlalchemy import update
-
-            tactical_cutoff = now - timedelta(days=14)
-            policy_cutoff = now - timedelta(days=30)
-            await session.execute(
-                update(MarketChronicle)
-                .where(
-                    MarketChronicle.is_ongoing == True,
-                    MarketChronicle.source_news_id.isnot(None),
-                    MarketChronicle.event_date < tactical_cutoff,
-                    MarketChronicle.category == "data_shock",
+        if mem_port is not None:
+            try:
+                await mem_port.auto_resolve_tactical_chronicles(
+                    now=now,
+                    tactical_cutoff=now - timedelta(days=14),
+                    policy_cutoff=now - timedelta(days=30),
                 )
-                .values(is_ongoing=False, resolved_at=now)
-            )
-            await session.execute(
-                update(MarketChronicle)
-                .where(
-                    MarketChronicle.is_ongoing == True,
-                    MarketChronicle.source_news_id.isnot(None),
-                    MarketChronicle.event_date < policy_cutoff,
-                    MarketChronicle.category == "policy_change",
-                )
-                .values(is_ongoing=False, resolved_at=now)
-            )
-        except Exception as e:
-            logger.debug(f"[ChronicleWriter] Auto-resolve ongoing error: {e}")
+            except Exception as e:
+                logger.debug(f"[ChronicleWriter] Auto-resolve ongoing error: {e}")
 
         curr_regime = getattr(brief, "macro_regime", "") or ""
         prev_regime = getattr(prev_brief, "macro_regime", "") or ""
         curr_risk = getattr(brief, "risk_sentiment", "") or ""
 
-        if curr_regime.lower() != prev_regime.lower() and curr_regime:
+        if curr_regime.lower() != prev_regime.lower() and curr_regime and mem_port is not None:
             # Check if identical regime shift was recorded within last 12 hours
-            recent_shift = None
+            recent_headline = None
             try:
-                res = await session.execute(
-                    select(MarketChronicle)
-                    .where(MarketChronicle.category == "regime_shift")
-                    .where(MarketChronicle.event_date >= now - timedelta(hours=12))
-                    .order_by(MarketChronicle.event_date.desc())
-                    .limit(1)
-                )
-                if hasattr(res, "scalar_one_or_none"):
-                    recent_shift = res.scalar_one_or_none()
-                    if asyncio.iscoroutine(recent_shift):
-                        recent_shift = await recent_shift
+                recent_headline = await mem_port.get_recent_regime_shift_headline(now - timedelta(hours=12))
             except Exception as e:
                 logger.debug(f"[ChronicleWriter] Error checking recent regime shift: {e}")
 
             headline = f"Macro Regime Shift: {prev_regime.upper()} -> {curr_regime.upper()}"
-            if recent_shift and getattr(recent_shift, "headline", None) == headline:
+            if recent_headline == headline:
                 logger.debug(f"[ChronicleWriter] Skipping duplicate regime shift: {headline}")
                 return None
 
-            entry = MarketChronicle(
-                event_date=brief.generated_at or now,
-                category="regime_shift",
-                headline=headline[:300],
-                narrative=f"System detected fundamental regime shift. Risk sentiment: {curr_risk.upper()}. Brief confidence: {brief.confidence or 0.0:.2f}",
-                currencies_affected="MACRO",
-                severity="high",
-                source_brief_id=brief.id,
-                is_ongoing=True,
-                created_at=now,
+            entry_dict = await mem_port.create_chronicle_entry(
+                {
+                    "event_date": brief.generated_at or now,
+                    "category": "regime_shift",
+                    "headline": headline[:300],
+                    "narrative": (
+                        f"System detected fundamental regime shift. Risk sentiment: {curr_risk.upper()}. "
+                        f"Brief confidence: {brief.confidence or 0.0:.2f}"
+                    ),
+                    "currencies_affected": "MACRO",
+                    "severity": "high",
+                    "source_brief_id": brief.id,
+                    "is_ongoing": True,
+                    "created_at": now,
+                }
             )
-            session.add(entry)
-            await session.commit()
             logger.info(f"[ChronicleWriter] Logged regime shift: {headline}")
-            return entry
+            return SimpleNamespace(**entry_dict)
 
         return None
 
-    async def sync_macro_reality_from_file(self, session: AsyncSession, file_path: Optional[str] = None) -> int:
+    async def sync_macro_reality_from_file(self, session: Any, file_path: Optional[str] = None) -> int:
         """
         Reads config/MACRO_REALITY.md (or specified file) and idempotently synchronizes
         verified structural macro regimes into the MarketChronicle table.
@@ -347,52 +315,20 @@ class ChronicleWriter:
             },
         ]
 
+        mem_port = get_memory_store_port(session)
         synced_count = 0
-        for reg in verified_regimes:
+        if mem_port is not None:
             try:
-                stmt = select(MarketChronicle).where(MarketChronicle.headline.ilike(f"%{reg['key_phrase']}%")).limit(1)
-                res = await session.execute(stmt)
-                existing = res.scalar_one_or_none()
-                if asyncio.iscoroutine(existing):
-                    existing = await existing
-
-                if existing:
-                    existing.headline = reg["headline"]
-                    existing.narrative = reg["narrative"]
-                    existing.currencies_affected = reg["currencies_affected"]
-                    existing.severity = reg["severity"]
-                    existing.is_ongoing = reg["is_ongoing"]
-                    existing.category = reg["category"]
-                    synced_count += 1
-                else:
-                    entry = MarketChronicle(
-                        event_date=reg["event_date"],
-                        category=reg["category"],
-                        headline=reg["headline"],
-                        narrative=reg["narrative"],
-                        currencies_affected=reg["currencies_affected"],
-                        severity=reg["severity"],
-                        is_ongoing=reg["is_ongoing"],
-                        created_at=now,
-                    )
-                    session.add(entry)
-                    synced_count += 1
+                synced_count = await mem_port.upsert_verified_regimes(verified_regimes, now)
+                logger.info(
+                    f"[ChronicleWriter] Synchronized {synced_count} verified macro reality regimes into MarketChronicle."
+                )
             except Exception as e:
-                logger.debug(f"[ChronicleWriter] Sync item error for {reg['headline']}: {e}")
-
-        try:
-            commit_res = session.commit()
-            if asyncio.iscoroutine(commit_res):
-                await commit_res
-            logger.info(
-                f"[ChronicleWriter] Synchronized {synced_count} verified macro reality regimes into MarketChronicle."
-            )
-        except Exception as e:
-            logger.debug(f"[ChronicleWriter] Commit error during macro reality sync: {e}")
+                logger.debug(f"[ChronicleWriter] Commit error during macro reality sync: {e}")
 
         return synced_count
 
-    async def seed_historical_macro_milestones(self, session: AsyncSession) -> int:
+    async def seed_historical_macro_milestones(self, session: Any) -> int:
         """Seed comprehensive 2022-2026 macro milestones on cold start."""
         milestones_path = resolve_config_path("historical_macro_milestones.json")
         if not milestones_path.exists():
@@ -401,57 +337,21 @@ class ChronicleWriter:
         try:
             raw_milestones = await asyncio.to_thread(milestones_path.read_text, encoding="utf-8")
             milestones = json.loads(raw_milestones)
-
-            inserted = 0
-            for item in milestones:
-                dt_str = item["event_date"]
-                if dt_str.endswith("Z"):
-                    dt_str = dt_str[:-1] + "+00:00"
-                dt = datetime.fromisoformat(dt_str)
-
-                exists_stmt = (
-                    select(MarketChronicle)
-                    .where(MarketChronicle.event_date == dt, MarketChronicle.headline == item["headline"])
-                    .limit(1)
-                )
-                res = await session.execute(exists_stmt)
-                existing = res.scalar_one_or_none()
-                if asyncio.iscoroutine(existing):
-                    existing = await existing
-
-                if not existing:
-                    entry = MarketChronicle(
-                        event_date=dt,
-                        category=item["category"],
-                        headline=item["headline"],
-                        narrative=item["narrative"],
-                        currencies_affected=item.get("currencies_affected", "MACRO"),
-                        severity=item.get("severity", "high"),
-                        is_ongoing=item.get("is_ongoing", False),
-                        created_at=clock.now(),
-                    )
-                    session.add(entry)
-                    inserted += 1
-
+            mem_port = get_memory_store_port(session)
+            inserted = await mem_port.seed_historical_chronicles(milestones, clock.now()) if mem_port is not None else 0
             if inserted > 0:
-                commit_res = session.commit()
-                if asyncio.iscoroutine(commit_res):
-                    await commit_res
                 logger.info(f"[ChronicleWriter] Seeded {inserted} historical macro milestones (2022-2026).")
             return inserted
         except Exception as e:
             logger.warning(f"[ChronicleWriter] Failed to seed historical milestones: {e}")
             return 0
 
-    async def seed_bootstrap_chronicles_if_empty(self, session: AsyncSession) -> int:
+    async def seed_bootstrap_chronicles_if_empty(self, session: Any) -> int:
         """Seed initial structural macro anchors if the MarketChronicle table is empty."""
         try:
-            from sqlalchemy import func
-
-            count_res = await session.execute(select(func.count(MarketChronicle.id)))
-            count = count_res.scalar_one()
-            if asyncio.iscoroutine(count):
-                count = await count
+            mem_port = get_memory_store_port(session)
+            if mem_port is not None:
+                await mem_port.count_chronicles()
 
             # Always ensure macro reality and historical milestones are seeded
             sync_res = await self.sync_macro_reality_from_file(session)
@@ -461,26 +361,19 @@ class ChronicleWriter:
             logger.warning(f"[ChronicleWriter] Failed to seed bootstrap chronicles (non-fatal): {e}")
             return 0
 
-    async def get_chronicle_context(self, session: AsyncSession, days_back: int = 30, limit: int = 12) -> str:
+    async def get_chronicle_context(self, session: Any, days_back: int = 30, limit: int = 12) -> str:
         """
         Mengambil ringkasan kronologi peristiwa makro penting untuk prompt LLM Stage 1 dan Stage 2.
         Menyertakan SEMUA ongoing structural events (perang, pimpinan bank sentral baru, rezim aktif)
         tanpa batasan hari, ditambah milestone penting terbaru dalam 'days_back'.
         """
-        from sqlalchemy import or_
-
         since = clock.now() - timedelta(days=days_back)
-        query = (
-            select(MarketChronicle)
-            .where(or_(MarketChronicle.is_ongoing == True, MarketChronicle.event_date >= since))
-            .order_by(MarketChronicle.is_ongoing.desc(), MarketChronicle.event_date.desc())
-            .limit(limit + 4)
-        )
-        chronicles = (await session.execute(query)).scalars().all()
-
-        if not chronicles:
+        mem_port = get_memory_store_port(session)
+        raw = await mem_port.list_chronicles(since=since, limit=limit + 4) if mem_port is not None else []
+        if not raw and mem_port is not None:
             await self.seed_bootstrap_chronicles_if_empty(session)
-            chronicles = (await session.execute(query)).scalars().all()
+            raw = await mem_port.list_chronicles(since=since, limit=limit + 4)
+        chronicles = [SimpleNamespace(**r) for r in raw]
 
         if not chronicles:
             return "• No extraordinary structural macro milestones recorded in the past 30 days."
@@ -502,9 +395,7 @@ class ChronicleWriter:
 
         return "\n".join(lines)
 
-    async def get_chronicle_for_symbol(
-        self, session: AsyncSession, symbol: str, days_back: int = 30, limit: int = 6
-    ) -> str:
+    async def get_chronicle_for_symbol(self, session: Any, symbol: str, days_back: int = 30, limit: int = 6) -> str:
         """Fetch ongoing and recent macro chronicles relevant to a specific currency pair/asset."""
         from monika.application.agent.harness.anti_slop_gate import smart_distill_text
         from monika.application.protocol.context_coherence import get_base_quote_tags
@@ -514,19 +405,13 @@ class ChronicleWriter:
         currencies.append("MACRO")
         currencies.append(symbol)
 
-        from sqlalchemy import or_
-
         since = datetime.now(timezone.utc) - timedelta(days=days_back)
-        query = (
-            select(MarketChronicle)
-            .where(or_(MarketChronicle.is_ongoing == True, MarketChronicle.event_date >= since))
-            .order_by(MarketChronicle.is_ongoing.desc(), MarketChronicle.event_date.desc(), MarketChronicle.id.asc())
-            .limit(limit * 2)
-        )
-        chronicles = (await session.execute(query)).scalars().all()
-        if not chronicles:
+        mem_port = get_memory_store_port(session)
+        raw = await mem_port.list_chronicles(since=since, limit=limit * 2) if mem_port is not None else []
+        if not raw and mem_port is not None:
             await self.seed_bootstrap_chronicles_if_empty(session)
-            chronicles = (await session.execute(query)).scalars().all()
+            raw = await mem_port.list_chronicles(since=since, limit=limit * 2)
+        chronicles = [SimpleNamespace(**r) for r in raw]
 
         matched = []
         for c in chronicles:
@@ -550,24 +435,18 @@ class ChronicleWriter:
         return "\n".join(lines)
 
     async def get_condensed_chronicle_bullets(
-        self, session: AsyncSession, symbol: Optional[str] = None, days_back: int = 30, limit: int = 5
+        self, session: Any, symbol: Optional[str] = None, days_back: int = 30, limit: int = 5
     ) -> str:
         """Fetch ultra-compact (~120 token) bullet points of active structural macro events.
         Ideal for injecting into debate analysts, judges, and domain specialists.
         """
-        from sqlalchemy import or_
-
         since = datetime.now(timezone.utc) - timedelta(days=days_back)
-        query = (
-            select(MarketChronicle)
-            .where(or_(MarketChronicle.is_ongoing == True, MarketChronicle.event_date >= since))
-            .order_by(MarketChronicle.is_ongoing.desc(), MarketChronicle.event_date.desc(), MarketChronicle.id.asc())
-            .limit(limit * 2)
-        )
-        chronicles = (await session.execute(query)).scalars().all()
-        if not chronicles:
+        mem_port = get_memory_store_port(session)
+        raw = await mem_port.list_chronicles(since=since, limit=limit * 2) if mem_port is not None else []
+        if not raw and mem_port is not None:
             await self.seed_bootstrap_chronicles_if_empty(session)
-            chronicles = (await session.execute(query)).scalars().all()
+            raw = await mem_port.list_chronicles(since=since, limit=limit * 2)
+        chronicles = [SimpleNamespace(**r) for r in raw]
 
         if not chronicles:
             return ""
@@ -600,16 +479,12 @@ class ChronicleWriter:
 
         return "\n".join(bullets)
 
-    async def get_macro_state_summary(self, session: AsyncSession) -> str:
+    async def get_macro_state_summary(self, session: Any) -> str:
         """Fetch ultra-compact 1-line tag of ongoing geopolitical & institutional macro states for Layer 1."""
         try:
-            query = (
-                select(MarketChronicle)
-                .where(MarketChronicle.is_ongoing == True)
-                .order_by(MarketChronicle.event_date.desc(), MarketChronicle.id.asc())
-                .limit(3)
-            )
-            ongoing = (await session.execute(query)).scalars().all()
+            mem_port = get_memory_store_port(session)
+            raw = await mem_port.list_chronicles(ongoing_only=True, limit=3) if mem_port is not None else []
+            ongoing = [SimpleNamespace(**r) for r in raw]
             if not ongoing:
                 return ""
             tags = [f"[{c.category.upper()}: {c.headline.strip()[:60]}]" for c in ongoing]
@@ -618,7 +493,7 @@ class ChronicleWriter:
             return ""
 
     async def maintain_weekly_chronicle_consolidation(
-        self, session: AsyncSession, force: bool = False, as_of: Optional[datetime] = None
+        self, session: Any, force: bool = False, as_of: Optional[datetime] = None
     ) -> Dict[str, Any]:
         """
         Executes cognitive memory consolidation (Monday morning schedule):
@@ -637,9 +512,7 @@ class ChronicleWriter:
             logger.warning(f"[ChronicleWriter] Weekly consolidation error: {e}")
             return {"status": "error", "error": str(e)}
 
-    async def maintain_chronicle_lifecycle(
-        self, session: AsyncSession, as_of: Optional[datetime] = None
-    ) -> Dict[str, Any]:
+    async def maintain_chronicle_lifecycle(self, session: Any, as_of: Optional[datetime] = None) -> Dict[str, Any]:
         """
         Routine maintenance lifecycle called by database cleanup (cleanup.py):
         1. Executes weekly consolidation if it is Monday morning.
@@ -650,18 +523,12 @@ class ChronicleWriter:
 
         # Tactical auto-resolve for active buffer items older than 14 days
         try:
-            from sqlalchemy import update
-
-            cutoff = now - timedelta(days=14)
-            await session.execute(
-                update(MarketChronicle)
-                .where(
-                    MarketChronicle.is_ongoing == True,
-                    MarketChronicle.source_news_id.isnot(None),
-                    MarketChronicle.event_date < cutoff,
+            mem_port = get_memory_store_port(session)
+            if mem_port is not None:
+                await mem_port.auto_resolve_tactical_chronicles(
+                    now=now,
+                    tactical_cutoff=now - timedelta(days=14),
                 )
-                .values(is_ongoing=False, resolved_at=now)
-            )
         except Exception as e:
             logger.debug(f"[ChronicleWriter] Routine tactical auto-resolve non-fatal error: {e}")
 

@@ -22,15 +22,14 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.models import MarketChronicle
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.ChronicleCurator")
 
@@ -92,7 +91,7 @@ class ChronicleCurator:
             logger.warning(f"[ChronicleCurator] Failed to load macro_chronicle_curator client: {e}")
             self._client = None
 
-    async def consolidate_matured_tactical_events(self, session: AsyncSession, force: bool = False) -> Dict[str, Any]:
+    async def consolidate_matured_tactical_events(self, session: Any, force: bool = False) -> Dict[str, Any]:
         """
         Executes weekly cognitive consolidation on Monday mornings:
         1. Selects tactical entries older than 30 days (source_news_id IS NOT NULL).
@@ -106,31 +105,20 @@ class ChronicleCurator:
         if not force and now.weekday() != 0:
             return {"status": "skipped", "reason": "Weekly consolidation scheduled only for Monday morning."}
 
-        # 1. Fetch tactical news older than 30 days
         cutoff_date = now - timedelta(days=30)
-        tactical_stmt = (
-            select(MarketChronicle)
-            .where(
-                MarketChronicle.source_news_id.isnot(None),
-                MarketChronicle.event_date <= cutoff_date,
-            )
-            .order_by(MarketChronicle.event_date.asc())
+        mem_port = get_memory_store_port(session)
+        inputs = (
+            await mem_port.get_chronicle_curation_inputs(cutoff_date)
+            if mem_port is not None
+            else {"tactical": [], "permanent": []}
         )
-        tactical_res = await session.execute(tactical_stmt)
-        tactical_events = tactical_res.scalars().all()
+        tactical_events = [SimpleNamespace(**r) for r in inputs.get("tactical", [])]
 
         if not tactical_events:
             logger.info("[ChronicleCurator] No matured tactical events (> 30 days) to consolidate.")
             return {"status": "noop", "matured_count": 0}
 
-        # 2. Fetch permanent structural regimes & milestones
-        permanent_stmt = (
-            select(MarketChronicle)
-            .where(MarketChronicle.source_news_id.is_(None))
-            .order_by(MarketChronicle.is_ongoing.desc(), MarketChronicle.event_date.desc())
-        )
-        permanent_res = await session.execute(permanent_stmt)
-        permanent_regimes = permanent_res.scalars().all()
+        permanent_regimes = [SimpleNamespace(**r) for r in inputs.get("permanent", [])]
 
         logger.info(
             f"[ChronicleCurator] Found {len(tactical_events)} matured tactical events and "
@@ -150,7 +138,7 @@ class ChronicleCurator:
         return {"status": "success", "stats": applied_stats}
 
     async def _run_llm_synthesis(
-        self, permanent_regimes: Sequence[MarketChronicle], tactical_events: Sequence[MarketChronicle]
+        self, permanent_regimes: Sequence[Any], tactical_events: Sequence[Any]
     ) -> Optional[WeeklyConsolidationOutput]:
         """Calls macro_chronicle_curator task role with structured prompt."""
         if not self._client:
@@ -226,7 +214,7 @@ Return your response in valid JSON matching the WeeklyConsolidationOutput schema
             return None
 
     def _deterministic_fallback_synthesis(
-        self, permanent_regimes: Sequence[MarketChronicle], tactical_events: Sequence[MarketChronicle]
+        self, permanent_regimes: Sequence[Any], tactical_events: Sequence[Any]
     ) -> WeeklyConsolidationOutput:
         """Deterministic safety net ensuring zero crash in offline mode."""
         from collections import defaultdict
@@ -296,30 +284,26 @@ Return your response in valid JSON matching the WeeklyConsolidationOutput schema
 
     async def _apply_consolidation_decisions(
         self,
-        session: AsyncSession,
+        session: Any,
         decision: WeeklyConsolidationOutput,
-        tactical_events: Sequence[MarketChronicle],
+        tactical_events: Sequence[Any],
     ) -> Dict[str, int]:
         """Applies the consolidation decisions to the database transactionally."""
-        merged_count = 0
-        created_count = 0
-        retired_count = 0
         now = clock.now()
+        merges: List[Dict[str, Any]] = []
+        creates: List[Dict[str, Any]] = []
 
         for prop in decision.proposals:
             if prop.action == ActionDecision.MERGE and prop.target_existing_chronicle_id:
-                # Update existing regime
-                regime = await session.get(MarketChronicle, prop.target_existing_chronicle_id)
-                if regime:
-                    if prop.headline and len(prop.headline) > 10:
-                        regime.headline = prop.headline[:300]
-                    regime.narrative = prop.narrative
-                    regime.is_ongoing = prop.is_ongoing
-                    if not prop.is_ongoing and not regime.resolved_at:
-                        regime.resolved_at = now
-                    merged_count += 1
+                merges.append(
+                    {
+                        "id": prop.target_existing_chronicle_id,
+                        "headline": prop.headline,
+                        "narrative": prop.narrative,
+                        "is_ongoing": prop.is_ongoing,
+                    }
+                )
             elif prop.action == ActionDecision.CREATE_NEW:
-                # Promote to permanent milestone
                 try:
                     dt_str = prop.event_date
                     if dt_str.endswith("Z"):
@@ -328,39 +312,35 @@ Return your response in valid JSON matching the WeeklyConsolidationOutput schema
                 except Exception:
                     ev_date = now - timedelta(days=31)
 
-                new_entry = MarketChronicle(
-                    event_date=ev_date,
-                    category=prop.category,
-                    headline=prop.headline[:300],
-                    narrative=prop.narrative,
-                    currencies_affected=prop.currencies_affected or "MACRO",
-                    severity=prop.severity,
-                    source_news_id=None,  # Permanent seed marker
-                    is_ongoing=prop.is_ongoing,
-                    resolved_at=None if prop.is_ongoing else ev_date,
-                    created_at=now,
+                creates.append(
+                    {
+                        "event_date": ev_date,
+                        "category": prop.category,
+                        "headline": prop.headline[:300],
+                        "narrative": prop.narrative,
+                        "currencies_affected": prop.currencies_affected or "MACRO",
+                        "severity": prop.severity,
+                        "source_news_id": None,
+                        "is_ongoing": prop.is_ongoing,
+                        "resolved_at": None if prop.is_ongoing else ev_date,
+                        "created_at": now,
+                    }
                 )
-                session.add(new_entry)
-                created_count += 1
 
-        # Delete processed tactical items from market_chronicle
         ids_to_retire = list(set(decision.processed_tactical_ids or [t.id for t in tactical_events]))
-        if ids_to_retire:
-            del_stmt = (
-                delete(MarketChronicle)
-                .where(MarketChronicle.id.in_(ids_to_retire))
-                .where(MarketChronicle.source_news_id.isnot(None))
+        mem_port = get_memory_store_port(session)
+        stats = (
+            await mem_port.apply_chronicle_curation(
+                merges=merges,
+                creates=creates,
+                retire_ids=ids_to_retire,
+                now=now,
             )
-            await session.execute(del_stmt)
-            retired_count = len(ids_to_retire)
-
-        await session.commit()
-        logger.info(
-            f"[ChronicleCurator] Consolidation complete: {merged_count} merged, "
-            f"{created_count} new milestones promoted, {retired_count} tactical items retired."
+            if mem_port is not None
+            else {"merged": 0, "created": 0, "retired": 0}
         )
-        return {
-            "merged": merged_count,
-            "created": created_count,
-            "retired": retired_count,
-        }
+        logger.info(
+            f"[ChronicleCurator] Consolidation complete: {stats['merged']} merged, "
+            f"{stats['created']} new milestones promoted, {stats['retired']} tactical items retired."
+        )
+        return stats

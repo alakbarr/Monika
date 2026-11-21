@@ -3,11 +3,18 @@ import json
 import logging
 from typing import Any, Dict, Union
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.tool_executor import ToolExecutor
-from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.runtime_ports import (
+    compress_tool_payload,
+    fetch_crypto_orderbook_snapshot,
+    fetch_gold_physical_radar,
+    get_brent_crude_price,
+    get_data_feed_circuit_breaker,
+    get_prompt_compressor_factory,
+    get_sovereign_yield_spreads,
+)
 
 logger = logging.getLogger("TradingAgent.Stage1Prefetcher")
 
@@ -106,7 +113,7 @@ class Stage1DataBundler:
         "XTIUSD",
     )
 
-    def __init__(self, session: AsyncSession, settings: dict):
+    def __init__(self, session: Any, settings: dict):
         self.session = session
         self.settings = settings
         self.executor = ToolExecutor(session, settings)
@@ -224,9 +231,7 @@ class Stage1DataBundler:
 
         # Extra parallel zero-browser real-time feeds
         async def _fetch_crypto_depth():
-            from monika.infrastructure.data_ingestion.sources.crypto_orderbook_depth import CryptoOrderbookDepth
-
-            snap = await CryptoOrderbookDepth.fetch_snapshot("BTCUSD")
+            snap = await fetch_crypto_orderbook_snapshot("BTCUSD")
             return (
                 {
                     "exchange": snap.exchange,
@@ -241,26 +246,24 @@ class Stage1DataBundler:
             )
 
         async def _fetch_sovereign_spreads():
-            from monika.infrastructure.data_ingestion.sources.sovereign_yield_spreads import SovereignYieldSpreads
-
-            return await SovereignYieldSpreads.get_spreads(session=self.session)
+            return await get_sovereign_yield_spreads(session=self.session)
 
         async def _fetch_gold_radar():
-            from monika.infrastructure.data_ingestion.sources.gold_physical_radar import GoldPhysicalRadar
-
-            radar = await GoldPhysicalRadar.fetch_radar()
-            return {
-                "is_available": radar.is_available,
-                "flow_bias": radar.institutional_flow_bias,
-                "gld_change_pct": radar.gld_1d_change_pct,
-                "conviction": radar.xau_sentiment_conviction,
-                "summary": radar.summary,
-            }
+            radar = await fetch_gold_physical_radar()
+            return (
+                {
+                    "is_available": radar.is_available,
+                    "flow_bias": radar.institutional_flow_bias,
+                    "gld_change_pct": radar.gld_1d_change_pct,
+                    "conviction": radar.xau_sentiment_conviction,
+                    "summary": radar.summary,
+                }
+                if radar is not None
+                else {"is_available": False}
+            )
 
         async def _fetch_brent_crude():
-            from monika.infrastructure.data_ingestion.sources.brent_yfinance import get_brent_price
-
-            price = await get_brent_price()
+            price = await get_brent_crude_price()
             return {"brent_price": price, "is_available": price is not None}
 
         tasks["crypto_l2_depth"] = _fetch_crypto_depth()
@@ -268,7 +271,7 @@ class Stage1DataBundler:
         tasks["gold_physical_radar"] = _fetch_gold_radar()
         tasks["brent_crude"] = _fetch_brent_crude()
 
-        # Execute tasks sequentially to prevent AsyncSession concurrency issues
+        # Execute tasks sequentially to prevent Any concurrency issues
         bundled_data = {}
         for key, coro in tasks.items():
             try:
@@ -434,15 +437,12 @@ class Stage1DataBundler:
                 else:
                     # Attempt dynamic median query from recent treasury yields if available
                     try:
-                        from monika.infrastructure.database.models import TreasuryYield
-
-                        stmt = (
-                            select(TreasuryYield.yield_percent)
-                            .where(TreasuryYield.tenor.in_(["10Y_INFLATION", "T10YIE"]))
-                            .order_by(TreasuryYield.date.desc())
-                            .limit(30)
+                        macro_port = get_macro_data_port(self.session)
+                        recent_vals = (
+                            await macro_port.get_treasury_yield_values(["10Y_INFLATION", "T10YIE"], limit=30)
+                            if macro_port is not None
+                            else []
                         )
-                        recent_vals = (await self.session.execute(stmt)).scalars().all()
                         if recent_vals and len(recent_vals) > 0:
                             import statistics
 
@@ -484,7 +484,6 @@ class Stage1DataBundler:
         # Compute unified multi-source aggregated sentiment across traded symbols
         try:
             from monika.application.analysis.prefetch.sentiment_aggregator import SentimentAggregator
-            from monika.infrastructure.database.models import SystemConfig
 
             aggregator = SentimentAggregator(self.settings)
             cot_signals = bundled_data.get("cot_signals", {})
@@ -494,27 +493,16 @@ class Stage1DataBundler:
             # Extract latest retail positioning from SystemConfig
             retail_sentiment_map = {}
             try:
-                cfg_rows = (
-                    (
-                        await self.session.execute(
-                            select(SystemConfig).where(
-                                SystemConfig.key.in_(
-                                    [
-                                        "myfxbook_sentiment_latest",
-                                        "fxssi_sentiment_latest",
-                                        "binance_sentiment_latest",
-                                    ]
-                                )
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                for row in cfg_rows:
-                    if row.value:
+                data_port = get_analysis_data_port(self.session)
+                for cfg_key in (
+                    "myfxbook_sentiment_latest",
+                    "fxssi_sentiment_latest",
+                    "binance_sentiment_latest",
+                ):
+                    raw_val = await data_port.get_system_config(cfg_key) if data_port is not None else None
+                    if raw_val:
                         try:
-                            val_dict = json.loads(row.value)
+                            val_dict = json.loads(raw_val)
                             if isinstance(val_dict, dict):
                                 ratios = val_dict.get("ratios") or val_dict.get("positions") or {}
                                 if isinstance(ratios, dict):
@@ -570,30 +558,29 @@ class Stage1DataBundler:
 
         # Update DataFeedCircuitBreaker heartbeats and evaluate critical feeds
         try:
-            from monika.infrastructure.data_ingestion.sources.circuit_breaker import get_data_feed_circuit_breaker
-
             breaker = get_data_feed_circuit_breaker()
-            ec_data = bundled_data.get("economic_calendar")
-            if ec_data and isinstance(ec_data, dict) and "error" not in ec_data and ec_data.get("events"):
-                breaker.record_feed_heartbeat("economic_calendar")
-            ty_data = bundled_data.get("treasury_yields")
-            if ty_data and isinstance(ty_data, dict) and "error" not in ty_data:
-                breaker.record_feed_heartbeat("fred")
-            nd_data = bundled_data.get("news_digest")
-            if (
-                nd_data
-                and isinstance(nd_data, dict)
-                and "error" not in nd_data
-                and (nd_data.get("items") or nd_data.get("digest"))
-            ):
-                breaker.record_feed_heartbeat("finnhub")
+            if breaker is not None:
+                ec_data = bundled_data.get("economic_calendar")
+                if ec_data and isinstance(ec_data, dict) and "error" not in ec_data and ec_data.get("events"):
+                    breaker.record_feed_heartbeat("economic_calendar")
+                ty_data = bundled_data.get("treasury_yields")
+                if ty_data and isinstance(ty_data, dict) and "error" not in ty_data:
+                    breaker.record_feed_heartbeat("fred")
+                nd_data = bundled_data.get("news_digest")
+                if (
+                    nd_data
+                    and isinstance(nd_data, dict)
+                    and "error" not in nd_data
+                    and (nd_data.get("items") or nd_data.get("digest"))
+                ):
+                    breaker.record_feed_heartbeat("finnhub")
 
-            eval_res = breaker.evaluate_all_feeds(auto_trip=False)
-            bundled_data["circuit_breaker_status"] = eval_res
-            if breaker.is_tripped():
-                logger.warning(
-                    f"[Stage1DataBundler] Data feed circuit breaker is TRIPPED: {breaker.get_tripped_feeds()}"
-                )
+                eval_res = breaker.evaluate_all_feeds(auto_trip=False)
+                bundled_data["circuit_breaker_status"] = eval_res
+                if breaker.is_tripped():
+                    logger.warning(
+                        f"[Stage1DataBundler] Data feed circuit breaker is TRIPPED: {breaker.get_tripped_feeds()}"
+                    )
         except Exception as cb_err:
             logger.debug(f"Circuit breaker prefetch check non-fatal error: {cb_err}")
 
@@ -731,10 +718,10 @@ class Stage1DataBundler:
         compressed = compress_tool_payload(data)
         if isinstance(compressed, (str, dict)):
             try:
-                from monika.infrastructure.llm.prompt_compressor import PromptBundleCompressor as ContextCompressor
-
-                compressor = ContextCompressor(self.settings)
-                return compressor.compress_stage1_bundle(compressed, max_tokens=6000)
+                compressor_cls = get_prompt_compressor_factory()
+                if compressor_cls is not None:
+                    compressor = compressor_cls(self.settings)
+                    return compressor.compress_stage1_bundle(compressed, max_tokens=6000)
             except Exception:
                 pass
         return json.dumps(compressed, default=str)

@@ -164,18 +164,19 @@ class AlphaArenaTournament:
 async def persist_tournament_leaderboard(tournament: AlphaArenaTournament, session) -> None:
     """Persists tournament Elo standings to SystemConfig for runtime routing."""
     import json
+
     import monika.core.primitives.clock as clock
-    from monika.infrastructure.database.models import SystemConfig
+    from monika.domain.ports.analysis_repository import get_analysis_data_port
 
     leaderboard = tournament.get_leaderboard()
     now_str = clock.now().isoformat()
     payload = json.dumps({"updated_at": now_str, "standings": leaderboard})
-    await SystemConfig.upsert(
-        session,
-        key="alpha_arena_leaderboard",
-        value=payload,
-        description="Alpha Arena Head-to-Head Tournament Elo Standings",
-    )
+    port = get_analysis_data_port(session)
+    if port is not None:
+        await port.upsert_system_config(
+            key="alpha_arena_leaderboard",
+            value=payload,
+        )
 
     try:
         from monika.core.paths import get_data_dir
@@ -190,15 +191,15 @@ async def persist_tournament_leaderboard(tournament: AlphaArenaTournament, sessi
 async def load_arena_leaderboard(session) -> List[Dict[str, Any]]:
     """Loads current tournament Elo standings from SystemConfig."""
     import json
-    from sqlalchemy import select
-    from monika.infrastructure.database.models import SystemConfig
 
-    stmt = select(SystemConfig).where(SystemConfig.key == "alpha_arena_leaderboard")
-    cfg = (await session.execute(stmt)).scalars().first()
-    if not cfg or not cfg.value:
+    from monika.domain.ports.analysis_repository import get_analysis_data_port
+
+    port = get_analysis_data_port(session)
+    val = await port.get_system_config("alpha_arena_leaderboard") if port is not None else None
+    if not val:
         return []
     try:
-        data = json.loads(cfg.value)
+        data = json.loads(val)
         return data.get("standings", [])
     except Exception:
         return []

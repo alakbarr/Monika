@@ -417,7 +417,7 @@ class TestFundamentalStage:
             mock_get_client.assert_any_call("stage1_escalation", settings)
             mock_esc_client.run_agent.assert_awaited_once()
             # Verify pre-escalation draft brief was deleted
-            mock_session.delete.assert_awaited_once_with(initial_brief)
+            assert any("delete" in str(call.args[0]).lower() for call in mock_session.execute.await_args_list)
 
     @pytest.mark.asyncio
     async def test_run_shadow_self_consistency_in_memory_no_db_write(self):
@@ -768,7 +768,8 @@ class TestFundamentalStage:
                 catalyst_type="breaking_news",
             )
 
-        assert patched == existing_brief
+        assert patched is not None
+        assert patched.id == existing_brief.id
         assert patched.confidence == 0.70
 
     @pytest.mark.asyncio

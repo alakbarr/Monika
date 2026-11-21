@@ -2,10 +2,11 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from monika.infrastructure.providers.base_provider import BaseLLMClient
-from monika.infrastructure.providers.llm_factory import create_client
-
-from monika.infrastructure.providers.runtime_model_registry import make_role_config
+from monika.domain.ports.runtime_ports import (
+    create_llm_client as create_client,
+    get_db_session_scope,
+    make_role_config,
+)
 
 
 @dataclass
@@ -22,7 +23,7 @@ class InvokeResult:
     extra: dict = field(default_factory=dict)
 
 
-def _attach_usage_capture(client: BaseLLMClient) -> dict:
+def _attach_usage_capture(client: Any) -> dict:
     """generate()/classify_json()/run_agent() semuanya memanggil
     self._save_token_usage(...) secara internal -- kita intercept di sini
     supaya dapat token count TANPA menulis ke TokenUsageLog produksi."""
@@ -65,7 +66,7 @@ def _attach_usage_capture(client: BaseLLMClient) -> dict:
     return usage
 
 
-def make_client(model_name: str, settings: dict, **role_kwargs) -> BaseLLMClient:
+def make_client(model_name: str, settings: dict, **role_kwargs) -> Any:
     return create_client(model_name, settings, make_role_config(**role_kwargs))
 
 
@@ -223,10 +224,8 @@ async def invoke_chat(model_name, settings, system_prompt, history, message, too
                 "(run_tool_agent/generate_with_tools/generate_content/generate)."
             )
 
-        from monika.infrastructure.database.db import get_session
-
         if tools:
-            async with get_session() as db_session:
+            async with get_db_session_scope() as db_session:
                 tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_name)
                 harness = UnifiedAgentLoop(
                     llm_client=client,

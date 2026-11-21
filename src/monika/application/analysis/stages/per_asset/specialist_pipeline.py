@@ -9,9 +9,6 @@ import sys
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 
 
@@ -27,7 +24,13 @@ from monika.application.analysis.stages.per_asset.context_builder import (
 from monika.application.analysis.stages.per_asset.specialist_council import (
     compute_specialist_consensus_summary,
 )
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.runtime_ports import (
+    clamp_thinking_budget_to_answer_room,
+    extract_and_parse_json,
+    get_adaptive_thinking_allocator_cls,
+    get_client_for_task,
+)
 
 logger = logging.getLogger("TradingAgent.PerAsset.SpecialistPipeline")
 
@@ -186,7 +189,7 @@ class SpecialistPipelineMixin:
 
     async def _execute_specialist_debate_pipeline(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         raw_bundle_data: dict,
     ) -> tuple[str, dict, dict, dict]:
@@ -201,10 +204,7 @@ class SpecialistPipelineMixin:
             sent_client = get_client_for_task("specialist_sentiment", self.settings)
             macro_client = get_client_for_task("specialist_macro", self.settings)
 
-            from monika.infrastructure.llm.adaptive_thinking import (
-                PerSymbolAdaptiveThinkingAllocator,
-                clamp_thinking_budget_to_answer_room,
-            )
+            alloc_cls = get_adaptive_thinking_allocator_cls()
 
             # Configure domain specialist reasoning tokens and tag symbol for context isolation
             for role_name, sc in (
@@ -215,8 +215,8 @@ class SpecialistPipelineMixin:
                 if sc:
                     sc.symbol = symbol
                     sc_thinking = getattr(sc, "thinking_level", None)
-                    if sc_thinking and str(sc_thinking).lower() not in ("none", "off"):
-                        target_budget = PerSymbolAdaptiveThinkingAllocator.get_thinking_budget_for_task(
+                    if sc_thinking and str(sc_thinking).lower() not in ("none", "off") and alloc_cls is not None:
+                        target_budget = alloc_cls.get_thinking_budget_for_task(
                             role_name,
                             symbol=symbol,
                             context=raw_bundle_data if isinstance(raw_bundle_data, dict) else None,
@@ -246,38 +246,21 @@ class SpecialistPipelineMixin:
                 except Exception:
                     pass
 
+            data_port = get_analysis_data_port(session)
             if isinstance(raw_bundle_data, dict) and "user_market_intel" not in raw_bundle_data:
                 try:
-                    from sqlalchemy import or_
-
-                    from monika.infrastructure.database.models import UserMarketIntel
-
                     now_intel = _get_clock().now()
                     intel_rows = (
-                        (
-                            await session.execute(
-                                select(UserMarketIntel)
-                                .where(
-                                    UserMarketIntel.is_active == True,
-                                    or_(UserMarketIntel.expires_at.is_(None), UserMarketIntel.expires_at > now_intel),
-                                )
-                                .order_by(UserMarketIntel.created_at.desc())
-                            )
-                        )
-                        .scalars()
-                        .all()
+                        await data_port.get_active_user_market_intel(now_intel) if data_port is not None else []
                     )
                     rel_bullets = []
                     sym_clean = symbol.upper().replace("/", "")
                     for r in intel_rows:
-                        aff_list = (
-                            r.affected_symbols_list
-                            if hasattr(r, "affected_symbols_list")
-                            else ([s.strip() for s in (r.affected_symbols or "").split(",") if s.strip()])
-                        )
-                        aff = [s.upper().replace("/", "") for s in aff_list]
+                        aff = [s.upper().replace("/", "") for s in r.get("affected_symbols_list", [])]
                         if not aff or "ALL" in aff or sym_clean in aff:
-                            rel_bullets.append(f"[{r.intel_type.upper()} - {r.directive}]: {r.title} — {r.summary}")
+                            rel_bullets.append(
+                                f"[{str(r.get('intel_type', '')).upper()} - {r.get('directive', '')}]: {r.get('title', '')} — {r.get('summary', '')}"
+                            )
                     if rel_bullets:
                         raw_bundle_data["user_market_intel"] = rel_bullets
                 except Exception:
@@ -347,7 +330,6 @@ class SpecialistPipelineMixin:
             async def run_specialist_with_schema(client, role_desc, data_view, *, spec_task_role: str = ""):
                 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
                 from monika.core.config.role_profiles import ROLE_CAPABILITY_PROFILES, resolve_canonical_task_role
-                from monika.infrastructure.providers.base_provider import extract_and_parse_json
 
                 target_header = f"[TARGET ASSET]: {symbol} (Base: {base_currency}, Quote: {quote_currency})\n\n"
                 telegraphic_specialist_directive = (
@@ -543,31 +525,17 @@ class SpecialistPipelineMixin:
             significant_disagreement = len(distinct_biases) >= 2 and weighted_bullish >= 0.6 and weighted_bearish >= 0.6
             if significant_disagreement and not _get_clock().is_simulated():
                 try:
-                    from sqlalchemy import select as _sel3
-
-                    from monika.infrastructure.database.models import SystemConfig
-
                     key = f"specialist_disagreement_{symbol}"
-                    cfg = (
-                        await session.execute(_sel3(SystemConfig).where(SystemConfig.key == key))
-                    ).scalar_one_or_none()
                     now_iso = _get_clock().now().isoformat()
                     val = json.dumps({"biases": specialist_biases, "flagged_at": now_iso, "timestamp": now_iso})
-                    if cfg:
-                        cfg.value = val
-                    else:
-                        session.add(SystemConfig(key=key, value=val))
-                    await session.commit()
+                    if data_port is not None:
+                        await data_port.set_system_config(key, val)
                 except Exception as e:
                     logger.debug(f"Failed to persist specialist disagreement flag: {e}")
 
             consensus_summary = compute_specialist_consensus_summary(specialist_biases)
             if not _get_clock().is_simulated():
                 try:
-                    from sqlalchemy import select as _sel_biases
-
-                    from monika.infrastructure.database.models import SystemConfig
-
                     biases_payload = json.dumps(
                         {
                             "biases": specialist_biases,
@@ -583,14 +551,8 @@ class SpecialistPipelineMixin:
                         }
                     )
                     _biases_key = f"pending_specialist_biases_{symbol}"
-                    _biases_cfg = (
-                        await session.execute(_sel_biases(SystemConfig).where(SystemConfig.key == _biases_key))
-                    ).scalar_one_or_none()
-                    if _biases_cfg:
-                        _biases_cfg.value = biases_payload
-                    else:
-                        session.add(SystemConfig(key=_biases_key, value=biases_payload))
-                    await session.commit()
+                    if data_port is not None:
+                        await data_port.set_system_config(_biases_key, biases_payload)
                 except Exception as e:
                     logger.debug(f"[{symbol}] Failed to persist specialist biases for trust tracking: {e}")
 

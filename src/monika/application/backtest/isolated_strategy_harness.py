@@ -19,9 +19,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Type, Union
 
 import re as _re
+from types import SimpleNamespace
 import numpy as np
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.backtest.alpha_validation import AlphaValidation, validate_alpha
@@ -36,8 +35,8 @@ from monika.application.backtest.statistical_tests import (
     probabilistic_sharpe_ratio,
 )
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
+from monika.domain.ports.backtest_port import BacktestTradeRecord as BacktestTrade, get_backtest_data_port
 from monika.domain.risk.position_sizing import get_instrument_spec
-from monika.infrastructure.database.models import BacktestTrade, PriceOHLCV
 
 _RE_EMA = _re.compile(r"EMA_(\d+)")
 _RE_SMA = _re.compile(r"SMA_(\d+)")
@@ -324,7 +323,7 @@ class _PriceRow:
         return f"_PriceRow(timestamp={self.timestamp}, close={self.close})"
 
 
-class ZeroLookaheadSliceSession(AsyncSession):
+class ZeroLookaheadSliceSession:
     """
     Proxy AsyncSession providing strictly zero-lookahead temporal slices across multiple timeframes.
     Supports session.info['candle_cache'] and smart dispatching of direct session.execute(stmt) queries:
@@ -705,7 +704,7 @@ class IsolatedStrategyBacktestHarness:
 
     async def fetch_historical_candles(
         self,
-        session: AsyncSession,
+        session: Any,
         timeframe: str = "H1",
         start_date: Optional[datetime] = None,
         end_date: Optional[datetime] = None,
@@ -715,18 +714,20 @@ class IsolatedStrategyBacktestHarness:
         """Fetch historical candles in strictly chronological order."""
         target_sym = (symbol_override or self.symbol).upper()
         aliases = symbol_query_aliases(target_sym)
-        sym_filter = PriceOHLCV.symbol.in_(aliases) if len(aliases) > 1 else (PriceOHLCV.symbol == target_sym)
-        stmt = select(PriceOHLCV).where(
-            sym_filter,
-            PriceOHLCV.timeframe == timeframe.upper(),
+        port = get_backtest_data_port(session)
+        raw_rows = (
+            await port.get_ohlcv_bars(
+                aliases if len(aliases) > 1 else [target_sym],
+                timeframe.upper(),
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                ascending=False,
+            )
+            if port is not None
+            else []
         )
-        if start_date:
-            stmt = stmt.where(PriceOHLCV.timestamp >= start_date)
-        if end_date:
-            stmt = stmt.where(PriceOHLCV.timestamp <= end_date)
-        stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(limit)
-
-        rows = (await session.execute(stmt)).scalars().all()
+        rows = [SimpleNamespace(**r) for r in raw_rows]
         if len(rows) > 1 and hasattr(rows[0], "timestamp") and hasattr(rows[-1], "timestamp"):
             if rows[0].timestamp and rows[-1].timestamp and rows[0].timestamp > rows[-1].timestamp:
                 chronological_rows = list(reversed(rows))
@@ -851,7 +852,7 @@ class IsolatedStrategyBacktestHarness:
 
     async def run_simulation(
         self,
-        session: AsyncSession,
+        session: Any,
         start_date: Optional[datetime] = None,
         end_date: Optional[datetime] = None,
         lookback_candles: int = 1000,
@@ -1389,7 +1390,7 @@ class IsolatedStrategyBacktestHarness:
 
     async def run_walk_forward(
         self,
-        session: AsyncSession,
+        session: Any,
         n_folds: int = 4,
         is_ratio: float = 0.65,
         total_candles: int = 1500,

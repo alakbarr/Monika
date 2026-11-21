@@ -14,20 +14,20 @@ import logging
 from datetime import datetime, timedelta, timezone
 import re
 import monika.core.primitives.clock as clock
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.runtime_ports import (
+    get_llm_client_for_task as get_client_for_task,
+    invoke_validated_json_with_repair,
+)
+from types import SimpleNamespace
 from typing import Any, Optional
-
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import FundamentalBrief
 
 logger = logging.getLogger("TradingAgent.FundamentalStage")
 
 
 async def generate_deterministic_fallback_brief(
-    stage_instance, session: AsyncSession, prefetched_data: Any, weekend_btc_only_mode: bool = False
-) -> Optional[FundamentalBrief]:
+    stage_instance, session: Any, prefetched_data: Any, weekend_btc_only_mode: bool = False
+) -> Optional[Any]:
     """
     Generate deterministic baseline brief when LLM fails or fails to call submit tool.
     Derives baseline regime and sentiment from prefetched indicators (VIX, FedWatch, etc.)
@@ -127,21 +127,24 @@ async def generate_deterministic_fallback_brief(
         }
 
         now_utc = clock.now()
-        brief = FundamentalBrief(
-            generated_at=now_utc,
-            valid_until=now_utc + timedelta(hours=12),
-            content_markdown=structured["macro_narrative"],
-            structured_json=json.dumps(structured),
-            confidence=baseline_confidence,
-            risk_sentiment=sentiment,
-            debate_bull_thesis="Deterministic neutral baseline",
-            debate_bear_thesis="Deterministic neutral baseline",
-            debate_winner="TIE",
-            debate_escalation_required=False,
+        ana_port = get_analysis_data_port(session)
+        if ana_port is None:
+            return None
+        brief_dict = await ana_port.create_fundamental_brief(
+            {
+                "generated_at": now_utc,
+                "valid_until": now_utc + timedelta(hours=12),
+                "content_markdown": structured["macro_narrative"],
+                "structured_json": json.dumps(structured),
+                "confidence": baseline_confidence,
+                "risk_sentiment": sentiment,
+                "debate_bull_thesis": "Deterministic neutral baseline",
+                "debate_bear_thesis": "Deterministic neutral baseline",
+                "debate_winner": "TIE",
+                "debate_escalation_required": False,
+            }
         )
-        session.add(brief)
-        await session.commit()
-        await session.refresh(brief)
+        brief = SimpleNamespace(**brief_dict)
         logger.info(f"Generated deterministic fallback FundamentalBrief (id={brief.id}) successfully.")
         return brief
     except Exception as e:
@@ -151,25 +154,27 @@ async def generate_deterministic_fallback_brief(
 
 async def patch_brief(
     stage_instance,
-    session: AsyncSession,
+    session: Any,
     catalyst_text: str,
     catalyst_type: str = "breaking_news",
     affected_currencies: Optional[list[str]] = None,
-) -> Optional[FundamentalBrief]:
+) -> Optional[Any]:
     """
     Surgical Macro Delta Revision (Tier 2).
     Merevisi FundamentalBrief yang sudah ada secara inkremental menggunakan model ringan (Flash),
     menghemat ~85% token tanpa mengulang full debate dari nol.
     """
     logger.info(f"[MacroDeltaPatch] Memulai revisi delta makro (katalis={catalyst_type})...")
-    current_brief: Optional[FundamentalBrief] = None
+    current_brief: Optional[Any] = None
     try:
-        stmt = select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-        current_brief = (await session.execute(stmt)).scalar_one_or_none()
+        ana_port = get_analysis_data_port(session)
+        cb_dict = await ana_port.get_latest_fundamental_brief() if ana_port is not None else None
+        current_brief = SimpleNamespace(**cb_dict) if cb_dict is not None else None
         if not current_brief:
             logger.warning("[MacroDeltaPatch] Tidak ada brief aktif untuk ditambal, fallback ke full run.")
             await stage_instance.run(session, forced=True)
-            return (await session.execute(stmt)).scalar_one_or_none()
+            cb_dict = await ana_port.get_latest_fundamental_brief() if ana_port is not None else None
+            return SimpleNamespace(**cb_dict) if cb_dict is not None else None
 
         baseline_structured = {}
         if current_brief.structured_json:
@@ -266,7 +271,7 @@ async def patch_brief(
             f"[EXECUTION_METADATA]: Current time is {now_utc.strftime('%Y-%m-%d %H:%M UTC')}"
         )
 
-        from monika.infrastructure.providers.structured_fallback import invoke_validated_json_with_repair
+        # invoke_validated_json_with_repair imported from domain.ports.runtime_ports
 
         res = await invoke_validated_json_with_repair(
             client=client,
@@ -319,21 +324,23 @@ async def patch_brief(
             f"â€¢ Thesis Shift: {'YES (Shift)' if res.get('has_thesis_changed') else 'NO (Reinforced / Noise)'}\n"
         )
 
-        new_brief = FundamentalBrief(
-            generated_at=now_utc,
-            valid_until=current_brief.valid_until or (now_utc + timedelta(hours=8)),
-            content_markdown=new_markdown,
-            structured_json=json.dumps(updated_structured),
-            confidence=new_conf,
-            risk_sentiment=updated_structured.get("risk_sentiment", current_brief.risk_sentiment),
-            debate_bull_thesis=f"Delta catalyst: {rev_summary}",
-            debate_bear_thesis=f"Baseline regime: {current_brief.macro_regime}",
-            debate_winner="DELTA_REVISION" if res.get("has_thesis_changed") else "DELTA_REINFORCED",
-            debate_escalation_required=False,
+        if ana_port is None:
+            return current_brief
+        new_brief_dict = await ana_port.create_fundamental_brief(
+            {
+                "generated_at": now_utc,
+                "valid_until": current_brief.valid_until or (now_utc + timedelta(hours=8)),
+                "content_markdown": new_markdown,
+                "structured_json": json.dumps(updated_structured),
+                "confidence": new_conf,
+                "risk_sentiment": updated_structured.get("risk_sentiment", current_brief.risk_sentiment),
+                "debate_bull_thesis": f"Delta catalyst: {rev_summary}",
+                "debate_bear_thesis": f"Baseline regime: {current_brief.macro_regime}",
+                "debate_winner": "DELTA_REVISION" if res.get("has_thesis_changed") else "DELTA_REINFORCED",
+                "debate_escalation_required": False,
+            }
         )
-        session.add(new_brief)
-        await session.commit()
-        await session.refresh(new_brief)
+        new_brief = SimpleNamespace(**new_brief_dict)
         logger.info(
             f"[MacroDeltaPatch] Berhasil membuat FundamentalBrief Delta (id={new_brief.id}, "
             f"impact={impact_tag}, changed={res.get('has_thesis_changed')})"

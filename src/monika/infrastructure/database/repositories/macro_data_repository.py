@@ -149,6 +149,11 @@ class SqlAlchemyMacroDataRepository:
         start_time: Optional[datetime] = None,
         end_time: Optional[datetime] = None,
         as_of: Optional[datetime] = None,
+        currencies: Optional[List[str]] = None,
+        impacts: Optional[List[str]] = None,
+        has_surprise: Optional[bool] = None,
+        limit: Optional[int] = None,
+        desc_order: bool = False,
     ) -> List[Dict[str, Any]]:
         stmt = select(EconomicCalendar)
         if start_time is not None:
@@ -157,7 +162,16 @@ class SqlAlchemyMacroDataRepository:
             stmt = stmt.where(EconomicCalendar.event_time <= end_time)
         elif as_of is not None:
             stmt = stmt.where(EconomicCalendar.event_time <= as_of)
-        rows = (await self._session.execute(stmt.order_by(EconomicCalendar.event_time))).scalars().all()
+        if currencies:
+            stmt = stmt.where(EconomicCalendar.currency.in_(currencies))
+        if impacts:
+            stmt = stmt.where(EconomicCalendar.impact.in_(impacts))
+        if has_surprise is True:
+            stmt = stmt.where(EconomicCalendar.surprise_score.is_not(None))
+        stmt = stmt.order_by(desc(EconomicCalendar.event_time) if desc_order else EconomicCalendar.event_time)
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        rows = (await self._session.execute(stmt)).scalars().all()
         return [
             {
                 "id": r.id,
@@ -167,6 +181,7 @@ class SqlAlchemyMacroDataRepository:
                 "event_time": r.event_time,
                 "actual": getattr(r, "actual", None),
                 "forecast": getattr(r, "forecast", None),
+                "previous": getattr(r, "previous", None),
                 "surprise_score": getattr(r, "surprise_score", None),
             }
             for r in rows
@@ -279,6 +294,8 @@ class SqlAlchemyMacroDataRepository:
         return {
             "id": getattr(row, "id", None),
             "macro_regime": getattr(row, "macro_regime", None),
+            "risk_sentiment": getattr(row, "risk_sentiment", None),
+            "currency_bias": getattr(row, "currency_bias", None),
             "market_sentiment": getattr(row, "market_sentiment", None),
             "structured_json": getattr(row, "structured_json", None),
             "generated_at": getattr(row, "generated_at", None),
@@ -311,3 +328,285 @@ class SqlAlchemyMacroDataRepository:
             }
             for r in rows
         ]
+
+    async def get_news_items_window(
+        self,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: Optional[int] = None,
+        impacts: Optional[List[str]] = None,
+        currencies: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        from monika.infrastructure.database.models import NewsItem
+
+        stmt = select(NewsItem)
+        if start_time is not None:
+            stmt = stmt.where(NewsItem.fetched_at >= start_time)
+        if end_time is not None:
+            stmt = stmt.where(NewsItem.fetched_at <= end_time)
+        if impacts:
+            stmt = stmt.where(NewsItem.impact.in_(impacts))
+        stmt = stmt.order_by(NewsItem.fetched_at.desc())
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [
+            {
+                "id": getattr(r, "id", None),
+                "title": getattr(r, "title", ""),
+                "summary": getattr(r, "summary", ""),
+                "source": getattr(r, "source", ""),
+                "url": getattr(r, "url", ""),
+                "impact": getattr(r, "impact", "LOW"),
+                "currency_tags": getattr(r, "currency_tags", ""),
+                "fetched_at": getattr(r, "fetched_at", None),
+                "published_at": getattr(r, "published_at", None),
+                "sentiment": getattr(r, "sentiment", None),
+                "category": getattr(r, "category", None),
+            }
+            for r in rows
+        ]
+
+    async def save_news_digest_slice(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        from monika.infrastructure.database.models import NewsDigestSlice
+
+        row = NewsDigestSlice(**payload)
+        self._session.add(row)
+        await self._session.commit()
+        return {
+            "id": getattr(row, "id", None),
+            "period_start": getattr(row, "period_start", None),
+            "period_end": getattr(row, "period_end", None),
+            "generated_at": getattr(row, "generated_at", None),
+            "trigger": getattr(row, "trigger", None),
+            "period_hours": getattr(row, "period_hours", None),
+            "items_processed": getattr(row, "items_processed", 0),
+            "breaking_count": getattr(row, "breaking_count", 0),
+            "high_count": getattr(row, "high_count", 0),
+            "currency_sections": getattr(row, "currency_sections", "{}"),
+            "metadata_json": getattr(row, "metadata_json", "{}"),
+        }
+
+    async def get_news_digest_slices(self, since: datetime, end_time: datetime) -> List[Dict[str, Any]]:
+        from monika.infrastructure.database.models import NewsDigestSlice
+
+        stmt = (
+            select(NewsDigestSlice)
+            .where(NewsDigestSlice.period_end >= since)
+            .where(NewsDigestSlice.period_end <= end_time)
+            .order_by(NewsDigestSlice.period_start.asc())
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [
+            {
+                "id": getattr(r, "id", None),
+                "period_start": getattr(r, "period_start", None),
+                "period_end": getattr(r, "period_end", None),
+                "generated_at": getattr(r, "generated_at", None),
+                "trigger": getattr(r, "trigger", None),
+                "period_hours": getattr(r, "period_hours", None),
+                "items_processed": getattr(r, "items_processed", 0),
+                "breaking_count": getattr(r, "breaking_count", 0),
+                "high_count": getattr(r, "high_count", 0),
+                "currency_sections": getattr(r, "currency_sections", "{}"),
+                "metadata_json": getattr(r, "metadata_json", "{}"),
+            }
+            for r in rows
+        ]
+
+    async def save_news_digest(self, payload: Dict[str, Any]) -> None:
+        from monika.infrastructure.database.models import NewsDigest
+
+        self._session.add(NewsDigest(**payload))
+        await self._session.commit()
+
+    async def count_high_impact_news_since(self, since: datetime, end_time: datetime, currency: str) -> int:
+        from sqlalchemy import func
+
+        from monika.infrastructure.database.models import NewsItem
+
+        cnt = (
+            await self._session.execute(
+                select(func.count(NewsItem.id))
+                .where(NewsItem.fetched_at >= since)
+                .where(NewsItem.fetched_at <= end_time)
+                .where(
+                    NewsItem.impact.in_(
+                        ["BREAKING", "HIGH", "MEDIUM", "breaking", "high", "medium", "Breaking", "High", "Medium"]
+                    )
+                )
+                .where(NewsItem.currency_tags.contains(currency))
+            )
+        ).scalar_one_or_none() or 0
+        return int(cnt)
+
+    async def get_all_cot_reports_until(self, as_of: Any) -> List[Dict[str, Any]]:
+        rows = (
+            (
+                await self._session.execute(
+                    select(COTReport)
+                    .where(COTReport.report_date <= as_of)
+                    .order_by(COTReport.market_code, desc(COTReport.report_date))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [
+            {
+                "market_code": getattr(r, "market_code", None),
+                "market_name": getattr(r, "market_name", None),
+                "report_date": getattr(r, "report_date", None),
+                "asset_mgr_long": getattr(r, "asset_mgr_long", 0),
+                "asset_mgr_short": getattr(r, "asset_mgr_short", 0),
+                "leveraged_long": getattr(r, "leveraged_long", 0),
+                "leveraged_short": getattr(r, "leveraged_short", 0),
+                "noncommercial_long": getattr(r, "noncommercial_long", 0),
+                "noncommercial_short": getattr(r, "noncommercial_short", 0),
+                "open_interest": getattr(r, "open_interest", 0),
+            }
+            for r in rows
+        ]
+
+    async def get_max_cot_report_date(self, as_of: Any) -> Optional[Any]:
+        from sqlalchemy import func
+
+        res = await self._session.execute(select(func.max(COTReport.report_date)).where(COTReport.report_date <= as_of))
+        return res.scalar_one_or_none()
+
+    async def count_new_surprise_events_since(self, last_time: datetime, end_time: datetime) -> int:
+        from sqlalchemy import func
+
+        cnt = (
+            await self._session.execute(
+                select(func.count(EconomicCalendar.id))
+                .where(EconomicCalendar.fetched_at > last_time)
+                .where(EconomicCalendar.event_time <= end_time)
+                .where(EconomicCalendar.surprise_score.is_not(None))
+            )
+        ).scalar_one_or_none() or 0
+        return int(cnt)
+
+    async def get_unclassified_news_items(self, since: datetime, end_time: datetime, limit: int = 400) -> List[Any]:
+        from monika.infrastructure.database.models import NewsItem
+
+        stmt = (
+            select(NewsItem)
+            .where(NewsItem.fetched_at >= since)
+            .where(NewsItem.fetched_at <= end_time)
+            .where(NewsItem.impact.is_(None))
+            .order_by(NewsItem.fetched_at.desc())
+            .limit(limit)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def count_news_items_by_impact(
+        self,
+        since: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        impact: Optional[str] = None,
+        classified_only: bool = False,
+        after_time: Optional[datetime] = None,
+        currency: Optional[str] = None,
+    ) -> int:
+        from sqlalchemy import func
+
+        from monika.infrastructure.database.models import NewsItem
+
+        stmt = select(func.count(NewsItem.id))
+        if since is not None:
+            stmt = stmt.where(NewsItem.fetched_at >= since)
+        if after_time is not None:
+            stmt = stmt.where(NewsItem.fetched_at > after_time)
+        if end_time is not None:
+            stmt = stmt.where(NewsItem.fetched_at <= end_time)
+        if impact is not None:
+            stmt = stmt.where(NewsItem.impact == impact)
+        if classified_only:
+            stmt = stmt.where(NewsItem.impact.is_not(None))
+        if currency is not None:
+            stmt = stmt.where(NewsItem.currency_tags.contains(currency))
+        return int((await self._session.execute(stmt)).scalar_one_or_none() or 0)
+
+    async def get_recent_breaking_news_items(
+        self, since: datetime, exclude_id: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        from monika.infrastructure.database.models import NewsItem
+
+        stmt = select(NewsItem).where(NewsItem.fetched_at >= since, NewsItem.impact == "BREAKING")
+        if exclude_id is not None:
+            stmt = stmt.where(NewsItem.id != exclude_id)
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [
+            {
+                "id": getattr(r, "id", None),
+                "title": getattr(r, "title", ""),
+                "fetched_at": getattr(r, "fetched_at", None),
+            }
+            for r in rows
+        ]
+
+    async def get_latest_breaking_news_item(self) -> Optional[Dict[str, Any]]:
+        from monika.infrastructure.database.models import NewsItem
+
+        row = (
+            await self._session.execute(
+                select(NewsItem).where(NewsItem.impact == "BREAKING").order_by(NewsItem.fetched_at.desc()).limit(1)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return None
+        return {
+            "id": getattr(row, "id", None),
+            "title": getattr(row, "title", ""),
+            "fetched_at": getattr(row, "fetched_at", None),
+        }
+
+    async def get_latest_news_digest_row(
+        self, since: Optional[datetime] = None, end_time: Optional[datetime] = None
+    ) -> Optional[Dict[str, Any]]:
+        from monika.infrastructure.database.models import NewsDigest
+
+        stmt = select(NewsDigest)
+        if since is not None:
+            stmt = stmt.where(NewsDigest.generated_at >= since)
+        if end_time is not None:
+            stmt = stmt.where(NewsDigest.generated_at <= end_time)
+        row = (await self._session.execute(stmt.order_by(NewsDigest.generated_at.desc()).limit(1))).scalar_one_or_none()
+        if row is None:
+            return None
+        return {
+            "id": getattr(row, "id", None),
+            "generated_at": getattr(row, "generated_at", None),
+            "period_hours": getattr(row, "period_hours", None),
+            "digest_text": getattr(row, "digest_text", ""),
+            "items_processed": getattr(row, "items_processed", 0),
+        }
+
+    async def delete_old_news_digests(self, cutoff: datetime) -> None:
+        from sqlalchemy import delete
+
+        from monika.infrastructure.database.models import NewsDigest
+
+        await self._session.execute(delete(NewsDigest).where(NewsDigest.generated_at < cutoff))
+        await self._session.commit()
+
+    async def get_treasury_yield_values(self, tenors: List[str], limit: int = 30) -> List[float]:
+        stmt = (
+            select(TreasuryYield.yield_percent)
+            .where(TreasuryYield.tenor.in_(tenors))
+            .order_by(TreasuryYield.date.desc())
+            .limit(limit)
+        )
+        return [float(v) for v in (await self._session.execute(stmt)).scalars().all() if v is not None]
+
+    async def get_recent_classified_news_titles(self, since: datetime, end_time: datetime) -> List[str]:
+        from monika.infrastructure.database.models import NewsItem
+
+        res = await self._session.execute(
+            select(NewsItem.title)
+            .where(NewsItem.fetched_at >= since)
+            .where(NewsItem.fetched_at <= end_time)
+            .where(NewsItem.impact.in_(["BREAKING", "HIGH"]))
+        )
+        return [r for r in res.scalars() if r]

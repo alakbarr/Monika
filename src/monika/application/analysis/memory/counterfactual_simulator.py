@@ -7,14 +7,13 @@ before granting 'active' production status in PlaybookLifecycleManager.
 
 import logging
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, Optional
-
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.memory.playbook_ledger import PlaybookLedger
 from monika.application.analysis.memory.playbook_lifecycle import PlaybookLifecycleManager, PlaybookStatus
-from monika.infrastructure.database.models import DecisionReflection, PaperTradeRecord
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
 
 logger = logging.getLogger("TradingAgent.Memory.CounterfactualSimulator")
 
@@ -37,7 +36,7 @@ class CounterfactualSimulator:
 
     async def simulate_candidate(
         self,
-        session: AsyncSession,
+        session: Any,
         playbook_name: str,
         symbol: str,
         regime: str = "ANY",
@@ -61,25 +60,23 @@ class CounterfactualSimulator:
         clean_sym = symbol.strip().upper()
 
         # 1. Fetch historical paper trades or reflections
-        stmt = (
-            select(PaperTradeRecord)
-            .where(PaperTradeRecord.symbol == clean_sym)
-            .where(PaperTradeRecord.status == "closed")
-            .order_by(desc(PaperTradeRecord.closed_at))
-            .limit(min_sample)
+        ana_port = get_analysis_data_port(session)
+        mem_port = get_memory_store_port(session)
+        raw_trades = (
+            await ana_port.get_paper_trades(symbol=clean_sym, status="closed", limit=min_sample)
+            if ana_port is not None
+            else []
         )
-        trades = (await session.execute(stmt)).scalars().all()
+        trades = [SimpleNamespace(**t) for t in raw_trades]
 
         if len(trades) < 5:
             # Fallback to decision reflections if paper trade count is small
-            ref_stmt = (
-                select(DecisionReflection)
-                .where(DecisionReflection.symbol == clean_sym)
-                .where(DecisionReflection.status == "resolved")
-                .order_by(desc(DecisionReflection.resolved_at))
-                .limit(min_sample)
+            raw_refs = (
+                await mem_port.get_recent_reflections(symbol=clean_sym, status="resolved", limit=min_sample)
+                if mem_port is not None
+                else []
             )
-            reflections = (await session.execute(ref_stmt)).scalars().all()
+            reflections = [SimpleNamespace(**r) for r in raw_refs]
             simulated_trades = []
             for r in reflections:
                 pnl_usd = float(r.outcome_pnl_usd or 0.0)
@@ -159,7 +156,7 @@ class CounterfactualSimulator:
 
     async def simulate_single_trade_counterfactual(
         self,
-        session: AsyncSession,
+        session: Any,
         trade_id: int,
         sl_pips_delta: float = 0.0,
         tp_pips_delta: float = 0.0,
@@ -168,13 +165,10 @@ class CounterfactualSimulator:
         """
         Simulate a counterfactual replay for a specific past trade with modified SL/TP or trailing stop parameters.
         """
-        from monika.infrastructure.database.models import PaperTradeRecord, Position, PriceOHLCV
-
-        trade = await session.get(PaperTradeRecord, trade_id)
-        pos = None
-        if not trade:
-            pos_stmt = select(Position).where((Position.mt5_ticket == trade_id) | (Position.id == trade_id))
-            pos = (await session.execute(pos_stmt)).scalar_one_or_none()
+        ana_port = get_analysis_data_port(session)
+        fetched = await ana_port.get_trade_or_position_for_counterfactual(trade_id) if ana_port is not None else {}
+        trade = SimpleNamespace(**fetched["trade"]) if fetched.get("trade") is not None else None
+        pos = SimpleNamespace(**fetched["position"]) if fetched.get("position") is not None else None
 
         if trade is None and pos is None:
             return {
@@ -244,14 +238,19 @@ class CounterfactualSimulator:
         notes = []
 
         if start_time and end_time:
-            bar_stmt = (
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timestamp >= start_time)
-                .where(PriceOHLCV.timestamp <= end_time)
-                .order_by(PriceOHLCV.timestamp.asc())
+            raw_bars = (
+                await ana_port.get_ohlcv_bars_window(
+                    symbol,
+                    None,
+                    start_time=start_time,
+                    end_time=end_time,
+                    limit=None,
+                    ascending=True,
+                )
+                if ana_port is not None
+                else []
             )
-            bars = (await session.execute(bar_stmt)).scalars().all()
+            bars = [SimpleNamespace(**b) for b in raw_bars]
 
             if bars:
                 raw_lot = trade.lot_size if trade is not None else getattr(pos, "volume", None)
@@ -383,7 +382,7 @@ class CounterfactualSimulator:
 
     async def replay_portfolio_sizing(
         self,
-        session: AsyncSession,
+        session: Any,
         target_risk_pct: float,
         baseline_risk_pct: float = 1.0,
         limit: int = 50,
@@ -392,13 +391,8 @@ class CounterfactualSimulator:
         Simulate portfolio outcome if position sizing risk had been scaled.
         e.g. baseline 1.0% vs target 0.5% (conservative) or 2.0% (aggressive).
         """
-        stmt = (
-            select(PaperTradeRecord)
-            .where(PaperTradeRecord.status == "closed")
-            .order_by(desc(PaperTradeRecord.closed_at))
-            .limit(limit)
-        )
-        trades = (await session.execute(stmt)).scalars().all()
+        ana_port = get_analysis_data_port(session)
+        trades = await ana_port.get_closed_positions(limit=limit) if ana_port is not None else []
 
         multiplier = float(target_risk_pct) / max(float(baseline_risk_pct), 0.01)
 
@@ -406,10 +400,10 @@ class CounterfactualSimulator:
         cf_pnls = []
 
         for t in trades:
-            if t.pnl_usd is not None:
-                pnl_usd = float(t.pnl_usd)
-            elif t.pnl_pct is not None:
-                pnl_usd = (float(t.pnl_pct) / 100.0) * 10000.0
+            if t.get("pnl_usd") is not None:
+                pnl_usd = float(t["pnl_usd"])
+            elif t.get("pnl_pct") is not None:
+                pnl_usd = (float(t["pnl_pct"]) / 100.0) * 10000.0
             else:
                 pnl_usd = 0.0
             actual_pnls.append(pnl_usd)

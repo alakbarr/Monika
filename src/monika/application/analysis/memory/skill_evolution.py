@@ -19,16 +19,15 @@ import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
-
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.memory.playbook_ledger import PlaybookLedger, get_playbook_async_lock
 from monika.application.analysis.memory.playbook_linter import PlaybookLinter
 from monika.application.skills.loader import invalidate_cache
 from monika.core.paths import get_runtime_playbooks_dir
+from monika.domain.ports.memory_store_port import get_memory_store_port
 
 logger = logging.getLogger("TradingAgent.SkillEvolution")
 
@@ -53,7 +52,7 @@ class MicroPlaybookCompiler:
     @classmethod
     async def evaluate_and_compile(
         cls,
-        session: AsyncSession,
+        session: Any,
         settings: Optional[dict] = None,
         min_sample_size: int = 5,
         min_win_rate: float = 0.65,
@@ -65,35 +64,27 @@ class MicroPlaybookCompiler:
         Returns:
             List of compiled playbook metadata dicts.
         """
-        from monika.infrastructure.database.models import ActivityLog, DecisionReflection, PaperTradeRecord
-
         cls.ensure_playbooks_dir()
         cfg = settings or getattr(cls, "_default_settings", {}) or {}
         symbols = cfg.get("trading", {}).get("asset_universe", ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "BTCUSD"])
+        mem_port = get_memory_store_port(session)
 
         compiled_playbooks: List[Dict[str, Any]] = []
 
         for sym in symbols:
             # Query resolved reflections with specific lessons
-            reflections = (
-                (
-                    await session.execute(
-                        select(DecisionReflection)
-                        .where(DecisionReflection.symbol == sym)
-                        .where(DecisionReflection.status == "resolved")
-                        .order_by(desc(DecisionReflection.resolved_at))
-                        .limit(50)
-                    )
-                )
-                .scalars()
-                .all()
+            raw_reflections = (
+                await mem_port.get_recent_reflections(symbol=sym, status="resolved", limit=50)
+                if mem_port is not None
+                else []
             )
+            reflections = [SimpleNamespace(**r) for r in raw_reflections]
 
             if not reflections:
                 continue
 
             # Group reflections by market regime
-            regime_clusters: Dict[str, List[DecisionReflection]] = defaultdict(list)
+            regime_clusters: Dict[str, List[Any]] = defaultdict(list)
             for r in reflections:
                 regime = (getattr(r, "market_regime", "") or "BALANCED").upper().strip()
                 regime_clusters[regime].append(r)
@@ -208,15 +199,15 @@ sample_size: {len(trades)}
                     )
 
                     # Log to activity log
-                    session.add(
-                        ActivityLog(
-                            timestamp=clock.now(),
-                            category="learning",
-                            description=f"Autonomous Skill Compiler: Promoted micro-playbook '{playbook_name}.md' ({len(trades)} trades, {win_rate * 100:.1f}% WR, hash={blob_hash[:8]})",
-                            actor="skill_compiler",
+                    if mem_port is not None:
+                        await mem_port.log_activity(
+                            {
+                                "timestamp": clock.now(),
+                                "category": "learning",
+                                "description": f"Autonomous Skill Compiler: Promoted micro-playbook '{playbook_name}.md' ({len(trades)} trades, {win_rate * 100:.1f}% WR, hash={blob_hash[:8]})",
+                                "actor": "skill_compiler",
+                            }
                         )
-                    )
-                    await session.commit()
 
                     compiled_playbooks.append(
                         {

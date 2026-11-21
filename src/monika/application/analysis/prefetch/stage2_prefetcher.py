@@ -17,14 +17,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.confluence_calculator import (
     calculate_confluence,
     calculate_priced_in_subscores,
 )
 from monika.application.analysis.tools.tool_executor import ToolExecutor
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import (
+    get_prompt_compressor_factory,
+    get_timesfm_engine,
+    get_write_session_scope,
+    resolve_task_client_or_fallback,
+)
 
 logger = logging.getLogger("TradingAgent.Stage2Prefetcher")
 
@@ -75,7 +81,7 @@ class Stage2DataBundler:
 
     def __init__(
         self,
-        session: AsyncSession,
+        session: Any,
         settings: Optional[dict] = None,
         shared_global_cache: Optional[dict[str, Any]] = None,
         read_only: bool = False,
@@ -652,14 +658,14 @@ class Stage2DataBundler:
 
         # TimesFM 3.0 Multivariate Forecast fetch
         try:
-            from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
-
-            tfm_engine = TimesFMEngine(self.settings)
-            tfm_fc = await tfm_engine.get_latest_forecast(
-                self.executor.session, symbol, timeframe="H1", max_age_hours=8.0
-            )
-            if tfm_fc and not tfm_fc.get("is_fallback", False):
-                data["timesfm_forecast"] = tfm_fc
+            tfm_cls = get_timesfm_engine()
+            if tfm_cls is not None:
+                tfm_engine = tfm_cls(self.settings)
+                tfm_fc = await tfm_engine.get_latest_forecast(
+                    self.executor.session, symbol, timeframe="H1", max_age_hours=8.0
+                )
+                if tfm_fc and not tfm_fc.get("is_fallback", False):
+                    data["timesfm_forecast"] = tfm_fc
         except Exception as e:
             fetch_errors.append(self._format_fetch_error("timesfm_forecast", e))
 
@@ -669,12 +675,10 @@ class Stage2DataBundler:
             from monika.application.services.technical_indicator_service import TechnicalIndicatorService
             from monika.application.analytics.chart_generator import generate_configured_workspace_chart_async
             from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
-            from monika.infrastructure.database.repositories.user_preference_repository import (
-                SqlAlchemyUserPreferenceRepository,
-            )
 
-            pref_repo = SqlAlchemyUserPreferenceRepository(self.executor.session)
-            workspace_config = normalize_chart_workspace_config(await pref_repo.resolve_chart_workspace_config(symbol))
+            data_port = get_analysis_data_port(self.executor.session)
+            raw_ws_cfg = await data_port.resolve_chart_workspace_config(symbol) if data_port is not None else {}
+            workspace_config = normalize_chart_workspace_config(raw_ws_cfg)
             tech_svc = TechnicalIndicatorService(self.executor.session, self.executor.settings)
             ws_summary = await tech_svc.compute_multi_tf_workspace_summary(symbol, workspace_config)
             data["user_chart_workspace"] = ws_summary
@@ -1095,8 +1099,6 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                 ps_cfg = self.settings.get("pattern_similarity", {})
                 if ps_cfg.get("enabled", True) and ps_cfg.get("inject_to_prefetch", True):
                     from monika.application.services.pattern_similarity import PatternSimilarityEngine
-                    from monika.infrastructure.database.models import PatternScreeningCache
-                    from monika.infrastructure.providers.llm_factory import resolve_task_client_or_fallback
 
                     pattern_client = resolve_task_client_or_fallback(
                         "pattern_context_verifier",
@@ -1114,16 +1116,16 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                         if not effective_read_only and (
                             ps_result.has_significant_results() or ps_result.overall_bias != "neutral"
                         ):
-                            cache_entry = PatternScreeningCache(
-                                symbol=symbol,
-                                screened_at=ps_result.screening_timestamp,
-                                overall_bias=ps_result.overall_bias,
-                                confidence=ps_result.confidence,
-                                consensus_bullish_pct=ps_result.consensus_bullish_pct,
-                                consensus_bearish_pct=ps_result.consensus_bearish_pct,
-                                has_timeframe_conflict=ps_result.has_timeframe_conflict,
-                                significant_timeframes_json=json.dumps(ps_result.significant_timeframes),
-                                per_timeframe_json=json.dumps(
+                            cache_payload = {
+                                "symbol": symbol,
+                                "screened_at": ps_result.screening_timestamp,
+                                "overall_bias": ps_result.overall_bias,
+                                "confidence": ps_result.confidence,
+                                "consensus_bullish_pct": ps_result.consensus_bullish_pct,
+                                "consensus_bearish_pct": ps_result.consensus_bearish_pct,
+                                "has_timeframe_conflict": ps_result.has_timeframe_conflict,
+                                "significant_timeframes_json": json.dumps(ps_result.significant_timeframes),
+                                "per_timeframe_json": json.dumps(
                                     {
                                         tf: {
                                             "match_count": res.match_count,
@@ -1134,11 +1136,11 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                                         for tf, res in ps_result.per_timeframe.items()
                                     }
                                 ),
-                            )
-                            from monika.infrastructure.database.db import get_write_session
-
-                            async with get_write_session() as write_sess:
-                                write_sess.add(cache_entry)
+                            }
+                            async with get_write_session_scope() as write_sess:
+                                write_port = get_analysis_data_port(write_sess)
+                                if write_port is not None:
+                                    await write_port.save_pattern_screening_cache(cache_payload)
             except Exception as e:
                 logger.debug(f"Failed to prefetch pattern similarity for {symbol}: {e}")
 
@@ -1172,19 +1174,10 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                             "symbol": symbol,
                         }
                     )
-                    from sqlalchemy import select
-
-                    from monika.infrastructure.database.db import get_write_session
-                    from monika.infrastructure.database.models import SystemConfig
-
-                    async with get_write_session() as write_sess:
-                        existing_pi_cfg = (
-                            await write_sess.execute(select(SystemConfig).where(SystemConfig.key == auto_pi_key))
-                        ).scalar_one_or_none()
-                        if existing_pi_cfg:
-                            existing_pi_cfg.value = auto_pi_data
-                        else:
-                            write_sess.add(SystemConfig(key=auto_pi_key, value=auto_pi_data))
+                    async with get_write_session_scope() as write_sess:
+                        write_port = get_analysis_data_port(write_sess)
+                        if write_port is not None:
+                            await write_port.set_system_config(auto_pi_key, auto_pi_data)
                 except Exception as e:
                     logger.warning(f"[{symbol}] Failed to persist auto-PI score: {e}")
         except Exception as e:
@@ -1197,38 +1190,28 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
 
         # Inject alpha lessons
         try:
-            from sqlalchemy import desc, select
-
-            from monika.infrastructure.database.models import DecisionReflection
-
-            stmt = (
-                select(DecisionReflection)
-                .where(
-                    DecisionReflection.symbol == symbol,
-                    DecisionReflection.status == "resolved",
-                    DecisionReflection.alpha_lesson.is_not(None),
-                    DecisionReflection.alpha_lesson != "",
-                )
-                .order_by(desc(DecisionReflection.resolved_at))
-                .limit(3)
-            )
-
-            recent_lessons = (await self.executor.session.execute(stmt)).scalars().all()
+            mem_port = get_memory_store_port(self.executor.session)
+            all_lessons = await mem_port.get_recent_reflections(symbol=symbol, limit=12) if mem_port is not None else []
+            recent_lessons = [
+                rl for rl in all_lessons if rl.get("alpha_lesson") and rl.get("status") in (None, "resolved")
+            ][:3]
             if recent_lessons:
-                data["recent_alpha_lessons"] = [
-                    rl.alpha_lesson for rl in recent_lessons if getattr(rl, "alpha_lesson", None)
-                ]
+                data["recent_alpha_lessons"] = [rl["alpha_lesson"] for rl in recent_lessons if rl.get("alpha_lesson")]
                 lines.append("── RECENT ALPHA LESSONS ──")
                 for rl in recent_lessons:
+                    resolved_at = rl.get("resolved_at")
+                    created_at = rl.get("created_at")
                     date_str = (
-                        rl.resolved_at.strftime("%Y-%m-%d")
-                        if rl.resolved_at
-                        else (rl.created_at.strftime("%Y-%m-%d") if getattr(rl, "created_at", None) else "Recent")
+                        resolved_at.strftime("%Y-%m-%d")
+                        if resolved_at
+                        else (created_at.strftime("%Y-%m-%d") if created_at else "Recent")
                     )
-                    alpha_str = f"{rl.alpha_return:.2f}%" if rl.alpha_return is not None else "N/A"
-                    bench_str = f" vs {rl.benchmark_name}" if rl.benchmark_name else ""
+                    alpha_ret = rl.get("alpha_return")
+                    alpha_str = f"{alpha_ret:.2f}%" if alpha_ret is not None else "N/A"
+                    bench_name = rl.get("benchmark_name")
+                    bench_str = f" vs {bench_name}" if bench_name else ""
                     lines.append(f"[{date_str}] Alpha: {alpha_str}{bench_str}")
-                    lines.append(f"Lesson: {rl.alpha_lesson}")
+                    lines.append(f"Lesson: {rl['alpha_lesson']}")
                 lines.append("")
         except Exception as e:
             logger.error(f"Failed to fetch alpha lessons: {e}")
@@ -1420,10 +1403,10 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
 
         bundle = raw_bundle
         try:
-            from monika.infrastructure.llm.prompt_compressor import PromptBundleCompressor as ContextCompressor
-
-            compressor = ContextCompressor(self.executor.settings if hasattr(self, "executor") else self.settings)
-            bundle = compressor.compress_stage2_bundle(bundle, symbol=symbol, max_tokens=16000)
+            compressor_cls = get_prompt_compressor_factory()
+            if compressor_cls is not None:
+                compressor = compressor_cls(self.executor.settings if hasattr(self, "executor") else self.settings)
+                bundle = compressor.compress_stage2_bundle(bundle, symbol=symbol, max_tokens=16000)
         except Exception:
             pass
         logger.info(f"[{symbol}] Stage2 bundle ready: {len(data)} datasets, {len(bundle)} chars")

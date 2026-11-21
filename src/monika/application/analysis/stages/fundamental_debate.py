@@ -14,12 +14,12 @@ import json
 import logging
 from typing import Any, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from monika.domain.ports.runtime_ports import commit_session
 
 logger = logging.getLogger("TradingAgent.FundamentalStage")
 
 
-async def run_macro_debate(stage_instance, session: AsyncSession, brief, prefetched_data: Optional[Any] = None) -> dict:
+async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data: Optional[Any] = None) -> dict:
     """Menjalankan debate Bull/Bear/Judge macro. Dijalankan SEBELUM keputusan eskalasi
     difinalisasi, supaya kontradiksi yang ditemukan debate bisa memicu eskalasi ke Opus
     (bukan cuma pasif menurunkan confidence)."""
@@ -166,7 +166,7 @@ async def run_macro_debate(stage_instance, session: AsyncSession, brief, prefetc
                 )
                 brief.confidence = min(brief.confidence or 0.7, 0.70)
             brief.structured_json = json.dumps(b_data)
-        await session.commit()
+        await commit_session(session)
         logger.info(
             f"Macro Debate selesai. Winner: {brief.debate_winner} "
             f"(Bull: {judge.get('bull_arguments_score')}/10 vs Bear: {judge.get('bear_arguments_score')}/10 | "

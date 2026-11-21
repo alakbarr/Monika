@@ -113,16 +113,20 @@ class DomainExperienceLibrary:
 
     @asynccontextmanager
     async def _db_session(self, *, write: bool) -> AsyncIterator[Any]:
+        from monika.domain.ports.runtime_ports import (
+            commit_session,
+            get_read_session_scope,
+            get_write_session_scope,
+        )
+
         if self._session_factory is not None:
             async with self._session_factory() as sess:
                 yield sess
-                if write and hasattr(sess, "commit"):
-                    await sess.commit()
+                if write:
+                    await commit_session(sess)
             return
 
-        from monika.infrastructure.database.db import get_read_session, get_write_session
-
-        cm = get_write_session() if write else get_read_session()
+        cm = get_write_session_scope() if write else get_read_session_scope()
         async with cm as sess:
             yield sess
 
@@ -182,9 +186,7 @@ class DomainExperienceLibrary:
         """Persist a harness experience record and tree snapshot into the database session."""
         if not _is_real_session(session):
             return None
-        from monika.infrastructure.database.repositories.harness_experience_repository import (
-            HarnessExperienceRepository,
-        )
+        from monika.domain.ports.runtime_ports import get_harness_experience_repo as HarnessExperienceRepository
 
         repo = HarnessExperienceRepository(session)
         return await repo.upsert_record(
@@ -275,9 +277,7 @@ class DomainExperienceLibrary:
         """List all persisted domain slugs in PostgreSQL."""
         if not _is_real_session(session):
             return []
-        from monika.infrastructure.database.repositories.harness_experience_repository import (
-            HarnessExperienceRepository,
-        )
+        from monika.domain.ports.runtime_ports import get_harness_experience_repo as HarnessExperienceRepository
 
         repo = HarnessExperienceRepository(session)
         return await repo.list_domains()
@@ -309,9 +309,7 @@ class DomainExperienceLibrary:
         """List persisted run IDs for a domain from PostgreSQL."""
         if not _is_real_session(session):
             return []
-        from monika.infrastructure.database.repositories.harness_experience_repository import (
-            HarnessExperienceRepository,
-        )
+        from monika.domain.ports.runtime_ports import get_harness_experience_repo as HarnessExperienceRepository
 
         repo = HarnessExperienceRepository(session)
         records = await repo.list_entries(sanitize_domain_slug(domain))
@@ -354,9 +352,7 @@ class DomainExperienceLibrary:
         """Load the latest HarnessTree snapshot for a domain from PostgreSQL."""
         if not _is_real_session(session):
             return None
-        from monika.infrastructure.database.repositories.harness_experience_repository import (
-            HarnessExperienceRepository,
-        )
+        from monika.domain.ports.runtime_ports import get_harness_experience_repo as HarnessExperienceRepository
 
         repo = HarnessExperienceRepository(session)
         latest = await repo.get_latest_entry(sanitize_domain_slug(domain))
@@ -410,9 +406,7 @@ class DomainExperienceLibrary:
         """Format recent domain lessons from PostgreSQL for prompt injection."""
         if not _is_real_session(session):
             return ""
-        from monika.infrastructure.database.repositories.harness_experience_repository import (
-            HarnessExperienceRepository,
-        )
+        from monika.domain.ports.runtime_ports import get_harness_experience_repo as HarnessExperienceRepository
 
         slug = sanitize_domain_slug(domain)
         repo = HarnessExperienceRepository(session)

@@ -28,9 +28,22 @@ async def test_consolidate_lessons_creates_shadow_candidate_in_db():
     mock_reflection.resolved_at = datetime.now(timezone.utc)
     mock_reflection.next_trade_adjustment = "Wait for H1 close confirmation"
 
-    # Mock 60 reflection rows
+    # Mock 60 reflection rows with distinct IDs
+    mock_rows = []
+    for idx in range(1, 61):
+        row = MagicMock()
+        row.id = idx
+        row.status = "resolved"
+        row.specific_lesson = "Avoid buying XAUUSD during DXY morning expansion"
+        row.is_paper_whatif = False
+        row.was_profitable = False
+        row.process_was_sound = False
+        row.symbol = "XAUUSD"
+        row.resolved_at = datetime.now(timezone.utc)
+        row.next_trade_adjustment = "Wait for H1 close confirmation"
+        mock_rows.append(row)
     mock_exec = MagicMock()
-    mock_exec.scalars.return_value.all.return_value = [mock_reflection] * 60
+    mock_exec.scalars.return_value.all.return_value = mock_rows
     mock_session.execute.return_value = mock_exec
 
     mock_client = AsyncMock()
@@ -38,7 +51,7 @@ async def test_consolidate_lessons_creates_shadow_candidate_in_db():
 
     settings = {"llm": {"task_roles": {"trade_reflection": {"primary": "claude-haiku-3.5"}}}}
 
-    with patch("monika.infrastructure.providers.llm_factory.get_client_for_task", return_value=mock_client):
+    with patch("monika.domain.ports.runtime_ports.get_llm_client_for_task", return_value=mock_client):
         res = await consolidate_lessons_to_playbook(mock_session, settings, auto_propose_only=True)
         assert res is not None
         assert "## XAUUSD" in res
@@ -132,6 +145,7 @@ async def test_auto_promote_high_confidence_rules():
     mock_exec = MagicMock()
     mock_exec.scalars.return_value.all.return_value = [cand1, cand2]
     mock_session.execute.return_value = mock_exec
+    mock_session.get = AsyncMock(side_effect=lambda _cls, cid: {10: cand1, 11: cand2}.get(cid))
 
     with patch(
         "monika.application.analysis.memory.lesson_consolidator.promote_lesson_to_playbook", new_callable=AsyncMock

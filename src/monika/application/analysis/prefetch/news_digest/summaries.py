@@ -11,10 +11,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Sequence
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.models import NewsItem
+from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.application.analysis.prefetch.news_digest.helpers import (
     _format_news_item_for_prompt,
     _jaccard_title_similarity,
@@ -128,33 +126,17 @@ async def get_classification_health_report(session) -> dict:
     now = clock.now()
     since = now - timedelta(hours=24)
 
-    from sqlalchemy import func, select
-
-    from monika.infrastructure.database.models import NewsItem
-
-    total = (
-        await session.execute(
-            select(func.count(NewsItem.id)).where(NewsItem.fetched_at >= since).where(NewsItem.fetched_at <= now)
-        )
-    ).scalar_one_or_none() or 0
-
-    classified = (
-        await session.execute(
-            select(func.count(NewsItem.id))
-            .where(NewsItem.fetched_at >= since)
-            .where(NewsItem.fetched_at <= now)
-            .where(NewsItem.impact.is_not(None))
-        )
-    ).scalar_one_or_none() or 0
-
-    by_impact = {}
-    for impact in ["BREAKING", "HIGH", "MEDIUM", "LOW"]:
-        count = (
-            await session.execute(
-                select(func.count(NewsItem.id)).where(NewsItem.fetched_at >= since).where(NewsItem.impact == impact)
-            )
-        ).scalar_one_or_none() or 0
-        by_impact[impact] = count
+    macro_port = get_macro_data_port(session)
+    if macro_port is None:
+        total = 0
+        classified = 0
+        by_impact = {imp: 0 for imp in ["BREAKING", "HIGH", "MEDIUM", "LOW"]}
+    else:
+        total = await macro_port.count_news_items_by_impact(since=since, end_time=now)
+        classified = await macro_port.count_news_items_by_impact(since=since, end_time=now, classified_only=True)
+        by_impact = {}
+        for impact in ["BREAKING", "HIGH", "MEDIUM", "LOW"]:
+            by_impact[impact] = await macro_port.count_news_items_by_impact(since=since, impact=impact)
 
     classification_rate = classified / total * 100 if total > 0 else 0
     breaking_rate = by_impact.get("BREAKING", 0) / classified * 100 if classified > 0 else 0

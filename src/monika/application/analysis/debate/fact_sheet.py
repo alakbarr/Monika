@@ -1,34 +1,26 @@
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    DXYData,
-    FundamentalBrief,
-    FVGZone,
-    OrderBlock,
-    TechnicalIndicator,
-)
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.FactSheet")
 
 
-async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str, Any]:
+async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     """
     Build a deterministically verified fact sheet for the debate node.
     This prevents AI hallucination during debates by providing an exact ground-truth reference.
     """
-    if isinstance(analysis_id, AssetAnalysis):
+    port = get_analysis_data_port(session)
+    if not isinstance(analysis_id, (int, str)):
         analysis = analysis_id
     else:
-        analysis = (
-            await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == analysis_id))
-        ).scalar_one_or_none()
+        ana_dict = await port.get_analysis_by_id(int(analysis_id)) if port is not None else None
+        analysis = SimpleNamespace(**ana_dict) if ana_dict is not None else None
 
     if not analysis:
         raise ValueError(f"Analysis {analysis_id} not found for fact sheet")
@@ -52,109 +44,58 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
 
     # Fetch ATR
     atr_row = (
-        await session.execute(
-            select(TechnicalIndicator)
-            .where(TechnicalIndicator.symbol == analysis.symbol)
-            .where(TechnicalIndicator.timeframe == "H4")
-            .where(TechnicalIndicator.indicator_name == "ATR_14")
-            .where(TechnicalIndicator.timestamp <= as_of_fact)
-            .order_by(TechnicalIndicator.timestamp.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+        await port.get_latest_indicator(analysis.symbol, "H4", "ATR_14", as_of=as_of_fact) if port is not None else None
+    )
 
     atr = 0
     if atr_row:
         try:
-            raw = json.loads(atr_row.value_json)
-            atr = float(raw.get("atr", 0) if isinstance(raw, dict) else raw)
+            raw_val = atr_row.get("value_json")
+            raw = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+            atr = float((raw.get("atr", 0) if isinstance(raw, dict) else raw) or 0)
         except Exception:
             pass
 
-    # Check FVG proximity
+    # Check FVG & OB proximity
+    smc_zones = (
+        await port.get_active_smc_zones(analysis.symbol, ["H4"], as_of=as_of_fact, limit=5)
+        if (entry_price and entry_price > 0 and port is not None)
+        else {"fvgs": [], "obs": []}
+    )
     nearest_fvg = "NONE"
     fvg_distance = float("inf")
-    if entry_price and entry_price > 0:
-        fvgs = (
-            (
-                await session.execute(
-                    select(FVGZone)
-                    .where(FVGZone.symbol == analysis.symbol)
-                    .where(FVGZone.timeframe == "H4")
-                    .where(FVGZone.formed_at <= as_of_fact)
-                    .where(or_(FVGZone.filled_at.is_(None), FVGZone.filled_at > as_of_fact))
-                    .order_by(FVGZone.formed_at.desc())
-                    .limit(5)
-                )
-            )
-            .scalars()
-            .all()
-        )
+    for fvg in smc_zones.get("fvgs", []):
+        mid = (float(fvg["gap_high"]) + float(fvg["gap_low"])) / 2
+        dist = abs(entry_price - mid)
+        if dist < fvg_distance:
+            fvg_distance = dist
+            nearest_fvg = f"FVG {fvg['direction']}: {float(fvg['gap_low']):.5f}-{float(fvg['gap_high']):.5f}"
 
-        for fvg in fvgs:
-            mid = (fvg.gap_high + fvg.gap_low) / 2
-            dist = abs(entry_price - mid)
-            if dist < fvg_distance:
-                fvg_distance = dist
-                nearest_fvg = f"FVG {fvg.direction}: {fvg.gap_low:.5f}-{fvg.gap_high:.5f}"
-
-    # Check OB proximity
     nearest_ob = "NONE"
     ob_distance = float("inf")
-    if entry_price and entry_price > 0:
-        obs = (
-            (
-                await session.execute(
-                    select(OrderBlock)
-                    .where(OrderBlock.symbol == analysis.symbol)
-                    .where(OrderBlock.timeframe == "H4")
-                    .where(OrderBlock.formed_at <= as_of_fact)
-                    .where(or_(OrderBlock.mitigated_at.is_(None), OrderBlock.mitigated_at > as_of_fact))
-                    .order_by(OrderBlock.formed_at.desc())
-                    .limit(5)
-                )
-            )
-            .scalars()
-            .all()
-        )
-
-        for ob in obs:
-            mid = (ob.price_high + ob.price_low) / 2
-            dist = abs(entry_price - mid)
-            if dist < ob_distance:
-                ob_distance = dist
-                nearest_ob = f"OB {ob.direction}: {ob.price_low:.5f}-{ob.price_high:.5f}"
+    for ob in smc_zones.get("obs", []):
+        mid = (float(ob["price_high"]) + float(ob["price_low"])) / 2
+        dist = abs(entry_price - mid)
+        if dist < ob_distance:
+            ob_distance = dist
+            nearest_ob = f"OB {ob['direction']}: {float(ob['price_low']):.5f}-{float(ob['price_high']):.5f}"
 
     # Fetch currency bias and DXY
-    brief = (
-        await session.execute(
-            select(FundamentalBrief)
-            .where(FundamentalBrief.generated_at <= as_of_fact)
-            .order_by(FundamentalBrief.generated_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    brief = await port.get_latest_fundamental_brief(as_of=as_of_fact) if port is not None else None
 
     currency_bias_str = "N/A"
-    if brief and brief.structured_json:
+    if brief and brief.get("structured_json"):
         try:
-            b_data = json.loads(brief.structured_json)
+            b_data = json.loads(brief["structured_json"])
             currency_bias_str = b_data.get("currency_bias") or "N/A"
         except Exception:
             pass
 
-    dxy_rows = (
-        (
-            await session.execute(
-                select(DXYData).where(DXYData.date <= eod_cutoff).order_by(DXYData.date.desc()).limit(5)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    macro = get_macro_data_port(session)
+    dxy_rows = await macro.get_latest_dxy(limit=5, as_of=eod_cutoff) if macro is not None else []
     dxy_trend = "unknown"
     if len(dxy_rows) >= 3:
-        dxy_trend = "strengthening" if dxy_rows[0].close > dxy_rows[-1].close else "weakening"
+        dxy_trend = "strengthening" if float(dxy_rows[0]["close"]) > float(dxy_rows[-1]["close"]) else "weakening"
 
     confluence_factors = []
     if analysis.confluence_factors_json:
@@ -164,48 +105,28 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
             pass
 
     # Fetch historical win rate for this symbol
-    from monika.infrastructure.database.models import PaperTradeRecord, Position
-
     historical_positions = (
-        (
-            await session.execute(
-                select(Position)
-                .where(Position.symbol == analysis.symbol)
-                .where(Position.status == "closed")
-                .where(Position.opened_at <= as_of_fact)
-            )
-        )
-        .scalars()
-        .all()
+        await port.get_closed_positions(symbol=analysis.symbol, as_of=as_of_fact) if port is not None else []
     )
 
     win_rate = 0.0
     total_trades = len(historical_positions)
     if total_trades > 0:
-        winning_trades = sum(1 for p in historical_positions if p.pnl and p.pnl > 0)
+        winning_trades = sum(1 for p in historical_positions if p.get("pnl") and p["pnl"] > 0)
         win_rate = winning_trades / total_trades
     else:
         try:
             paper_trades = (
-                (
-                    await session.execute(
-                        select(PaperTradeRecord)
-                        .where(PaperTradeRecord.symbol == analysis.symbol)
-                        .where(PaperTradeRecord.status == "closed")
-                        .where(PaperTradeRecord.opened_at <= as_of_fact)
-                    )
-                )
-                .scalars()
-                .all()
+                await port.get_paper_trades(symbol=analysis.symbol, status="closed", as_of=as_of_fact)
+                if port is not None
+                else []
             )
             total_trades = len(paper_trades)
             if total_trades > 0:
                 winning_trades = sum(
                     1
                     for p in paper_trades
-                    if (getattr(p, "pnl_pct", None) or 0) > 0
-                    or (getattr(p, "pnl", None) or 0) > 0
-                    or (getattr(p, "realized_pnl", None) or 0) > 0
+                    if (p.get("pnl_pct") or 0) > 0 or (p.get("pnl") or 0) > 0 or (p.get("realized_pnl") or 0) > 0
                 )
                 win_rate = winning_trades / total_trades
         except Exception:
@@ -222,15 +143,9 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
 
     vix_val = None
     try:
-        from monika.infrastructure.database.models import VIXData
-
-        vix_row = (
-            await session.execute(
-                select(VIXData).where(VIXData.date <= eod_cutoff).order_by(VIXData.date.desc()).limit(1)
-            )
-        ).scalar_one_or_none()
-        if vix_row:
-            vix_val = round(vix_row.close, 1)
+        vix_row = await macro.get_latest_vix(as_of=eod_cutoff) if macro is not None else None
+        if vix_row and vix_row.get("close") is not None:
+            vix_val = round(float(vix_row["close"]), 1)
     except Exception:
         pass
 
@@ -274,22 +189,13 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
     dealing_range_pos = 0.5
     h4_impulse_atr = 0.0
     try:
-        from monika.infrastructure.database.models import PriceOHLCV
-
-        h4_stmt = (
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == analysis.symbol)
-            .where(PriceOHLCV.timeframe == "H4")
-            .where(PriceOHLCV.timestamp <= as_of_fact)
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(20)
+        h4_rows = (
+            await port.get_ohlcv_bars(analysis.symbol, "H4", limit=20, as_of=as_of_fact) if port is not None else []
         )
-        h4_rows = list((await session.execute(h4_stmt)).scalars().all())
         if h4_rows:
-            h4_rows.reverse()
-            highs = [float(r.high) for r in h4_rows if getattr(r, "high", None) is not None]
-            lows = [float(r.low) for r in h4_rows if getattr(r, "low", None) is not None]
-            closes = [float(r.close) for r in h4_rows if getattr(r, "close", None) is not None]
+            highs = [float(r["high"]) for r in h4_rows if r.get("high") is not None]
+            lows = [float(r["low"]) for r in h4_rows if r.get("low") is not None]
+            closes = [float(r["close"]) for r in h4_rows if r.get("close") is not None]
             ref_px = curr_px if curr_px > 0 else (closes[-1] if closes else 0.0)
             if highs and lows and max(highs) > min(lows) and ref_px > 0:
                 raw_pos = (ref_px - min(lows)) / (max(highs) - min(lows))
@@ -432,7 +338,11 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
         "currency_bias": currency_bias_str,
         "dxy_trend": dxy_trend,
         "vix": vix_val,
-        "fundamental_brief_confidence": brief.confidence if brief else None,
+        "fundamental_brief_confidence": (
+            brief.get("confidence") if isinstance(brief, dict) else getattr(brief, "confidence", None)
+        )
+        if brief
+        else None,
         "historical_win_rate_pct": round(win_rate * 100, 1),
         "historical_trades_count": total_trades,
         "active_core_regime_and_lessons": core_mem_str[:400] if core_mem_str else None,
@@ -464,13 +374,9 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
     try:
         from monika.application.services.technical_indicator_service import TechnicalIndicatorService
         from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
-        from monika.infrastructure.database.repositories.user_preference_repository import (
-            SqlAlchemyUserPreferenceRepository,
-        )
 
-        ws_repo = SqlAlchemyUserPreferenceRepository(session)
         workspace_config = normalize_chart_workspace_config(
-            await ws_repo.resolve_chart_workspace_config(analysis.symbol)
+            await port.resolve_chart_workspace_config(analysis.symbol) if port is not None else {}
         )
         tech_svc = TechnicalIndicatorService(session)
         ws_summary = await tech_svc.compute_multi_tf_workspace_summary(analysis.symbol, workspace_config)

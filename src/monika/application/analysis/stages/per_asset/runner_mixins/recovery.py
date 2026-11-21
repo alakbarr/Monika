@@ -8,15 +8,12 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
     _RunnerMixinBase,
     _get_clock,
 )
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
-from monika.infrastructure.database.models import AssetAnalysis
+from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
@@ -26,7 +23,7 @@ class RecoveryMixin(_RunnerMixinBase):
 
     async def _recover_missing_analysis(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         user_message: str,
         result: dict,
@@ -67,15 +64,14 @@ class RecoveryMixin(_RunnerMixinBase):
                     prefetch_satisfied_tools=prefetch_satisfied_tools,
                 )
                 if rec_result.get("success"):
+                    data_port = get_analysis_data_port(session)
                     analysis = (
-                        await session.execute(
-                            select(AssetAnalysis)
-                            .where(AssetAnalysis.symbol == symbol)
-                            .where(AssetAnalysis.generated_at >= start_time - timedelta(seconds=15))
-                            .order_by(AssetAnalysis.generated_at.desc())
-                            .limit(1)
+                        await data_port.get_latest_asset_analysis_entity(
+                            symbol=symbol, since=start_time - timedelta(seconds=15)
                         )
-                    ).scalar_one_or_none()
+                        if data_port is not None
+                        else None
+                    )
         except Exception as rec_err:
             logger.warning(f"[{symbol}] Tier 1 recovery nudge failed: {rec_err}")
 
@@ -146,15 +142,14 @@ class RecoveryMixin(_RunnerMixinBase):
                     )
                     submit_res = await executor._tool_submit_asset_analysis(fallback_payload)
                     if submit_res.get("status") in ("recorded", "success") or "id" in submit_res:
+                        data_port = get_analysis_data_port(session)
                         analysis = (
-                            await session.execute(
-                                select(AssetAnalysis)
-                                .where(AssetAnalysis.symbol == symbol)
-                                .where(AssetAnalysis.generated_at >= start_time - timedelta(seconds=15))
-                                .order_by(AssetAnalysis.generated_at.desc())
-                                .limit(1)
+                            await data_port.get_latest_asset_analysis_entity(
+                                symbol=symbol, since=start_time - timedelta(seconds=15)
                             )
-                        ).scalar_one_or_none()
+                            if data_port is not None
+                            else None
+                        )
             except Exception as ext_err:
                 logger.warning(f"[{symbol}] Tier 2 text extraction fallback failed: {ext_err}")
 
@@ -162,18 +157,19 @@ class RecoveryMixin(_RunnerMixinBase):
         if not analysis:
             try:
                 logger.warning(f"[{symbol}] Tier 3 inserting deterministic WAIT AssetAnalysis record.")
-                fallback_record = AssetAnalysis(
-                    symbol=symbol,
-                    decision="wait",
-                    confidence=0.0,
-                    rationale=f"Fallback record: LLM completed without invoking submit_asset_analysis. Raw text snippet: {final_text[:400]}",
-                    invalidation="N/A",
-                    execution_status="completed",
-                    generated_at=_get_clock().now(),
-                )
-                session.add(fallback_record)
-                await session.commit()
-                analysis = fallback_record
+                data_port = get_analysis_data_port(session)
+                if data_port is not None:
+                    analysis = await data_port.create_asset_analysis_entity(
+                        {
+                            "symbol": symbol,
+                            "decision": "wait",
+                            "confidence": 0.0,
+                            "rationale": f"Fallback record: LLM completed without invoking submit_asset_analysis. Raw text snippet: {final_text[:400]}",
+                            "invalidation": "N/A",
+                            "execution_status": "completed",
+                            "generated_at": _get_clock().now(),
+                        }
+                    )
             except Exception as tier3_err:
                 logger.error(f"[{symbol}] Tier 3 record insertion failed: {tier3_err}")
 

@@ -16,8 +16,6 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 logger = logging.getLogger("TradingAgent.ScenarioTree")
 
 

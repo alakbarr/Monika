@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, List, Optional, Sequence
 
 import pandas as pd
-from sqlalchemy import select
 
-from monika.infrastructure.database.models import PriceOHLCV
+from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 logger = logging.getLogger("TradingAgent.Grounding")
 
@@ -53,15 +53,6 @@ class MarketGroundingEngine:
 
         norm_sym = sym.upper().replace("/", "")
         repo = repository
-        if repo is None and sess is not None:
-            try:
-                from monika.infrastructure.database.repositories.market_data_repository import (
-                    SqlAlchemyMarketDataRepository,
-                )
-
-                repo = SqlAlchemyMarketDataRepository(sess)
-            except Exception as e:
-                logger.debug(f"[MarketGroundingEngine] Could not initialize SqlAlchemyMarketDataRepository: {e}")
 
         from monika.core.primitives import clock
 
@@ -77,6 +68,22 @@ class MarketGroundingEngine:
                 rows = bars or []
             except Exception as e:
                 logger.warning(f"[MarketGroundingEngine] Failed fetching bars from repository for {norm_sym}: {e}")
+        elif sess is not None:
+            try:
+                port = get_analysis_data_port(sess)
+                if port is not None:
+                    raw_bars = await port.get_ohlcv_bars(
+                        norm_sym, timeframe="D1", limit=days_back, as_of=effective_as_of
+                    )
+                    if not raw_bars:
+                        raw_bars = await port.get_ohlcv_bars(
+                            norm_sym, timeframe="H4", limit=min(days_back * 6, 120), as_of=effective_as_of
+                        )
+                    rows = [SimpleNamespace(**b) for b in raw_bars]
+            except Exception as e:
+                logger.warning(
+                    f"[MarketGroundingEngine] Failed fetching bars from AnalysisDataPort for {norm_sym}: {e}"
+                )
 
         if not rows:
             return ""
@@ -95,35 +102,31 @@ class MarketGroundingEngine:
 
         if sess is not None:
             try:
-                latest_m15 = (
-                    await sess.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == norm_sym)
-                        .where(PriceOHLCV.timeframe == "M15")
-                        .where(PriceOHLCV.timestamp <= effective_as_of)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                port = get_analysis_data_port(sess)
+                m15_list = (
+                    await port.get_ohlcv_bars(norm_sym, timeframe="M15", limit=1, as_of=effective_as_of)
+                    if port is not None
+                    else []
+                )
+                latest_m15 = SimpleNamespace(**m15_list[0]) if m15_list else None
                 if latest_m15:
                     last_close = float(latest_m15.close)
                     closes[-1] = last_close
                     today_start = datetime(
                         effective_as_of.year, effective_as_of.month, effective_as_of.day, tzinfo=timezone.utc
                     )
-                    today_m15 = (
-                        (
-                            await sess.execute(
-                                select(PriceOHLCV)
-                                .where(PriceOHLCV.symbol == norm_sym)
-                                .where(PriceOHLCV.timeframe == "M15")
-                                .where(PriceOHLCV.timestamp >= today_start)
-                                .where(PriceOHLCV.timestamp <= effective_as_of)
-                            )
+                    today_m15_raw = (
+                        await port.get_ohlcv_bars_window(
+                            norm_sym,
+                            timeframe="M15",
+                            start_time=today_start,
+                            end_time=effective_as_of,
+                            limit=200,
                         )
-                        .scalars()
-                        .all()
+                        if port is not None
+                        else []
                     )
+                    today_m15 = [SimpleNamespace(**b) for b in today_m15_raw]
                     if today_m15:
                         t_high = float(max(b.high for b in today_m15))
                         t_low = float(min(b.low for b in today_m15))

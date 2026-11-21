@@ -28,10 +28,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 from monika.core.dataframe.polars_bridge import to_polars
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import PriceOHLCV
+from monika.domain.ports.backtest_port import get_backtest_data_port
 
 logger = logging.getLogger("TradingAgent.MatrixAlignment")
 
@@ -150,7 +147,7 @@ class MatrixAlignmentEngine:
     @classmethod
     async def load_and_align_from_db(
         cls,
-        session: AsyncSession,
+        session: Any,
         symbols: Sequence[str],
         timeframe: str = "H1",
         limit_per_symbol: int = 1000,
@@ -163,32 +160,33 @@ class MatrixAlignmentEngine:
         eff_as_of = as_of or clock.now()
         df_dict: Dict[str, pl.DataFrame] = {}
 
+        port = get_backtest_data_port(session)
         for sym in symbols:
             norm_sym = sym.upper().replace("/", "")
             aliases = symbol_query_aliases(norm_sym)
-            stmt = (
-                select(PriceOHLCV)
-                .where(
-                    PriceOHLCV.symbol.in_(aliases),
-                    PriceOHLCV.timeframe == timeframe.upper(),
-                    PriceOHLCV.timestamp <= eff_as_of,
+            rows = (
+                await port.get_ohlcv_bars(
+                    aliases,
+                    timeframe.upper(),
+                    as_of=eff_as_of,
+                    limit=limit_per_symbol,
+                    ascending=False,
                 )
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(limit_per_symbol)
+                if port is not None
+                else []
             )
-            rows = (await session.execute(stmt)).scalars().all()
             if not rows:
                 continue
 
             rows = list(reversed(rows))
             df_dict[norm_sym] = pl.DataFrame(
                 {
-                    "timestamp": [r.timestamp for r in rows],
-                    "open": [float(r.open) for r in rows],
-                    "high": [float(r.high) for r in rows],
-                    "low": [float(r.low) for r in rows],
-                    "close": [float(r.close) for r in rows],
-                    "volume": [float(r.volume or 0.0) for r in rows],
+                    "timestamp": [r["timestamp"] for r in rows],
+                    "open": [float(r["open"]) for r in rows],
+                    "high": [float(r["high"]) for r in rows],
+                    "low": [float(r["low"]) for r in rows],
+                    "close": [float(r["close"]) for r in rows],
+                    "volume": [float(r.get("volume") or 0.0) for r in rows],
                 }
             )
 

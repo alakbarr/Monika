@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Optional
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
     from ..db_access import BenchmarkToolExecutor
 
 logger = logging.getLogger("Benchmark.TaskSpecs")

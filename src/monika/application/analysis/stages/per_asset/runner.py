@@ -29,7 +29,8 @@ from monika.application.analysis.stages.per_asset.verifiers import (
     VerifierService,
     VerifiersMixin,
 )
-from monika.infrastructure.providers.llm_factory import create_client, get_client_for_task
+from monika.domain.ports.runtime_ports import create_llm_client as create_client
+from monika.domain.ports.runtime_ports import get_client_for_task
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 

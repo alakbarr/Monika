@@ -21,7 +21,7 @@ import logging
 import threading
 from typing import Any, Deque, Dict, List, Optional
 
-from monika.infrastructure.llm.prompt_compressor import estimate_tokens, truncate_to_budget
+from monika.domain.ports.runtime_ports import estimate_tokens, truncate_to_budget
 
 logger = logging.getLogger("TradingAgent.SubagentBlackboard")
 

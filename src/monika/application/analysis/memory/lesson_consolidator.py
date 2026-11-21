@@ -121,11 +121,10 @@ def cluster_lessons_semantically(
 async def consolidate_lessons_to_playbook(session, settings, auto_propose_only: bool = True) -> str | None:
     from datetime import datetime, timedelta, timezone
     from pathlib import Path
+    from types import SimpleNamespace
 
-    from sqlalchemy import select
-
-    from monika.infrastructure.database.models import CandidateLesson, DecisionReflection
-    from monika.infrastructure.providers.llm_factory import get_client_for_task
+    from monika.domain.ports.memory_store_port import get_memory_store_port
+    from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
     now = clock.now()
     since = now - timedelta(days=60)
@@ -133,49 +132,32 @@ async def consolidate_lessons_to_playbook(session, settings, auto_propose_only: 
     symbols = (
         (settings or {}).get("trading", {}).get("asset_universe", ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD"])
     )
+    mem_port = get_memory_store_port(session)
     all_rows = []
-    # Symbol-partitioned query to ensure equitable multi-asset representation (max 30 per symbol)
-    for sym in symbols:
-        sym_rows = (
-            (
-                await session.execute(
-                    select(DecisionReflection)
-                    .where(DecisionReflection.status == "resolved")
-                    .where(DecisionReflection.symbol == sym)
-                    .where(DecisionReflection.resolved_at >= since)
-                    .where(DecisionReflection.specific_lesson.is_not(None))
-                    .where(DecisionReflection.specific_lesson != "")
-                    .order_by(DecisionReflection.resolved_at.desc())
-                    .limit(30)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        all_rows.extend(sym_rows)
+    seen_ids = set()
+    if mem_port is not None:
+        for sym in symbols:
+            raw_sym = await mem_port.get_recent_reflections(symbol=sym, status="resolved", limit=40)
+            sym_filtered = [
+                SimpleNamespace(**r)
+                for r in raw_sym
+                if r.get("specific_lesson") and (r.get("resolved_at") is None or r["resolved_at"] >= since)
+            ][:30]
+            for r in sym_filtered:
+                if r.id not in seen_ids:
+                    all_rows.append(r)
+                    seen_ids.add(r.id)
 
-    # General query fallback / fill-up if symbol query yields fewer than 50 rows
-    if len(all_rows) < 50:
-        general_rows = (
-            (
-                await session.execute(
-                    select(DecisionReflection)
-                    .where(DecisionReflection.status == "resolved")
-                    .where(DecisionReflection.resolved_at >= since)
-                    .where(DecisionReflection.specific_lesson.is_not(None))
-                    .where(DecisionReflection.specific_lesson != "")
-                    .order_by(DecisionReflection.resolved_at.desc())
-                    .limit(150)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        seen_ids = {r.id for r in all_rows}
-        for r in general_rows:
-            if r.id not in seen_ids:
-                all_rows.append(r)
-                seen_ids.add(r.id)
+        if len(all_rows) < 50:
+            raw_gen = await mem_port.get_recent_reflections(status="resolved", limit=150)
+            for rd in raw_gen:
+                if (
+                    rd.get("id") not in seen_ids
+                    and rd.get("specific_lesson")
+                    and (rd.get("resolved_at") is None or rd["resolved_at"] >= since)
+                ):
+                    all_rows.append(SimpleNamespace(**rd))
+                    seen_ids.add(rd.get("id"))
 
     # Exclude normal market variance losses where process was sound
     rows = [r for r in all_rows if not (r.process_was_sound and not r.was_profitable)]
@@ -229,8 +211,6 @@ async def consolidate_lessons_to_playbook(session, settings, auto_propose_only: 
     # Enforce Declarative Memory Rule
     content = enforce_declarative_memory_rule(content)
 
-    from monika.infrastructure.database.safe_ops import safe_commit
-
     # Save candidate lessons to database for shadow out-of-sample validation
     for sym in by_symbol:
         sym_block = ""
@@ -241,11 +221,16 @@ async def consolidate_lessons_to_playbook(session, settings, auto_propose_only: 
         if not sym_block:
             sym_block = content[:300].strip()
 
-        candidate = CandidateLesson(
-            symbol=sym, lesson_text=sym_block, status="shadow", proposed_at=now, evaluated_trades_count=0
-        )
-        session.add(candidate)
-    await safe_commit(session, label="lesson_consolidation")
+        if mem_port is not None:
+            await mem_port.save_candidate_lesson(
+                {
+                    "symbol": sym,
+                    "lesson_text": sym_block,
+                    "status": "shadow",
+                    "proposed_at": now,
+                    "evaluated_trades_count": 0,
+                }
+            )
 
     # If explicitly asked to write immediately (e.g. initial setup)
     if not auto_propose_only:
@@ -311,12 +296,15 @@ async def generalize_cross_symbol_lessons(session, min_symbols: int = 3) -> List
     Extracts cross-symbol empirical generalizations (invariants) from promoted CandidateLessons.
     If a pattern repeats across >= min_symbols, synthesizes a universal rule.
     """
-    from sqlalchemy import select
+    from types import SimpleNamespace
 
-    from monika.infrastructure.database.models import CandidateLesson
+    from monika.domain.ports.memory_store_port import get_memory_store_port
 
-    stmt = select(CandidateLesson).where(CandidateLesson.status.in_(["promoted", "shadow"]))
-    rows = (await session.execute(stmt)).scalars().all()
+    mem_port = get_memory_store_port(session)
+    raw_rows = (
+        await mem_port.get_candidate_lessons(statuses=["promoted", "shadow"], limit=200) if mem_port is not None else []
+    )
+    rows = [SimpleNamespace(**r) for r in raw_rows]
     if not rows:
         return []
 
@@ -423,17 +411,16 @@ async def auto_promote_high_confidence_rules(session, settings: Optional[Dict[st
     Rejects if:
     Evaluated trades >= 5 and win_rate_delta <= -0.08
     """
-    from sqlalchemy import select
+    from types import SimpleNamespace
 
-    from monika.infrastructure.database.models import CandidateLesson
-    from monika.infrastructure.database.safe_ops import safe_commit
+    from monika.domain.ports.memory_store_port import get_memory_store_port
 
     min_eval = (settings or {}).get("trading", {}).get("memory", {}).get("min_eval_trades_promote", 3)
     min_corrob = (settings or {}).get("trading", {}).get("memory", {}).get("min_corroboration_promote", 3)
 
-    candidates = (
-        (await session.execute(select(CandidateLesson).where(CandidateLesson.status == "shadow"))).scalars().all()
-    )
+    mem_port = get_memory_store_port(session)
+    raw_cands = await mem_port.get_candidate_lessons(statuses=["shadow"], limit=200) if mem_port is not None else []
+    candidates = [SimpleNamespace(**c) for c in raw_cands]
 
     promoted_ids = []
     now = clock.now()
@@ -452,20 +439,19 @@ async def auto_promote_high_confidence_rules(session, settings: Optional[Dict[st
         is_high_corrob = corrob_count >= min_corrob and wr_delta >= 0.0
 
         if is_high_perf or is_high_corrob:
-            cand.status = "promoted"
-            cand.promoted_at = now
+            if mem_port is not None and cand.id is not None:
+                await mem_port.update_candidate_lesson(cand.id, {"status": "promoted", "promoted_at": now})
             # Format and promote into playbook
             declarative_text = enforce_declarative_memory_rule(text)
             await promote_lesson_to_playbook(f"### {cand.symbol.upper()}\n{declarative_text}")
             promoted_ids.append(cand.id)
             logger.info(f"Auto-promoted candidate lesson #{cand.id} for {cand.symbol} into playbook.")
         elif eval_count >= 5 and wr_delta <= -0.08:
-            cand.status = "rejected"
-            cand.rejection_reason = f"negative_delta_{wr_delta:.2f}"
+            if mem_port is not None and cand.id is not None:
+                await mem_port.update_candidate_lesson(
+                    cand.id, {"status": "rejected", "rejection_reason": f"negative_delta_{wr_delta:.2f}"}
+                )
             logger.info(f"Rejected underperforming candidate lesson #{cand.id} for {cand.symbol}.")
-
-    if promoted_ids:
-        await safe_commit(session, label="auto_promote_candidate_lessons")
 
     return promoted_ids
 
@@ -486,56 +472,31 @@ async def record_playbook_rule_outcome(
     and marking high-performing rules (>=65% win rate) as 'golden'.
     """
     import hashlib
+    from types import SimpleNamespace
 
-    from sqlalchemy import select
-
-    from monika.infrastructure.database.models import PlaybookRuleAttribution
-    from monika.infrastructure.database.safe_ops import safe_commit
+    from monika.domain.ports.memory_store_port import get_memory_store_port
 
     clean_text = rule_text.strip()
     rule_hash = hashlib.sha256(clean_text.encode("utf-8")).hexdigest()[:16]
     clean_sym = symbol.strip().upper()
-
-    stmt = select(PlaybookRuleAttribution).where(
-        PlaybookRuleAttribution.rule_hash == rule_hash, PlaybookRuleAttribution.symbol == clean_sym
-    )
-    attr = (await session.execute(stmt)).scalars().first()
-
     now = clock.now()
-    if not attr:
-        attr = PlaybookRuleAttribution(
-            rule_hash=rule_hash,
-            symbol=clean_sym,
-            rule_text=clean_text,
-            status="active",
-            times_triggered=0,
-            wins_count=0,
-            losses_count=0,
-            total_pnl=0.0,
-            win_rate=0.0,
-            promoted_at=now,
-        )
-        session.add(attr)
 
-    attr.times_triggered += 1
-    if was_profitable:
-        attr.wins_count += 1
-    else:
-        attr.losses_count += 1
-    attr.total_pnl += float(pnl)
-    attr.win_rate = float(attr.wins_count) / float(attr.times_triggered)
-    attr.last_triggered_at = now
-
-    # Check auto-deprecation and auto-promotion thresholds
-    if attr.times_triggered >= min_eval_deprecate:
-        if attr.win_rate < deprecation_win_rate and attr.status != "deprecated":
-            attr.status = "deprecated"
-            attr.deprecated_at = now
-            attr.deprecation_reason = f"low_win_rate_{attr.win_rate:.2f}_after_{attr.times_triggered}_trades"
-            logger.warning(f"Playbook rule [{rule_hash}] for {clean_sym} auto-deprecated: win rate {attr.win_rate:.2%}")
-        elif attr.win_rate >= golden_win_rate and attr.status == "active":
-            attr.status = "golden"
-            logger.info(f"Playbook rule [{rule_hash}] for {clean_sym} elevated to golden: win rate {attr.win_rate:.2%}")
-
-    await safe_commit(session, label="record_playbook_rule_outcome")
-    return attr
+    mem_port = get_memory_store_port(session)
+    if mem_port is None:
+        return None
+    res = await mem_port.record_playbook_rule_outcome_db(
+        rule_hash=rule_hash,
+        symbol=clean_sym,
+        rule_text=clean_text,
+        was_profitable=was_profitable,
+        pnl=float(pnl),
+        now=now,
+        min_eval_deprecate=min_eval_deprecate,
+        deprecation_win_rate=deprecation_win_rate,
+        golden_win_rate=golden_win_rate,
+    )
+    if res.get("status") == "deprecated":
+        logger.warning(f"Playbook rule [{rule_hash}] for {clean_sym} auto-deprecated: win rate {res['win_rate']:.2%}")
+    elif res.get("status") == "golden":
+        logger.info(f"Playbook rule [{rule_hash}] for {clean_sym} elevated to golden: win rate {res['win_rate']:.2%}")
+    return SimpleNamespace(**res)

@@ -66,7 +66,7 @@ class BackgroundReviewEngine:
         if self.reflector is None:
             try:
                 from monika.application.analysis.memory.reflector import TradeReflector
-                from monika.infrastructure.providers.llm_factory import get_client_for_task
+                from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
                 aux_client = get_client_for_task("trade_reflection", self.settings)
                 if aux_client:
@@ -214,7 +214,7 @@ class BackgroundReviewEngine:
                     if len(sig_params) == 1:
                         reflection = await self.reflector.reflect_on_trade(outcome)
                     elif reflection_id:
-                        from monika.infrastructure.database.db import get_session
+                        from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 
                         async with get_session() as session:
                             reflection = await self.reflector.reflect_on_trade(session, int(reflection_id))
@@ -230,7 +230,7 @@ class BackgroundReviewEngine:
         if rule_text and symbol:
             try:
                 from monika.application.analysis.memory.lesson_consolidator import record_playbook_rule_outcome
-                from monika.infrastructure.database.db import get_session
+                from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 
                 async with get_session() as session:
                     await record_playbook_rule_outcome(
@@ -247,7 +247,7 @@ class BackgroundReviewEngine:
             try:
                 if hasattr(self.crystallizer, "evaluate_and_crystallize"):
                     # If DB session provider is present
-                    from monika.infrastructure.database.db import get_session
+                    from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 
                     async with get_session() as session:
                         await self.crystallizer.evaluate_and_crystallize(session, symbol=symbol)

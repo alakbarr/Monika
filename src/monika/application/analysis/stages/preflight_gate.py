@@ -16,10 +16,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Tuple, cast
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.runtime_ports import create_mt5_client
 
 logger = logging.getLogger("TradingAgent.PreFlightGate")
 
@@ -65,7 +64,7 @@ class PreFlightTurnGate:
     @classmethod
     async def check_high_impact_news(
         cls,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         now_utc: datetime,
         buffer_minutes: int = 15,
@@ -73,7 +72,6 @@ class PreFlightTurnGate:
         """Checks if symbol's constituent currencies have high-impact news within +-buffer_minutes."""
         try:
             from monika.domain.market.currency_utils import get_symbol_currencies
-            from monika.infrastructure.database.models import EconomicCalendar
 
             sym_clean = symbol.replace("/", "").replace("_", "").replace(".", "").upper()
             currencies = SYMBOL_CURRENCIES.get(sym_clean)
@@ -86,23 +84,21 @@ class PreFlightTurnGate:
             window_start = now_utc - timedelta(minutes=buffer_minutes)
             window_end = now_utc + timedelta(minutes=buffer_minutes)
 
-            events = (
-                (
-                    await session.execute(
-                        select(EconomicCalendar)
-                        .where(EconomicCalendar.currency.in_(currencies))
-                        .where(EconomicCalendar.impact.in_(["high", "critical", "HIGH", "CRITICAL"]))
-                        .where(EconomicCalendar.event_time >= window_start)
-                        .where(EconomicCalendar.event_time <= window_end)
-                    )
-                )
-                .scalars()
-                .all()
+            macro = get_macro_data_port(session)
+            all_events = (
+                await macro.get_economic_calendar(start_time=window_start, end_time=window_end)
+                if macro is not None
+                else []
             )
+            events = [
+                e
+                for e in all_events
+                if e.get("currency") in currencies and str(e.get("impact") or "").lower() in ("high", "critical")
+            ]
 
             if events:
                 event = events[0]
-                return True, f"{event.event_name} ({event.currency})"
+                return True, f"{event.get('event_name')} ({event.get('currency')})"
             return False, None
         except Exception as e:
             logger.warning(f"[{symbol}] News proximity check error (fail-closed): {e}")
@@ -111,7 +107,7 @@ class PreFlightTurnGate:
     @classmethod
     async def evaluate_preconditions(
         cls,
-        session: Optional[AsyncSession],
+        session: Optional[Any],
         symbol: str,
         settings: Optional[dict] = None,
         mt5_client: Optional[Any] = None,
@@ -149,9 +145,7 @@ class PreFlightTurnGate:
         # 3. MT5 Terminal & Quote Freshness Check (<60s)
         if mt5_client is None:
             try:
-                from monika.infrastructure.brokers.mt5_client import MT5Client
-
-                mt5_client = MT5Client(cfg)
+                mt5_client = create_mt5_client(cfg)
             except Exception as e:
                 logger.debug(f"[{sym_clean}] PreFlightGate: MT5 client import failed: {e}")
                 mt5_client = None

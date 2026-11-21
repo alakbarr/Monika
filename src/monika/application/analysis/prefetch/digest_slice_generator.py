@@ -15,15 +15,13 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
-
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.prefetch.news_digest import _format_news_item_for_prompt, _jaccard_title_similarity
-from monika.infrastructure.database.models import DXYData, NewsDigest, NewsDigestSlice, NewsItem, VIXData
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.DigestSliceGenerator")
 
@@ -41,11 +39,11 @@ class DigestSliceGenerator:
 
     async def generate_slice(
         self,
-        session: AsyncSession,
+        session: Any,
         period_start: datetime,
         period_end: datetime,
         trigger: str = "scheduled",
-    ) -> NewsDigestSlice:
+    ) -> Any:
         """
         Generate snapshot 2 jam untuk rentang period_start s/d period_end.
         """
@@ -54,13 +52,11 @@ class DigestSliceGenerator:
         )
 
         # Query news items in window
-        query = (
-            select(NewsItem)
-            .where(NewsItem.fetched_at >= period_start)
-            .where(NewsItem.fetched_at <= period_end)
-            .order_by(NewsItem.fetched_at.desc())
+        macro = get_macro_data_port(session)
+        raw_items = (
+            await macro.get_news_items_window(start_time=period_start, end_time=period_end) if macro is not None else []
         )
-        all_items = (await session.execute(query)).scalars().all()
+        all_items = [SimpleNamespace(**i) for i in raw_items]
 
         significant_items = [i for i in all_items if str(i.impact or "").upper() in ("BREAKING", "HIGH", "MEDIUM")]
 
@@ -68,7 +64,7 @@ class DigestSliceGenerator:
         high_count = sum(1 for i in significant_items if str(i.impact or "").upper() == "HIGH")
 
         # Group items by currency
-        grouped_news: Dict[str, List[NewsItem]] = {c: [] for c in TARGET_CURRENCIES}
+        grouped_news: Dict[str, List[Any]] = {c: [] for c in TARGET_CURRENCIES}
         for item in significant_items:
             if item.currency_tags:
                 for tag in item.currency_tags.split(","):
@@ -106,7 +102,7 @@ class DigestSliceGenerator:
         currency_sections: Dict[str, str] = {}
         tasks = []
 
-        async def _synth_currency(cur: str, items: List[NewsItem]) -> tuple[str, str]:
+        async def _synth_currency(cur: str, items: List[Any]) -> tuple[str, str]:
             if not items:
                 return cur, f"No high/medium impact developments in this 2-hour window."
 
@@ -165,40 +161,41 @@ Max 250 words. Be terse, factual, and strictly grounded in provided data."""
         }
 
         period_hours = round((period_end - period_start).total_seconds() / 3600.0, 2)
-        slice_entry = NewsDigestSlice(
-            period_start=period_start,
-            period_end=period_end,
-            generated_at=clock.now(),
-            trigger=trigger,
-            period_hours=period_hours,
-            items_processed=len(all_items),
-            breaking_count=breaking_count,
-            high_count=high_count,
-            currency_sections=json.dumps(currency_sections),
-            metadata_json=json.dumps(metadata_dict),
+        slice_dict = (
+            await macro.save_news_digest_slice(
+                {
+                    "period_start": period_start,
+                    "period_end": period_end,
+                    "generated_at": clock.now(),
+                    "trigger": trigger,
+                    "period_hours": period_hours,
+                    "items_processed": len(all_items),
+                    "breaking_count": breaking_count,
+                    "high_count": high_count,
+                    "currency_sections": json.dumps(currency_sections),
+                    "metadata_json": json.dumps(metadata_dict),
+                }
+            )
+            if macro is not None
+            else {}
         )
-        session.add(slice_entry)
-        await session.commit()
+        slice_entry = SimpleNamespace(**slice_dict)
 
         logger.info(
             f"[DigestSlice] Saved slice #{slice_entry.id} ({period_hours}h, {breaking_count} BREAKING, {high_count} HIGH, {len(all_items)} items)"
         )
         return slice_entry
 
-    async def assemble_12h_digest(self, session: AsyncSession, hours_back: int = 12) -> Optional[str]:
+    async def assemble_12h_digest(self, session: Any, hours_back: int = 12) -> Optional[str]:
         """
         Menggabungkan slices dalam window hours_back (default 12 jam) menjadi satu digest komprehensif.
         """
         now_utc = clock.now()
         since = now_utc - timedelta(hours=hours_back)
 
-        slices_query = (
-            select(NewsDigestSlice)
-            .where(NewsDigestSlice.period_end >= since)
-            .where(NewsDigestSlice.period_end <= now_utc)
-            .order_by(NewsDigestSlice.period_start.asc())
-        )
-        slices = (await session.execute(slices_query)).scalars().all()
+        macro = get_macro_data_port(session)
+        raw_slices = await macro.get_news_digest_slices(since, now_utc) if macro is not None else []
+        slices = [SimpleNamespace(**s) for s in raw_slices]
 
         if not slices:
             logger.info("[DigestSlice] No recent slices found. Triggering immediate slice generation...")
@@ -232,20 +229,10 @@ Max 250 words. Be terse, factual, and strictly grounded in provided data."""
 
         # Fetch market snapshot
         eod_cutoff = clock.get_eod_cutoff(now_utc)
-        vix = (
-            await session.execute(
-                select(VIXData).where(VIXData.date <= eod_cutoff).order_by(VIXData.date.desc()).limit(1)
-            )
-        ).scalar_one_or_none()
-        dxy_rows = (
-            (
-                await session.execute(
-                    select(DXYData).where(DXYData.date <= eod_cutoff).order_by(DXYData.date.desc()).limit(5)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        vix_dict = await macro.get_latest_vix(as_of=eod_cutoff) if macro is not None else None
+        vix = SimpleNamespace(**vix_dict) if vix_dict else None
+        dxy_dicts = await macro.get_latest_dxy(limit=5, as_of=eod_cutoff) if macro is not None else []
+        dxy_rows = [SimpleNamespace(**d) for d in dxy_dicts]
         top_themes = sorted(agg_themes.items(), key=lambda x: x[1], reverse=True)[:5]
 
         # 1. Structured Metadata Block
@@ -355,10 +342,9 @@ Strictly ground all numeric claims. Max 700 words."""
             if len(synth_parts) > 1:
                 macro_overview = "\n".join(synth_parts)
             else:
-                recent_digest = (
-                    await session.execute(select(NewsDigest).order_by(NewsDigest.generated_at.desc()).limit(1))
-                ).scalar_one_or_none()
-                if recent_digest and recent_digest.digest_text:
+                recent_digests = await macro.get_news_digests(limit=1) if macro is not None else []
+                recent_digest = SimpleNamespace(**recent_digests[0]) if recent_digests else None
+                if recent_digest and getattr(recent_digest, "digest_text", None):
                     macro_overview = f"(Synthesized from recent NewsDigest):\n{recent_digest.digest_text[:500]}..."
                 else:
                     macro_overview = "(Macro overview generation unavailable - relying on slice timeline below)"
@@ -396,38 +382,28 @@ Strictly ground all numeric claims. Max 700 words."""
 
         # Save assembled digest to news_digest table for legacy tools & caching
         try:
-            entry = NewsDigest(
-                generated_at=clock.now(),
-                period_hours=hours_back,
-                digest_text=full_digest,
-                items_processed=total_items,
-            )
-            session.add(entry)
-            await session.commit()
+            if macro is not None:
+                await macro.save_news_digest(
+                    {
+                        "generated_at": clock.now(),
+                        "period_hours": hours_back,
+                        "digest_text": full_digest,
+                        "items_processed": total_items,
+                    }
+                )
         except Exception as e:
             logger.debug(f"[DigestSlice] Failed to save legacy NewsDigest record: {e}")
 
         return full_digest
 
-    async def _compute_coverage_gaps(self, session: AsyncSession) -> str:
+    async def _compute_coverage_gaps(self, session: Any) -> str:
         """Cek aset utama yang absen dari data 12 jam terakhir."""
         now_dt = clock.now()
         since = now_dt - timedelta(hours=12)
+        macro = get_macro_data_port(session)
         missing = []
         for cur in TARGET_CURRENCIES:
-            cnt = (
-                await session.execute(
-                    select(func.count(NewsItem.id))
-                    .where(NewsItem.fetched_at >= since)
-                    .where(NewsItem.fetched_at <= now_dt)
-                    .where(
-                        NewsItem.impact.in_(
-                            ["BREAKING", "HIGH", "MEDIUM", "breaking", "high", "medium", "Breaking", "High", "Medium"]
-                        )
-                    )
-                    .where(NewsItem.currency_tags.contains(cur))
-                )
-            ).scalar_one_or_none() or 0
+            cnt = await macro.count_high_impact_news_since(since, now_dt, cur) if macro is not None else 0
             if cnt == 0:
                 missing.append(cur)
 

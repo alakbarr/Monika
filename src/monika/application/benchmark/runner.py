@@ -4,17 +4,14 @@ import logging
 from datetime import datetime, timezone
 from typing import Sequence, cast
 
-from sqlalchemy import text
-
-from monika.infrastructure.database.db import get_engine, get_session
-from monika.infrastructure.database.models import Base
+from monika.core.analytics.pricing import cost_usd
+from monika.domain.ports.benchmark_repository import get_benchmark_repository_port
+from monika.domain.ports.runtime_ports import check_db_connectivity, commit_session, get_db_session_scope
 
 from .db_access import BenchmarkToolExecutor, guarded_tool_executor
-from .db_models import BenchmarkResult, BenchmarkRun
 from .deterministic import score_trade_payload
 from .invoker import InvokeResult, invoke_agent, invoke_chat, invoke_custom, invoke_json, invoke_system_one, invoke_text
 from .judge import judge_output
-from monika.core.analytics.pricing import cost_usd
 from .system_one_scorer import score_system_one
 from .task_specs import TASKS
 
@@ -29,9 +26,7 @@ _AGENT_LOCK = asyncio.Lock()
 async def ensure_tables():
     """Verify database connection for benchmark execution."""
     try:
-        eng = get_engine()
-        async with eng.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+        await check_db_connectivity()
     except Exception as e:
         logger.warning("Database connectivity check failed: %s", e)
 
@@ -53,17 +48,24 @@ def _detect_route(model_name: str) -> str:
     return "direct"
 
 
-def _err_row(run_id, task_id, category, model_name, msg):
-    return BenchmarkResult(
-        run_id=run_id,
-        task_id=task_id,
-        category=category,
-        model_name=model_name,
-        provider="?",
-        context_key="?",
-        error=msg,
-        provider_route=_detect_route(model_name),
-    )
+def _err_row(run_id, task_id, category, model_name, msg) -> dict:
+    return {
+        "run_id": run_id,
+        "task_id": task_id,
+        "category": category,
+        "model_name": model_name,
+        "provider": "?",
+        "context_key": "?",
+        "error": msg,
+        "provider_route": _detect_route(model_name),
+    }
+
+
+async def _save_result_row(session, row: dict) -> None:
+    port = get_benchmark_repository_port(session)
+    if port is not None:
+        await port.save_benchmark_result(row)
+        await commit_session(session)
 
 
 async def _build_case_once(task_id, symbol, base_settings):
@@ -71,7 +73,7 @@ async def _build_case_once(task_id, symbol, base_settings):
     per_settings = dict(base_settings)
     if symbol:
         per_settings["_benchmark_symbol"] = symbol
-    async with get_session() as session:
+    async with get_db_session_scope() as session:
         ex = BenchmarkToolExecutor(session, per_settings)
         try:
             case = await task.build_case(session, per_settings, ex)
@@ -97,7 +99,7 @@ async def run_one_model_for_case(
     mock_llm: bool = False,
 ):
     async with semaphore:
-        async with get_session() as session:
+        async with get_db_session_scope() as session:
             role_kwargs = case.role_kwargs
             captured = None
             try:
@@ -231,14 +233,12 @@ async def run_one_model_for_case(
                         )
                     else:
                         row = _err_row(run_id, task_id, category, model_name, f"mode tidak dikenal: {mode}")
-                        session.add(row)
-                        await session.commit()
+                        await _save_result_row(session, row)
                         return row
                 except Exception as e:
                     logger.exception(f"[{task_id}] invoke gagal untuk {model_name}")
                     row = _err_row(run_id, task_id, category, model_name, str(e))
-                    session.add(row)
-                    await session.commit()
+                    await _save_result_row(session, row)
                     return row
 
                 if captured:
@@ -349,32 +349,31 @@ async def run_one_model_for_case(
 
                 cost = cost_with_cache if actual_cached > 0 else cost_no_cache
 
-                row = BenchmarkResult(
-                    run_id=run_id,
-                    task_id=task_id,
-                    category=category,
-                    model_name=model_name,
-                    provider=inv.provider,
-                    context_key=case.context_key,
-                    input_tokens=inv.input_tokens or 0,
-                    output_tokens=inv.output_tokens or 0,
-                    cached_tokens=actual_cached,
-                    thinking_tokens=thinking_tok,
-                    provider_route=route,
-                    cost_usd=round(cost, 6),
-                    cost_usd_no_cache=round(cost_no_cache, 6),
-                    cost_usd_with_cache=round(cost_with_cache, 6),
-                    latency_s=round(inv.latency_s, 2),
-                    schema_valid=schema_valid,
-                    deterministic_score=det_pass,
-                    judge_scores_json=json.dumps(judge_scores),
-                    judge_overall=judge_overall,
-                    overall_score=overall,
-                    raw_output=json.dumps(output_for_judge, default=str)[:8000] if output_for_judge else None,
-                    error=inv.error,
-                )
-                session.add(row)
-                await session.commit()
+                row = {
+                    "run_id": run_id,
+                    "task_id": task_id,
+                    "category": category,
+                    "model_name": model_name,
+                    "provider": inv.provider,
+                    "context_key": case.context_key,
+                    "input_tokens": inv.input_tokens or 0,
+                    "output_tokens": inv.output_tokens or 0,
+                    "cached_tokens": actual_cached,
+                    "thinking_tokens": thinking_tok,
+                    "provider_route": route,
+                    "cost_usd": round(cost, 6),
+                    "cost_usd_no_cache": round(cost_no_cache, 6),
+                    "cost_usd_with_cache": round(cost_with_cache, 6),
+                    "latency_s": round(inv.latency_s, 2),
+                    "schema_valid": schema_valid,
+                    "deterministic_score": det_pass,
+                    "judge_scores_json": json.dumps(judge_scores),
+                    "judge_overall": judge_overall,
+                    "overall_score": overall,
+                    "raw_output": json.dumps(output_for_judge, default=str)[:8000] if output_for_judge else None,
+                    "error": inv.error,
+                }
+                await _save_result_row(session, row)
                 logger.info(
                     f"[{task_id}] {model_name}: cost=${cost:.5f} (no-cache=${cost_no_cache:.5f}, with-cache=${cost_with_cache:.5f}) "
                     f"tok={inv.input_tokens}/{inv.output_tokens} score={overall} err={inv.error}"
@@ -409,8 +408,7 @@ async def run_one_model_for_case(
                 logger.exception(f"[{task_id}] unhandled error in benchmark post-processing for {model_name}")
                 row = _err_row(run_id, task_id, category, model_name, str(e)[:200])
                 try:
-                    session.add(row)
-                    await session.commit()
+                    await _save_result_row(session, row)
                 except Exception:
                     pass
                 return row
@@ -435,16 +433,20 @@ async def run_benchmark(
     await ensure_tables()
     semaphore = asyncio.Semaphore(concurrency)
 
-    async with get_session() as session:
-        run = BenchmarkRun(
-            judge_model=(", ".join(judge_models) if judge_models else judge_model),
-            reference_model=reference_model,
-            tasks_json=json.dumps(task_ids),
-            models_json=json.dumps(model_names),
+    async with get_db_session_scope() as session:
+        port = get_benchmark_repository_port(session)
+        if port is None:
+            raise RuntimeError("BenchmarkRepositoryPort not registered")
+        run_id_str = await port.create_benchmark_run(
+            {
+                "judge_model": (", ".join(judge_models) if judge_models else judge_model),
+                "reference_model": reference_model,
+                "tasks_json": json.dumps(task_ids),
+                "models_json": json.dumps(model_names),
+            }
         )
-        session.add(run)
-        await session.commit()
-        run_id = run.id
+        await commit_session(session)
+        run_id = int(run_id_str)
 
     syms = symbols or [None]
     jobs = []
@@ -454,9 +456,8 @@ async def run_benchmark(
             case, per_settings, build_err = await _build_case_once(task_id, symbol, base_settings)
             if build_err:
                 logger.warning(f"[{task_id}/{symbol}] dilewati: {build_err}")
-                async with get_session() as session:
-                    session.add(_err_row(run_id, task_id, task.category, "ALL", build_err))
-                    await session.commit()
+                async with get_db_session_scope() as session:
+                    await _save_result_row(session, _err_row(run_id, task_id, task.category, "ALL", build_err))
                 continue
             for model_name in model_names:
                 jobs.append(
@@ -479,11 +480,11 @@ async def run_benchmark(
         if isinstance(res, Exception):
             logger.error(f"Benchmark job {idx} raised uncaught exception: {res}")
 
-    async with get_session() as session:
-        run = await session.get(BenchmarkRun, run_id)
+    async with get_db_session_scope() as session:
         import monika.core.primitives.clock as clock
 
-        if run is not None:
-            run.finished_at = clock.now()
-            await session.commit()
+        port = get_benchmark_repository_port(session)
+        if port is not None:
+            await port.update_benchmark_run(str(run_id), {"finished_at": clock.now()})
+            await commit_session(session)
     return run_id

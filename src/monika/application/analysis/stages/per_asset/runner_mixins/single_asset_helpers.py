@@ -8,13 +8,15 @@ import logging
 import sys
 from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.stages.per_asset.context_builder import _flatten_system_prompt
-from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
-from monika.infrastructure.providers.llm_factory import create_client
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import (
+    commit_session,
+    create_llm_client as create_client,
+    get_trading_event_store_cls,
+)
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
@@ -31,7 +33,7 @@ async def compute_prompt_invariants(
     symbol: str,
     raw_bundle_data: Any,
     initial_context_blocks: list,
-    session: Optional[AsyncSession] = None,
+    session: Optional[Any] = None,
 ) -> tuple[Optional[float], Optional[float], Optional[float]]:
     """Compute zero-arithmetic invariants and format for prompt injection."""
     curr_px: Optional[float] = None
@@ -143,7 +145,7 @@ async def compute_prompt_invariants(
 
 async def handle_billing_fallback(
     runner: Any,
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     result: dict,
     active_client: Any,
@@ -244,7 +246,7 @@ def extract_entry_price_from_analysis(analysis: Optional[Any]) -> Optional[float
 
 async def evaluate_debate_candidate_and_levels(
     analysis: Any,
-    session: Optional[AsyncSession],
+    session: Optional[Any],
     symbol: str,
     entry_price_val: Optional[float],
     specialist_biases: Optional[dict[str, str]] = None,
@@ -279,35 +281,19 @@ async def evaluate_debate_candidate_and_levels(
     if session and (entry_price_val is None or sl_val is None or tp_val is None or not precomputed_brackets):
         try:
             now_dt = clock.now()
-            if entry_price_val is None:
-                p_row = (
-                    await session.execute(
-                        select(PriceOHLCV.close)
-                        .where(PriceOHLCV.symbol == symbol)
-                        .where(PriceOHLCV.timeframe == "M15")
-                        .where(PriceOHLCV.timestamp <= now_dt)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if p_row is not None:
-                    entry_price_val = float(p_row)
+            data_port = get_analysis_data_port(session)
+            if entry_price_val is None and data_port is not None:
+                bars = await data_port.get_ohlcv_bars(symbol, "M15", limit=1, as_of=now_dt)
+                if bars and bars[0].get("close") is not None:
+                    entry_price_val = float(bars[0]["close"])
 
-            ti_row = (
-                await session.execute(
-                    select(TechnicalIndicator)
-                    .where(
-                        TechnicalIndicator.symbol == symbol,
-                        TechnicalIndicator.timeframe.in_(["H4", "H1"]),
-                        TechnicalIndicator.indicator_name == "ATR_14",
-                    )
-                    .where(TechnicalIndicator.timestamp <= now_dt)
-                    .order_by(TechnicalIndicator.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if ti_row and ti_row.value_json:
-                raw_atr = json.loads(ti_row.value_json)
+            ti_row = None
+            if data_port is not None:
+                ti_row = await data_port.get_latest_indicator(symbol, "H4", "ATR_14", as_of=now_dt)
+                if ti_row is None:
+                    ti_row = await data_port.get_latest_indicator(symbol, "H1", "ATR_14", as_of=now_dt)
+            if ti_row and ti_row.get("value_json"):
+                raw_atr = json.loads(ti_row["value_json"])
                 latest_atr = float(raw_atr.get("atr", 0) if isinstance(raw_atr, dict) else raw_atr)
         except Exception:
             pass
@@ -470,7 +456,7 @@ async def evaluate_debate_candidate_and_levels(
                         if analysis.take_profit is None:
                             analysis.take_profit = tp_val
                         if session:
-                            await session.commit()
+                            await commit_session(session)
                     except Exception as sync_err:
                         logger.debug(f"[{symbol}] Non-fatal error syncing recovered debate levels: {sync_err}")
 
@@ -478,7 +464,7 @@ async def evaluate_debate_candidate_and_levels(
 
 
 async def finalize_single_asset_result(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     analysis: Any,
     analysis_id: Any,
@@ -491,35 +477,32 @@ async def finalize_single_asset_result(
     precomputed_bracket_options: Any,
 ) -> dict:
     try:
-        from monika.infrastructure.database.event_store import TradingEventStore
-
-        await TradingEventStore.emit(
-            session=session,
-            event_type="analysis.stage2.completed",
-            payload={
-                "symbol": symbol,
-                "analysis_id": analysis_id,
-                "decision": decision,
-                "confidence": confidence,
-                "elapsed_seconds": elapsed,
-                "tool_calls_made": result.get("tool_calls_made", 0),
-                "turns": result.get("turns", 0),
-            },
-            correlation_id=f"cycle_stage2_{symbol}_{analysis_id or clock.now().strftime('%Y%m%d%H%M%S')}",
-            actor="per_asset_stage",
-        )
+        es_cls = get_trading_event_store_cls()
+        if es_cls is not None:
+            await es_cls.emit(
+                session=session,
+                event_type="analysis.stage2.completed",
+                payload={
+                    "symbol": symbol,
+                    "analysis_id": analysis_id,
+                    "decision": decision,
+                    "confidence": confidence,
+                    "elapsed_seconds": elapsed,
+                    "tool_calls_made": result.get("tool_calls_made", 0),
+                    "turns": result.get("turns", 0),
+                },
+                correlation_id=f"cycle_stage2_{symbol}_{analysis_id or clock.now().strftime('%Y%m%d%H%M%S')}",
+                actor="per_asset_stage",
+            )
     except Exception as es_err:
         logger.debug(f"Event store emit analysis.stage2.completed error: {es_err}")
 
     # Clean up temporary pending specialist biases
     try:
-        from monika.infrastructure.database.models import SystemConfig
-
+        data_port = get_analysis_data_port(session)
         _biases_key = f"pending_specialist_biases_{symbol}"
-        _cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == _biases_key))).scalar_one_or_none()
-        if _cfg:
-            await session.delete(_cfg)
-            await session.commit()
+        if data_port is not None:
+            await data_port.delete_system_config(_biases_key)
     except Exception:
         pass
 
@@ -573,7 +556,7 @@ async def finalize_single_asset_result(
 
 
 async def record_prescreen_outcome(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     should_analyze: bool,
     screen_reason: str,
@@ -581,33 +564,29 @@ async def record_prescreen_outcome(
     """Record prescreen decision to PrescreenLog and ActivityLog for accuracy tracking."""
     try:
         from monika.application.analysis.stages.per_asset.runner_mixins.base import _get_clock
-        from monika.infrastructure.database.models import ActivityLog, PrescreenLog
 
-        last_price = (
-            await session.execute(
-                select(PriceOHLCV.close)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe == "M15")
-                .where(PriceOHLCV.timestamp <= _get_clock().now())
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        session.add(
-            PrescreenLog(
+        data_port = get_analysis_data_port(session)
+        mem_port = get_memory_store_port(session)
+        bars = (
+            await data_port.get_ohlcv_bars(symbol, "M15", limit=1, as_of=_get_clock().now())
+            if data_port is not None
+            else []
+        )
+        last_price = float(bars[0]["close"]) if bars and bars[0].get("close") is not None else None
+        if data_port is not None:
+            await data_port.log_prescreen_decision(
                 symbol=symbol,
                 decision="analyze" if should_analyze else "skip",
                 reason=screen_reason[:500],
                 price_at_check=last_price,
             )
-        )
-        session.add(
-            ActivityLog(
-                category="analysis",
-                description=f"Haiku prescreen {symbol}: {'ANALYZE' if should_analyze else 'SKIP'} — {screen_reason[:100]}",
-                actor="haiku_prescreen",
+        if mem_port is not None:
+            await mem_port.log_activity(
+                {
+                    "category": "analysis",
+                    "description": f"Haiku prescreen {symbol}: {'ANALYZE' if should_analyze else 'SKIP'} — {screen_reason[:100]}",
+                    "actor": "haiku_prescreen",
+                }
             )
-        )
-        await session.commit()
     except Exception as e:
         logger.debug(f"Failed to log prescreen outcome: {e}")

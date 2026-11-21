@@ -14,7 +14,7 @@ import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.infrastructure.providers.base_provider import extract_and_parse_json
+from monika.domain.ports.runtime_ports import extract_and_parse_json
 
 logger = logging.getLogger("TradingAgent.JudgeHarness")
 

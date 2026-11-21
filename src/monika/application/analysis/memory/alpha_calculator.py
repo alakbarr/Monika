@@ -1,10 +1,9 @@
 import logging
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import and_, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import DXYData, PriceOHLCV
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +21,7 @@ class AlphaCalculator:
     - ETHUSD -> BTCUSD
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: Any):
         self.session = session
 
     async def get_benchmark_return(
@@ -32,89 +31,36 @@ class AlphaCalculator:
         if benchmark_name == "FLAT":
             return 0.0
 
+        port = get_analysis_data_port(self.session)
         if benchmark_name == "DXY":
-            # Jika trade intraday (buka & tutup pada hari yang sama), gunakan proxy H1
-            # Hindari tautologi circular jika symbol target adalah EURUSD dengan menggunakan USDJPY
             proxy_sym = "USDJPY" if (target_symbol and target_symbol.upper() == "EURUSD") else "EURUSD"
             is_inverse = proxy_sym == "EURUSD"
-            if entry_time.date() == exit_time.date():
-                stmt_proxy_entry = (
-                    select(PriceOHLCV.close)
-                    .where(
-                        and_(
-                            PriceOHLCV.symbol == proxy_sym,
-                            PriceOHLCV.timeframe == "H1",
-                            PriceOHLCV.timestamp <= entry_time,
-                        )
-                    )
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-                stmt_proxy_exit = (
-                    select(PriceOHLCV.close)
-                    .where(
-                        and_(
-                            PriceOHLCV.symbol == proxy_sym,
-                            PriceOHLCV.timeframe == "H1",
-                            PriceOHLCV.timestamp <= exit_time,
-                        )
-                    )
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-                p_e = (await self.session.execute(stmt_proxy_entry)).scalar_one_or_none()
-                p_x = (await self.session.execute(stmt_proxy_exit)).scalar_one_or_none()
+            if entry_time.date() == exit_time.date() and port is not None:
+                e_bars = await port.get_ohlcv_bars(proxy_sym, "H1", limit=1, as_of=entry_time)
+                x_bars = await port.get_ohlcv_bars(proxy_sym, "H1", limit=1, as_of=exit_time)
+                p_e = e_bars[0].get("close") if e_bars else None
+                p_x = x_bars[0].get("close") if x_bars else None
                 if p_e and p_x and p_e > 0:
-                    proxy_ret = ((p_x - p_e) / p_e) * 100.0
+                    proxy_ret = ((float(p_x) - float(p_e)) / float(p_e)) * 100.0
                     return -proxy_ret if is_inverse else proxy_ret
 
-            # Query DXYData harian
-            stmt_entry = select(DXYData.close).where(DXYData.date <= entry_time).order_by(DXYData.date.desc()).limit(1)
-            stmt_exit = select(DXYData.close).where(DXYData.date <= exit_time).order_by(DXYData.date.desc()).limit(1)
-
-            entry_res = await self.session.execute(stmt_entry)
-            exit_res = await self.session.execute(stmt_exit)
-
-            entry_price = entry_res.scalar_one_or_none()
-            exit_price = exit_res.scalar_one_or_none()
-
-            if entry_price and exit_price and entry_price > 0:
-                return ((exit_price - entry_price) / entry_price) * 100.0
+            macro = get_macro_data_port(self.session)
+            e_dxy = await macro.get_latest_dxy(limit=1, as_of=entry_time) if macro is not None else []
+            x_dxy = await macro.get_latest_dxy(limit=1, as_of=exit_time) if macro is not None else []
+            entry_price = e_dxy[0].get("close") if e_dxy else None
+            exit_price = x_dxy[0].get("close") if x_dxy else None
+            if entry_price and exit_price and float(entry_price) > 0:
+                return ((float(exit_price) - float(entry_price)) / float(entry_price)) * 100.0
             return 0.0
 
-        # Untuk XAUUSD, BTCUSD, dsb gunakan PriceOHLCV H1
-        stmt_entry = (
-            select(PriceOHLCV.close)
-            .where(
-                and_(
-                    PriceOHLCV.symbol == benchmark_name,
-                    PriceOHLCV.timeframe == "H1",
-                    PriceOHLCV.timestamp <= entry_time,
-                )
-            )
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(1)
-        )
-
-        stmt_exit = (
-            select(PriceOHLCV.close)
-            .where(
-                and_(
-                    PriceOHLCV.symbol == benchmark_name, PriceOHLCV.timeframe == "H1", PriceOHLCV.timestamp <= exit_time
-                )
-            )
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(1)
-        )
-
-        entry_res = await self.session.execute(stmt_entry)
-        exit_res = await self.session.execute(stmt_exit)
-
-        entry_price = entry_res.scalar_one_or_none()
-        exit_price = exit_res.scalar_one_or_none()
-
-        if entry_price and exit_price and entry_price > 0:
-            return ((exit_price - entry_price) / entry_price) * 100.0
+        if port is None:
+            return 0.0
+        e_bars = await port.get_ohlcv_bars(benchmark_name, "H1", limit=1, as_of=entry_time)
+        x_bars = await port.get_ohlcv_bars(benchmark_name, "H1", limit=1, as_of=exit_time)
+        entry_price = e_bars[0].get("close") if e_bars else None
+        exit_price = x_bars[0].get("close") if x_bars else None
+        if entry_price and exit_price and float(entry_price) > 0:
+            return ((float(exit_price) - float(entry_price)) / float(entry_price)) * 100.0
         return 0.0
 
     async def calculate_alpha(

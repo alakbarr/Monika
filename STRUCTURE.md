@@ -581,7 +581,6 @@ Monika/
 │       │   │   ├── benchmark_scorer.py
 │       │   │   ├── config.py
 │       │   │   ├── db_access.py
-│       │   │   ├── db_models.py
 │       │   │   ├── deterministic.py
 │       │   │   ├── fixture_loader.py
 │       │   │   ├── invoker.py
@@ -1354,17 +1353,22 @@ Monika/
 │       │   │   └── usd_strength_proxy.py
 │       │   ├── ports/
 │       │   │   ├── __init__.py
+│       │   │   ├── analysis_repository.py
+│       │   │   ├── benchmark_repository.py
 │       │   │   ├── event_publisher.py
 │       │   │   ├── execution.py
 │       │   │   ├── harness_ports.py
 │       │   │   ├── interface_ports.py
 │       │   │   ├── llm.py
 │       │   │   ├── llm_hooks.py
+│       │   │   ├── macro_data_port.py
 │       │   │   ├── market_data.py
 │       │   │   ├── mcp.py
+│       │   │   ├── memory_store_port.py
 │       │   │   ├── notifier.py
 │       │   │   ├── repository.py
 │       │   │   ├── risk_ports.py
+│       │   │   ├── runtime_ports.py
 │       │   │   ├── sandbox_port.py
 │       │   │   └── unit_of_work.py
 │       │   ├── risk/
@@ -1570,9 +1574,12 @@ Monika/
 │       │   │   │   ├── _risk_market_context_mixin.py
 │       │   │   │   ├── _risk_state_mixin.py
 │       │   │   │   ├── activity_log_repository.py
+│       │   │   │   ├── analysis_data_repository.py
 │       │   │   │   ├── asset_analysis_repository.py
 │       │   │   │   ├── harness_experience_repository.py
+│       │   │   │   ├── macro_data_repository.py
 │       │   │   │   ├── market_data_repository.py
+│       │   │   │   ├── memory_store_repository.py
 │       │   │   │   ├── paper_trade_repository.py
 │       │   │   │   ├── pattern_similarity_repository.py
 │       │   │   │   ├── position_repository.py
@@ -3361,4 +3368,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 318 | **Total Tracked Files**: 3013
+**Total Tracked Directories**: 318 | **Total Tracked Files**: 3020

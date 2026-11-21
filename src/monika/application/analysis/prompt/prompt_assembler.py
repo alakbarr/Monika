@@ -84,7 +84,7 @@ def _resolve_stage_skill_config(
     eff_model = str(model_name or role_cfg.get("model") or "").strip()
     eff_provider = str(provider_name or role_cfg.get("provider") or providers_cfg.get("default_provider") or "").strip()
 
-    from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier, resolve_prompt_capacity_tier
+    from monika.domain.ports.runtime_ports import PromptCapacityTier, resolve_prompt_capacity_tier
 
     tier = (
         resolve_prompt_capacity_tier(eff_model, eff_provider, settings=cfg)
@@ -295,8 +295,12 @@ class PromptAssembler:
         Guarantees Tier 1 begins with CANONICAL_TIER0_ANCHOR (>= 4,150 tokens) for universal KV-cache hits.
         """
         from monika.application.analysis.memory.layered_memory import LayeredMemoryManager
-        from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-        from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
+        from monika.domain.ports.runtime_ports import (
+            get_cache_breakpoint_manager,
+            get_universal_execution_discipline,
+        )
+
+        CacheBreakpointManager = get_cache_breakpoint_manager()
 
         soul_identity = LayeredMemoryManager(self.settings).get_identity()
         anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
@@ -334,7 +338,7 @@ class PromptAssembler:
         discipline = ""
         if model_name:
             try:
-                from monika.infrastructure.llm.model_discipline import get_model_discipline
+                from monika.domain.ports.runtime_ports import get_model_discipline
 
                 discipline = get_model_discipline(model_name)
             except Exception:
@@ -396,7 +400,7 @@ class PromptAssembler:
         pad_for_gemini: bool = True,
     ) -> Any:
         """Returns structured TieredSystemPrompt for Stage 1 prompt cache stability."""
-        from monika.infrastructure.llm.prompt_tiers import TieredSystemPrompt
+        from monika.domain.ports.runtime_ports import create_tiered_system_prompt as TieredSystemPrompt
 
         tier1, tier2, tier3 = self.assemble_stage1_tiers(core_memory=core_memory, pad_for_gemini=pad_for_gemini)
         return TieredSystemPrompt(tier1_stable=tier1, tier2_context=tier2, tier3_volatile=tier3)
@@ -474,8 +478,12 @@ class PromptAssembler:
         """
         effective_threshold, min_rr_ratio = self._resolve_stage2_thresholds(effective_threshold, min_rr_ratio)
         from monika.application.analysis.memory.layered_memory import LayeredMemoryManager
-        from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-        from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
+        from monika.domain.ports.runtime_ports import (
+            get_cache_breakpoint_manager,
+            get_universal_execution_discipline,
+        )
+
+        CacheBreakpointManager = get_cache_breakpoint_manager()
 
         soul_identity = LayeredMemoryManager(self.settings).get_identity()
         anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
@@ -512,7 +520,7 @@ class PromptAssembler:
         discipline = ""
         if model_name:
             try:
-                from monika.infrastructure.llm.model_discipline import get_model_discipline
+                from monika.domain.ports.runtime_ports import get_model_discipline
 
                 discipline = get_model_discipline(model_name)
             except Exception:
@@ -610,7 +618,7 @@ class PromptAssembler:
         detected_regime: Optional[str] = None,
     ) -> Any:
         """Returns structured TieredSystemPrompt for Stage 2 prompt cache stability."""
-        from monika.infrastructure.llm.prompt_tiers import TieredSystemPrompt
+        from monika.domain.ports.runtime_ports import create_tiered_system_prompt as TieredSystemPrompt
 
         tier1, tier2, tier3 = self.assemble_stage2_tiers(
             symbol=symbol,
@@ -659,7 +667,9 @@ class PromptAssembler:
         """
         effective_threshold, min_rr_ratio = self._resolve_stage2_thresholds(effective_threshold, min_rr_ratio)
         from monika.application.analysis.memory.layered_memory import LayeredMemoryManager
-        from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+        from monika.domain.ports.runtime_ports import get_cache_breakpoint_manager
+
+        CacheBreakpointManager = get_cache_breakpoint_manager()
 
         soul_identity = LayeredMemoryManager(self.settings).get_identity()
         soul_prefix = f"{soul_identity}\n\n---\n\n" if soul_identity else ""
@@ -1038,7 +1048,7 @@ def build_stage1_agentic_prompt(
     )
 
     from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
-    from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
+    from monika.domain.ports.runtime_ports import PromptCapacityTier
 
     extra_static = [sec for sec in (soul_prefix, skills.strip()) if sec]
     volatile_items = (
@@ -1229,7 +1239,7 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
         render_ssot_parameter_block,
         resolve_prompt_ssot_params,
     )
-    from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
+    from monika.domain.ports.runtime_ports import PromptCapacityTier
 
     ssot_param_block = render_ssot_parameter_block(
         resolve_prompt_ssot_params(settings=settings, symbol=symbol),

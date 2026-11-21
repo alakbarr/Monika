@@ -22,10 +22,8 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.domain.ports.memory_store_port import get_memory_store_port
 
 logger = logging.getLogger("TradingAgent.Memory.SkillCurator")
 
@@ -53,88 +51,21 @@ class SkillCurator:
         norm2 = " ".join(text2.lower().split())
         return difflib.SequenceMatcher(None, norm1, norm2).ratio()
 
-    async def curate_db_rules(self, session: AsyncSession) -> dict:
+    async def curate_db_rules(self, session: Any) -> dict:
         """Curate playbook_rule_attributions stored in the database."""
-        from monika.infrastructure.database.models import PlaybookRuleAttribution
-
         now = clock.now()
-        stale_threshold = now - timedelta(days=30)
-        archive_threshold = now - timedelta(days=90)
-
-        # 1. Stale Flagging: Active rules with last_triggered_at > 30 days ago or promoted > 30 days ago without trigger
-        stale_stmt = (
-            update(PlaybookRuleAttribution)
-            .where(PlaybookRuleAttribution.status == "active")
-            .where(
-                (PlaybookRuleAttribution.last_triggered_at < stale_threshold)
-                | (
-                    (PlaybookRuleAttribution.last_triggered_at.is_(None))
-                    & (PlaybookRuleAttribution.promoted_at < stale_threshold)
-                )
-            )
-            .values(status="stale")
-        )
-        stale_res = await session.execute(stale_stmt)
-        stale_count = int(getattr(stale_res, "rowcount", 0) or 0)
-
-        # 2. Archiving: Stale rules that have been inactive for > 90 days
-        archive_stmt = (
-            update(PlaybookRuleAttribution)
-            .where(PlaybookRuleAttribution.status.in_(["stale", "active"]))
-            .where(
-                (PlaybookRuleAttribution.last_triggered_at < archive_threshold)
-                | (
-                    (PlaybookRuleAttribution.last_triggered_at.is_(None))
-                    & (PlaybookRuleAttribution.promoted_at < archive_threshold)
-                )
-            )
-            .values(status="archived", deprecated_at=now, deprecation_reason="Inactive for >90 days")
-        )
-        archive_res = await session.execute(archive_stmt)
-        archive_count = int(getattr(archive_res, "rowcount", 0) or 0)
-
-        # 3. Deduplication: Active/stale rules with >85% condition similarity
-        rules_stmt = (
-            select(PlaybookRuleAttribution)
-            .where(PlaybookRuleAttribution.status.in_(["active", "stale"]))
-            .order_by(PlaybookRuleAttribution.times_triggered.desc())
-        )
-        active_rules = (await session.execute(rules_stmt)).scalars().all()
-
-        dedup_count = 0
-        seen_indices = set()
-        for i in range(len(active_rules)):
-            if i in seen_indices:
-                continue
-            r1 = active_rules[i]
-            for j in range(i + 1, len(active_rules)):
-                if j in seen_indices:
-                    continue
-                r2 = active_rules[j]
-                if r1.symbol == r2.symbol:
-                    sim = self.calculate_similarity(r1.rule_text, r2.rule_text)
-                    if sim >= 0.85:
-                        # Consolidate r2 into r1
-                        r1.times_triggered += r2.times_triggered
-                        r1.wins_count += r2.wins_count
-                        r1.losses_count += r2.losses_count
-                        r1.total_pnl += r2.total_pnl
-                        r2.status = "archived"
-                        r2.deprecated_at = now
-                        r2.deprecation_reason = f"Deduplicated into rule {r1.rule_hash[:8]} (similarity={sim:.2f})"
-                        seen_indices.add(j)
-                        dedup_count += 1
-
-        await session.commit()
+        mem_port = get_memory_store_port(session)
+        if mem_port is None:
+            return {"stale_count": 0, "archive_count": 0, "dedup_count": 0}
+        res = await mem_port.curate_playbook_rules(now, self.calculate_similarity)
+        stale_count = res["stale_count"]
+        archive_count = res["archive_count"]
+        dedup_count = res["dedup_count"]
         logger.info(
             f"[SkillCurator] DB curation complete: {stale_count} stale, "
             f"{archive_count} archived, {dedup_count} deduplicated."
         )
-        return {
-            "stale_count": stale_count,
-            "archive_count": archive_count,
-            "dedup_count": dedup_count,
-        }
+        return res
 
     @staticmethod
     def extract_playbook_spec(content: str, filename: str = "") -> Tuple[str, str, str]:
@@ -294,7 +225,7 @@ class SkillCurator:
             "deduplicated": len(dedup_files),
         }
 
-    async def run_once(self, session: Optional[AsyncSession] = None) -> dict:
+    async def run_once(self, session: Optional[Any] = None) -> dict:
         """Perform a single complete curation cycle on both DB and files asynchronously."""
         file_res = await asyncio.to_thread(self.curate_files)
         db_res = {}

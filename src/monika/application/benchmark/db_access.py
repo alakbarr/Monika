@@ -1,24 +1,16 @@
 import json
 import threading
 from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 
 from monika.application.analysis.schemas import SubmitAssetAnalysisSchema, SubmitFundamentalBriefSchema
 from monika.application.analysis.tools.tool_executor import ToolExecutor
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    DecisionReflection,
-    FundamentalBrief,
-    NewsDigest,
-    NewsItem,
-    TelegramConversation,
-)
+from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
 
 
 class BenchmarkToolExecutor(ToolExecutor):
@@ -671,68 +663,52 @@ def guarded_tool_executor():
 # ---------------------------------------------------------------------------
 
 
-async def pick_asset_analysis(
-    session: AsyncSession, symbol: str | None = None, need_tradeable: bool = True
-) -> AssetAnalysis:
-    q = select(AssetAnalysis)
-    if symbol:
-        q = q.where(AssetAnalysis.symbol == symbol)
+async def pick_asset_analysis(session: Any, symbol: str | None = None, need_tradeable: bool = True) -> Any:
+    port = get_analysis_data_port(session)
+    recent = await port.get_recent_analyses(symbol=symbol, limit=25) if port is not None else []
     if need_tradeable:
-        q = q.where(AssetAnalysis.decision.in_(["buy", "sell"]))
-    row = (await session.execute(q.order_by(AssetAnalysis.generated_at.desc()).limit(1))).scalar_one_or_none()
-    if row is None and need_tradeable:
+        recent = [r for r in recent if r.get("decision") in ("buy", "sell")]
+    if recent:
+        return SimpleNamespace(**recent[0])
+    if need_tradeable:
         return await pick_asset_analysis(session, symbol, need_tradeable=False)
-    if row is None:
-        raise RuntimeError(
-            f"Tidak ada baris AssetAnalysis di DB untuk symbol={symbol!r}. "
-            "Jalankan Stage 2 minimal 1 siklus sebelum benchmark task ini."
-        )
-    return row
+    raise RuntimeError(
+        f"Tidak ada baris AssetAnalysis di DB untuk symbol={symbol!r}. "
+        "Jalankan Stage 2 minimal 1 siklus sebelum benchmark task ini."
+    )
 
 
-async def latest_brief(session: AsyncSession) -> FundamentalBrief:
-    row = (
-        await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-    ).scalar_one_or_none()
+async def latest_brief(session: Any) -> Any:
+    port = get_analysis_data_port(session)
+    row = await port.get_latest_fundamental_brief() if port is not None else None
     if row is None:
         raise RuntimeError("Tidak ada FundamentalBrief di DB -- jalankan Stage 1 dulu.")
-    return row
+    return SimpleNamespace(**row)
 
 
-async def latest_digest(session: AsyncSession) -> NewsDigest | None:
-    return (
-        await session.execute(select(NewsDigest).order_by(NewsDigest.generated_at.desc()).limit(1))
-    ).scalar_one_or_none()
+async def latest_digest(session: Any) -> Any:
+    port = get_analysis_data_port(session)
+    row = await port.get_latest_news_digest() if port is not None else None
+    return SimpleNamespace(**row) if row is not None else None
 
 
-async def recent_news(session: AsyncSession, limit: int = 8) -> list[NewsItem]:
-    rows = (await session.execute(select(NewsItem).order_by(NewsItem.fetched_at.desc()).limit(limit))).scalars().all()
+async def recent_news(session: Any, limit: int = 8) -> list[Any]:
+    port = get_analysis_data_port(session)
+    rows = await port.get_recent_news_items(limit=limit) if port is not None else []
     if not rows:
         raise RuntimeError("Tidak ada NewsItem di DB -- jalankan scraper dulu.")
-    return list(rows)
+    return [SimpleNamespace(**r) for r in rows]
 
 
-async def resolved_reflection(session: AsyncSession) -> DecisionReflection | None:
-    return (
-        await session.execute(
-            select(DecisionReflection)
-            .where(DecisionReflection.status == "resolved")
-            .order_by(DecisionReflection.resolved_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+async def resolved_reflection(session: Any) -> Any:
+    port = get_memory_store_port(session)
+    rows = await port.get_recent_reflections(status="resolved", limit=1) if port is not None else []
+    return SimpleNamespace(**rows[0]) if rows else None
 
 
-async def latest_user_message(session: AsyncSession) -> str | None:
-    row = (
-        await session.execute(
-            select(TelegramConversation)
-            .where(TelegramConversation.role == "user")
-            .order_by(TelegramConversation.timestamp.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    return row.message if row else None
+async def latest_user_message(session: Any) -> str | None:
+    port = get_analysis_data_port(session)
+    return await port.get_latest_telegram_user_message() if port is not None else None
 
 
 def _safe_json_loads(val: Any, default: Any) -> Any:
@@ -746,7 +722,7 @@ def _safe_json_loads(val: Any, default: Any) -> Any:
         return default
 
 
-def entry_context(analysis: AssetAnalysis) -> dict:
+def entry_context(analysis: Any) -> dict:
     ez = _safe_json_loads(analysis.entry_zone, {})
     return {
         "decision": (analysis.decision or "wait").upper(),

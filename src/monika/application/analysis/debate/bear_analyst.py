@@ -2,9 +2,15 @@ import json
 import logging
 from typing import Any, Dict, Optional, Union
 
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
-from monika.infrastructure.providers.base_provider import BaseLLMClient
+from typing import Any
+
+from monika.domain.ports.runtime_ports import (
+    get_cache_breakpoint_manager,
+    get_universal_execution_discipline,
+    invoke_validated_json_with_repair,
+)
+
+BaseLLMClient = Any
 
 logger = logging.getLogger("TradingAgent.BearAnalyst")
 
@@ -92,6 +98,7 @@ async def generate_bear_dissent(
             "- 1-2: Bearish thesis is completely broken; all indicators, macro, and structure are strongly bullish."
         )
 
+    CacheBreakpointManager = get_cache_breakpoint_manager()
     system_prompt = CacheBreakpointManager.get_canonical_debate_system_prompt()
 
     schema = {
@@ -153,7 +160,7 @@ async def generate_bear_dissent(
         task_directive=task_directive,
     )
 
-    from monika.infrastructure.providers.structured_fallback import invoke_validated_json_with_repair
+    CacheBreakpointManager = get_cache_breakpoint_manager()
 
     temp = getattr(client, "default_temperature", 0.2)
     raw_tok = getattr(client, "max_tokens", None)
@@ -213,6 +220,7 @@ async def generate_bear_rebuttal(
         "- 1-2: Capitulation. Bull's critique identifies a fatal flaw in the short setup that cannot be defended."
     )
 
+    CacheBreakpointManager = get_cache_breakpoint_manager()
     system_prompt = CacheBreakpointManager.get_canonical_debate_system_prompt()
 
     schema = {
@@ -252,7 +260,7 @@ async def generate_bear_rebuttal(
         append_ledger=append_ledger,
         task_directive=task_directive,
     )
-    from monika.infrastructure.providers.structured_fallback import invoke_validated_json_with_repair
+    CacheBreakpointManager = get_cache_breakpoint_manager()
 
     temp = getattr(client, "default_temperature", 0.2)
     raw_tok = getattr(client, "max_tokens", None)

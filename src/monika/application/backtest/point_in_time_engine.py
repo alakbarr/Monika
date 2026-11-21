@@ -5,9 +5,8 @@ Point-in-Time Backtest Engine with Real Pipeline Parity and Zero Lookahead Bias.
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, List, Literal, Optional
-
-from sqlalchemy import func, select
 
 import monika.core.primitives.clock as clock
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
@@ -18,15 +17,17 @@ from monika.core.config.risk_defaults import (
 )
 from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, is_ai_discretionary_source
 from monika.core.risk.trailing_math import AI_R_RATCHET_MODE
-from monika.domain.risk.position_sizing import PositionSizer
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    BacktestRun,
-    BacktestTrade,
-    PriceOHLCV,
-    TechnicalIndicator,
+from monika.domain.ports.backtest_port import (
+    BacktestRunRecord as BacktestRun,
+    BacktestTradeRecord as BacktestTrade,
+    get_backtest_data_port,
 )
+from monika.domain.ports.runtime_ports import (
+    create_simulated_broker_adapter,
+    get_db_session_scope as get_session,
+    get_pip_size,
+)
+from monika.domain.risk.position_sizing import PositionSizer
 
 logger = logging.getLogger("TradingAgent.PointInTimeBacktest")
 
@@ -90,9 +91,7 @@ class PointInTimeBacktestEngine:
             self.broker_adapter = broker_adapter
         else:
             try:
-                from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
-
-                self.broker_adapter = SimulatedBrokerAdapter(
+                self.broker_adapter = create_simulated_broker_adapter(
                     initial_balance=initial_equity,
                     settings=self.settings,
                 )
@@ -123,7 +122,7 @@ class PointInTimeBacktestEngine:
     async def execute_trade_parity(
         self,
         session: Any,
-        analysis: AssetAnalysis,
+        analysis: Any,
     ) -> Optional[BacktestTrade]:
         """
         Execute an AssetAnalysis through the full live ExecutionService pipeline
@@ -136,9 +135,7 @@ class PointInTimeBacktestEngine:
 
         # Synchronize broker tick
         if entry_price and self.broker_adapter is not None and hasattr(self.broker_adapter, "set_tick"):
-            from monika.infrastructure.brokers.broker_adapter import _get_pip_size
-
-            pip_size = _get_pip_size(analysis.symbol)
+            pip_size = get_pip_size(analysis.symbol)
             spread_pips = getattr(self.broker_adapter, "symbol_spread_pips", {}).get(
                 analysis.symbol, getattr(self.broker_adapter, "default_spread_pips", 1.5)
             )
@@ -294,8 +291,9 @@ class PointInTimeBacktestEngine:
                 initial_equity=self.initial_equity,
                 settings_snapshot=self.settings,
             )
-            session.add(self.run_record)
-            await session.commit()
+            bt_port = get_backtest_data_port(session)
+            if bt_port is not None:
+                await bt_port.create_backtest_run(self.run_record)
 
         # Create evaluator upfront so mode methods can resolve trades inline
         self._evaluator = OutcomeEvaluator(settings=self.settings)
@@ -336,11 +334,9 @@ class PointInTimeBacktestEngine:
         self.run_record.final_equity = self.equity
 
         async with get_session() as session:
-            session.add(self.run_record)
-            for t in self.trades:
-                t.run_id = self.run_record.id
-                session.add(t)
-            await session.commit()
+            bt_port = get_backtest_data_port(session)
+            if bt_port is not None:
+                await bt_port.save_backtest_run_and_trades(self.run_record, self.trades)
 
         generator.print_summary()
         return self.run_record
@@ -423,16 +419,16 @@ class PointInTimeBacktestEngine:
             tf_targets.append((met_unique, "H1"))
             tf_targets.append((met_unique, "H4"))
 
+        bt_port = get_backtest_data_port(session)
         for sym_group, tf in tf_targets:
             for offset in range(0, len(sym_group), 200):
                 chunk = sym_group[offset : offset + 200]
-                stmt = (
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol.in_(chunk), PriceOHLCV.timeframe == tf)
-                    .where(PriceOHLCV.timestamp <= self.end_date)
-                    .order_by(PriceOHLCV.symbol.asc(), PriceOHLCV.timestamp.asc())
+                raw_rows = (
+                    await bt_port.get_ohlcv_bars(chunk, tf, end_date=self.end_date, ascending=True)
+                    if bt_port is not None
+                    else []
                 )
-                rows = (await session.execute(stmt)).scalars().all()
+                rows = [SimpleNamespace(**r) for r in raw_rows]
                 grouped: Dict[str, tuple[list[datetime], list[Any]]] = {s: ([], []) for s in chunk}
                 for row in rows:
                     bucket = grouped.setdefault(row.symbol, ([], []))
@@ -543,8 +539,6 @@ class PointInTimeBacktestEngine:
         return [(dt, flags[0], flags[1], flags[2]) for dt, flags in sorted(marks.items(), key=lambda kv: kv[0])]
 
     async def _run_quant_profile_full_mode(self, decision_mode: str) -> None:
-        from types import SimpleNamespace
-
         import monika.application.analysis.strategies  # noqa: F401 - populate StrategyRegistry
         from monika.application.analysis.strategies.base_strategy import QUARANTINED_STRATEGY_IDS
         from monika.application.analysis.strategies.registry import StrategyRegistry
@@ -878,18 +872,13 @@ class PointInTimeBacktestEngine:
             bar_cutoff = current_time - (timedelta(days=1) if is_eq else timedelta(hours=1))
             max_stale_secs = 96 * 3600 if is_eq else 14400
             sym_aliases = symbol_query_aliases(symbol)
-            sym_filter = PriceOHLCV.symbol.in_(sym_aliases) if len(sym_aliases) > 1 else (PriceOHLCV.symbol == symbol)
-
-            latest_bar = (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(sym_filter)
-                    .where(PriceOHLCV.timeframe == tf_query)
-                    .where(PriceOHLCV.timestamp <= bar_cutoff)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            bt_port = get_backtest_data_port(session)
+            raw_latest = (
+                await bt_port.get_ohlcv_bars(sym_aliases, tf_query, end_date=bar_cutoff, limit=1, ascending=False)
+                if bt_port is not None
+                else []
+            )
+            latest_bar = SimpleNamespace(**raw_latest[0]) if raw_latest else None
 
             if not latest_bar:
                 continue
@@ -969,16 +958,12 @@ class PointInTimeBacktestEngine:
             if confluence_score < req_threshold:
                 continue
 
-            next_bar = (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(sym_filter)
-                    .where(PriceOHLCV.timeframe == tf_query)
-                    .where(PriceOHLCV.timestamp >= current_time)
-                    .order_by(PriceOHLCV.timestamp.asc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            raw_next = (
+                await bt_port.get_ohlcv_bars(sym_aliases, tf_query, start_date=current_time, limit=1, ascending=True)
+                if bt_port is not None
+                else []
+            )
+            next_bar = SimpleNamespace(**raw_next[0]) if raw_next else None
             if not next_bar:
                 continue
 
@@ -1024,8 +1009,6 @@ class PointInTimeBacktestEngine:
 
             if cfg_gate is not None and cfg_settings.get("backtest", {}).get("enforce_risk_gate", True):
                 try:
-                    from types import SimpleNamespace
-
                     sim_analysis = SimpleNamespace(
                         symbol=symbol,
                         decision=direction,
@@ -1140,21 +1123,10 @@ class PointInTimeBacktestEngine:
         start_win = as_of - timedelta(days=lookback_days)
         effective_cutoff = min(as_of, vintage_date) if vintage_date else as_of
 
-        # Use hasattr to check for timestamp or generated_at or release_date
-        ts_col = (
-            getattr(model_cls, "timestamp", None)
-            or getattr(model_cls, "generated_at", None)
-            or getattr(model_cls, "release_date", None)
-        )
-        if ts_col is None:
+        bt_port = get_backtest_data_port(session)
+        if bt_port is None:
             return []
-
-        stmt = select(model_cls).where(ts_col >= start_win).where(ts_col < effective_cutoff)
-        if symbol and hasattr(model_cls, "symbol"):
-            stmt = stmt.where(model_cls.symbol == symbol)
-        stmt = stmt.order_by(ts_col.desc())
-        result = await session.execute(stmt)
-        return list(result.scalars().all())
+        return await bt_port.query_point_in_time_records(model_cls, start_win, effective_cutoff, symbol=symbol)
 
     async def _run_replay_mode(self):
         """
@@ -1163,25 +1135,18 @@ class PointInTimeBacktestEngine:
         """
         logger.debug(f"Running Replay Mode from {self.start_date} to {self.end_date} [strict half-open)")
         async with get_session() as session:
-            stmt = (
-                select(AssetAnalysis)
-                .where(AssetAnalysis.generated_at >= self.start_date)
-                .where(AssetAnalysis.generated_at < self.end_date)
-                .where(AssetAnalysis.decision.in_(["buy", "sell"]))
-            )
-            if self.symbols:
-                stmt = stmt.where(AssetAnalysis.symbol.in_(self.symbols))
-            if self.strategies:
-                from sqlalchemy import or_
-
-                stmt = stmt.where(
-                    or_(
-                        AssetAnalysis.source_strategy_id.in_(self.strategies),
-                        AssetAnalysis.decision_source.in_(self.strategies),
-                    )
+            bt_port = get_backtest_data_port(session)
+            raw_analyses = (
+                await bt_port.get_replay_analyses(
+                    self.start_date,
+                    self.end_date,
+                    symbols=self.symbols,
+                    strategies=self.strategies,
                 )
-            stmt = stmt.order_by(AssetAnalysis.generated_at)
-            analyses = (await session.execute(stmt)).scalars().all()
+                if bt_port is not None
+                else []
+            )
+            analyses = [SimpleNamespace(**a) for a in raw_analyses]
 
             if self.use_execution_service and self.execution_service is not None:
                 for analysis in analyses:
@@ -1424,8 +1389,6 @@ class PointInTimeBacktestEngine:
                                             "enforce_risk_gate", True
                                         ):
                                             try:
-                                                from types import SimpleNamespace
-
                                                 lg_analysis = SimpleNamespace(
                                                     symbol=sym,
                                                     decision=direction,

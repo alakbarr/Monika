@@ -13,11 +13,10 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Union
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.models import NewsDigest, NewsItem
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.runtime_ports import get_client_for_task, resolve_effective_max_tokens
 from monika.application.analysis.prefetch.news_digest.base import (
     _NewsDigestMixinBase,
     logger,
@@ -54,59 +53,45 @@ Preserve the structure and length of the original digest, modifying ONLY defeate
 class NewsDigestGenerationMixin(_NewsDigestMixinBase):
     """Mixin providing digest generation, currency signal synthesis, and cache operations."""
 
-    async def _should_use_cache(self, session: AsyncSession, cache_hours: float) -> tuple[bool, Optional[str]]:
+    async def _should_use_cache(self, session: Any, cache_hours: float) -> tuple[bool, Optional[str]]:
         """Determine if existing digest is still valid."""
-        from monika.infrastructure.database.models import NewsDigest
+        macro_port = get_macro_data_port(session)
+        if macro_port is None:
+            return False, None
 
         now = clock.now()
         since = now - timedelta(hours=cache_hours)
-        digest = (
-            await session.execute(
-                select(NewsDigest)
-                .where(NewsDigest.generated_at >= since)
-                .where(NewsDigest.generated_at <= now)
-                .order_by(NewsDigest.generated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        digest = await macro_port.get_latest_news_digest_row(since=since, end_time=now)
 
         if not digest:
             return False, None
 
+        digest_gen_at = digest.get("generated_at")
         # Check if any BREAKING news arrived after digest was generated
-        breaking_after_digest = (
-            await session.execute(
-                select(NewsItem)
-                .where(NewsItem.fetched_at > digest.generated_at)
-                .where(NewsItem.impact == "BREAKING")
-                .limit(1)
+        if digest_gen_at is not None:
+            breaking_items = await macro_port.get_news_items_window(
+                start_time=digest_gen_at + timedelta(microseconds=1),
+                impacts=["BREAKING"],
+                limit=1,
             )
-        ).scalar_one_or_none()
+            if breaking_items:
+                logger.info(
+                    f'Cache invalidated: BREAKING news "{breaking_items[0].get("title", "")[:50]}" arrived after digest generation'
+                )
+                return False, None
 
-        if breaking_after_digest:
-            logger.info(
-                f'Cache invalidated: BREAKING news "{breaking_after_digest.title[:50]}" arrived after digest generation'
-            )
-            return False, None
-
-        from sqlalchemy import func
-
-        high_count_after = (
-            await session.execute(
-                select(func.count(NewsItem.id))
-                .where(NewsItem.fetched_at > digest.generated_at)
-                .where(NewsItem.impact == "HIGH")
-            )
-        ).scalar_one_or_none() or 0
+            high_count_after = await macro_port.count_news_items_by_impact(after_time=digest_gen_at, impact="HIGH")
+        else:
+            high_count_after = 0
         if high_count_after >= 3:
             logger.info(
                 f"Cache invalidated: {high_count_after} item HIGH-impact masuk sejak digest dibuat (akumulasi signifikan)"
             )
             return False, None
 
-        return True, digest.digest_text
+        return True, digest.get("digest_text")
 
-    def _compute_quick_priced_in(self, news_items: Sequence[NewsItem] | list, theme_counts: dict) -> dict:
+    def _compute_quick_priced_in(self, news_items: Sequence[Any] | list, theme_counts: dict) -> dict:
         """Quick computation of priced-in signals from news saturation."""
         high_saturation_themes = {k: v for k, v in theme_counts.items() if v >= 5}
         moderate_themes = {k: v for k, v in theme_counts.items() if 2 <= v < 5}
@@ -121,12 +106,8 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
             else "LOW",
         }
 
-    async def _build_structured_metadata_dict(
-        self, session: AsyncSession, all_significant: Sequence[NewsItem] | list
-    ) -> dict:
-        from sqlalchemy import func, select
-
-        from monika.infrastructure.database.models import DXYData, NewsItem, VIXData
+    async def _build_structured_metadata_dict(self, session: Any, all_significant: Sequence[Any] | list) -> dict:
+        macro_port = get_macro_data_port(session)
 
         INTERNAL_TAGS = {"IRRELEVANT_PREFILTERED", "DUPLICATE_PREFILTERED", "IRRELEVANT", "DUPLICATE"}
         theme_counts = {}
@@ -137,8 +118,8 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
                     if s and s not in INTERNAL_TAGS:
                         theme_counts[s] = theme_counts.get(s, 0) + 1
         top_themes = sorted(theme_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-        vix = (await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))).scalar_one_or_none()
-        dxy_rows = (await session.execute(select(DXYData).order_by(DXYData.date.desc()).limit(5))).scalars().all()
+        vix = await macro_port.get_latest_vix() if macro_port is not None else None
+        dxy_rows = await macro_port.get_latest_dxy(limit=5) if macro_port is not None else []
         surprises = []
         for item in all_significant:
             if item.sentiment and "SURPRISE_" in item.sentiment:
@@ -154,12 +135,10 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
         now = clock.now()
         since_window = now - timedelta(hours=12)
         total_in_window = (
-            await session.execute(
-                select(func.count(NewsItem.id))
-                .where(NewsItem.fetched_at >= since_window)
-                .where(NewsItem.fetched_at <= now)
-            )
-        ).scalar_one_or_none() or len(all_significant)
+            await macro_port.count_news_items_by_impact(since=since_window, end_time=now)
+            if macro_port is not None
+            else len(all_significant)
+        ) or len(all_significant)
 
         return {
             "generated_at": now.isoformat(),
@@ -173,9 +152,11 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
             "key_economic_surprises": surprises,
             "key_data_points": key_data_points,
             "market_snapshot": {
-                "vix": vix.close if vix else None,
+                "vix": vix.get("close") if vix else None,
                 "dxy_trend": (
-                    "strengthening" if len(dxy_rows) >= 2 and dxy_rows[0].close > dxy_rows[-1].close else "weakening"
+                    "strengthening"
+                    if len(dxy_rows) >= 2 and float(dxy_rows[0]["close"]) > float(dxy_rows[-1]["close"])
+                    else "weakening"
                 )
                 if dxy_rows
                 else None,
@@ -185,9 +166,7 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
             "priced_in_signal": self._compute_quick_priced_in(all_significant, theme_counts),
         }
 
-    async def _build_structured_metadata(
-        self, session: AsyncSession, all_significant: Sequence[NewsItem] | list
-    ) -> str:
+    async def _build_structured_metadata(self, session: Any, all_significant: Sequence[Any] | list) -> str:
         """Build structured metadata block for agent consumption."""
         import json
 
@@ -268,7 +247,9 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
             lines.append(f"| {currency} | {signal} | {confidence} | {net_weight:+d} | {key_driver} |")
         return "\n".join(lines)
 
-    async def create_news_digest(self, session: AsyncSession, hours_back: int = 12) -> Optional[str]:
+    async def create_news_digest(self, session: Any, hours_back: int = 12) -> Optional[str]:
+        from types import SimpleNamespace
+
         await self._cleanup_old_digests(session)
 
         is_valid, existing_digest = await self._should_use_cache(session, cache_hours=3.0)
@@ -278,47 +259,30 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
 
         now = clock.now()
         since = now - timedelta(hours=hours_back)
+        macro_port = get_macro_data_port(session)
 
         # Fetch all significant news
         high_impact_news = (
-            (
-                await session.execute(
-                    select(NewsItem)
-                    .where(NewsItem.fetched_at >= since)
-                    .where(NewsItem.fetched_at <= now)
-                    .where(NewsItem.impact.in_(["BREAKING", "HIGH"]))
-                    .order_by(NewsItem.fetched_at.desc())
+            [
+                SimpleNamespace(**r)
+                for r in await macro_port.get_news_items_window(
+                    start_time=since, end_time=now, impacts=["BREAKING", "HIGH"]
                 )
-            )
-            .scalars()
-            .all()
+            ]
+            if macro_port is not None
+            else []
         )
 
         medium_impact_news = (
-            (
-                await session.execute(
-                    select(NewsItem)
-                    .where(NewsItem.fetched_at >= since)
-                    .where(NewsItem.impact == "MEDIUM")
-                    .order_by(NewsItem.fetched_at.desc())
-                )
-            )
-            .scalars()
-            .all()
+            [SimpleNamespace(**r) for r in await macro_port.get_news_items_window(start_time=since, impacts=["MEDIUM"])]
+            if macro_port is not None
+            else []
         )
 
         all_significant = list(high_impact_news) + list(medium_impact_news)
 
-        if not all_significant:
-            all_significant = (
-                (
-                    await session.execute(
-                        select(NewsItem).where(NewsItem.fetched_at >= since).order_by(NewsItem.fetched_at.desc())
-                    )
-                )
-                .scalars()
-                .all()
-            )
+        if not all_significant and macro_port is not None:
+            all_significant = [SimpleNamespace(**r) for r in await macro_port.get_news_items_window(start_time=since)]
 
         if not all_significant:
             return None
@@ -338,35 +302,36 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
 
         target_currencies = ["USD", "EUR", "GBP", "JPY", "AUD", "XAU", "XTI", "BTC"]
 
-        from monika.infrastructure.database.models import DXYData, FedWatchProbability, PriceOHLCV, VIXData
+        macro_port = get_macro_data_port(session)
+        data_port = get_analysis_data_port(session)
 
         market_ctx = {}
         try:
             # VIX
-            vix = (await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))).scalar_one_or_none()
-            if vix:
+            vix = await macro_port.get_latest_vix() if macro_port is not None else None
+            if vix and vix.get("close") is not None:
+                vix_close = float(vix["close"])
                 market_ctx["vix"] = {
-                    "value": vix.close,
-                    "regime": "high_fear" if vix.close > 25 else "moderate" if vix.close > 15 else "complacent",
+                    "value": vix_close,
+                    "regime": "high_fear" if vix_close > 25 else "moderate" if vix_close > 15 else "complacent",
                 }
             # DXY
-            dxy_rows = (await session.execute(select(DXYData).order_by(DXYData.date.desc()).limit(5))).scalars().all()
+            dxy_rows = await macro_port.get_latest_dxy(limit=5) if macro_port is not None else []
             if len(dxy_rows) >= 3:
-                dxy_diff = dxy_rows[0].close - dxy_rows[-1].close
-                dxy_pct = (dxy_diff / dxy_rows[-1].close * 100.0) if dxy_rows[-1].close > 0 else 0.0
+                dxy_first = float(dxy_rows[0]["close"])
+                dxy_last = float(dxy_rows[-1]["close"])
+                dxy_diff = dxy_first - dxy_last
+                dxy_pct = (dxy_diff / dxy_last * 100.0) if dxy_last > 0 else 0.0
                 dxy_trend_lbl = "strengthening" if dxy_pct > 0.20 else ("weakening" if dxy_pct < -0.20 else "neutral")
                 market_ctx["dxy"] = {
-                    "latest": dxy_rows[0].close,
+                    "latest": dxy_first,
                     "trend_5d": dxy_trend_lbl,
                 }
             # FedWatch
-            fedwatch = (
-                await session.execute(
-                    select(FedWatchProbability).order_by(FedWatchProbability.fetched_at.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
-            if fedwatch:
-                probs = json.loads(fedwatch.probabilities_json)
+            fw_rows = await macro_port.get_fedwatch_probabilities(limit=1) if macro_port is not None else []
+            fedwatch = fw_rows[0] if fw_rows else None
+            if fedwatch and fedwatch.get("probabilities_json"):
+                probs = json.loads(fedwatch["probabilities_json"])
                 market_ctx["fedwatch_dominant"] = max(
                     probs.get("probabilities", {}).items(),
                     key=lambda x: x[1].get("probability", 0) if isinstance(x[1], dict) else 0,
@@ -376,16 +341,11 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
             benchmark_symbols = ["XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "XTIUSD"]
             spot_prices = {}
             for b_sym in benchmark_symbols:
-                p_row = (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == b_sym)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if p_row and p_row.close is not None:
-                    spot_prices[b_sym] = round(float(p_row.close), 4 if p_row.close < 10 else 2)
+                bars = await data_port.get_ohlcv_bars(b_sym, "H1", limit=1) if data_port is not None else []
+                p_close = bars[0].get("close") if bars else None
+                if p_close is not None:
+                    p_val = float(p_close)
+                    spot_prices[b_sym] = round(p_val, 4 if p_val < 10 else 2)
             if spot_prices:
                 market_ctx["spot_prices"] = spot_prices
         except Exception as e:
@@ -416,12 +376,8 @@ MARKET DATA CONTEXT (use to enrich your analysis, not to replace news):
         curr_meta_dict = await self._build_structured_metadata_dict(session, all_significant)
 
         # Get previous digest for delta-awareness
-        from monika.infrastructure.database.models import NewsDigest
-
-        prev_digest = (
-            await session.execute(select(NewsDigest).order_by(NewsDigest.generated_at.desc()).limit(1))
-        ).scalar_one_or_none()
-        prev_digest_text = prev_digest.digest_text if prev_digest else "No previous digest."
+        prev_digest = await macro_port.get_latest_news_digest_row() if macro_port is not None else None
+        prev_digest_text = prev_digest.get("digest_text", "") if prev_digest else "No previous digest."
         prev_meta_dict = self._extract_prior_metadata(prev_digest_text) if prev_digest else {}
         delta_str = self._build_structured_delta(curr_meta_dict, prev_meta_dict)
         # Sebelum membangun macro_prompt, hitung adaptive word budget dan siapkan quantitative anchor:
@@ -759,16 +715,16 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
 
         # Save to DB
         if digest:
-            from monika.infrastructure.database.models import NewsDigest
-
-            entry = NewsDigest(
-                generated_at=clock.now(),
-                period_hours=hours_back,
-                digest_text=digest,
-                items_processed=len(all_significant),
-            )
-            session.add(entry)
-            await session.commit()
+            macro_port = get_macro_data_port(session)
+            if macro_port is not None:
+                await macro_port.save_news_digest(
+                    {
+                        "generated_at": clock.now(),
+                        "period_hours": hours_back,
+                        "digest_text": digest,
+                        "items_processed": len(all_significant),
+                    }
+                )
             logger.info(
                 f"News digest created from {len(all_significant)} items ({len(breaking_items)} BREAKING, {len(high_items)} HIGH)"
             )
@@ -795,8 +751,6 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
                 if getattr(self._verifier, "provider_name", None) == "typesafe":
                     jev_client = self._verifier
                 elif isinstance(self.settings, dict) and self.settings.get("typesafe", {}).get("enabled"):
-                    from monika.infrastructure.providers.llm_factory import get_client_for_task
-
                     cand = get_client_for_task("news_classification_verifier", self.settings)
                     if getattr(cand, "provider_name", None) == "typesafe":
                         jev_client = cand
@@ -859,8 +813,6 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
             "summarizing what was changed."
         )
         try:
-            from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
-
             synth_model = getattr(self._macro_synth, "model", None)
             synth_prov = getattr(self._macro_synth, "provider_name", None)
             reconcile_sys = PromptCompiler.compile_role_system_prompt(
@@ -900,26 +852,23 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
             logger.warning(f"Digest reconciliation failed (non-fatal, fallback to passive note): {e}")
             return None
 
-    async def _compute_coverage_gaps(self, session: AsyncSession, digest_text: str) -> str:
+    async def _compute_coverage_gaps(self, session: Any, digest_text: str) -> str:
         """Cek aset utama yang absen dari digest via DB query, beri peringatan agar pipeline tahu."""
-        from sqlalchemy import func, select
-
-        from monika.infrastructure.database.models import NewsItem
-
+        macro_port = get_macro_data_port(session)
         now = clock.now()
         since = now - timedelta(hours=12)
         major_assets = ["USD", "EUR", "GBP", "JPY", "AUD", "XAU", "XTI", "BTC"]
         missing = []
         for cur in major_assets:
-            cnt = (
-                await session.execute(
-                    select(func.count(NewsItem.id))
-                    .where(NewsItem.fetched_at >= since)
-                    .where(NewsItem.fetched_at <= now)
-                    .where(NewsItem.impact.in_(["HIGH", "BREAKING"]))
-                    .where(NewsItem.currency_tags.contains(cur))
+            cnt = 0
+            if macro_port is not None:
+                b_cnt = await macro_port.count_news_items_by_impact(
+                    since=since, end_time=now, impact="BREAKING", currency=cur
                 )
-            ).scalar_one_or_none() or 0
+                h_cnt = await macro_port.count_news_items_by_impact(
+                    since=since, end_time=now, impact="HIGH", currency=cur
+                )
+                cnt = b_cnt + h_cnt
             if cnt == 0 and f"{cur} Nuances" not in digest_text and f"{cur} Bias" not in digest_text:
                 missing.append(cur)
 
@@ -931,36 +880,25 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
             "sentiment. If severe volatility is observed, assume uncaptured breaking news."
         )
 
-    async def _cleanup_old_digests(self, session: AsyncSession) -> None:
+    async def _cleanup_old_digests(self, session: Any) -> None:
         """Hapus digests lama lebih dari 24 jam untuk menghemat storage."""
         if clock.is_simulated():
             return
         try:
-            from sqlalchemy import delete
-
-            from monika.infrastructure.database.models import NewsDigest
-
-            cutoff = clock.now() - timedelta(hours=24)
-            await session.execute(delete(NewsDigest).where(NewsDigest.generated_at < cutoff))
-            await session.commit()
+            macro_port = get_macro_data_port(session)
+            if macro_port is not None:
+                cutoff = clock.now() - timedelta(hours=24)
+                await macro_port.delete_old_news_digests(cutoff)
         except Exception as e:
             logger.debug(f"Digest cleanup failed (non-fatal): {e}")
 
-    async def get_latest_digest(self, session: AsyncSession, hours_back: int = 12) -> Optional[str]:
+    async def get_latest_digest(self, session: Any, hours_back: int = 12) -> Optional[str]:
         """Mengambil rangkuman berita (digest) terbaru dari DB (cache read)."""
-        from monika.infrastructure.database.models import NewsDigest
+        macro_port = get_macro_data_port(session)
+        if macro_port is None:
+            return None
 
         now = clock.now()
         since = now - timedelta(hours=hours_back + 2)
-
-        digest = (
-            await session.execute(
-                select(NewsDigest)
-                .where(NewsDigest.generated_at >= since)
-                .where(NewsDigest.generated_at <= now)
-                .order_by(NewsDigest.generated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-        return digest.digest_text if digest else None
+        digest = await macro_port.get_latest_news_digest_row(since=since, end_time=now)
+        return digest.get("digest_text") if digest else None

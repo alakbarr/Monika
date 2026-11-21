@@ -10,15 +10,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import re
-from typing import Optional
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.clock import ensure_utc
 from monika.domain.market.news_impact_keywords import SHOCK_KEYWORDS
-from monika.infrastructure.database.models import NewsItem
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.runtime_ports import commit_session
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.base import (
     _NewsDigestMixinBase,
@@ -64,8 +63,8 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
     """Mixin providing classification verification, boundary cross-checks, and metrics."""
 
     def _detect_under_classification_candidates(
-        self, batch: list[NewsItem], validated_result: list, calendar_priors: dict
-    ) -> list[tuple[dict, NewsItem]]:
+        self, batch: list[Any], validated_result: list, calendar_priors: dict
+    ) -> list[tuple[dict, Any]]:
         """Symmetric safety net to the existing over-classification downgrade logic.
         Catches items the primary classifier under-rated (e.g. MEDIUM/LOW/NONE) that
         keyword or calendar evidence suggests should actually be HIGH or BREAKING.
@@ -96,9 +95,7 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
                 candidates.append((item_result, news_item))
         return candidates
 
-    async def _reverify_candidates(
-        self, session: AsyncSession, candidates: list[tuple[dict, NewsItem]], now_utc: datetime
-    ) -> dict:
+    async def _reverify_candidates(self, session: Any, candidates: list[tuple[dict, Any]], now_utc: datetime) -> dict:
         """Generalized bidirectional re-verification (replaces the old, one-directional
         _escalate_low_confidence_items — now used for BOTH downgrade and upgrade cases)."""
         if not candidates:
@@ -179,7 +176,7 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
         return corrected
 
     async def _escalate_low_confidence_items(
-        self, session: AsyncSession, low_conf_items: list[tuple[dict, NewsItem]], now_utc: datetime
+        self, session: Any, low_conf_items: list[tuple[dict, Any]], now_utc: datetime
     ) -> dict:
         """Re-classify items marked HIGH/BREAKING by flash-lite with confidence < 0.6
         (meaning the model was uncertain), using a stronger model + full context (untruncated).
@@ -262,7 +259,7 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
                 )
         return corrected
 
-    async def _verify_high_medium_boundary(self, session: AsyncSession, news_items: list[NewsItem]) -> None:
+    async def _verify_high_medium_boundary(self, session: Any, news_items: list[Any]) -> None:
         """
         Second-pass verification khusus untuk boundary HIGH vs MEDIUM.
         Ini boundary paling konsekuensial untuk Stage 1/Stage 2 (per prioritas sistem):
@@ -458,13 +455,13 @@ Respond JSON array of objects:
                             logger.info(f"[HIGH/MEDIUM Boundary] Demoted to MEDIUM: {item.title[:60]} ({reason})")
                         elif target == "LOW":
                             logger.info(f"[HIGH/MEDIUM Boundary] Demoted to LOW: {item.title[:60]} ({reason})")
-                await session.commit()
+                await commit_session(session)
             except Exception as e:
                 logger.warning(f"[HIGH/MEDIUM Boundary] verification pass failed (non-fatal): {e}")
 
     async def _validate_classification_batch(
         self,
-        session: AsyncSession,
+        session: Any,
         result: list | dict,
         batch: list,
         now_utc: datetime,
@@ -569,14 +566,9 @@ Respond JSON array of objects:
 
             # Auto-tightening validation
             if impact == "BREAKING":
-                from sqlalchemy import select
-
-                from monika.infrastructure.database.models import SystemConfig
-
-                cfg = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == "news_auto_tighten"))
-                ).scalar_one_or_none()
-                if cfg and cfg.value == "1":
+                data_port = get_analysis_data_port(session)
+                tighten_val = await data_port.get_system_config("news_auto_tighten") if data_port is not None else None
+                if tighten_val == "1":
                     is_shock = any(w in (news_item.title or "").lower() for w in SHOCK_KEYWORDS)
                     if not is_shock:
                         impact = "HIGH"
@@ -673,20 +665,19 @@ Respond JSON array of objects:
 
         return validated
 
-    async def _is_duplicate_breaking_event(self, session: AsyncSession, news_item, now_utc: datetime) -> bool:
+    async def _is_duplicate_breaking_event(self, session: Any, news_item, now_utc: datetime) -> bool:
         """Check database for recent BREAKING news on the same theme."""
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import NewsItem
+        macro_port = get_macro_data_port(session)
+        if macro_port is None:
+            return False
 
         check_time = ensure_utc(news_item.fetched_at) or now_utc
         since = check_time - timedelta(hours=4)
 
         # Get recent breaking news
-        stmt = select(NewsItem).where(
-            NewsItem.fetched_at >= since, NewsItem.impact == "BREAKING", NewsItem.id != news_item.id
+        recent_breaking = await macro_port.get_recent_breaking_news_items(
+            since=since, exclude_id=getattr(news_item, "id", None)
         )
-        recent_breaking = (await session.execute(stmt)).scalars().all()
 
         if not recent_breaking:
             return False
@@ -720,7 +711,7 @@ Respond JSON array of objects:
         keywords = set(w for w in title_lower.split() if len(w) > 4 and w not in FINANCIAL_COMMON_WORDS)
 
         for rb in recent_breaking:
-            rb_title = (rb.title or "").lower()
+            rb_title = (rb.get("title") or "").lower()
             rb_keywords = set(w for w in rb_title.split() if len(w) > 4 and w not in FINANCIAL_COMMON_WORDS)
 
             # If they share 4 or more specific significant words, consider it a duplicate event
@@ -730,12 +721,12 @@ Respond JSON array of objects:
 
         return False
 
-    async def _cross_check_breaking_against_calendar(self, session: AsyncSession, news_item, now_utc: datetime) -> bool:
+    async def _cross_check_breaking_against_calendar(self, session: Any, news_item, now_utc: datetime) -> bool:
         """Check if there was a HIGH impact calendar event in the last 4 hours."""
         try:
-            from sqlalchemy import or_, select
-
-            from monika.infrastructure.database.models import EconomicCalendar
+            macro_port = get_macro_data_port(session)
+            if macro_port is None:
+                return False
 
             # Check window: 4 hours before fetched time
             check_time = ensure_utc(news_item.fetched_at) or now_utc
@@ -750,35 +741,27 @@ Respond JSON array of objects:
                 found = re.findall(r"\b(USD|EUR|GBP|JPY|AUD|CAD|CHF|NZD|XAU)\b", (news_item.title or "").upper())
                 currencies = list(set(found))
 
-            filters = [
-                EconomicCalendar.event_time >= since,
-                EconomicCalendar.event_time <= check_time + timedelta(hours=1),
-                or_(
-                    EconomicCalendar.impact == "HIGH",
-                    EconomicCalendar.impact == "High",
-                    EconomicCalendar.impact == "high",
-                ),
-            ]
-            if currencies:
-                filters.append(EconomicCalendar.currency.in_(currencies))
-
-            stmt = select(EconomicCalendar).where(*filters).limit(1)
-
-            event = (await session.execute(stmt)).scalar_one_or_none()
-            return event is not None
+            events = await macro_port.get_economic_calendar(
+                start_time=since,
+                end_time=check_time + timedelta(hours=1),
+                currencies=currencies or None,
+                impacts=["HIGH", "High", "high"],
+                limit=1,
+            )
+            return len(events) > 0
         except Exception as e:
             logger.warning(f"Calendar cross-check failed (fail-closed): {e}")
             return False
 
     async def _cross_check_breaking_surprise_magnitude(
-        self, session: AsyncSession, news_item, now_utc: datetime
+        self, session: Any, news_item, now_utc: datetime
     ) -> tuple[bool, str]:
         """Memvalidasi bahwa klasifikasi BREAKING untuk data release didukung oleh surprise_score
         aktual yang tersimpan di EconomicCalendar (bukan sekadar klaim LLM)."""
         try:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import EconomicCalendar
+            macro_port = get_macro_data_port(session)
+            if macro_port is None:
+                return (False, "no_surprise_data_available_fail_closed")
 
             check_time = ensure_utc(news_item.fetched_at) or now_utc
             since = check_time - timedelta(hours=4)
@@ -792,20 +775,18 @@ Respond JSON array of objects:
                 found = re.findall(r"\b(USD|EUR|GBP|JPY|AUD|CAD|CHF|NZD|XAU)\b", (news_item.title or "").upper())
                 currencies = list(set(found))
 
-            filters = [
-                EconomicCalendar.event_time >= since,
-                EconomicCalendar.event_time <= check_time + timedelta(hours=1),
-                EconomicCalendar.impact.in_(["high", "High", "HIGH"]),
-                EconomicCalendar.surprise_score.is_not(None),
-            ]
-            if currencies:
-                filters.append(EconomicCalendar.currency.in_(currencies))
-
-            stmt = select(EconomicCalendar).where(*filters).order_by(EconomicCalendar.event_time.desc()).limit(3)
-            events = (await session.execute(stmt)).scalars().all()
+            events = await macro_port.get_economic_calendar(
+                start_time=since,
+                end_time=check_time + timedelta(hours=1),
+                currencies=currencies or None,
+                impacts=["high", "High", "HIGH"],
+                has_surprise=True,
+                limit=3,
+                desc_order=True,
+            )
             if not events:
                 return (False, "no_surprise_data_available_fail_closed")
-            max_abs_surprise = max(abs(e.surprise_score or 0.0) for e in events)
+            max_abs_surprise = max(abs(e.get("surprise_score") or 0.0) for e in events)
             MIN_SURPRISE_FOR_BREAKING = 15.0  # tinjau ulang periodik via compute_news_classification_calibration
 
             from monika.application.analysis.calculators.economic_surprise import _parse_numeric
@@ -813,13 +794,13 @@ Respond JSON array of objects:
             # Check relative score (>= 15.0) AND indicator-specific absolute thresholds
             has_major_surprise = False
             for e in events:
-                if abs(e.surprise_score or 0.0) >= MIN_SURPRISE_FOR_BREAKING:
+                if abs(e.get("surprise_score") or 0.0) >= MIN_SURPRISE_FOR_BREAKING:
                     has_major_surprise = True
                     break
-                act_v = _parse_numeric(e.actual)
-                fc_v = _parse_numeric(e.forecast)
+                act_v = _parse_numeric(e.get("actual"))
+                fc_v = _parse_numeric(e.get("forecast"))
                 if act_v is not None and fc_v is not None:
-                    name_l = (e.event_name or "").lower()
+                    name_l = (e.get("event_name") or "").lower()
                     diff = abs(act_v - fc_v)
                     # Interest Rate decision: 15 bps (0.15%)
                     if any(k in name_l for k in ("rate", "fed funds", "refinancing", "cash rate")) and diff >= 0.15:
@@ -850,7 +831,8 @@ Respond JSON array of objects:
             logger.warning(f"Surprise magnitude cross-check failed (fail-closed): {e}")
             return (False, "check_failed_fail_closed")
 
-    async def _track_classification_metrics(self, session: AsyncSession, classified_items: list):
+    async def _track_classification_metrics(self, session: Any, classified_items: list):
+        data_port = get_analysis_data_port(session)
         impact_dist = {"BREAKING": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "NONE": 0}
         for item in classified_items:
             impact = getattr(item, "impact", "NONE") or "NONE"
@@ -863,7 +845,6 @@ Respond JSON array of objects:
                 from monika.application.analytics.news_classification_tracker import (
                     compute_news_classification_calibration,
                 )
-                from monika.infrastructure.database.models import SystemConfig
 
                 calib = await compute_news_classification_calibration(session, days_back=3)
                 breaking_stats = calib.get("by_impact", {}).get("BREAKING", {})
@@ -872,15 +853,9 @@ Respond JSON array of objects:
                 # Hanya auto-tighten kalau ADA bukti outcome bahwa BREAKING beneran sering
                 # tidak match pergerakan harga nyata — bukan cuma karena hari ini banyak berita.
                 should_tighten = sample < 5 or match_rate < 45
-                cfg = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == "news_auto_tighten"))
-                ).scalar_one_or_none()
                 new_val = "1" if should_tighten else "0"
-                if cfg:
-                    cfg.value = new_val
-                else:
-                    session.add(SystemConfig(key="news_auto_tighten", value=new_val))
-                await session.commit()
+                if data_port is not None:
+                    await data_port.set_system_config("news_auto_tighten", new_val)
                 logger.warning(
                     f"[NewsClassification] Rate anomaly {'DIKONFIRMASI' if should_tighten else 'DITOLAK'} oleh outcome "
                     f"(3d BREAKING match_rate={match_rate}% dari {sample} sampel). news_auto_tighten={new_val}"
@@ -889,14 +864,10 @@ Respond JSON array of objects:
                 logger.debug(f"Outcome-corroborated anomaly check gagal, fallback ke rate-only: {e}")
         import json
 
-        from monika.infrastructure.database.models import SystemConfig
-
         hour_key = f"news_cls_dist_{clock.now().strftime('%Y%m%d_%H')}"
-        existing = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == hour_key))
-        ).scalar_one_or_none()
-        if not existing:
-            session.add(
-                SystemConfig(key=hour_key, value=json.dumps({**impact_dist, "breaking_pct": round(breaking_pct, 1)}))
-            )
-            await session.commit()
+        if data_port is not None:
+            existing = await data_port.get_system_config(hour_key)
+            if not existing:
+                await data_port.set_system_config(
+                    hour_key, json.dumps({**impact_dist, "breaking_pct": round(breaking_pct, 1)})
+                )

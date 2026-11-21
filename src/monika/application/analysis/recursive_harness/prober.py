@@ -155,7 +155,7 @@ class ScenarioBasedProbeRunner:
 
             from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
             from monika.application.benchmark.paired_evaluator import PairedStrategyEvaluator
-            from monika.infrastructure.database.models import BacktestTrade
+            from monika.domain.ports.backtest_port import BacktestTradeRecord as BacktestTrade
 
             start_dt = datetime(2025, 1, 1, tzinfo=UTC)
             engine = PointInTimeBacktestEngine(

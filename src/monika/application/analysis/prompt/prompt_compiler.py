@@ -37,14 +37,14 @@ from monika.core.config.role_profiles import (
     get_role_capability_profile,
     resolve_canonical_task_role,
 )
-from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.infrastructure.llm.instruction_budgeter import InstructionBudgeter
-from monika.infrastructure.llm.model_discipline import get_model_discipline
-from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
-from monika.infrastructure.llm.prompt_tiers import (
+from monika.domain.ports.runtime_ports import (
     PromptCapacityTier,
     compile_system_prompt_for_capacity,
+    get_adaptive_thinking_allocator,
+    get_cache_breakpoint_manager,
+    get_instruction_budgeter_cls,
+    get_model_discipline,
+    get_universal_execution_discipline,
     resolve_prompt_capacity_tier,
     strip_cache_anchor_padding,
 )
@@ -606,13 +606,14 @@ def compile_four_block_prompt(
 
     raw_block1 = "\n\n".join(part for part in block1_parts if part and part.strip()).strip()
 
+    cbm = get_cache_breakpoint_manager()
     use_anchor = inject_cache_anchor
     if use_anchor is None:
         # CANONICAL_TIER0_ANCHOR contains trading/MT5/SMC governance rules; never leak it into non-trading domains.
         use_anchor = (
             profile == "trading"
             and resolved_tier != PromptCapacityTier.COMPACT
-            and CacheBreakpointManager.should_inject_anchor(
+            and cbm.should_inject_anchor(
                 model_name=model_name or None,
                 provider_name=provider_name or None,
                 current_prompt_chars=len(raw_block1),
@@ -621,7 +622,7 @@ def compile_four_block_prompt(
             )
         )
     if use_anchor:
-        anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
+        anchor = cbm.CANONICAL_TIER0_ANCHOR.strip()
         if not raw_block1.startswith(anchor[:60]):
             block1_frozen = f"{anchor}\n\n---\n\n{raw_block1}"
         else:
@@ -645,7 +646,7 @@ def compile_four_block_prompt(
                     if resolved_tier == PromptCapacityTier.COMPACT
                     else (4096 if resolved_tier == PromptCapacityTier.STANDARD else 8192)
                 )
-                rendered_instr = InstructionBudgeter.render_budgeted_instructions(
+                rendered_instr = get_instruction_budgeter_cls().render_budgeted_instructions(
                     [{"path": str(item.path), "content": item.content} for item in loaded_instr],
                     max_bytes=byte_budget,
                 )
@@ -830,7 +831,7 @@ class PromptCompiler:
 
         canonical_role = resolve_canonical_task_role(task_role, warn=False) if task_role else ""
         profile = get_role_capability_profile(canonical_role) if canonical_role in ROLE_CAPABILITY_PROFILES else None
-        if canonical_role and canonical_role in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES:
+        if canonical_role and canonical_role in get_adaptive_thinking_allocator().ZERO_THINKING_ROLES:
             return prompt
         if profile is not None and profile.default_thinking_budget <= 0:
             return prompt
@@ -901,7 +902,8 @@ class PromptCompiler:
             return fallback_padded_prompt
 
         if force_anchor_for_capable:
-            if base_prompt.strip().startswith(CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()[:60]):
+            cbm = get_cache_breakpoint_manager()
+            if base_prompt.strip().startswith(cbm.CANONICAL_TIER0_ANCHOR.strip()[:60]):
                 return base_prompt
             prepared_base = cls.ensure_verification_self_check(
                 base_prompt,
@@ -912,7 +914,7 @@ class PromptCompiler:
             resolved_domain = _normalize_domain_profile(domain_profile)
             if resolved_domain != "trading":
                 return prepared_base
-            return CacheBreakpointManager.pad_system_prompt_to_threshold(
+            return cbm.pad_system_prompt_to_threshold(
                 prepared_base,
                 model_name=model_name or None,
                 provider_name=provider_name or None,

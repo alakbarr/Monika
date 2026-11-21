@@ -87,28 +87,25 @@ async def _build_stage2_case(session: Any, settings: dict[str, Any], symbol: str
     bundle_text = None
     if not use_fixtures and session:
         try:
-            from sqlalchemy import select
+            from monika.domain.ports.analysis_repository import get_analysis_data_port
 
-            from monika.infrastructure.database.models import FundamentalBrief
-
-            b_row = (
-                await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-            ).scalar_one_or_none()
+            port = get_analysis_data_port(session)
+            b_row = await port.get_latest_fundamental_brief() if port is not None else None
             if not b_row:
                 import monika.core.primitives.clock as clock
 
                 syn = get_synthetic_fundamental_brief()
-                session.add(
-                    FundamentalBrief(
-                        generated_at=clock.now(),
-                        valid_until=clock.now(),
-                        content_markdown=syn.get("macro_narrative", ""),
-                        structured_json=json.dumps(syn),
-                        confidence=0.82,
-                        risk_sentiment="selective_risk_off",
+                if port is not None:
+                    await port.create_fundamental_brief(
+                        {
+                            "generated_at": clock.now(),
+                            "valid_until": clock.now(),
+                            "content_markdown": syn.get("macro_narrative", ""),
+                            "structured_json": json.dumps(syn),
+                            "confidence": 0.82,
+                            "risk_sentiment": "selective_risk_off",
+                        }
                     )
-                )
-                await session.flush()
 
             bundled = await Stage2DataBundler(session, settings).fetch_bundle(symbol, cot_code=cot_code or None)
             bundle_text = bundled[0] if isinstance(bundled, tuple) else (bundled or "")

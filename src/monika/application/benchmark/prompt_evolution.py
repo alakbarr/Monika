@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import re
 from monika.application.analysis.prompt.prompt_compiler import resolve_prompt_ssot_params
 from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
-from monika.infrastructure.llm.prompt_compressor import estimate_tokens
+from monika.domain.ports.runtime_ports import estimate_tokens, get_llm_client_for_task
 
 logger = logging.getLogger("TradingAgent.GEPA")
 
@@ -53,15 +53,13 @@ class GEPALiteEvolver:
         scenarios: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """Evolves prompt variants programmatically."""
-        from monika.infrastructure.providers.llm_factory import get_client_for_task
-
         role_category = GEPAFullEvolver.resolve_role_category(target_component)
         current_best = self._load_current(target_component)
         task_role = self._resolve_client_task_role(target_component)
         try:
-            client = get_client_for_task(task_role, self.settings)
+            client = get_llm_client_for_task(task_role, self.settings)
             if client is None and task_role != "stage1_fundamental":
-                client = get_client_for_task("stage1_fundamental", self.settings)
+                client = get_llm_client_for_task("stage1_fundamental", self.settings)
         except Exception:
             client = None
 
@@ -577,22 +575,24 @@ class GEPAEvolutionRunner:
         if session:
             try:
                 import monika.core.primitives.clock as clock
-                from monika.infrastructure.database.models import CandidateLesson
-                from monika.infrastructure.database.safe_ops import safe_commit
+                from monika.domain.ports.memory_store_port import get_memory_store_port
 
                 now = clock.now()
-                candidate = CandidateLesson(
-                    symbol="UNIVERSAL",
-                    lesson_text=f"<!-- GEPA Evolved Prompt (Gen {result.get('generation', 0)}) -->\n{result.get('prompt', '')}",
-                    status="shadow",
-                    proposed_at=now,
-                    evaluated_trades_count=0,
-                )
-                session.add(candidate)
-                await safe_commit(session, label="gepa_prompt_candidate")
-                logger.info(
-                    f"[GEPA] Successfully saved evolved prompt candidate to CandidateLesson (id={candidate.id})"
-                )
+                mem_port = get_memory_store_port(session)
+                if mem_port is not None:
+                    cand_id = await mem_port.save_candidate_lesson(
+                        {
+                            "symbol": "UNIVERSAL",
+                            "lesson_text": (
+                                f"<!-- GEPA Evolved Prompt (Gen {result.get('generation', 0)}) -->\n"
+                                f"{result.get('prompt', '')}"
+                            ),
+                            "status": "shadow",
+                            "proposed_at": now,
+                            "evaluated_trades_count": 0,
+                        }
+                    )
+                    logger.info(f"[GEPA] Successfully saved evolved prompt candidate to CandidateLesson (id={cand_id})")
             except Exception as e:
                 logger.debug(f"[GEPA] Failed to save candidate to DB (non-fatal): {e}")
 

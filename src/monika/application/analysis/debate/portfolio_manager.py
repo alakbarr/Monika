@@ -1,7 +1,11 @@
 import json
 import logging
 
-from monika.infrastructure.providers.base_provider import BaseLLMClient, extract_and_parse_json
+from typing import Any
+
+from monika.domain.ports.runtime_ports import extract_and_parse_json
+
+BaseLLMClient = Any
 
 logger = logging.getLogger("TradingAgent.PortfolioManager")
 

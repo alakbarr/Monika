@@ -13,7 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 
-from monika.application.benchmark.db_models import BenchmarkResult, BenchmarkRun
+from monika.infrastructure.database.domain_models.benchmark import BenchmarkResult, BenchmarkRun
 from monika.infrastructure.providers.runtime_model_registry import (
     CANDIDATE_MODELS,
     get_candidate_models,

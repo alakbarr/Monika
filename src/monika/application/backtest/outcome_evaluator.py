@@ -5,9 +5,8 @@ Includes realistic asset-specific dynamic spreads, slippage, and lot-sized swap 
 
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, Optional
-
-from sqlalchemy import select
 
 from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 from monika.core.risk.trailing_math import AI_R_RATCHET_MODE, R_TRAILING_MODES, compute_r_ratchet_stop
@@ -17,9 +16,9 @@ from monika.domain.execution.market_friction import (
     default_friction_for_symbol,
 )
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
+from monika.domain.ports.backtest_port import get_backtest_data_port
+from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS, get_instrument_spec
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import BacktestTrade, PriceOHLCV
 
 logger = logging.getLogger("TradingAgent.OutcomeEvaluator")
 
@@ -91,25 +90,19 @@ class OutcomeEvaluator:
         Calculates empirical average slippage and spread per symbol.
         Supports as_of parameter to prevent future slippage leakage in backtests.
         """
-        from sqlalchemy import select
-
         import monika.core.primitives.clock as clock
-        from monika.infrastructure.database.models import PaperTradeRecord
 
         now = as_of if as_of is not None else clock.now()
         since = now - timedelta(days=lookback_days)
-        stmt = (
-            select(PaperTradeRecord)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.closed_at >= since)
-            .where(PaperTradeRecord.closed_at <= now)
-        )
-        trades = (await session.execute(stmt)).scalars().all()
+        port = get_backtest_data_port(session)
+        trades = await port.get_closed_paper_trades(since, now) if port is not None else []
 
         calibrated = {}
         for t in trades:
-            if t.symbol and t.slippage_applied is not None:
-                calibrated.setdefault(t.symbol, []).append(float(t.slippage_applied))
+            sym = t.get("symbol")
+            slip = t.get("slippage_applied")
+            if sym and slip is not None:
+                calibrated.setdefault(sym, []).append(float(slip))
 
         for sym, slips in calibrated.items():
             if len(slips) >= 5:
@@ -123,7 +116,7 @@ class OutcomeEvaluator:
 
         return self.friction_profile
 
-    async def simulate_risk_gate(self, trade: BacktestTrade, risk_gate: Optional[Any] = None) -> tuple[bool, str]:
+    async def simulate_risk_gate(self, trade: Any, risk_gate: Optional[Any] = None) -> tuple[bool, str]:
         """
         Simulate live RiskGate evaluation against backtest trade setup.
         Rejects invalid R:R ratio, extreme spreads, or explicit RiskGate rejection.
@@ -133,8 +126,8 @@ class OutcomeEvaluator:
 
         if hasattr(risk_gate, "evaluate"):
             try:
+                from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
                 from monika.domain.risk.position_sizing import SizingResult
-                from monika.infrastructure.database.db import get_session
 
                 lots = float(getattr(trade, "executed_lots", getattr(trade, "lots", 0.1)) or 0.1)
                 risk_usd = float(getattr(trade, "risk_usd", 100.0) or 100.0)
@@ -195,7 +188,7 @@ class OutcomeEvaluator:
 
     async def evaluate_trade(
         self,
-        trade: BacktestTrade,
+        trade: Any,
         apply_costs: Optional[bool] = None,
         risk_gate: Optional[Any] = None,
         simulate_guardian: bool = False,
@@ -273,52 +266,50 @@ class OutcomeEvaluator:
 
         end_time = trade_entry_time + timedelta(hours=eff_hold_hours)
         sym_aliases = symbol_query_aliases(trade.symbol)
-        sym_filter = PriceOHLCV.symbol.in_(sym_aliases) if len(sym_aliases) > 1 else (PriceOHLCV.symbol == trade.symbol)
 
         async with get_session() as session:
-            stmt = (
-                select(PriceOHLCV)
-                .where(sym_filter)
-                .where(PriceOHLCV.timeframe == req_tf)
-                .where(PriceOHLCV.timestamp >= trade_entry_time)
-                .where(PriceOHLCV.timestamp <= end_time)
-                .order_by(PriceOHLCV.timestamp.asc())
+            port = get_backtest_data_port(session)
+            raw_bars = (
+                await port.get_ohlcv_bars(
+                    sym_aliases, req_tf, start_date=trade_entry_time, end_date=end_time, ascending=True
+                )
+                if port is not None
+                else []
             )
-            bars = (await session.execute(stmt)).scalars().all()
-            if not bars and req_tf != "H1":
+            if not raw_bars and req_tf != "H1":
                 req_tf = "H1"
-                stmt_fb = (
-                    select(PriceOHLCV)
-                    .where(sym_filter)
-                    .where(PriceOHLCV.timeframe == "H1")
-                    .where(PriceOHLCV.timestamp >= trade_entry_time)
-                    .where(PriceOHLCV.timestamp <= end_time)
-                    .order_by(PriceOHLCV.timestamp.asc())
+                raw_bars = (
+                    await port.get_ohlcv_bars(
+                        sym_aliases, "H1", start_date=trade_entry_time, end_date=end_time, ascending=True
+                    )
+                    if port is not None
+                    else []
                 )
-                bars = (await session.execute(stmt_fb)).scalars().all()
-            elif not bars and is_equity_cfd_symbol(trade.symbol) and req_tf == "H1":
+            elif not raw_bars and is_equity_cfd_symbol(trade.symbol) and req_tf == "H1":
                 req_tf = "D1"
-                stmt_d1 = (
-                    select(PriceOHLCV)
-                    .where(sym_filter)
-                    .where(PriceOHLCV.timeframe == "D1")
-                    .where(PriceOHLCV.timestamp >= trade_entry_time)
-                    .where(PriceOHLCV.timestamp <= end_time)
-                    .order_by(PriceOHLCV.timestamp.asc())
+                raw_bars = (
+                    await port.get_ohlcv_bars(
+                        sym_aliases, "D1", start_date=trade_entry_time, end_date=end_time, ascending=True
+                    )
+                    if port is not None
+                    else []
                 )
-                bars = (await session.execute(stmt_d1)).scalars().all()
+            bars = [SimpleNamespace(**b) for b in raw_bars]
 
             prior_bars: list[Any] = []
             if bars and eff_exit_mode in ("equity_sma5_d1", "metals_h4_ema20_trail"):
-                stmt_prior = (
-                    select(PriceOHLCV)
-                    .where(sym_filter)
-                    .where(PriceOHLCV.timeframe == req_tf)
-                    .where(PriceOHLCV.timestamp < trade_entry_time)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(45)
+                raw_prior_dicts = (
+                    await port.get_ohlcv_bars(
+                        sym_aliases,
+                        req_tf,
+                        end_date=trade_entry_time - timedelta(microseconds=1),
+                        limit=45,
+                        ascending=False,
+                    )
+                    if port is not None
+                    else []
                 )
-                raw_prior = list(reversed((await session.execute(stmt_prior)).scalars().all()))
+                raw_prior = [SimpleNamespace(**b) for b in reversed(raw_prior_dicts)]
                 prior_bars = [
                     b
                     for b in raw_prior
@@ -621,7 +612,7 @@ class OutcomeEvaluator:
         return MarketFrictionModel.session_spread_multiplier(dt)
 
     def _get_volatility_slippage(
-        self, bar: PriceOHLCV, base_slippage: float, pip_size: float, atr_pips: Optional[float] = None
+        self, bar: Any, base_slippage: float, pip_size: float, atr_pips: Optional[float] = None
     ) -> float:
         if not bar or pip_size <= 0:
             return base_slippage
@@ -629,18 +620,18 @@ class OutcomeEvaluator:
             float(bar.high), float(bar.low), base_slippage, pip_size, atr_pips=atr_pips
         )
 
-    def _get_volatility_spread_multiplier(self, bar: Optional[PriceOHLCV], pip_size: float) -> float:
+    def _get_volatility_spread_multiplier(self, bar: Optional[Any], pip_size: float) -> float:
         if not bar or pip_size <= 0:
             return 1.0
         return MarketFrictionModel.volatility_spread_multiplier(float(bar.high), float(bar.low), pip_size)
 
     def _calculate_outcome(
         self,
-        trade: BacktestTrade,
+        trade: Any,
         exit_time: datetime,
         exit_price: float,
         reason: str,
-        bar: Optional[PriceOHLCV] = None,
+        bar: Optional[Any] = None,
         apply_costs: Optional[bool] = None,
         atr_pips: Optional[float] = None,
         current_sl: Optional[float] = None,

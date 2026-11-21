@@ -130,19 +130,13 @@ async def _case_portfolio_synthesis(session: Any, settings: dict[str, Any], ex: 
     rows = []
     if not use_fixtures and session:
         try:
-            from sqlalchemy import select as _sel
+            from types import SimpleNamespace
 
-            from monika.infrastructure.database.models import AssetAnalysis as _AA
+            from monika.domain.ports.analysis_repository import get_analysis_data_port
 
-            rows = (
-                (
-                    await session.execute(
-                        _sel(_AA).where(_AA.decision.in_(["buy", "sell"])).order_by(_AA.generated_at.desc()).limit(3)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            port = get_analysis_data_port(session)
+            recent = await port.get_recent_analyses(limit=10) if port is not None else []
+            rows = [SimpleNamespace(**r) for r in recent if r.get("decision") in ("buy", "sell")][:3]
         except Exception:
             rows = []
     if use_fixtures or len(rows) < 2:

@@ -44,6 +44,11 @@ class MacroDataPort(Protocol):
         start_time: Optional[datetime] = None,
         end_time: Optional[datetime] = None,
         as_of: Optional[datetime] = None,
+        currencies: Optional[List[str]] = None,
+        impacts: Optional[List[str]] = None,
+        has_surprise: Optional[bool] = None,
+        limit: Optional[int] = None,
+        desc_order: bool = False,
     ) -> List[Dict[str, Any]]: ...
 
     async def get_unscored_economic_events(self) -> List[Dict[str, Any]]: ...
@@ -81,6 +86,57 @@ class MacroDataPort(Protocol):
         period: str,
         country: Optional[str] = None,
     ) -> List[Dict[str, Any]]: ...
+
+    async def get_news_items_window(
+        self,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: Optional[int] = None,
+        impacts: Optional[List[str]] = None,
+        currencies: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]: ...
+
+    async def get_unclassified_news_items(self, since: datetime, end_time: datetime, limit: int = 400) -> List[Any]: ...
+
+    async def count_news_items_by_impact(
+        self,
+        since: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        impact: Optional[str] = None,
+        classified_only: bool = False,
+        after_time: Optional[datetime] = None,
+        currency: Optional[str] = None,
+    ) -> int: ...
+
+    async def get_recent_breaking_news_items(
+        self, since: datetime, exclude_id: Optional[int] = None
+    ) -> List[Dict[str, Any]]: ...
+
+    async def get_latest_breaking_news_item(self) -> Optional[Dict[str, Any]]: ...
+
+    async def get_latest_news_digest_row(
+        self, since: Optional[datetime] = None, end_time: Optional[datetime] = None
+    ) -> Optional[Dict[str, Any]]: ...
+
+    async def delete_old_news_digests(self, cutoff: datetime) -> None: ...
+
+    async def get_treasury_yield_values(self, tenors: List[str], limit: int = 30) -> List[float]: ...
+
+    async def get_recent_classified_news_titles(self, since: datetime, end_time: datetime) -> List[str]: ...
+
+    async def save_news_digest_slice(self, payload: Dict[str, Any]) -> Dict[str, Any]: ...
+
+    async def get_news_digest_slices(self, since: datetime, end_time: datetime) -> List[Dict[str, Any]]: ...
+
+    async def save_news_digest(self, payload: Dict[str, Any]) -> None: ...
+
+    async def count_high_impact_news_since(self, since: datetime, end_time: datetime, currency: str) -> int: ...
+
+    async def get_all_cot_reports_until(self, as_of: Any) -> List[Dict[str, Any]]: ...
+
+    async def get_max_cot_report_date(self, as_of: Any) -> Optional[Any]: ...
+
+    async def count_new_surprise_events_since(self, last_time: datetime, end_time: datetime) -> int: ...
 
 
 _MACRO_DATA_PORT_FACTORY: Any = None

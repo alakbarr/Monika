@@ -14,10 +14,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.prefetch.stage2_prefetcher import Stage2DataBundler
-from monika.infrastructure.database.db import get_session
+from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 
 logger = logging.getLogger("TradingAgent.PrefetchPipeline")
 
@@ -30,7 +28,7 @@ class PrefetchPipeline:
     async def get_market_context(
         self,
         symbol: str,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         settings: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """
@@ -46,7 +44,7 @@ class PrefetchPipeline:
     async def _fetch(
         self,
         symbol: str,
-        session: AsyncSession,
+        session: Any,
         settings: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         bundler = Stage2DataBundler(session, settings=settings)

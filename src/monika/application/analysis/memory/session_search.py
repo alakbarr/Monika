@@ -9,12 +9,11 @@ import logging
 import math
 import re
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import desc, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import DecisionReflection
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import generate_gemini_embedding, get_db_session_scope
 
 logger = logging.getLogger("TradingAgent.SessionSearch")
 
@@ -27,34 +26,17 @@ class SessionSearchEngine:
         self.db_path = db_path
         self._has_pgvector: Optional[bool] = None
 
-    def _is_postgres_session(self, session: AsyncSession) -> bool:
+    def _is_postgres_session(self, session: Any) -> bool:
         """Check if active session connects to a PostgreSQL backend."""
-        try:
-            bind = session.get_bind() if hasattr(session, "get_bind") else getattr(session, "bind", None)
-            dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
-            return bool(dialect_name and "postgres" in dialect_name)
-        except Exception:
-            return False
+        mem_port = get_memory_store_port(session)
+        return mem_port.is_postgres_session() if mem_port is not None else False
 
-    async def _detect_pgvector(self, session: AsyncSession) -> bool:
+    async def _detect_pgvector(self, session: Any) -> bool:
         """Auto-detect if PostgreSQL has the pgvector extension active."""
         if self._has_pgvector is not None:
             return self._has_pgvector
-        if not isinstance(session, AsyncSession):
-            self._has_pgvector = False
-            return False
-        try:
-            bind = session.get_bind() if hasattr(session, "get_bind") else getattr(session, "bind", None)
-            dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
-            if dialect_name and "postgres" not in dialect_name:
-                self._has_pgvector = False
-                return False
-            from sqlalchemy import text
-
-            res = await session.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'"))
-            self._has_pgvector = res.scalar() is not None
-        except Exception:
-            self._has_pgvector = False
+        mem_port = get_memory_store_port(session)
+        self._has_pgvector = await mem_port.detect_pgvector() if mem_port is not None else False
         return self._has_pgvector
 
     @staticmethod
@@ -73,7 +55,7 @@ class SessionSearchEngine:
         self,
         symbol: str,
         limit: int = 3,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         regime: Optional[str] = None,
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
@@ -91,9 +73,7 @@ class SessionSearchEngine:
             return await self._execute_symbol_precedents(session, clean_sym, limit, regime=regime, as_of=as_of)
 
         try:
-            from monika.infrastructure.database.db import get_session
-
-            async with get_session() as s:
+            async with get_db_session_scope() as s:
                 return await self._execute_symbol_precedents(s, clean_sym, limit, regime=regime, as_of=as_of)
         except Exception as e:
             logger.warning(f"[PostgreSQL] get_symbol_precedents error for {clean_sym}: {e}")
@@ -101,77 +81,20 @@ class SessionSearchEngine:
 
     async def _execute_symbol_precedents(
         self,
-        session: AsyncSession,
+        session: Any,
         clean_sym: str,
         limit: int,
         regime: Optional[str] = None,
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
         try:
-            base_stmt = (
-                select(DecisionReflection)
-                .where(DecisionReflection.symbol == clean_sym)
-                .where(DecisionReflection.decision.in_(["buy", "sell", "BUY", "SELL"]))
+            mem_port = get_memory_store_port(session)
+            raw_rows = (
+                await mem_port.query_symbol_precedents(clean_sym, limit, regime=regime, as_of=as_of)
+                if mem_port is not None
+                else []
             )
-            if as_of is not None:
-                base_stmt = base_stmt.where(DecisionReflection.created_at <= as_of)
-            rows = []
-            if regime and str(regime).strip():
-                raw_reg = str(regime).strip()
-                if self._is_postgres_session(session):
-                    from sqlalchemy import func
-
-                    clean_terms = " & ".join(re.findall(r"\w+", raw_reg))
-                    ts_filter = (
-                        func.to_tsquery("english", clean_terms)
-                        if clean_terms
-                        else func.plainto_tsquery("english", raw_reg)
-                    )
-                    reg_stmt = (
-                        base_stmt.where(
-                            or_(
-                                DecisionReflection.search_vector.op("@@")(ts_filter),
-                                DecisionReflection.reflection_text.ilike(f"%{raw_reg.lower()}%"),
-                            )
-                        )
-                        .order_by(desc(DecisionReflection.created_at))
-                        .limit(limit)
-                    )
-                    try:
-                        reg_rows = (await session.execute(reg_stmt)).scalars().all()
-                        rows.extend(reg_rows)
-                    except Exception as pg_fts_err:
-                        logger.debug(f"[SessionSearch] FTS regime search fallback to ILIKE: {pg_fts_err}")
-                if not rows:
-                    tokens = [
-                        t.strip().lower()
-                        for t in raw_reg.replace("|", ",").replace(";", ",").split(",")
-                        if len(t.strip()) >= 3
-                    ]
-                    conditions = [
-                        DecisionReflection.reflection_text.ilike(f"%{raw_reg.lower()}%"),
-                        DecisionReflection.rationale_summary.ilike(f"%{raw_reg.lower()}%"),
-                    ]
-                    for tok in tokens:
-                        conditions.append(DecisionReflection.reflection_text.ilike(f"%{tok}%"))
-                        conditions.append(DecisionReflection.rationale_summary.ilike(f"%{tok}%"))
-
-                    reg_stmt = (
-                        base_stmt.where(or_(*conditions)).order_by(desc(DecisionReflection.created_at)).limit(limit)
-                    )
-                    reg_rows = (await session.execute(reg_stmt)).scalars().all()
-                    rows.extend(reg_rows)
-
-            if len(rows) < limit:
-                seen_ids = {r.id for r in rows}
-                general_stmt = base_stmt.order_by(desc(DecisionReflection.created_at)).limit(limit * 2)
-                gen_rows = (await session.execute(general_stmt)).scalars().all()
-                for gr in gen_rows:
-                    if gr.id not in seen_ids:
-                        rows.append(gr)
-                        seen_ids.add(gr.id)
-                        if len(rows) >= limit:
-                            break
+            rows = [SimpleNamespace(**r) for r in raw_rows]
             results: List[Dict[str, Any]] = []
             for r in rows:
                 pnl_val = None
@@ -215,7 +138,7 @@ class SessionSearchEngine:
         self,
         query: str,
         limit: int = 5,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         query_vector: Optional[List[float]] = None,
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
@@ -229,9 +152,7 @@ class SessionSearchEngine:
             return await self._execute_search(session, clean_query, limit, query_vector=query_vector, as_of=as_of)
 
         try:
-            from monika.infrastructure.database.db import get_session
-
-            async with get_session() as s:
+            async with get_db_session_scope() as s:
                 return await self._execute_search(s, clean_query, limit, query_vector=query_vector, as_of=as_of)
         except Exception as e:
             logger.warning(f"[PostgreSQL] search error for '{query}': {e}")
@@ -239,108 +160,57 @@ class SessionSearchEngine:
 
     async def _execute_search(
         self,
-        session: AsyncSession,
+        session: Any,
         query: str,
         limit: int,
         query_vector: Optional[List[float]] = None,
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
         try:
-            if self._is_postgres_session(session):
-                from sqlalchemy import func
-
-                clean_terms = " & ".join(re.findall(r"\w+", query))
-                ts_filter = (
-                    func.to_tsquery("english", clean_terms) if clean_terms else func.plainto_tsquery("english", query)
-                )
-                stmt = select(DecisionReflection).where(
-                    or_(
-                        DecisionReflection.search_vector.op("@@")(ts_filter),
-                        DecisionReflection.symbol == query.strip().upper(),
-                    )
-                )
-            else:
-                search_pattern = f"%{query}%"
-                stmt = select(DecisionReflection).where(
-                    or_(
-                        DecisionReflection.symbol.ilike(search_pattern),
-                        DecisionReflection.rationale_summary.ilike(search_pattern),
-                        DecisionReflection.reflection_text.ilike(search_pattern),
-                        DecisionReflection.alpha_lesson.ilike(search_pattern),
-                    )
-                )
-            if as_of is not None:
-                stmt = stmt.where(DecisionReflection.created_at <= as_of)
-            stmt = stmt.order_by(desc(DecisionReflection.created_at)).limit(limit * 2)
-            sparse_rows = (await session.execute(stmt)).scalars().all()
-
-            # If no query_vector provided, attempt auto-vectorization via Gemini Embedding
+            mem_port = get_memory_store_port(session)
             if not query_vector:
                 try:
-                    from monika.infrastructure.llm.embedding import generate_gemini_embedding
-
                     query_vector = await generate_gemini_embedding(query)
                 except Exception:
                     query_vector = None
 
-            # If still no query_vector, return sparse rows formatted
+            raw_res = (
+                await mem_port.query_search_sparse_and_dense(query, limit, query_vector=query_vector, as_of=as_of)
+                if mem_port is not None
+                else {"sparse": [], "dense": []}
+            )
+            sparse_rows = [SimpleNamespace(**r) for r in raw_res.get("sparse", [])]
+
             if not query_vector:
                 return [self._format_reflection(r) for r in sparse_rows[:limit]]
 
-            # Dense Vector Search: Dual-Engine (pgvector <=> or NumPy SIMD Cosine)
-            dense_rows = []
+            all_dense = [SimpleNamespace(**r) for r in raw_res.get("dense", [])]
             has_pgv = await self._detect_pgvector(session)
-            if has_pgv:
-                try:
-                    import math
-                    from sqlalchemy import bindparam, text
+            if has_pgv or not all_dense:
+                dense_rows = all_dense[: limit * 2]
+            else:
+                import numpy as np
 
-                    if not all(math.isfinite(float(x)) for x in query_vector):
-                        raise ValueError("Non-finite query_vector element")
-                    vec_literal = "[" + ",".join(str(float(x)) for x in query_vector) + "]"
-                    pgv_stmt = select(DecisionReflection).where(DecisionReflection.embedding.isnot(None))
-                    if as_of is not None:
-                        pgv_stmt = pgv_stmt.where(DecisionReflection.created_at <= as_of)
-                    pgv_stmt = pgv_stmt.order_by(
-                        text("cast(embedding as text)::vector <=> cast(:vec as vector)").bindparams(
-                            bindparam("vec", value=vec_literal)
-                        )
-                    ).limit(limit * 2)
-                    dense_rows = list((await session.execute(pgv_stmt)).scalars().all())
-                except Exception as pgv_err:
-                    logger.debug(f"[pgvector] <=> operator query error, falling back to NumPy SIMD: {pgv_err}")
+                q_vec = np.array(query_vector, dtype=np.float32)
+                q_norm = np.linalg.norm(q_vec) + 1e-9
+                doc_vecs = []
+                valid_docs = []
+                for doc in all_dense:
+                    if doc.embedding and isinstance(doc.embedding, (list, tuple)):
+                        doc_vecs.append(doc.embedding)
+                        valid_docs.append(doc)
+                if doc_vecs:
+                    d_mat = np.array(doc_vecs, dtype=np.float32)
+                    d_norms = np.linalg.norm(d_mat, axis=1) + 1e-9
+                    sims = np.dot(d_mat, q_vec) / (d_norms * q_norm)
+                    top_idx = np.argsort(-sims)[: limit * 2]
+                    dense_rows = [valid_docs[i] for i in top_idx]
+                else:
                     dense_rows = []
-
-            if not dense_rows:
-                dense_stmt = select(DecisionReflection).where(DecisionReflection.embedding.isnot(None))
-                if as_of is not None:
-                    dense_stmt = dense_stmt.where(DecisionReflection.created_at <= as_of)
-                dense_stmt = dense_stmt.order_by(DecisionReflection.created_at.desc()).limit(1000)
-                all_embedded = (await session.execute(dense_stmt)).scalars().all()
-
-                if all_embedded:
-                    import numpy as np
-
-                    q_vec = np.array(query_vector, dtype=np.float32)
-                    q_norm = np.linalg.norm(q_vec) + 1e-9
-
-                    doc_vecs = []
-                    valid_docs = []
-                    for doc in all_embedded:
-                        if doc.embedding and isinstance(doc.embedding, (list, tuple)):
-                            doc_vecs.append(doc.embedding)
-                            valid_docs.append(doc)
-
-                    if doc_vecs:
-                        d_mat = np.array(doc_vecs, dtype=np.float32)
-                        d_norms = np.linalg.norm(d_mat, axis=1) + 1e-9
-                        sims = np.dot(d_mat, q_vec) / (d_norms * q_norm)
-                        top_idx = np.argsort(-sims)[: limit * 2]
-                        dense_rows = [valid_docs[i] for i in top_idx]
 
             # Reciprocal Rank Fusion (RRF, k=60)
             rrf_scores: Dict[int, float] = {}
-            row_map: Dict[int, DecisionReflection] = {}
+            row_map: Dict[int, Any] = {}
             k = 60
 
             for rank, r in enumerate(sparse_rows):
@@ -358,7 +228,7 @@ class SessionSearchEngine:
             logger.warning(f"[PostgreSQL] _execute_search error: {e}")
             return []
 
-    def _format_reflection(self, r: DecisionReflection) -> Dict[str, Any]:
+    def _format_reflection(self, r: Any) -> Dict[str, Any]:
         pnl_val = None
         pnl_unit = "USD"
         if r.outcome_pnl_usd is not None:
@@ -402,7 +272,7 @@ class SessionSearchEngine:
         symbol: Optional[str] = None,
         query_vector: Optional[List[float]] = None,
         limit: int = 5,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
         """
@@ -416,20 +286,20 @@ class SessionSearchEngine:
         return await self.search(q, limit=limit, session=session, query_vector=query_vector, as_of=as_of)
 
     def index_session(self, *args, **kwargs):
-        """No-op kept for backwards compatibility. Delegates to index_reflection if AsyncSession is provided."""
+        """No-op kept for backwards compatibility. Delegates to index_reflection if Any is provided."""
         if args and hasattr(args[0], "get_bind"):
             return self.index_reflection(*args, **kwargs)
         return True
 
     def update_session_outcome(self, *args, **kwargs) -> Any:
-        """No-op kept for backwards compatibility. Delegates to update_reflection_outcome if AsyncSession is provided."""
+        """No-op kept for backwards compatibility. Delegates to update_reflection_outcome if Any is provided."""
         if args and hasattr(args[0], "get_bind"):
             return self.update_reflection_outcome(*args, **kwargs)
         return True
 
     def compute_precedent_hybrid_score(
         self,
-        reflection: DecisionReflection,
+        reflection: Any,
         current_regime: Optional[str] = None,
         setup_tokens: Optional[set[str]] = None,
         now: Optional[datetime] = None,
@@ -500,7 +370,7 @@ class SessionSearchEngine:
         current_regime: Optional[str] = None,
         setup_text: Optional[str] = None,
         limit: int = 3,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         query_vector: Optional[List[float]] = None,
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
@@ -527,9 +397,7 @@ class SessionSearchEngine:
             )
 
         try:
-            from monika.infrastructure.database.db import get_session
-
-            async with get_session() as s:
+            async with get_db_session_scope() as s:
                 return await self._execute_symbol_precedents_hybrid(
                     s,
                     clean_sym,
@@ -545,7 +413,7 @@ class SessionSearchEngine:
 
     async def _execute_symbol_precedents_hybrid(
         self,
-        session: AsyncSession,
+        session: Any,
         clean_sym: str,
         current_regime: Optional[str] = None,
         setup_text: Optional[str] = None,
@@ -554,15 +422,13 @@ class SessionSearchEngine:
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
         try:
-            stmt = (
-                select(DecisionReflection)
-                .where(DecisionReflection.symbol == clean_sym)
-                .where(DecisionReflection.decision.in_(["buy", "sell", "BUY", "SELL"]))
+            mem_port = get_memory_store_port(session)
+            raw_cands = (
+                await mem_port.query_symbol_precedents_candidates(clean_sym, query_vector=query_vector, as_of=as_of)
+                if mem_port is not None
+                else {"candidates": [], "pgv_dense": []}
             )
-            if as_of is not None:
-                stmt = stmt.where(DecisionReflection.created_at <= as_of)
-            stmt = stmt.order_by(desc(DecisionReflection.created_at)).limit(30)
-            candidates = list((await session.execute(stmt)).scalars().all())
+            candidates = [SimpleNamespace(**r) for r in raw_cands.get("candidates", [])]
             if not candidates:
                 return []
 
@@ -586,48 +452,22 @@ class SessionSearchEngine:
             heuristic_ranks.sort(key=lambda item: item[1]["composite"], reverse=True)
 
             # 2. Dense vector ranking if query_vector provided
-            dense_ranks = []
-            if query_vector:
-                has_pgv = await self._detect_pgvector(session)
-                if has_pgv:
-                    try:
-                        import math
-                        from sqlalchemy import bindparam, text
-
-                        if not all(math.isfinite(float(x)) for x in query_vector):
-                            raise ValueError("Non-finite query_vector element")
-                        vec_str = "[" + ",".join(str(float(x)) for x in query_vector) + "]"
-                        pgv_cand_stmt = (
-                            select(DecisionReflection)
-                            .where(DecisionReflection.symbol == clean_sym)
-                            .where(DecisionReflection.embedding.isnot(None))
-                            .order_by(
-                                text("cast(embedding as text)::vector <=> cast(:vec as vector)").bindparams(
-                                    bindparam("vec", value=vec_str)
-                                )
-                            )
-                            .limit(30)
-                        )
-                        dense_ranks = list((await session.execute(pgv_cand_stmt)).scalars().all())
-                    except Exception as pgv_err:
-                        logger.debug(f"pgvector hybrid search error: {pgv_err}")
-                        dense_ranks = []
-
-                if not dense_ranks:
-                    # Fallback to in-memory SIMD cosine similarity
-                    dense_with_sim = []
-                    for r in candidates:
-                        if r.embedding and isinstance(r.embedding, (list, tuple)):
-                            sim = self.compute_cosine_similarity(query_vector, r.embedding)
-                            dense_with_sim.append((r, sim))
-                    dense_with_sim.sort(key=lambda x: x[1], reverse=True)
-                    dense_ranks = [item[0] for item in dense_with_sim]
+            dense_ranks = [SimpleNamespace(**r) for r in raw_cands.get("pgv_dense", [])]
+            if query_vector and not dense_ranks:
+                # Fallback to in-memory SIMD cosine similarity
+                dense_with_sim = []
+                for r in candidates:
+                    if r.embedding and isinstance(r.embedding, (list, tuple)):
+                        sim = self.compute_cosine_similarity(query_vector, list(r.embedding))
+                        dense_with_sim.append((r, sim))
+                dense_with_sim.sort(key=lambda x: x[1], reverse=True)
+                dense_ranks = [item[0] for item in dense_with_sim]
 
             # 3. Reciprocal Rank Fusion (RRF, k=60)
             if query_vector and dense_ranks:
                 k = 60
                 rrf_scores: Dict[int, float] = {}
-                row_map: Dict[int, DecisionReflection] = {r.id: r for r in candidates}
+                row_map: Dict[int, Any] = {r.id: r for r in candidates}
                 for r in dense_ranks:
                     row_map[r.id] = r
                 for rank, (r, _) in enumerate(heuristic_ranks):
@@ -664,79 +504,23 @@ class SessionSearchEngine:
             logger.warning(f"[PostgreSQL] _execute_symbol_precedents_hybrid error: {e}")
             return []
 
-    async def index_reflection(
-        self, session: AsyncSession, reflection_id: int, custom_text: Optional[str] = None
-    ) -> bool:
+    async def index_reflection(self, session: Any, reflection_id: int, custom_text: Optional[str] = None) -> bool:
         """
         Indexes or re-indexes a DecisionReflection record for PostgreSQL Full-Text Search.
         Computes search_vector from reflection text, rationale, lessons, and metadata.
         """
-        try:
-            r = await session.get(DecisionReflection, reflection_id)
-            if not r:
-                return False
+        mem_port = get_memory_store_port(session)
+        return (
+            await mem_port.index_reflection_fts(reflection_id, custom_text=custom_text)
+            if mem_port is not None
+            else False
+        )
 
-            parts = [
-                r.symbol or "",
-                r.decision or "",
-                r.rationale_summary or "",
-                r.exit_reason or "",
-                r.reflection_text or "",
-                r.alpha_lesson or "",
-                r.specific_lesson or "",
-                custom_text or "",
-            ]
-            combined_text = " ".join(filter(None, parts)).strip()
-
-            if self._is_postgres_session(session):
-                from sqlalchemy import func
-
-                r.search_vector = func.to_tsvector("english", combined_text)
-            else:
-                r.search_vector = combined_text
-
-            from monika.infrastructure.database.safe_ops import safe_commit
-
-            await safe_commit(session, label="index_reflection")
-            return True
-        except Exception as e:
-            logger.warning(f"[SessionSearch] index_reflection error for reflection {reflection_id}: {e}")
-            await session.rollback()
-            return False
-
-    async def update_reflection_outcome(
-        self, session: AsyncSession, reflection_id: int, outcome_data: Dict[str, Any]
-    ) -> bool:
+    async def update_reflection_outcome(self, session: Any, reflection_id: int, outcome_data: Dict[str, Any]) -> bool:
         """
         Updates trade reflection outcome and re-indexes the search vector.
         """
-        try:
-            r = await session.get(DecisionReflection, reflection_id)
-            if not r:
-                return False
-
-            if "outcome_pnl_usd" in outcome_data:
-                r.outcome_pnl_usd = float(outcome_data["outcome_pnl_usd"])
-            if "exit_reason" in outcome_data:
-                r.exit_reason = str(outcome_data["exit_reason"])
-            if "was_profitable" in outcome_data:
-                r.was_profitable = bool(outcome_data["was_profitable"])
-            if "reflection_text" in outcome_data:
-                r.reflection_text = str(outcome_data["reflection_text"])
-            if "alpha_lesson" in outcome_data:
-                r.alpha_lesson = str(outcome_data["alpha_lesson"])
-            if "status" in outcome_data:
-                r.status = str(outcome_data["status"])
-            if "resolved_at" in outcome_data:
-                r.resolved_at = outcome_data["resolved_at"]
-            else:
-                r.resolved_at = datetime.now(timezone.utc)
-
-            from monika.infrastructure.database.safe_ops import safe_commit
-
-            await safe_commit(session, label="update_reflection_outcome")
-            return await self.index_reflection(session, reflection_id)
-        except Exception as e:
-            logger.warning(f"[SessionSearch] update_reflection_outcome error for reflection {reflection_id}: {e}")
-            await session.rollback()
-            return False
+        mem_port = get_memory_store_port(session)
+        return (
+            await mem_port.update_reflection_outcome_db(reflection_id, outcome_data) if mem_port is not None else False
+        )

@@ -401,7 +401,10 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
     )
     from monika.domain.risk.risk_gate import RiskGate
     from monika.domain.risk.trade_proposal import TradeProposal
-    from monika.infrastructure.brokers.broker_adapter import OrderRequest, SimulatedBrokerAdapter
+    from monika.domain.ports.runtime_ports import (
+        create_order_request as OrderRequest,
+        create_simulated_broker_adapter as SimulatedBrokerAdapter,
+    )
 
     class _EmptyRes:
         def scalars(self) -> "_EmptyRes":
@@ -499,9 +502,9 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
     )
 
     try:
-        from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
+        from monika.domain.ports.risk_ports import get_default_risk_data_provider
 
-        audit_repo = SqlAlchemyRiskRepository(
+        audit_repo = get_default_risk_data_provider(
             session=None,
             settings={"trading": {"risk": {"max_daily_drawdown_percent": 4.0}}},
         )
@@ -771,12 +774,12 @@ async def _check_cua_desktop_browser_e2e() -> AuditResult:
 async def _check_small_free_model_parity_e2e() -> AuditResult:
     from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
     from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
-    from monika.infrastructure.llm.prompt_tiers import (
+    from monika.domain.ports.runtime_ports import (
         PromptCapacityTier,
         filter_tool_schemas_for_capacity,
         resolve_prompt_capacity_tier,
+        validate_role_token_headroom,
     )
-    from monika.infrastructure.providers.capabilities import validate_role_token_headroom
 
     tier_free = resolve_prompt_capacity_tier("meta-llama/llama-3.3-70b-instruct:free", "openrouter")
     tier_small = resolve_prompt_capacity_tier("qwen2.5-coder:7b", "ollama")
@@ -1048,12 +1051,14 @@ CHECKS: tuple[Callable[[], Awaitable[AuditResult]], ...] = (
 
 
 async def _check_wiring_has_sl_and_sizing_gate() -> AuditResult:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from monika.application.analysis.tools.executor import ToolExecutor
     from monika.application.analysis.tools.handlers.position_mgmt import handle_calculate_position_size
 
-    async with AsyncSession() as noop_session:
+    class _NoopSession:
+        pass
+
+    noop_session: Any = _NoopSession()
+    if True:
         executor = ToolExecutor(session=noop_session, settings={}, symbol="XAUUSD")
         executor.called_tools.add("get_price_history")
         blocked = await executor.execute(

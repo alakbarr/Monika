@@ -9,10 +9,10 @@ import sys
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 
 logger = logging.getLogger("TradingAgent.PerAsset.Verifiers")
 
@@ -22,27 +22,14 @@ def _get_clock():
 
 
 async def _get_symbol_sl_streak(session, symbol: str) -> int:
-    from sqlalchemy import select
-
-    from monika.infrastructure.database.models import PaperTradeRecord
-
-    recent = (
-        (
-            await session.execute(
-                select(PaperTradeRecord)
-                .where(PaperTradeRecord.symbol == symbol)
-                .where(PaperTradeRecord.status == "closed")
-                .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                .order_by(PaperTradeRecord.closed_at.desc())
-                .limit(3)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    data_port = get_analysis_data_port(session)
+    if data_port is None:
+        return 0
+    all_closed = await data_port.get_paper_trades(symbol=symbol, status="closed", limit=10)
+    recent = [r for r in all_closed if r.get("exit_reason") in ("sl_hit", "tp_hit")][:3]
     streak = 0
     for r in recent:
-        if r.exit_reason == "sl_hit":
+        if r.get("exit_reason") == "sl_hit":
             streak += 1
         else:
             break
@@ -54,21 +41,16 @@ class VerifiersMixin:
 
     settings: Dict[str, Any]
 
-    async def _get_symbol_sl_streak(self, session: AsyncSession, symbol: str) -> int:
+    async def _get_symbol_sl_streak(self, session: Any, symbol: str) -> int:
         return await _get_symbol_sl_streak(session, symbol)
 
     async def _check_brief_freshness_and_quality(
-        self, session: AsyncSession, symbol: str, start_time: datetime
+        self, session: Any, symbol: str, start_time: datetime
     ) -> tuple[Optional[dict], Optional[Any], list[tuple[str, str]]]:
         """Memeriksa keberadaan, kesegaran, dan kualitas FundamentalBrief."""
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import FundamentalBrief
-
+        data_port = get_analysis_data_port(session)
         context_blocks: list[tuple[str, str]] = []
-        brief_check = (
-            await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-        ).scalar_one_or_none()
+        brief_check = await data_port.get_latest_fundamental_brief_entity() if data_port is not None else None
 
         if brief_check and brief_check.structured_json:
             try:
@@ -157,7 +139,7 @@ class VerifiersMixin:
 
         return None, brief_check, context_blocks
 
-    async def _compute_ssvp_coherence(self, session: AsyncSession, symbol: str, brief_check: Optional[Any]) -> str:
+    async def _compute_ssvp_coherence(self, session: Any, symbol: str, brief_check: Optional[Any]) -> str:
         """Memeriksa koherensi konteks SSVP untuk mencegah drift/kontaminasi."""
         coherence_injection = ""
         try:
@@ -168,8 +150,6 @@ class VerifiersMixin:
                 _build_warning_context,
             )
             from monika.application.protocol.enhanced_cds import compute_composite_cds, get_cds_thresholds
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import AssetAnalysis, SystemConfig
 
             if brief_check and brief_check.structured_json:
                 b_data = _j.loads(brief_check.structured_json)
@@ -206,6 +186,7 @@ class VerifiersMixin:
 
                     if not _get_clock().is_simulated():
                         async with get_session() as _mon_sess:
+                            mon_port = get_analysis_data_port(_mon_sess)
                             mon_key = f"context_drift_{symbol}_{_get_clock().now().strftime('%Y%m%d_%H')}"
                             mon_val = _j.dumps(
                                 {
@@ -214,65 +195,44 @@ class VerifiersMixin:
                                     "timestamp": _get_clock().now().isoformat(),
                                 }
                             )
-                            await SystemConfig.upsert(_mon_sess, key=mon_key, value=mon_val)
-                            await _mon_sess.commit()
+                            if mon_port is not None:
+                                await mon_port.set_system_config(mon_key, mon_val)
         except Exception as _cdc_err:
             logger.debug(f"[{symbol}] SSVP Context coherence check failed (non-fatal): {_cdc_err}")
         return coherence_injection
 
-    async def _check_minimum_data_quality(self, session: AsyncSession, symbol: str) -> tuple[bool, str]:
+    async def _check_minimum_data_quality(self, session: Any, symbol: str) -> tuple[bool, str]:
         """Check if minimum data quality requirements are met for analysis."""
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
+        data_port = get_analysis_data_port(session)
+        if data_port is None:
+            return False, f"No price data available for {symbol}"
 
         # Cek apakah ada data harga
-        last_price = (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timestamp <= _get_clock().now())
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if not last_price:
+        bars = await data_port.get_ohlcv_bars_window(
+            symbol=symbol, timeframe=None, end_time=_get_clock().now(), limit=1, ascending=False
+        )
+        if not bars:
             return False, f"No price data available for {symbol}"
 
         # Cek apakah indikator D1 ada (karena penting untuk makro)
-        last_d1 = (
-            await session.execute(
-                select(TechnicalIndicator)
-                .where(TechnicalIndicator.symbol == symbol, TechnicalIndicator.timeframe == "D1")
-                .order_by(TechnicalIndicator.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if not last_d1:
+        d1_inds = await data_port.get_latest_indicators_batch(symbol=symbol, timeframe="D1", limit=1)
+        if not d1_inds:
             return False, f"No D1 technical indicators available for {symbol}"
 
         return True, "ok"
 
-    async def _verify_data_currency(self, session: AsyncSession, symbol: str) -> tuple[bool, str]:
+    async def _verify_data_currency(self, session: Any, symbol: str) -> tuple[bool, str]:
         """Verify data freshness (H4 candle age)."""
         from datetime import datetime, timezone
 
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import PriceOHLCV
-
-        last_h4 = (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H4")
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        data_port = get_analysis_data_port(session)
+        bars = await data_port.get_ohlcv_bars(symbol, "H4", limit=1) if data_port is not None else []
+        last_h4 = bars[-1] if bars else None
 
         if not last_h4:
             return False, f"No H4 price data available for {symbol}"
 
-        dt_stamp = last_h4.timestamp
+        dt_stamp = last_h4["timestamp"]
         if dt_stamp.tzinfo is None:
             dt_stamp = dt_stamp.replace(tzinfo=timezone.utc)
 
@@ -302,30 +262,17 @@ class VerifiersMixin:
 
         return True, "ok"
 
-    async def _check_data_coherence_for_analysis(self, session: AsyncSession, symbol: str) -> tuple[bool, str]:
+    async def _check_data_coherence_for_analysis(self, session: Any, symbol: str) -> tuple[bool, str]:
         """Verify key data points are internally consistent."""
         import json
 
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
-
-        atr_row = (
-            await session.execute(
-                select(TechnicalIndicator)
-                .where(
-                    TechnicalIndicator.symbol == symbol,
-                    TechnicalIndicator.indicator_name == "ATR_14",
-                    TechnicalIndicator.timeframe == "H4",
-                )
-                .order_by(TechnicalIndicator.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        data_port = get_analysis_data_port(session)
+        macro_port = get_macro_data_port(session)
+        atr_row = await data_port.get_latest_indicator(symbol, "H4", "ATR_14") if data_port is not None else None
 
         if atr_row:
             try:
-                raw_atr = json.loads(atr_row.value_json)
+                raw_atr = json.loads(atr_row["value_json"])
                 atr_val = float(raw_atr.get("atr", 0) if isinstance(raw_atr, dict) else raw_atr)
                 if atr_val <= 0:
                     return False, f"ATR_14 value ({atr_val}) is non-positive"
@@ -345,22 +292,13 @@ class VerifiersMixin:
             return False, f"Data coherence issue: {'; '.join(coherence['issues'])}"
 
         # 2. Check ATR indicator exists
-        atr_row = (
-            await session.execute(
-                select(TechnicalIndicator)
-                .where(TechnicalIndicator.symbol == symbol)
-                .where(TechnicalIndicator.timeframe == "H4")
-                .where(TechnicalIndicator.indicator_name == "ATR_14")
-                .order_by(TechnicalIndicator.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        atr_row = await data_port.get_latest_indicator(symbol, "H4", "ATR_14") if data_port is not None else None
 
         if atr_row is None:
             return False, f"No ATR_14 for {symbol}/H4 (indicators not computed)"
 
         # Check ATR staleness (must match H4 indicator max age)
-        atr_ts = atr_row.timestamp
+        atr_ts = atr_row["timestamp"]
         if atr_ts.tzinfo is None:
             atr_ts = atr_ts.replace(tzinfo=timezone.utc)
 
@@ -390,14 +328,11 @@ class VerifiersMixin:
             )
 
         # 3. Check VIX data must exist (needed for VIX_OK confluence factor)
-        from monika.infrastructure.database.models import VIXData
-
-        vix = await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-        vix_row = vix.scalar_one_or_none()
+        vix_row = await macro_port.get_latest_vix() if macro_port is not None else None
         if not vix_row:
             return False, "No VIX data - cannot assess market risk environment"
 
-        vix_date = vix_row.date
+        vix_date = vix_row["date"]
         if hasattr(vix_date, "tzinfo") and vix_date.tzinfo is None:
             vix_date = vix_date.replace(tzinfo=timezone.utc)
         elif not hasattr(vix_date, "tzinfo"):

@@ -1,12 +1,21 @@
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.paths import resolve_config_path
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import (
+    extract_and_parse_json,
+    generate_gemini_embedding,
+    get_client_for_task,
+    get_trading_event_store,
+    pad_system_prompt_to_threshold,
+)
 
 logger = logging.getLogger("TradingAgent.TradeReflector")
 
@@ -24,7 +33,7 @@ TRADE_REFLECTION_BASE_SYSTEM_PROMPT = (
     "     * If loss -> 'good_process_bad_outcome' or 'bad_process_bad_outcome'."
 )
 
-TRADE_REFLECTION_SYSTEM_PROMPT = CacheBreakpointManager.pad_system_prompt_to_threshold(
+TRADE_REFLECTION_SYSTEM_PROMPT = pad_system_prompt_to_threshold(
     TRADE_REFLECTION_BASE_SYSTEM_PROMPT,
     task_role="trade_reflection",
     force=True,
@@ -123,78 +132,68 @@ class TradeReflector:
     async def _fetch_enrichment_context(self, session, reflection) -> dict:
         """Kumpulkan konteks kaya: AssetAnalysis asli + temuan trade_autopsy."""
         enrichment = {}
+        ana_port = get_analysis_data_port(session)
+        macro_port = get_macro_data_port(session)
         try:
-            from monika.infrastructure.database.models import AssetAnalysis
-
-            ana = await session.get(AssetAnalysis, reflection.analysis_id)
+            ana = (
+                await ana_port.get_analysis_by_id(reflection.analysis_id)
+                if (ana_port is not None and getattr(reflection, "analysis_id", None) is not None)
+                else None
+            )
             if ana:
-                enrichment["confluence_score"] = ana.confluence_score
-                enrichment["confluence_factors"] = (
-                    json.loads(ana.confluence_factors_json) if ana.confluence_factors_json else []
-                )
+                enrichment["confluence_score"] = ana.get("confluence_score")
+                cf_json = ana.get("confluence_factors_json")
+                enrichment["confluence_factors"] = json.loads(cf_json) if cf_json else []
                 try:
-                    if hasattr(ana, "specialist_biases_json") and ana.specialist_biases_json:
-                        enrichment["specialist_biases"] = json.loads(ana.specialist_biases_json)
+                    sb_json = ana.get("specialist_biases_json")
+                    if sb_json:
+                        enrichment["specialist_biases"] = json.loads(sb_json)
                 except Exception:
                     pass
-                enrichment["priced_in_score"] = ana.priced_in_score
-                enrichment["entry_zone"] = ana.entry_zone
-                enrichment["stop_loss"] = ana.stop_loss
-                enrichment["take_profit"] = ana.take_profit
-                enrichment["invalidation"] = ana.invalidation
-                enrichment["debate_verdict"] = ana.debate_verdict
-                if hasattr(ana, "debate_bull_thesis") and ana.debate_bull_thesis:
-                    enrichment["debate_bull_thesis"] = ana.debate_bull_thesis[:500]
-                if hasattr(ana, "debate_bear_dissent") and ana.debate_bear_dissent:
-                    enrichment["debate_bear_dissent"] = ana.debate_bear_dissent[:500]
-                if hasattr(ana, "risk_multiplier") and ana.risk_multiplier is not None:
-                    enrichment["risk_multiplier_applied"] = ana.risk_multiplier
+                enrichment["priced_in_score"] = ana.get("priced_in_score")
+                enrichment["entry_zone"] = ana.get("entry_zone")
+                enrichment["stop_loss"] = ana.get("stop_loss")
+                enrichment["take_profit"] = ana.get("take_profit")
+                enrichment["invalidation"] = ana.get("invalidation")
+                enrichment["debate_verdict"] = ana.get("debate_verdict")
+                if ana.get("debate_bull_thesis"):
+                    enrichment["debate_bull_thesis"] = str(ana["debate_bull_thesis"])[:500]
+                if ana.get("debate_bear_dissent"):
+                    enrichment["debate_bear_dissent"] = str(ana["debate_bear_dissent"])[:500]
+                if ana.get("risk_multiplier") is not None:
+                    enrichment["risk_multiplier_applied"] = ana.get("risk_multiplier")
         except Exception as e:
             logger.debug(f"AssetAnalysis enrichment fetch failed: {e}")
 
         try:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import SystemConfig
-
             position_id = getattr(reflection, "position_id", None)
-            if position_id:
+            if position_id and ana_port is not None:
                 key = f"autopsy_{reflection.symbol}_{position_id}"
-                cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
-                if cfg and cfg.value:
-                    autopsy_data = json.loads(cfg.value)
+                cfg_val = await ana_port.get_system_config(key)
+                if cfg_val:
+                    autopsy_data = json.loads(cfg_val)
                     enrichment["autopsy_patterns"] = autopsy_data.get("patterns", [])
         except Exception as e:
             logger.debug(f"Autopsy fetch failed: {e}")
 
         try:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import SystemConfig
-
-            adv_key = f"adversarial_outcome_{reflection.analysis_id}"
-            adv_cfg = (
-                await session.execute(select(SystemConfig).where(SystemConfig.key == adv_key))
-            ).scalar_one_or_none()
-            if adv_cfg and adv_cfg.value:
-                adv_data = json.loads(adv_cfg.value)
-                enrichment["adversarial_check_verdict"] = {
-                    "hard_block": adv_data.get("hard_block"),
-                    "recommend_block": adv_data.get("recommend_block"),
-                    "quality": adv_data.get("quality"),
-                }
+            if ana_port is not None and getattr(reflection, "analysis_id", None) is not None:
+                adv_key = f"adversarial_outcome_{reflection.analysis_id}"
+                adv_val = await ana_port.get_system_config(adv_key)
+                if adv_val:
+                    adv_data = json.loads(adv_val)
+                    enrichment["adversarial_check_verdict"] = {
+                        "hard_block": adv_data.get("hard_block"),
+                        "recommend_block": adv_data.get("recommend_block"),
+                        "quality": adv_data.get("quality"),
+                    }
         except Exception as e:
             logger.debug(f"Adversarial verdict fetch for reflection failed (non-fatal): {e}")
 
         try:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import VIXData
-
-            vix_res = await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-            vix_row = vix_res.scalar_one_or_none() if hasattr(vix_res, "scalar_one_or_none") else None
-            if vix_row and isinstance(getattr(vix_row, "close", None), (int, float)):
-                enrichment["vix_close"] = float(vix_row.close)
+            vix_row = await macro_port.get_latest_vix() if macro_port is not None else None
+            if vix_row and isinstance(vix_row.get("close"), (int, float)):
+                enrichment["vix_close"] = float(vix_row["close"])
         except Exception as e:
             logger.debug(f"VIX context fetch for reflection failed: {e}")
 
@@ -257,7 +256,7 @@ class TradeReflector:
             return resp
         if not resp or not isinstance(resp, str) or not resp.strip():
             return None
-        from monika.infrastructure.providers.base_provider import extract_and_parse_json
+        # extract_and_parse_json imported from domain.ports.runtime_ports
 
         parsed = extract_and_parse_json(resp)
         if isinstance(parsed, dict):
@@ -359,24 +358,23 @@ class TradeReflector:
         Immediately append pending reflection at trade entry (I5).
         Decouples upfront decision capture from deferred post-mortem evaluation.
         """
-        from monika.infrastructure.database.models import DecisionReflection
-        from monika.infrastructure.database.safe_ops import safe_commit
-
         try:
-            entry = DecisionReflection(
-                analysis_id=analysis_id,
-                symbol=symbol,
-                decision=decision,
-                confidence=confidence,
-                confluence_score=confluence_score,
-                rationale_summary=rationale,
-                is_paper_whatif=is_paper,
-                position_id=position_id,
-                status="pending",
+            mem_port = get_memory_store_port(session)
+            if mem_port is None:
+                return None
+            return await mem_port.create_decision_reflection(
+                {
+                    "analysis_id": analysis_id,
+                    "symbol": symbol,
+                    "decision": decision,
+                    "confidence": confidence,
+                    "confluence_score": confluence_score,
+                    "rationale_summary": rationale,
+                    "is_paper_whatif": is_paper,
+                    "position_id": position_id,
+                    "status": "pending",
+                }
             )
-            session.add(entry)
-            await safe_commit(session, label="record_pending_reflection")
-            return entry.id
         except Exception as e:
             logger.error(f"Failed to record pending reflection: {e}")
             return None
@@ -395,29 +393,33 @@ class TradeReflector:
         Update trade outcome metrics asynchronously when trade closes,
         then trigger reflective post-mortem analysis (I5).
         """
-        from monika.infrastructure.database.models import DecisionReflection
-        from monika.infrastructure.database.safe_ops import safe_commit
-
-        reflection = await session.get(DecisionReflection, reflection_id)
+        mem_port = get_memory_store_port(session)
+        reflection = await mem_port.get_reflection_by_id(reflection_id) if mem_port is not None else None
         if not reflection:
             logger.warning(f"Deferred reflection evaluation: reflection #{reflection_id} not found.")
             return
 
-        reflection.outcome_pnl_usd = pnl_usd
-        reflection.exit_reason = exit_reason
-        reflection.holding_hours = holding_hours
-        reflection.was_profitable = was_profitable
-        await safe_commit(session, label="deferred_outcome_metrics")
+        if mem_port is not None:
+            await mem_port.update_reflection(
+                reflection_id,
+                {
+                    "outcome_pnl_usd": pnl_usd,
+                    "exit_reason": exit_reason,
+                    "holding_hours": holding_hours,
+                    "was_profitable": was_profitable,
+                },
+                label="deferred_outcome_metrics",
+            )
 
         # Now trigger the LLM post-mortem reflection
         await self.reflect_on_trade(session, reflection_id)
 
     async def reflect_on_trade(self, session, reflection_id: int):
-        from monika.infrastructure.database.models import DecisionReflection
-
-        reflection = await session.get(DecisionReflection, reflection_id)
-        if not reflection:
+        mem_port = get_memory_store_port(session)
+        refl_dict = await mem_port.get_reflection_by_id(reflection_id) if mem_port is not None else None
+        if not refl_dict:
             return
+        reflection = SimpleNamespace(**refl_dict)
 
         enrichment = await self._fetch_enrichment_context(session, reflection)
         client = self.llm_client or get_client_for_task("trade_reflection", self.settings or {})
@@ -546,8 +548,6 @@ class TradeReflector:
 
             # Generate and store embedding for semantic precedent search
             try:
-                from monika.infrastructure.llm.embedding import generate_gemini_embedding
-
                 embed_text = f"Symbol: {reflection.symbol} | Decision: {reflection.decision} | Rationale: {reflection.rationale_summary or ''} | Lesson: {reflection.specific_lesson} | Outcome: {reflection.exit_reason or ''}"
                 vec = await generate_gemini_embedding(embed_text, settings=self.settings)
                 if vec:
@@ -559,9 +559,22 @@ class TradeReflector:
                 logger.debug(f"[TradeReflector] Embedding generation non-fatal error: {emb_err}")
         except Exception as e:
             logger.error(f"Reflector record update error: {e}")
-        from monika.infrastructure.database.safe_ops import safe_commit
 
-        await safe_commit(session, label="trade_reflector")
+        if mem_port is not None:
+            updates = {
+                "reflection_text": getattr(reflection, "reflection_text", None),
+                "lesson_tags": getattr(reflection, "lesson_tags", None),
+                "specific_lesson": getattr(reflection, "specific_lesson", None),
+                "next_trade_adjustment": getattr(reflection, "next_trade_adjustment", None),
+                "alpha_lesson": getattr(reflection, "alpha_lesson", None),
+                "process_was_sound": getattr(reflection, "process_was_sound", None),
+                "outcome_process_classification": getattr(reflection, "outcome_process_classification", None),
+                "status": getattr(reflection, "status", None),
+                "resolved_at": getattr(reflection, "resolved_at", None),
+            }
+            if hasattr(reflection, "embedding"):
+                updates["embedding"] = reflection.embedding
+            await mem_port.update_reflection(reflection_id, updates, label="trade_reflector")
         try:
             from monika.application.analysis.memory.session_search import SessionSearchEngine
 
@@ -570,20 +583,20 @@ class TradeReflector:
         except Exception as idx_err:
             logger.debug(f"[TradeReflector] FTS indexing error for reflection #{reflection_id}: {idx_err}")
         try:
-            from monika.infrastructure.database.event_store import TradingEventStore
-
-            await TradingEventStore.emit(
-                session=session,
-                event_type="learning.reflection",
-                payload={
-                    "reflection_id": reflection_id,
-                    "symbol": reflection.symbol,
-                    "was_profitable": reflection.was_profitable,
-                    "status": reflection.status,
-                },
-                correlation_id=f"reflection_{reflection_id}",
-                actor="trade_reflector",
-            )
+            TradingEventStore = get_trading_event_store()
+            if TradingEventStore is not None:
+                await TradingEventStore.emit(
+                    session=session,
+                    event_type="learning.reflection",
+                    payload={
+                        "reflection_id": reflection_id,
+                        "symbol": reflection.symbol,
+                        "was_profitable": reflection.was_profitable,
+                        "status": reflection.status,
+                    },
+                    correlation_id=f"reflection_{reflection_id}",
+                    actor="trade_reflector",
+                )
         except Exception:
             pass
 
@@ -601,8 +614,6 @@ class TradeReflector:
             else:
                 # Branch B: Loss -> Negative Constraint Generation & Storage
                 try:
-                    from monika.infrastructure.database.models import SystemConfig
-
                     lesson_str = getattr(reflection, "specific_lesson", "") or ""
                     pnl_r_val = getattr(reflection, "pnl_r", None)
                     pnl_pct_val = getattr(reflection, "pnl_pct", None)
@@ -644,15 +655,15 @@ class TradeReflector:
                             }
 
                             try:
-                                from monika.infrastructure.database.event_store import TradingEventStore
-
-                                await TradingEventStore.emit(
-                                    session=session,
-                                    event_type="learning.negative_constraint",
-                                    payload=constraint_payload,
-                                    correlation_id=f"neg_constraint_{reflection.symbol}_{now_ts}",
-                                    actor="trade_reflector",
-                                )
+                                TradingEventStore = get_trading_event_store()
+                                if TradingEventStore is not None:
+                                    await TradingEventStore.emit(
+                                        session=session,
+                                        event_type="learning.negative_constraint",
+                                        payload=constraint_payload,
+                                        correlation_id=f"neg_constraint_{reflection.symbol}_{now_ts}",
+                                        actor="trade_reflector",
+                                    )
                             except Exception:
                                 pass
 

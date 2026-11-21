@@ -78,6 +78,8 @@ async def test_layered_memory_negative_constraints():
 
     mock_session = create_mock_async_session()
     mock_reflection = MagicMock()
+    mock_reflection.was_profitable = False
+    mock_reflection.outcome_pnl_usd = -50.0
     mock_reflection.lesson_tags = ["false_breakout", "sl_too_tight"]
     mock_reflection.specific_lesson = "Bought the false top without confirmation"
     mock_reflection.alpha_lesson = None

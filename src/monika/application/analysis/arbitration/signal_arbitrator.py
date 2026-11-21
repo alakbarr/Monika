@@ -283,22 +283,24 @@ class SignalArbitrator:
 
         if session is not None:
             try:
-                from monika.infrastructure.database.event_store import TradingEventStore
+                from monika.domain.ports.runtime_ports import get_trading_event_store
 
-                await TradingEventStore.emit(
-                    session=session,
-                    event_type="analysis.arbitration.result",
-                    payload={
-                        "symbol": symbol,
-                        "decision": res.decision,
-                        "selected_source": res.selected_source,
-                        "confidence": res.confidence,
-                        "risk_multiplier": res.risk_multiplier,
-                        "reason": res.arbitration_reason,
-                    },
-                    correlation_id=str(kwargs.get("cycle_id", f"arb_{symbol}")),
-                    actor="signal_arbitrator",
-                )
+                TradingEventStore = get_trading_event_store()
+                if TradingEventStore is not None:
+                    await TradingEventStore.emit(
+                        session=session,
+                        event_type="analysis.arbitration.result",
+                        payload={
+                            "symbol": symbol,
+                            "decision": res.decision,
+                            "selected_source": res.selected_source,
+                            "confidence": res.confidence,
+                            "risk_multiplier": res.risk_multiplier,
+                            "reason": res.arbitration_reason,
+                        },
+                        correlation_id=str(kwargs.get("cycle_id", f"arb_{symbol}")),
+                        actor="signal_arbitrator",
+                    )
             except Exception as e:
                 logger.warning(f"[{symbol}] Failed to emit arbitration event telemetry: {e}")
         return res
@@ -822,12 +824,16 @@ class SignalArbitrator:
             raw_skew = kwargs.get("timesfm_skew")
             if raw_skew is None and session:
                 try:
-                    from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
+                    from monika.domain.ports.runtime_ports import get_timesfm_engine
 
-                    tfm_engine = TimesFMEngine(self.settings)
-                    tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
-                    if tfm_fc and not tfm_fc.get("is_fallback", False):
-                        raw_skew = tfm_fc.get("quantile_skew", 0.0)
+                    TimesFMEngine = get_timesfm_engine()
+                    if TimesFMEngine is not None:
+                        tfm_engine = TimesFMEngine(self.settings)
+                        tfm_fc = await tfm_engine.get_latest_forecast(
+                            session, symbol, timeframe="H1", max_age_hours=8.0
+                        )
+                        if tfm_fc and not tfm_fc.get("is_fallback", False):
+                            raw_skew = tfm_fc.get("quantile_skew", 0.0)
                 except Exception as tfm_err:
                     logger.debug(f"[{symbol}] TimesFM lookup in arbitrator failed (non-fatal): {tfm_err}")
 
@@ -1197,27 +1203,18 @@ class SignalArbitrator:
             return default_mult
 
         try:
-            from sqlalchemy import select
+            from types import SimpleNamespace
 
-            from monika.infrastructure.database.models import PaperTradeRecord, TradeOutcome
+            from monika.domain.ports.analysis_repository import get_analysis_data_port
 
-            # Query up to 30 recent concordant closed trades
-            stmt = (
-                select(PaperTradeRecord)
-                .where(PaperTradeRecord.status == "closed")
-                .where(PaperTradeRecord.decision_source == "concordant")
-                .order_by(PaperTradeRecord.closed_at.desc())
-                .limit(30)
-            )
-            records = (await session.execute(stmt)).scalars().all()
+            port = get_analysis_data_port(session)
+            if port is None:
+                return default_mult
+            raw_pt = await port.get_paper_trades(status="closed", limit=60)
+            records = [SimpleNamespace(**r) for r in raw_pt if r.get("decision_source") == "concordant"][:30]
             if len(records) < 15:
-                stmt_live = (
-                    select(TradeOutcome)
-                    .where(TradeOutcome.decision_source == "concordant")
-                    .order_by(TradeOutcome.closed_at.desc())
-                    .limit(30)
-                )
-                live_records = (await session.execute(stmt_live)).scalars().all()
+                raw_to = await port.get_trade_outcomes(limit=60)
+                live_records = [SimpleNamespace(**r) for r in raw_to if r.get("decision_source") == "concordant"][:30]
                 all_records = list(records) + list(live_records)
             else:
                 all_records = list(records)
@@ -1264,22 +1261,21 @@ async def compute_empirical_arbitrator_weights(
     if not session:
         return default_quant, default_llm
     try:
-        from sqlalchemy import select
+        from types import SimpleNamespace
 
-        from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord
+        from monika.domain.ports.analysis_repository import get_analysis_data_port
 
-        stmt = (
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
+        port = get_analysis_data_port(session)
+        raw_pairs = (
+            await port.get_closed_trades_with_analyses(limit=lookback_limit, as_of=as_of) if port is not None else []
         )
-        if as_of is not None:
-            stmt = stmt.where(PaperTradeRecord.closed_at <= as_of)
-        stmt = stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(lookback_limit)
-
-        exec_res = await session.execute(stmt)
-        records = exec_res.all() if hasattr(exec_res, "all") else []
+        records = [
+            (
+                SimpleNamespace(**p["trade"]),
+                SimpleNamespace(**p["analysis"]) if p.get("analysis") is not None else None,
+            )
+            for p in raw_pairs
+        ]
         if len(records) < 10:
             return default_quant, default_llm
 

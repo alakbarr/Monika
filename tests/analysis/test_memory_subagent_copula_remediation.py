@@ -81,7 +81,8 @@ async def test_isolated_subagent_deepcopy():
 async def test_decision_log_fts_indexing_triggered():
     """Verify DecisionLog triggers index_reflection on new entries."""
     mock_session = AsyncMock()
-    mock_session.add = MagicMock()
+    mock_session.add = MagicMock(side_effect=lambda obj: setattr(obj, "id", 1))
+    mock_session.refresh = AsyncMock(side_effect=lambda obj: setattr(obj, "id", 1))
 
     with (
         patch("monika.infrastructure.database.safe_ops.safe_commit", new_callable=AsyncMock) as mock_commit,

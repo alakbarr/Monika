@@ -11,10 +11,8 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
-from typing import Optional
+from typing import Any, Optional
 import weakref
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.clock import ensure_utc
@@ -22,7 +20,7 @@ from monika.domain.market.news_impact_keywords import (
     HIGH_IMPACT_KEYWORDS,
     SHOCK_KEYWORDS,
 )
-from monika.infrastructure.database.models import NewsItem
+from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.application.analysis.prefetch.news_digest.base import (
     _NewsDigestMixinBase,
     logger,
@@ -102,12 +100,12 @@ class MacroContextMixin(_NewsDigestMixinBase):
         """Explicitly invalidate in-memory 5-day macro context cache across all instances."""
         invalidate_global_macro_context_cache()
 
-    async def _build_7day_macro_grounding_context(self, session: AsyncSession, now_utc: datetime) -> str:
+    async def _build_7day_macro_grounding_context(self, session: Any, now_utc: datetime) -> str:
         """Membangun ringkasan narasi makro institusional dan grounding pasar yang komprehensif."""
         async with get_macro_cache_lock():
             return await self._build_7day_macro_grounding_context_locked(session, now_utc)
 
-    async def _build_7day_macro_grounding_context_locked(self, session: AsyncSession, now_utc: datetime) -> str:
+    async def _build_7day_macro_grounding_context_locked(self, session: Any, now_utc: datetime) -> str:
         """
         Membangun ringkasan narasi makro institusional dan grounding pasar yang komprehensif:
         1. Macro Core dari FundamentalBrief (Regime, Risk Sentiment, Biases, Priced-In Consensus, Invalidation).
@@ -116,25 +114,14 @@ class MacroContextMixin(_NewsDigestMixinBase):
         4. Kronik Makro Struktural 60 hari terakhir.
         Dilengkapi Hybrid Event-Driven Caching (TTL 60 menit + Reactive Invalidation).
         """
-        from sqlalchemy import desc, select
-
-        from monika.infrastructure.database.models import EconomicCalendar, FundamentalBrief, NewsItem
+        macro_port = get_macro_data_port(session)
 
         # Check for reactive invalidation triggers (new brief or new breaking news)
         try:
-            latest_brief_id = (
-                await session.execute(
-                    select(FundamentalBrief.id).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
-            latest_breaking_id = (
-                await session.execute(
-                    select(NewsItem.id)
-                    .where(NewsItem.impact == "BREAKING")
-                    .order_by(NewsItem.fetched_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            latest_brief_row = await macro_port.get_latest_fundamental_brief() if macro_port is not None else None
+            latest_brief_id = latest_brief_row.get("id") if latest_brief_row else None
+            latest_breaking_row = await macro_port.get_latest_breaking_news_item() if macro_port is not None else None
+            latest_breaking_id = latest_breaking_row.get("id") if latest_breaking_row else None
 
             # If new event occurred since cache creation, invalidate immediately
             if (self._last_known_brief_id is not None and latest_brief_id != self._last_known_brief_id) or (
@@ -154,22 +141,20 @@ class MacroContextMixin(_NewsDigestMixinBase):
 
         try:
             # 1. Macro Core dari FundamentalBrief terbaru
-            brief = (
-                await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-            ).scalar_one_or_none()
+            brief = await macro_port.get_latest_fundamental_brief() if macro_port is not None else None
 
             macro_core_lines = []
             if brief:
-                regime = str(getattr(brief, "macro_regime", "mixed")).upper()
-                risk = str(getattr(brief, "risk_sentiment", "mixed")).upper()
-                cb = getattr(brief, "currency_bias", {}) or {}
+                regime = str(brief.get("macro_regime") or "mixed").upper()
+                risk = str(brief.get("risk_sentiment") or "mixed").upper()
+                cb = brief.get("currency_bias") or {}
                 if isinstance(cb, dict) and cb:
                     bias_str = ", ".join([f"{k}:{v}" for k, v in cb.items() if v != "neutral"][:8])
                 else:
                     bias_str = "Balanced"
                 macro_core_lines.append(f"• REGIME & BIAS: Regime={regime} | Risk={risk} | Biases={bias_str}")
 
-                s_json = getattr(brief, "structured_json", None)
+                s_json = brief.get("structured_json")
                 if s_json and isinstance(s_json, str):
                     try:
                         b_data = json.loads(s_json)
@@ -212,28 +197,28 @@ class MacroContextMixin(_NewsDigestMixinBase):
             macro_core_block = "\n".join(macro_core_lines)
 
             # 2. Upcoming High-Impact Economic Calendar (Next 7 Days)
-            cal_stmt = (
-                select(EconomicCalendar)
-                .where(
-                    EconomicCalendar.event_time >= now_utc,
-                    EconomicCalendar.event_time <= now_utc + timedelta(days=7),
-                    EconomicCalendar.impact.in_(["high", "HIGH"]),
+            cal_rows = (
+                await macro_port.get_economic_calendar(
+                    start_time=now_utc,
+                    end_time=now_utc + timedelta(days=7),
+                    impacts=["high", "HIGH"],
+                    limit=16,
                 )
-                .order_by(EconomicCalendar.event_time)
-                .limit(16)
+                if macro_port is not None
+                else []
             )
-            cal_rows = (await session.execute(cal_stmt)).scalars().all()
 
             imm_lines, week_lines = [], []
             cutoff_48h = now_utc + timedelta(hours=48)
             for c in cal_rows:
-                if not c.event_time:
+                ev_time = c.get("event_time")
+                if not ev_time:
                     continue
-                c_utc = ensure_utc(c.event_time) or c.event_time
+                c_utc = ensure_utc(ev_time) or ev_time
                 t_str = c_utc.strftime("%m-%d %H:%M UTC")
-                fc_str = f"Forecast: {c.forecast}" if c.forecast else "No Frcst"
-                pv_str = f"Prev: {c.previous}" if c.previous else "No Prev"
-                line = f"• [{c.currency or 'MACRO'}] {c.event_name} ({t_str}) | {fc_str} | {pv_str}"
+                fc_str = f"Forecast: {c['forecast']}" if c.get("forecast") else "No Frcst"
+                pv_str = f"Prev: {c['previous']}" if c.get("previous") else "No Prev"
+                line = f"• [{c.get('currency') or 'MACRO'}] {c.get('event_name', '')} ({t_str}) | {fc_str} | {pv_str}"
                 if c_utc <= cutoff_48h:
                     imm_lines.append(line)
                 else:
@@ -248,28 +233,27 @@ class MacroContextMixin(_NewsDigestMixinBase):
             # 3. 7-Day History of HIGH + BREAKING News (deduplicated)
             seven_days_ago = now_utc - timedelta(days=7)
             recent_high_items = (
-                await session.execute(
-                    select(NewsItem.title, NewsItem.currency_tags, NewsItem.impact, NewsItem.fetched_at)
-                    .where(NewsItem.fetched_at >= seven_days_ago)
-                    .where(NewsItem.impact.in_(["BREAKING", "HIGH"]))
-                    .order_by(desc(NewsItem.fetched_at))
-                    .limit(40)
+                await macro_port.get_news_items_window(
+                    start_time=seven_days_ago, impacts=["BREAKING", "HIGH"], limit=40
                 )
-            ).all()
+                if macro_port is not None
+                else []
+            )
 
             theme_lines = []
             seen_titles = []
             for row in recent_high_items:
-                t = row[0]
+                t = row.get("title")
                 if not t:
                     continue
                 # Filter similar titles to keep the theme list compact and high-signal
                 if any(_jaccard_title_similarity(t, st) > 0.40 for st in seen_titles):
                     continue
                 seen_titles.append(t)
-                cur = row[1] or "MACRO"
-                imp = row[2]
-                r_utc = ensure_utc(row[3]) if row[3] else None
+                cur = row.get("currency_tags") or "MACRO"
+                imp = row.get("impact")
+                fetched_at = row.get("fetched_at")
+                r_utc = ensure_utc(fetched_at) if fetched_at else None
                 age_days = max(0, round((now_utc - r_utc).total_seconds() / 86400, 1)) if r_utc else 0
                 theme_lines.append(f"• [{cur}] ({imp}, {age_days}d ago): {t[:110]}")
                 if len(theme_lines) >= 12:
@@ -313,16 +297,14 @@ class MacroContextMixin(_NewsDigestMixinBase):
             logger.debug(f"Failed to build 7-day macro grounding context (non-fatal): {e}")
             return "=== 7-DAY MACRO CONTEXT ===\nEvaluate news items objectively based on fresh catalysts vs market consensus."
 
-    async def _build_5day_macro_context(self, session: AsyncSession, now_utc: datetime) -> str:
+    async def _build_5day_macro_context(self, session: Any, now_utc: datetime) -> str:
         """Backwards compatibility alias for _build_7day_macro_grounding_context."""
         return await self._build_7day_macro_grounding_context(session, now_utc)
 
     async def _get_calendar_impact_priors(
-        self, session: AsyncSession, batch: list[NewsItem], now_utc: datetime
+        self, session: Any, batch: list[Any], now_utc: datetime
     ) -> dict[int, Optional[str]]:
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import EconomicCalendar
+        macro_port = get_macro_data_port(session)
 
         priors: dict[int, Optional[str]] = {}
         MIN_TOKEN_OVERLAP = 2  # FIX: sebelumnya 1 — terlalu longgar, rawan false-match
@@ -337,23 +319,20 @@ class MacroContextMixin(_NewsDigestMixinBase):
                 continue
             check_time = ensure_utc(item.fetched_at) or now_utc
             candidates = (
-                (
-                    await session.execute(
-                        select(EconomicCalendar)
-                        .where(EconomicCalendar.currency.in_(currencies))
-                        .where(EconomicCalendar.event_time >= check_time - timedelta(hours=2))
-                        .where(EconomicCalendar.event_time <= check_time + timedelta(hours=1))
-                    )
+                await macro_port.get_economic_calendar(
+                    start_time=check_time - timedelta(hours=2),
+                    end_time=check_time + timedelta(hours=1),
+                    currencies=currencies,
                 )
-                .scalars()
-                .all()
+                if macro_port is not None
+                else []
             )
             if not candidates:
                 continue
             title_tokens = set(w for w in (item.title or "").lower().split() if len(w) > 4)
             best_match, best_overlap, best_ratio = None, 0, 0.0
             for ev in candidates:
-                ev_tokens = set(w for w in (ev.event_name or "").lower().split() if len(w) > 4)
+                ev_tokens = set(w for w in (ev.get("event_name") or "").lower().split() if len(w) > 4)
                 if not ev_tokens:
                     continue
                 overlap = len(title_tokens & ev_tokens)
@@ -361,7 +340,7 @@ class MacroContextMixin(_NewsDigestMixinBase):
                 if overlap > best_overlap or (overlap == best_overlap and ratio > best_ratio):
                     best_overlap, best_ratio, best_match = overlap, ratio, ev
             if best_match and best_overlap >= MIN_TOKEN_OVERLAP and (best_ratio >= MIN_OVERLAP_RATIO):
-                priors[idx] = (best_match.impact or "").lower()
+                priors[idx] = (best_match.get("impact") or "").lower()
             else:
                 # NEW fallback: judul tidak match via token overlap (paraphrase umum, e.g. "US jobs
                 # beat forecast" vs event_name "Non-Farm Payrolls"), tapi ada event HIGH currency-sama
@@ -369,9 +348,9 @@ class MacroContextMixin(_NewsDigestMixinBase):
                 tight_candidates = [
                     ev
                     for ev in candidates
-                    if (ev.impact or "").lower() == "high"
-                    and ev.event_time is not None
-                    and (ev_dt := ensure_utc(ev.event_time)) is not None
+                    if (ev.get("impact") or "").lower() == "high"
+                    and ev.get("event_time") is not None
+                    and (ev_dt := ensure_utc(ev["event_time"])) is not None
                     and abs((ev_dt - check_time).total_seconds()) <= 1200
                 ]
                 if tight_candidates:
@@ -419,7 +398,7 @@ class MacroContextMixin(_NewsDigestMixinBase):
         if any(w in text for w in ("trilateral", "bilateral", "summit", "diplomatic", "accord")):
             return True
 
-        from monika.infrastructure.database.adapters import CURRENCY_KEYWORDS
+        from monika.core.primitives.currency_tags import CURRENCY_KEYWORDS
 
         for keywords in CURRENCY_KEYWORDS.values():
             if any(kw in text for kw in keywords):
@@ -481,15 +460,10 @@ class MacroContextMixin(_NewsDigestMixinBase):
         ]
         return any(kw in text for kw in GENERIC_MACRO_TERMS)
 
-    async def _get_recent_classified_titles(self, session: AsyncSession, hours: int = 12) -> list[str]:
-        from sqlalchemy import select
-
+    async def _get_recent_classified_titles(self, session: Any, hours: int = 12) -> list[str]:
+        macro_port = get_macro_data_port(session)
+        if macro_port is None:
+            return []
         now = clock.now()
         since = now - timedelta(hours=hours)
-        res = await session.execute(
-            select(NewsItem.title)
-            .where(NewsItem.fetched_at >= since)
-            .where(NewsItem.fetched_at <= now)
-            .where(NewsItem.impact.in_(["BREAKING", "HIGH"]))
-        )
-        return [r for r in res.scalars() if r]
+        return await macro_port.get_recent_classified_news_titles(since=since, end_time=now)

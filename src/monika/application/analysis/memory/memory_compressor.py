@@ -9,13 +9,10 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import delete, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import ActivityLog
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.MemoryCompressor")
 
@@ -49,7 +46,7 @@ def _chunk_descriptions(descriptions: List[str], max_chars: int = DEFAULT_CHUNK_
     return chunks
 
 
-async def compress_agent_memory(session: AsyncSession, settings: Optional[dict] = None) -> None:
+async def compress_agent_memory(session: Any, settings: Optional[dict] = None) -> None:
     """Compress ActivityLog entries older than 7 days in bounded chunks.
 
     Only archives or deletes logs belonging to categories whose summarization succeeded.
@@ -58,18 +55,8 @@ async def compress_agent_memory(session: AsyncSession, settings: Optional[dict] 
         now = datetime.now(timezone.utc)
         cutoff = now - timedelta(days=7)
 
-        query = (
-            select(ActivityLog)
-            .where(
-                ActivityLog.timestamp < cutoff,
-                ActivityLog.category != "compressed_memory",
-                ActivityLog.category != "archived_activity_log",
-            )
-            .order_by(ActivityLog.category, ActivityLog.timestamp)
-        )
-
-        result = await session.execute(query)
-        logs = result.scalars().all()
+        mem_port = get_memory_store_port(session)
+        logs = await mem_port.get_aged_activity_logs(cutoff) if mem_port is not None else []
 
         if not logs:
             logger.info("No old logs found to compress.")
@@ -77,11 +64,11 @@ async def compress_agent_memory(session: AsyncSession, settings: Optional[dict] 
 
         grouped_logs: Dict[str, Tuple[List[int], List[str]]] = {}
         for log in logs:
-            cat = str(log.category or "general")
+            cat = str(log.get("category") or "general")
             ids, descs = grouped_logs.setdefault(cat, ([], []))
-            if getattr(log, "id", None) is not None:
-                ids.append(int(log.id))
-            descs.append(str(log.description or ""))
+            if log.get("id") is not None:
+                ids.append(int(log["id"]))
+            descs.append(str(log.get("description") or ""))
 
         logger.info(f"Compressing {len(logs)} old logs across {len(grouped_logs)} categories...")
 
@@ -90,6 +77,7 @@ async def compress_agent_memory(session: AsyncSession, settings: Optional[dict] 
         succeeded_ids: List[int] = []
         succeeded_categories: List[str] = []
 
+        compressed_entries: List[Dict[str, Any]] = []
         for category, (log_ids, descriptions) in grouped_logs.items():
             chunks = _chunk_descriptions(descriptions)
             if not chunks:
@@ -131,12 +119,13 @@ async def compress_agent_memory(session: AsyncSession, settings: Optional[dict] 
                 continue
 
             merged_summary = "\n".join(chunk_summaries)
-            compressed_log = ActivityLog(
-                description=f"Compressed Memory ({category}):\n{merged_summary}",
-                category="compressed_memory",
-                actor="memory_compressor",
+            compressed_entries.append(
+                {
+                    "description": f"Compressed Memory ({category}):\n{merged_summary}",
+                    "category": "compressed_memory",
+                    "actor": "memory_compressor",
+                }
             )
-            session.add(compressed_log)
             succeeded_categories.append(category)
             succeeded_ids.extend(log_ids)
 
@@ -145,24 +134,17 @@ async def compress_agent_memory(session: AsyncSession, settings: Optional[dict] 
             return
 
         delete_raw = bool(resolved_settings.get("memory", {}).get("delete_raw_logs", False))
-        base_filter = [
-            ActivityLog.timestamp < cutoff,
-            ActivityLog.category != "compressed_memory",
-            ActivityLog.category != "archived_activity_log",
-        ]
-        if succeeded_ids:
-            base_filter.append(ActivityLog.id.in_(succeeded_ids))
-        else:
-            base_filter.append(ActivityLog.category.in_(succeeded_categories))
-
-        if delete_raw:
-            await session.execute(delete(ActivityLog).where(*base_filter))
-            logger.info(f"Compressed and purged raw logs for {len(succeeded_categories)} categories.")
-        else:
-            await session.execute(update(ActivityLog).where(*base_filter).values(category="archived_activity_log"))
-            logger.info(f"Compressed and archived raw logs for {len(succeeded_categories)} categories.")
-
-        await session.commit()
+        if mem_port is not None:
+            await mem_port.finalize_compressed_activity_logs(
+                cutoff=cutoff,
+                compressed_entries=compressed_entries,
+                succeeded_categories=succeeded_categories,
+                succeeded_ids=succeeded_ids,
+                delete_raw=delete_raw,
+            )
+            logger.info(
+                f"Compressed and {'purged' if delete_raw else 'archived'} raw logs for {len(succeeded_categories)} categories."
+            )
 
     except Exception as e:
         logger.error(f"Error compressing memory: {e}")

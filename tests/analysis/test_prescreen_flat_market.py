@@ -65,10 +65,26 @@ def _build_mock_execute(
 
         if "from positions" in qs:
             res.scalar_one_or_none.return_value = open_position
+            res.scalars.return_value.all.return_value = [open_position] if open_position is not None else []
         elif "from asset_analysis" in qs:
             res.scalar_one_or_none.return_value = last_analysis
+            res.scalars.return_value.all.return_value = [last_analysis] if last_analysis is not None else []
         elif "from price_ohlcv" in qs:
             res.scalar_one_or_none.return_value = price_now
+            if price_now is not None:
+                bar = PriceOHLCV(
+                    symbol="EURUSD",
+                    timeframe="M15",
+                    timestamp=datetime.now(timezone.utc),
+                    open=price_now,
+                    high=price_now,
+                    low=price_now,
+                    close=price_now,
+                    volume=100,
+                )
+                res.scalars.return_value.all.return_value = [bar]
+            else:
+                res.scalars.return_value.all.return_value = []
         elif "from technical_indicators" in qs:
             if is_h4:
                 if atr_h4 is not None:

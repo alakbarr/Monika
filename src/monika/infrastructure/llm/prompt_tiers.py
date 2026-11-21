@@ -8,6 +8,8 @@ from enum import Enum
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from monika.domain.ports.runtime_ports import PromptCapacityTier
+
 
 @dataclass
 class PromptTier:
@@ -147,12 +149,7 @@ def build_tiered_prompt(
     )
 
 
-class PromptCapacityTier(str, Enum):
-    """Capacity-aware system prompt compilation tiers across model sizes."""
-
-    COMPACT = "compact"
-    STANDARD = "standard"
-    FULL = "full"
+# PromptCapacityTier imported from monika.domain.ports.runtime_ports
 
 
 _COMPACT_CHAR_LIMIT = 10000  # ~2,500-3,200 tokens (P1.1 compact upper ceiling)

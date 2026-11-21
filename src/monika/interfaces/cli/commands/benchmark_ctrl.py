@@ -186,7 +186,7 @@ async def _cmd_benchmark_leaderboard(args: Any) -> None:
     _ensure_benchmark_imported()
     from sqlalchemy import desc, select
 
-    from monika.application.benchmark.db_models import BenchmarkResult, BenchmarkRun
+    from monika.infrastructure.database.domain_models.benchmark import BenchmarkResult, BenchmarkRun
 
     cli_main.silence_cli_console_logs()
     console = cli_main.get_console()
@@ -295,7 +295,7 @@ async def _cmd_benchmark_history(args: Any) -> None:
     _ensure_benchmark_imported()
     from sqlalchemy import desc, select
 
-    from monika.application.benchmark.db_models import BenchmarkRun
+    from monika.infrastructure.database.domain_models.benchmark import BenchmarkRun
 
     cli_main.silence_cli_console_logs()
     console = cli_main.get_console()

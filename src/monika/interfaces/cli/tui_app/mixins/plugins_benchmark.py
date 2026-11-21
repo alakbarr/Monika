@@ -27,7 +27,7 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
             if self.standalone:
                 from sqlalchemy import desc, select
 
-                from monika.application.benchmark.db_models import BenchmarkResult, BenchmarkRun
+                from monika.infrastructure.database.domain_models.benchmark import BenchmarkResult, BenchmarkRun
                 from monika.infrastructure.database.db import get_session
 
                 async with get_session() as session:

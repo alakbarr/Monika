@@ -4,7 +4,14 @@ from typing import Any, Dict, Optional
 
 from monika.application.analysis.debate.judge_harness import execute_two_phase_judge
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
-from monika.infrastructure.providers.base_provider import BaseLLMClient
+from typing import Any
+
+from monika.domain.ports.runtime_ports import (
+    get_cache_breakpoint_manager,
+    resolve_effective_max_tokens,
+)
+
+BaseLLMClient = Any
 
 logger = logging.getLogger("TradingAgent.InvestmentJudge")
 
@@ -154,7 +161,7 @@ async def evaluate_debate(
             "regime_weights_used": resolve_regime_weights(original_context or {}),
         }
 
-    from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+    CacheBreakpointManager = get_cache_breakpoint_manager()
 
     canonical_sys = CacheBreakpointManager.get_canonical_debate_system_prompt()
     raw_client_settings = getattr(client, "settings", None)
@@ -365,7 +372,7 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
 
     try:
         parsed: Optional[Dict[str, Any]] = None
-        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+        # resolve_effective_max_tokens imported from domain.ports.runtime_ports
 
         raw_model = getattr(client, "model", None)
         clean_model = str(raw_model) if isinstance(raw_model, str) else None

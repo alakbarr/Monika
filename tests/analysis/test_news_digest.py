@@ -276,12 +276,32 @@ class TestNewsDigestProcessor:
         brief_mock.risk_sentiment = "risk_off"
         brief_mock.currency_bias = {"USD": "bearish", "EUR": "bullish"}
 
+        import itertools
+        from types import SimpleNamespace
+
         mock_result = MagicMock()
         mock_result.scalar_one_or_none.return_value = brief_mock
         mock_result.all.return_value = [
             ("Canada announces counter tariffs", "USD", "HIGH", datetime(2026, 8, 20, tzinfo=timezone.utc)),
             ("Middle East tension escalates", "OIL", "BREAKING", datetime(2026, 8, 21, tzinfo=timezone.utc)),
         ]
+        news_rows = [
+            SimpleNamespace(
+                id=1,
+                title="Canada announces counter tariffs",
+                currency="USD",
+                impact="HIGH",
+                published_at=datetime(2026, 8, 20, tzinfo=timezone.utc),
+            ),
+            SimpleNamespace(
+                id=2,
+                title="Middle East tension escalates",
+                currency="OIL",
+                impact="BREAKING",
+                published_at=datetime(2026, 8, 21, tzinfo=timezone.utc),
+            ),
+        ]
+        mock_result.scalars.return_value.all.side_effect = itertools.chain([[], news_rows], itertools.repeat([]))
         mock_session.execute = AsyncMock(return_value=mock_result)
 
         now_utc = datetime.now(timezone.utc)

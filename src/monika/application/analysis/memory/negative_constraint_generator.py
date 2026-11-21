@@ -7,10 +7,8 @@ and active market regimes to prevent recurring decision traps in Stage 2.
 
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
-
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.memory.failure_taxonomy import (
     PREVENTATIVE_RULES,
@@ -18,6 +16,8 @@ from monika.application.analysis.memory.failure_taxonomy import (
     FailureClassifier,
     get_negative_constraints_for_regime,
 )
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
 
 logger = logging.getLogger("TradingAgent.Memory.NegativeConstraintGenerator")
 
@@ -31,7 +31,7 @@ class NegativeConstraintGenerator:
     @classmethod
     async def generate_negative_constraints_from_losses(
         cls,
-        session: Optional[AsyncSession],
+        session: Optional[Any],
         symbol: str,
         current_regime: Optional[str] = None,
         max_constraints: int = 3,
@@ -46,17 +46,18 @@ class NegativeConstraintGenerator:
 
         if session is not None:
             try:
-                from monika.infrastructure.database.models import DecisionReflection, PaperTradeRecord
+                mem_port = get_memory_store_port(session)
+                ana_port = get_analysis_data_port(session)
 
                 # 1. Query recent losing reflections for symbol
-                q_ref = (
-                    select(DecisionReflection)
-                    .where(DecisionReflection.symbol == symbol_clean)
-                    .where((DecisionReflection.was_profitable == False) | (DecisionReflection.outcome_pnl_usd < 0))
-                    .order_by(desc(DecisionReflection.id))
-                    .limit(5)
+                all_refs = (
+                    await mem_port.get_recent_reflections(symbol=symbol_clean, limit=20) if mem_port is not None else []
                 )
-                res_ref = (await session.execute(q_ref)).scalars().all()
+                res_ref = [
+                    SimpleNamespace(**r)
+                    for r in all_refs
+                    if r.get("was_profitable") is False or (r.get("outcome_pnl_usd") or 0) < 0
+                ][:5]
 
                 for r in res_ref:
                     # Check lesson tags
@@ -82,15 +83,12 @@ class NegativeConstraintGenerator:
                                 detected_categories.append(cat)
 
                 # 2. Query recent closed paper trade losses for symbol
-                q_trades = (
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.symbol == symbol_clean)
-                    .where(PaperTradeRecord.status == "closed")
-                    .where(PaperTradeRecord.pnl_pct < 0)
-                    .order_by(desc(PaperTradeRecord.id))
-                    .limit(5)
+                all_trades = (
+                    await ana_port.get_paper_trades(symbol=symbol_clean, status="closed", limit=20)
+                    if ana_port is not None
+                    else []
                 )
-                res_trades = (await session.execute(q_trades)).scalars().all()
+                res_trades = [SimpleNamespace(**t) for t in all_trades if (t.get("pnl_pct") or 0) < 0][:5]
 
                 for t in res_trades:
                     telemetry = {

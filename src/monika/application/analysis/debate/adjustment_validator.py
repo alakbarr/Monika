@@ -2,23 +2,21 @@ import json
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any
 
 from monika.application.analysis.debate.exact_decimal_math import (
     exact_price_deviation_pct,
     exact_rr_ratio,
     to_exact_decimal,
 )
-from monika.infrastructure.database.models import AssetAnalysis, TechnicalIndicator
+from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 logger = logging.getLogger("TradingAgent.AdjustmentValidator")
 
 
 async def validate_and_apply_judge_adjustments(
-    session: AsyncSession,
-    ana: AssetAnalysis,
+    session: Any,
+    ana: Any,
     verdict: dict,
     settings: dict,
     entry_zone_data: dict,
@@ -93,21 +91,13 @@ async def validate_and_apply_judge_adjustments(
 
     as_of = getattr(ana, "generated_at", None) or getattr(ana, "created_at", None) or clock.now()
 
-    atr_row = (
-        await session.execute(
-            select(TechnicalIndicator)
-            .where(TechnicalIndicator.symbol == ana.symbol)
-            .where(TechnicalIndicator.timeframe == "H4")
-            .where(TechnicalIndicator.indicator_name == "ATR_14")
-            .where(TechnicalIndicator.timestamp <= as_of)
-            .order_by(TechnicalIndicator.timestamp.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    port = get_analysis_data_port(session)
+    atr_row = await port.get_latest_indicator(ana.symbol, "H4", "ATR_14", as_of=as_of) if port is not None else None
 
     atr_val = 0.0
     if atr_row:
-        raw_atr = json.loads(atr_row.value_json)
+        raw_val = atr_row.get("value_json")
+        raw_atr = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
         atr_val = (
             float(raw_atr.get("atr", raw_atr.get("value", 0))) if isinstance(raw_atr, dict) else float(raw_atr or 0)
         )

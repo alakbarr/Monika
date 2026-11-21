@@ -13,7 +13,13 @@ from monika.application.backtest.alpha_validation import AlphaValidation, valida
 from monika.application.backtest.point_in_time_engine import BacktestMode, PointInTimeBacktestEngine
 from monika.application.backtest.report_generator import ReportGenerator
 from monika.application.backtest.statistical_tests import compute_sample_moments, deflated_sharpe_ratio
-from monika.infrastructure.database.models import BacktestTrade
+from monika.domain.ports.backtest_port import (
+    BacktestRunRecord,
+    BacktestTradeRecord,
+)
+
+BacktestRun = BacktestRunRecord
+BacktestTrade = BacktestTradeRecord
 
 logger = logging.getLogger("TradingAgent.WalkForwardEngine")
 
@@ -41,7 +47,7 @@ class WalkForwardResult:
     is_overfit: bool
     total_oos_trades: int
     oos_win_rate_pct: float
-    stitched_oos_trades: List[BacktestTrade] = field(default_factory=list)
+    stitched_oos_trades: List[BacktestTradeRecord] = field(default_factory=list)
     deflated_sharpe: Optional[float] = None
     alpha_validation: Optional[AlphaValidation] = None
 
@@ -168,8 +174,6 @@ class WalkForwardEngine:
                 f"--- Running Fold {idx}/{len(raw_folds)}: IS [{is_start.strftime('%Y-%m-%d')} - {is_end.strftime('%Y-%m-%d')}] | OOS [{oos_start.strftime('%Y-%m-%d')} - {oos_end.strftime('%Y-%m-%d')}] ---"
             )
 
-            from monika.infrastructure.database.models import BacktestRun
-
             # 1. Run In-Sample simulation
             is_engine = PointInTimeBacktestEngine(
                 start_date=is_start,
@@ -187,8 +191,8 @@ class WalkForwardEngine:
             is_trades = is_res if isinstance(is_res, list) else getattr(is_engine, "trades", [])
             is_run_rec = (
                 is_res
-                if isinstance(is_res, BacktestRun)
-                else BacktestRun(start_date=is_start, end_date=is_end, initial_equity=10000.0)
+                if hasattr(is_res, "start_date") and hasattr(is_res, "initial_equity")
+                else BacktestRunRecord(start_date=is_start, end_date=is_end, initial_equity=10000.0)
             )
             is_curve = getattr(is_engine, "equity_curve", None)
             if not isinstance(is_curve, list):

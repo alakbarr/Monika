@@ -3,9 +3,10 @@ import asyncio
 import logging
 import sys
 
-from monika.infrastructure.providers.runtime_model_registry import (
-    CANDIDATE_MODELS,
+from monika.domain.ports.benchmark_repository import get_benchmark_repository_port
+from monika.domain.ports.runtime_ports import (
     get_candidate_models,
+    get_db_session_scope,
     get_router_matrix,
     get_tier_models,
 )
@@ -156,21 +157,13 @@ async def main():
         print("\n=== ALPHA ARENA HEAD-TO-HEAD TOURNAMENT ===")
         import itertools
 
-        from sqlalchemy import select
-
-        from monika.application.benchmark.db_models import BenchmarkResult
-        from monika.infrastructure.database.db import get_session
-
         try:
-            async with get_session() as sess:
-                res_rows = (
-                    (await sess.execute(select(BenchmarkResult).where(BenchmarkResult.run_id == run_id)))
-                    .scalars()
-                    .all()
-                )
+            async with get_db_session_scope() as sess:
+                port = get_benchmark_repository_port(sess)
+                res_rows = await port.get_benchmark_results(str(run_id)) if port is not None else []
                 model_scores: dict[str, list[float]] = {}
                 for r in res_rows:
-                    model_scores.setdefault(r.model_name, []).append(float(r.overall_score or 0.0))
+                    model_scores.setdefault(r["model_name"], []).append(float(r.get("overall_score") or 0.0))
                 for m_a, m_b in itertools.combinations(models, 2):
                     scores_a = model_scores.get(m_a, [50.0])
                     scores_b = model_scores.get(m_b, [50.0])

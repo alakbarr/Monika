@@ -22,8 +22,15 @@ from monika.core.config.role_profiles import (
     resolve_canonical_task_role,
 )
 from monika.core.security.tool_classification import FILE_WRITE_TOOLS, is_broker_write_tool
-from monika.infrastructure.llm.prompt_compressor import estimate_tokens, truncate_to_budget
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.runtime_ports import (
+    compile_system_prompt_for_capacity,
+    estimate_tokens,
+    get_cache_breakpoint_manager,
+    get_llm_client_for_task as get_client_for_task,
+    PromptCapacityTier,
+    resolve_prompt_capacity_tier,
+    truncate_to_budget,
+)
 
 logger = logging.getLogger("TradingAgent.SubagentSpawner")
 
@@ -190,12 +197,6 @@ class SubagentWorker:
         model_name = UnifiedAgentLoop._get_client_str_attr(client, "model_name", "model")
         provider_name = UnifiedAgentLoop._get_client_str_attr(client, "provider_name", "provider")
         if "=== ROLE DIRECTIVE ===" in raw_sys or "SYSTEM CONSTITUTION" in raw_sys:
-            from monika.infrastructure.llm.prompt_tiers import (
-                PromptCapacityTier,
-                compile_system_prompt_for_capacity,
-                resolve_prompt_capacity_tier,
-            )
-
             low_mod = model_name.lower()
             low_prov = provider_name.lower()
             slot_tier = resolve_prompt_capacity_tier(
@@ -920,7 +921,7 @@ class DynamicSubagentPool:
                 ),
             ]
 
-        from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+        CacheBreakpointManager = get_cache_breakpoint_manager()
 
         # Ensure deep_research base_system_prompt includes CANONICAL_TIER0_ANCHOR to guarantee >4096 tokens
         anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR

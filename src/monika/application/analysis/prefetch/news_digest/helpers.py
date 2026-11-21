@@ -19,7 +19,6 @@ from monika.domain.market.news_impact_keywords import (
     REHASH_KEYWORDS,
     SHOCK_KEYWORDS,
 )
-from monika.infrastructure.database.models import NewsItem
 from monika.application.analysis.prefetch.news_digest.constants import (
     _FINANCIAL_SHORT_TOKENS,
     _NUMERIC_TOKEN_PATTERN,
@@ -343,7 +342,7 @@ def _keyword_fallback_classify(title: str, summary: str) -> dict:
         impact = "MEDIUM"
     else:
         impact = "LOW"
-    from monika.infrastructure.database.adapters import extract_currency_tags
+    from monika.core.primitives.currency_tags import extract_currency_tags
 
     tags_str = extract_currency_tags(f"{title} {summary or ''}")
     currencies = [c for c in (tags_str.split(",") if tags_str else []) if c] or ["NON"]

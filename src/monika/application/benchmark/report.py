@@ -1,19 +1,20 @@
 import statistics
+from types import SimpleNamespace
+from typing import Any
 
-from sqlalchemy import select
-
-from monika.infrastructure.database.db import get_session
-
-from .db_models import BenchmarkResult
+from monika.domain.ports.benchmark_repository import get_benchmark_repository_port
+from monika.domain.ports.runtime_ports import get_db_session_scope
 
 
 async def build_report(run_id: int) -> str:
-    async with get_session() as session:
-        rows = (await session.execute(select(BenchmarkResult).where(BenchmarkResult.run_id == run_id))).scalars().all()
-    if not rows:
+    async with get_db_session_scope() as session:
+        port = get_benchmark_repository_port(session)
+        raw_rows = await port.get_benchmark_results(str(run_id)) if port is not None else []
+    if not raw_rows:
         return "Tidak ada hasil."
+    rows = [SimpleNamespace(**r) for r in raw_rows]
 
-    by_task: dict[str, list[BenchmarkResult]] = {}
+    by_task: dict[str, list[Any]] = {}
     for r in rows:
         by_task.setdefault(r.task_id, []).append(r)
 

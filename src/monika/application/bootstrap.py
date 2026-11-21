@@ -578,38 +578,125 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
             )
         )
 
-        # Register Fase 8 Hexagonal Ports (Analysis, Macro, Memory, Runtime)
+        # Register Fase 8 Hexagonal Ports (Analysis, Macro, Memory, Benchmark, Runtime)
         from monika.domain.ports.analysis_repository import register_analysis_data_port_factory
+        from monika.domain.ports.backtest_port import register_backtest_data_port_factory
+        from monika.domain.ports.benchmark_repository import register_benchmark_repository_port_factory
         from monika.domain.ports.macro_data_port import register_macro_data_port_factory
         from monika.domain.ports.memory_store_port import register_memory_store_port_factory
+        from monika.domain.ports.notifier import register_notifier_factory
         from monika.domain.ports.runtime_ports import (
             register_cache_breakpoint_padder,
+            register_check_db_connectivity_fn,
+            register_compile_system_prompt_capacity_fn,
+            register_create_client_factory,
             register_db_session_scope_factory,
+            register_embedding_fn,
+            register_ensure_tables_fn,
+            register_execution_runtime_ports,
+            register_extended_prompt_and_db_ports,
             register_json_extractor,
             register_llm_client_factory,
+            register_mt5_client_factory,
+            register_prefetch_and_stage_ports,
+            register_prompt_ports,
+            register_provider_capability_ports,
+            register_safe_commit_fn,
+            register_stage_extra_ports,
+            register_strip_cache_anchor_fn,
             register_structured_fallback_runner,
             register_timesfm_engine_factory,
             register_validated_json_repair,
         )
-        from monika.infrastructure.database.db import get_session
-        from monika.domain.ports.notifier import register_notifier_factory
+        from monika.infrastructure.brokers.broker_adapter import OrderRequest, SimulatedBrokerAdapter, _get_pip_size
+        from monika.infrastructure.brokers.mt5_client import MT5Client
+        from monika.infrastructure.data_ingestion.sources.brent_yfinance import get_brent_price
+        from monika.infrastructure.data_ingestion.sources.circuit_breaker import get_data_feed_circuit_breaker
+        from monika.infrastructure.data_ingestion.sources.crypto_orderbook_depth import CryptoOrderbookDepth
+        from monika.infrastructure.data_ingestion.sources.gold_physical_radar import GoldPhysicalRadar
+        from monika.infrastructure.data_ingestion.sources.sovereign_yield_spreads import SovereignYieldSpreads
+        from monika.infrastructure.database.cost_tracker import CostTracker
+        from monika.infrastructure.database.db import get_engine, get_read_session, get_session, get_write_session
+        from monika.infrastructure.database.event_store import TradingEventStore
+        from monika.infrastructure.database.models import Base
         from monika.infrastructure.database.repositories.analysis_data_repository import (
             SqlAlchemyAnalysisDataRepository,
         )
+        from monika.infrastructure.database.repositories.backtest_repository import SqlAlchemyBacktestDataRepository
+        from monika.infrastructure.database.repositories.benchmark_repository import SqlAlchemyBenchmarkRepository
+        from monika.infrastructure.database.repositories.harness_experience_repository import (
+            HarnessExperienceRepository,
+        )
         from monika.infrastructure.database.repositories.macro_data_repository import SqlAlchemyMacroDataRepository
         from monika.infrastructure.database.repositories.memory_store_repository import SqlAlchemyMemoryStoreRepository
+        from monika.infrastructure.database.safe_ops import safe_commit
+        from monika.infrastructure.llm.adaptive_thinking import (
+            PerSymbolAdaptiveThinkingAllocator,
+            QuantizedThinkingAllocator,
+            clamp_thinking_budget_to_answer_room,
+        )
         from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+        from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+        from monika.infrastructure.llm.embedding import generate_gemini_embedding
+        from monika.infrastructure.llm.instruction_budgeter import InstructionBudgeter
+        from monika.infrastructure.llm.model_discipline import get_model_discipline
+        from monika.infrastructure.llm.prompt_compressor import (
+            PromptBundleCompressor,
+            estimate_tokens,
+            truncate_to_budget,
+        )
+        from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
+        from monika.infrastructure.llm.prompt_tiers import (
+            TieredSystemPrompt,
+            build_tiered_prompt,
+            compile_system_prompt_for_capacity,
+            filter_tool_schemas_for_capacity,
+            resolve_prompt_capacity_tier,
+            strip_cache_anchor_padding,
+        )
+        from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
         from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
         from monika.infrastructure.notifications.telegram_notifier import get_notifier
         from monika.infrastructure.providers.base_provider import extract_and_parse_json
-        from monika.infrastructure.providers.llm_factory import get_client_for_task
+        from monika.infrastructure.providers.capabilities import (
+            get_model_capabilities,
+            resolve_effective_max_tokens,
+            validate_role_token_headroom,
+        )
+        from monika.infrastructure.providers.llm_factory import (
+            create_client,
+            get_client_for_task,
+            resolve_task_client_or_fallback,
+        )
+        from monika.infrastructure.providers.runtime_model_registry import (
+            get_candidate_models,
+            get_router_matrix,
+            get_tier_models,
+            make_role_config,
+        )
         from monika.infrastructure.providers.structured_fallback import (
             invoke_structured_or_freetext,
             invoke_validated_json_with_repair,
         )
 
+        async def _ensure_db_tables() -> None:
+            async with get_engine().begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+
+        async def _check_db_connectivity() -> None:
+            from sqlalchemy import text
+
+            async with get_engine().connect() as conn:
+                await conn.execute(text("SELECT 1"))
+
         register_analysis_data_port_factory(
             lambda sess=None: SqlAlchemyAnalysisDataRepository(sess) if sess is not None else None
+        )
+        register_backtest_data_port_factory(
+            lambda sess=None: SqlAlchemyBacktestDataRepository(sess) if sess is not None else None
+        )
+        register_benchmark_repository_port_factory(
+            lambda sess=None: SqlAlchemyBenchmarkRepository(sess) if sess is not None else None
         )
         register_macro_data_port_factory(
             lambda sess=None: SqlAlchemyMacroDataRepository(sess) if sess is not None else None
@@ -619,12 +706,70 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
         )
         register_notifier_factory(get_notifier)
         register_llm_client_factory(get_client_for_task)
+        register_create_client_factory(create_client)
         register_timesfm_engine_factory(lambda: TimesFMEngine)
         register_cache_breakpoint_padder(CacheBreakpointManager.pad_system_prompt_to_threshold)
         register_json_extractor(extract_and_parse_json)
         register_structured_fallback_runner(invoke_structured_or_freetext)
         register_validated_json_repair(invoke_validated_json_with_repair)
         register_db_session_scope_factory(get_session)
+        register_safe_commit_fn(safe_commit)
+        register_ensure_tables_fn(_ensure_db_tables)
+        register_check_db_connectivity_fn(_check_db_connectivity)
+        register_provider_capability_ports(
+            get_capabilities=get_model_capabilities,
+            validate_headroom=validate_role_token_headroom,
+            resolve_max_tokens=resolve_effective_max_tokens,
+            make_role_config=make_role_config,
+            get_candidates=get_candidate_models,
+            get_tiers=get_tier_models,
+            get_matrix=get_router_matrix,
+        )
+        register_prompt_ports(
+            execution_discipline=get_universal_execution_discipline,
+            estimate_tokens=estimate_tokens,
+            compress_bundle=lambda *a, **kw: PromptBundleCompressor().compress_stage1_bundle(*a, **kw),
+            compressor_factory=PromptBundleCompressor,
+            resolve_tier=resolve_prompt_capacity_tier,
+            filter_tools=filter_tool_schemas_for_capacity,
+        )
+        register_execution_runtime_ports(
+            event_store_factory=lambda: TradingEventStore,
+            order_request_factory=OrderRequest,
+            simulated_broker_factory=SimulatedBrokerAdapter,
+            pip_size_fn=_get_pip_size,
+        )
+        register_extended_prompt_and_db_ports(
+            truncate_to_budget_fn=truncate_to_budget,
+            model_discipline_fn=get_model_discipline,
+            tiered_system_prompt_cls=TieredSystemPrompt,
+            instruction_budgeter_cls=InstructionBudgeter,
+            adaptive_thinking_allocator_cls=PerSymbolAdaptiveThinkingAllocator,
+            cache_breakpoint_manager_cls=CacheBreakpointManager,
+            read_session_scope_factory=get_read_session,
+            write_session_scope_factory=get_write_session,
+            harness_experience_repo_factory=HarnessExperienceRepository,
+        )
+        register_compile_system_prompt_capacity_fn(compile_system_prompt_for_capacity)
+        register_strip_cache_anchor_fn(strip_cache_anchor_padding)
+        register_embedding_fn(generate_gemini_embedding)
+        register_mt5_client_factory(MT5Client)
+        register_prefetch_and_stage_ports(
+            compress_tool_payload_fn=compress_tool_payload,
+            data_feed_breaker_fn=get_data_feed_circuit_breaker,
+            resolve_task_client_fn=resolve_task_client_or_fallback,
+            crypto_orderbook_fn=CryptoOrderbookDepth.fetch_snapshot,
+            sovereign_spreads_fn=SovereignYieldSpreads.get_spreads,
+            gold_radar_fn=GoldPhysicalRadar.fetch_radar,
+            brent_price_fn=get_brent_price,
+            cost_tracker_cls=CostTracker,
+            quantized_allocator_cls=QuantizedThinkingAllocator,
+            build_tiered_prompt_fn=build_tiered_prompt,
+        )
+        register_stage_extra_ports(
+            clamp_thinking_fn=clamp_thinking_budget_to_answer_room,
+            claude_rate_limiter_cls=ClaudeRateLimiter,
+        )
     except Exception as e:
         logger.critical(f"Fatal error wiring domain infra/MCP ports at bootstrap (fail-closed): {e}")
         raise

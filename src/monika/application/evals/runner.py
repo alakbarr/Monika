@@ -157,8 +157,7 @@ class OfflineEvalRunner:
         """
         from monika.application.agent.harness.tool_repair import build_diagnostic_error_feedback
         from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
-        from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
-        from monika.infrastructure.providers.capabilities import get_model_capabilities
+        from monika.domain.ports.runtime_ports import PromptCapacityTier, get_model_capabilities
 
         candidates = list(
             model_names

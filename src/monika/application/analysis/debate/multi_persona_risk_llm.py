@@ -4,7 +4,11 @@ from typing import Any, Dict, Tuple
 
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
-from monika.infrastructure.providers.base_provider import BaseLLMClient, extract_and_parse_json
+from typing import Any
+
+from monika.domain.ports.runtime_ports import extract_and_parse_json
+
+BaseLLMClient = Any
 
 logger = logging.getLogger("TradingAgent.MultiPersonaRisk")
 

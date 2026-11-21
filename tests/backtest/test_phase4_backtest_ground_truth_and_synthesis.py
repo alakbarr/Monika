@@ -150,6 +150,7 @@ async def test_backtest_engine_tie_break_neutral_and_enforces_risk_gate_with_par
     mock_session = AsyncMock()
     res_bar = MagicMock()
     res_bar.scalar_one_or_none.side_effect = [bar, bar_step2, next_bar]
+    res_bar.scalars.return_value.all.side_effect = [[bar], [bar_step2], [next_bar]]
     mock_session.execute = AsyncMock(return_value=res_bar)
 
     # First check tie case: buy == sell (16 == 16) with dominant_direction='neutral' -> MUST NOT trade!

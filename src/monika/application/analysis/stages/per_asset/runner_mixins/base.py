@@ -6,14 +6,9 @@
 import asyncio
 import sys
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import monika.core.primitives.clock as clock
-
-if TYPE_CHECKING:
-    from monika.infrastructure.database.models import AssetAnalysis
 
 
 def _get_asyncio():
@@ -49,13 +44,13 @@ class _RunnerMixinBase:
     verification_ledger: Any
     tool_executor: Any
 
-    async def _fetch_stage1_confidence(self, session: AsyncSession) -> float: ...
+    async def _fetch_stage1_confidence(self, session: Any) -> float: ...
 
-    async def _log(self, session: AsyncSession, description: str, category: str = "analysis") -> None: ...
+    async def _log(self, session: Any, description: str, category: str = "analysis") -> None: ...
 
     async def _recover_missing_analysis(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         user_message: str,
         result: dict,
@@ -68,7 +63,7 @@ class _RunnerMixinBase:
 
     async def _post_process_analysis_verifications(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         analysis: Optional[Any],
         decision: str,
@@ -81,11 +76,11 @@ class _RunnerMixinBase:
         specialist_trust: dict[str, float],
     ) -> Tuple[str, float]: ...
 
-    async def _run_prescreen(self, session: AsyncSession, symbol: str) -> Tuple[bool, str]: ...
+    async def _run_prescreen(self, session: Any, symbol: str) -> Tuple[bool, str]: ...
 
     async def run_one(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         extra_context: Optional[str] = None,
         skip_cooldown: bool = False,
@@ -110,13 +105,13 @@ class _RunnerMixinBase:
 
     # Methods provided by ContextBuilderMixin
     async def _check_brief_freshness_and_quality(
-        self, session: AsyncSession, symbol: str, start_time: datetime
+        self, session: Any, symbol: str, start_time: datetime
     ) -> Tuple[Optional[dict], Optional[Any], List[Tuple[str, str]]]: ...
 
-    async def _compute_ssvp_coherence(self, session: AsyncSession, symbol: str, brief_check: Any) -> Optional[str]: ...
+    async def _compute_ssvp_coherence(self, session: Any, symbol: str, brief_check: Any) -> Optional[str]: ...
 
     async def _fetch_stage2_bundle(
-        self, session: AsyncSession, symbol: str, cot_code: str
+        self, session: Any, symbol: str, cot_code: str
     ) -> Tuple[Optional[str], dict, bool, str]: ...
 
     def _compose_stage2_system_prompt(
@@ -134,7 +129,7 @@ class _RunnerMixinBase:
 
     async def _build_stage2_context_blocks(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         brief_check: Optional[Any],
         start_time: datetime,
@@ -143,20 +138,20 @@ class _RunnerMixinBase:
         coherence_injection: str,
     ) -> list[tuple[str, str]]: ...
 
-    async def _fetch_precomputed_data(self, session: AsyncSession, symbol: str) -> str: ...
+    async def _fetch_precomputed_data(self, session: Any, symbol: str) -> str: ...
 
     # Methods provided by VerifiersMixin
-    async def _check_minimum_data_quality(self, session: AsyncSession, symbol: str) -> Tuple[bool, str]: ...
+    async def _check_minimum_data_quality(self, session: Any, symbol: str) -> Tuple[bool, str]: ...
 
-    async def _check_data_coherence_for_analysis(self, session: AsyncSession, symbol: str) -> Tuple[bool, str]: ...
+    async def _check_data_coherence_for_analysis(self, session: Any, symbol: str) -> Tuple[bool, str]: ...
 
-    async def _verify_data_currency(self, session: AsyncSession, symbol: str) -> Tuple[bool, str]: ...
+    async def _verify_data_currency(self, session: Any, symbol: str) -> Tuple[bool, str]: ...
 
-    async def _get_symbol_sl_streak(self, session: AsyncSession, symbol: str) -> int: ...
+    async def _get_symbol_sl_streak(self, session: Any, symbol: str) -> int: ...
 
-    async def _run_second_opinion_check(self, session: AsyncSession, symbol: str, analysis: Any) -> dict: ...
+    async def _run_second_opinion_check(self, session: Any, symbol: str, analysis: Any) -> dict: ...
 
     # Methods provided by SpecialistPipelineMixin
     async def _execute_specialist_debate_pipeline(
-        self, session: AsyncSession, symbol: str, raw_bundle_data: Any
+        self, session: Any, symbol: str, raw_bundle_data: Any
     ) -> Tuple[str, Dict[str, str], Dict[str, str], Dict[str, float]]: ...

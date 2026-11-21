@@ -200,8 +200,10 @@ class TestPerAssetStage:
         mock_brief = MagicMock()
         from datetime import datetime, timezone
 
+        import itertools
+
         mock_brief.generated_at = datetime.now(timezone.utc)
-        mock_result.scalar_one_or_none.side_effect = [mock_brief] + [None] * 80
+        mock_result.scalar_one_or_none.side_effect = itertools.chain([mock_brief], itertools.repeat(None))
 
         # Phase 4 update: mock for adaptive threshold
         mock_first = MagicMock()

@@ -1,13 +1,13 @@
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from types import SimpleNamespace
+from typing import Any, Optional
 
 from monika.application.analysis.memory.alpha_calculator import AlphaCalculator
 from monika.application.analysis.memory.reflector import TradeReflector
-from monika.infrastructure.database.models import AssetAnalysis, DecisionReflection, PaperTradeRecord
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import commit_session
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ class OutcomeLinker:
 
     async def process_closed_position(
         self,
-        session: AsyncSession,
+        session: Any,
         analysis_id: int,
         pnl: float,
         holding_hours: float,
@@ -57,33 +57,33 @@ class OutcomeLinker:
             if not analysis_id:
                 return
 
-            stmt = select(DecisionReflection).where(
-                DecisionReflection.analysis_id == analysis_id,
-                DecisionReflection.status == "pending",
-                DecisionReflection.is_paper_whatif == False,
-            )
-            reflection = (await session.execute(stmt)).scalar_one_or_none()
+            mem_port = get_memory_store_port(session)
+            ana_port = get_analysis_data_port(session)
+            refl_dict = await mem_port.get_pending_reflection_by_analysis(analysis_id) if mem_port is not None else None
+            reflection = SimpleNamespace(**refl_dict) if refl_dict is not None else None
 
             if reflection:
                 prev_pnl = reflection.outcome_pnl_usd or 0.0
                 total_pnl = prev_pnl + (pnl or 0.0)
-                reflection.outcome_pnl_usd = total_pnl
-                reflection.holding_hours = holding_hours
-                reflection.exit_reason = exit_reason
-                reflection.was_profitable = True if total_pnl > 0.0 else (False if total_pnl < 0.0 else None)
+                was_profitable = True if total_pnl > 0.0 else (False if total_pnl < 0.0 else None)
+                updates: dict[str, Any] = {
+                    "outcome_pnl_usd": total_pnl,
+                    "holding_hours": holding_hours,
+                    "exit_reason": exit_reason,
+                    "was_profitable": was_profitable,
+                }
 
                 # P0-8 Debate-based reflection logic
-                analysis = await session.get(AssetAnalysis, analysis_id)
-                if analysis and analysis.debate_verdict:
-                    # Bila verdict disagree dengan exit_reason (e.g. avoid tapi tp_hit, buy tapi sl_hit)
-                    if analysis.debate_verdict == "avoid" and reflection.was_profitable:
-                        reflection.debate_verdict = "rejected_but_won"
-                    elif analysis.debate_verdict in ("buy", "sell") and not reflection.was_profitable:
-                        reflection.debate_verdict = "approved_but_lost"
+                ana_dict = await ana_port.get_analysis_by_id(analysis_id) if ana_port is not None else None
+                analysis = SimpleNamespace(**ana_dict) if ana_dict is not None else None
+                if analysis and getattr(analysis, "debate_verdict", None):
+                    if analysis.debate_verdict == "avoid" and was_profitable:
+                        updates["debate_verdict"] = "rejected_but_won"
+                    elif analysis.debate_verdict in ("buy", "sell") and not was_profitable:
+                        updates["debate_verdict"] = "approved_but_lost"
                     else:
-                        reflection.debate_verdict = analysis.debate_verdict
-
-                    reflection.debate_summary = analysis.debate_reason
+                        updates["debate_verdict"] = analysis.debate_verdict
+                    updates["debate_summary"] = getattr(analysis, "debate_reason", None)
 
                 if entry_time and exit_time and asset_return_pct is not None:
                     calculator = AlphaCalculator(session)
@@ -94,15 +94,15 @@ class OutcomeLinker:
                         exit_time=exit_time,
                         asset_return_pct=asset_return_pct,
                     )
-                    reflection.benchmark_name = alpha_data["benchmark_name"]
-                    reflection.benchmark_return = alpha_data["benchmark_return"]
-                    reflection.alpha_return = alpha_data["alpha_return"]
-
-                from monika.infrastructure.database.safe_ops import safe_commit
+                    updates["benchmark_name"] = alpha_data["benchmark_name"]
+                    updates["benchmark_return"] = alpha_data["benchmark_return"]
+                    updates["alpha_return"] = alpha_data["alpha_return"]
 
                 if exit_reason != "partial_tp":
-                    reflection.status = "pending_reflection"
-                    await safe_commit(session, label="outcome_linker_closed")
+                    updates["status"] = "pending_reflection"
+                    if mem_port is not None:
+                        await mem_port.update_reflection(reflection.id, updates, label="outcome_linker_closed")
+                    reflection.was_profitable = was_profitable
 
                     # Update PlaybookLifecycleManager and SkillCrystallizer attribution
                     try:
@@ -166,7 +166,7 @@ class OutcomeLinker:
                         await self.reflector.reflect_on_trade(session, reflection.id)
                     else:
                         reflection.status = "pending_reflection"
-                        await safe_commit(session, label="outcome_linker_deferred")
+                        await commit_session(session)
                         if self.bg_review is not None:
                             await self.bg_review.schedule_review(
                                 {
@@ -178,30 +178,26 @@ class OutcomeLinker:
                                 }
                             )
                 else:
-                    await safe_commit(session, label="outcome_linker_partial")
+                    if mem_port is not None:
+                        await mem_port.update_reflection(reflection.id, updates, label="outcome_linker_partial")
 
         except Exception as e:
             logger.error(f"Error di process_closed_position: {e}")
             await session.rollback()
 
-    async def process_paper_whatifs(self, session: AsyncSession):
+    async def process_paper_whatifs(self, session: Any):
         """
         Job background/scheduler untuk me-resolve what-ifs yang sudah > 24 jam.
         Mencari status='pending_whatif', membandingkan harga 24h, lalu memicu refleksi.
         """
         try:
             now = datetime.now(timezone.utc)
-            # Cari pending_whatif yang analysis-nya sudah > 24h
-            stmt = (
-                select(DecisionReflection, AssetAnalysis)
-                .join(AssetAnalysis, DecisionReflection.analysis_id == AssetAnalysis.id)
-                .where(
-                    DecisionReflection.status == "pending_whatif",
-                    AssetAnalysis.generated_at <= now - timedelta(hours=24),
-                )
-            )
-
-            results = (await session.execute(stmt)).all()
+            mem_port = get_memory_store_port(session)
+            ana_port = get_analysis_data_port(session)
+            raw_results = await mem_port.get_pending_whatifs(now - timedelta(hours=24)) if mem_port is not None else []
+            results = [
+                (SimpleNamespace(**item["reflection"]), SimpleNamespace(**item["analysis"])) for item in raw_results
+            ]
 
             for reflection, analysis in results:
                 try:
@@ -210,35 +206,20 @@ class OutcomeLinker:
                         if hasattr(analysis, "price_24h_after") and analysis.price_24h_after
                         else None
                     )
-                    if price_now is None:
-                        from monika.infrastructure.database.models import PriceOHLCV
-
+                    if price_now is None and ana_port is not None:
                         target_time = analysis.generated_at + timedelta(hours=24)
-                        bar = (
-                            await session.execute(
-                                select(PriceOHLCV)
-                                .where(PriceOHLCV.symbol == reflection.symbol)
-                                .where(PriceOHLCV.timeframe == "H1")
-                                .where(PriceOHLCV.timestamp >= target_time - timedelta(hours=2))
-                                .where(PriceOHLCV.timestamp <= target_time + timedelta(hours=4))
-                                .order_by(PriceOHLCV.timestamp.asc())
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
-                        if not bar:
-                            bar = (
-                                await session.execute(
-                                    select(PriceOHLCV)
-                                    .where(PriceOHLCV.symbol == reflection.symbol)
-                                    .where(PriceOHLCV.timeframe == "H1")
-                                    .order_by(PriceOHLCV.timestamp.desc())
-                                    .limit(1)
-                                )
-                            ).scalar_one_or_none()
-                        if bar:
-                            price_now = bar.close
-                            if hasattr(analysis, "price_24h_after"):
-                                analysis.price_24h_after = price_now
+                        raw_bars = await ana_port.get_ohlcv_bars_window(
+                            reflection.symbol,
+                            "H1",
+                            start_time=target_time - timedelta(hours=2),
+                            end_time=target_time + timedelta(hours=4),
+                            limit=1,
+                            ascending=True,
+                        )
+                        if not raw_bars:
+                            raw_bars = await ana_port.get_ohlcv_bars(reflection.symbol, "H1", limit=1)
+                        if raw_bars:
+                            price_now = raw_bars[0].get("close")
 
                     entry_price = reflection.whatif_entry_price
 
@@ -338,9 +319,21 @@ class OutcomeLinker:
                         reflection.benchmark_return = alpha_data["benchmark_return"]
                         reflection.alpha_return = alpha_data["alpha_return"]
 
-                        reflection.status = "resolved"
-                        reflection.resolved_at = now
-                        await session.commit()
+                        if mem_port is not None:
+                            await mem_port.update_reflection(
+                                reflection.id,
+                                {
+                                    "whatif_direction_correct": getattr(reflection, "whatif_direction_correct", None),
+                                    "was_profitable": getattr(reflection, "was_profitable", None),
+                                    "outcome_pnl_usd": getattr(reflection, "outcome_pnl_usd", None),
+                                    "benchmark_name": getattr(reflection, "benchmark_name", None),
+                                    "benchmark_return": getattr(reflection, "benchmark_return", None),
+                                    "alpha_return": getattr(reflection, "alpha_return", None),
+                                    "status": "resolved",
+                                    "resolved_at": now,
+                                },
+                                label="outcome_linker_whatif",
+                            )
 
                         # Picu refleksi
                         await self.reflector.reflect_on_trade(session, reflection.id)
@@ -348,11 +341,12 @@ class OutcomeLinker:
                     logger.error(f"Error memproses whatif untuk reflection {reflection.id}: {inner_e}")
                     await session.rollback()
                     try:
-                        # Cegah item ini memblokir batch run selamanya jika error terus berulang sebelum reflector dipanggil
-                        ref_obj = await session.get(DecisionReflection, reflection.id)
-                        if ref_obj and ref_obj.status == "pending_whatif":
-                            ref_obj.status = "error"
-                            await session.commit()
+                        if mem_port is not None:
+                            ref_obj = await mem_port.get_reflection_by_id(reflection.id)
+                            if ref_obj and ref_obj.get("status") == "pending_whatif":
+                                await mem_port.update_reflection(
+                                    reflection.id, {"status": "error"}, label="outcome_linker_whatif_error"
+                                )
                     except Exception as rb_err:
                         logger.error(f"Failed to record error status for reflection {reflection.id}: {rb_err}")
                         await session.rollback()
@@ -363,7 +357,7 @@ class OutcomeLinker:
 
     async def _check_path_dependent_outcome(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         start_time: datetime,
         end_time: datetime,
@@ -378,10 +372,6 @@ class OutcomeLinker:
         menyentuh SL atau TP terlebih dahulu (path-dependent evaluation).
         Returns: (sl_would_hit, tp_would_hit)
         """
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import PriceOHLCV
-
         # Fallback sl/tp jika tidak ditentukan atau bernilai non-positif dalam AssetAnalysis
         if proposed_sl is None or proposed_sl <= 0:
             proposed_sl = entry_price - (50 * pip_size * direction)
@@ -401,15 +391,15 @@ class OutcomeLinker:
                 proposed_tp = entry_price - (100 * pip_size)
 
         try:
-            stmt = (
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe == "H1")
-                .where(PriceOHLCV.timestamp >= start_time)
-                .where(PriceOHLCV.timestamp <= end_time)
-                .order_by(PriceOHLCV.timestamp.asc())
+            ana_port = get_analysis_data_port(session)
+            raw_bars = (
+                await ana_port.get_ohlcv_bars_window(
+                    symbol, "H1", start_time=start_time, end_time=end_time, limit=None, ascending=True
+                )
+                if ana_port is not None
+                else []
             )
-            bars = (await session.execute(stmt)).scalars().all()
+            bars = [SimpleNamespace(**b) for b in raw_bars]
 
             if not bars:
                 return False, False

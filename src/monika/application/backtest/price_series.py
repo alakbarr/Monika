@@ -17,11 +17,8 @@ import polars as pl
 from monika.application.validation.data_validator import is_crypto_symbol
 from monika.core.validation.market_calendar import is_nyse_holiday
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.core.exceptions import DataQualityError
-from monika.infrastructure.database.models import PriceOHLCV
+from monika.domain.ports.backtest_port import get_backtest_data_port
 
 logger = logging.getLogger("TradingAgent.Backtest.PriceSeries")
 
@@ -45,7 +42,7 @@ class CanonicalPriceLoader:
 
     async def load_series(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         timeframe: str,
         start_date: Optional[datetime] = None,
@@ -61,28 +58,20 @@ class CanonicalPriceLoader:
         sym = symbol.upper().strip()
         tf = timeframe.upper().strip()
 
-        stmt = select(PriceOHLCV).where(
-            PriceOHLCV.symbol == sym,
-            PriceOHLCV.timeframe == tf,
+        port = get_backtest_data_port(session)
+        rows = (
+            await port.get_ohlcv_bars(
+                [sym],
+                tf,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                ascending=False,
+                use_canonical_ts=True,
+            )
+            if port is not None
+            else []
         )
-        if start_date:
-            stmt = stmt.where(
-                (PriceOHLCV.canonical_timestamp >= start_date)
-                | (PriceOHLCV.canonical_timestamp.is_(None) & (PriceOHLCV.timestamp >= start_date))
-            )
-        if end_date:
-            stmt = stmt.where(
-                (PriceOHLCV.canonical_timestamp <= end_date)
-                | (PriceOHLCV.canonical_timestamp.is_(None) & (PriceOHLCV.timestamp <= end_date))
-            )
-
-        stmt = stmt.order_by(
-            PriceOHLCV.canonical_timestamp.desc().nulls_last(),
-            PriceOHLCV.timestamp.desc(),
-        ).limit(limit)
-
-        res = await session.execute(stmt)
-        rows = res.scalars().all()
 
         if not rows or len(rows) < min_bars:
             raise DataQualityError(
@@ -97,23 +86,29 @@ class CanonicalPriceLoader:
         # Extract rows
         records: List[Dict[str, Any]] = []
         for r in chronological:
-            if r.open is None or r.high is None or r.low is None or r.close is None:
+            if r.get("open") is None or r.get("high") is None or r.get("low") is None or r.get("close") is None:
                 raise DataQualityError(
                     f"Corrupted OHLCV row in {sym}/{tf} containing None values",
                     code="NULL_OHLCV_VALUE",
                     details={"symbol": sym, "timeframe": tf},
                 )
-            ts = r.canonical_timestamp or r.timestamp
+            ts = r.get("canonical_timestamp") or r.get("timestamp")
+            if ts is None:
+                raise DataQualityError(
+                    f"Corrupted OHLCV row in {sym}/{tf} missing timestamp",
+                    code="NULL_OHLCV_VALUE",
+                    details={"symbol": sym, "timeframe": tf},
+                )
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=timezone.utc)
             records.append(
                 {
                     "time": ts,
-                    "open": float(r.open),
-                    "high": float(r.high),
-                    "low": float(r.low),
-                    "close": float(r.close),
-                    "volume": float(r.volume or 0.0),
+                    "open": float(r["open"]),
+                    "high": float(r["high"]),
+                    "low": float(r["low"]),
+                    "close": float(r["close"]),
+                    "volume": float(r.get("volume") or 0.0),
                 }
             )
 
@@ -208,7 +203,7 @@ class CanonicalPriceLoader:
 
     async def load_series_polars(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         timeframe: str,
         start_date: Optional[datetime] = None,

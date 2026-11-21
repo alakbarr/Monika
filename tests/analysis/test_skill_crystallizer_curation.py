@@ -62,7 +62,9 @@ async def test_skill_crystallizer_llm_synthesis(tmp_path):
     mock_r5.rationale_summary = None
 
     mock_execute_res = MagicMock()
-    mock_execute_res.scalars.return_value.all.return_value = [mock_r1, mock_r2, mock_r3, mock_r4, mock_r5]
+    rows = [mock_r1, mock_r2, mock_r3, mock_r4, mock_r5]
+    mock_execute_res.scalars.return_value.all.return_value = rows
+    mock_execute_res.all.return_value = [(r, "TREND") for r in rows]
     mock_session.execute.return_value = mock_execute_res
 
     res = await crystallizer.evaluate_and_crystallize(mock_session, symbol="BTCUSD")

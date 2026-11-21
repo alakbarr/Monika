@@ -16,15 +16,13 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.models import COTReport, EconomicCalendar, SystemConfig, TechnicalIndicator
-from monika.infrastructure.providers.llm_factory import get_client_for_task
 
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.domain.market.instrument_identity import COT_CODE_TO_SYMBOL_MAP
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.runtime_ports import get_client_for_task
 
 logger = logging.getLogger(__name__)
 
@@ -91,17 +89,14 @@ class MacroPreprocessor:
         self.client = get_client_for_task("cot_precompute", self.settings)
         self.client_low = get_client_for_task("cot_precompute", self.settings)
 
-    async def _validate_cot_signals_against_price(self, session: AsyncSession, cot_signals: dict) -> dict:
+    async def _validate_cot_signals_against_price(self, session: Any, cot_signals: dict) -> dict:
         """
         Cross-validate COT interpretation against actual price momentum.
 
         If COT positioning contradicts 5-day price momentum beyond asset-specific volatility thresholds,
         mark the signal as LOW CONFIDENCE and record divergence details without blocking downstream pipelines.
         """
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import PriceOHLCV
-
+        data_port = get_analysis_data_port(session)
         validated = dict(cot_signals)
         now_dt = clock.now()
 
@@ -151,20 +146,7 @@ class MacroPreprocessor:
                 pair_direction = "neutral"
 
             # Get 5-day price direction (anchored to avoid look-ahead)
-            bars = (
-                (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == symbol)
-                        .where(PriceOHLCV.timeframe == "D1")
-                        .where(PriceOHLCV.timestamp <= now_dt)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(5)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            bars = await data_port.get_ohlcv_bars(symbol, "D1", limit=5, as_of=now_dt) if data_port is not None else []
 
             if len(bars) < 3:
                 for k in keys:
@@ -172,8 +154,9 @@ class MacroPreprocessor:
                         validated[k] = {**validated[k], "_confidence": "unverified"}
                 continue
 
-            bars = list(reversed(bars))
-            price_change_pct = (bars[-1].close - bars[0].close) / bars[0].close
+            last_close = float(bars[-1]["close"])
+            first_close = float(bars[0]["close"])
+            price_change_pct = (last_close - first_close) / first_close
             move_threshold = float(asset_thresholds.get(symbol, default_threshold))
 
             if abs(price_change_pct) < move_threshold:
@@ -267,19 +250,15 @@ class MacroPreprocessor:
             logger.debug(f"COT narrative synthesis failed (non-fatal): {e}")
             return ""
 
-    async def compute_cot_signals(self, session: AsyncSession) -> dict:
+    async def compute_cot_signals(self, session: Any) -> dict:
         """Menghitung posisi net COT secara deterministik."""
         from collections import defaultdict
 
-        from sqlalchemy import desc, select
-
+        macro_port = get_macro_data_port(session)
+        if macro_port is None:
+            return {}
         now_date = clock.now().date()
-        q = (
-            select(COTReport)
-            .where(COTReport.report_date <= now_date)
-            .order_by(COTReport.market_code, desc(COTReport.report_date))
-        )
-        reports = (await session.execute(q)).scalars().all()
+        reports = await macro_port.get_all_cot_reports_until(now_date)
 
         if not reports:
             return {}
@@ -287,26 +266,27 @@ class MacroPreprocessor:
         history_by_market = defaultdict(list)
         for r in reports:
             # Ambil hingga 52 minggu (1 tahun) data mingguan untuk rolling percentile standar institusional
-            if len(history_by_market[r.market_code]) < 52:
-                history_by_market[r.market_code].append(r)
+            m_code = r["market_code"]
+            if len(history_by_market[m_code]) < 52:
+                history_by_market[m_code].append(r)
 
         result = {}
         for m_code, reps in history_by_market.items():
             if not reps:
                 continue
 
-            reps.sort(key=lambda x: x.report_date)  # Chronological
+            reps.sort(key=lambda x: x["report_date"])  # Chronological
             latest = reps[-1]
 
-            asset_mgr_net = latest.asset_mgr_long - latest.asset_mgr_short
-            leveraged_net = latest.leveraged_long - latest.leveraged_short
+            asset_mgr_net = latest["asset_mgr_long"] - latest["asset_mgr_short"]
+            leveraged_net = latest["leveraged_long"] - latest["leveraged_short"]
 
-            total_lev = latest.leveraged_long + latest.leveraged_short
-            lev_long_pct = (latest.leveraged_long / total_lev * 100) if total_lev > 0 else 50.0
+            total_lev = latest["leveraged_long"] + latest["leveraged_short"]
+            lev_long_pct = (latest["leveraged_long"] / total_lev * 100) if total_lev > 0 else 50.0
 
             # 4wk avg (spesifik 4 minggu terakhir)
             recent_4wk = reps[-4:]
-            lev_nets_4wk = [r.leveraged_long - r.leveraged_short for r in recent_4wk]
+            lev_nets_4wk = [r["leveraged_long"] - r["leveraged_short"] for r in recent_4wk]
             lev_net_4wk_avg = sum(lev_nets_4wk) / len(lev_nets_4wk)
 
             # Trends dari 2 minggu terakhir
@@ -330,8 +310,8 @@ class MacroPreprocessor:
                 try:
                     all_pcts = [
                         (
-                            float(r.leveraged_long or 0)
-                            / (float(r.leveraged_long or 0) + float(r.leveraged_short or 0) or 1.0)
+                            float(r.get("leveraged_long") or 0)
+                            / (float(r.get("leveraged_long") or 0) + float(r.get("leveraged_short") or 0) or 1.0)
                             * 100.0
                         )
                         for r in reps
@@ -395,40 +375,43 @@ class MacroPreprocessor:
 
         return result
 
-    async def compute_surprise_summary(self, session: AsyncSession) -> dict:
+    async def compute_surprise_summary(self, session: Any) -> dict:
         """Mengagregasi sentimen kalender ekonomi (surprise score) secara deterministik dengan time decay & tier weighting."""
+        macro_port = get_macro_data_port(session)
+        if macro_port is None:
+            return {}
         two_weeks_ago = clock.now() - timedelta(days=14)
         now_dt = clock.now()
 
-        q = select(EconomicCalendar).where(
-            EconomicCalendar.event_time >= two_weeks_ago,
-            EconomicCalendar.event_time <= now_dt,
-            EconomicCalendar.surprise_score.is_not(None),
-        )
-        events = (await session.execute(q)).scalars().all()
+        events = [
+            e
+            for e in await macro_port.get_economic_calendar(start_time=two_weeks_ago, end_time=now_dt)
+            if e.get("surprise_score") is not None
+        ]
 
         if not events:
             return {}
 
         currency_scores = {}
         for e in events:
-            cur = e.currency
+            cur = e["currency"]
             if cur not in currency_scores:
                 currency_scores[cur] = 0.0
 
             # Exponential time decay (half-life ~ 4 days, fresh events dominate)
-            ev_time = clock.ensure_utc(e.event_time) if e.event_time else None
+            raw_ev_time = e.get("event_time")
+            ev_time = clock.ensure_utc(raw_ev_time) if raw_ev_time else None
             days_old = max(0.0, (now_dt - ev_time).total_seconds() / 86400.0) if ev_time else 0.0
             decay = max(0.20, 2.71828 ** (-days_old / 4.0))
 
             # Tiered impact weighting (High Tier-1 is 4.0x, Medium 1.5x, Low 0.5x)
             impact_weight = 1.5
-            if e.impact == "high":
+            if e.get("impact") == "high":
                 impact_weight = 4.0
-            elif e.impact == "low":
+            elif e.get("impact") == "low":
                 impact_weight = 0.5
 
-            currency_scores[cur] += float(e.surprise_score or 0.0) * impact_weight * decay
+            currency_scores[cur] += float(e.get("surprise_score") or 0.0) * impact_weight * decay
 
         result = {}
         for cur, score in currency_scores.items():
@@ -447,10 +430,11 @@ class MacroPreprocessor:
         return result
 
     async def run_all_and_save(
-        self, session: AsyncSession, symbols: Optional[list[str]] = None, timeframes: Optional[list[str]] = None
+        self, session: Any, symbols: Optional[list[str]] = None, timeframes: Optional[list[str]] = None
     ):
         """Menjalankan seluruh rutin pre-komputasi dan menyimpannya di DB (SystemConfig)."""
         logger.info("Running Macro pre-computations...")
+        data_port = get_analysis_data_port(session)
 
         # Periksa apakah data COT berubah sejak pra-komputasi terakhir
         should_recompute_cot = await self._should_recompute_cot(session)
@@ -468,21 +452,16 @@ class MacroPreprocessor:
                 cot = {}
         else:
             # Gunakan ulang sinyal COT dari komputasi sebelumnya
-            existing_cfg = (
-                (
-                    await session.execute(
-                        select(SystemConfig).where(
-                            SystemConfig.key.in_(["llm_preprocessed_latest", "gemini_preprocessed_latest"])
-                        )
-                    )
-                )
-                .scalars()
-                .first()
-            )
+            existing_val = None
+            if data_port is not None:
+                for cfg_key in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
+                    existing_val = await data_port.get_system_config(cfg_key)
+                    if existing_val:
+                        break
             existing_data = {}
-            if existing_cfg and existing_cfg.value:
+            if existing_val:
                 try:
-                    existing_data = json.loads(existing_cfg.value)
+                    existing_data = json.loads(existing_val)
                 except Exception:
                     pass
             cot = existing_data.get("cot_signals", {})
@@ -500,21 +479,16 @@ class MacroPreprocessor:
                 logger.error(f"Macro pre-computation (Surprise) failed: {e}")
                 surprises = {}
         else:
-            existing_cfg = (
-                (
-                    await session.execute(
-                        select(SystemConfig).where(
-                            SystemConfig.key.in_(["llm_preprocessed_latest", "gemini_preprocessed_latest"])
-                        )
-                    )
-                )
-                .scalars()
-                .first()
-            )
+            existing_val = None
+            if data_port is not None:
+                for cfg_key in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
+                    existing_val = await data_port.get_system_config(cfg_key)
+                    if existing_val:
+                        break
             existing_data = {}
-            if existing_cfg and existing_cfg.value:
+            if existing_val:
                 try:
-                    existing_data = json.loads(existing_cfg.value)
+                    existing_data = json.loads(existing_val)
                 except Exception:
                     pass
             surprises = existing_data.get("surprise_summary", {})
@@ -544,83 +518,63 @@ class MacroPreprocessor:
         if clock.is_simulated():
             return
         payload_str = json.dumps(combined)
-        for key in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
-            cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
-            if cfg:
-                cfg.value = payload_str
-            else:
-                session.add(SystemConfig(key=key, value=payload_str))
-        await session.commit()
+        if data_port is not None:
+            for key in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
+                await data_port.set_system_config(key, payload_str)
         logger.info("Macro pre-computations saved.")
 
-    async def _should_recompute_cot(self, session: AsyncSession) -> bool:
+    async def _should_recompute_cot(self, session: Any) -> bool:
         """Cek apakah data COT ter-update sejak pre-komputasi terakhir."""
+        macro_port = get_macro_data_port(session)
+        data_port = get_analysis_data_port(session)
         now_date = clock.now().date()
-        latest_cot_date = (
-            await session.execute(select(func.max(COTReport.report_date)).where(COTReport.report_date <= now_date))
-        ).scalar_one_or_none()
+        latest_cot_date = await macro_port.get_max_cot_report_date(now_date) if macro_port is not None else None
 
         if not latest_cot_date:
             return True
 
-        latest_date_str = str(latest_cot_date.date())
+        latest_date_str = str(latest_cot_date.date() if hasattr(latest_cot_date, "date") else latest_cot_date)
         should_recompute = False
 
         for last_precompute_key in ("cot_last_report_date", "gemini_cot_last_report_date"):
-            last_cfg = (
-                await session.execute(select(SystemConfig).where(SystemConfig.key == last_precompute_key))
-            ).scalar_one_or_none()
+            last_val = await data_port.get_system_config(last_precompute_key) if data_port is not None else None
 
-            if not last_cfg or not last_cfg.value or last_cfg.value != latest_date_str:
+            if not last_val or last_val != latest_date_str:
                 should_recompute = True
-                if not last_cfg:
-                    session.add(SystemConfig(key=last_precompute_key, value=latest_date_str))
-                else:
-                    last_cfg.value = latest_date_str
+                if data_port is not None and not clock.is_simulated():
+                    await data_port.set_system_config(last_precompute_key, latest_date_str)
 
-        if should_recompute and not clock.is_simulated():
-            await session.commit()
-            return True
+        return bool(should_recompute and not clock.is_simulated())
 
-        return False
-
-    async def _should_recompute_surprise(self, session: AsyncSession) -> bool:
+    async def _should_recompute_surprise(self, session: Any) -> bool:
         """Cek apakah terdapat data surprise ekonomi baru sejak pre-komputasi terakhir (tanpa commit prematur)."""
+        data_port = get_analysis_data_port(session)
+        macro_port = get_macro_data_port(session)
         primary_key = "surprise_last_recompute"
-        last_cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == primary_key))
-        ).scalar_one_or_none()
+        last_val = await data_port.get_system_config(primary_key) if data_port is not None else None
 
-        if not last_cfg or not last_cfg.value:
+        if not last_val:
             return True
 
-        last_time = datetime.fromisoformat(last_cfg.value)
+        last_time = datetime.fromisoformat(last_val)
         if last_time.tzinfo is None:
             last_time = last_time.replace(tzinfo=timezone.utc)
 
         now_dt = clock.now()
         new_surprises = (
-            await session.execute(
-                select(func.count(EconomicCalendar.id))
-                .where(EconomicCalendar.fetched_at > last_time)
-                .where(EconomicCalendar.event_time <= now_dt)
-                .where(EconomicCalendar.surprise_score.is_not(None))
-            )
-        ).scalar_one_or_none() or 0
+            await macro_port.count_new_surprise_events_since(last_time, now_dt) if macro_port is not None else 0
+        )
 
         return new_surprises > 0
 
-    async def _mark_surprise_recomputed(self, session: AsyncSession, now_str: str) -> None:
+    async def _mark_surprise_recomputed(self, session: Any, now_str: str) -> None:
         """Memperbarui penanda waktu setelah komputasi surprise sukses."""
         if clock.is_simulated():
             return
-        for k in ("surprise_last_recompute", "gemini_surprise_last_recompute"):
-            cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == k))).scalar_one_or_none()
-            if cfg:
-                cfg.value = now_str
-            else:
-                session.add(SystemConfig(key=k, value=now_str))
-        await session.commit()
+        data_port = get_analysis_data_port(session)
+        if data_port is not None:
+            for k in ("surprise_last_recompute", "gemini_surprise_last_recompute"):
+                await data_port.set_system_config(k, now_str)
 
 
 # Backward compatibility alias

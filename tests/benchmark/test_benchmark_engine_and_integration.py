@@ -407,7 +407,7 @@ def test_api_get_compare_task_benchmarks(test_client):
 
 
 def test_benchmark_result_columns():
-    from monika.application.benchmark.db_models import BenchmarkResult
+    from monika.infrastructure.database.domain_models.benchmark import BenchmarkResult
 
     cols = [c.name for c in BenchmarkResult.__table__.columns]
     assert "cached_tokens" in cols

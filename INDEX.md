@@ -3494,6 +3494,69 @@
 #### `__init__.py` - *Monika Domain Ports & Interfaces.*
 - **Path**: [`src/monika/domain/ports/__init__.py`](src/monika/domain/ports/__init__.py)
 
+#### `analysis_repository.py` - *Domain port for analysis market structure, OHLCV, indicators, and paper/strategy persistence.*
+- **Path**: [`src/monika/domain/ports/analysis_repository.py`](src/monika/domain/ports/analysis_repository.py)
+- **Classes**:
+  - `class AnalysisDataPort(Protocol)`: Pure domain repository port for analysis calculators, strategies, and validators.
+    - `async get_ohlcv_bars(symbol: str, timeframe: str, limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_latest_indicator(symbol: str, timeframe: Optional[str], indicator_name: str, ...) -> Optional[Dict[str, Any]]`
+    - `async get_latest_indicators_batch(symbol: str, timeframe: Optional[str], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_analysis_by_id(analysis_id: int) -> Optional[Dict[str, Any]]`
+    - `async get_smc_zones(symbol: str, timeframe: Optional[str], limit: int, ...) -> Dict[str, List[Dict[str, Any]]]`
+    - `async get_paper_trades(symbol: Optional[str], status: Optional[str], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_trade_outcomes(symbol: Optional[str], limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_latest_swing_point(symbol: str, swing_type_like: str, as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async get_recent_analyses(symbol: Optional[str], limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_user_preference(key: str) -> Optional[str]`
+    - `async get_system_config(key: str) -> Optional[str]`
+    - `async list_system_configs_by_prefix(prefix: str, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async set_system_config(key: str, value: str) -> None`
+    - `async upsert_system_config(key: str, value: str) -> None`
+    - `async delete_system_config(key: str) -> None`
+    - `async get_ohlcv_bars_window(symbol: str, timeframe: Optional[str], start_time: Optional[datetime], ...) -> List[Dict[str, Any]]`
+    - `async get_indicator_history(symbol: str, timeframe: str, indicator_name: str, ...) -> List[Dict[str, Any]]`
+    - `async get_active_smc_zones(symbol: str, timeframes: Sequence[str], as_of: Optional[datetime], ...) -> Dict[str, List[Dict[str, Any]]]`
+    - `async get_sr_zones(symbol: str, timeframes: Sequence[str], as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_liquidity_zones(symbol: str, timeframes: Sequence[str], as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_swing_points(symbol: str, timeframe: Optional[str], timeframes: Optional[Sequence[str]], ...) -> List[Dict[str, Any]]`
+    - `async get_latest_pattern_screening(symbol: str, as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async resolve_chart_workspace_config(symbol: str) -> Dict[str, Any]`
+    - `async get_latest_fundamental_brief(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async create_fundamental_brief(payload: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_latest_news_digest(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async get_recent_news_items(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_latest_telegram_user_message() -> Optional[str]`
+    - `async get_closed_trades_with_analyses(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_closed_positions(symbol: Optional[str], as_of: Optional[datetime], limit: int) -> List[Dict[str, Any]]`
+    - `async get_open_positions(limit: int) -> List[Dict[str, Any]]`
+    - `async get_trade_or_position_for_counterfactual(trade_id: int) -> Dict[str, Any]`
+    - `async save_pattern_screening_cache(payload: Dict[str, Any]) -> None`
+    - `async get_latest_fundamental_brief_entity(since: Optional[datetime]) -> Optional[Any]`
+    - `async delete_fundamental_brief_by_id(brief_id: int) -> None`
+    - `async get_active_user_market_intel(now_dt: datetime) -> List[Dict[str, Any]]`
+    - `async get_latest_asset_analysis_entity(symbol: str, since: Optional[datetime]) -> Optional[Any]`
+    - `async create_asset_analysis_entity(payload: Dict[str, Any]) -> Any`
+    - `async get_paper_trade_by_analysis_id(analysis_id: int) -> Optional[Dict[str, Any]]`
+    - `async log_prescreen_decision(symbol: str, decision: str, reason: str, ...) -> None`
+- **Top-Level Functions**:
+  - `register_analysis_data_port_factory(factory: Any) -> None`
+  - `get_analysis_data_port(session: Any) -> Optional[AnalysisDataPort]`
+  - `get_analysis_port_registry_state() -> Dict[str, Any]`
+
+#### `benchmark_repository.py` - *Domain port for benchmark runs, tasks, and evaluation results persistence.*
+- **Path**: [`src/monika/domain/ports/benchmark_repository.py`](src/monika/domain/ports/benchmark_repository.py)
+- **Classes**:
+  - `class BenchmarkRepositoryPort(Protocol)`: Pure domain port replacing direct benchmark/db_models.py SQLAlchemy usage.
+    - `async create_benchmark_run(payload: Dict[str, Any]) -> str`
+    - `async update_benchmark_run(run_id: str, updates: Dict[str, Any]) -> None`
+    - `async get_benchmark_run(run_id: str, as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async list_benchmark_runs(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async save_benchmark_result(payload: Dict[str, Any]) -> None`
+    - `async get_benchmark_results(run_id: str, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+- **Top-Level Functions**:
+  - `register_benchmark_repository_port_factory(factory: Any) -> None`
+  - `get_benchmark_repository_port(session: Any) -> Optional[BenchmarkRepositoryPort]`
+
 #### `event_publisher.py` - *Domain Event Publisher Port.*
 - **Path**: [`src/monika/domain/ports/event_publisher.py`](src/monika/domain/ports/event_publisher.py)
 - **Classes**:
@@ -3569,6 +3632,45 @@
   - `register_prompt_role_compiler(fn: Optional[PromptRoleCompilerFn]) -> None`
   - `get_prompt_role_compiler() -> Optional[PromptRoleCompilerFn]`
 
+#### `macro_data_port.py` - *Domain port for macroeconomic, sentiment, calendar, and brief data queries.*
+- **Path**: [`src/monika/domain/ports/macro_data_port.py`](src/monika/domain/ports/macro_data_port.py)
+- **Classes**:
+  - `class MacroDataPort(Protocol)`: Pure domain port for macro rates, yields, VIX, DXY, COT, FedWatch, calendar, and news.
+    - `async get_interest_rates(currencies: Optional[List[str]], as_of: Optional[Any], bank: Optional[str]) -> List[Dict[str, Any]]`
+    - `async get_treasury_yields(limit: int, as_of: Optional[Any], tenor: Optional[str], ...) -> List[Dict[str, Any]]`
+    - `async get_latest_vix(as_of: Optional[Any]) -> Optional[Dict[str, Any]]`
+    - `async get_latest_dxy(limit: int, as_of: Optional[Any]) -> List[Dict[str, Any]]`
+    - `async get_cot_reports(cot_code: str, limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_fedwatch_probabilities(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_news_digests(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_economic_calendar(start_time: Optional[datetime], end_time: Optional[datetime], as_of: Optional[datetime], ...) -> List[Dict[str, Any]]`
+    - `async get_unscored_economic_events() -> List[Dict[str, Any]]`
+    - `async update_economic_surprise_score(event_id: int, surprise_score: float) -> None`
+    - `async get_central_bank_documents(bank: str, doc_type: Optional[str], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_macro_liquidity_metrics(metric_types: List[str], limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_macro_indicators(country: Optional[str], indicator_names: Optional[List[str]], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_latest_fundamental_brief(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async get_economic_report_decompositions(report_type: str, period: str, country: Optional[str]) -> List[Dict[str, Any]]`
+    - `async get_news_items_window(start_time: Optional[datetime], end_time: Optional[datetime], limit: Optional[int], ...) -> List[Dict[str, Any]]`
+    - `async get_unclassified_news_items(since: datetime, end_time: datetime, limit: int) -> List[Any]`
+    - `async count_news_items_by_impact(since: Optional[datetime], end_time: Optional[datetime], impact: Optional[str], ...) -> int`
+    - `async get_recent_breaking_news_items(since: datetime, exclude_id: Optional[int]) -> List[Dict[str, Any]]`
+    - `async get_latest_breaking_news_item() -> Optional[Dict[str, Any]]`
+    - `async get_latest_news_digest_row(since: Optional[datetime], end_time: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async delete_old_news_digests(cutoff: datetime) -> None`
+    - `async get_treasury_yield_values(tenors: List[str], limit: int) -> List[float]`
+    - `async get_recent_classified_news_titles(since: datetime, end_time: datetime) -> List[str]`
+    - `async save_news_digest_slice(payload: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_news_digest_slices(since: datetime, end_time: datetime) -> List[Dict[str, Any]]`
+    - `async save_news_digest(payload: Dict[str, Any]) -> None`
+    - `async count_high_impact_news_since(since: datetime, end_time: datetime, currency: str) -> int`
+    - `async get_all_cot_reports_until(as_of: Any) -> List[Dict[str, Any]]`
+    - `async get_max_cot_report_date(as_of: Any) -> Optional[Any]`
+    - `async count_new_surprise_events_since(last_time: datetime, end_time: datetime) -> int`
+- **Top-Level Functions**:
+  - `register_macro_data_port_factory(factory: Any) -> None`
+  - `get_macro_data_port(session: Any) -> Optional[MacroDataPort]`
+
 #### `market_data.py` - *Domain Market Data Port.*
 - **Path**: [`src/monika/domain/ports/market_data.py`](src/monika/domain/ports/market_data.py)
 - **Classes**:
@@ -3599,6 +3701,49 @@
   - `get_mcp_tool_guardrail_factory() -> Optional[Callable[[Dict[str, Any]], McpGuardrailPort]]`
   - `register_mcp_quant_intel_handlers(handlers: Optional[QuantIntelHandlers]) -> None`
   - `get_mcp_quant_intel_handlers() -> Optional[QuantIntelHandlers]`
+
+#### `memory_store_port.py` - *Domain port for episodic memory, decision reflections, and chronicle persistence.*
+- **Path**: [`src/monika/domain/ports/memory_store_port.py`](src/monika/domain/ports/memory_store_port.py)
+- **Classes**:
+  - `class MemoryStorePort(Protocol)`: Pure domain port for DecisionReflection, MarketChronicle, and learned rule persistence.
+    - `async get_recent_reflections(symbol: Optional[str], status: Optional[str], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_market_chronicles(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_playbook_rule_attributions(symbol: Optional[str], limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async upsert_playbook_rule_attribution(payload: Dict[str, Any]) -> None`
+    - `async save_candidate_lesson(payload: Dict[str, Any]) -> Optional[int]`
+    - `async create_decision_reflection(payload: Dict[str, Any]) -> Optional[int]`
+    - `async get_aged_activity_logs(cutoff: datetime) -> List[Dict[str, Any]]`
+    - `async finalize_compressed_activity_logs() -> None`
+    - `async get_candidate_lessons(statuses: Optional[List[str]], limit: int) -> List[Dict[str, Any]]`
+    - `async curate_playbook_rules(now: datetime, similarity_fn: Any) -> Dict[str, int]`
+    - `async log_activity(payload: Dict[str, Any]) -> None`
+    - `async get_chronicle_curation_inputs(cutoff_date: datetime) -> Dict[str, List[Dict[str, Any]]]`
+    - `async apply_chronicle_curation() -> Dict[str, int]`
+    - `async list_chronicles() -> List[Dict[str, Any]]`
+    - `async create_chronicle_entry(payload: Dict[str, Any]) -> Dict[str, Any]`
+    - `async auto_resolve_tactical_chronicles() -> None`
+    - `async get_recent_regime_shift_headline(since: datetime) -> Optional[str]`
+    - `async upsert_verified_regimes(regimes: List[Dict[str, Any]], now: datetime) -> int`
+    - `async seed_historical_chronicles(items: List[Dict[str, Any]], now: datetime) -> int`
+    - `async count_chronicles() -> int`
+    - `async update_candidate_lesson(cand_id: int, updates: Dict[str, Any]) -> None`
+    - `async record_playbook_rule_outcome_db() -> Dict[str, Any]`
+    - `async get_reflection_by_id(reflection_id: int) -> Optional[Dict[str, Any]]`
+    - `async update_reflection(reflection_id: int, updates: Dict[str, Any], label: str) -> None`
+    - `async get_pending_reflection_by_analysis(analysis_id: int) -> Optional[Dict[str, Any]]`
+    - `async get_pending_whatifs(cutoff: datetime) -> List[Dict[str, Any]]`
+    - `async get_resolved_reflections_with_regime(symbol: Optional[str], limit: int) -> List[Dict[str, Any]]`
+    - `is_postgres_session() -> bool`
+    - `async detect_pgvector() -> bool`
+    - `async query_symbol_precedents(clean_sym: str, limit: int, regime: Optional[str], ...) -> List[Dict[str, Any]]`
+    - `async query_search_sparse_and_dense(query: str, limit: int, query_vector: Optional[List[float]], ...) -> Dict[str, List[Dict[str, Any]]]`
+    - `async query_symbol_precedents_candidates(clean_sym: str, query_vector: Optional[List[float]], as_of: Optional[datetime]) -> Dict[str, List[Dict[str, Any]]]`
+    - `async index_reflection_fts(reflection_id: int, custom_text: Optional[str]) -> bool`
+    - `async update_reflection_outcome_db(reflection_id: int, outcome_data: Dict[str, Any]) -> bool`
+    - `async get_activity_logs_by_category(category: str, limit: int) -> List[Dict[str, Any]]`
+- **Top-Level Functions**:
+  - `register_memory_store_port_factory(factory: Any) -> None`
+  - `get_memory_store_port(session: Any) -> Optional[MemoryStorePort]`
 
 #### `notifier.py` - *Domain Notifier Port.*
 - **Path**: [`src/monika/domain/ports/notifier.py`](src/monika/domain/ports/notifier.py)
@@ -3791,6 +3936,89 @@
   - `get_default_playbook_catalog_repository() -> Any`: Return registered PlaybookCatalogPort implementation or None.
   - `register_audit_ledger(factory: Any) -> None`: Register cryptographic audit ledger factory or instance from infrastructure layer.
   - `get_default_audit_ledger() -> Any`: Resolve default AuditLedgerPort instance or None.
+
+#### `runtime_ports.py` - *Domain runtime ports for LLM client creation, ML forecasting, prompt caching, and structured fallback.*
+- **Path**: [`src/monika/domain/ports/runtime_ports.py`](src/monika/domain/ports/runtime_ports.py)
+- **Classes**:
+  - `class PromptCapacityTier(str, Enum)`: Capacity-aware system prompt compilation tiers across model sizes.
+- **Top-Level Functions**:
+  - `register_llm_client_factory(fn: Callable[..., Any]) -> None`
+  - `get_llm_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
+  - `register_create_client_factory(fn: Callable[..., Any]) -> None`
+  - `create_llm_client() -> Any`
+  - `register_timesfm_engine_factory(fn: Callable[[], Any]) -> None`
+  - `get_timesfm_engine() -> Any`
+  - `register_cache_breakpoint_padder(fn: Callable[..., str]) -> None`
+  - `pad_system_prompt_to_threshold(text: str, task_role: str) -> str`
+  - `register_json_extractor(fn: Callable[[str], Any]) -> None`
+  - `extract_and_parse_json(text: str) -> Any`
+  - `register_structured_fallback_runner(fn: Callable[..., Any]) -> None`
+  - `get_structured_fallback_runner() -> Optional[Callable[..., Any]]`
+  - `register_validated_json_repair(fn: Callable[..., Any]) -> None`
+  - `async invoke_validated_json_with_repair() -> Any`
+  - `register_db_session_scope_factory(fn: Callable[[], Any]) -> None`
+  - `get_db_session_scope() -> Any`
+  - `register_safe_commit_fn(fn: Callable[..., Any]) -> None`
+  - `async commit_session(session: Any) -> None`: Commit a session via registered safe_commit or session.commit().
+  - `register_ensure_tables_fn(fn: Callable[..., Any]) -> None`
+  - `async ensure_db_tables() -> None`
+  - `register_check_db_connectivity_fn(fn: Callable[..., Any]) -> None`
+  - `async check_db_connectivity() -> None`
+  - `register_provider_capability_ports() -> None`
+  - `get_model_capabilities() -> Any`
+  - `validate_role_token_headroom() -> Any`
+  - `resolve_effective_max_tokens() -> Any`
+  - `make_role_config() -> Any`
+  - `get_candidate_models() -> List[Any]`
+  - `get_tier_models() -> List[Any]`
+  - `get_router_matrix() -> Dict[str, Any]`
+  - `register_prompt_ports() -> None`
+  - `get_universal_execution_discipline() -> str`
+  - `estimate_tokens(text: str) -> int`
+  - `compress_prompt_bundle() -> Any`
+  - `create_prompt_compressor(settings: Optional[Dict[str, Any]]) -> Any`
+  - `resolve_prompt_capacity_tier() -> PromptCapacityTier`
+  - `filter_tool_schemas_for_capacity() -> Any`
+  - `register_execution_runtime_ports() -> None`
+  - `get_trading_event_store() -> Any`
+  - `create_order_request() -> Any`
+  - `create_simulated_broker_adapter() -> Any`
+  - `get_pip_size(symbol: str) -> float`
+  - `register_extended_prompt_and_db_ports() -> None`
+  - `truncate_to_budget(text: str, max_tokens: int) -> str`
+  - `get_model_discipline() -> Any`
+  - `create_tiered_system_prompt() -> Any`
+  - `create_instruction_budgeter() -> Any`
+  - `get_instruction_budgeter_cls() -> Any`
+  - `get_adaptive_thinking_allocator() -> Any`
+  - `get_cache_breakpoint_manager() -> Any`
+  - `get_read_session_scope() -> Any`
+  - `get_write_session_scope() -> Any`
+  - `get_harness_experience_repo(session: Any) -> Any`
+  - `register_compile_system_prompt_capacity_fn(fn: Callable[..., Any]) -> None`
+  - `register_strip_cache_anchor_fn(fn: Callable[..., str]) -> None`
+  - `compile_system_prompt_for_capacity() -> Any`
+  - `strip_cache_anchor_padding(text: str) -> str`
+  - `register_embedding_fn(fn: Callable[..., Any]) -> None`
+  - `async generate_gemini_embedding() -> Any`
+  - `register_mt5_client_factory(fn: Callable[..., Any]) -> None`
+  - `create_mt5_client() -> Any`
+  - `register_prefetch_and_stage_ports() -> None`
+  - `async rollback_session(session: Any) -> None`
+  - `compress_tool_payload(data: Any) -> Any`
+  - `get_data_feed_circuit_breaker() -> Any`
+  - `resolve_task_client_or_fallback() -> Any`
+  - `async fetch_crypto_orderbook_snapshot(symbol: str) -> Any`
+  - `async get_sovereign_yield_spreads(session: Any) -> Any`
+  - `async fetch_gold_physical_radar() -> Any`
+  - `async get_brent_crude_price() -> Any`
+  - `get_cost_tracker_cls() -> Any`
+  - `get_quantized_thinking_allocator_cls() -> Any`
+  - `build_tiered_prompt() -> Any`
+  - `register_stage_extra_ports() -> None`
+  - `clamp_thinking_budget_to_answer_room(target_budget: int) -> int`
+  - `get_claude_rate_limiter_cls() -> Any`
+  - `get_prompt_compressor_factory() -> Any`
 
 #### `sandbox_port.py` - *Domain Port Protocols for Sandboxed Container & Runtime Execution.*
 - **Path**: [`src/monika/domain/ports/sandbox_port.py`](src/monika/domain/ports/sandbox_port.py)
@@ -5182,7 +5410,7 @@
 - **Classes**:
   - `class AnalysisPipelinePlugin(TradingPlugin, ABC)`: Abstract Base Class for full Analysis Cycle / Trading Style Plugins.
     - `__init__()`
-    - `async execute_analysis_cycle(session: AsyncSession, asset_universe: List[str], forced: bool) -> List[TradeProposal]` - *Executes a complete market analysis cycle for the given asset universe.*
+    - `async execute_analysis_cycle(session: Any, asset_universe: List[str], forced: bool) -> List[TradeProposal]` - *Executes a complete market analysis cycle for the given asset universe.*
     - `get_pipeline_telemetry() -> Dict[str, Any]` - *Returns pipeline-specific telemetry and performance metrics for the dashboard.*
 
 #### `scenario_tree.py` - *DAG-based Scenario Tree for Multi-Hypothesis Trading Analysis.*
@@ -5412,7 +5640,7 @@
 #### `adjustment_validator.py`
 - **Path**: [`src/monika/application/analysis/debate/adjustment_validator.py`](src/monika/application/analysis/debate/adjustment_validator.py)
 - **Top-Level Functions**:
-  - `async validate_and_apply_judge_adjustments(session: AsyncSession, ana: AssetAnalysis, verdict: dict, ...) -> tuple[bool, str]`: Re-validasi SL/TP/entry hasil adjustment Investment Judge terhadap aturan
+  - `async validate_and_apply_judge_adjustments(session: Any, ana: Any, verdict: dict, ...) -> tuple[bool, str]`: Re-validasi SL/TP/entry hasil adjustment Investment Judge terhadap aturan
 
 #### `aggressive_risk_llm.py`
 - **Path**: [`src/monika/application/analysis/debate/aggressive_risk_llm.py`](src/monika/application/analysis/debate/aggressive_risk_llm.py)
@@ -5467,7 +5695,7 @@
 #### `fact_sheet.py`
 - **Path**: [`src/monika/application/analysis/debate/fact_sheet.py`](src/monika/application/analysis/debate/fact_sheet.py)
 - **Top-Level Functions**:
-  - `async build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str, Any]`: Build a deterministically verified fact sheet for the debate node.
+  - `async build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]`: Build a deterministically verified fact sheet for the debate node.
 
 #### `investment_judge.py`
 - **Path**: [`src/monika/application/analysis/debate/investment_judge.py`](src/monika/application/analysis/debate/investment_judge.py)
@@ -5611,7 +5839,7 @@
 - **Path**: [`src/monika/application/analysis/memory/alpha_calculator.py`](src/monika/application/analysis/memory/alpha_calculator.py)
 - **Classes**:
   - `class AlphaCalculator`: Kalkulator untuk menghitung Alpha (Return Asset vs Benchmark).
-    - `__init__(session: AsyncSession)`
+    - `__init__(session: Any)`
     - `async get_benchmark_return(benchmark_name: str, entry_time: datetime, exit_time: datetime, ...) -> float` - *Mendapatkan return benchmark antara entry_time dan exit_time dalam persentase.*
     - `async calculate_alpha(symbol: str, direction: str, entry_time: datetime, ...) -> dict` - *Menghitung alpha untuk trade yang telah close.*
 
@@ -5637,42 +5865,42 @@
   - `class WeeklyConsolidationOutput(BaseModel)`
   - `class ChronicleCurator`: Agentic Curator for weekly macro memory consolidation.
     - `__init__(settings: Optional[Dict[str, Any]])`
-    - `async consolidate_matured_tactical_events(session: AsyncSession, force: bool) -> Dict[str, Any]` - *Executes weekly cognitive consolidation on Monday mornings:*
+    - `async consolidate_matured_tactical_events(session: Any, force: bool) -> Dict[str, Any]` - *Executes weekly cognitive consolidation on Monday mornings:*
 
 #### `chronicle_writer.py`
 - **Path**: [`src/monika/application/analysis/memory/chronicle_writer.py`](src/monika/application/analysis/memory/chronicle_writer.py)
 - **Classes**:
   - `class ChronicleWriter`: Auto-curator dan provider konteks Market Chronicle.
     - `__init__(settings: Optional[dict])`
-    - `async maybe_record_news_event(session: AsyncSession, news_item: NewsItem) -> Optional[MarketChronicle]` - *Evaluasi apakah news_item layak dicatat ke dalam MarketChronicle.*
-    - `async maybe_record_regime_shift(session: AsyncSession, brief: FundamentalBrief, prev_brief: Optional[FundamentalBrief]) -> Optional[MarketChronicle]` - *Mencatat perubahan regime makro atau sentimen risiko signifikan antar brief Stage 1*
-    - `async sync_macro_reality_from_file(session: AsyncSession, file_path: Optional[str]) -> int` - *Reads config/MACRO_REALITY.md (or specified file) and idempotently synchronizes*
-    - `async seed_historical_macro_milestones(session: AsyncSession) -> int` - *Seed comprehensive 2022-2026 macro milestones on cold start.*
-    - `async seed_bootstrap_chronicles_if_empty(session: AsyncSession) -> int` - *Seed initial structural macro anchors if the MarketChronicle table is empty.*
-    - `async get_chronicle_context(session: AsyncSession, days_back: int, limit: int) -> str` - *Mengambil ringkasan kronologi peristiwa makro penting untuk prompt LLM Stage 1 dan Stage 2.*
-    - `async get_chronicle_for_symbol(session: AsyncSession, symbol: str, days_back: int, ...) -> str` - *Fetch ongoing and recent macro chronicles relevant to a specific currency pair/asset.*
-    - `async get_condensed_chronicle_bullets(session: AsyncSession, symbol: Optional[str], days_back: int, ...) -> str` - *Fetch ultra-compact (~120 token) bullet points of active structural macro events.*
-    - `async get_macro_state_summary(session: AsyncSession) -> str` - *Fetch ultra-compact 1-line tag of ongoing geopolitical & institutional macro states for Layer 1.*
-    - `async maintain_weekly_chronicle_consolidation(session: AsyncSession, force: bool, as_of: Optional[datetime]) -> Dict[str, Any]` - *Executes cognitive memory consolidation (Monday morning schedule):*
-    - `async maintain_chronicle_lifecycle(session: AsyncSession, as_of: Optional[datetime]) -> Dict[str, Any]` - *Routine maintenance lifecycle called by database cleanup (cleanup.py):*
+    - `async maybe_record_news_event(session: Any, news_item: Any) -> Optional[Any]` - *Evaluasi apakah news_item layak dicatat ke dalam MarketChronicle.*
+    - `async maybe_record_regime_shift(session: Any, brief: Any, prev_brief: Optional[Any]) -> Optional[Any]` - *Mencatat perubahan regime makro atau sentimen risiko signifikan antar brief Stage 1*
+    - `async sync_macro_reality_from_file(session: Any, file_path: Optional[str]) -> int` - *Reads config/MACRO_REALITY.md (or specified file) and idempotently synchronizes*
+    - `async seed_historical_macro_milestones(session: Any) -> int` - *Seed comprehensive 2022-2026 macro milestones on cold start.*
+    - `async seed_bootstrap_chronicles_if_empty(session: Any) -> int` - *Seed initial structural macro anchors if the MarketChronicle table is empty.*
+    - `async get_chronicle_context(session: Any, days_back: int, limit: int) -> str` - *Mengambil ringkasan kronologi peristiwa makro penting untuk prompt LLM Stage 1 dan Stage 2.*
+    - `async get_chronicle_for_symbol(session: Any, symbol: str, days_back: int, ...) -> str` - *Fetch ongoing and recent macro chronicles relevant to a specific currency pair/asset.*
+    - `async get_condensed_chronicle_bullets(session: Any, symbol: Optional[str], days_back: int, ...) -> str` - *Fetch ultra-compact (~120 token) bullet points of active structural macro events.*
+    - `async get_macro_state_summary(session: Any) -> str` - *Fetch ultra-compact 1-line tag of ongoing geopolitical & institutional macro states for Layer 1.*
+    - `async maintain_weekly_chronicle_consolidation(session: Any, force: bool, as_of: Optional[datetime]) -> Dict[str, Any]` - *Executes cognitive memory consolidation (Monday morning schedule):*
+    - `async maintain_chronicle_lifecycle(session: Any, as_of: Optional[datetime]) -> Dict[str, Any]` - *Routine maintenance lifecycle called by database cleanup (cleanup.py):*
 
 #### `counterfactual_simulator.py` - *Counterfactual Simulator for Strategy Playbooks.*
 - **Path**: [`src/monika/application/analysis/memory/counterfactual_simulator.py`](src/monika/application/analysis/memory/counterfactual_simulator.py)
 - **Classes**:
   - `class CounterfactualSimulator`: Validates candidate trading playbooks against historical trade setups
     - `__init__(settings: Optional[dict], lifecycle_manager: Optional[PlaybookLifecycleManager], ledger: Optional[PlaybookLedger])`
-    - `async simulate_candidate(session: AsyncSession, playbook_name: str, symbol: str, ...) -> Dict[str, Any]` - *Replays candidate playbook assumptions across historical setups.*
-    - `async simulate_single_trade_counterfactual(session: AsyncSession, trade_id: int, sl_pips_delta: float, ...) -> Dict[str, Any]` - *Simulate a counterfactual replay for a specific past trade with modified SL/TP or trailing stop parameters.*
-    - `async replay_portfolio_sizing(session: AsyncSession, target_risk_pct: float, baseline_risk_pct: float, ...) -> Dict[str, Any]` - *Simulate portfolio outcome if position sizing risk had been scaled.*
+    - `async simulate_candidate(session: Any, playbook_name: str, symbol: str, ...) -> Dict[str, Any]` - *Replays candidate playbook assumptions across historical setups.*
+    - `async simulate_single_trade_counterfactual(session: Any, trade_id: int, sl_pips_delta: float, ...) -> Dict[str, Any]` - *Simulate a counterfactual replay for a specific past trade with modified SL/TP or trailing stop parameters.*
+    - `async replay_portfolio_sizing(session: Any, target_risk_pct: float, baseline_risk_pct: float, ...) -> Dict[str, Any]` - *Simulate portfolio outcome if position sizing risk had been scaled.*
 
 #### `decision_log.py`
 - **Path**: [`src/monika/application/analysis/memory/decision_log.py`](src/monika/application/analysis/memory/decision_log.py)
 - **Classes**:
   - `class DecisionLogger`: Mencatat keputusan AI (Real dan Paper What-Ifs) ke tabel DecisionReflection.
-    - `async log_decision(session: AsyncSession, analysis_id: int, symbol: str, ...) -> Optional[int]` - *Mencatat keputusan Real Trade yang akan/sedang dieksekusi.*
-    - `async log_paper_whatif(session: AsyncSession, analysis_id: int, symbol: str, ...) -> Optional[int]` - *Mencatat keputusan yang TIDAK dieksekusi (Paper What-If).*
-    - `async get_recent_lessons(session: AsyncSession, symbol: str, limit: int) -> Dict` - *Mengambil refleksi/lessons terbaru untuk di-inject ke prompt. Real diprioritaskan.*
-    - `async get_global_lessons(session: AsyncSession, exclude_symbol: str, limit: int) -> list[dict]`
+    - `async log_decision(session: Any, analysis_id: int, symbol: str, ...) -> Optional[int]` - *Mencatat keputusan Real Trade yang akan/sedang dieksekusi.*
+    - `async log_paper_whatif(session: Any, analysis_id: int, symbol: str, ...) -> Optional[int]` - *Mencatat keputusan yang TIDAK dieksekusi (Paper What-If).*
+    - `async get_recent_lessons(session: Any, symbol: str, limit: int) -> Dict` - *Mengambil refleksi/lessons terbaru untuk di-inject ke prompt. Real diprioritaskan.*
+    - `async get_global_lessons(session: Any, exclude_symbol: str, limit: int) -> list[dict]`
 
 #### `failure_taxonomy.py`
 - **Path**: [`src/monika/application/analysis/memory/failure_taxonomy.py`](src/monika/application/analysis/memory/failure_taxonomy.py)
@@ -5702,8 +5930,8 @@
     - `is_expired(max_age_seconds: float) -> bool` - *Check if snapshot age exceeds cycle boundary TTL.*
   - `class FrozenSnapshotManager`: Singleton / Lifecycle Manager for FrozenMemorySnapshot.
     - `__init__(settings: Optional[dict])`
-    - `async get_snapshot(session: Optional[AsyncSession], force_refresh: bool, max_age_seconds: float) -> FrozenMemorySnapshot` - *Retrieve current active frozen snapshot or build a new one if missing/expired.*
-    - `async rehydrate(session: Optional[AsyncSession]) -> FrozenMemorySnapshot` - *Explicitly rehydrate snapshot at cycle boundary.*
+    - `async get_snapshot(session: Optional[Any], force_refresh: bool, max_age_seconds: float) -> FrozenMemorySnapshot` - *Retrieve current active frozen snapshot or build a new one if missing/expired.*
+    - `async rehydrate(session: Optional[Any]) -> FrozenMemorySnapshot` - *Explicitly rehydrate snapshot at cycle boundary.*
     - `get_instance(settings: Optional[dict]) -> 'FrozenSnapshotManager'`
     - `reset() -> None`
 - **Top-Level Functions**:
@@ -5714,13 +5942,13 @@
 - **Classes**:
   - `class LayeredMemoryManager`: Manages 4-layer memory hierarchy for optimal context efficiency.
     - `__init__(settings: Optional[dict])`
-    - `async get_frozen_snapshot(session: Optional[AsyncSession])` - *Retrieve frozen memory snapshot for prompt cache preservation.*
+    - `async get_frozen_snapshot(session: Optional[Any])` - *Retrieve frozen memory snapshot for prompt cache preservation.*
     - `get_identity() -> str` - *Layer 0: Permanent trading soul identity (100% cacheable, bedrock preserved).*
-    - `async get_stable_core_memory(session: Optional[AsyncSession]) -> str` - *Layer 1A: Stable curated memory (<=600 tok), invariant within cycle. 100% System Prompt cache-safe.*
-    - `async get_volatile_portfolio_memory(session: Optional[AsyncSession]) -> str` - *Layer 1B: Volatile portfolio heat & equity state (<=200 tok). Injected into User Message tail to protect Prefix Cache.*
-    - `async get_core_memory(session: Optional[AsyncSession]) -> str` - *Layer 1: Combined curated memory (<=800 tok). Maintained for backward compatibility.*
-    - `async get_symbol_memory(session: Optional[AsyncSession], symbol: str, regime: Optional[str]) -> str` - *Per-symbol episodic recall for Stage 2 (Layer 2 DB + FTS5 precedents).*
-    - `async get_macro_regime_memory(session: Optional[AsyncSession]) -> str` - *Dynamic macro regime state wrapped in isolated memory tags.*
+    - `async get_stable_core_memory(session: Optional[Any]) -> str` - *Layer 1A: Stable curated memory (<=600 tok), invariant within cycle. 100% System Prompt cache-safe.*
+    - `async get_volatile_portfolio_memory(session: Optional[Any]) -> str` - *Layer 1B: Volatile portfolio heat & equity state (<=200 tok). Injected into User Message tail to protect Prefix Cache.*
+    - `async get_core_memory(session: Optional[Any]) -> str` - *Layer 1: Combined curated memory (<=800 tok). Maintained for backward compatibility.*
+    - `async get_symbol_memory(session: Optional[Any], symbol: str, regime: Optional[str]) -> str` - *Per-symbol episodic recall for Stage 2 (Layer 2 DB + FTS5 precedents).*
+    - `async get_macro_regime_memory(session: Optional[Any]) -> str` - *Dynamic macro regime state wrapped in isolated memory tags.*
     - `async get_playbook_memory(symbol: str) -> str` - *Retrieve crystallized tactical playbook for symbol wrapped in isolated memory tags.*
 - **Top-Level Functions**:
   - `compute_ebbinghaus_retention(timestamp: Optional[datetime], stability_days: float, now_dt: Optional[datetime]) -> float`: Subsystem 6: Computes memory retention using the Ebbinghaus forgetting curve:
@@ -5740,7 +5968,7 @@
 #### `memory_compressor.py` - *Canonical Application Use-Case: Agent Activity Log Memory Compression.*
 - **Path**: [`src/monika/application/analysis/memory/memory_compressor.py`](src/monika/application/analysis/memory/memory_compressor.py)
 - **Top-Level Functions**:
-  - `async compress_agent_memory(session: AsyncSession, settings: Optional[dict]) -> None`: Compress ActivityLog entries older than 7 days in bounded chunks.
+  - `async compress_agent_memory(session: Any, settings: Optional[dict]) -> None`: Compress ActivityLog entries older than 7 days in bounded chunks.
 
 #### `memory_lifecycle_gc.py` - *Memory Lifecycle Garbage Collector & Compaction Engine.*
 - **Path**: [`src/monika/application/analysis/memory/memory_lifecycle_gc.py`](src/monika/application/analysis/memory/memory_lifecycle_gc.py)
@@ -5759,7 +5987,7 @@
 - **Path**: [`src/monika/application/analysis/memory/negative_constraint_generator.py`](src/monika/application/analysis/memory/negative_constraint_generator.py)
 - **Classes**:
   - `class NegativeConstraintGenerator`: Auto-generates negative reasoning constraints ("do NOT" invariants)
-    - `async generate_negative_constraints_from_losses(session: Optional[AsyncSession], symbol: str, current_regime: Optional[str], ...) -> List[str]` - *Extracts recent losses and reflections for `symbol` (or cross-asset if symbol has no history),*
+    - `async generate_negative_constraints_from_losses(session: Optional[Any], symbol: str, current_regime: Optional[str], ...) -> List[str]` - *Extracts recent losses and reflections for `symbol` (or cross-asset if symbol has no history),*
     - `format_for_prompt(constraints: List[str]) -> str` - *Formats list of constraints into a structured prompt section.*
 
 #### `outcome_linker.py`
@@ -5767,8 +5995,8 @@
 - **Classes**:
   - `class OutcomeLinker`: Menghubungkan outcome (real/hypothetical) dengan keputusan awal, lalu memicu refleksi.
     - `__init__(settings: Optional[dict])`
-    - `async process_closed_position(session: AsyncSession, analysis_id: int, pnl: float, ...)` - *Dipanggil saat trade benar-benar ditutup (Real/Paper Trade yang dieksekusi).*
-    - `async process_paper_whatifs(session: AsyncSession)` - *Job background/scheduler untuk me-resolve what-ifs yang sudah > 24 jam.*
+    - `async process_closed_position(session: Any, analysis_id: int, pnl: float, ...)` - *Dipanggil saat trade benar-benar ditutup (Real/Paper Trade yang dieksekusi).*
+    - `async process_paper_whatifs(session: Any)` - *Job background/scheduler untuk me-resolve what-ifs yang sudah > 24 jam.*
 
 #### `playbook_ledger.py`
 - **Path**: [`src/monika/application/analysis/memory/playbook_ledger.py`](src/monika/application/analysis/memory/playbook_ledger.py)
@@ -5863,15 +6091,15 @@
   - `class SessionSearchEngine`: Provides semantic, keyword, and recency-based precedent search directly against PostgreSQL.
     - `__init__(db_path: Optional[str])`
     - `compute_cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float` - *Compute cosine similarity between two dense vectors using NumPy SIMD.*
-    - `async get_symbol_precedents(symbol: str, limit: int, session: Optional[AsyncSession], ...) -> List[Dict[str, Any]]` - *Retrieves most recent decisive analysis sessions (real executions and what-ifs)*
-    - `async search(query: str, limit: int, session: Optional[AsyncSession], ...) -> List[Dict[str, Any]]` - *Searches past sessions matching query string directly in PostgreSQL with optional point-in-time safety.*
+    - `async get_symbol_precedents(symbol: str, limit: int, session: Optional[Any], ...) -> List[Dict[str, Any]]` - *Retrieves most recent decisive analysis sessions (real executions and what-ifs)*
+    - `async search(query: str, limit: int, session: Optional[Any], ...) -> List[Dict[str, Any]]` - *Searches past sessions matching query string directly in PostgreSQL with optional point-in-time safety.*
     - `async hybrid_search(query: str, symbol: Optional[str], query_vector: Optional[List[float]], ...) -> List[Dict[str, Any]]` - *Executes hybrid semantic search combining BM25 keyword matching and*
-    - `index_session()` - *No-op kept for backwards compatibility. Delegates to index_reflection if AsyncSession is provided.*
-    - `update_session_outcome() -> Any` - *No-op kept for backwards compatibility. Delegates to update_reflection_outcome if AsyncSession is provided.*
-    - `compute_precedent_hybrid_score(reflection: DecisionReflection, current_regime: Optional[str], setup_tokens: Optional[set[str]], ...) -> Dict[str, float]` - *SOTA Phase 4: Hybrid Multi-Factor Precedent Scoring.*
+    - `index_session()` - *No-op kept for backwards compatibility. Delegates to index_reflection if Any is provided.*
+    - `update_session_outcome() -> Any` - *No-op kept for backwards compatibility. Delegates to update_reflection_outcome if Any is provided.*
+    - `compute_precedent_hybrid_score(reflection: Any, current_regime: Optional[str], setup_tokens: Optional[set[str]], ...) -> Dict[str, float]` - *SOTA Phase 4: Hybrid Multi-Factor Precedent Scoring.*
     - `async get_symbol_precedents_hybrid(symbol: str, current_regime: Optional[str], setup_text: Optional[str], ...) -> List[Dict[str, Any]]` - *SOTA Phase 4 & Phase 2: Retrieves and re-ranks symbol precedents using multi-factor*
-    - `async index_reflection(session: AsyncSession, reflection_id: int, custom_text: Optional[str]) -> bool` - *Indexes or re-indexes a DecisionReflection record for PostgreSQL Full-Text Search.*
-    - `async update_reflection_outcome(session: AsyncSession, reflection_id: int, outcome_data: Dict[str, Any]) -> bool` - *Updates trade reflection outcome and re-indexes the search vector.*
+    - `async index_reflection(session: Any, reflection_id: int, custom_text: Optional[str]) -> bool` - *Indexes or re-indexes a DecisionReflection record for PostgreSQL Full-Text Search.*
+    - `async update_reflection_outcome(session: Any, reflection_id: int, outcome_data: Dict[str, Any]) -> bool` - *Updates trade reflection outcome and re-indexes the search vector.*
 
 #### `sharegpt_exporter.py` - *ShareGPT and OpenAI Fine-Tuning Trajectory Exporter.*
 - **Path**: [`src/monika/application/analysis/memory/sharegpt_exporter.py`](src/monika/application/analysis/memory/sharegpt_exporter.py)
@@ -5893,12 +6121,12 @@
     - `inspect_and_read(path: Union[Path, str]) -> str` - *Inspects existing skill file, records read, and returns current content.*
   - `class SkillCrystallizer`: Crystallizes empirical trading successes into reusable skill definitions.
     - `__init__(settings: Optional[dict])`
-    - `async evaluate_and_crystallize(session: AsyncSession, symbol: Optional[str]) -> List[Dict[str, Any]]` - *Scans resolved trades and reflections for recurring high-win-rate setups.*
+    - `async evaluate_and_crystallize(session: Any, symbol: Optional[str]) -> List[Dict[str, Any]]` - *Scans resolved trades and reflections for recurring high-win-rate setups.*
     - `get_crystallized_skills_for_symbol(symbol: str, skills_dir: Optional[Path]) -> List[str]` - *Returns filenames of active, non-deprecated crystallized skills matching target symbol.*
     - `is_skill_deprecated(skill_name: str, skills_dir: Optional[Path]) -> bool` - *Returns True if the specified skill is explicitly marked as deprecated.*
     - `deprecate_skill(skill_name: str, reason: str) -> bool` - *Marks a crystallized skill as deprecated on disk and invalidates cache.*
     - `async record_skill_attribution(session_or_skill: Any, skill_name: Optional[str], was_profitable: Optional[bool], ...) -> Dict[str, Any]` - *Tracks win-rate attribution for a crystallized skill in PostgreSQL SystemConfig.*
-    - `async curate_and_prune_skills(session: AsyncSession, min_eval_trades: int) -> List[Dict[str, Any]]` - *Evaluates all crystallized skills against recent DecisionReflections and PaperTradeRecords.*
+    - `async curate_and_prune_skills(session: Any, min_eval_trades: int) -> List[Dict[str, Any]]` - *Evaluates all crystallized skills against recent DecisionReflections and PaperTradeRecords.*
 
 #### `skill_curator.py`
 - **Path**: [`src/monika/application/analysis/memory/skill_curator.py`](src/monika/application/analysis/memory/skill_curator.py)
@@ -5906,10 +6134,10 @@
   - `class SkillCurator`: Autonomous idle playbook curator managing Active -> Stale -> Archived lifecycle.
     - `__init__(settings: Optional[dict], playbooks_dir: Optional[str])`
     - `calculate_similarity(text1: str, text2: str) -> float` - *Calculate normalized similarity ratio between two playbook condition texts.*
-    - `async curate_db_rules(session: AsyncSession) -> dict` - *Curate playbook_rule_attributions stored in the database.*
+    - `async curate_db_rules(session: Any) -> dict` - *Curate playbook_rule_attributions stored in the database.*
     - `extract_playbook_spec(content: str, filename: str) -> Tuple[str, str, str]` - *Extract (symbol, playbook_name, rule_text) from playbook content.*
     - `curate_files() -> dict` - *Curate playbook markdown files in playbooks_dir.*
-    - `async run_once(session: Optional[AsyncSession]) -> dict` - *Perform a single complete curation cycle on both DB and files asynchronously.*
+    - `async run_once(session: Optional[Any]) -> dict` - *Perform a single complete curation cycle on both DB and files asynchronously.*
     - `async run_background_loop(interval_seconds: int, session_factory: Optional[Any])` - *Periodic background task (every 24 hours).*
 
 #### `skill_evolution.py`
@@ -5918,7 +6146,7 @@
   - `class MicroPlaybookCompiler`: Compiles empirical trade reflections into executable micro-playbooks.
     - `__init__(settings: Optional[dict])`
     - `ensure_playbooks_dir() -> Path` - *Ensures playbooks directory exists.*
-    - `async evaluate_and_compile(session: AsyncSession, settings: Optional[dict], min_sample_size: int, ...) -> List[Dict[str, Any]]` - *Scans DecisionReflection and PaperTradeRecord to compile qualifying micro-playbooks.*
+    - `async evaluate_and_compile(session: Any, settings: Optional[dict], min_sample_size: int, ...) -> List[Dict[str, Any]]` - *Scans DecisionReflection and PaperTradeRecord to compile qualifying micro-playbooks.*
 
 #### `working_scratchpad.py` - *Provides an isolated working memory canvas where the LLM can record, verify, and update*
 - **Path**: [`src/monika/application/analysis/memory/working_scratchpad.py`](src/monika/application/analysis/memory/working_scratchpad.py)
@@ -5938,17 +6166,17 @@
 - **Classes**:
   - `class DigestSliceGenerator`: Generates rolling 2-hour news digest slices and assembles 12-hour macro context.
     - `__init__(settings: Optional[dict])`
-    - `async generate_slice(session: AsyncSession, period_start: datetime, period_end: datetime, ...) -> NewsDigestSlice` - *Generate snapshot 2 jam untuk rentang period_start s/d period_end.*
-    - `async assemble_12h_digest(session: AsyncSession, hours_back: int) -> Optional[str]` - *Menggabungkan slices dalam window hours_back (default 12 jam) menjadi satu digest komprehensif.*
+    - `async generate_slice(session: Any, period_start: datetime, period_end: datetime, ...) -> Any` - *Generate snapshot 2 jam untuk rentang period_start s/d period_end.*
+    - `async assemble_12h_digest(session: Any, hours_back: int) -> Optional[str]` - *Menggabungkan slices dalam window hours_back (default 12 jam) menjadi satu digest komprehensif.*
 
 #### `macro_preprocessor.py` - *Modul Macro Preprocessor.*
 - **Path**: [`src/monika/application/analysis/prefetch/macro_preprocessor.py`](src/monika/application/analysis/prefetch/macro_preprocessor.py)
 - **Classes**:
   - `class MacroPreprocessor`
     - `__init__(api_key: Optional[str], settings: Optional[dict])`
-    - `async compute_cot_signals(session: AsyncSession) -> dict` - *Menghitung posisi net COT secara deterministik.*
-    - `async compute_surprise_summary(session: AsyncSession) -> dict` - *Mengagregasi sentimen kalender ekonomi (surprise score) secara deterministik dengan time decay & tier weighting.*
-    - `async run_all_and_save(session: AsyncSession, symbols: Optional[list[str]], timeframes: Optional[list[str]])` - *Menjalankan seluruh rutin pre-komputasi dan menyimpannya di DB (SystemConfig).*
+    - `async compute_cot_signals(session: Any) -> dict` - *Menghitung posisi net COT secara deterministik.*
+    - `async compute_surprise_summary(session: Any) -> dict` - *Mengagregasi sentimen kalender ekonomi (surprise score) secara deterministik dengan time decay & tier weighting.*
+    - `async run_all_and_save(session: Any, symbols: Optional[list[str]], timeframes: Optional[list[str]])` - *Menjalankan seluruh rutin pre-komputasi dan menyimpannya di DB (SystemConfig).*
 - **Top-Level Functions**:
   - `clear_cache()`: Clear in-memory preprocessor cache upon breaking news or market shifts.
   - `clear_macro_cache()`: Invalidate all cached macro preprocessor outputs on breaking news.
@@ -5957,7 +6185,7 @@
 - **Path**: [`src/monika/application/analysis/prefetch/pipeline.py`](src/monika/application/analysis/prefetch/pipeline.py)
 - **Classes**:
   - `class PrefetchPipeline`: Unified prefetch pipeline facade for extracting macro, technical, and market context.
-    - `async get_market_context(symbol: str, session: Optional[AsyncSession], settings: Optional[dict[str, Any]]) -> dict[str, Any]` - *Fetch and bundle multi-timeframe market data and indicator state for a symbol.*
+    - `async get_market_context(symbol: str, session: Optional[Any], settings: Optional[dict[str, Any]]) -> dict[str, Any]` - *Fetch and bundle multi-timeframe market data and indicator state for a symbol.*
 
 #### `sentiment_aggregator.py`
 - **Path**: [`src/monika/application/analysis/prefetch/sentiment_aggregator.py`](src/monika/application/analysis/prefetch/sentiment_aggregator.py)
@@ -5970,7 +6198,7 @@
 - **Path**: [`src/monika/application/analysis/prefetch/stage1_prefetcher.py`](src/monika/application/analysis/prefetch/stage1_prefetcher.py)
 - **Classes**:
   - `class Stage1DataBundler`
-    - `__init__(session: AsyncSession, settings: dict)`
+    - `__init__(session: Any, settings: dict)`
     - `async prefetch_all_data() -> tuple[str, set[str], Dict[str, Any]]` - *Executes standard Stage 1 tools asynchronously and returns:*
 - **Top-Level Functions**:
   - `prune_stage1_tools(base_tools: list[dict[str, Any]], satisfied_tools: Union[set[str], frozenset[str]], mandatory_conclusion_tool: str) -> list[dict[str, Any]]`: Health-Aware Conditional Tool Pruning for Stage 1 Fundamental Analysis.
@@ -5979,7 +6207,7 @@
 - **Path**: [`src/monika/application/analysis/prefetch/stage2_prefetcher.py`](src/monika/application/analysis/prefetch/stage2_prefetcher.py)
 - **Classes**:
   - `class Stage2DataBundler`: Engine penyusun (bundler) data teknikal untuk 1 simbol ke dalam format teks tunggal.
-    - `__init__(session: AsyncSession, settings: Optional[dict], shared_global_cache: Optional[dict[str, Any]], ...)`
+    - `__init__(session: Any, settings: Optional[dict], shared_global_cache: Optional[dict[str, Any]], ...)`
     - `get_symbol_precision(symbol: str) -> int` - *Determines price precision dynamically using canonical InstrumentSpec SSOT.*
     - `async fetch_bundle(symbol: str, cot_code: Optional[str], read_only: Optional[bool]) -> tuple[str, dict]` - *Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total.*
 
@@ -5995,7 +6223,7 @@
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/classification.py`](src/monika/application/analysis/prefetch/news_digest/classification.py)
 - **Classes**:
   - `class NewsClassificationMixin(_NewsDigestMixinBase)`: Mixin providing unscored news classification lifecycle.
-    - `async classify_unscored_news(session: AsyncSession, hours_back: int) -> int`
+    - `async classify_unscored_news(session: Any, hours_back: int) -> int`
 - **Top-Level Functions**:
   - `get_news_classification_lock() -> asyncio.Lock`: Return the event-loop-scoped lock serializing classify_unscored_news passes.
 
@@ -6006,8 +6234,8 @@
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/generation.py`](src/monika/application/analysis/prefetch/news_digest/generation.py)
 - **Classes**:
   - `class NewsDigestGenerationMixin(_NewsDigestMixinBase)`: Mixin providing digest generation, currency signal synthesis, and cache operations.
-    - `async create_news_digest(session: AsyncSession, hours_back: int) -> Optional[str]`
-    - `async get_latest_digest(session: AsyncSession, hours_back: int) -> Optional[str]` - *Mengambil rangkuman berita (digest) terbaru dari DB (cache read).*
+    - `async create_news_digest(session: Any, hours_back: int) -> Optional[str]`
+    - `async get_latest_digest(session: Any, hours_back: int) -> Optional[str]` - *Mengambil rangkuman berita (digest) terbaru dari DB (cache read).*
 
 #### `helpers.py` - *Text normalization, similarity, numeric claim parsing, and classification helpers.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/helpers.py`](src/monika/application/analysis/prefetch/news_digest/helpers.py)
@@ -6329,28 +6557,28 @@
 #### `fundamental_debate.py` - *Macro Debate Execution Helper for FundamentalStage.*
 - **Path**: [`src/monika/application/analysis/stages/fundamental_debate.py`](src/monika/application/analysis/stages/fundamental_debate.py)
 - **Top-Level Functions**:
-  - `async run_macro_debate(stage_instance, session: AsyncSession, brief, ...) -> dict`: Menjalankan debate Bull/Bear/Judge macro. Dijalankan SEBELUM keputusan eskalasi
+  - `async run_macro_debate(stage_instance, session: Any, brief, ...) -> dict`: Menjalankan debate Bull/Bear/Judge macro. Dijalankan SEBELUM keputusan eskalasi
 
 #### `fundamental_fallback.py` - *Deterministic Fallback Brief Generator & Brief Patcher for FundamentalStage.*
 - **Path**: [`src/monika/application/analysis/stages/fundamental_fallback.py`](src/monika/application/analysis/stages/fundamental_fallback.py)
 - **Top-Level Functions**:
-  - `async generate_deterministic_fallback_brief(stage_instance, session: AsyncSession, prefetched_data: Any, ...) -> Optional[FundamentalBrief]`: Generate deterministic baseline brief when LLM fails or fails to call submit tool.
-  - `async patch_brief(stage_instance, session: AsyncSession, catalyst_text: str, ...) -> Optional[FundamentalBrief]`: Surgical Macro Delta Revision (Tier 2).
+  - `async generate_deterministic_fallback_brief(stage_instance, session: Any, prefetched_data: Any, ...) -> Optional[Any]`: Generate deterministic baseline brief when LLM fails or fails to call submit tool.
+  - `async patch_brief(stage_instance, session: Any, catalyst_text: str, ...) -> Optional[Any]`: Surgical Macro Delta Revision (Tier 2).
 
 #### `fundamental_stage.py` - *Tahap Analisis Fundamental (Tahap 1).*
 - **Path**: [`src/monika/application/analysis/stages/fundamental_stage.py`](src/monika/application/analysis/stages/fundamental_stage.py)
 - **Classes**:
   - `class FundamentalStage`: Eksekutor Tahap 1: Pembuatan Fundamental Brief.
     - `__init__(settings: dict)` - *Args:*
-    - `async run(session: AsyncSession, forced: bool, weekend_btc_only_mode: bool, ...) -> Optional[dict]` - *Mengeksekusi analisis fundamental.*
-    - `async patch_brief(session: AsyncSession, catalyst_text: str, catalyst_type: str, ...) -> Optional[FundamentalBrief]` - *Surgical Macro Delta Revision (Tier 2).*
+    - `async run(session: Any, forced: bool, weekend_btc_only_mode: bool, ...) -> Optional[dict]` - *Mengeksekusi analisis fundamental.*
+    - `async patch_brief(session: Any, catalyst_text: str, catalyst_type: str, ...) -> Optional[Any]` - *Surgical Macro Delta Revision (Tier 2).*
 
 #### `preflight_gate.py` - *Two-Tier Pre-Flight Turn Gate.*
 - **Path**: [`src/monika/application/analysis/stages/preflight_gate.py`](src/monika/application/analysis/stages/preflight_gate.py)
 - **Classes**:
   - `class PreFlightTurnGate`: Supervises environment preconditions before invoking LLM turns.
-    - `async check_high_impact_news(session: AsyncSession, symbol: str, now_utc: datetime, ...) -> Tuple[bool, Optional[str]]` - *Checks if symbol's constituent currencies have high-impact news within +-buffer_minutes.*
-    - `async evaluate_preconditions(session: Optional[AsyncSession], symbol: str, settings: Optional[dict], ...) -> Tuple[bool, Optional[str]]` - *Evaluates whether an asset is in a valid state for LLM analysis.*
+    - `async check_high_impact_news(session: Any, symbol: str, now_utc: datetime, ...) -> Tuple[bool, Optional[str]]` - *Checks if symbol's constituent currencies have high-impact news within +-buffer_minutes.*
+    - `async evaluate_preconditions(session: Optional[Any], symbol: str, settings: Optional[dict], ...) -> Tuple[bool, Optional[str]]` - *Evaluates whether an asset is in a valid state for LLM analysis.*
 
 ### Folder: `src/monika/application/analysis/stages/per_asset` <a id="folder-srcmonikaapplicationanalysisstagesperasset"></a>
 
@@ -6432,17 +6660,17 @@
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner_mixins/single_asset.py`](src/monika/application/analysis/stages/per_asset/runner_mixins/single_asset.py)
 - **Classes**:
   - `class SingleAssetAnalysisMixin(_RunnerMixinBase)`: Mixin implementing full single-asset analysis execution lifecycle (run_one).
-    - `async run_one(session: AsyncSession, symbol: str, extra_context: Optional[str], ...) -> dict` - *Mengeksekusi analisis lengkap (SMC, teknikal, makro) untuk satu simbol tunggal.*
+    - `async run_one(session: Any, symbol: str, extra_context: Optional[str], ...) -> dict` - *Mengeksekusi analisis lengkap (SMC, teknikal, makro) untuk satu simbol tunggal.*
 
 #### `single_asset_helpers.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner_mixins/single_asset_helpers.py`](src/monika/application/analysis/stages/per_asset/runner_mixins/single_asset_helpers.py)
 - **Top-Level Functions**:
   - `async compute_prompt_invariants(settings: dict, symbol: str, raw_bundle_data: Any, ...) -> tuple[Optional[float], Optional[float], Optional[float]]`: Compute zero-arithmetic invariants and format for prompt injection.
-  - `async handle_billing_fallback(runner: Any, session: AsyncSession, symbol: str, ...) -> dict`: Handle LLM billing error with fallback model switch if approved.
+  - `async handle_billing_fallback(runner: Any, session: Any, symbol: str, ...) -> dict`: Handle LLM billing error with fallback model switch if approved.
   - `extract_entry_price_from_analysis(analysis: Optional[Any]) -> Optional[float]`: Extract entry price float safely from entry_zone or fallbacks.
-  - `async evaluate_debate_candidate_and_levels(analysis: Any, session: Optional[AsyncSession], symbol: str, ...) -> tuple[bool, Optional[float], Optional[float], Optional[int], Any, Optional[float]]`: Evaluate candidate_for_debate flag and auto-recover structural SL/TP if missing.
-  - `async finalize_single_asset_result(session: AsyncSession, symbol: str, analysis: Any, ...) -> dict`
-  - `async record_prescreen_outcome(session: AsyncSession, symbol: str, should_analyze: bool, ...) -> None`: Record prescreen decision to PrescreenLog and ActivityLog for accuracy tracking.
+  - `async evaluate_debate_candidate_and_levels(analysis: Any, session: Optional[Any], symbol: str, ...) -> tuple[bool, Optional[float], Optional[float], Optional[int], Any, Optional[float]]`: Evaluate candidate_for_debate flag and auto-recover structural SL/TP if missing.
+  - `async finalize_single_asset_result(session: Any, symbol: str, analysis: Any, ...) -> dict`
+  - `async record_prescreen_outcome(session: Any, symbol: str, should_analyze: bool, ...) -> None`: Record prescreen decision to PrescreenLog and ActivityLog for accuracy tracking.
 
 ### Folder: `src/monika/application/analysis/strategies` <a id="folder-srcmonikaapplicationanalysisstrategies"></a>
 
@@ -8585,7 +8813,7 @@
     - `__init__(direction: str, formed_at: Optional[datetime])`
   - `class MockTimesFMForecastRow`
     - `__init__(symbol: str, generated_at: Optional[datetime], close_price: float)`
-  - `class ZeroLookaheadSliceSession(AsyncSession)`: Proxy AsyncSession providing strictly zero-lookahead temporal slices across multiple timeframes.
+  - `class ZeroLookaheadSliceSession`: Proxy AsyncSession providing strictly zero-lookahead temporal slices across multiple timeframes.
     - `__init__(candle_cache: Dict[tuple[str, str], List[CandleDict]], as_of_time: datetime, symbol: str)`
     - `info() -> Dict[str, Any]`
     - `async execute(stmt)`
@@ -8593,9 +8821,9 @@
     - `async rollback()`
   - `class IsolatedStrategyBacktestHarness`: Isolated Backtesting & Walk-Forward Optimization Harness for EdgeStrategy instances.
     - `__init__(strategy: Optional[Union[Type[EdgeStrategy], EdgeStrategy]], symbol: str, settings: Optional[Dict[str, Any]], ...)`
-    - `async fetch_historical_candles(session: AsyncSession, timeframe: str, start_date: Optional[datetime], ...) -> List[CandleDict]` - *Fetch historical candles in strictly chronological order.*
-    - `async run_simulation(session: AsyncSession, start_date: Optional[datetime], end_date: Optional[datetime], ...) -> HarnessMetrics` - *Executes zero-lookahead historical bar-by-bar simulation for this strategy.*
-    - `async run_walk_forward(session: AsyncSession, n_folds: int, is_ratio: float, ...) -> Dict[str, Any]` - *Executes rolling-window Walk-Forward Optimization (WFO).*
+    - `async fetch_historical_candles(session: Any, timeframe: str, start_date: Optional[datetime], ...) -> List[CandleDict]` - *Fetch historical candles in strictly chronological order.*
+    - `async run_simulation(session: Any, start_date: Optional[datetime], end_date: Optional[datetime], ...) -> HarnessMetrics` - *Executes zero-lookahead historical bar-by-bar simulation for this strategy.*
+    - `async run_walk_forward(session: Any, n_folds: int, is_ratio: float, ...) -> Dict[str, Any]` - *Executes rolling-window Walk-Forward Optimization (WFO).*
     - `generate_markdown_report(res: Dict[str, Any]) -> str` - *Generates an institutional markdown report for harness results.*
 - **Top-Level Functions**:
   - `resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDict]`: Resamples H1 candles into higher timeframe (e.g. factor=4 for H4, factor=24 for D1).
@@ -8608,7 +8836,7 @@
     - `get_bar_dict(t_idx: int, symbol: str) -> Optional[Dict[str, Any]]`
   - `class MatrixAlignmentEngine`: Pre-aligns multi-instrument time series into unified matrix representations.
     - `align_dataframes(df_dict: Mapping[str, Union[pd.DataFrame, pl.DataFrame]], method: str) -> AlignedMarketMatrix` - *Aligns a dictionary of symbol DataFrames {sym: df} having columns (open, high, low, close, volume).*
-    - `async load_and_align_from_db(session: AsyncSession, symbols: Sequence[str], timeframe: str, ...) -> AlignedMarketMatrix` - *Pulls point-in-time OHLCV bars directly from the database and aligns them in memory.*
+    - `async load_and_align_from_db(session: Any, symbols: Sequence[str], timeframe: str, ...) -> AlignedMarketMatrix` - *Pulls point-in-time OHLCV bars directly from the database and aligns them in memory.*
 
 #### `monte_carlo_engine.py` - *Institutional Monte Carlo Stress Tester & Scenario Shock Engine.*
 - **Path**: [`src/monika/application/backtest/monte_carlo_engine.py`](src/monika/application/backtest/monte_carlo_engine.py)
@@ -8625,8 +8853,8 @@
     - `__init__(max_holding_hours: int, custom_friction_profile: Optional[Dict[str, Dict[str, float]]], latency_ms: float, ...)`
     - `get_contract_size(symbol: str) -> float` - *Return standardized contract size for an asset.*
     - `async calibrate_from_db(session, lookback_days: int, as_of: Optional[datetime]) -> Dict[str, Dict[str, float]]` - *Calibrate dynamic asset friction profiles from historical paper/live execution logs.*
-    - `async simulate_risk_gate(trade: BacktestTrade, risk_gate: Optional[Any]) -> tuple[bool, str]` - *Simulate live RiskGate evaluation against backtest trade setup.*
-    - `async evaluate_trade(trade: BacktestTrade, apply_costs: Optional[bool], risk_gate: Optional[Any], ...) -> Dict[str, Any]` - *Evaluate a trade against historical OHLCV data (H1 default, or M15/H4/D1 per strategy exit mode).*
+    - `async simulate_risk_gate(trade: Any, risk_gate: Optional[Any]) -> tuple[bool, str]` - *Simulate live RiskGate evaluation against backtest trade setup.*
+    - `async evaluate_trade(trade: Any, apply_costs: Optional[bool], risk_gate: Optional[Any], ...) -> Dict[str, Any]` - *Evaluate a trade against historical OHLCV data (H1 default, or M15/H4/D1 per strategy exit mode).*
 
 #### `performance_metrics.py` - *Canonical per-trade performance statistics.*
 - **Path**: [`src/monika/application/backtest/performance_metrics.py`](src/monika/application/backtest/performance_metrics.py)
@@ -8639,7 +8867,7 @@
 - **Classes**:
   - `class PointInTimeBacktestEngine`
     - `__init__(start_date: datetime, end_date: datetime, settings: Optional[dict], ...)`
-    - `async execute_trade_parity(session: Any, analysis: AssetAnalysis) -> Optional[BacktestTrade]` - *Execute an AssetAnalysis through the full live ExecutionService pipeline*
+    - `async execute_trade_parity(session: Any, analysis: Any) -> Optional[BacktestTrade]` - *Execute an AssetAnalysis through the full live ExecutionService pipeline*
     - `async run()` - *Main backtest execution routine.*
     - `async build_aligned_market_matrix(session: Any, symbols: List[str], timeframe: str, ...) -> Any` - *Build a zero-lookahead AlignedMarketMatrix using MatrixAlignmentEngine.*
     - `async get_point_in_time_data(session: Any, model_cls: Any, as_of: datetime, ...) -> List[Any]` - *Query time series data with strict half-open window [as_of - lookback, as_of) (M7).*
@@ -8649,15 +8877,15 @@
 - **Classes**:
   - `class CanonicalPriceLoader`: Canonical price series loader for backtesting, strategy validation, and playbooks.
     - `__init__(settings: Optional[dict]) -> None`
-    - `async load_series(session: AsyncSession, symbol: str, timeframe: str, ...) -> pd.DataFrame` - *Load clean, deduplicated, monotonically ascending OHLCV dataframe.*
+    - `async load_series(session: Any, symbol: str, timeframe: str, ...) -> pd.DataFrame` - *Load clean, deduplicated, monotonically ascending OHLCV dataframe.*
     - `count_gaps(times: Sequence[datetime], symbol: str, timeframe: str) -> Tuple[int, float]` - *Count unexpected bar gaps (excluding normal market/holiday closures) and return (gaps, gap_ratio).*
-    - `async load_series_polars(session: AsyncSession, symbol: str, timeframe: str, ...) -> pl.DataFrame` - *Load clean, deduplicated, monotonically ascending OHLCV Polars DataFrame.*
+    - `async load_series_polars(session: Any, symbol: str, timeframe: str, ...) -> pl.DataFrame` - *Load clean, deduplicated, monotonically ascending OHLCV Polars DataFrame.*
 
 #### `report_generator.py` - *Comprehensive Backtest Report Generator with Daily-Resampled Sharpe & Sortino Ratios.*
 - **Path**: [`src/monika/application/backtest/report_generator.py`](src/monika/application/backtest/report_generator.py)
 - **Classes**:
   - `class ReportGenerator`
-    - `__init__(run: BacktestRun, trades: List[BacktestTrade], equity_curve: Optional[List[Dict[str, Any]]], ...)`
+    - `__init__(run: Any, trades: List[Any], equity_curve: Optional[List[Dict[str, Any]]], ...)`
     - `calculate_metrics()` - *Calculates institutional backtesting performance metrics.*
     - `compute_monte_carlo_drawdowns(num_simulations: int) -> Dict[str, float]` - *Runs Monte Carlo trade permutation to estimate 95% and 99% VaR Max Drawdown.*
     - `to_dict() -> Dict[str, Any]` - *Returns comprehensive dictionary of calculated metrics.*
@@ -8746,16 +8974,13 @@
     - `dispatch(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any]`
 - **Top-Level Functions**:
   - `guarded_tool_executor()`: Context manager: selama block ini aktif:
-  - `async pick_asset_analysis(session: AsyncSession, symbol: str | None, need_tradeable: bool) -> AssetAnalysis`
-  - `async latest_brief(session: AsyncSession) -> FundamentalBrief`
-  - `async latest_digest(session: AsyncSession) -> NewsDigest | None`
-  - `async recent_news(session: AsyncSession, limit: int) -> list[NewsItem]`
-  - `async resolved_reflection(session: AsyncSession) -> DecisionReflection | None`
-  - `async latest_user_message(session: AsyncSession) -> str | None`
-  - `entry_context(analysis: AssetAnalysis) -> dict`
-
-#### `db_models.py` - *Backward-compatible application re-export for benchmark ORM models.*
-- **Path**: [`src/monika/application/benchmark/db_models.py`](src/monika/application/benchmark/db_models.py)
+  - `async pick_asset_analysis(session: Any, symbol: str | None, need_tradeable: bool) -> Any`
+  - `async latest_brief(session: Any) -> Any`
+  - `async latest_digest(session: Any) -> Any`
+  - `async recent_news(session: Any, limit: int) -> list[Any]`
+  - `async resolved_reflection(session: Any) -> Any`
+  - `async latest_user_message(session: Any) -> str | None`
+  - `entry_context(analysis: Any) -> dict`
 
 #### `deterministic.py` - *Check objektif & reproducible -- independen dari LLM judge -- dihitung*
 - **Path**: [`src/monika/application/benchmark/deterministic.py`](src/monika/application/benchmark/deterministic.py)
@@ -8813,7 +9038,7 @@
 - **Classes**:
   - `class InvokeResult`
 - **Top-Level Functions**:
-  - `make_client(model_name: str, settings: dict) -> BaseLLMClient`
+  - `make_client(model_name: str, settings: dict) -> Any`
   - `async invoke_text(model_name, settings, system_prompt, ...) -> InvokeResult`
   - `async invoke_json(model_name, settings, system_prompt, ...) -> InvokeResult`
   - `async invoke_agent(model_name, settings, session, ...) -> InvokeResult`
@@ -12257,6 +12482,51 @@
     - `async get_recent(limit: int, offset: int, category: Optional[str], ...) -> Sequence[ActivityLog]` - *Fetch latest activity log records with optional filtering.*
     - `async count_by_category(category: str) -> int` - *Count total log entries in a given category.*
 
+#### `analysis_data_repository.py` - *SQLAlchemy 2.0 adapter implementing domain.ports.analysis_repository.AnalysisDataPort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/analysis_data_repository.py`](src/monika/infrastructure/database/repositories/analysis_data_repository.py)
+- **Classes**:
+  - `class SqlAlchemyAnalysisDataRepository`: Concrete SQLAlchemy 2.0 implementation of AnalysisDataPort.
+    - `__init__(session: AsyncSession) -> None`
+    - `async get_ohlcv_bars(symbol: str, timeframe: str, limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_latest_indicator(symbol: str, timeframe: Optional[str], indicator_name: str, ...) -> Optional[Dict[str, Any]]`
+    - `async get_latest_indicators_batch(symbol: str, timeframe: Optional[str], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_analysis_by_id(analysis_id: int) -> Optional[Dict[str, Any]]`
+    - `async get_smc_zones(symbol: str, timeframe: Optional[str], limit: int, ...) -> Dict[str, List[Dict[str, Any]]]`
+    - `async get_paper_trades(symbol: Optional[str], status: Optional[str], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_trade_outcomes(symbol: Optional[str], limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_latest_swing_point(symbol: str, swing_type_like: str, as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async get_recent_analyses(symbol: Optional[str], limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_user_preference(key: str) -> Optional[str]`
+    - `async get_system_config(key: str) -> Optional[str]`
+    - `async list_system_configs_by_prefix(prefix: str, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async set_system_config(key: str, value: str) -> None`
+    - `async delete_system_config(key: str) -> None`
+    - `async get_ohlcv_bars_window(symbol: str, timeframe: Optional[str], start_time: Optional[datetime], ...) -> List[Dict[str, Any]]`
+    - `async get_indicator_history(symbol: str, timeframe: str, indicator_name: str, ...) -> List[Dict[str, Any]]`
+    - `async get_active_smc_zones(symbol: str, timeframes: Sequence[str], as_of: Optional[datetime], ...) -> Dict[str, List[Dict[str, Any]]]`
+    - `async get_sr_zones(symbol: str, timeframes: Sequence[str], as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_liquidity_zones(symbol: str, timeframes: Sequence[str], as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_swing_points(symbol: str, timeframe: Optional[str], timeframes: Optional[Sequence[str]], ...) -> List[Dict[str, Any]]`
+    - `async get_latest_pattern_screening(symbol: str, as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async resolve_chart_workspace_config(symbol: str) -> Dict[str, Any]`
+    - `async get_latest_fundamental_brief(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async create_fundamental_brief(payload: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_latest_news_digest(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async get_recent_news_items(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_latest_telegram_user_message() -> Optional[str]`
+    - `async get_closed_trades_with_analyses(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_closed_positions(symbol: Optional[str], as_of: Optional[datetime], limit: int) -> List[Dict[str, Any]]`
+    - `async get_open_positions(limit: int) -> List[Dict[str, Any]]`
+    - `async get_trade_or_position_for_counterfactual(trade_id: int) -> Dict[str, Any]`
+    - `async save_pattern_screening_cache(payload: Dict[str, Any]) -> None`
+    - `async get_latest_fundamental_brief_entity(since: Optional[datetime]) -> Optional[Any]`
+    - `async delete_fundamental_brief_by_id(brief_id: int) -> None`
+    - `async get_active_user_market_intel(now_dt: datetime) -> List[Dict[str, Any]]`
+    - `async get_latest_asset_analysis_entity(symbol: str, since: Optional[datetime]) -> Optional[Any]`
+    - `async create_asset_analysis_entity(payload: Dict[str, Any]) -> Any`
+    - `async get_paper_trade_by_analysis_id(analysis_id: int) -> Optional[Dict[str, Any]]`
+    - `async log_prescreen_decision(symbol: str, decision: str, reason: str, ...) -> None`
+
 #### `asset_analysis_repository.py` - *Concrete SQLAlchemy implementation of AnalysisRepositoryPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/asset_analysis_repository.py`](src/monika/infrastructure/database/repositories/asset_analysis_repository.py)
 - **Classes**:
@@ -12277,6 +12547,43 @@
     - `async get_latest_entry(domain_slug: str) -> Optional[HarnessExperienceRecord]` - *Return the most recently persisted experience record for a domain.*
     - `async get_recent_lessons(domain_slug: str, max_lessons: int) -> list[HarnessExperienceRecord]` - *Return the latest N lessons for a domain ordered oldest-to-newest.*
 
+#### `macro_data_repository.py` - *SQLAlchemy 2.0 adapter implementing domain.ports.macro_data_port.MacroDataPort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/macro_data_repository.py`](src/monika/infrastructure/database/repositories/macro_data_repository.py)
+- **Classes**:
+  - `class SqlAlchemyMacroDataRepository`: Concrete SQLAlchemy 2.0 implementation of MacroDataPort.
+    - `__init__(session: AsyncSession) -> None`
+    - `async get_interest_rates(currencies: Optional[List[str]], as_of: Optional[datetime], bank: Optional[str]) -> List[Dict[str, Any]]`
+    - `async get_treasury_yields(limit: int, as_of: Optional[datetime], tenor: Optional[str], ...) -> List[Dict[str, Any]]`
+    - `async get_latest_vix(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async get_latest_dxy(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_cot_reports(cot_code: str, limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_fedwatch_probabilities(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_news_digests(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_economic_calendar(start_time: Optional[datetime], end_time: Optional[datetime], as_of: Optional[datetime], ...) -> List[Dict[str, Any]]`
+    - `async get_unscored_economic_events() -> List[Dict[str, Any]]`
+    - `async update_economic_surprise_score(event_id: int, surprise_score: float) -> None`
+    - `async get_central_bank_documents(bank: str, doc_type: Optional[str], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_macro_liquidity_metrics(metric_types: List[str], limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_macro_indicators(country: Optional[str], indicator_names: Optional[List[str]], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_latest_fundamental_brief(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async get_economic_report_decompositions(report_type: str, period: str, country: Optional[str]) -> List[Dict[str, Any]]`
+    - `async get_news_items_window(start_time: Optional[datetime], end_time: Optional[datetime], limit: Optional[int], ...) -> List[Dict[str, Any]]`
+    - `async save_news_digest_slice(payload: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_news_digest_slices(since: datetime, end_time: datetime) -> List[Dict[str, Any]]`
+    - `async save_news_digest(payload: Dict[str, Any]) -> None`
+    - `async count_high_impact_news_since(since: datetime, end_time: datetime, currency: str) -> int`
+    - `async get_all_cot_reports_until(as_of: Any) -> List[Dict[str, Any]]`
+    - `async get_max_cot_report_date(as_of: Any) -> Optional[Any]`
+    - `async count_new_surprise_events_since(last_time: datetime, end_time: datetime) -> int`
+    - `async get_unclassified_news_items(since: datetime, end_time: datetime, limit: int) -> List[Any]`
+    - `async count_news_items_by_impact(since: Optional[datetime], end_time: Optional[datetime], impact: Optional[str], ...) -> int`
+    - `async get_recent_breaking_news_items(since: datetime, exclude_id: Optional[int]) -> List[Dict[str, Any]]`
+    - `async get_latest_breaking_news_item() -> Optional[Dict[str, Any]]`
+    - `async get_latest_news_digest_row(since: Optional[datetime], end_time: Optional[datetime]) -> Optional[Dict[str, Any]]`
+    - `async delete_old_news_digests(cutoff: datetime) -> None`
+    - `async get_treasury_yield_values(tenors: List[str], limit: int) -> List[float]`
+    - `async get_recent_classified_news_titles(since: datetime, end_time: datetime) -> List[str]`
+
 #### `market_data_repository.py` - *Concrete SQLAlchemy implementation of MarketDataRepositoryPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/market_data_repository.py`](src/monika/infrastructure/database/repositories/market_data_repository.py)
 - **Classes**:
@@ -12286,6 +12593,47 @@
     - `async get_latest_vix(as_of: Optional[datetime]) -> Optional[float]` - *Fetch latest available VIX index level.*
     - `async get_latest_dxy(as_of: Optional[datetime]) -> Optional[float]` - *Fetch latest available DXY index close.*
     - `async get_latest_yield(tenor: str, as_of: Optional[datetime]) -> Optional[float]` - *Fetch latest treasury yield percent for specified tenor.*
+
+#### `memory_store_repository.py` - *SQLAlchemy 2.0 adapter implementing domain.ports.memory_store_port.MemoryStorePort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/memory_store_repository.py`](src/monika/infrastructure/database/repositories/memory_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyMemoryStoreRepository`: Concrete SQLAlchemy 2.0 implementation of MemoryStorePort.
+    - `__init__(session: AsyncSession) -> None`
+    - `async get_recent_reflections(symbol: Optional[str], status: Optional[str], limit: int, ...) -> List[Dict[str, Any]]`
+    - `async get_market_chronicles(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_playbook_rule_attributions(symbol: Optional[str], limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async upsert_playbook_rule_attribution(payload: Dict[str, Any]) -> None`
+    - `async save_candidate_lesson(payload: Dict[str, Any]) -> Optional[int]`
+    - `async create_decision_reflection(payload: Dict[str, Any]) -> Optional[int]`
+    - `async get_aged_activity_logs(cutoff: datetime) -> List[Dict[str, Any]]`
+    - `async finalize_compressed_activity_logs() -> None`
+    - `async get_candidate_lessons(statuses: Optional[List[str]], limit: int) -> List[Dict[str, Any]]`
+    - `async curate_playbook_rules(now: datetime, similarity_fn: Any) -> Dict[str, int]`
+    - `async log_activity(payload: Dict[str, Any]) -> None`
+    - `async get_chronicle_curation_inputs(cutoff_date: datetime) -> Dict[str, List[Dict[str, Any]]]`
+    - `async apply_chronicle_curation() -> Dict[str, int]`
+    - `async list_chronicles() -> List[Dict[str, Any]]`
+    - `async create_chronicle_entry(payload: Dict[str, Any]) -> Dict[str, Any]`
+    - `async auto_resolve_tactical_chronicles() -> None`
+    - `async get_recent_regime_shift_headline(since: datetime) -> Optional[str]`
+    - `async upsert_verified_regimes(regimes: List[Dict[str, Any]], now: datetime) -> int`
+    - `async seed_historical_chronicles(items: List[Dict[str, Any]], now: datetime) -> int`
+    - `async count_chronicles() -> int`
+    - `async update_candidate_lesson(cand_id: int, updates: Dict[str, Any]) -> None`
+    - `async record_playbook_rule_outcome_db() -> Dict[str, Any]`
+    - `async get_reflection_by_id(reflection_id: int) -> Optional[Dict[str, Any]]`
+    - `async update_reflection(reflection_id: int, updates: Dict[str, Any], label: str) -> None`
+    - `async get_pending_reflection_by_analysis(analysis_id: int) -> Optional[Dict[str, Any]]`
+    - `async get_pending_whatifs(cutoff: datetime) -> List[Dict[str, Any]]`
+    - `async get_resolved_reflections_with_regime(symbol: Optional[str], limit: int) -> List[Dict[str, Any]]`
+    - `is_postgres_session() -> bool`
+    - `async detect_pgvector() -> bool`
+    - `async query_symbol_precedents(clean_sym: str, limit: int, regime: Optional[str], ...) -> List[Dict[str, Any]]`
+    - `async query_search_sparse_and_dense(query: str, limit: int, query_vector: Optional[List[float]], ...) -> Dict[str, List[Dict[str, Any]]]`
+    - `async query_symbol_precedents_candidates(clean_sym: str, query_vector: Optional[List[float]], as_of: Optional[datetime]) -> Dict[str, List[Dict[str, Any]]]`
+    - `async index_reflection_fts(reflection_id: int, custom_text: Optional[str]) -> bool`
+    - `async update_reflection_outcome_db(reflection_id: int, outcome_data: Dict[str, Any]) -> bool`
+    - `async get_activity_logs_by_category(category: str, limit: int) -> List[Dict[str, Any]]`
 
 #### `paper_trade_repository.py` - *Concrete SQLAlchemy implementation of PaperTradeRepositoryPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/paper_trade_repository.py`](src/monika/infrastructure/database/repositories/paper_trade_repository.py)
@@ -12609,7 +12957,6 @@
     - `get_dynamic_suffix() -> str` - *Returns Tier 3 dynamic/volatile runtime context.*
     - `compile_tuple() -> Tuple[str, str]` - *Returns (cacheable_prefix, dynamic_suffix) tuple*
     - `compile_full() -> str` - *Returns the full monolithic prompt string.*
-  - `class PromptCapacityTier(str, Enum)`: Capacity-aware system prompt compilation tiers across model sizes.
 - **Top-Level Functions**:
   - `build_tiered_prompt(tier1_identity: str, tier2_domain: str, tier3_runtime: str) -> TieredPrompt`: Helper factory for creating a TieredPrompt.
   - `strip_cache_anchor_padding(prompt_text: str) -> str`: Remove Gemini/Anthropic minimum-token cache padding while preserving core role instructions.

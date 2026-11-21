@@ -9,10 +9,6 @@ import re
 from datetime import timedelta
 from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import monika.core.primitives.clock as clock
 from monika.application.analysis.stages.per_asset.context_builder import SYMBOL_TO_COT
 from monika.application.analysis.stages.per_asset.runner_mixins.base import _get_clock, _RunnerMixinBase
 from monika.application.analysis.stages.per_asset.runner_mixins.single_asset_helpers import (
@@ -24,7 +20,14 @@ from monika.application.analysis.stages.per_asset.runner_mixins.single_asset_hel
 from monika.application.analysis.stages.preflight_gate import PreFlightTurnGate
 from monika.application.analysis.tools.tools_definitions import ASSET_RESTRICTED_TOOLS, minify_tool_definitions
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
-from monika.infrastructure.database.models import ActivityLog, AssetAnalysis
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import (
+    commit_session,
+    get_adaptive_thinking_allocator_cls,
+    get_claude_rate_limiter_cls,
+    get_timesfm_engine,
+)
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
@@ -34,7 +37,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
 
     async def run_one(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         extra_context: Optional[str] = None,
         skip_cooldown: bool = False,
@@ -169,17 +172,18 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         # TimesFM 3.0 Quantile Skewness Alpha Injection
         try:
             from monika.application.analysis.calculators.timesfm_alpha import TimesFMAlphaCalculator
-            from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
 
-            tfm_engine = TimesFMEngine(self.settings)
-            tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
-            if tfm_fc and not tfm_fc.get("is_fallback", False) and tfm_fc.get("quantiles"):
-                alpha_res = TimesFMAlphaCalculator.calculate_skew_from_quantiles(
-                    tfm_fc["quantiles"], current_price=float(curr_px) if curr_px is not None else None
-                )
-                if alpha_res.get("valid"):
-                    tfm_prompt_block = TimesFMAlphaCalculator.format_for_prompt(alpha_res)
-                    initial_context_blocks.append(("TIMESFM 3.0 PROBABILISTIC SKEW ALPHA", tfm_prompt_block))
+            tfm_cls = get_timesfm_engine()
+            if tfm_cls is not None:
+                tfm_engine = tfm_cls(self.settings)
+                tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
+                if tfm_fc and not tfm_fc.get("is_fallback", False) and tfm_fc.get("quantiles"):
+                    alpha_res = TimesFMAlphaCalculator.calculate_skew_from_quantiles(
+                        tfm_fc["quantiles"], current_price=float(curr_px) if curr_px is not None else None
+                    )
+                    if alpha_res.get("valid"):
+                        tfm_prompt_block = TimesFMAlphaCalculator.format_for_prompt(alpha_res)
+                        initial_context_blocks.append(("TIMESFM 3.0 PROBABILISTIC SKEW ALPHA", tfm_prompt_block))
         except Exception as tfm_alpha_err:
             logger.debug(f"[{symbol}] TimesFM alpha prompt injection non-fatal: {tfm_alpha_err}")
 
@@ -472,19 +476,18 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
             except Exception as e:
                 logger.debug(f"Failed to load chronicle context: {e}")
 
-            compressed_query = (
-                select(ActivityLog)
-                .where(ActivityLog.category == "compressed_memory")
-                .order_by(ActivityLog.timestamp.desc())
-                .limit(2)
+            mem_port = get_memory_store_port(session)
+            compressed_logs = (
+                await mem_port.get_activity_logs_by_category("compressed_memory", limit=2)
+                if mem_port is not None
+                else []
             )
-            compressed_logs = (await session.execute(compressed_query)).scalars().all()
             if compressed_logs:
                 if not extra_context_str:
                     extra_context_str = "--- AI Decision Memory (Recent Lessons) ---\n"
                 extra_context_str += "\n--- LONG-TERM AI COMPRESSED MEMORY ---\n"
                 for clog in compressed_logs:
-                    extra_context_str += f"{clog.description}\n"
+                    extra_context_str += f"{clog.get('description', '')}\n"
         except Exception as e:
             logger.debug(f"Failed to load memory context: {e}")
 
@@ -580,15 +583,15 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
 
         # Rate limiting
         try:
-            from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
-
-            await ClaudeRateLimiter.acquire_session_slot(model_name=active_client.model)
+            rate_limiter_cls = get_claude_rate_limiter_cls()
+            if rate_limiter_cls is not None:
+                await rate_limiter_cls.acquire_session_slot(model_name=active_client.model)
         except Exception as e:
             logger.debug(f"Rate limiter error (non-fatal): {e}")
 
         # Wire in Per-Symbol Adaptive Thinking Budget
         try:
-            from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
+            alloc_cls = get_adaptive_thinking_allocator_cls()
 
             vix_val = None
             regime_val = None
@@ -600,18 +603,22 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                 if isinstance(f_data, dict):
                     regime_val = f_data.get("macro_narrative") or f_data.get("risk_sentiment")
 
-            adaptive_budget = PerSymbolAdaptiveThinkingAllocator.compute_symbol_budget(
-                symbol=symbol,
-                context={
-                    "vix": vix_val,
-                    "confluence_score": (
-                        (stage1_confidence * float(DEFAULT_MAX_CONFLUENCE_SCORE)) if stage1_confidence else None
-                    ),
-                    "regime": regime_val,
-                },
+            adaptive_budget = (
+                alloc_cls.compute_symbol_budget(
+                    symbol=symbol,
+                    context={
+                        "vix": vix_val,
+                        "confluence_score": (
+                            (stage1_confidence * float(DEFAULT_MAX_CONFLUENCE_SCORE)) if stage1_confidence else None
+                        ),
+                        "regime": regime_val,
+                    },
+                )
+                if alloc_cls is not None
+                else None
             )
             # Smart Confluence Gate: low confidence (<0.45) caps budget
-            if stage1_confidence is not None and stage1_confidence < 0.45:
+            if stage1_confidence is not None and stage1_confidence < 0.45 and adaptive_budget is not None:
                 adaptive_budget = min(adaptive_budget, 4096)
                 logger.info(
                     f"[{symbol}] Adaptive thinking budget capped to 4096 due to low Stage 1 confidence ({stage1_confidence:.2f})"
@@ -714,23 +721,18 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                 return {**result, "symbol": symbol, "elapsed_seconds": elapsed}
 
         # Pastikan analisis benar-benar tersimpan pada siklus/sesi saat ini
-        now_ts = _get_clock().now()
+        data_port = get_analysis_data_port(session)
         analysis = (
-            await session.execute(
-                select(AssetAnalysis)
-                .where(AssetAnalysis.symbol == symbol)
-                .where(AssetAnalysis.generated_at >= start_time - timedelta(seconds=15))
-                .where(AssetAnalysis.generated_at <= now_ts + timedelta(minutes=1))
-                .order_by(AssetAnalysis.generated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+            await data_port.get_latest_asset_analysis_entity(symbol=symbol, since=start_time - timedelta(seconds=15))
+            if data_port is not None
+            else None
+        )
 
         if analysis:
             m = re.search(r"Market Regime:\s*([^\n]+)", extra_context or "")
             if m:
                 analysis.market_regime_at_analysis = m.group(1).strip()
-                await session.commit()
+                await commit_session(session)
 
         analysis_id = analysis.id if analysis else None
 

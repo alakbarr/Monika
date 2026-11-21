@@ -217,20 +217,20 @@ class DatabaseMemoryGCAdapter:
         Scans resolved DecisionReflections and CandidateLessons, executes Ebbinghaus decay pass,
         archives obsolete records to JSONL cold storage, and flags dormant items.
         """
-        from sqlalchemy import select
+        from types import SimpleNamespace
 
-        from monika.infrastructure.database.models import CandidateLesson, DecisionReflection
+        from monika.domain.ports.memory_store_port import get_memory_store_port
 
         now_dt = as_of or datetime.now(timezone.utc)
+        mem_port = get_memory_store_port(session)
 
         # 1. Fetch resolved reflections with text
-        stmt_refl = (
-            select(DecisionReflection)
-            .where(DecisionReflection.status == "resolved")
-            .order_by(DecisionReflection.resolved_at.desc())
-            .limit(max_scan_limit)
+        refl_dicts = (
+            await mem_port.get_recent_reflections(status="resolved", limit=max_scan_limit)
+            if mem_port is not None
+            else []
         )
-        refl_rows = (await session.execute(stmt_refl)).scalars().all()
+        refl_rows = [SimpleNamespace(**r) for r in refl_dicts]
 
         nodes: List[MemoryNode] = []
         node_map: Dict[str, Any] = {}
@@ -257,13 +257,12 @@ class DatabaseMemoryGCAdapter:
             node_map[node_id] = r
 
         # 2. Fetch candidate lessons
-        stmt_cand = (
-            select(CandidateLesson)
-            .where(CandidateLesson.status.in_(["shadow", "rejected", "promoted"]))
-            .order_by(CandidateLesson.proposed_at.desc())
-            .limit(200)
+        cand_dicts = (
+            await mem_port.get_candidate_lessons(statuses=["shadow", "rejected", "promoted"], limit=200)
+            if mem_port is not None
+            else []
         )
-        cand_rows = (await session.execute(stmt_cand)).scalars().all()
+        cand_rows = [SimpleNamespace(**c) for c in cand_dicts]
 
         for c in cand_rows:
             summary_txt = c.lesson_text or ""
@@ -298,9 +297,9 @@ class DatabaseMemoryGCAdapter:
                 continue
 
             if action == "archived_evicted":
-                if isinstance(db_item, CandidateLesson) and db_item.status == "rejected":
+                if hasattr(db_item, "rejection_reason") and getattr(db_item, "status", None) == "rejected":
                     db_item.rejection_reason = f"gc_archived_retention_{detail.get('retention', 0.0)}"
-                elif isinstance(db_item, DecisionReflection):
+                elif hasattr(db_item, "outcome_process_classification"):
                     curr_cls = db_item.outcome_process_classification or ""
                     if not curr_cls.startswith("gc_archived"):
                         db_item.outcome_process_classification = f"gc_archived_{curr_cls}"[:50]

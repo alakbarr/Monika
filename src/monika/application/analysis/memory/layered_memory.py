@@ -21,13 +21,14 @@ import logging
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import desc, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.memory.session_search import SessionSearchEngine
-from monika.infrastructure.llm.prompt_compressor import estimate_tokens, truncate_to_budget
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import estimate_tokens, truncate_to_budget
 
 logger = logging.getLogger("TradingAgent.LayeredMemory")
 
@@ -75,7 +76,7 @@ class LayeredMemoryManager:
         self._soul_cache: Optional[str] = None
         self.session_search = SessionSearchEngine()
 
-    async def get_frozen_snapshot(self, session: Optional[AsyncSession] = None):
+    async def get_frozen_snapshot(self, session: Optional[Any] = None):
         """Retrieve frozen memory snapshot for prompt cache preservation."""
         from monika.application.analysis.memory.frozen_snapshot import get_frozen_snapshot_manager
 
@@ -98,7 +99,7 @@ class LayeredMemoryManager:
         self._soul_cache = _SOUL_CACHE
         return _SOUL_CACHE
 
-    async def get_stable_core_memory(self, session: Optional[AsyncSession] = None) -> str:
+    async def get_stable_core_memory(self, session: Optional[Any] = None) -> str:
         """Layer 1A: Stable curated memory (<=600 tok), invariant within cycle. 100% System Prompt cache-safe."""
         parts = []
 
@@ -143,21 +144,19 @@ class LayeredMemoryManager:
         composed = "\n".join(parts)
         return truncate_to_budget(composed, 600)
 
-    async def get_volatile_portfolio_memory(self, session: Optional[AsyncSession] = None) -> str:
+    async def get_volatile_portfolio_memory(self, session: Optional[Any] = None) -> str:
         """Layer 1B: Volatile portfolio heat & equity state (<=200 tok). Injected into User Message tail to protect Prefix Cache."""
         heat = await self._get_portfolio_heat(session)
         return f"PORTFOLIO_HEAT: {heat}"
 
-    async def get_core_memory(self, session: Optional[AsyncSession] = None) -> str:
+    async def get_core_memory(self, session: Optional[Any] = None) -> str:
         """Layer 1: Combined curated memory (<=800 tok). Maintained for backward compatibility."""
         stable = await self.get_stable_core_memory(session)
         volatile = await self.get_volatile_portfolio_memory(session)
         composed = f"{stable}\n{volatile}".strip()
         return truncate_to_budget(composed, MAX_CORE_TOKENS)
 
-    async def get_symbol_memory(
-        self, session: Optional[AsyncSession], symbol: str, regime: Optional[str] = None
-    ) -> str:
+    async def get_symbol_memory(self, session: Optional[Any], symbol: str, regime: Optional[str] = None) -> str:
         """Per-symbol episodic recall for Stage 2 (Layer 2 DB + FTS5 precedents)."""
         parts = []
 
@@ -217,22 +216,16 @@ class LayeredMemoryManager:
             return _wrap_market_memory(composed, 400)
 
         try:
-            from monika.infrastructure.database.models import DecisionReflection, PaperTradeRecord
+            mem_port = get_memory_store_port(session)
+            ana_port = get_analysis_data_port(session)
 
             # 2. Recent reflections for this symbol
-            reflections = (
-                (
-                    await session.execute(
-                        select(DecisionReflection)
-                        .where(DecisionReflection.symbol == symbol)
-                        .where(DecisionReflection.status == "resolved")
-                        .order_by(desc(DecisionReflection.resolved_at))
-                        .limit(3)
-                    )
-                )
-                .scalars()
-                .all()
+            raw_refs = (
+                await mem_port.get_recent_reflections(symbol=symbol, status="resolved", limit=3)
+                if mem_port is not None
+                else []
             )
+            reflections = [SimpleNamespace(**r) for r in raw_refs]
 
             if reflections:
                 for r in reflections:
@@ -249,44 +242,19 @@ class LayeredMemoryManager:
                     if text:
                         parts.append(f"- {tag}: {text[:120]}")
 
-            # 3. Win rate for this symbol using SQL aggregation with fallback
+            # 3. Win rate for this symbol
             try:
-                from sqlalchemy import case
-
-                agg_stmt = (
-                    select(
-                        func.count().label("total"),
-                        func.sum(case((PaperTradeRecord.pnl_pct > 0, 1), else_=0)).label("wins"),
-                    )
-                    .where(PaperTradeRecord.symbol == symbol)
-                    .where(PaperTradeRecord.status == "closed")
+                trades = (
+                    await ana_port.get_paper_trades(symbol=symbol, status="closed", limit=200)
+                    if ana_port is not None
+                    else []
                 )
-                agg_res = (await session.execute(agg_stmt)).first()
-                if agg_res and getattr(agg_res, "total", 0) and int(getattr(agg_res, "total", 0) or 0) > 0:
-                    tot = int(getattr(agg_res, "total", 0) or 0)
-                    w = int(getattr(agg_res, "wins", 0) or 0)
-                    wr = (w / tot) * 100.0
-                    parts.append(f"- Win rate: {wr:.0f}% ({tot} trades)")
+                if trades:
+                    wins = sum(1 for t in trades if (t.get("pnl_pct") or 0.0) > 0)
+                    wr = wins / len(trades) * 100
+                    parts.append(f"- Win rate: {wr:.0f}% ({len(trades)} trades)")
             except Exception:
-                # Safe fallback if mocked in unit tests
-                try:
-                    trades = (
-                        (
-                            await session.execute(
-                                select(PaperTradeRecord)
-                                .where(PaperTradeRecord.symbol == symbol)
-                                .where(PaperTradeRecord.status == "closed")
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
-                    if trades:
-                        wins = sum(1 for t in trades if (t.pnl_pct or 0.0) > 0)
-                        wr = wins / len(trades) * 100
-                        parts.append(f"- Win rate: {wr:.0f}% ({len(trades)} trades)")
-                except Exception:
-                    pass
+                pass
 
             # 3b. Domain Experience Library lessons
             try:
@@ -319,19 +287,11 @@ class LayeredMemoryManager:
 
             # 5. Pattern similarity consensus (if available in cache)
             try:
-                from monika.infrastructure.database.models import PatternScreeningCache
-
-                p_entry = (
-                    await session.execute(
-                        select(PatternScreeningCache)
-                        .where(PatternScreeningCache.symbol == symbol)
-                        .order_by(desc(PatternScreeningCache.screened_at))
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if p_entry and p_entry.confidence in ("high", "medium"):
+                p_entry = await ana_port.get_latest_pattern_screening(symbol) if ana_port is not None else None
+                if p_entry and p_entry.get("confidence") in ("high", "medium"):
                     parts.append(
-                        f"- Pattern Consensus: {p_entry.overall_bias.upper()} ({p_entry.confidence.upper()} confidence)"
+                        f"- Pattern Consensus: {str(p_entry.get('overall_bias', '')).upper()} "
+                        f"({str(p_entry['confidence']).upper()} confidence)"
                     )
             except Exception:
                 pass
@@ -359,7 +319,7 @@ class LayeredMemoryManager:
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
 
-    async def get_macro_regime_memory(self, session: Optional[AsyncSession] = None) -> str:
+    async def get_macro_regime_memory(self, session: Optional[Any] = None) -> str:
         """Dynamic macro regime state wrapped in isolated memory tags."""
         regime = await self._detect_regime(session)
         return _wrap_market_memory(f"MACRO_REGIME: {regime}", 150)
@@ -409,26 +369,29 @@ class LayeredMemoryManager:
             logger.debug(f"Failed to fetch playbook memory for {symbol}: {e}")
         return ""
 
-    async def _detect_regime(self, session: Optional[AsyncSession]) -> str:
+    async def _detect_regime(self, session: Optional[Any]) -> str:
         """Detect comprehensive market state from VIX, DXY trend, Macro Brief, and active geopolitics."""
         if not session:
             return "USD_NEUTRAL | VIX_NORMAL"
         try:
-            from monika.infrastructure.database.models import DXYData, FundamentalBrief, VIXData
+            macro = get_macro_data_port(session)
+            ana_port = get_analysis_data_port(session)
 
             # 1. DXY trend
-            dxy_rows = (await session.execute(select(DXYData).order_by(desc(DXYData.date)).limit(5))).scalars().all()
+            dxy_rows = await macro.get_latest_dxy(limit=5) if macro is not None else []
             if len(dxy_rows) >= 3:
-                dxy_trend = "USD_STRENGTHENING" if dxy_rows[0].close > dxy_rows[-1].close else "USD_WEAKENING"
+                dxy_trend = (
+                    "USD_STRENGTHENING"
+                    if float(dxy_rows[0]["close"]) > float(dxy_rows[-1]["close"])
+                    else "USD_WEAKENING"
+                )
             else:
                 dxy_trend = "USD_NEUTRAL"
 
             # 2. VIX Volatility Level
-            vix_row = (
-                await session.execute(select(VIXData).order_by(desc(VIXData.date)).limit(1))
-            ).scalar_one_or_none()
-            if vix_row and vix_row.close is not None:
-                v_val = float(vix_row.close)
+            vix_row = await macro.get_latest_vix() if macro is not None else None
+            if vix_row and vix_row.get("close") is not None:
+                v_val = float(vix_row["close"])
                 v_zone = (
                     "CRISIS"
                     if v_val >= 30
@@ -439,11 +402,9 @@ class LayeredMemoryManager:
                 vix_str = "VIX_NORMAL"
 
             # 3. Macro Regime & Sentiment from latest FundamentalBrief
-            brief = (
-                await session.execute(select(FundamentalBrief).order_by(desc(FundamentalBrief.generated_at)).limit(1))
-            ).scalar_one_or_none()
-            macro_regime = (getattr(brief, "macro_regime", "") or "BALANCED").upper() if brief else "BALANCED"
-            risk_sent = (getattr(brief, "risk_sentiment", "") or "MIXED").upper() if brief else "MIXED"
+            brief = await ana_port.get_latest_fundamental_brief() if ana_port is not None else None
+            macro_regime = (str(brief.get("macro_regime") or "BALANCED")).upper() if brief else "BALANCED"
+            risk_sent = (str(brief.get("risk_sentiment") or "MIXED")).upper() if brief else "MIXED"
 
             # 4. Active Geopolitical/Structural tags from Chronicle
             geo_tag = ""
@@ -463,31 +424,22 @@ class LayeredMemoryManager:
             logger.debug(f"Regime detection error (non-fatal): {e}")
             return "USD_NEUTRAL"
 
-    async def _get_top_lessons(self, session: Optional[AsyncSession], n: int = 3) -> List[str]:
+    async def _get_top_lessons(self, session: Optional[Any], n: int = 3) -> List[str]:
         """Top N most relevant lessons ranked by Ebbinghaus retention decay and empirical stability."""
         if not session:
             return ["No revenge trade within 4h of SL", "Priced-in score >=8 requires WAIT"]
         try:
-            from monika.infrastructure.database.models import CandidateLesson, DecisionReflection
-
+            mem_port = get_memory_store_port(session)
             seen_texts = set()
             scored_lessons: List[tuple[float, str]] = []
 
             now_utc = datetime.now(timezone.utc)
 
             # 1. Promoted lessons (high stability S = 60 days)
-            promoted = (
-                (
-                    await session.execute(
-                        select(CandidateLesson)
-                        .where(CandidateLesson.status == "promoted")
-                        .order_by(desc(CandidateLesson.promoted_at))
-                        .limit(n * 2)
-                    )
-                )
-                .scalars()
-                .all()
+            raw_promoted = (
+                await mem_port.get_candidate_lessons(statuses=["promoted"], limit=n * 2) if mem_port is not None else []
             )
+            promoted = [SimpleNamespace(**c) for c in raw_promoted]
             for pl in promoted:
                 if pl.lesson_text and pl.lesson_text not in seen_texts:
                     ret = compute_ebbinghaus_retention(pl.promoted_at, stability_days=60.0, now_dt=now_utc)
@@ -497,23 +449,12 @@ class LayeredMemoryManager:
                         seen_texts.add(pl.lesson_text)
 
             # 2. Recent reflections (standard stability S = 14 days)
-            results = (
-                (
-                    await session.execute(
-                        select(DecisionReflection)
-                        .where(
-                            or_(
-                                DecisionReflection.alpha_lesson.is_not(None),
-                                DecisionReflection.specific_lesson.is_not(None),
-                            )
-                        )
-                        .order_by(desc(DecisionReflection.resolved_at))
-                        .limit(n * 3)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            raw_results = await mem_port.get_recent_reflections(limit=n * 6) if mem_port is not None else []
+            results = [
+                SimpleNamespace(**r)
+                for r in raw_results
+                if r.get("alpha_lesson") is not None or r.get("specific_lesson") is not None
+            ][: n * 3]
             for r in results:
                 txt = getattr(r, "specific_lesson", None) or getattr(r, "alpha_lesson", None)
                 adj = getattr(r, "next_trade_adjustment", None)
@@ -531,22 +472,17 @@ class LayeredMemoryManager:
         except Exception:
             return ["No revenge trade within 4h of SL", "Priced-in score >=8 requires WAIT"]
 
-    async def _get_portfolio_heat(self, session: Optional[AsyncSession]) -> str:
+    async def _get_portfolio_heat(self, session: Optional[Any]) -> str:
         """Current open positions summary (both live and paper)."""
         if not session:
             return "0 open positions"
         try:
-            from monika.infrastructure.database.models import PaperTradeRecord, Position
+            ana_port = get_analysis_data_port(session)
+            live_positions = await ana_port.get_open_positions() if ana_port is not None else []
+            paper_trades = await ana_port.get_paper_trades(status="open", limit=100) if ana_port is not None else []
 
-            live_positions = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
-            paper_trades = (
-                (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
-                .scalars()
-                .all()
-            )
-
-            all_symbols = [p.symbol for p in live_positions if getattr(p, "symbol", None)] + [
-                t.symbol for t in paper_trades if getattr(t, "symbol", None)
+            all_symbols = [p["symbol"] for p in live_positions if p.get("symbol")] + [
+                t["symbol"] for t in paper_trades if t.get("symbol")
             ]
             if not all_symbols:
                 return "0 open positions"

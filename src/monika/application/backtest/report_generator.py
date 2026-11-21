@@ -9,16 +9,14 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from monika.infrastructure.database.models import BacktestRun, BacktestTrade
-
 logger = logging.getLogger("TradingAgent.ReportGenerator")
 
 
 class ReportGenerator:
     def __init__(
         self,
-        run: BacktestRun,
-        trades: List[BacktestTrade],
+        run: Any,
+        trades: List[Any],
         equity_curve: Optional[List[Dict[str, Any]]] = None,
         start_date: Optional[datetime] = None,
         end_date: Optional[datetime] = None,

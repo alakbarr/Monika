@@ -23,14 +23,13 @@ import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Union
 
-from sqlalchemy import desc, select
-from sqlalchemy.engine import Row as SARow
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.skills.loader import invalidate_cache
-from monika.infrastructure.database.models import AssetAnalysis, DecisionReflection, PaperTradeRecord, SystemConfig
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.SkillCrystallizer")
 
@@ -71,9 +70,7 @@ class SkillCrystallizer:
         self.SKILLS_DIR.mkdir(parents=True, exist_ok=True)
         self.read_guard = ReadBeforeWriteGuard()
 
-    async def evaluate_and_crystallize(
-        self, session: AsyncSession, symbol: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
+    async def evaluate_and_crystallize(self, session: Any, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         """
         Scans resolved trades and reflections for recurring high-win-rate setups.
         Compiles qualifying setups into crystallized skills.
@@ -83,48 +80,17 @@ class SkillCrystallizer:
         """
         crystallized = []
         try:
-            # 1. Fetch resolved reflections (BOTH wins and losses to avoid survivorship bias), joining AssetAnalysis for regime
-            stmt = (
-                select(DecisionReflection, AssetAnalysis.market_regime_at_analysis)
-                .outerjoin(AssetAnalysis, DecisionReflection.analysis_id == AssetAnalysis.id)
-                .where(DecisionReflection.status == "resolved")
-                .where(DecisionReflection.outcome_pnl_usd.is_not(None))
-                .order_by(desc(DecisionReflection.resolved_at))
-                .limit(50)
+            mem_port = get_memory_store_port(session)
+            clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
+            raw_rows = (
+                await mem_port.get_resolved_reflections_with_regime(symbol=clean_sym, limit=50)
+                if mem_port is not None
+                else []
             )
-            if symbol:
-                clean_sym = symbol.strip().upper().replace("/", "")
-                stmt = stmt.where(DecisionReflection.symbol == clean_sym)
-
-            raw_res = await session.execute(stmt)
-            # Preserve all columns from multi-column outerjoin, with scalar fallback for single-entity or mock results
-            results = []
-            if hasattr(raw_res, "all"):
-                res_all = raw_res.all()
-                if isinstance(res_all, (list, tuple)):
-                    results = res_all
-            if not results and hasattr(raw_res, "scalars"):
-                try:
-                    res_scalars = raw_res.scalars().all()
-                    if isinstance(res_scalars, (list, tuple)):
-                        results = res_scalars
-                except Exception:
-                    pass
-
-            if not isinstance(results, (list, tuple)):
-                return []
-
-            # 2. Group by (symbol, regime)
             clusters: Dict[str, List[Any]] = {}
-            for row in results:
-                # SQLAlchemy outerjoin returns Row tuples (reflection, regime)
-                if isinstance(row, (tuple, list, SARow)):
-                    r = row[0] if len(row) > 0 else row
-                    regime_raw = row[1] if len(row) > 1 else None
-                else:
-                    r = row
-                    regime_raw = getattr(r, "market_regime_at_analysis", None)
-
+            for row in raw_rows:
+                r = SimpleNamespace(**row)
+                regime_raw = row.get("market_regime_at_analysis")
                 if not isinstance(regime_raw, str):
                     regime_raw = None
 
@@ -137,8 +103,7 @@ class SkillCrystallizer:
                 sym = (getattr(r, "symbol", None) or "UNKNOWN").upper()
                 regime = (str(regime_raw).strip().upper() if regime_raw else "TREND").replace(" ", "_")
                 key = f"{sym}_{regime}".replace("/", "_")
-                if isinstance(r, DecisionReflection) or hasattr(r, "alpha_lesson") or hasattr(r, "reflection_text"):
-                    clusters.setdefault(key, []).append(r)
+                clusters.setdefault(key, []).append(r)
 
             # 3. Crystallize clusters with >= min_wins successful instances
             min_wins = int(self.settings.get("learning", {}).get("min_crystallization_wins", 5))
@@ -156,7 +121,7 @@ class SkillCrystallizer:
         return crystallized
 
     async def _crystallize_cluster(
-        self, session: AsyncSession, cluster_key: str, reflections: List[Any]
+        self, session: Any, cluster_key: str, reflections: List[Any]
     ) -> Optional[Dict[str, Any]]:
         """Compiles a cluster of winning reflections into a skill markdown file and registers in DB."""
         first = reflections[0]
@@ -300,13 +265,9 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
                 "file_path": str(skill_path),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
-            stmt = select(SystemConfig).where(SystemConfig.key == reg_key)
-            existing = (await session.execute(stmt)).scalar_one_or_none()
-            if existing:
-                existing.value = json.dumps(record_data)
-            else:
-                session.add(SystemConfig(key=reg_key, value=json.dumps(record_data)))
-            await session.commit()
+            ana_port = get_analysis_data_port(session)
+            if ana_port is not None:
+                await ana_port.upsert_system_config(reg_key, json.dumps(record_data))
         except Exception as db_err:
             await session.rollback()
             logger.debug(f"[SkillCrystallizer] DB registration non-fatal error: {db_err}")
@@ -320,7 +281,7 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
 
     async def _synthesize_tactical_rules(
         self,
-        reflections: List[DecisionReflection],
+        reflections: List[Any],
         symbol: str,
         cluster_key: str,
     ) -> str:
@@ -343,7 +304,6 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         llm_rules = []
         try:
             from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
-            from monika.infrastructure.providers.llm_factory import get_client_for_task
 
             client = get_client_for_task("trade_reflection", self.settings)
             lessons_joined = "\n".join(f"- {l}" for l in raw_lessons)
@@ -602,8 +562,8 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         pnl = eff_pnl
         reg_key = f"skill_attribution_{clean_name}"
 
-        stmt = select(SystemConfig).where(SystemConfig.key == reg_key)
-        existing = (await session.execute(stmt)).scalar_one_or_none()
+        ana_port = get_analysis_data_port(session)
+        existing_val = await ana_port.get_system_config(reg_key) if ana_port is not None else None
 
         data: Dict[str, Any] = {
             "skill_name": clean_name,
@@ -617,9 +577,9 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
 
-        if existing and existing.value:
+        if existing_val:
             try:
-                data.update(json.loads(existing.value))
+                data.update(json.loads(existing_val))
             except Exception:
                 pass
 
@@ -654,17 +614,14 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
             )
 
         val_str = json.dumps(data)
-        if existing:
-            existing.value = val_str
-        else:
-            session.add(SystemConfig(key=reg_key, value=val_str))
-        await session.commit()
+        if ana_port is not None:
+            await ana_port.upsert_system_config(reg_key, val_str)
 
         return data
 
     async def curate_and_prune_skills(
         self,
-        session: AsyncSession,
+        session: Any,
         min_eval_trades: int = 5,
     ) -> List[Dict[str, Any]]:
         """
@@ -695,14 +652,13 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
                 if not sym:
                     continue
 
-                stmt = (
-                    select(DecisionReflection)
-                    .where(DecisionReflection.status == "resolved")
-                    .where(DecisionReflection.symbol == sym)
-                    .order_by(desc(DecisionReflection.resolved_at))
-                    .limit(10)
+                mem_port = get_memory_store_port(session)
+                raw_refs = (
+                    await mem_port.get_recent_reflections(symbol=sym, status="resolved", limit=10)
+                    if mem_port is not None
+                    else []
                 )
-                reflections = (await session.execute(stmt)).scalars().all()
+                reflections = [SimpleNamespace(**r) for r in raw_refs]
                 if len(reflections) >= min_eval_trades:
                     wins = sum(1 for r in reflections if (r.outcome_pnl_usd or 0) > 0)
                     win_rate = wins / len(reflections)

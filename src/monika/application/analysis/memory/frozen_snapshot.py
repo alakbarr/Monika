@@ -20,8 +20,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 logger = logging.getLogger("TradingAgent.FrozenSnapshot")
 
 
@@ -127,7 +125,7 @@ class FrozenSnapshotManager:
 
     async def get_snapshot(
         self,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         force_refresh: bool = False,
         max_age_seconds: float = 3600.0,
     ) -> FrozenMemorySnapshot:
@@ -147,11 +145,11 @@ class FrozenSnapshotManager:
             logger.info(f"[FrozenSnapshotManager] Hydrated new memory snapshot: {self._current_snapshot}")
             return self._current_snapshot
 
-    async def rehydrate(self, session: Optional[AsyncSession] = None) -> FrozenMemorySnapshot:
+    async def rehydrate(self, session: Optional[Any] = None) -> FrozenMemorySnapshot:
         """Explicitly rehydrate snapshot at cycle boundary."""
         return await self.get_snapshot(session=session, force_refresh=True)
 
-    async def _build_snapshot(self, session: Optional[AsyncSession] = None) -> FrozenMemorySnapshot:
+    async def _build_snapshot(self, session: Optional[Any] = None) -> FrozenMemorySnapshot:
         """Internal assembly of frozen snapshot from disk configs and database."""
         # 1. Load TRADING_SOUL.md
         soul_path = resolve_config_path("TRADING_SOUL.md")

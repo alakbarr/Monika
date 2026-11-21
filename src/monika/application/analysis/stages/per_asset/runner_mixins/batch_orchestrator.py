@@ -7,14 +7,12 @@ import asyncio
 import logging
 from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
     _RunnerMixinBase,
     _get_asyncio,
 )
-from monika.infrastructure.database.models import ActivityLog
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
@@ -22,19 +20,17 @@ logger = logging.getLogger("TradingAgent.PerAssetStage")
 class BatchOrchestratorMixin(_RunnerMixinBase):
     """Mixin handling multi-asset batch coordination, parallel worker execution, and activity logging."""
 
-    async def _fetch_stage1_confidence(self, session: AsyncSession) -> float:
+    async def _fetch_stage1_confidence(self, session: Any) -> float:
         """P2-2: Fetch stage1 confidence fresh per-call instead of caching on shared instance.
         Fixes race condition where NewsWatcher/TriggerChecker/PositionExitReviewer call
         run_one() concurrently on the same instance and read stale cross-cycle values.
         """
         from monika.application.calibration.confidence_calibrator import get_calibrated_confidence
-        from monika.infrastructure.database.models import FundamentalBrief
 
         try:
-            brief = (
-                await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-            ).scalar_one_or_none()
-            raw_conf = brief.confidence if (brief and brief.confidence is not None) else 0.50
+            data_port = get_analysis_data_port(session)
+            brief = await data_port.get_latest_fundamental_brief() if data_port is not None else None
+            raw_conf = brief["confidence"] if (brief and brief.get("confidence") is not None) else 0.50
             return await get_calibrated_confidence(session, raw_conf)
         except Exception:
             return 0.50
@@ -92,16 +88,11 @@ class BatchOrchestratorMixin(_RunnerMixinBase):
         # Ambil nilai confidence dari brief Tahap 1 untuk menyesuaikan agresivitas Tahap 2
         stage1_confidence = 0.50
         try:
-            from monika.infrastructure.database.models import FundamentalBrief
-
             async with session_factory() as session:
-                brief = (
-                    await session.execute(
-                        select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                    )
-                ).scalar_one_or_none()
-                if brief and brief.confidence is not None:
-                    stage1_confidence = brief.confidence
+                data_port = get_analysis_data_port(session)
+                brief = await data_port.get_latest_fundamental_brief() if data_port is not None else None
+                if brief and brief.get("confidence") is not None:
+                    stage1_confidence = brief["confidence"]
         except Exception as e:
             logger.debug(f"Stage1 confidence fetch failed (non-fatal): {e}")
 
@@ -197,16 +188,11 @@ class BatchOrchestratorMixin(_RunnerMixinBase):
 
             return results
 
-    async def _log(self, session: AsyncSession, description: str, category: str = "analysis") -> None:
+    async def _log(self, session: Any, description: str, category: str = "analysis") -> None:
         """Log a stage event to activity_log."""
         try:
-            session.add(
-                ActivityLog(
-                    category=category,
-                    description=description,
-                    actor="system",
-                )
-            )
-            await session.commit()
+            mem_port = get_memory_store_port(session)
+            if mem_port is not None:
+                await mem_port.log_activity({"category": category, "description": description, "actor": "system"})
         except Exception as e:
             logger.debug(f"Activity log write failed (non-fatal): {e}")

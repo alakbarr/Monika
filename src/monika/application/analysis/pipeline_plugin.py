@@ -10,8 +10,6 @@ Decouples the complete analysis cycle / trading style into swappable plugins.
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, TradingPlugin
 from monika.domain.risk.trade_proposal import TradeProposal
 
@@ -31,7 +29,7 @@ class AnalysisPipelinePlugin(TradingPlugin, ABC):
 
     @abstractmethod
     async def execute_analysis_cycle(
-        self, session: AsyncSession, asset_universe: List[str], forced: bool = False, **kwargs
+        self, session: Any, asset_universe: List[str], forced: bool = False, **kwargs
     ) -> List[TradeProposal]:
         """
         Executes a complete market analysis cycle for the given asset universe.

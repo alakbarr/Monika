@@ -8,14 +8,12 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
     _RunnerMixinBase,
     _get_clock,
 )
-from monika.infrastructure.database.models import AssetAnalysis, SystemConfig
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.runtime_ports import commit_session
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
@@ -25,9 +23,9 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
 
     async def _post_process_analysis_verifications(
         self,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
-        analysis: Optional[AssetAnalysis],
+        analysis: Optional[Any],
         decision: str,
         confidence: float,
         raw_bundle_data: Any,
@@ -104,7 +102,11 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         try:
                             import json as _j_ent
 
-                            ez_dict = _j_ent.loads(analysis.entry_zone) if analysis.entry_zone else {}
+                            ez_dict = (
+                                _j_ent.loads(analysis.entry_zone)
+                                if isinstance(analysis.entry_zone, (str, bytes, bytearray))
+                                else (analysis.entry_zone if isinstance(analysis.entry_zone, dict) else {})
+                            )
                             if isinstance(ez_dict, dict):
                                 ez_dict["price"] = float(verified_entry)
                                 analysis.entry_zone = _j_ent.dumps(ez_dict)
@@ -137,12 +139,12 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         )
                     except Exception as traj_err:
                         logger.debug(f"[{symbol}] OutputVerifier trajectory log error: {traj_err}")
-                await session.commit()
+                await commit_session(session)
             except Exception as e:
                 logger.error(f"[{symbol}] Output verifier failed, demoting to wait (Fail-Closed): {e}")
                 analysis.decision = "wait"
                 decision = "wait"
-                await session.commit()
+                await commit_session(session)
 
             # In-Harness Grounding Validator (Extended PR-07: lot_size, spread, margin, equity)
             try:
@@ -255,7 +257,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         analysis.rationale = (
                             analysis.rationale or ""
                         ) + f" [GROUNDING REJECT: {'; '.join(ground_errors)}]"
-                        await session.commit()
+                        await commit_session(session)
                         decision = "wait"
             except Exception as ground_err:
                 logger.error(
@@ -264,7 +266,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                 if str(analysis.decision or "").lower() in ("buy", "sell"):
                     analysis.decision = "wait"
                     analysis.rationale = (analysis.rationale or "") + f" [GROUNDING ERROR REJECT: {ground_err}]"
-                    await session.commit()
+                    await commit_session(session)
                     decision = "wait"
 
             # Cross-Timeframe Confirmation Gate (HTF Alignment Sentinel)
@@ -307,7 +309,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         logger.warning(f"[{symbol}] CrossTimeframeGate REJECT: {htf_reason}")
                         analysis.decision = "wait"
                         analysis.rationale = (analysis.rationale or "") + f" [HTF MISALIGNMENT REJECT: {htf_reason}]"
-                        await session.commit()
+                        await commit_session(session)
                         decision = "wait"
             except Exception as htf_err:
                 logger.error(
@@ -315,7 +317,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                 )
                 analysis.decision = "wait"
                 decision = "wait"
-                await session.commit()
+                await commit_session(session)
 
             missing_fields = []
             if analysis.confluence_score is None:
@@ -330,24 +332,20 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                 )
                 if not _get_clock().is_simulated():
                     try:
+                        data_port = get_analysis_data_port(session)
                         key = f"ai_compliance_missing_fields_{symbol}"
-                        existing = (
-                            await session.execute(select(SystemConfig).where(SystemConfig.key == key))
-                        ).scalar_one_or_none()
+                        existing_val = await data_port.get_system_config(key) if data_port is not None else None
                         count = 1
-                        if existing and existing.value:
+                        if existing_val:
                             try:
-                                count = json.loads(existing.value).get("count", 0) + 1
+                                count = json.loads(existing_val).get("count", 0) + 1
                             except Exception:
                                 pass
                         data = json.dumps(
                             {"count": count, "last_seen": _get_clock().now().isoformat(), "fields": missing_fields}
                         )
-                        if existing:
-                            existing.value = data
-                        else:
-                            session.add(SystemConfig(key=key, value=data))
-                        await session.commit()
+                        if data_port is not None:
+                            await data_port.set_system_config(key, data)
                     except Exception as e:
                         logger.debug(f"Failed to track AI compliance: {e}")
 
@@ -372,12 +370,11 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
 
                 if not target_biases:
                     try:
+                        data_port = get_analysis_data_port(session)
                         _biases_key = f"pending_specialist_biases_{symbol}"
-                        _cfg = (
-                            await session.execute(select(SystemConfig).where(SystemConfig.key == _biases_key))
-                        ).scalar_one_or_none()
-                        if _cfg and _cfg.value:
-                            _b_data = json.loads(_cfg.value)
+                        _cfg_val = await data_port.get_system_config(_biases_key) if data_port is not None else None
+                        if _cfg_val:
+                            _b_data = json.loads(_cfg_val)
                             computed_at_str = _b_data.get("computed_at")
                             is_fresh = True
                             if computed_at_str:
@@ -432,7 +429,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         )
                         if analysis.decision in ("buy", "sell"):
                             analysis.confidence = (analysis.confidence or 0.7) * 0.80
-                        await session.commit()
+                        await commit_session(session)
                     elif adj_check.get("verdict") == "CONFIRM":
                         if adj_check.get("is_conditional_wait"):
                             logger.info(
@@ -455,7 +452,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         )
                         if analysis.decision in ("buy", "sell"):
                             analysis.confidence = (analysis.confidence or 0.7) * 0.92
-                        await session.commit()
+                        await commit_session(session)
             except Exception as e:
                 logger.debug(f"[{symbol}] Adjudication verification failed (non-fatal): {e}")
 
@@ -483,17 +480,16 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
 
             significant_disagreement_flag = False
             try:
+                data_port = get_analysis_data_port(session)
                 key = f"specialist_disagreement_{symbol}"
-                cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
-                if cfg and cfg.value:
+                cfg_val = await data_port.get_system_config(key) if data_port is not None else None
+                if cfg_val:
                     try:
-                        flag_data = (
-                            json.loads(cfg.value) if isinstance(cfg.value, str) and cfg.value.startswith("{") else {}
-                        )
+                        flag_data = json.loads(cfg_val) if isinstance(cfg_val, str) and cfg_val.startswith("{") else {}
                         flagged_at_str = (
                             flag_data.get("flagged_at")
                             or flag_data.get("timestamp")
-                            or (cfg.value if isinstance(cfg.value, str) and not cfg.value.startswith("{") else None)
+                            or (cfg_val if isinstance(cfg_val, str) and not cfg_val.startswith("{") else None)
                         )
                         flagged_at = datetime.fromisoformat(flagged_at_str) if isinstance(flagged_at_str, str) else None
                         if flagged_at:
@@ -501,8 +497,8 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                                 flagged_at = flagged_at.replace(tzinfo=timezone.utc)
                             if (_get_clock().now() - flagged_at).total_seconds() < 900:
                                 significant_disagreement_flag = True
-                            elif not _get_clock().is_simulated():
-                                await session.delete(cfg)
+                            elif not _get_clock().is_simulated() and data_port is not None:
+                                await data_port.delete_system_config(key)
                         else:
                             significant_disagreement_flag = True
                     except Exception:
@@ -522,12 +518,12 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         f"reason={sec_opinion.get('reason')}). Confidence slightly adjusted.]"
                     )
                     confidence = analysis.confidence
-                    await session.commit()
+                    await commit_session(session)
                 elif recent_sl_streak >= 2:
                     analysis.rationale = (
                         (analysis.rationale or "")
                         + f"\n\n[SYSTEM: {recent_sl_streak} SL beruntun terdeteksi, second-opinion tetap setuju — tapi tetap waspada.]"
                     )
-                    await session.commit()
+                    await commit_session(session)
 
         return decision, confidence

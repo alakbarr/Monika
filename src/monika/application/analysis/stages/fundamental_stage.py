@@ -17,9 +17,6 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.prefetch.stage1_prefetcher import (
     CORE_STAGE1_PREFETCH_TOOLS,
@@ -39,11 +36,22 @@ from monika.application.analytics.agent_performance_monitor import (
     compute_dynamic_escalation_threshold,
     get_currency_confidence_ceiling,
 )
-from monika.infrastructure.database.cost_tracker import CostTracker
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import ActivityLog, EconomicCalendar, FundamentalBrief, SystemConfig
-from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-from monika.infrastructure.providers.llm_factory import create_client, get_client_for_task
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.domain.ports.runtime_ports import (
+    commit_session,
+    create_llm_client as create_client,
+    get_cache_breakpoint_manager_cls,
+    get_client_for_task,
+    get_cost_tracker_cls,
+    get_data_feed_circuit_breaker,
+    get_db_session_scope as get_session,
+    get_quantized_thinking_allocator_cls,
+    get_trading_event_store_cls,
+    get_universal_execution_discipline,
+    truncate_to_budget,
+)
 
 logger = logging.getLogger("TradingAgent.FundamentalStage")
 
@@ -147,8 +155,6 @@ FALLBACK_SYSTEM_PROMPT = """You are a senior macro-economic analyst and fundamen
 Your task is to analyze the macroeconomic environment, central bank reaction functions (Fed, ECB, BoE, BoJ, RBA), interest rate differentials, geopolitical risks, and institutional positioning to provide a bias for major currency pairs and commodities. Interest rates and forward monetary policy expectations are the dominant drivers of currency valuation and capital flows. Use the provided tools to gather data and record your final brief by calling the tool 'submit_fundamental_brief'.
 """
 
-from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
-
 FALLBACK_SYSTEM_PROMPT = FALLBACK_SYSTEM_PROMPT.strip() + "\n\n" + get_universal_execution_discipline()
 
 USER_MESSAGE = """Please perform a complete fundamental macro analysis for the current market session.
@@ -247,11 +253,10 @@ class FundamentalStage:
 
         # SOTA Quantized Thinking Budget Allocation (Guarantees prompt cache hit rate)
         try:
-            from monika.infrastructure.llm.adaptive_thinking import QuantizedThinkingAllocator
-
+            q_cls = get_quantized_thinking_allocator_cls()
             raw_budget = getattr(self.client, "thinking_budget", None)
-            if raw_budget:
-                q_budget = QuantizedThinkingAllocator.quantize(raw_budget)
+            if raw_budget and q_cls is not None:
+                q_budget = q_cls.quantize(raw_budget)
                 if hasattr(self.client, "set_thinking_budget"):
                     self.client.set_thinking_budget(q_budget)
                 else:
@@ -259,7 +264,7 @@ class FundamentalStage:
         except Exception as q_err:
             logger.debug(f"Quantized thinking setup non-fatal: {q_err}")
 
-    async def _run_macro_debate(self, session: AsyncSession, brief, prefetched_data: Optional[Any] = None) -> dict:
+    async def _run_macro_debate(self, session: Any, brief, prefetched_data: Optional[Any] = None) -> dict:
         """Menjalankan debate Bull/Bear/Judge macro via fundamental_debate module."""
         from monika.application.analysis.stages.fundamental_debate import run_macro_debate
 
@@ -267,7 +272,7 @@ class FundamentalStage:
 
     async def run(
         self,
-        session: AsyncSession,
+        session: Any,
         forced: bool = False,
         weekend_btc_only_mode: bool = False,
         user_market_intel: Optional[list] = None,
@@ -295,13 +300,13 @@ class FundamentalStage:
 
         # Inject Anti-Anchoring / Flip-Flop streak if available as dynamic component
         dynamic_system_notes = ""
+        data_port = get_analysis_data_port(session)
+        macro_port = get_macro_data_port(session)
         try:
             key = f"anchoring_streak_alert_{clock.now().strftime('%Y%m%d_%H')}"
-            streak_cfg = (
-                await session.execute(select(SystemConfig).where(SystemConfig.key == key))
-            ).scalar_one_or_none()
-            if streak_cfg and streak_cfg.value:
-                streak_alerts = json.loads(streak_cfg.value)
+            streak_val = await data_port.get_system_config(key) if data_port is not None else None
+            if streak_val:
+                streak_alerts = json.loads(streak_val)
                 if streak_alerts:
                     dynamic_system_notes = (
                         f"\n\n[BEHAVIORAL WARNING]:\n"
@@ -368,12 +373,12 @@ class FundamentalStage:
                 pass
 
             try:
-                from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-
-                model_name = getattr(self.client, "model", "")
-                min_cache_chars = CacheBreakpointManager.get_min_cacheable_chars(model_name)
-                if len(system_prompt) < min_cache_chars:
-                    system_prompt = f"{system_prompt}\n\n{CacheBreakpointManager.CANONICAL_INVARIANT_RULES.strip()}"
+                cbm_cls = get_cache_breakpoint_manager_cls()
+                if cbm_cls is not None:
+                    model_name = getattr(self.client, "model", "")
+                    min_cache_chars = cbm_cls.get_min_cacheable_chars(model_name)
+                    if len(system_prompt) < min_cache_chars:
+                        system_prompt = f"{system_prompt}\n\n{cbm_cls.CANONICAL_INVARIANT_RULES.strip()}"
             except Exception:
                 pass
 
@@ -443,18 +448,16 @@ class FundamentalStage:
 
         # Fetch compressed memory
         try:
-            compressed_query = (
-                select(ActivityLog)
-                .where(ActivityLog.category == "compressed_memory")
-                .order_by(ActivityLog.timestamp.desc())
-                .limit(3)
+            mem_port = get_memory_store_port(session)
+            compressed_logs = (
+                await mem_port.get_activity_logs_by_category("compressed_memory", limit=3)
+                if mem_port is not None
+                else []
             )
-
-            compressed_logs = (await session.execute(compressed_query)).scalars().all()
             if compressed_logs:
                 ctx_lines.append("\n--- LONG-TERM AI COMPRESSED MEMORY ---")
                 for clog in compressed_logs:
-                    desc = getattr(clog, "description", None)
+                    desc = clog.get("description")
                     if desc and isinstance(desc, str):
                         ctx_lines.append(desc)
         except Exception as e:
@@ -496,10 +499,8 @@ class FundamentalStage:
 
         # Check DataFeedCircuitBreaker status and inject warning if tripped
         try:
-            from monika.infrastructure.data_ingestion.sources.circuit_breaker import get_data_feed_circuit_breaker
-
             feed_breaker = get_data_feed_circuit_breaker()
-            if feed_breaker.is_tripped():
+            if feed_breaker is not None and feed_breaker.is_tripped():
                 tripped = feed_breaker.get_tripped_feeds()
                 logger.warning(f"[FundamentalStage] Active data feed circuit breaker: {tripped}")
                 ctx_lines.append(
@@ -540,8 +541,6 @@ class FundamentalStage:
 
         # SOTA Context Compression: Apply LFSP (Lossless Financial Structural Projection)
         try:
-            from monika.infrastructure.llm.prompt_compressor import truncate_to_budget
-
             if isinstance(prefetched_json, str):
                 compressed_json = truncate_to_budget(prefetched_json, max_tokens=3500)
             else:
@@ -788,13 +787,10 @@ class FundamentalStage:
 
         # Verifikasi brief berhasil disubmit ke DB dalam cycle saat ini (anti-stale gating)
         brief = (
-            await session.execute(
-                select(FundamentalBrief)
-                .where(FundamentalBrief.generated_at >= start_time - timedelta(seconds=10))
-                .order_by(FundamentalBrief.generated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+            await data_port.get_latest_fundamental_brief_entity(since=start_time - timedelta(seconds=10))
+            if data_port is not None
+            else None
+        )
 
         if brief is None and not result.get("is_deterministic_fallback"):
             logger.warning("LLM run completed but no fresh brief was saved. Generating deterministic fallback brief.")
@@ -835,7 +831,7 @@ class FundamentalStage:
                     b_data = json.loads(brief.structured_json) if brief.structured_json else {}
                     b_data["confidence"] = brief.confidence
                     brief.structured_json = json.dumps(b_data)
-                    await session.commit()
+                    await commit_session(session)
                     logger.info(f"Fundamental Stage confidence adjusted to {brief.confidence} by verifier (cap={cap})")
             except Exception as e:
                 logger.debug(f"Verifier step failed: {e}")
@@ -886,11 +882,9 @@ class FundamentalStage:
             if not should_escalate:
                 try:
                     hour_key = f"tool_compliance_fundamental_{clock.now().strftime('%Y%m%d_%H')}"
-                    compliance_cfg = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == hour_key))
-                    ).scalar_one_or_none()
-                    if compliance_cfg and compliance_cfg.value:
-                        comp_data = json.loads(compliance_cfg.value)
+                    comp_val = await data_port.get_system_config(hour_key) if data_port is not None else None
+                    if comp_val:
+                        comp_data = json.loads(comp_val)
                         if comp_data.get("compliance_rate", 1.0) < 0.8:
                             should_escalate = True
                             escalation_trigger_reason = f"tool_compliance_low_{comp_data.get('compliance_rate', 0):.0%}"
@@ -918,35 +912,39 @@ class FundamentalStage:
                     pass
 
             # Aggressively trigger escalation if high-impact event is within 4 hours
-            upcoming_4h = (
-                await session.execute(
-                    select(EconomicCalendar)
-                    .where(EconomicCalendar.impact == "high")
-                    .where(EconomicCalendar.event_time >= clock.now())
-                    .where(EconomicCalendar.event_time <= clock.now() + timedelta(hours=4))
-                    .limit(1)
+            upcoming_4h_list = (
+                await macro_port.get_economic_calendar(
+                    start_time=clock.now(),
+                    end_time=clock.now() + timedelta(hours=4),
+                    impacts=["high"],
+                    limit=1,
                 )
-            ).scalar_one_or_none()
+                if macro_port is not None
+                else []
+            )
+            upcoming_4h = upcoming_4h_list[0] if upcoming_4h_list else None
 
             if upcoming_4h:
                 should_escalate = True
-                escalation_trigger_reason = f"high_impact_event_within_4h_{str(upcoming_4h.event_name)[:30]}"
+                escalation_trigger_reason = f"high_impact_event_within_4h_{str(upcoming_4h.get('event_name', ''))[:30]}"
             elif not brief.structured_json or "priced_in_assessment" not in (
                 json.loads(brief.structured_json) if brief.structured_json else {}
             ):
-                upcoming_6h = (
-                    await session.execute(
-                        select(EconomicCalendar)
-                        .where(EconomicCalendar.impact == "high")
-                        .where(EconomicCalendar.event_time >= clock.now())
-                        .where(EconomicCalendar.event_time <= clock.now() + timedelta(hours=6))
-                        .limit(1)
+                upcoming_6h_list = (
+                    await macro_port.get_economic_calendar(
+                        start_time=clock.now(),
+                        end_time=clock.now() + timedelta(hours=6),
+                        impacts=["high"],
+                        limit=1,
                     )
-                ).scalar_one_or_none()
+                    if macro_port is not None
+                    else []
+                )
+                upcoming_6h = upcoming_6h_list[0] if upcoming_6h_list else None
                 if upcoming_6h:
                     should_escalate = True
                     escalation_trigger_reason = (
-                        f"missing_priced_in_assessment_with_upcoming_{str(upcoming_6h.event_name)[:30]}"
+                        f"missing_priced_in_assessment_with_upcoming_{str(upcoming_6h.get('event_name', ''))[:30]}"
                     )
 
             if brief and brief.structured_json:
@@ -990,15 +988,12 @@ class FundamentalStage:
                 esc_key = f"fundamental_escalated_{today}"
 
                 async with get_session() as check_session:
-                    esc_cfg = (
-                        await check_session.execute(select(SystemConfig).where(SystemConfig.key == esc_key))
-                    ).scalar_one_or_none()
+                    check_port = get_analysis_data_port(check_session)
+                    esc_val = await check_port.get_system_config(esc_key) if check_port is not None else None
 
                     escalation_limit = await compute_dynamic_escalation_threshold(check_session, base_limit=1)
 
-                escalation_count = (
-                    int(esc_cfg.value) if (esc_cfg and esc_cfg.value is not None and esc_cfg.value.isdigit()) else 0
-                )
+                escalation_count = int(esc_val) if (esc_val is not None and esc_val.isdigit()) else 0
 
                 _bd_check = json.loads(brief.structured_json) if brief and brief.structured_json else {}
                 force_bypass_budget = bool(_bd_check.get("_data_quality_degraded"))
@@ -1019,8 +1014,10 @@ class FundamentalStage:
                     # Periksa sisa budget sebelum eskalasi
                     try:
                         is_paused = False
-                        async with get_session() as budget_session:
-                            is_paused = await CostTracker.is_budget_paused(budget_session, settings=self.settings)
+                        cost_cls = get_cost_tracker_cls()
+                        if cost_cls is not None:
+                            async with get_session() as budget_session:
+                                is_paused = await cost_cls.is_budget_paused(budget_session, settings=self.settings)
 
                         if is_paused:
                             logger.info(
@@ -1059,18 +1056,16 @@ INSTRUCTIONS:
 
                         if esc_result["success"]:
                             esc_brief = (
-                                await session.execute(
-                                    select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                                )
-                            ).scalar_one_or_none()
+                                await data_port.get_latest_fundamental_brief_entity() if data_port is not None else None
+                            )
 
                             if esc_brief and esc_brief.id != brief.id:
                                 old_brief = brief
                                 brief = esc_brief
                                 result = esc_result
                                 try:
-                                    await session.delete(old_brief)
-                                    await session.commit()
+                                    if data_port is not None and getattr(old_brief, "id", None) is not None:
+                                        await data_port.delete_fundamental_brief_by_id(old_brief.id)
                                     logger.info(
                                         f"Cleaned up pre-escalation draft brief (id={old_brief.id}) in favor of authoritative escalated brief (id={brief.id})"
                                     )
@@ -1154,21 +1149,17 @@ INSTRUCTIONS:
                                                 f"Confidence dibatasi menunggu konfirmasi siklus berikutnya.]"
                                             )
                                             brief.structured_json = json.dumps(b_data)
-                                            await session.commit()
+                                            await commit_session(session)
                                 except Exception as cross_err:
                                     logger.debug(
                                         f"Cross-provider escalation sanity check gagal (non-fatal): {cross_err}"
                                     )
 
                             # Update escalation count
-                            existing_cfg = (
-                                await session.execute(select(SystemConfig).where(SystemConfig.key == esc_key))
-                            ).scalar_one_or_none()
-                            if existing_cfg and existing_cfg.value is not None:
-                                existing_cfg.value = str(int(existing_cfg.value) + 1)
-                            else:
-                                session.add(SystemConfig(key=esc_key, value="1"))
-                            await session.commit()
+                            if data_port is not None:
+                                existing_val = await data_port.get_system_config(esc_key)
+                                new_esc_val = str(int(existing_val) + 1) if existing_val is not None else "1"
+                                await data_port.set_system_config(esc_key, new_esc_val)
                             escalated = True
                     except Exception as e:
                         logger.warning(f"Escalation execution failed: {e}")
@@ -1258,7 +1249,7 @@ INSTRUCTIONS:
                             if brief.content_markdown:
                                 brief.content_markdown += "\n\n[SELF-CONSISTENCY NOTE]: Variance detected across shadow check. Confidence moderated to 0.60."
                             brief.structured_json = json.dumps(b_data)
-                            await session.commit()
+                            await commit_session(session)
                             logger.warning("Self-consistency check flagged variance. Moderated confidence to 0.60.")
                 except Exception as e:
                     logger.debug(f"Self-consistency check error: {e}")
@@ -1353,7 +1344,7 @@ INSTRUCTIONS:
                             f"pada {flagged} (agreement {agreement_pct:.0f}%). Confidence disesuaikan ke 0.70.]"
                         )
                         brief.structured_json = json.dumps(b_data)
-                        await session.commit()
+                        await commit_session(session)
             except Exception as e:
                 logger.debug(f"Stage1 always-on shadow check failed (non-fatal): {e}")
 
@@ -1400,7 +1391,7 @@ INSTRUCTIONS:
                     b_data = json.loads(brief.structured_json or "{}")
                     b_data["confidence"] = brief.confidence
                     brief.structured_json = json.dumps(b_data)
-                    await session.commit()
+                    await commit_session(session)
                 except Exception:
                     pass
 
@@ -1412,20 +1403,20 @@ INSTRUCTIONS:
         await self._log(session, msg)
 
         try:
-            from monika.infrastructure.database.event_store import TradingEventStore
-
-            await TradingEventStore.emit(
-                session=session,
-                event_type="analysis.stage1.completed",
-                payload={
-                    "brief_id": brief_id,
-                    "elapsed_seconds": elapsed,
-                    "tool_calls_made": result.get("tool_calls_made", 0),
-                    "turns": result.get("turns", 0),
-                },
-                correlation_id=f"cycle_stage1_{brief_id or clock.now().strftime('%Y%m%d%H%M%S')}",
-                actor="fundamental_stage",
-            )
+            es_cls = get_trading_event_store_cls()
+            if es_cls is not None:
+                await es_cls.emit(
+                    session=session,
+                    event_type="analysis.stage1.completed",
+                    payload={
+                        "brief_id": brief_id,
+                        "elapsed_seconds": elapsed,
+                        "tool_calls_made": result.get("tool_calls_made", 0),
+                        "turns": result.get("turns", 0),
+                    },
+                    correlation_id=f"cycle_stage1_{brief_id or clock.now().strftime('%Y%m%d%H%M%S')}",
+                    actor="fundamental_stage",
+                )
         except Exception as es_err:
             logger.debug(f"Event store emit analysis.stage1.completed error: {es_err}")
 
@@ -1451,23 +1442,18 @@ INSTRUCTIONS:
 
         return result
 
-    async def _log(self, session: AsyncSession, description: str, category: str = "analysis") -> None:
+    async def _log(self, session: Any, description: str, category: str = "analysis") -> None:
         """Mencatat aktivitas ke `activity_log`."""
         try:
-            session.add(
-                ActivityLog(
-                    category=category,
-                    description=description,
-                    actor="system",
-                )
-            )
-            await session.commit()
+            mem_port = get_memory_store_port(session)
+            if mem_port is not None:
+                await mem_port.log_activity({"category": category, "description": description, "actor": "system"})
         except Exception as e:
             logger.debug(f"Activity log write failed (non-fatal): {e}")
 
     async def _generate_deterministic_fallback_brief(
-        self, session: AsyncSession, prefetched_data: Any, weekend_btc_only_mode: bool = False
-    ) -> Optional[FundamentalBrief]:
+        self, session: Any, prefetched_data: Any, weekend_btc_only_mode: bool = False
+    ) -> Optional[Any]:
         """Generate deterministic baseline brief via fundamental_fallback module."""
         from monika.application.analysis.stages.fundamental_fallback import generate_deterministic_fallback_brief
 
@@ -1475,11 +1461,11 @@ INSTRUCTIONS:
 
     async def patch_brief(
         self,
-        session: AsyncSession,
+        session: Any,
         catalyst_text: str,
         catalyst_type: str = "breaking_news",
         affected_currencies: Optional[list[str]] = None,
-    ) -> Optional[FundamentalBrief]:
+    ) -> Optional[Any]:
         """Surgical Macro Delta Revision (Tier 2)."""
         from monika.application.analysis.stages.fundamental_fallback import patch_brief
 

@@ -31,7 +31,7 @@ from monika.infrastructure.database.models import (
     PrescreenLog,
     CandidateLesson,
 )
-import monika.application.benchmark.db_models  # noqa: F401
+import monika.infrastructure.database.domain_models.benchmark  # noqa: F401
 
 
 def _ensure_mock_alembic():
