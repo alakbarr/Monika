@@ -427,9 +427,9 @@ class SkillManager:
             f'learned_at: "{now_str}"\n'
             f"---\n\n"
             f"# {clean_name}\n\n"
-            f"## Problem or Mistake\n{problem_or_mistake.strip()}\n\n"
+            f"## Trigger / Problem or Mistake\n{problem_or_mistake.strip()}\n\n"
             f"## Solution Procedure\n{solution_procedure.strip()}\n\n"
-            f"## Verification Checklist\n"
+            f"## Invalidation / Verification Checklist\n"
             f"- Confirm constraints and edge cases before executing.\n"
         )
         orig_base = self.base_dir

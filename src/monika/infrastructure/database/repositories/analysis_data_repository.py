@@ -215,6 +215,8 @@ class SqlAlchemyAnalysisDataRepository:
                 "direction": r.direction,
                 "status": r.status,
                 "exit_reason": getattr(r, "exit_reason", None),
+                "decision_source": getattr(r, "decision_source", None),
+                "was_profitable": getattr(r, "was_profitable", None),
                 "source_strategy_id": getattr(r, "source_strategy_id", None),
                 "pnl_pct": r.pnl_pct,
                 "entry_price": r.entry_price,
@@ -243,6 +245,9 @@ class SqlAlchemyAnalysisDataRepository:
                 "id": r.id,
                 "symbol": r.symbol,
                 "exit_reason": r.exit_reason,
+                "decision_source": getattr(r, "decision_source", None),
+                "pnl_pct": getattr(r, "pnl_pct", None),
+                "was_profitable": getattr(r, "was_profitable", None),
                 "source_strategy_id": getattr(r, "source_strategy_id", None),
                 "closed_at": r.closed_at,
             }
@@ -688,6 +693,7 @@ class SqlAlchemyAnalysisDataRepository:
             out.append(
                 {
                     "trade": {
+                        "symbol": getattr(t, "symbol", None),
                         "exit_reason": getattr(t, "exit_reason", None),
                         "pnl_pct": getattr(t, "pnl_pct", None),
                         "decision_source": getattr(t, "decision_source", None),
@@ -696,6 +702,7 @@ class SqlAlchemyAnalysisDataRepository:
                         {
                             "confidence": getattr(a, "confidence", None),
                             "decision_source": getattr(a, "decision_source", None),
+                            "source_strategy_id": getattr(a, "source_strategy_id", None),
                         }
                         if a is not None
                         else None

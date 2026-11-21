@@ -323,6 +323,10 @@ class OutcomeLinker:
                             await mem_port.update_reflection(
                                 reflection.id,
                                 {
+                                    "exit_reason": getattr(reflection, "exit_reason", None),
+                                    "whatif_hypothetical_pnl_pips": getattr(
+                                        reflection, "whatif_hypothetical_pnl_pips", None
+                                    ),
                                     "whatif_direction_correct": getattr(reflection, "whatif_direction_correct", None),
                                     "was_profitable": getattr(reflection, "was_profitable", None),
                                     "outcome_pnl_usd": getattr(reflection, "outcome_pnl_usd", None),

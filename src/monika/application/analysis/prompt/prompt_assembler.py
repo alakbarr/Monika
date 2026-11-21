@@ -27,6 +27,7 @@ from monika.application.analysis.prompt.prompt_sections import (
     STAGE2_TOOL_STUBS,
     TIER2_TOOL_STUBS,
     _flatten_system_prompt,
+    SECTION_ORDERS,
     PromptSection,
     _resolve_stage_skill_config,
     _split_memory,

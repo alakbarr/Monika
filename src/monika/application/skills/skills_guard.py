@@ -453,7 +453,11 @@ class SkillsGuard:
                                 message=f"Trading safety override pattern detected: {pat.pattern}",
                             )
                         )
-                if content.lstrip().startswith("---") and "name: crystallized_" not in content:
+                is_non_trading_skill = bool(
+                    re.search(r"(?im)^category:\s*(general|crystallized)\b", content)
+                    or "name: crystallized_" in content
+                )
+                if content.lstrip().startswith("---") and not is_non_trading_skill:
                     lint_res = linter.lint(content)
                     if not lint_res.is_valid:
                         findings.append(
