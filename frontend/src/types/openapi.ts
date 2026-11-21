@@ -622,6 +622,9 @@ export interface ApiEndpoints {
   'GET /api/v1/observability/cycles/{cycle_id}/lineage': {
     summary: 'Get Cycle Decision Lineage';
   };
+  'GET /api/v1/observability/decision-quality': {
+    summary: 'Get Decision Quality And Behavioral Telemetry';
+  };
   'GET /api/v1/observability/graph-state': {
     summary: 'Get Graph State';
   };

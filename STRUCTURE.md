@@ -602,6 +602,18 @@ Monika/
 │       │   │   │   ├── smc_eurusd_h1_bull_displacement.json
 │       │   │   │   ├── smc_gbpusd_h1_choppy_trap.json
 │       │   │   │   └── smc_xauusd_m15_bear_sweep.json
+│       │   │   ├── results/
+│       │   │   │   ├── benchmark_leaderboard.json
+│       │   │   │   ├── benchmark_leaderboard.md
+│       │   │   │   ├── benchmark_stage1_fundamental_openrouter.md
+│       │   │   │   ├── benchmark_stage1_results.json
+│       │   │   │   ├── benchmark_stage2_per_asset_openrouter.md
+│       │   │   │   ├── benchmark_stage2_results.json
+│       │   │   │   ├── model_all.csv
+│       │   │   │   ├── model_cheap_efficient.csv
+│       │   │   │   ├── model_cheap_smart.csv
+│       │   │   │   ├── model_high_intelligence.csv
+│       │   │   │   └── model_quadrant_analysis.html
 │       │   │   ├── task_specs/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── base.py
@@ -1849,6 +1861,7 @@ Monika/
 │       │   │   │   ├── benchmark_ctrl.py
 │       │   │   │   ├── config_ctrl.py
 │       │   │   │   ├── daemon_ctrl.py
+│       │   │   │   ├── eval_ctrl.py
 │       │   │   │   ├── inspect_ctrl.py
 │       │   │   │   └── parser.py
 │       │   │   ├── overlays/
@@ -3411,4 +3424,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 318 | **Total Tracked Files**: 3063
+**Total Tracked Directories**: 319 | **Total Tracked Files**: 3075

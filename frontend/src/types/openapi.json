@@ -5034,6 +5034,65 @@
         ]
       }
     },
+    "/api/v1/observability/decision-quality": {
+      "get": {
+        "description": "Return DecisionQuality (WAIT-regret & Brier score) and Behavioral Diagnostics telemetry.",
+        "operationId": "get_decision_quality_and_behavioral_telemetry_api_v1_observability_decision_quality_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days_back",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "title": "Days Back",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Decision Quality And Behavioral Telemetry",
+        "tags": [
+          "Observability",
+          "Observability"
+        ]
+      }
+    },
     "/api/v1/observability/graph-state": {
       "get": {
         "description": "Retrieve topology, execution status, latencies, tokens, and payloads\nfor the LangGraph multi-agent pipeline visualizer.",

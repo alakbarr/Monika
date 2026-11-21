@@ -14753,6 +14753,9 @@
 #### `daemon_ctrl.py` - *Daemon Lifecycle and Direct Control Commands for Monika.*
 - **Path**: [`src/monika/interfaces/cli/commands/daemon_ctrl.py`](src/monika/interfaces/cli/commands/daemon_ctrl.py)
 
+#### `eval_ctrl.py` - *CLI evaluation and deterministic point-in-time LLM replay commands.*
+- **Path**: [`src/monika/interfaces/cli/commands/eval_ctrl.py`](src/monika/interfaces/cli/commands/eval_ctrl.py)
+
 #### `inspect_ctrl.py` - *Inspection, Diagnostics, and Session Commands for Monika.*
 - **Path**: [`src/monika/interfaces/cli/commands/inspect_ctrl.py`](src/monika/interfaces/cli/commands/inspect_ctrl.py)
 

@@ -55,12 +55,12 @@ flowchart TD
 
 ### Layer Rules & Invariants
 1. **Interfaces Layer (`src/monika/interfaces`)**:
-   - Thin adapters translating protocol/UI events into application use-case calls.
+   - Thin adapters translating protocol/UI events and CLI commands (`benchmark_ctrl.py`, `eval_ctrl.py`) into application use-case calls.
    - Zero financial calculation, zero SQL, zero direct broker communication.
 2. **Application Layer (`src/monika/application`)**:
-   - Orchestration workflows, background task management (`TaskRegistry`), and composition root (`bootstrap.py`).
+   - Orchestration workflows, background task management (`TaskRegistry`), unified evaluation/benchmark runners (`evals/runner.py`, `benchmark/runner.py`), and composition root (`bootstrap.py`).
    - Modularized orchestrator mixins (`AgentBuilderMixin`, `AgentLifecycleMixin`, `AgentMonitorsMixin`, `AgentRecoveryMixin`).
-   - Depends only on Domain and Core; communicates with Infrastructure strictly via abstract interfaces (ports).
+   - Depends only on Domain and Core; communicates with Infrastructure strictly via abstract interfaces (`AnalysisDataPort`, `MemoryStorePort`, `BenchmarkRepositoryPort`, `MacroDataPort`).
 3. **Domain Layer (`src/monika/domain`)**:
    - Pure business entities, deterministic risk algorithms (`RiskGate`), mathematical sizing (`PositionSizing`), and alpha formulas.
    - Pure Python / NumPy: zero network, zero database, zero framework imports.
