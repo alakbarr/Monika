@@ -4,7 +4,7 @@
 // ==============================================================================
 
 import React from 'react';
-import type { ChartWorkspaceConfig } from '../../../../types/api';
+import type { ChartWorkspaceConfig } from '../../../../types/ui';
 
 interface ExecutionTabProps {
   activeConfig: ChartWorkspaceConfig;

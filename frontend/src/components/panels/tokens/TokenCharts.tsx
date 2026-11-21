@@ -1,7 +1,7 @@
 import React from 'react';
 import { Card } from '../../ui/Card';
 import { Cpu } from 'lucide-react';
-import type { TokenSubsystemItem, TokenSymbolItem } from '../../../types/api';
+import type { TokenSubsystemItem, TokenSymbolItem } from '../../../types/ui';
 import { fmt } from '../../../lib/formatters';
 
 interface TokenChartsProps {

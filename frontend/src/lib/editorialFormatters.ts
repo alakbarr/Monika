@@ -279,9 +279,8 @@ export interface FormattedIndicator {
 export function formatIndicatorValue(k: string, v: unknown): FormattedIndicator {
   const cleanLabel = humanizeSlug(k);
   const entry = (v !== null && typeof v === 'object' && 'value' in v) ? (v as Record<string, unknown>).value : v;
-  const direction = (v !== null && typeof v === 'object' && 'direction' in v && typeof (v as any).direction === 'string')
-    ? ((v as any).direction as 'rising' | 'falling' | 'flat')
-    : undefined;
+  const rawDir = v !== null && typeof v === 'object' && 'direction' in v ? (v as Record<string, unknown>).direction : undefined;
+  const direction = (rawDir === 'rising' || rawDir === 'falling' || rawDir === 'flat') ? rawDir : undefined;
 
   if (entry === null || entry === undefined) {
     return { label: cleanLabel, primary: '—', direction };

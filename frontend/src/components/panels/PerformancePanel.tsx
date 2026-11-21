@@ -25,12 +25,12 @@ export const PerformancePanel: React.FC = () => {
       { index: 0, equity: eq, symbol: 'START' },
     ];
     paperStats.recent_20.forEach((t, i) => {
-      eq = eq * (1 + (t.pnl_pct || 0) / 100);
+      eq = eq * (1 + Number(t.pnl_pct ?? 0) / 100);
       points.push({
         index: i + 1,
         equity: Number(eq.toFixed(2)),
-        symbol: t.symbol,
-        exit_reason: t.exit_reason,
+        symbol: typeof t.symbol === 'string' ? t.symbol : undefined,
+        exit_reason: typeof t.exit_reason === 'string' ? t.exit_reason : undefined,
       });
     });
     return points;
@@ -268,7 +268,7 @@ export const PerformancePanel: React.FC = () => {
             }}
           >
             {paperStats ? (
-              <WinRateGauge winRate={paperStats.win_rate_pct} />
+              <WinRateGauge winRate={paperStats.win_rate_pct ?? 0} />
             ) : (
               <div style={{ color: 'var(--color-ink-muted)', padding: '40px', fontFamily: 'var(--font-precision)' }}>No data</div>
             )}
@@ -291,9 +291,9 @@ export const PerformancePanel: React.FC = () => {
             }}>
               {[
                 { label: 'Total Trades', value: paperStats.total_trades, mono: true },
-                { label: 'Win Rate', value: fmt.pct(paperStats.win_rate_pct), mono: true, color: paperStats.win_rate_pct >= 45 ? 'var(--color-profit)' : 'var(--color-loss)' },
+                { label: 'Win Rate', value: fmt.pct(paperStats.win_rate_pct ?? 0), mono: true, color: (paperStats.win_rate_pct ?? 0) >= 45 ? 'var(--color-profit)' : 'var(--color-loss)' },
                 { label: 'Avg Win', value: fmt.pct(paperStats.avg_win_pct, true), mono: true, color: 'var(--color-profit)' },
-                { label: 'Avg Loss', value: fmt.pct(-paperStats.avg_loss_pct, true), mono: true, color: 'var(--color-loss)' },
+                { label: 'Avg Loss', value: fmt.pct(-(paperStats.avg_loss_pct ?? 0), true), mono: true, color: 'var(--color-loss)' },
                 { label: 'Avg R:R', value: paperStats.avg_rr_achieved != null ? paperStats.avg_rr_achieved.toFixed(2) : '0.00', mono: true },
                 { label: 'Expectancy', value: fmt.r(paperStats.expectancy_per_trade_R), mono: true, color: paperStats.has_positive_edge ? 'var(--color-profit)' : 'var(--color-loss)' },
                 { label: 'Avg Win Hold', value: fmt.hours(paperStats.avg_win_hold_hours), mono: true },
@@ -380,7 +380,7 @@ export const PerformancePanel: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(paperStats.by_symbol)
+                {Object.entries((paperStats.by_symbol ?? {}) as Record<string, { trades: number; wins: number; win_rate: number; pnl_pct: number }>)
                   .sort(([, a], [, b]) => b.pnl_pct - a.pnl_pct)
                   .map(([sym, stats]) => (
                     <tr key={sym} style={{ borderBottom: '1px solid var(--color-rule)' }}>
@@ -472,12 +472,12 @@ export const PerformancePanel: React.FC = () => {
       )}
 
       {/* Factor Effectiveness */}
-      {factorAnalysis && !factorAnalysis.insufficient_data && (
+      {factorAnalysis && !factorAnalysis.insufficient_data && factorAnalysis.factor_effectiveness && (
         <Card
           title={`CONFLUENCE FACTOR EFFECTIVENESS (${factorAnalysis.total_trades_analyzed} Trades · ${factorAnalysis.days_analyzed}d)`}
           variant="green"
         >
-          <FactorHeatmap data={factorAnalysis.factor_effectiveness} />
+          <FactorHeatmap data={factorAnalysis.factor_effectiveness as Record<string, { win_rate: number; total: number; wins: number; assessment: string; p_value?: number; significant?: boolean }>} />
         </Card>
       )}
 
@@ -496,7 +496,7 @@ export const PerformancePanel: React.FC = () => {
               gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
               gap: '12px',
             }}>
-              {Object.entries(paperStats.session_buckets)
+              {Object.entries((paperStats.session_buckets ?? {}) as Record<string, { total: number; wins: number; label: string }>)
                 .filter(([, d]) => d.total >= 2)
                 .map(([key, data]) => {
                   const wr = data.total > 0 ? data.wins / data.total * 100 : 0;

@@ -9,7 +9,7 @@ import { EmptyState } from '../ui/EmptyState';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { fmt } from '../../lib/formatters';
 import { api } from '../../lib/api';
-import type { Position } from '../../types/api';
+import type { PositionItem as Position } from '../../types/openapi';
 import { sounds } from '../../lib/soundEffects';
 import { DecisionDossierModal } from './DecisionDossierModal';
 
@@ -108,8 +108,8 @@ export const PositionsTable: React.FC = () => {
       });
       setActionMsg(`Modified SL/TP for ${editingPos.symbol} (#${ticket}) successfully.`);
       await fetchAll();
-    } catch (err: any) {
-      setActionMsg(`Failed to modify position: ${err.message}`);
+    } catch (err: unknown) {
+      setActionMsg(`Failed to modify position: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setIsModifying(false);
       setEditingPos(null);
@@ -127,8 +127,8 @@ export const PositionsTable: React.FC = () => {
       await api.breakevenPosition(ticket);
       setActionMsg(`Moved SL to Break-Even for ${pos.symbol} (#${ticket}).`);
       await fetchAll();
-    } catch (err: any) {
-      setActionMsg(`Failed to set Break-Even: ${err.message}`);
+    } catch (err: unknown) {
+      setActionMsg(`Failed to set Break-Even: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -139,8 +139,8 @@ export const PositionsTable: React.FC = () => {
       const res = await api.bulkBreakeven(true);
       setActionMsg(res.message || 'Set Break-Even on profitable positions.');
       await fetchAll();
-    } catch (err: any) {
-      setActionMsg(`Bulk Break-Even failed: ${err.message}`);
+    } catch (err: unknown) {
+      setActionMsg(`Bulk Break-Even failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setIsBulkBeRunning(false);
     }
@@ -174,8 +174,8 @@ export const PositionsTable: React.FC = () => {
         `Closed ${closePercentage}% of position ${closingPos.symbol} (#${closingPos.mt5_ticket || closingPos.id}) successfully.`
       );
       await fetchAll();
-    } catch (err: any) {
-      setActionMsg(`Failed to close position: ${err.message}`);
+    } catch (err: unknown) {
+      setActionMsg(`Failed to close position: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setIsClosing(false);
       setClosingPos(null);
@@ -191,12 +191,13 @@ export const PositionsTable: React.FC = () => {
         filter_type: 'all',
         reason: 'Emergency Close All from Dashboard',
       });
+      const resObj = (res.result ?? {}) as { closed_count?: number };
       setActionMsg(
-        `Closed ${(res as any).result?.closed_count ?? res.closed_count ?? 0} positions successfully.`
+        `Closed ${resObj.closed_count ?? res.closed_count ?? 0} positions successfully.`
       );
       await fetchAll();
-    } catch (err: any) {
-      setActionMsg(`Batch close failed: ${err.message}`);
+    } catch (err: unknown) {
+      setActionMsg(`Batch close failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setIsBatchClosing(false);
       setBatchCloseConfirmOpen(false);

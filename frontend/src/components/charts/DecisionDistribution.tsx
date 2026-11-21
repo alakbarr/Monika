@@ -1,9 +1,9 @@
 import React from 'react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
-import type { DecisionDistribution } from '../../types/api';
+import type { DecisionDistributionSymbolStats } from '../../types/openapi';
 
 interface DecisionDistChartProps {
-  data: DecisionDistribution;
+  data: Record<string, DecisionDistributionSymbolStats>;
 }
 
 const DECISION_COLORS: Record<string, string> = {
@@ -85,21 +85,25 @@ export const DecisionDistChart: React.FC<DecisionDistChartProps> = ({ data }) =>
                 <div style={{ fontWeight: 700, marginBottom: '6px', color: 'var(--color-ink)' }}>
                   {label}
                 </div>
-                {payload.map((p: any) => (
+                {payload.map((p) => {
+                  const dk = String(p.dataKey ?? '');
+                  const val = Array.isArray(p.value) ? p.value.join('–') : p.value;
+                  return (
                   <div
-                    key={p.dataKey}
+                    key={dk}
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
                       gap: '16px',
-                      color: DECISION_COLORS[p.dataKey] || 'var(--color-ink-soft)',
+                      color: DECISION_COLORS[dk] || 'var(--color-ink-soft)',
                       fontFamily: 'var(--font-precision)',
                     }}
                   >
-                    <span style={{ textTransform: 'uppercase' }}>{p.dataKey}</span>
-                    <span className="tabular-nums" style={{ fontWeight: 700 }}>{p.value}</span>
+                    <span style={{ textTransform: 'uppercase' }}>{dk}</span>
+                    <span className="tabular-nums" style={{ fontWeight: 700 }}>{val}</span>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             );
           }}

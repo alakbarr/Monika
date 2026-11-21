@@ -10,7 +10,7 @@ import {
   Zap,
   Layers,
 } from 'lucide-react';
-import type { GraphNodeStatus } from '../../../types/api';
+import type { GraphNodeStatus } from '../../../types/ui';
 
 export const getNodeIcon = (id: string) => {
   switch (id) {

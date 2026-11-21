@@ -13,7 +13,7 @@ import { useDashboardStore } from '../../store/dashboardStore';
 import { fmt } from '../../lib/formatters';
 import { sounds } from '../../lib/soundEffects';
 import { api } from '../../lib/api';
-import type { RiskScorecardItem, CorrelationMatrixItem } from '../../types/api';
+import type { RiskScorecardResponse, CorrelationMatrixResponse } from '../../types/openapi';
 import { Power, CheckCircle, XCircle } from 'lucide-react';
 
 export const RiskPanel: React.FC = () => {
@@ -24,9 +24,9 @@ export const RiskPanel: React.FC = () => {
   const [showResumeConfirm, setShowResumeConfirm] = useState(false);
 
   // Scorecard & Correlation state
-  const [scorecard, setScorecard] = useState<RiskScorecardItem | null>(null);
+  const [scorecard, setScorecard] = useState<RiskScorecardResponse | null>(null);
   const [scorecardSymbol, setScorecardSymbol] = useState<string>('EURUSD');
-  const [correlation, setCorrelation] = useState<CorrelationMatrixItem | null>(null);
+  const [correlation, setCorrelation] = useState<CorrelationMatrixResponse | null>(null);
   const [scorecardLoading, setScorecardLoading] = useState<boolean>(false);
 
   useEffect(() => {
@@ -79,8 +79,8 @@ export const RiskPanel: React.FC = () => {
       await api.resumeTrading();
       setToggleMsg({ type: 'ok', text: 'System successfully restored. Trade execution resumed.' });
       await fetchAll();
-    } catch (err: any) {
-      setToggleMsg({ type: 'err', text: `Failed to resume system: ${err.message}` });
+    } catch (err: unknown) {
+      setToggleMsg({ type: 'err', text: `Failed to resume system: ${err instanceof Error ? err.message : String(err)}` });
     } finally {
       setToggling(false);
     }
@@ -98,8 +98,8 @@ export const RiskPanel: React.FC = () => {
         text: 'CRITICAL: Emergency kill switch activated! Daemon position liquidation dispatched and incoming orders blocked.',
       });
       await fetchAll();
-    } catch (err: any) {
-      setToggleMsg({ type: 'err', text: `EMERGENCY KILL FAILED: ${err.message}` });
+    } catch (err: unknown) {
+      setToggleMsg({ type: 'err', text: `EMERGENCY KILL FAILED: ${err instanceof Error ? err.message : String(err)}` });
     } finally {
       setToggling(false);
     }
@@ -439,14 +439,14 @@ export const RiskPanel: React.FC = () => {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '10px' }}>
                 <div style={{ padding: '10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}>Current P&L</div>
-                  <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: riskState.daily_pnl >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
-                    {fmt.usd(riskState.daily_pnl)}
+                  <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: (riskState.daily_pnl ?? 0) >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
+                    {fmt.usd(riskState.daily_pnl ?? 0)}
                   </div>
                 </div>
                 <div style={{ padding: '10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}>Peak Drawdown</div>
-                  <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: riskState.current_drawdown < 0 ? 'var(--color-ledger-red)' : 'var(--color-ink)' }}>
-                    {fmt.usd(riskState.current_drawdown)}
+                  <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 800, color: (riskState.current_drawdown ?? 0) < 0 ? 'var(--color-ledger-red)' : 'var(--color-ink)' }}>
+                    {fmt.usd(riskState.current_drawdown ?? 0)}
                   </div>
                 </div>
                 {riskState.margin_free != null && (
@@ -595,20 +595,22 @@ export const RiskPanel: React.FC = () => {
 
             {scorecard && scorecard.checks ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '8px', maxHeight: '340px', overflowY: 'auto' }}>
-                {Object.entries(scorecard.checks).map(([checkName, checkVal]) => (
+                {Object.entries(scorecard.checks).map(([checkName, rawCheckVal]) => {
+                  const checkVal = (rawCheckVal ?? {}) as { passed?: boolean; reason?: string };
+                  return (
                   <div
                     key={checkName}
                     style={{
                       padding: '6px 8px',
                       background: 'var(--color-paper)',
-                      border: `1px solid ${checkVal?.passed ? 'var(--color-rule)' : 'var(--color-loss)'}`,
+                      border: `1px solid ${checkVal.passed ? 'var(--color-rule)' : 'var(--color-loss)'}`,
                       borderRadius: '2px',
                       fontSize: '11px',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
                       <span style={{ fontWeight: 700, color: 'var(--color-ink)' }}>{checkName}</span>
-                      {checkVal?.passed ? (
+                      {checkVal.passed ? (
                         <span style={{ color: 'var(--color-ledger-green)', display: 'flex', alignItems: 'center', gap: '2px' }}>
                           <CheckCircle size={12} /> PASS
                         </span>
@@ -618,11 +620,12 @@ export const RiskPanel: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={checkVal?.reason || ''}>
-                      {checkVal?.reason || ''}
+                    <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={checkVal.reason || ''}>
+                      {checkVal.reason || ''}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div style={{ color: 'var(--color-ink-soft)', textAlign: 'center', padding: '16px', fontSize: '12px' }}>
@@ -659,10 +662,10 @@ export const RiskPanel: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {correlation.symbols.map((rSym) => (
+                      {(correlation.symbols ?? []).map((rSym) => (
                         <tr key={rSym} style={{ borderBottom: '1px solid var(--color-rule)' }}>
                           <td style={{ textAlign: 'left', padding: '4px', fontWeight: 'bold' }}>{rSym}</td>
-                          {correlation.symbols.map((cSym) => {
+                          {(correlation.symbols ?? []).map((cSym) => {
                             const val = correlation.matrix?.[rSym]?.[cSym] ?? 0;
                             const isSelf = rSym === cSym;
                             const isHigh = Math.abs(val) >= 0.65;
@@ -697,12 +700,15 @@ export const RiskPanel: React.FC = () => {
                 {Array.isArray(correlation.correlated_pairs) && correlation.correlated_pairs.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
                     <span style={{ fontWeight: 'bold', color: 'var(--color-brass)' }}>CORRELATED RISK PAIRS</span>
-                    {correlation.correlated_pairs.slice(0, 3).map((cp, idx) => (
+                    {correlation.correlated_pairs.slice(0, 3).map((rawCp, idx) => {
+                      const cp = rawCp as { pair?: string; correlation?: number };
+                      return (
                       <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 4px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                        <span>{cp.pair}</span>
-                        <span className="tabular-nums" style={{ color: 'var(--color-ledger-red)', fontWeight: 'bold' }}>r = {(cp.correlation ?? 0).toFixed(2)}</span>
+                        <span>{cp.pair ?? '—'}</span>
+                        <span className="tabular-nums" style={{ color: 'var(--color-ledger-red)', fontWeight: 'bold' }}>r = {Number(cp.correlation ?? 0).toFixed(2)}</span>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </>

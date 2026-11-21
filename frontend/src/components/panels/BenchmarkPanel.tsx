@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../../lib/api';
+import type {
+  BenchmarkComparisonItem,
+  BenchmarkLeaderboardItem,
+  BenchmarkRunDetailResponse,
+  BenchmarkRunItem,
+} from '../../types/openapi';
 import { sounds } from '../../lib/soundEffects';
 import { Card } from '../ui/Card';
 import { StatusIndicator } from '../ui/StatusIndicator';
@@ -79,19 +85,19 @@ export const BenchmarkPanel: React.FC = () => {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [liveProgress, setLiveProgress] = useState<{ activeModel?: string; completed: number; total: number } | null>(null);
 
-  // Per-task comparisons
-  const [taskComparisons, setTaskComparisons] = useState<any[]>([]);
+  // Per-task comparisons (SSOT: OpenAPI BenchmarkComparisonItem & BenchmarkLeaderboardItem)
+  const [taskComparisons, setTaskComparisons] = useState<BenchmarkComparisonItem[]>([]);
   const [loadingComparisons, setLoadingComparisons] = useState<boolean>(false);
-  const [viewDetailModal, setViewDetailModal] = useState<any | null>(null);
+  const [viewDetailModal, setViewDetailModal] = useState<BenchmarkComparisonItem | null>(null);
 
   // Global Leaderboard & Runs
-  const [runs, setRuns] = useState<any[]>([]);
+  const [runs, setRuns] = useState<BenchmarkRunItem[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
-  const [runDetail, setRunDetail] = useState<any>(null);
-  const [leaderboard, setLeaderboard] = useState<any[]>([]);
+  const [runDetail, setRunDetail] = useState<BenchmarkRunDetailResponse | null>(null);
+  const [leaderboard, setLeaderboard] = useState<BenchmarkLeaderboardItem[]>([]);
   const [loadingRun, setLoadingRun] = useState<boolean>(false);
 
-  const pollIntervalRef = useRef<any>(null);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Metadata loaders
   const loadMetadata = useCallback(async () => {
@@ -218,14 +224,14 @@ export const BenchmarkPanel: React.FC = () => {
         await loadTaskComparisons(selectedTask);
 
         if (pollCount >= 15) {
-          clearInterval(pollIntervalRef.current);
+          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           setIsExecuting(false);
           setLiveProgress(null);
           loadRuns();
         }
       }, 4000);
-    } catch (err: any) {
-      setStatusMsg(`Error: ${err.message}`);
+    } catch (err: unknown) {
+      setStatusMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
       setIsExecuting(false);
       setLiveProgress(null);
     }
@@ -735,7 +741,8 @@ export const BenchmarkPanel: React.FC = () => {
                   </thead>
                   <tbody>
                     {taskComparisons.map((row, idx) => {
-                      const score10 = row.score !== null ? (row.score * 10).toFixed(1) : '-';
+                      const scoreVal = row.score ?? null;
+                      const score10 = scoreVal !== null ? (scoreVal * 10).toFixed(1) : '-';
                       const isBestScore = bestScoreModel && row.id === bestScoreModel.id;
                       const isFastest = fastestModel && row.id === fastestModel.id;
 
@@ -884,16 +891,16 @@ export const BenchmarkPanel: React.FC = () => {
                           padding: '2px 8px',
                           borderRadius: '4px',
                           fontWeight: 'bold',
-                          background: row.avg_score >= 0.8 ? 'var(--color-moss-subtle)' : row.avg_score >= 0.5 ? 'var(--color-ochre-subtle)' : 'var(--color-coral-subtle)',
+                          background: (row.avg_score ?? 0) >= 0.8 ? 'var(--color-moss-subtle)' : (row.avg_score ?? 0) >= 0.5 ? 'var(--color-ochre-subtle)' : 'var(--color-coral-subtle)',
                         }}
                       >
-                        {(row.avg_score * 10).toFixed(1)} / 10
+                        {((row.avg_score ?? 0) * 10).toFixed(1)} / 10
                       </span>
                     </td>
-                    <td style={{ padding: '10px 14px' }}>{row.pass_rate_pct}%</td>
-                    <td style={{ padding: '10px 14px' }}>{row.avg_latency_s}s</td>
-                    <td style={{ padding: '10px 14px' }}>${row.avg_cost_usd.toFixed(4)}</td>
-                    <td style={{ padding: '10px 14px' }}>{row.total_tasks}</td>
+                    <td style={{ padding: '10px 14px' }}>{row.pass_rate_pct ?? 0}%</td>
+                    <td style={{ padding: '10px 14px' }}>{row.avg_latency_s ?? 0}s</td>
+                    <td style={{ padding: '10px 14px' }}>${(row.avg_cost_usd ?? 0).toFixed(4)}</td>
+                    <td style={{ padding: '10px 14px' }}>{row.total_tasks ?? 0}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1029,7 +1036,7 @@ export const BenchmarkPanel: React.FC = () => {
             </div>
             <div style={{ padding: '16px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
-                <div><strong>Score:</strong> {viewDetailModal.score !== null ? (viewDetailModal.score * 10).toFixed(1) : '-'} / 10</div>
+                <div><strong>Score:</strong> {viewDetailModal.score != null ? (viewDetailModal.score * 10).toFixed(1) : '-'} / 10</div>
                 <div><strong>Speed:</strong> {viewDetailModal.latency_s?.toFixed(2)}s</div>
                 <div><strong>Router:</strong> {viewDetailModal.provider_route?.toUpperCase()}</div>
                 <div><strong>Cost (Cold):</strong> ${viewDetailModal.cost_usd_no_cache?.toFixed(5)}</div>

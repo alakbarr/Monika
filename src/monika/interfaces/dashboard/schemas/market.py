@@ -1,0 +1,262 @@
+# ==============================================================================
+# File: interfaces/dashboard/schemas/market.py
+# Description: Market Data, Chart Workspace, Indicators, News, Calendar & Macro Schemas
+# ==============================================================================
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
+
+from monika.interfaces.dashboard.schemas.system import BaseSchema
+
+
+class ChartConfigSaveRequest(BaseModel):
+    """Request payload for saving global or per-symbol chart workspace configuration."""
+
+    scope: str = Field(default="global", pattern="^(global|symbol)$")
+    symbol: Optional[str] = Field(default=None, max_length=20)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class TechnicalIndicatorsResponse(BaseSchema):
+    symbol: str
+    timeframe: str
+    indicators: Dict[str, Any] = Field(default_factory=dict)
+    total_indicators: int = 0
+    timestamp: str
+
+
+class OrderBlockItem(BaseSchema):
+    id: Optional[int] = None
+    direction: Optional[str] = None
+    type: Optional[str] = None
+    price_high: Optional[float] = None
+    price_low: Optional[float] = None
+    top: Optional[float] = None
+    bottom: Optional[float] = None
+    formed_at: Optional[str] = None
+    start_time: Optional[int] = None
+    end_time: Optional[int] = None
+
+
+class StructureBreakItem(BaseSchema):
+    id: Optional[int] = None
+    type: str
+    direction: str
+    price: float
+    formed_at: Optional[str] = None
+    time: Optional[int] = None
+
+
+class FVGItem(BaseSchema):
+    id: Optional[int] = None
+    direction: Optional[str] = None
+    type: Optional[str] = None
+    gap_high: Optional[float] = None
+    gap_low: Optional[float] = None
+    top: Optional[float] = None
+    bottom: Optional[float] = None
+    top_price: Optional[float] = None
+    bottom_price: Optional[float] = None
+    formed_at: Optional[str] = None
+    start_time: Optional[int] = None
+    end_time: Optional[int] = None
+
+
+class TimesFMQuantiles(BaseSchema):
+    q10: List[float] = Field(default_factory=list)
+    q50: List[float] = Field(default_factory=list)
+    q90: List[float] = Field(default_factory=list)
+
+
+class TimesFMConeItem(BaseSchema):
+    generated_at: Optional[str] = None
+    quantiles: Optional[TimesFMQuantiles] = None
+    reachability_envelope: List[Any] = Field(default_factory=list)
+    horizon_steps: int = 12
+    horizon_hours: Optional[int] = None
+    drift: float = 0.0
+
+
+class LiquidityZoneItem(BaseSchema):
+    id: Optional[int] = None
+    type: Optional[str] = None
+    price: Optional[float] = None
+    zone_high: Optional[float] = None
+    zone_low: Optional[float] = None
+    identified_at: Optional[str] = None
+
+
+class VolumeProfileLevels(BaseSchema):
+    poc: float
+    vah: float
+    val: float
+
+
+class ChartStructurePayload(BaseSchema):
+    order_blocks: List[OrderBlockItem] = Field(default_factory=list)
+    structure_breaks: List[StructureBreakItem] = Field(default_factory=list)
+    breaks: List[StructureBreakItem] = Field(default_factory=list)
+    fair_value_gaps: List[FVGItem] = Field(default_factory=list)
+    liquidity_zones: List[LiquidityZoneItem] = Field(default_factory=list)
+    liquidity_pools: List[LiquidityZoneItem] = Field(default_factory=list)
+    volume_profile: Optional[VolumeProfileLevels] = None
+    timesfm_cone: Optional[TimesFMConeItem] = None
+    timesfm: Optional[TimesFMConeItem] = None
+
+
+class MarketStructureResponse(BaseSchema):
+    symbol: str
+    timeframe: str
+    order_blocks: List[OrderBlockItem] = Field(default_factory=list)
+    structure_breaks: List[StructureBreakItem] = Field(default_factory=list)
+    breaks: List[StructureBreakItem] = Field(default_factory=list)
+    fair_value_gaps: List[FVGItem] = Field(default_factory=list)
+    liquidity_pools: List[LiquidityZoneItem] = Field(default_factory=list)
+    volume_profile: Optional[VolumeProfileLevels] = None
+    timesfm_cone: Optional[TimesFMConeItem] = None
+    timestamp: str
+
+
+class OhlcvCandleItem(BaseSchema):
+    time: float
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float = 0.0
+
+
+class MarketCandlesResponse(BaseSchema):
+    symbol: str
+    timeframe: str
+    count: int = 0
+    candles: List[OhlcvCandleItem] = Field(default_factory=list)
+    source: Optional[str] = None
+    is_synthetic: Optional[bool] = None
+    spread: Optional[float] = None
+    timestamp: Optional[str] = None
+
+
+class ChartConfigBundleResponse(BaseSchema):
+    global_config: Optional[Dict[str, Any]] = Field(default=None, alias="global")
+    symbols: Dict[str, Any] = Field(default_factory=dict)
+    presets: Optional[Dict[str, Any]] = None
+    updated_at: Optional[str] = None
+
+
+class ChartConfigSaveResponse(BaseSchema):
+    status: str = "ok"
+    scope: str = "global"
+    symbol: Optional[str] = None
+    config: Dict[str, Any] = Field(default_factory=dict)
+    bundle: Optional[Dict[str, Any]] = None
+
+
+class ChartConfigDeleteResponse(BaseSchema):
+    status: str = "ok"
+    symbol: str
+    deleted: bool = False
+    bundle: Optional[Dict[str, Any]] = None
+
+
+class ChartWorkspaceResponse(BaseSchema):
+    symbol: str
+    timeframe: str
+    count: int = 0
+    source: Optional[str] = None
+    is_synthetic: Optional[bool] = None
+    spread: Optional[float] = None
+    workspace_config: Dict[str, Any] = Field(default_factory=dict)
+    config: Dict[str, Any] = Field(default_factory=dict)
+    candles: List[OhlcvCandleItem] = Field(default_factory=list)
+    indicator_series: Dict[str, Any] = Field(default_factory=dict)
+    indicators: Dict[str, Any] = Field(default_factory=dict)
+    pivot_points: Optional[Dict[str, Any]] = None
+    indicator_summary: Dict[str, Any] = Field(default_factory=dict)
+    summary: List[Dict[str, Any]] = Field(default_factory=list)
+    structure: Optional[ChartStructurePayload] = None
+    active_positions: List[Dict[str, Any]] = Field(default_factory=list)
+    positions: List[Dict[str, Any]] = Field(default_factory=list)
+    latest_ai_proposal: Optional[Dict[str, Any]] = None
+    ai_proposals: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class CalendarEventItem(BaseSchema):
+    id: int
+    event_name: str
+    country: Optional[str] = None
+    currency: Optional[str] = None
+    impact: Optional[str] = None
+    actual: Optional[str] = None
+    forecast: Optional[str] = None
+    previous: Optional[str] = None
+    event_time: Optional[str] = None
+    surprise_score: Optional[float] = None
+
+
+class ClassifiedNewsItem(BaseSchema):
+    id: int
+    source: Optional[str] = None
+    title: str
+    summary: Optional[str] = None
+    url: Optional[str] = None
+    published_at: Optional[str] = None
+    currency_tags: Optional[str] = None
+    fetched_at: Optional[str] = None
+    impact: Optional[str] = None
+    sentiment: Optional[str] = None
+    key_data_point: Optional[str] = None
+
+
+class AggregatedSentimentResponse(BaseSchema):
+    period_hours: int = 24
+    total_articles: int = 0
+    currencies: Dict[str, Dict[str, int]] = Field(default_factory=dict)
+    timestamp: str
+
+
+class COTReportItem(BaseSchema):
+    id: Optional[int] = None
+    report_date: Optional[str] = None
+    market_code: str
+    dealer_long: float = 0.0
+    dealer_short: float = 0.0
+    asset_mgr_long: float = 0.0
+    asset_mgr_short: float = 0.0
+    leveraged_long: float = 0.0
+    leveraged_short: float = 0.0
+    net_position: float = 0.0
+
+
+class FedWatchResponse(BaseSchema):
+    fedwatch: List[Dict[str, Any]] = Field(default_factory=list)
+    central_banks: List[Dict[str, Any]] = Field(default_factory=list)
+    total_fedwatch: int = 0
+    total_central_banks: int = 0
+
+
+class YieldsResponse(BaseSchema):
+    treasury_yields: List[Dict[str, Any]] = Field(default_factory=list)
+    spread_2s10s: Optional[float] = None
+    is_inverted: bool = False
+    global_bonds: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class FearGreedResponse(BaseSchema):
+    current_value: int = 50
+    classification: str = "Neutral"
+    wow_change: Optional[float] = None
+    history_7d: List[Dict[str, Any]] = Field(default_factory=list)
+    interpretation: Optional[str] = None
+    fetched_at: Optional[str] = None
+
+
+class SentimentCompositeResponse(BaseSchema):
+    crypto: Optional[Any] = None
+    forex_myfxbook: Optional[Any] = None
+    forex_fxssi: Optional[Any] = None
+    institutional_cot: List[COTReportItem] = Field(default_factory=list)
+    timestamp: str

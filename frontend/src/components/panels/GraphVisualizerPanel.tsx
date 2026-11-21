@@ -8,7 +8,13 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
-import type { GraphStateResponse, GraphNode, CycleItem } from '../../types/api';
+import type {
+  CycleTraceSummaryResponse,
+  GraphCycleItem as CycleItem,
+  GraphNodeItem as GraphNode,
+  GraphStateResponse,
+  TokenCyclesResponse,
+} from '../../types/openapi';
 import { GraphControls } from './graph/GraphControls';
 import { GraphEdge } from './graph/GraphEdge';
 import { GraphNodeComponent } from './graph/GraphNode';
@@ -35,7 +41,11 @@ export const GraphVisualizerPanel: React.FC = () => {
 
   const nodePositions = React.useMemo(() => {
     if (!graphData) return layoutMode === 'compact' ? COMPACT_POSITIONS : WIDE_POSITIONS;
-    return computeGraphLayout(graphData.nodes, graphData.edges, layoutMode);
+    const edges = (graphData.edges ?? []).map((e) => ({
+      from: String((e as { from?: string }).from ?? ''),
+      to: String((e as { to?: string }).to ?? ''),
+    }));
+    return computeGraphLayout(graphData.nodes ?? [], edges, layoutMode);
   }, [graphData, layoutMode]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
@@ -51,8 +61,8 @@ export const GraphVisualizerPanel: React.FC = () => {
   const [steerLoading, setSteerLoading] = useState<boolean>(false);
 
   // Cycle Telemetry & Token Cost State
-  const [cycleTrace, setCycleTrace] = useState<any | null>(null);
-  const [cycleTokens, setCycleTokens] = useState<any | null>(null);
+  const [cycleTrace, setCycleTrace] = useState<CycleTraceSummaryResponse | null>(null);
+  const [cycleTokens, setCycleTokens] = useState<TokenCyclesResponse | null>(null);
 
   // Viewport transform state: scale and translation
   const [transform, setTransform] = useState<{ x: number; y: number; k: number }>({
@@ -79,7 +89,14 @@ export const GraphVisualizerPanel: React.FC = () => {
 
     const positions = Object.values(
       graphData
-        ? computeGraphLayout(graphData.nodes, graphData.edges, mode)
+        ? computeGraphLayout(
+            graphData.nodes ?? [],
+            (graphData.edges ?? []).map((e) => ({
+              from: String((e as { from?: string }).from ?? ''),
+              to: String((e as { to?: string }).to ?? ''),
+            })),
+            mode
+          )
         : (mode === 'compact' ? COMPACT_POSITIONS : WIDE_POSITIONS)
     );
     if (positions.length === 0) return;
@@ -243,8 +260,8 @@ export const GraphVisualizerPanel: React.FC = () => {
       const res = await api.triggerCycle(true, 'Manual trigger from LangGraph Visualizer');
       setTriggerMsg(`Cycle triggered successfully (${res.status || 'dispatched'})`);
       setTimeout(() => loadGraphState(), 1000);
-    } catch (err: any) {
-      setTriggerMsg(`Trigger failed: ${err.message || String(err)}`);
+    } catch (err: unknown) {
+      setTriggerMsg(`Trigger failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setTriggering(false);
       setTimeout(() => setTriggerMsg(null), 6000);
@@ -276,15 +293,15 @@ export const GraphVisualizerPanel: React.FC = () => {
       setSteerMessage('');
       setSteerSymbols('');
       setTimeout(() => setTriggerMsg(null), 6000);
-    } catch (err: any) {
-      setTriggerMsg(`Steer failed: ${err.message || String(err)}`);
+    } catch (err: unknown) {
+      setTriggerMsg(`Steer failed: ${err instanceof Error ? err.message : String(err)}`);
       setTimeout(() => setTriggerMsg(null), 6000);
     } finally {
       setSteerLoading(false);
     }
   };
 
-  const selectedNode = graphData?.nodes.find((n: GraphNode) => n.id === selectedNodeId) || null;
+  const selectedNode = (graphData?.nodes ?? []).find((n: GraphNode) => n.id === selectedNodeId) || null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', height: '100%' }}>
@@ -740,13 +757,14 @@ export const GraphVisualizerPanel: React.FC = () => {
               )}
 
               {/* Edge Bezier Connectors */}
-              {graphData?.edges.map((edge, idx) => {
+              {(graphData?.edges ?? []).map((rawEdge, idx) => {
+                const edge = rawEdge as { from: string; to: string };
                 const srcPos = nodePositions[edge.from];
                 const dstPos = nodePositions[edge.to];
                 if (!srcPos || !dstPos) return null;
 
-                const srcNode = graphData.nodes.find(n => n.id === edge.from);
-                const dstNode = graphData.nodes.find(n => n.id === edge.to);
+                const srcNode = (graphData?.nodes ?? []).find(n => n.id === edge.from);
+                const dstNode = (graphData?.nodes ?? []).find(n => n.id === edge.to);
 
                 return (
                   <GraphEdge
@@ -764,7 +782,7 @@ export const GraphVisualizerPanel: React.FC = () => {
               })}
 
               {/* Interactive Graph Nodes */}
-              {graphData?.nodes.map((node: GraphNode) => {
+              {(graphData?.nodes ?? []).map((node: GraphNode) => {
                 const pos = nodePositions[node.id] || { x: 100, y: 100 };
                 const isSelected = selectedNodeId === node.id;
 
@@ -777,7 +795,7 @@ export const GraphVisualizerPanel: React.FC = () => {
                     pos={pos}
                     nodeWidth={NODE_WIDTH}
                     nodeHeight={NODE_HEIGHT}
-                    totalDurationMs={graphData.total_duration_ms || 0}
+                    totalDurationMs={graphData?.total_duration_ms || 0}
                   />
                 );
               })}

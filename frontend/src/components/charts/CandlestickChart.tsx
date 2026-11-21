@@ -22,6 +22,7 @@ import {
 import { api } from '../../lib/api';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { getChartPalette } from '../../theme/tokens';
+import type { ChartStructurePayload, MarketStructureResponse } from '../../types/openapi';
 import {
   computeClientIndicatorSeries,
   mergeRealtimeTickIntoCandles,
@@ -42,7 +43,7 @@ import type {
   ActivePositionOverlay,
   AiProposalOverlay,
   IndicatorSummaryItem,
-} from '../../types/api';
+} from '../../types/ui';
 
 interface CandlestickChartProps {
   initialSymbol?: string;
@@ -60,7 +61,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartInstanceRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
-  const priceLinesRef = useRef<any[]>([]);
+  const priceLinesRef = useRef<Array<ReturnType<ISeriesApi<'Candlestick'>['createPriceLine']>>>([]);
   const candlesRef = useRef<ClientCandle[]>([]);
 
   const { theme } = useDashboardStore();
@@ -85,7 +86,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   // Chart data state
   const [candles, setCandles] = useState<ClientCandle[]>([]);
-  const [structureData, setStructureData] = useState<any>(null);
+  const [structureData, setStructureData] = useState<ChartStructurePayload | MarketStructureResponse | null>(null);
   const [activePositions, setActivePositions] = useState<ActivePositionOverlay[]>([]);
   const [latestAiProposal, setLatestAiProposal] = useState<AiProposalOverlay | null>(null);
   const [_serverIndicatorSummary, setServerIndicatorSummary] = useState<IndicatorSummaryItem[]>([]);
@@ -181,7 +182,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     setLoading(true);
     try {
       let fetchedCandles: ClientCandle[] = [];
-      let fetchedStructure: any = null;
+      let fetchedStructure: typeof structureData = null;
       let fetchedPositions: ActivePositionOverlay[] = [];
       let fetchedAiProposal: AiProposalOverlay | null = null;
       let fetchedSummary: IndicatorSummaryItem[] = [];
@@ -190,12 +191,19 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       try {
         const wsRes = await api.marketChartWorkspace(symbol, timeframe, 250);
         if (wsRes && Array.isArray(wsRes.candles) && wsRes.candles.length > 0) {
-          fetchedCandles = wsRes.candles;
+          fetchedCandles = wsRes.candles.map((c) => ({
+            time: c.time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            volume: c.volume ?? 0,
+          }));
           fetchedStructure = wsRes.structure || null;
-          fetchedPositions = wsRes.positions || [];
-          fetchedAiProposal = wsRes.ai_proposals?.[0] || null;
-          fetchedSummary = wsRes.summary || [];
-          detectedSource = (wsRes as any).source || ((wsRes as any).is_synthetic ? 'synthetic_preview' : 'mt5');
+          fetchedPositions = (wsRes.positions || wsRes.active_positions || []) as unknown as ActivePositionOverlay[];
+          fetchedAiProposal = ((wsRes.ai_proposals?.[0] || wsRes.latest_ai_proposal) ?? null) as unknown as AiProposalOverlay | null;
+          fetchedSummary = (wsRes.summary || []) as unknown as IndicatorSummaryItem[];
+          detectedSource = wsRes.source || (wsRes.is_synthetic ? 'synthetic_preview' : 'mt5');
         }
       } catch {
         // Fallback to marketCandles + marketStructure
@@ -204,9 +212,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           api.marketStructure(symbol, timeframe).catch(() => null),
         ]);
         if (cRes && Array.isArray(cRes.candles)) {
-          fetchedCandles = cRes.candles;
-          detectedSource = (cRes as any).is_synthetic ? 'synthetic_preview' : 'database';
-          const backendSpread = (cRes as any)?.spread;
+          fetchedCandles = cRes.candles.map((c) => ({
+            time: c.time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            volume: c.volume ?? 0,
+          }));
+          detectedSource = cRes.is_synthetic ? 'synthetic_preview' : 'database';
+          const backendSpread = cRes.spread;
           if (typeof backendSpread === 'number') {
             setSpreadPips(backendSpread);
           }
@@ -246,10 +261,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   // 4. Real-Time WebSocket Tick Updates (60fps Zero-Flicker)
   useEffect(() => {
     if (!lastTick || candlesRef.current.length === 0 || !candleSeriesRef.current) return;
-    const tickPrice = typeof lastTick.bid === 'number' && lastTick.bid > 0
-      ? lastTick.bid
-      : typeof (lastTick as any).price === 'number'
-      ? (lastTick as any).price
+    const tickObj = lastTick as { bid?: number; price?: number; spread?: number; timestamp: string };
+    const tickPrice = typeof tickObj.bid === 'number' && tickObj.bid > 0
+      ? tickObj.bid
+      : typeof tickObj.price === 'number'
+      ? tickObj.price
       : null;
     if (!tickPrice) return;
 
@@ -598,7 +614,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     // SMC Structure Breaks (Markers)
     if (overlays.smc_bos && (structureData?.structure_breaks || structureData?.breaks)) {
       const breaks = structureData.structure_breaks || structureData.breaks || [];
-      const markers: any[] = [];
+      const markers: Array<{
+        time: Time;
+        position: 'belowBar' | 'aboveBar';
+        color: string;
+        shape: 'arrowUp' | 'arrowDown';
+        text: string;
+      }> = [];
       for (const sb of breaks.slice(-8)) {
         if (sb.time) {
           const isBull = (sb.direction || '').toLowerCase() === 'bullish';
@@ -653,11 +675,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     // TimesFM Forecast Cone
     if (overlays.timesfm_cone && structureData?.timesfm_cone && lastPrice) {
       const cone = structureData.timesfm_cone;
-      const q = cone.quantiles || {};
+      const q = cone.quantiles;
       const drift = cone.drift || 0.0;
-      const q10Val = q.q10?.[q.q10.length - 1] ?? lastPrice * (1 + drift - 0.004);
-      const q50Val = q.q50?.[q.q50.length - 1] ?? lastPrice * (1 + drift);
-      const q90Val = q.q90?.[q.q90.length - 1] ?? lastPrice * (1 + drift + 0.004);
+      const q10Val = q?.q10?.[q.q10.length - 1] ?? lastPrice * (1 + drift - 0.004);
+      const q50Val = q?.q50?.[q.q50.length - 1] ?? lastPrice * (1 + drift);
+      const q90Val = q?.q90?.[q.q90.length - 1] ?? lastPrice * (1 + drift + 0.004);
 
       priceLinesRef.current.push(
         candleSeries.createPriceLine({
@@ -1039,7 +1061,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         return;
       }
 
-      const candleVal = param.seriesData.get(candleSeries as any) as any;
+      const candleVal = param.seriesData.get(candleSeries as ISeriesApi<'Candlestick'>) as {
+        open?: number;
+        high: number;
+        low: number;
+        close: number;
+      } | undefined;
       if (candleVal && typeof candleVal.open === 'number') {
         const barTime = param.time;
         const cMatch = candlesRef.current.find((c) => c.time === barTime);
@@ -1137,7 +1164,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     volume: latestCandle.volume ?? 0,
     changePct: latestCandle.open > 0 ? ((latestCandle.close - latestCandle.open) / latestCandle.open) * 100 : 0,
     indicators: clientIndicators.summary.map((s) => ({
-      name: s.name,
+      name: s.name ?? s.label ?? s.id ?? 'IND',
       value: s.value,
       color: s.signal === 'bullish' ? palette.upColor : s.signal === 'bearish' ? palette.downColor : undefined,
     })),

@@ -1,6 +1,10 @@
 import React from 'react';
 import { CheckCircle2, Clock, AlertCircle, X, Copy, Check, Activity, Coins } from 'lucide-react';
-import type { GraphNode } from '../../../types/api';
+import type {
+  CycleTraceSummaryResponse,
+  GraphNodeItem as GraphNode,
+  TokenCyclesResponse,
+} from '../../../types/openapi';
 import { getStageKicker, getStatusColor } from './graphUtils';
 
 interface GraphInspectorProps {
@@ -8,8 +12,8 @@ interface GraphInspectorProps {
   onClose: () => void;
   copied: boolean;
   onCopyPayload: () => void;
-  cycleTrace?: any;
-  cycleTokens?: any;
+  cycleTrace?: CycleTraceSummaryResponse | null;
+  cycleTokens?: (TokenCyclesResponse & { total_tokens?: number | null }) | null;
 }
 
 export const GraphInspector: React.FC<GraphInspectorProps> = ({
@@ -116,7 +120,7 @@ export const GraphInspector: React.FC<GraphInspectorProps> = ({
                 marginTop: 4,
                 fontSize: '12px',
                 fontWeight: 600,
-                color: getStatusColor(selectedNode.status),
+                color: getStatusColor(selectedNode.status as 'done' | 'running' | 'pending' | 'failed' | 'skipped'),
                 textTransform: 'uppercase',
                 fontFamily: 'var(--font-precision)',
               }}
@@ -317,11 +321,16 @@ export const GraphInspector: React.FC<GraphInspectorProps> = ({
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-precision)' }}>
               <div style={{ background: 'var(--color-paper)', padding: '6px 8px', border: '1px solid var(--color-rule)' }}>
                 <span style={{ color: 'var(--color-ink-soft)' }}>Spans: </span>
-                <strong style={{ color: 'var(--color-ink)' }}>{cycleTrace.spans?.length ?? (cycleTrace.summary?.span_count ?? '—')}</strong>
+                <strong style={{ color: 'var(--color-ink)' }}>
+                  {cycleTrace.spans?.length ??
+                    (cycleTrace.summary?.span_count != null ? String(cycleTrace.summary.span_count) : '—')}
+                </strong>
               </div>
               <div style={{ background: 'var(--color-paper)', padding: '6px 8px', border: '1px solid var(--color-rule)' }}>
                 <span style={{ color: 'var(--color-ink-soft)' }}>Root: </span>
-                <strong style={{ color: 'var(--color-ink)' }}>{cycleTrace.summary?.root_name ?? 'Workflow'}</strong>
+                <strong style={{ color: 'var(--color-ink)' }}>
+                  {cycleTrace.summary?.root_name != null ? String(cycleTrace.summary.root_name) : 'Workflow'}
+                </strong>
               </div>
             </div>
           </div>

@@ -10,7 +10,7 @@ import { Badge } from '../ui/Badge';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { Skeleton } from '../ui/Skeleton';
 import { api } from '../../lib/api';
-import type { CrystallizedSkillItem, SkillStatsItem } from '../../types/api';
+import type { CrystallizedSkillItem, SkillStatsResponse } from '../../types/openapi';
 import { fmt } from '../../lib/formatters';
 import { sounds } from '../../lib/soundEffects';
 import {
@@ -25,7 +25,7 @@ export const SkillManagerPanel: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [filterSymbol, setFilterSymbol] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'deprecated'>('all');
-  const [selectedStats, setSelectedStats] = useState<SkillStatsItem | null>(null);
+  const [selectedStats, setSelectedStats] = useState<SkillStatsResponse | null>(null);
   const [deprecatingSkill, setDeprecatingSkill] = useState<string | null>(null);
   const [curating, setCurating] = useState<boolean>(false);
   const [crystallizing, setCrystallizing] = useState<boolean>(false);
@@ -37,9 +37,9 @@ export const SkillManagerPanel: React.FC = () => {
     try {
       const res = await api.skillsCrystallized();
       setSkills(res.skills || []);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load crystallized skills:', err);
-      setActionMsg({ type: 'err', text: err.message || 'Failed to fetch crystallized skills' });
+      setActionMsg({ type: 'err', text: err instanceof Error ? err.message : 'Failed to fetch crystallized skills' });
     } finally {
       setLoading(false);
     }
@@ -57,11 +57,11 @@ export const SkillManagerPanel: React.FC = () => {
       const res = await api.skillCurate();
       setActionMsg({
         type: 'ok',
-        text: `Curation complete: ${res.pruned_count} degraded skill(s) evaluated/pruned.`,
+        text: `Curation complete: ${res.pruned_count ?? 0} degraded skill(s) evaluated/pruned.`,
       });
       await fetchSkills();
-    } catch (err: any) {
-      setActionMsg({ type: 'err', text: err.message || 'Curation failed' });
+    } catch (err: unknown) {
+      setActionMsg({ type: 'err', text: err instanceof Error ? err.message : 'Curation failed' });
     } finally {
       setCurating(false);
     }
@@ -76,11 +76,11 @@ export const SkillManagerPanel: React.FC = () => {
       const res = await api.skillCrystallize(sym);
       setActionMsg({
         type: 'ok',
-        text: `Crystallization finished: ${res.count} skill(s) synthesized or updated.`,
+        text: `Crystallization finished: ${res.count ?? 0} skill(s) synthesized or updated.`,
       });
       await fetchSkills();
-    } catch (err: any) {
-      setActionMsg({ type: 'err', text: err.message || 'Crystallization failed' });
+    } catch (err: unknown) {
+      setActionMsg({ type: 'err', text: err instanceof Error ? err.message : 'Crystallization failed' });
     } finally {
       setCrystallizing(false);
     }
@@ -91,8 +91,8 @@ export const SkillManagerPanel: React.FC = () => {
     try {
       const data = await api.skillStats(skillName);
       setSelectedStats(data);
-    } catch (err: any) {
-      setActionMsg({ type: 'err', text: `Failed to fetch stats: ${err.message}` });
+    } catch (err: unknown) {
+      setActionMsg({ type: 'err', text: `Failed to fetch stats: ${err instanceof Error ? err.message : String(err)}` });
     }
   };
 
@@ -107,8 +107,8 @@ export const SkillManagerPanel: React.FC = () => {
       });
       setDeprecatingSkill(null);
       await fetchSkills();
-    } catch (err: any) {
-      setActionMsg({ type: 'err', text: `Failed to deprecate: ${err.message}` });
+    } catch (err: unknown) {
+      setActionMsg({ type: 'err', text: `Failed to deprecate: ${err instanceof Error ? err.message : String(err)}` });
     }
   };
 
@@ -459,14 +459,14 @@ export const SkillManagerPanel: React.FC = () => {
                       </td>
 
                       <td className="tabular-nums" style={{ padding: '8px 12px', textAlign: 'right', borderRight: '1px solid var(--color-rule)', fontWeight: 'bold' }}>
-                        <div>{(sk.win_rate * 100).toFixed(1)}%</div>
+                        <div>{((sk.win_rate ?? 0) * 100).toFixed(1)}%</div>
                         <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>
                           {sk.win_count}W / {sk.total_trades}T
                         </div>
                       </td>
 
-                      <td className="tabular-nums" style={{ padding: '8px 12px', textAlign: 'right', borderRight: '1px solid var(--color-rule)', fontWeight: 'bold', color: sk.total_pnl_usd >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
-                        {fmt.usd(sk.total_pnl_usd)}
+                      <td className="tabular-nums" style={{ padding: '8px 12px', textAlign: 'right', borderRight: '1px solid var(--color-rule)', fontWeight: 'bold', color: (sk.total_pnl_usd ?? 0) >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
+                        {fmt.usd(sk.total_pnl_usd ?? 0)}
                       </td>
 
                       <td style={{ padding: '8px 12px', borderRight: '1px solid var(--color-rule)', fontSize: '11px', color: 'var(--color-ink-soft)', whiteSpace: 'nowrap' }}>
@@ -533,11 +533,11 @@ export const SkillManagerPanel: React.FC = () => {
           details={
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: 'var(--text-body-sm)' }}>
               <div><strong>Skill Name:</strong> {selectedStats.skill_name}</div>
-              <div><strong>Status:</strong> {selectedStats.status.toUpperCase()}</div>
+              <div><strong>Status:</strong> {(selectedStats.status || 'active').toUpperCase()}</div>
               <div><strong>Times Triggered:</strong> {selectedStats.times_triggered}</div>
               <div><strong>Wins / Losses:</strong> {selectedStats.wins_count} W / {selectedStats.losses_count} L</div>
-              <div><strong>Overall Win Rate:</strong> {(selectedStats.win_rate * 100).toFixed(1)}%</div>
-              {selectedStats.recent_win_rate !== undefined && (
+              <div><strong>Overall Win Rate:</strong> {((selectedStats.win_rate ?? 0) * 100).toFixed(1)}%</div>
+              {selectedStats.recent_win_rate != null && (
                 <div><strong>Recent Win Rate:</strong> {(selectedStats.recent_win_rate * 100).toFixed(1)}%</div>
               )}
               <div><strong>Cumulative P&L:</strong> {fmt.usd(selectedStats.total_pnl)}</div>

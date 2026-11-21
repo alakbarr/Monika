@@ -509,7 +509,7 @@ export const AgentChatPanel: React.FC = () => {
 
               {msg.toolsUsed && msg.toolsUsed.length > 0 && (
                 <div style={{ marginTop: '10px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {msg.toolsUsed.map((t) => (
+                  {msg.toolsUsed.map((t: string) => (
                     <span
                       key={t}
                       style={{

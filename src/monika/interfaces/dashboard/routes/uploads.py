@@ -11,13 +11,13 @@ import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from pydantic import BaseModel
 
 from monika.application.analysis.tools.domain.multimodal_tools import (
     MAX_UPLOAD_BYTES,
     store_validated_upload,
 )
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.schemas import UploadRefResponse
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Uploads")
 
@@ -26,18 +26,6 @@ uploads_router = APIRouter(
     tags=["Uploads"],
     dependencies=[Depends(require_role_dep(Role.VIEWER))],
 )
-
-
-class UploadRefResponse(BaseModel):
-    """Structured reference returned after sanitizing and storing an uploaded image."""
-
-    upload_id: str
-    locator: str
-    mime_type: str
-    bytes_total: int
-    width: int
-    height: int
-    sha256: str
 
 
 @uploads_router.post("/uploads", response_model=UploadRefResponse)

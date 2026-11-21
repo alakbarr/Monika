@@ -4,7 +4,7 @@ import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
-import type { MT5SignalItem, TradeTriggerItem } from '../../types/api';
+import type { MT5SignalItem, OrderLogItem, TradeTriggerItem } from '../../types/openapi';
 import {
   Radio,
   Zap,
@@ -115,27 +115,30 @@ const formatUtcSchedule = (isoString?: string | null): string | undefined => {
 
 const parseTriggerCondition = (
   triggerType: string,
-  condition: any
+  condition: unknown
 ): ParsedConditionSummary => {
   const rawJson =
     typeof condition === 'object' && condition !== null
       ? JSON.stringify(condition, null, 2)
       : String(condition || '—');
 
-  let condObj: Record<string, any> = {};
+  let condObj: Record<string, unknown> = {};
   if (typeof condition === 'object' && condition !== null) {
-    condObj = condition;
+    condObj = condition as Record<string, unknown>;
   } else if (typeof condition === 'string') {
     try {
-      condObj = JSON.parse(condition);
+      condObj = JSON.parse(condition) as Record<string, unknown>;
     } catch {
       condObj = { detail: condition };
     }
   }
 
-  const type = (triggerType || condObj.type || '').toLowerCase();
+  const type = String(triggerType || condObj.type || '').toLowerCase();
   const symbol = condObj.symbol ? String(condObj.symbol).toUpperCase() : undefined;
-  const fireAtFormatted = formatUtcSchedule(condObj.fire_at);
+  const fireAtRaw = condObj.fire_at;
+  const fireAtFormatted = formatUtcSchedule(
+    typeof fireAtRaw === 'string' || typeof fireAtRaw === 'number' ? String(fireAtRaw) : undefined,
+  );
 
   // 1. Force Close / Max Hold Stop
   if (type === 'force_close' || (typeof condObj.reason === 'string' && condObj.reason.includes('max_hold'))) {
@@ -183,9 +186,9 @@ const parseTriggerCondition = (
 
   // 3. Price Level Trigger
   if (type === 'price_level' || (condObj.price !== undefined && condObj.price !== null)) {
-    const priceVal = typeof condObj.price === 'number' ? condObj.price : parseFloat(condObj.price);
+    const priceVal = typeof condObj.price === 'number' ? condObj.price : parseFloat(String(condObj.price ?? ''));
     const priceStr = !isNaN(priceVal) ? priceVal.toFixed(5).replace(/(\.\d\d\d)0+$/, '$1') : '';
-    const dir = (condObj.direction || '').toLowerCase();
+    const dir = String(condObj.direction || '').toLowerCase();
     const dirLabel = dir.includes('above') ? 'Crosses Above' : dir.includes('below') ? 'Crosses Below' : 'Reaches';
     const detail = condObj.detail ? String(condObj.detail) : '';
 
@@ -274,7 +277,7 @@ export const SignalsTriggersPanel: React.FC = () => {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [signals, setSignals] = useState<MT5SignalItem[]>([]);
   const [triggers, setTriggers] = useState<TradeTriggerItem[]>([]);
-  const [orders, setOrders] = useState<import('../../types/api').OrderLogItem[]>([]);
+  const [orders, setOrders] = useState<OrderLogItem[]>([]);
   const [signalsMeta, setSignalsMeta] = useState<{ total: number; executed: number }>({ total: 0, executed: 0 });
   const [triggersMeta, setTriggersMeta] = useState<{ total: number; fired: number; pending: number }>({ total: 0, fired: 0, pending: 0 });
   const [triggerStatusFilter, setTriggerStatusFilter] = useState<string>('all');
@@ -293,8 +296,8 @@ export const SignalsTriggersPanel: React.FC = () => {
       await api.approveTrade(id);
       setApproveMsg(`Trigger #${id} approved successfully for MT5 order execution.`);
       await fetchData(true);
-    } catch (err: any) {
-      setApproveMsg(`Failed to approve trigger #${id}: ${err.message}`);
+    } catch (err: unknown) {
+      setApproveMsg(`Failed to approve trigger #${id}: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setApprovingId(null);
     }
@@ -312,20 +315,20 @@ export const SignalsTriggersPanel: React.FC = () => {
       ]);
 
       if (signalsRes.status === 'fulfilled') {
-        setSignals(signalsRes.value.items || []);
-        const val = signalsRes.value as any;
+        const items = signalsRes.value.items || [];
+        setSignals(items);
         setSignalsMeta({
-          total: val.total || (signalsRes.value.items || []).length,
-          executed: val.executed_count || val.total || (signalsRes.value.items || []).filter((s: any) => s.status?.toLowerCase() === 'executed').length,
+          total: signalsRes.value.total ?? items.length,
+          executed: signalsRes.value.executed_count ?? items.filter((s) => s.status?.toLowerCase() === 'executed').length,
         });
       }
       if (triggersRes.status === 'fulfilled') {
-        setTriggers(triggersRes.value.items || []);
-        const val = triggersRes.value as any;
+        const items = triggersRes.value.items || [];
+        setTriggers(items);
         setTriggersMeta({
-          total: val.total || (triggersRes.value.items || []).length,
-          fired: val.fired_count || (triggersRes.value.items || []).filter((t: any) => t.status?.toLowerCase() === 'fired').length,
-          pending: val.pending_count || (triggersRes.value.items || []).filter((t: any) => t.status?.toLowerCase() === 'pending').length,
+          total: triggersRes.value.total ?? items.length,
+          fired: items.filter((t) => t.status?.toLowerCase() === 'fired').length,
+          pending: items.filter((t) => t.status?.toLowerCase() === 'pending').length,
         });
       }
       if (ordersRes.status === 'fulfilled') {
@@ -401,8 +404,8 @@ export const SignalsTriggersPanel: React.FC = () => {
           primary: s,
           items: [s],
           count: 1,
-          firstCreatedAt: s.created_at,
-          lastCreatedAt: s.created_at,
+          firstCreatedAt: s.created_at ?? null,
+          lastCreatedAt: s.created_at ?? null,
         };
       } else {
         groups[key].items.push(s);
@@ -1150,7 +1153,7 @@ export const SignalsTriggersPanel: React.FC = () => {
                           </Badge>
                           <button
                             type="button"
-                            onClick={() => setDossierTarget({ id: (s as any).asset_analysis_id || undefined, symbol: s.symbol, ticket: s.mt5_ticket || undefined })}
+                            onClick={() => setDossierTarget({ id: s.asset_analysis_id || undefined, symbol: s.symbol, ticket: s.mt5_ticket || undefined })}
                             style={{
                               padding: '2px 8px',
                               minHeight: '24px',

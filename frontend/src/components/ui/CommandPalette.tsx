@@ -34,9 +34,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       await api.emergencyKill();
       sounds.playAlert();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       sounds.playAlert();
-      setActionError(`EMERGENCY KILL FAILED: ${err?.message || 'Request rejected or unreachable.'}`);
+      setActionError(`EMERGENCY KILL FAILED: ${err instanceof Error ? err.message : 'Request rejected or unreachable.'}`);
     }
   };
 
@@ -84,8 +84,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
             await api.triggerCycle(true, 'Command Palette');
             sounds.playClick('typewriter');
             onClose();
-          } catch (err: any) {
-            setActionError(`Trigger Cycle failed: ${err?.message || 'Error'}`);
+          } catch (err: unknown) {
+            setActionError(`Trigger Cycle failed: ${err instanceof Error ? err.message : 'Error'}`);
           }
         },
       },
@@ -100,8 +100,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
             await api.resumeTrading();
             sounds.playClick('typewriter');
             onClose();
-          } catch (err: any) {
-            setActionError(`Resume Trading failed: ${err?.message || 'Error'}`);
+          } catch (err: unknown) {
+            setActionError(`Resume Trading failed: ${err instanceof Error ? err.message : 'Error'}`);
           }
         },
       },

@@ -5,7 +5,8 @@ import { Skeleton } from '../ui/Skeleton';
 import { BookOpen, Zap, Clock, ChevronRight, GitBranch, Search, AlertTriangle, Eye, RotateCw, ShieldCheck, ShieldAlert, FileText, CornerDownRight } from 'lucide-react';
 import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
-import type { TraceSpanItem, SlowLlmSpanItem, TradeTrajectoryItem, CycleLineageResponse } from '../../types/api';
+import type { SlowLlmSpanItem, CycleLineageResponse } from '../../types/openapi';
+import type { TraceSpanItem, TradeTrajectoryItem } from '../../types/ui';
 
 interface PlaybookNode {
   name: string;
@@ -44,11 +45,31 @@ interface ToolStat {
   buckets: Record<string, number>;
 }
 
-const TraceWaterfallTimeline: React.FC<{ data: any }> = ({ data }) => {
+const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) => {
   const [showJson, setShowJson] = useState(false);
-  const [selectedSpan, setSelectedSpan] = useState<any | null>(null);
+  const [selectedSpan, setSelectedSpan] = useState<{
+    id: string;
+    name: string;
+    kind: string;
+    start: number;
+    end: number;
+    duration: number;
+    depth: number;
+    status: string;
+    attributes: Record<string, unknown>;
+  } | null>(null);
 
-  const roots = data?.roots || (Array.isArray(data) ? data : (data?.span_id ? [data] : []));
+  const dataObj = (data && typeof data === 'object' ? data : {}) as {
+    roots?: TraceSpanItem[];
+    span_id?: string;
+  };
+  const roots: TraceSpanItem[] = Array.isArray(dataObj.roots)
+    ? dataObj.roots
+    : Array.isArray(data)
+      ? (data as TraceSpanItem[])
+      : dataObj.span_id
+        ? [dataObj as unknown as TraceSpanItem]
+        : [];
 
   const flatSpans: Array<{
     id: string;
@@ -59,13 +80,13 @@ const TraceWaterfallTimeline: React.FC<{ data: any }> = ({ data }) => {
     duration: number;
     depth: number;
     status: string;
-    attributes: Record<string, any>;
+    attributes: Record<string, unknown>;
   }> = [];
 
   let minTime = Infinity;
   let maxTime = -Infinity;
 
-  const traverse = (node: any, depth = 0) => {
+  const traverse = (node: TraceSpanItem | null | undefined, depth = 0) => {
     if (!node) return;
     const start = new Date(node.start_time || 0).getTime();
     const dur = Number(node.duration_ms || 0);
@@ -77,7 +98,7 @@ const TraceWaterfallTimeline: React.FC<{ data: any }> = ({ data }) => {
     }
 
     flatSpans.push({
-      id: node.span_id || node.id || String(Math.random()),
+      id: node.span_id || String(Math.random()),
       name: node.name || 'unnamed',
       kind: node.kind || 'span',
       start,
@@ -89,11 +110,11 @@ const TraceWaterfallTimeline: React.FC<{ data: any }> = ({ data }) => {
     });
 
     if (Array.isArray(node.children)) {
-      node.children.forEach((c: any) => traverse(c, depth + 1));
+      node.children.forEach((c) => traverse(c, depth + 1));
     }
   };
 
-  roots.forEach((r: any) => traverse(r, 0));
+  roots.forEach((r) => traverse(r, 0));
 
   const totalRange = Math.max(1, maxTime - minTime);
 
@@ -206,9 +227,9 @@ const TraceWaterfallTimeline: React.FC<{ data: any }> = ({ data }) => {
                     <span style={{ fontWeight: 600, color: 'var(--color-ink)' }}>
                       {span.duration < 1000 ? `${span.duration.toFixed(0)}ms` : `${(span.duration / 1000).toFixed(2)}s`}
                     </span>
-                    {span.attributes?.total_tokens ? (
+                    {span.attributes?.total_tokens != null ? (
                       <span style={{ marginLeft: '4px', color: 'var(--color-win-yellow)' }}>
-                        {span.attributes.total_tokens}t
+                        {String(span.attributes.total_tokens)}t
                       </span>
                     ) : null}
                   </div>
@@ -233,8 +254,8 @@ const TraceWaterfallTimeline: React.FC<{ data: any }> = ({ data }) => {
   );
 };
 
-const renderTrajectoryStage = (stageData: Record<string, any> | undefined | null) => {
-  const entries = stageData && typeof stageData === 'object' ? Object.entries(stageData) : [];
+const renderTrajectoryStage = (stageData: unknown) => {
+  const entries = stageData && typeof stageData === 'object' ? Object.entries(stageData as Record<string, unknown>) : [];
   if (entries.length === 0) {
     return (
       <div
@@ -369,11 +390,25 @@ export const ObservabilityPanel: React.FC = () => {
         api.toolLatencies().catch(() => null),
         api.graphState().catch(() => null),
       ]);
-      if (treeRes) setPlaybookTree(treeRes);
-      if (cacheRes) setCacheMetrics(cacheRes);
-      if (toolsRes?.tools) setToolLatencies(toolsRes.tools);
+      if (treeRes) {
+        setPlaybookTree({
+          name: treeRes.name ?? 'Trading Playbooks',
+          type: treeRes.type ?? 'root',
+          children: (treeRes.children ?? []) as unknown as PlaybookNode[],
+        });
+      }
+      if (cacheRes) {
+        setCacheMetrics({
+          overall_hit_rate_pct: cacheRes.overall_hit_rate_pct ?? 0,
+          total_cached_tokens: cacheRes.total_cached_tokens ?? 0,
+          total_input_tokens: cacheRes.total_input_tokens ?? 0,
+          total_cache_creation_tokens: cacheRes.total_cache_creation_tokens ?? 0,
+          cycles: (cacheRes.cycles ?? []) as unknown as PromptCacheCycle[],
+        });
+      }
+      if (toolsRes?.tools) setToolLatencies(toolsRes.tools as unknown as ToolStat[]);
       if (graphRes?.available_cycles && Array.isArray(graphRes.available_cycles)) {
-        const cids = graphRes.available_cycles.map((c: any) => c.cycle_id || c);
+        const cids = graphRes.available_cycles.map((c) => c.cycle_id);
         if (cids.length > 0) {
           setAvailableCycles(cids);
           setLineageCycleId(cids[0]);
@@ -400,7 +435,7 @@ export const ObservabilityPanel: React.FC = () => {
         }).catch(() => ({ count: 0, spans: [] })),
         api.slowLlmCalls(15000, 20).catch(() => ({ threshold_ms: 15000, count: 0, spans: [] })),
       ]);
-      setTraces(searchRes.spans || []);
+      setTraces((searchRes.spans || []) as unknown as TraceSpanItem[]);
       setSlowLlm(slowRes.spans || []);
     } catch (err) {
       console.error('Failed to fetch traces:', err);
@@ -413,9 +448,10 @@ export const ObservabilityPanel: React.FC = () => {
     setTrajLoading(true);
     try {
       const res = await api.tradeTrajectories(50);
-      setTrajectories(res.trajectories || []);
-      if (res.trajectories && res.trajectories.length > 0 && !selectedTraj) {
-        setSelectedTraj(res.trajectories[0]);
+      const trajList = (res.trajectories || []) as unknown as TradeTrajectoryItem[];
+      setTrajectories(trajList);
+      if (trajList.length > 0 && !selectedTraj) {
+        setSelectedTraj(trajList[0]);
       }
     } catch (err) {
       console.error('Failed to load trajectories:', err);
@@ -657,8 +693,8 @@ export const ObservabilityPanel: React.FC = () => {
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontWeight: 800, color: 'var(--color-loss)' }}>{(s.duration_ms / 1000).toFixed(1)}s</div>
-                      {s.cost_usd && <div style={{ color: 'var(--color-ink-soft)' }}>${s.cost_usd.toFixed(4)}</div>}
+                      <div style={{ fontWeight: 800, color: 'var(--color-loss)' }}>{((s.duration_ms ?? 0) / 1000).toFixed(1)}s</div>
+                      {s.cost_usd != null && <div style={{ color: 'var(--color-ink-soft)' }}>${s.cost_usd.toFixed(4)}</div>}
                     </div>
                   </div>
                 ))}
@@ -755,8 +791,9 @@ export const ObservabilityPanel: React.FC = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '680px', overflowY: 'auto' }}>
                 {trajectories.map((traj, idx) => {
                   const isSelected = selectedTraj?.ticket === traj.ticket && selectedTraj?.timestamp === traj.timestamp;
-                  const isBuy = traj.decision.includes('BUY');
-                  const isSell = traj.decision.includes('SELL');
+                  const decisionStr = traj.decision ?? 'WAIT';
+                  const isBuy = decisionStr.includes('BUY');
+                  const isSell = decisionStr.includes('SELL');
                   return (
                     <div
                       key={idx}
@@ -777,7 +814,7 @@ export const ObservabilityPanel: React.FC = () => {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <span style={{ fontWeight: 800, fontSize: '13px', color: 'var(--color-ink)' }}>{traj.symbol}</span>
                           <Badge variant={isBuy ? 'profit' : isSell ? 'loss' : 'neutral'}>
-                            {traj.decision}
+                            {decisionStr}
                           </Badge>
                           {traj.ticket && (
                             <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>#{traj.ticket}</span>
@@ -797,7 +834,7 @@ export const ObservabilityPanel: React.FC = () => {
                       </div>
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--color-ink-muted)' }}>
-                        <span>{new Date(traj.timestamp).toLocaleString()}</span>
+                        <span>{traj.timestamp ? new Date(traj.timestamp).toLocaleString() : '—'}</span>
                         {traj.mae_points !== null && traj.mae_points !== undefined && (
                           <span>MAE: {traj.mae_points}pt | MFE: {traj.mfe_points}pt</span>
                         )}
@@ -805,7 +842,7 @@ export const ObservabilityPanel: React.FC = () => {
 
                       {traj.reflection_tags && traj.reflection_tags.length > 0 && (
                         <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '2px' }}>
-                          {traj.reflection_tags.map(t => (
+                          {traj.reflection_tags.map((t: string) => (
                             <span key={t} style={{ fontSize: '11px', padding: '1px 5px', background: 'var(--color-bg)', border: '1px solid var(--color-rule)', borderRadius: '2px', color: 'var(--color-ink-soft)' }}>
                               #{t}
                             </span>
@@ -827,8 +864,8 @@ export const ObservabilityPanel: React.FC = () => {
                   <FileText size={16} color="var(--color-brass)" />
                   <span>TRAJECTORY TRACE: {selectedTraj.symbol} #{selectedTraj.ticket || 'UNFILLED'}</span>
                 </div>
-                <Badge variant={selectedTraj.decision.includes('BUY') ? 'profit' : 'loss'}>
-                  {selectedTraj.decision}
+                <Badge variant={(selectedTraj.decision ?? '').includes('BUY') ? 'profit' : 'loss'}>
+                  {selectedTraj.decision ?? 'WAIT'}
                 </Badge>
               </div>
             }>
@@ -837,7 +874,7 @@ export const ObservabilityPanel: React.FC = () => {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', padding: '8px 12px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px', fontSize: '12px' }}>
                   <div>
                     <span style={{ color: 'var(--color-ink-muted)', display: 'block', fontSize: '11px' }}>TIMESTAMP</span>
-                    <b>{new Date(selectedTraj.timestamp).toLocaleString()}</b>
+                    <b>{selectedTraj.timestamp ? new Date(selectedTraj.timestamp).toLocaleString() : '—'}</b>
                   </div>
                   <div>
                     <span style={{ color: 'var(--color-ink-muted)', display: 'block', fontSize: '11px' }}>PNL REALIZED</span>
@@ -1002,7 +1039,7 @@ export const ObservabilityPanel: React.FC = () => {
                 <Skeleton height="40px" />
                 <Skeleton height="40px" />
               </div>
-            ) : !lineageData || lineageData.events.length === 0 ? (
+            ) : !lineageData || (lineageData.events ?? []).length === 0 ? (
               <div style={{ padding: '32px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '13px' }}>
                 No events found for cycle {lineageCycleId}.
               </div>
@@ -1020,7 +1057,14 @@ export const ObservabilityPanel: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {(selectedSeq !== null && lineageData.lineage.length > 0 ? lineageData.lineage : lineageData.events).map((ev) => {
+                    {(selectedSeq !== null && (lineageData.lineage ?? []).length > 0 ? (lineageData.lineage ?? []) : (lineageData.events ?? [])).map((rawEv) => {
+                      const ev = rawEv as {
+                        seq: number;
+                        event_type: string;
+                        timestamp: string;
+                        chain_hash?: string | null;
+                        source_event_seqs?: number[];
+                      };
                       const isHighlighted = ev.seq === selectedSeq;
                       return (
                         <tr
@@ -1045,7 +1089,7 @@ export const ObservabilityPanel: React.FC = () => {
                           <td style={{ padding: '8px 10px' }}>
                             {ev.source_event_seqs && ev.source_event_seqs.length > 0 ? (
                               <div style={{ display: 'flex', gap: '4px' }}>
-                                {ev.source_event_seqs.map(s => (
+                                {ev.source_event_seqs.map((s: number) => (
                                   <span key={s} style={{ fontSize: '11px', padding: '1px 4px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
                                     #{s}
                                   </span>

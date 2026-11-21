@@ -5,7 +5,7 @@ import { Skeleton } from '../ui/Skeleton';
 import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
-import type { BacktestRunItem, BacktestTradeItem, BacktestRunDetails } from '../../types/api';
+import type { BacktestRunItem, BacktestTradeItem, BacktestRunDetailsResponse } from '../../types/openapi';
 import { EquityChart } from '../charts/EquityChart';
 import {
   Play,
@@ -19,7 +19,7 @@ import {
 export const BacktestPanel: React.FC = () => {
   const [runs, setRuns] = useState<BacktestRunItem[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
-  const [runDetails, setRunDetails] = useState<BacktestRunDetails | null>(null);
+  const [runDetails, setRunDetails] = useState<BacktestRunDetailsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [detailsLoading, setDetailsLoading] = useState<boolean>(false);
   const [launching, setLaunching] = useState<boolean>(false);
@@ -39,7 +39,7 @@ export const BacktestPanel: React.FC = () => {
       if (res.runs && res.runs.length > 0 && selectedRunId === null) {
         setSelectedRunId(res.runs[0].id);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load backtest runs:', err);
     } finally {
       setLoading(false);
@@ -51,7 +51,7 @@ export const BacktestPanel: React.FC = () => {
     try {
       const res = await api.backtestRunDetails(runId);
       setRunDetails(res);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(`Failed to load details for run #${runId}:`, err);
     } finally {
       setDetailsLoading(false);
@@ -133,7 +133,7 @@ export const BacktestPanel: React.FC = () => {
     const wilsonHigh = Math.min(1, (centerAdjusted + margin) / denominator) * 100;
 
     const winningTrades = trades.filter(t => (t.pnl_pct || 0) > 0);
-    const avgWin = winningTrades.length > 0 ? winningTrades.reduce((a, t) => a + t.pnl_pct, 0) / winningTrades.length : 0;
+    const avgWin = winningTrades.length > 0 ? winningTrades.reduce((a, t) => a + (t.pnl_pct ?? 0), 0) / winningTrades.length : 0;
     const avgLoss = negativeReturns.length > 0 ? Math.abs(negativeReturns.reduce((a, r) => a + r * 100, 0) / negativeReturns.length) : 0;
     const payoffRatio = avgLoss > 0 ? avgWin / avgLoss : 0;
     const expectancy = (p * avgWin) - ((1 - p) * avgLoss);
@@ -162,8 +162,8 @@ export const BacktestPanel: React.FC = () => {
       });
       setLaunchMsg({ type: 'ok', text: res.message || 'Backtest queued successfully.' });
       setTimeout(() => fetchRuns(), 2000);
-    } catch (err: any) {
-      setLaunchMsg({ type: 'err', text: err.message || 'Failed to trigger backtest.' });
+    } catch (err: unknown) {
+      setLaunchMsg({ type: 'err', text: err instanceof Error ? err.message : 'Failed to trigger backtest.' });
     } finally {
       setLaunching(false);
     }
@@ -528,7 +528,7 @@ export const BacktestPanel: React.FC = () => {
       </div>
 
       {/* Selected Run Details: Equity Curve & Quant Metrics */}
-      {selectedRunId !== null && runDetails && runDetails.trades.length > 0 && (
+      {selectedRunId !== null && runDetails && (runDetails.trades ?? []).length > 0 && (
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(340px, 1.2fr) 1fr', gap: '16px' }}>
           {/* Equity Curve Chart */}
           <Card
@@ -627,7 +627,7 @@ export const BacktestPanel: React.FC = () => {
         >
           {detailsLoading ? (
             <Skeleton height="150px" />
-          ) : !runDetails || runDetails.trades.length === 0 ? (
+          ) : !runDetails || (runDetails.trades ?? []).length === 0 ? (
             <div style={{ textAlign: 'center', padding: '30px', color: 'var(--color-ink-soft)' }}>
               — No trades executed during this backtest simulation —
             </div>
@@ -646,8 +646,10 @@ export const BacktestPanel: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {runDetails.trades.map((t: BacktestTradeItem) => {
-                    const isWin = t.pnl_pct >= 0;
+                  {(runDetails.trades ?? []).map((t: BacktestTradeItem) => {
+                    const pnlPct = t.pnl_pct ?? 0;
+                    const pnlPips = t.pnl_pips ?? 0;
+                    const isWin = pnlPct >= 0;
                     return (
                       <tr key={t.id} style={{ borderBottom: '1px solid var(--color-rule)' }}>
                         <td style={{ padding: '8px' }}>
@@ -670,7 +672,7 @@ export const BacktestPanel: React.FC = () => {
                         </td>
                         <td style={{ padding: '8px' }}>
                           <div style={{ fontWeight: 800, color: isWin ? 'var(--color-profit)' : 'var(--color-loss)' }}>
-                            {isWin ? '+' : ''}{t.pnl_pct.toFixed(2)}% ({t.pnl_pips.toFixed(1)} pips)
+                            {isWin ? '+' : ''}{pnlPct.toFixed(2)}% ({pnlPips.toFixed(1)} pips)
                           </div>
                         </td>
                         <td style={{ padding: '8px' }}>{t.executed_lots}</td>

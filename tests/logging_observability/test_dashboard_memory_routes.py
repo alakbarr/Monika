@@ -95,6 +95,18 @@ class TestDashboardMemoryRoutes:
         mock_pb = MagicMock()
         mock_pb.id = 202
         mock_pb.rule_hash = "abc123hash"
+        mock_pb.symbol = "EURUSD"
+        mock_pb.rule_text = "Wait for NY session liquidity sweep"
+        mock_pb.status = "active"
+        mock_pb.times_triggered = 5
+        mock_pb.wins_count = 3
+        mock_pb.losses_count = 2
+        mock_pb.total_pnl = 150.0
+        mock_pb.win_rate = 0.6
+        mock_pb.last_triggered_at = None
+        mock_pb.promoted_at = None
+        mock_pb.deprecated_at = None
+        mock_pb.deprecation_reason = None
 
         mock_res = MagicMock()
         mock_res.scalars.return_value.all.return_value = [mock_pb]

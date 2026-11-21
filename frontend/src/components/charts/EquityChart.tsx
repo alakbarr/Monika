@@ -17,9 +17,9 @@ interface EquityChartProps {
   height?: number;
 }
 
-const CustomDot = (props: any) => {
+const CustomDot = (props: { cx?: number; cy?: number; payload?: EquityPoint }) => {
   const { cx, cy, payload } = props;
-  if (!payload.exit_reason) return null;
+  if (!payload?.exit_reason) return null;
   const color = payload.exit_reason === 'tp_hit'
     ? 'var(--color-ledger-green)'
     : 'var(--color-ledger-red)';

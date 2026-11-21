@@ -94,8 +94,8 @@ export const WeekendGapBanner: React.FC = () => {
       }
       sounds.playClick('bell');
       await fetchQuick();
-    } catch (err: any) {
-      setFeedbackMsg(`Partial or failed close: ${err?.message || 'Network error'}`);
+    } catch (err: unknown) {
+      setFeedbackMsg(`Partial or failed close: ${err instanceof Error ? err.message : 'Network error'}`);
     } finally {
       setFlattening(false);
       setConfirmOpen(false);

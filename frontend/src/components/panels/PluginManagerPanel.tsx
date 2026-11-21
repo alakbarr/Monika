@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
-import type { PluginItem, PluginCatalogItem } from '../../types/api';
+import type { PluginItem, PluginCatalogItem } from '../../types/openapi';
 import { sounds } from '../../lib/soundEffects';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { useDashboardStore } from '../../store/dashboardStore';
@@ -107,8 +107,8 @@ export const PluginManagerPanel: React.FC = () => {
       } else {
         await loadData();
       }
-    } catch (err: any) {
-      setConsoleOutput(`[ERROR] Installation failed:\n${err?.message || err}`);
+    } catch (err: unknown) {
+      setConsoleOutput(`[ERROR] Installation failed:\n${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setInstalling(false);
     }
@@ -134,10 +134,10 @@ export const PluginManagerPanel: React.FC = () => {
       } else {
         await loadData();
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setStatusBanner({
         type: 'err',
-        message: `Failed to uninstall package: ${err?.message || err}`,
+        message: `Failed to uninstall package: ${err instanceof Error ? err.message : String(err)}`,
       });
     } finally {
       setActionPendingId(null);
@@ -153,7 +153,7 @@ export const PluginManagerPanel: React.FC = () => {
       searchQuery === '' ||
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.description.toLowerCase().includes(searchQuery.toLowerCase());
+      (p.description || '').toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCat && matchesSearch;
   });
 

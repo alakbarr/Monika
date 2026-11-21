@@ -17,7 +17,7 @@ interface LiveEvent {
   timestamp?: string;
   seq?: number;
   as_of_seq?: number;
-  requests?: any[];
+  requests?: Array<Record<string, unknown>>;
 }
 
 export const useWebSocket = () => {

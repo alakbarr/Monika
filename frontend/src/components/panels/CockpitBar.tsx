@@ -102,7 +102,7 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
       const relMultipliers: number[] = [1.0];
       let mult = 1.0;
       recent.forEach((t) => {
-        mult = mult * (1 + (t.pnl_pct || 0) / 100);
+        mult = mult * (1 + Number(t.pnl_pct ?? 0) / 100);
         relMultipliers.push(mult);
       });
       const finalMult = relMultipliers[relMultipliers.length - 1] || 1.0;
@@ -138,7 +138,7 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
     let idxVal = 100.0;
     const pts: ScrubPoint[] = [{ index: 0, equity: 100.0, returnPct: 0, label: 'INDEX BASE (100.0)' }];
     recent.forEach((t, idx) => {
-      idxVal = idxVal * (1 + (t.pnl_pct || 0) / 100);
+      idxVal = idxVal * (1 + Number(t.pnl_pct ?? 0) / 100);
       pts.push({
         index: idx + 1,
         equity: Number(idxVal.toFixed(2)),

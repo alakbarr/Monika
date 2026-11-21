@@ -5,7 +5,7 @@
 // ==============================================================================
 
 import type { ClientCandle } from '../../../lib/chartIndicatorsClientMath';
-import type { ChartPresetId } from '../../../types/api';
+import type { ChartPresetId } from '../../../types/ui';
 
 export interface HudItem {
   name: string;

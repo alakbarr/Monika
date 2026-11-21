@@ -11,6 +11,11 @@ from pydantic import BaseModel, Field
 
 from monika.application.services.backtest_service import BacktestService
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.schemas import (
+    BacktestRunDetailsResponse,
+    BacktestRunsResponse,
+    BacktestTriggerResponse,
+)
 
 logger = logging.getLogger("TradingAgent.Dashboard.Backtest")
 
@@ -35,25 +40,25 @@ class BacktestRunRequest(BaseModel):
     )
 
 
-@backtest_router.get("/runs")
+@backtest_router.get("/runs", response_model=BacktestRunsResponse)
 @require_role(Role.VIEWER)
 async def list_backtest_runs(
     request: Request,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-) -> Dict[str, Any]:
+):
     """List historical backtest run records with summary metrics."""
     return await BacktestService.list_runs(limit=limit, offset=offset)
 
 
-@backtest_router.get("/runs/{run_id}")
+@backtest_router.get("/runs/{run_id}", response_model=BacktestRunDetailsResponse)
 @require_role(Role.VIEWER)
 async def get_backtest_run_details(
     run_id: int,
     request: Request,
     limit: Optional[int] = Query(None, ge=1, le=1000, description="Max trades to return"),
     offset: int = Query(0, ge=0, description="Offset for trades pagination"),
-) -> Dict[str, Any]:
+):
     """Get detailed telemetry and executed trades for a specific backtest run."""
     details = await BacktestService.get_run_details(run_id=run_id, limit=limit, offset=offset)
     if details is None:
@@ -84,13 +89,13 @@ async def _execute_background_backtest(
         logger.error(f"Background backtest failed: {e}", exc_info=True)
 
 
-@backtest_router.post("/run")
+@backtest_router.post("/run", response_model=BacktestTriggerResponse)
 @require_role(Role.OPERATOR)
 async def trigger_backtest_run(
     req: BacktestRunRequest,
     background_tasks: BackgroundTasks,
     request: Request,
-) -> Dict[str, Any]:
+):
     """Trigger an asynchronous backtest run in the background."""
     background_tasks.add_task(
         _execute_background_backtest,

@@ -2,7 +2,7 @@ import React from 'react';
 import { Card } from '../../ui/Card';
 import { Badge } from '../../ui/Badge';
 import { Coins, Search } from 'lucide-react';
-import type { TokenRoleItem } from '../../../types/api';
+import type { TokenRoleItem } from '../../../types/ui';
 import { fmt } from '../../../lib/formatters';
 
 interface TokenRoleTableProps {

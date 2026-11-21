@@ -843,18 +843,35 @@ Monika/
 │       │   │   │   ├── presets.py
 │       │   │   │   └── serializer.py
 │       │   │   ├── __init__.py
+│       │   │   ├── acp_service.py
 │       │   │   ├── agent_runtime_service.py
+│       │   │   ├── backtest_service.py
+│       │   │   ├── benchmark_query_service.py
+│       │   │   ├── cli_runtime_service.py
 │       │   │   ├── config_management_service.py
+│       │   │   ├── dashboard_analysis_service.py
+│       │   │   ├── dashboard_query_service.py
+│       │   │   ├── dashboard_trading_service.py
+│       │   │   ├── intelligence_query_service.py
 │       │   │   ├── log_stream_service.py
 │       │   │   ├── market_data_service.py
 │       │   │   ├── market_intel_service.py
 │       │   │   ├── market_snapshot_service.py
 │       │   │   ├── market_structure_service.py
+│       │   │   ├── market_workspace_service.py
+│       │   │   ├── memory_query_service.py
+│       │   │   ├── observability_query_service.py
+│       │   │   ├── onboarding_service.py
 │       │   │   ├── order_flow_service.py
+│       │   │   ├── pairing_service.py
 │       │   │   ├── portfolio_service.py
 │       │   │   ├── risk_control_service.py
+│       │   │   ├── session_history_service.py
 │       │   │   ├── system_status_service.py
 │       │   │   ├── technical_indicator_service.py
+│       │   │   ├── telegram_command_service.py
+│       │   │   ├── telegram_query_service.py
+│       │   │   ├── topic_binding_service.py
 │       │   │   ├── trading_service.py
 │       │   │   ├── vector_factor_service.py
 │       │   │   └── webhook_signal_service.py
@@ -1001,7 +1018,10 @@ Monika/
 │       │   ├── streaming/
 │       │   │   ├── __init__.py
 │       │   │   ├── bot_loop_guard.py
+│       │   │   ├── live_event_hub.py
+│       │   │   ├── markup_sanitizer.py
 │       │   │   ├── message_debouncer.py
+│       │   │   ├── omnichannel_streamer.py
 │       │   │   ├── sanitizer.py
 │       │   │   ├── session_keys.py
 │       │   │   ├── stream_scrubber.py
@@ -1656,7 +1676,8 @@ Monika/
 │       │   │   ├── session_db_wal.py
 │       │   │   ├── session_lifecycle.py
 │       │   │   ├── sqlite_wal.py
-│       │   │   └── telemetry_sinks.py
+│       │   │   ├── telemetry_sinks.py
+│       │   │   └── webhook_nonce_store.py
 │       │   ├── graph/
 │       │   │   ├── checkpointers/
 │       │   │   │   ├── __init__.py
@@ -1944,7 +1965,6 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── api.py
 │       │   │   ├── rbac.py
-│       │   │   ├── schemas.py
 │       │   │   └── ws_ticket.py
 │       │   ├── gateway/
 │       │   │   ├── __init__.py
@@ -2090,7 +2110,6 @@ Monika/
 │   │   │   ├── generated-tokens.ts
 │   │   │   └── tokens.ts
 │   │   ├── types/
-│   │   │   ├── api.ts
 │   │   │   ├── openapi.json
 │   │   │   └── openapi.ts
 │   │   ├── App.css
@@ -3397,4 +3416,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 316 | **Total Tracked Files**: 3051
+**Total Tracked Directories**: 316 | **Total Tracked Files**: 3070

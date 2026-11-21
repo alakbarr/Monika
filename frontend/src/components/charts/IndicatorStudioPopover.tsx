@@ -24,7 +24,7 @@ import { useDashboardStore } from '../../store/dashboardStore';
 import type {
   ChartPresetId,
   ChartWorkspaceConfig,
-} from '../../types/api';
+} from '../../types/ui';
 import {
   countActiveIndicators,
 } from '../../lib/chartIndicatorsClientMath';

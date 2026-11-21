@@ -12,6 +12,20 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.schemas import (
+    CycleLineageResponse,
+    CycleTraceSummaryResponse,
+    DecisionQualityTelemetryResponse,
+    GraphStateResponse,
+    OperatorFeedbackListResponse,
+    OperatorFeedbackSubmitResponse,
+    PlaybookTreeResponse,
+    PromptCacheMetricsResponse,
+    ToolLatenciesResponse,
+    TrajectoriesResponse,
+    TracesResponse,
+    TraceTreeResponse,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Observability")
 
@@ -27,7 +41,7 @@ observability_router = APIRouter(
 # ---------------------------------------------------------------------------
 
 
-@observability_router.get("/traces", tags=["Observability"])
+@observability_router.get("/traces", response_model=TracesResponse, tags=["Observability"])
 async def get_traces(
     cycle_id: Optional[str] = Query(None, description="Filter spans by cycle_id"),
     trace_id: Optional[str] = Query(None, description="Filter spans by trace_id"),
@@ -41,7 +55,7 @@ async def get_traces(
     return {"spans": spans, "total": len(spans)}
 
 
-@observability_router.get("/traces/{trace_id}", tags=["Observability"])
+@observability_router.get("/traces/{trace_id}", response_model=TraceTreeResponse, tags=["Observability"])
 async def get_trace_tree(trace_id: str):
     """Retrieve hierarchical trace tree for a specific trace_id."""
     from monika.core.telemetry.tracing.exporters import global_trace_store
@@ -405,7 +419,7 @@ def _build_graph_state_for_cycle(cycle_id: Optional[str] = None, symbol: Optiona
     }
 
 
-@observability_router.get("/traces/cycle/{cycle_id}", tags=["Observability"])
+@observability_router.get("/traces/cycle/{cycle_id}", response_model=CycleTraceSummaryResponse, tags=["Observability"])
 async def get_cycle_trace_summary(cycle_id: str, symbol: Optional[str] = Query(None)):
     """Retrieve aggregate telemetry and trace spans for a cycle."""
     from monika.core.telemetry.tracing.exporters import global_trace_store
@@ -416,7 +430,7 @@ async def get_cycle_trace_summary(cycle_id: str, symbol: Optional[str] = Query(N
     return {"cycle_id": cycle_id, "summary": summary, "spans": spans, "graph_state": graph_state}
 
 
-@observability_router.get("/observability/graph-state", tags=["Observability"])
+@observability_router.get("/observability/graph-state", response_model=GraphStateResponse, tags=["Observability"])
 async def get_graph_state(
     cycle_id: Optional[str] = Query(None, description="Filter graph state by cycle_id. Defaults to latest cycle."),
     symbol: Optional[str] = Query(None, description="Filter graph state and token/trade breakdown by asset symbol."),
@@ -433,7 +447,7 @@ async def get_graph_state(
 # ---------------------------------------------------------------------------
 
 
-@observability_router.get("/observability/playbook-tree", tags=["Observability"])
+@observability_router.get("/observability/playbook-tree", response_model=PlaybookTreeResponse, tags=["Observability"])
 async def get_playbook_tree():
     """
     Visualisasi grafik pohon turunan playbook dari MicroPlaybookCompiler.
@@ -445,7 +459,9 @@ async def get_playbook_tree():
     return await ObservabilityQueryService.get_playbook_tree(skills_base_dir=base_dir)
 
 
-@observability_router.get("/observability/prompt-cache-metrics", tags=["Observability"])
+@observability_router.get(
+    "/observability/prompt-cache-metrics", response_model=PromptCacheMetricsResponse, tags=["Observability"]
+)
 async def get_prompt_cache_metrics(limit: int = Query(20, ge=1, le=100)):
     """
     Grafik metrik prompt cache hit rate vs miss rate per siklus.
@@ -456,7 +472,7 @@ async def get_prompt_cache_metrics(limit: int = Query(20, ge=1, le=100)):
     return await ObservabilityQueryService.get_prompt_cache_metrics(limit=limit)
 
 
-@observability_router.get("/observability/tool-latencies", tags=["Observability"])
+@observability_router.get("/observability/tool-latencies", response_model=ToolLatenciesResponse, tags=["Observability"])
 async def get_tool_latencies():
     """
     Histogram dan distribusi latensi eksekusi tool handler.
@@ -524,7 +540,7 @@ async def get_tool_latencies():
     }
 
 
-@observability_router.get("/observability/trajectories", tags=["Observability"])
+@observability_router.get("/observability/trajectories", response_model=TrajectoriesResponse, tags=["Observability"])
 async def get_trade_trajectories(limit: int = Query(50, ge=1, le=500)):
     """
     Retrieve logged trade decision trajectories from TradeTrajectoryLogger JSONL logs.
@@ -539,7 +555,9 @@ async def get_trade_trajectories(limit: int = Query(50, ge=1, le=500)):
     }
 
 
-@observability_router.get("/observability/cycles/{cycle_id}/lineage", tags=["Observability"])
+@observability_router.get(
+    "/observability/cycles/{cycle_id}/lineage", response_model=CycleLineageResponse, tags=["Observability"]
+)
 async def get_cycle_decision_lineage(cycle_id: str, target_seq: Optional[int] = Query(None)):
     """
     Retrieve decision lineage and SHA-256 chain integrity for a trading cycle from TradingCycleEventLog.
@@ -575,7 +593,11 @@ class OperatorFeedbackRequest(BaseModel):
     target_event_seq: Optional[int] = Field(default=None, ge=1)
 
 
-@observability_router.post("/observability/cycles/{cycle_id}/feedback", tags=["Observability"])
+@observability_router.post(
+    "/observability/cycles/{cycle_id}/feedback",
+    response_model=OperatorFeedbackSubmitResponse,
+    tags=["Observability"],
+)
 @require_role(Role.OPERATOR)
 async def submit_cycle_operator_feedback(
     cycle_id: str,
@@ -601,7 +623,11 @@ async def submit_cycle_operator_feedback(
     return {"status": "recorded", "feedback": fb.to_dict()}
 
 
-@observability_router.get("/observability/cycles/{cycle_id}/feedback", tags=["Observability"])
+@observability_router.get(
+    "/observability/cycles/{cycle_id}/feedback",
+    response_model=OperatorFeedbackListResponse,
+    tags=["Observability"],
+)
 @require_role(Role.VIEWER)
 async def list_cycle_operator_feedback(
     cycle_id: str,
@@ -618,7 +644,11 @@ async def list_cycle_operator_feedback(
     }
 
 
-@observability_router.get("/observability/decision-quality", tags=["Observability"])
+@observability_router.get(
+    "/observability/decision-quality",
+    response_model=DecisionQualityTelemetryResponse,
+    tags=["Observability"],
+)
 @require_role(Role.VIEWER)
 async def get_decision_quality_and_behavioral_telemetry(
     request: Request,

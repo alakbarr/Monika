@@ -1,76 +1,255 @@
-/* eslint-disable */
-/**
- * AUTO-GENERATED FILE - DO NOT EDIT MANUALLY.
+/*
+ * =============================================================================
+ * AUTO-GENERATED FILE — DO NOT EDIT MANUALLY
  * Generated from FastAPI OpenAPI schema via scripts/generate_openapi_types.py
+ * Strictly typed (ADR-005 SSOT — zero `any` types).
+ * =============================================================================
  */
 
 export interface ActionStatusResponse {
-  /** Optional extra execution details */
   details?: Record<string, unknown> | null;
-  /** Descriptive outcome message */
   message?: string;
-  /** Action outcome: ok, success, error, or killed */
   status: string;
+}
+
+export interface ActivityLogItem {
+  actor: string;
+  category: string;
+  description: string;
+  id: number;
+  related_id?: number | null;
+  timestamp?: string | null;
+}
+
+export interface AggregatedSentimentResponse {
+  currencies?: Record<string, Record<string, number>>;
+  period_hours?: number;
+  timestamp: string;
+  total_articles?: number;
+}
+
+export interface AnalysisItem {
+  confidence?: number | null;
+  decision: string;
+  generated_at?: string | null;
+  id: number;
+  invalidation?: string;
+  rationale?: string;
+  reevaluation_trigger?: string | null;
+  stop_loss?: number | null;
+  symbol: string;
+  take_profit?: number | null;
+}
+
+export interface AnalysisQualityRealtimeResponse {
+  alert?: boolean;
+  avg_confluence_score?: number | null;
+  avg_priced_in_score?: number | null;
+  closed_trades_7d?: number;
+  compliance_rate_pct?: number;
+  confluence_score_distribution?: Record<string, number>;
+  missing_confluence_score_pct?: number;
+  missing_priced_in_score_pct?: number;
+  period?: string;
+  total_actionable_analyses?: number;
+  win_rate_pct?: number | null;
 }
 
 export interface AuthRoleResponse {
   authenticated?: boolean;
   is_localhost?: boolean;
-  /** Active RBAC role */
   role?: string;
   username?: string | null;
 }
 
+export interface BacktestRunDetailsResponse {
+  limit?: number | null;
+  offset?: number;
+  run: BacktestRunItem;
+  total_trades?: number;
+  trades?: BacktestTradeItem[];
+  trades_count?: number;
+}
+
+export interface BacktestRunItem {
+  created_at?: string | null;
+  end_date?: string | null;
+  final_equity: number;
+  id: number;
+  initial_equity: number;
+  max_drawdown_pct?: number;
+  mode: string;
+  profit_factor?: number;
+  sharpe_ratio?: number;
+  start_date?: string | null;
+  step_hours?: number | null;
+  total_trades?: number;
+  win_rate?: number | null;
+  win_rate_pct?: number | null;
+}
+
 export interface BacktestRunRequest {
-  /** Lookback days */
   days?: number;
-  /** Optional decision mode override (quant_profile, hybrid, ai_only) */
   decision_mode?: string | null;
-  /** Initial account equity */
   initial_equity?: number;
-  /** Backtest mode: full, replay, walk_forward */
   mode?: string;
-  /** Step hours */
   step_hours?: number;
-  /** Optional strategy profile override (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only) */
   strategy_profile?: string | null;
 }
 
+export interface BacktestRunsResponse {
+  runs?: BacktestRunItem[];
+  total?: number;
+}
+
+export interface BacktestTradeItem {
+  confidence?: number;
+  decision_source?: string | null;
+  direction: string;
+  entry_price: number;
+  entry_time?: string | null;
+  executed_lots?: number;
+  exit_price: number;
+  exit_reason: string;
+  exit_time?: string | null;
+  id: number;
+  pnl_pct?: number;
+  pnl_pips?: number;
+  rationale?: string;
+  source_strategy_id?: string | null;
+  symbol: string;
+}
+
+export interface BacktestTriggerResponse {
+  message: string;
+  status?: string;
+}
+
 export interface BatchCloseRequest {
-  /** 'all', 'profit_only', or 'loss_only' */
   filter_type?: string;
   reason?: string;
-  /** Optional symbol filter */
   symbol?: string | null;
-  /** Specific MT5 position tickets to close */
   tickets?: number[];
 }
 
-export interface BenchmarkRunRequest {
-  /** Test router matrix (direct vs OpenRouter vs 9router) */
-  compare_routers?: boolean | null;
-  /** Async job concurrency */
-  concurrency?: number | null;
-  /** Judge model name */
+export interface BenchmarkCompareResponse {
+  comparisons?: BenchmarkComparisonItem[];
+  task_id: string;
+  total_evaluations?: number;
+}
+
+export interface BenchmarkComparisonItem {
+  cached_tokens?: number;
+  category?: string | null;
+  cost_usd?: number;
+  cost_usd_no_cache?: number;
+  cost_usd_with_cache?: number;
+  created_at?: string | null;
+  deterministic_score?: number | null;
+  error?: string | null;
+  id: number;
+  input_tokens?: number;
+  judge_overall?: number | null;
+  latency_s?: number;
+  model_name: string;
+  output_tokens?: number;
+  provider?: string | null;
+  provider_route?: string;
+  run_id?: number | null;
+  schema_valid?: boolean | null;
+  score?: number | null;
+  task_id: string;
+  thinking_tokens?: number;
+}
+
+export interface BenchmarkLeaderboardItem {
+  avg_cost_usd?: number;
+  avg_latency_s?: number;
+  avg_score?: number;
+  composite_rank?: number;
+  errors?: number;
+  model_name: string;
+  pass_rate_pct?: number;
+  total_tasks?: number;
+  total_tokens?: number;
+}
+
+export interface BenchmarkLeaderboardResponse {
+  leaderboard?: BenchmarkLeaderboardItem[];
+  run_id?: number | null;
+}
+
+export interface BenchmarkModelsResponse {
+  candidates?: string[];
+  defaults?: Record<string, unknown>;
+  router_matrix?: Record<string, unknown>;
+  tiers?: Record<string, unknown>;
+}
+
+export interface BenchmarkQuadrantResponse {
+  points?: Record<string, unknown>[];
+  quadrant?: Record<string, unknown>[];
+  run_id: number;
+}
+
+export interface BenchmarkRunDetailResponse {
+  report_markdown?: string;
+  results?: Record<string, unknown>[];
+  run?: Record<string, unknown>;
+  total_results?: number;
+}
+
+export interface BenchmarkRunItem {
+  finished_at?: string | null;
+  id: number;
+  is_running?: boolean;
   judge_model?: string | null;
-  /** Judge ensemble model names */
-  judge_models?: string[] | null;
-  /** Subset model names/IDs to evaluate */
-  models?: string[] | null;
-  /** Provider router/prefix: direct, openrouter, 9router, groq, gemini, etc. */
-  provider_route?: string | null;
-  /** Upstream reference model */
+  models_count?: number;
   reference_model?: string | null;
-  /** Asset symbols for per-asset analysis */
+  started_at?: string | null;
+  tasks_count?: number;
+}
+
+export interface BenchmarkRunRequest {
+  compare_routers?: boolean | null;
+  concurrency?: number | null;
+  judge_model?: string | null;
+  judge_models?: string[] | null;
+  models?: string[] | null;
+  provider_route?: string | null;
+  reference_model?: string | null;
   symbols?: string[] | null;
-  /** Single task role ID to evaluate */
   task_id?: string | null;
-  /** Subset task IDs to evaluate */
   tasks?: string[] | null;
-  /** Tier filter: small_free_local, system_one, cheap_efficient, cheap_smart, high_intelligence */
   tier?: string | null;
-  /** Use synthetic September 2026 market fixtures */
   use_fixtures?: boolean | null;
+}
+
+export interface BenchmarkRunsResponse {
+  runs?: BenchmarkRunItem[];
+  total?: number;
+}
+
+export interface BenchmarkTaskItem {
+  category: string;
+  id: string;
+  is_system_one?: boolean;
+  mode: string;
+}
+
+export interface BenchmarkTasksResponse {
+  categories?: string[];
+  tasks?: BenchmarkTaskItem[];
+  total?: number;
+}
+
+export interface BenchmarkTriggerResponse {
+  message: string;
+  models_count?: number;
+  status?: string;
+  tasks_count?: number;
+  tier?: string;
+  use_fixtures?: boolean;
 }
 
 export interface Body_upload_image_api_v1_uploads_post {
@@ -78,17 +257,150 @@ export interface Body_upload_image_api_v1_uploads_post {
   session_id?: string;
 }
 
+export interface BriefItem {
+  content_markdown?: string;
+  generated_at?: string | null;
+  id: number;
+  structured?: BriefStructuredPayload | null;
+  valid_until?: string | null;
+}
+
+export interface BriefResponse {
+  brief?: BriefItem | null;
+}
+
+export interface BriefStructuredPayload {
+  confidence?: number | null;
+  contrarian_opportunities?: unknown | null;
+  cross_asset_confirmations?: unknown | null;
+  currency_bias?: Record<string, string>;
+  key_data_points_used?: Record<string, unknown> | null;
+  key_upcoming_risks?: Record<string, unknown>[];
+  macro_narrative?: string | null;
+  priced_in_assessment?: unknown | null;
+  risk_sentiment?: string | null;
+  systemic_liquidity_trend?: string | null;
+  yield_curve_regime?: string | null;
+  [key: string]: unknown;
+}
+
 export interface BulkBreakevenRequest {
-  /** Only move positions currently in profit to breakeven */
   only_profit?: boolean;
-  /** Optional symbol filter, e.g. EURUSD */
   symbol?: string | null;
 }
 
+export interface COTReportItem {
+  asset_mgr_long?: number;
+  asset_mgr_short?: number;
+  dealer_long?: number;
+  dealer_short?: number;
+  id?: number | null;
+  leveraged_long?: number;
+  leveraged_short?: number;
+  market_code: string;
+  net_position?: number;
+  report_date?: string | null;
+}
+
+export interface CalendarEventItem {
+  actual?: string | null;
+  country?: string | null;
+  currency?: string | null;
+  event_name: string;
+  event_time?: string | null;
+  forecast?: string | null;
+  id: number;
+  impact?: string | null;
+  previous?: string | null;
+  surprise_score?: number | null;
+}
+
+export interface CandidateLessonItem {
+  condition_tags?: string | null;
+  evaluated_trades_count?: number;
+  id: number;
+  lesson_text: string;
+  promoted_at?: string | null;
+  proposed_at?: string | null;
+  rejection_reason?: string | null;
+  sharpe_delta?: number;
+  status: string;
+  symbol: string;
+  win_rate_delta?: number;
+}
+
+export interface ChartConfigBundleResponse {
+  global?: Record<string, unknown> | null;
+  presets?: Record<string, unknown> | null;
+  symbols?: Record<string, unknown>;
+  updated_at?: string | null;
+}
+
+export interface ChartConfigDeleteResponse {
+  bundle?: Record<string, unknown> | null;
+  deleted?: boolean;
+  status?: string;
+  symbol: string;
+}
+
+/** Request payload for saving global or per-symbol chart workspace configuration. */
 export interface ChartConfigSaveRequest {
   config?: Record<string, unknown>;
   scope?: string;
   symbol?: string | null;
+}
+
+export interface ChartConfigSaveResponse {
+  bundle?: Record<string, unknown> | null;
+  config?: Record<string, unknown>;
+  scope?: string;
+  status?: string;
+  symbol?: string | null;
+}
+
+export interface ChartStructurePayload {
+  breaks?: StructureBreakItem[];
+  fair_value_gaps?: FVGItem[];
+  liquidity_pools?: LiquidityZoneItem[];
+  liquidity_zones?: LiquidityZoneItem[];
+  order_blocks?: OrderBlockItem[];
+  structure_breaks?: StructureBreakItem[];
+  timesfm?: TimesFMConeItem | null;
+  timesfm_cone?: TimesFMConeItem | null;
+  volume_profile?: VolumeProfileLevels | null;
+}
+
+export interface ChartWorkspaceResponse {
+  active_positions?: Record<string, unknown>[];
+  ai_proposals?: Record<string, unknown>[];
+  candles?: OhlcvCandleItem[];
+  config?: Record<string, unknown>;
+  count?: number;
+  indicator_series?: Record<string, unknown>;
+  indicator_summary?: Record<string, unknown>;
+  indicators?: Record<string, unknown>;
+  is_synthetic?: boolean | null;
+  latest_ai_proposal?: Record<string, unknown> | null;
+  pivot_points?: Record<string, unknown> | null;
+  positions?: Record<string, unknown>[];
+  source?: string | null;
+  spread?: number | null;
+  structure?: ChartStructurePayload | null;
+  summary?: Record<string, unknown>[];
+  symbol: string;
+  timeframe: string;
+  workspace_config?: Record<string, unknown>;
+}
+
+export interface ChatCompletionChoice {
+  finish_reason?: string;
+  index: number;
+  message: ChatCompletionChoiceMessage;
+}
+
+export interface ChatCompletionChoiceMessage {
+  content: string;
+  role: string;
 }
 
 export interface ChatCompletionRequest {
@@ -103,47 +415,369 @@ export interface ChatCompletionRequest {
   top_p?: number | null;
 }
 
+export interface ChatCompletionResponse {
+  choices: ChatCompletionChoice[];
+  created: number;
+  id: string;
+  model: string;
+  object?: string;
+  usage?: Record<string, unknown> | null;
+}
+
 export interface ChatMessage {
   content: unknown;
   role: string;
 }
 
+export interface ClassifiedNewsItem {
+  currency_tags?: string | null;
+  fetched_at?: string | null;
+  id: number;
+  impact?: string | null;
+  key_data_point?: string | null;
+  published_at?: string | null;
+  sentiment?: string | null;
+  source?: string | null;
+  summary?: string | null;
+  title: string;
+  url?: string | null;
+}
+
 export interface ClosePositionRequest {
-  /** PaperTradeRecord ID */
   paper_trade_id?: number | null;
-  /** Percentage of position to close (1-100) */
   percentage?: number | null;
-  /** Database Position record ID */
   position_id?: number | null;
-  /** Closure reason */
   reason?: string;
-  /** Currency symbol */
   symbol?: string | null;
-  /** MT5 deal/order ticket number */
   ticket?: number | null;
-  /** Partial volume/lots to close */
   volume?: number | null;
 }
 
+export interface ConfigSettingsResponse {
+  active_profile?: string | null;
+  file_path?: string | null;
+  raw_yaml?: string | null;
+  settings?: Record<string, unknown>;
+  status?: string;
+  updated_at?: string | null;
+}
+
 export interface ConfigUpdateRequest {
-  /** Explicit audited Admin override to bypass FR-5.3 Paper Graduation Gate */
   force_graduation_override?: boolean;
-  /** Mandatory audit justification when force_graduation_override=True */
   override_reason?: string | null;
-  /** Reason for activity audit log */
   reason?: string | null;
-  /** Full settings dictionary to validate and persist */
   settings: Record<string, unknown>;
 }
 
+export interface ConfigUpdateResponse {
+  backup_path?: string | null;
+  message?: string;
+  paper_trading_enabled?: boolean | null;
+  reloaded?: boolean | null;
+  status?: string;
+  timestamped_backup?: string | null;
+  updated_keys?: string[];
+}
+
+export interface ContextTrackerResponse {
+  active_cycles?: number | null;
+  cache_hit_rate?: number;
+  cached_tokens?: number;
+  cycle_id?: string | null;
+  details?: Record<string, unknown> | null;
+  input_tokens?: number;
+  last_turn_context_tokens?: number;
+  max_context_window?: number;
+  model?: string | null;
+  output_tokens?: number;
+  span_count?: number;
+  used_tokens?: number;
+  utilization_pct?: number;
+  utilization_ratio?: number;
+}
+
+export interface ConversationMessageItem {
+  id: number;
+  message: string;
+  role: string;
+  session_id?: string | null;
+  timestamp?: string | null;
+}
+
+export interface ConversationSessionItem {
+  first_active?: string | null;
+  last_active?: string | null;
+  last_message?: string;
+  last_role?: string | null;
+  message_count?: number;
+  session_id: string;
+  source: string;
+}
+
+export interface CorrelationMatrixResponse {
+  correlated_pairs?: Record<string, unknown>[];
+  matrix?: Record<string, Record<string, number>>;
+  portfolio_heat?: number;
+  status?: string;
+  symbols?: string[];
+  timestamp: string;
+}
+
 export interface CrystallizeSkillRequest {
-  /** Optional symbol filter, e.g. EURUSD */
   symbol?: string | null;
 }
 
+export interface CrystallizedSkillItem {
+  avg_confidence?: number | null;
+  deprecation_reason?: string | null;
+  description?: string;
+  file: string;
+  is_deprecated?: boolean;
+  last_crystallized_at?: string | null;
+  name: string;
+  recent_win_rate?: number | null;
+  status?: string;
+  symbol: string;
+  total_pnl_usd?: number;
+  total_trades?: number;
+  win_count?: number;
+  win_rate?: number;
+}
+
+export interface CrystallizedSkillsResponse {
+  skills?: CrystallizedSkillItem[];
+  total?: number;
+}
+
+export interface CycleLineageResponse {
+  cycle_id: string;
+  end_time?: string | null;
+  events?: Record<string, unknown>[];
+  integrity_error?: string | null;
+  integrity_valid?: boolean;
+  lineage?: Record<string, unknown>[];
+  start_time?: string | null;
+  total_events?: number;
+}
+
+export interface CycleTraceSummaryResponse {
+  cycle_id: string;
+  graph_state?: GraphStateResponse | null;
+  spans?: Record<string, unknown>[];
+  summary?: Record<string, unknown>;
+}
+
+export interface DataFreshnessSummary {
+  calendar_hours_old?: number | null;
+  cot_days_old?: number | null;
+  news_hours_old?: number | null;
+  vix_days_old?: number | null;
+}
+
+export interface DebateOutcomeItem {
+  confidence?: number | null;
+  confluence_score?: number | null;
+  debate_bear_dissent?: unknown | null;
+  debate_bull_thesis?: unknown | null;
+  debate_reason?: string | null;
+  debate_verdict?: string | null;
+  decision: string;
+  execution_status?: string | null;
+  generated_at?: string | null;
+  id: number;
+  rationale?: string | null;
+  risk_multiplier?: number | null;
+  specialist_adjudication?: unknown | null;
+  symbol: string;
+}
+
+export interface DebateOutcomesResponse {
+  items?: DebateOutcomeItem[];
+  total?: number;
+}
+
+export interface DecisionDistributionSymbolStats {
+  avoid?: number;
+  buy?: number;
+  sell?: number;
+  skip?: number;
+  total?: number;
+  trade_rate_pct?: number;
+  wait?: number;
+}
+
+export interface DecisionDossierResponse {
+  analysis_id: number;
+  confidence?: number;
+  decision: string;
+  generated_at?: string | null;
+  invalidation?: string | null;
+  invalidation_price?: number | null;
+  market_regime?: string;
+  price_at_analysis?: number | null;
+  rationale?: string | null;
+  stage1_macro?: Record<string, unknown>;
+  stage2_tactical?: Record<string, unknown>;
+  stage3_debate?: Record<string, unknown>;
+  stage4_riskgate?: Record<string, unknown>;
+  stage5_execution?: Record<string, unknown>;
+  status?: string | null;
+  stop_loss?: number | null;
+  symbol: string;
+  take_profit?: number | null;
+}
+
+export interface DecisionQualityTelemetryResponse {
+  behavioral_diagnostics?: Record<string, unknown>;
+  decision_quality?: Record<string, unknown>;
+}
+
+export interface DecisionReflectionItem {
+  alpha_return?: number | null;
+  confidence?: number;
+  confluence_score?: number | null;
+  debate_summary?: string | null;
+  debate_verdict?: string | null;
+  decision: string;
+  exit_reason?: string | null;
+  holding_hours?: number | null;
+  id: number;
+  is_paper_whatif?: boolean;
+  lesson_tags?: string | null;
+  macro_thesis_correct?: boolean | null;
+  next_trade_adjustment?: string | null;
+  outcome_pnl_usd?: number | null;
+  outcome_process_classification?: string | null;
+  process_was_sound?: boolean | null;
+  rationale_summary?: string | null;
+  reflection_text?: string | null;
+  specific_lesson?: string | null;
+  symbol: string;
+  was_profitable?: boolean | null;
+  whatif_reason?: string | null;
+}
+
 export interface DeprecateSkillRequest {
-  /** Reason for deprecating skill */
   reason?: string | null;
+}
+
+export interface EdgeMetricsResponse {
+  alert?: boolean;
+  edge_metrics?: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface FVGItem {
+  bottom?: number | null;
+  bottom_price?: number | null;
+  direction?: string | null;
+  end_time?: number | null;
+  formed_at?: string | null;
+  gap_high?: number | null;
+  gap_low?: number | null;
+  id?: number | null;
+  start_time?: number | null;
+  top?: number | null;
+  top_price?: number | null;
+  type?: string | null;
+}
+
+export interface FactorAnalysisResponse {
+  days_analyzed?: number | null;
+  factor_effectiveness?: Record<string, unknown>;
+  insufficient_data?: boolean | null;
+  total_trades_analyzed?: number | null;
+}
+
+export interface FearGreedResponse {
+  classification?: string;
+  current_value?: number;
+  fetched_at?: string | null;
+  history_7d?: Record<string, unknown>[];
+  interpretation?: string | null;
+  wow_change?: number | null;
+}
+
+export interface FedWatchResponse {
+  central_banks?: Record<string, unknown>[];
+  fedwatch?: Record<string, unknown>[];
+  total_central_banks?: number;
+  total_fedwatch?: number;
+}
+
+export interface GatewayHealthResponse {
+  service: string;
+  status: string;
+  timestamp: number;
+  two_plane_fortress: string;
+  version: string;
+}
+
+export interface GatewayModelItem {
+  id: string;
+  object?: string;
+  owned_by: string;
+}
+
+export interface GatewayModelsResponse {
+  data?: GatewayModelItem[];
+  object?: string;
+}
+
+export interface GeminiQuotaResponse {
+  flash: GeminiQuotaSlot;
+  flash_lite: GeminiQuotaSlot;
+  timestamp: string;
+}
+
+export interface GeminiQuotaSlot {
+  max_rpd?: number;
+  pct_used?: number | null;
+  remaining?: number;
+  used?: number;
+}
+
+export interface GraphCycleItem {
+  cycle_id: string;
+  duration_ms?: number | null;
+  label?: string | null;
+  status?: string;
+  timestamp?: string | null;
+}
+
+export interface GraphNodeItem {
+  completed_at?: string | null;
+  duration_ms?: number;
+  error?: string | null;
+  id: string;
+  input_summary?: string;
+  name: string;
+  output_payload?: Record<string, unknown> | null;
+  stage: string;
+  started_at?: string | null;
+  status: string;
+  tokens: GraphNodeTokens;
+}
+
+export interface GraphNodeTokens {
+  cost_usd?: number;
+  input?: number;
+  output?: number;
+  total?: number;
+}
+
+export interface GraphStateResponse {
+  available_cycles?: GraphCycleItem[];
+  available_symbols?: string[];
+  completed_at?: string | null;
+  cycle_id: string;
+  edges?: Record<string, unknown>[];
+  nodes?: GraphNodeItem[];
+  selected_symbol?: string | null;
+  started_at?: string | null;
+  status?: string;
+  total_duration_ms?: number;
+  total_tokens: GraphNodeTokens;
 }
 
 export interface HTTPValidationError {
@@ -151,10 +785,34 @@ export interface HTTPValidationError {
 }
 
 export interface HarnessCycleRequest {
-  /** Market domain or regime */
   domain?: string | null;
-  /** Number of candidate proposals */
   k_candidates?: number;
+}
+
+export interface HarnessCycleResponse {
+  chosen_candidate: string;
+  chosen_is_base?: boolean;
+  composite_score?: number;
+  domain: string;
+  experience_recorded?: boolean;
+  run_id: string;
+  summary?: unknown | null;
+  was_modified?: boolean;
+  why?: string;
+}
+
+export interface HarnessLibraryResponse {
+  domains?: Record<string, unknown>[];
+  total_domains?: number;
+}
+
+export interface HarnessTreeResponse {
+  always_on_chars?: number;
+  always_on_max_chars?: number;
+  components?: Record<string, unknown>[];
+  status?: string;
+  surface_name: string;
+  total_components?: number;
 }
 
 export interface HealthDiagnostics {
@@ -166,9 +824,13 @@ export interface HealthDiagnostics {
 }
 
 export interface HealthStatusResponse {
+  api_cost_ytd_usd?: number | null;
+  data_freshness?: DataFreshnessSummary | null;
   db_connected?: boolean;
+  dead_letter_count?: number;
   diagnostics?: HealthDiagnostics | null;
   gemini_api_available?: boolean;
+  gemini_quota?: Record<string, unknown>;
   heartbeat_age_seconds?: number | null;
   last_analysis_cycle?: string | null;
   last_scraper_run?: string | null;
@@ -178,106 +840,274 @@ export interface HealthStatusResponse {
   uptime_seconds?: number;
 }
 
-export interface ManualOrderPreviewRequest {
-  /** 'buy' or 'sell' */
-  direction?: string;
-  /** Entry price (or current market price) */
-  entry_price?: number | null;
-  /** Fixed lots override */
-  fixed_lots?: number | null;
-  /** Alias for entry_price */
+export interface LiquidityZoneItem {
+  id?: number | null;
+  identified_at?: string | null;
   price?: number | null;
-  /** Risk percentage override */
-  risk_percent?: number | null;
-  /** Stop loss price */
+  type?: string | null;
+  zone_high?: number | null;
+  zone_low?: number | null;
+}
+
+export interface LocalSessionResponse {
+  mode?: string;
+  role?: string;
+  status?: string;
+}
+
+export interface MT5SignalItem {
+  action: string;
+  asset_analysis_id?: number | null;
+  confidence?: number | null;
+  confluence_score?: number | null;
+  created_at?: string | null;
+  decision?: string | null;
+  error_message?: string | null;
+  executed_at?: string | null;
+  id: number;
+  mt5_ticket?: number | null;
+  rationale?: string | null;
   sl?: number | null;
-  /** Trading instrument symbol */
+  status: string;
   symbol: string;
-  /** Take profit price */
   tp?: number | null;
-  /** Alias for fixed_lots */
+}
+
+export interface MT5SignalsResponse {
+  executed_count?: number;
+  items?: MT5SignalItem[];
+  total?: number;
+}
+
+export interface ManualOrderPreviewRequest {
+  direction?: string;
+  entry_price?: number | null;
+  fixed_lots?: number | null;
+  price?: number | null;
+  risk_percent?: number | null;
+  sl?: number | null;
+  symbol: string;
+  tp?: number | null;
   volume?: number | null;
 }
 
-export interface ManualOrderSubmitRequest {
-  /** Order comment */
-  comment?: string;
-  /** 'buy' or 'sell' */
-  direction?: string;
-  /** Explicit paper trading toggle */
-  is_paper?: boolean | null;
-  /** Order volume in lots */
-  lots?: number | null;
-  /** 'buy', 'sell', 'buy_limit', 'sell_limit', 'buy_stop', 'sell_stop' */
-  order_type?: string;
-  /** HMAC preview confirmation token */
+export interface ManualOrderPreviewResponse {
+  direction: string;
+  entry_price: number;
+  estimated_reward_usd?: number | null;
+  estimated_risk_usd?: number | null;
+  expires_at?: number | null;
+  is_paper?: boolean;
+  margin_required?: number | null;
   preview_token?: string | null;
-  /** Order execution/limit/stop price */
+  risk_gate_allowed?: boolean;
+  risk_gate_reason?: string | null;
+  rr_ratio?: number | null;
+  sl?: number | null;
+  sl_distance_pips?: number | null;
+  symbol: string;
+  tp?: number | null;
+  tp_distance_pips?: number | null;
+  volume: number;
+}
+
+export interface ManualOrderSubmitRequest {
+  comment?: string;
+  direction?: string;
+  is_paper?: boolean | null;
+  lots?: number | null;
+  order_type?: string;
+  preview_token?: string | null;
   price?: number | null;
-  /** Stop loss price */
   sl?: number | null;
   symbol: string;
-  /** Preview token expiration epoch seconds */
   token_expires_at?: number | null;
-  /** Take profit price */
   tp?: number | null;
-  /** Order volume alias */
   volume?: number | null;
+}
+
+export interface ManualOrderSubmitResponse {
+  is_paper?: boolean;
+  message?: string | null;
+  price?: number | null;
+  result?: Record<string, unknown>;
+  status: string;
+  ticket?: number | null;
+}
+
+export interface MarketCandlesResponse {
+  candles?: OhlcvCandleItem[];
+  count?: number;
+  is_synthetic?: boolean | null;
+  source?: string | null;
+  spread?: number | null;
+  symbol: string;
+  timeframe: string;
+  timestamp?: string | null;
+}
+
+export interface MarketStructureResponse {
+  breaks?: StructureBreakItem[];
+  fair_value_gaps?: FVGItem[];
+  liquidity_pools?: LiquidityZoneItem[];
+  order_blocks?: OrderBlockItem[];
+  structure_breaks?: StructureBreakItem[];
+  symbol: string;
+  timeframe: string;
+  timesfm_cone?: TimesFMConeItem | null;
+  timestamp: string;
+  volume_profile?: VolumeProfileLevels | null;
+}
+
+export interface McpMessageResponse {
+  error?: Record<string, unknown> | null;
+  id?: unknown | null;
+  jsonrpc?: string;
+  result?: unknown | null;
+}
+
+export interface McpToolsResponse {
+  count?: number;
+  tools?: Record<string, unknown>[];
 }
 
 export interface MemorySearchRequest {
   limit?: number;
-  /** Keyword or phrase to search across reflections and lessons */
   query: string;
   symbol?: string | null;
 }
 
+export interface MemorySearchResponse {
+  lessons?: Record<string, unknown>[];
+  query: string;
+  reflections?: Record<string, unknown>[];
+  total_matches?: number;
+}
+
 export interface ModifyPositionRequest {
-  /** Audit note or comment */
   comment?: string | null;
-  /** New stop loss price */
   sl?: number | null;
-  /** New take profit price */
   tp?: number | null;
 }
 
+export interface OhlcvCandleItem {
+  close: number;
+  high: number;
+  low: number;
+  open: number;
+  time: number;
+  volume?: number;
+}
+
+export interface OperatorFeedbackListResponse {
+  cycle_id: string;
+  feedback?: Record<string, unknown>[];
+  total?: number;
+}
+
 export interface OperatorFeedbackRequest {
-  /** Feedback category */
   category: string;
-  /** Operator rationale note */
   note?: string;
   operator_id?: string;
-  /** Feedback score from 1 (poor) to 5 (excellent) */
   rating: number;
   symbol?: string | null;
   target_event_seq?: number | null;
 }
 
+export interface OperatorFeedbackSubmitResponse {
+  feedback?: Record<string, unknown>;
+  status?: string;
+}
+
+export interface OrderBlockItem {
+  bottom?: number | null;
+  direction?: string | null;
+  end_time?: number | null;
+  formed_at?: string | null;
+  id?: number | null;
+  price_high?: number | null;
+  price_low?: number | null;
+  start_time?: number | null;
+  top?: number | null;
+  type?: string | null;
+}
+
+export interface OrderLogItem {
+  action?: string;
+  approved_by?: string | null;
+  id: number;
+  is_paper?: boolean | null;
+  params?: unknown | null;
+  requested_by?: string | null;
+  result?: unknown | null;
+  source_strategy_id?: string | null;
+  symbol: string;
+  timestamp?: string | null;
+}
+
 export interface OverrideRiskRequest {
   auto_execute?: boolean | null;
-  /** Remove fixed USD risk cap (max_risk_amount_usd=None) for pure % compounding */
   clear_max_risk_usd_cap?: boolean;
-  /** TTL duration in seconds before override reverts */
   duration_seconds?: number | null;
-  /** ISO timestamp when override expires */
   expires_at?: string | null;
-  /** Max open concurrent positions */
   max_concurrent_positions?: number | null;
-  /** Max daily drawdown limit in % (e.g. 0.5 - 20.0) */
   max_daily_drawdown_percent?: number | null;
-  /** Max lot size per symbol */
   max_lot_per_symbol?: number | null;
-  /** Max portfolio heat ceiling in % (0.5 - 25.0) */
   max_portfolio_heat_pct?: number | null;
-  /** USD risk cap per trade (0 or clear_max_risk_usd_cap=true removes cap) */
   max_risk_amount_usd?: number | null;
-  /** Max weekly drawdown limit in % */
   max_weekly_drawdown_percent?: number | null;
-  /** Audit reason for risk override */
   reason?: string | null;
-  /** Risk percent per trade (e.g. 0.1 - 5.0) */
   risk_percent_per_trade?: number | null;
   system_paused?: boolean | null;
+}
+
+export interface OverviewResponse {
+  account_balance?: number | null;
+  account_equity?: number | null;
+  agent_status?: string;
+  auto_execute?: boolean;
+  current_drawdown?: number;
+  daily_pnl?: number;
+  daily_pnl_pct?: number | null;
+  decision_mode?: string | null;
+  drawdown_pct?: number | null;
+  is_live?: boolean;
+  is_paper?: boolean;
+  kill_switch?: boolean;
+  last_analysis_at?: string | null;
+  open_positions_count?: number;
+  pause_reason?: string | null;
+  strategy_profile?: string | null;
+  system_paused?: boolean;
+  timestamp?: string;
+  trading_paused?: boolean;
+  vix?: number | null;
+  vix_date?: string | null;
+}
+
+export interface PaperTradingStatsResponse {
+  avg_loss_hold_hours?: number;
+  avg_loss_pct?: number;
+  avg_pnl_pct?: number;
+  avg_rr_achieved?: number;
+  avg_win_hold_hours?: number;
+  avg_win_pct?: number;
+  by_confluence?: Record<string, unknown>;
+  by_priced_in?: Record<string, unknown>;
+  by_symbol?: Record<string, unknown>;
+  edge_alert?: boolean;
+  expectancy_per_trade_R?: number;
+  expectancy_per_trade_pct?: number;
+  has_positive_edge?: boolean;
+  losses?: number;
+  market_trades?: number;
+  recent_20?: Record<string, unknown>[];
+  session_buckets?: Record<string, unknown>;
+  total_pnl_pct?: number;
+  total_trades?: number;
+  win_rate_market_pct?: number;
+  win_rate_pct?: number;
+  wins?: number;
 }
 
 export interface PingResponse {
@@ -285,86 +1115,557 @@ export interface PingResponse {
   timestamp?: string;
 }
 
+export interface PlaybookHistoryEntry {
+  action: string;
+  author: string;
+  playbook_name: string;
+  reason: string;
+  sha256_hash: string;
+  timestamp: string;
+}
+
 export interface PlaybookRollbackRequest {
   reason?: string | null;
   target_hash?: string | null;
 }
 
+export interface PlaybookRollbackResponse {
+  message: string;
+  status: string;
+  target_hash?: string | null;
+}
+
+export interface PlaybookRuleItem {
+  deprecated_at?: string | null;
+  deprecation_reason?: string | null;
+  id: number;
+  last_triggered_at?: string | null;
+  losses_count?: number;
+  promoted_at?: string | null;
+  rule_hash: string;
+  rule_text: string;
+  status: string;
+  symbol: string;
+  times_triggered?: number;
+  total_pnl?: number;
+  win_rate?: number;
+  wins_count?: number;
+}
+
+export interface PlaybookTreeResponse {
+  children?: Record<string, unknown>[];
+  name?: string;
+  type?: string;
+}
+
+export interface PluginCatalogItem {
+  author: string;
+  category: string;
+  default_enabled?: boolean;
+  description: string;
+  id: string;
+  name: string;
+  package: string;
+  version: string;
+}
+
+export interface PluginCatalogResponse {
+  catalog?: PluginCatalogItem[];
+  count?: number;
+  status?: string;
+}
+
 export interface PluginInstallRequest {
-  /** Pip package name, GitHub URL, or .whl path */
   package_name: string;
+}
+
+export interface PluginInstallResponse {
+  output?: string;
+  package_name: string;
+  plugins?: PluginItem[];
+  status: string;
+}
+
+export interface PluginItem {
+  author?: string | null;
+  can_toggle?: boolean;
+  can_uninstall?: boolean;
+  category: string;
+  description?: string;
+  enabled: boolean;
+  id: string;
+  name: string;
+  origin: string;
+  status: string;
+  status_message?: string | null;
+  version: string;
 }
 
 export interface PluginToggleRequest {
-  /** Plugin category (e.g. analysis_pipeline, broker, scheduler) */
   category?: string;
-  /** Desired activation state */
   enabled: boolean;
-  /** Unique ID of the plugin to toggle */
   plugin_id: string;
 }
 
+export interface PluginToggleResponse {
+  enabled?: boolean | null;
+  message?: string;
+  plugin_id?: string | null;
+  plugins?: PluginItem[];
+  status: string;
+}
+
 export interface PluginUninstallRequest {
-  /** Package name to uninstall via pip */
   package_name: string;
 }
 
-export interface SteerRequest {
-  /** Steering instruction or tactical directive for analysis cycle */
+export interface PluginsResponse {
+  count?: number;
+  plugins?: PluginItem[];
+  status?: string;
+  total?: number;
+}
+
+export interface PositionItem {
+  analysis_id?: number | null;
+  closed_at?: string | null;
+  current_price?: number | null;
+  decision_source?: string | null;
+  direction: string;
+  entry_price: number;
+  floating_pnl?: number | null;
+  id: number;
+  initial_volume?: number | null;
+  is_paper?: boolean;
+  mae_pips?: number | null;
+  mfe_pips?: number | null;
+  mt5_ticket?: number | null;
+  opened_at?: string | null;
+  pair_group_id?: string | null;
+  pnl?: number | null;
+  price_current?: number | null;
+  sl?: number | null;
+  slippage_pips?: number | null;
+  source_strategy_id?: string | null;
+  status?: string;
+  swap?: number | null;
+  symbol: string;
+  tp?: number | null;
+  trailing_override?: unknown | null;
+  volume: number;
+}
+
+export interface PromptCacheMetricsResponse {
+  cycles?: Record<string, unknown>[];
+  overall_hit_rate_pct?: number;
+  total_cache_creation_tokens?: number;
+  total_cached_tokens?: number;
+  total_input_tokens?: number;
+}
+
+export interface QuantTearsheetResponse {
+  annualized_return_pct: number;
+  annualized_sharpe: number;
+  annualized_sortino: number;
+  calmar_ratio: number;
+  current_drawdown_pct: number;
+  expectancy_r: number;
+  expectancy_usd: number;
+  final_equity: number;
+  gain_to_pain_ratio: number;
+  generated_at: string;
+  initial_equity: number;
+  losing_trades: number;
+  max_drawdown_pct: number;
+  payoff_ratio: number;
+  profit_factor: number;
+  total_net_pnl: number;
+  total_return_pct: number;
+  total_trades: number;
+  win_rate_pct: number;
+  winning_trades: number;
+}
+
+export interface RiskOverrideResponse {
+  current_overrides?: Record<string, unknown>;
+  effective_config?: Record<string, unknown>;
+  message?: string;
+  status?: string;
+  updated?: Record<string, unknown>;
+}
+
+export interface RiskScorecardResponse {
+  account_equity?: number | null;
+  checks?: Record<string, unknown>;
+  checks_failed?: string[];
+  checks_passed?: string[];
+  failed_count?: number;
+  pass_rate_pct?: number;
+  passed_count?: number;
+  symbol?: string;
+  timestamp?: string | null;
+  total_checks?: number;
+}
+
+export interface RiskStateResponse {
+  account_balance?: number | null;
+  account_equity?: number | null;
+  avg_rr_ratio?: number | null;
+  avg_spread_pips?: number | null;
+  consecutive_losses?: number;
+  current_drawdown?: number;
+  daily_pnl?: number;
+  daily_pnl_pct?: number;
+  date?: string | null;
+  is_paper?: boolean;
+  is_weekend?: boolean;
+  margin_free?: number | null;
+  margin_level_pct?: number | null;
+  margin_usage_pct?: number | null;
+  margin_used?: number | null;
+  max_consecutive_losses?: number;
+  max_daily_drawdown_pct?: number | null;
+  max_positions?: number | null;
+  max_risk_pct?: number | null;
+  reason?: string | null;
+  strategy_profile?: string | null;
+  total_open_risk_pct?: number | null;
+  trading_paused?: boolean;
+}
+
+export interface SSVPHealthResponse {
+  calibration?: Record<string, unknown>;
+  inflation?: Record<string, unknown>;
+  status?: string;
+  timestamp: string;
+}
+
+export interface SentimentCompositeResponse {
+  crypto?: unknown | null;
+  forex_fxssi?: unknown | null;
+  forex_myfxbook?: unknown | null;
+  institutional_cot?: COTReportItem[];
+  timestamp: string;
+}
+
+export interface SetupSubmitResponse {
+  closed_trades?: number | null;
+  db?: string | null;
   message: string;
-  /** Delivery mode ('steer' or 'follow_up') */
+  profile?: string | null;
+  status: string;
+  win_rate_pct?: number | null;
+}
+
+export interface SkillActionResponse {
+  count?: number | null;
+  crystallized?: string[] | null;
+  deprecated?: string | null;
+  details?: Record<string, unknown> | null;
+  message?: string | null;
+  new_skills?: Array<string | Record<string, unknown>> | null;
+  pruned?: string[] | null;
+  pruned_count?: number | null;
+  pruned_skills?: string[] | null;
+  skill_name?: string | null;
+  status?: string;
+  success?: boolean | null;
+}
+
+export interface SkillCatalogItem {
+  description?: string;
+  fallback_for_tools?: string[];
+  is_playbook?: boolean;
+  markets?: string[];
+  name: string;
+  requires_tools?: string[];
+}
+
+export interface SkillStatsResponse {
+  deprecation_reason?: string | null;
+  losses_count?: number;
+  recent_outcomes?: boolean[];
+  recent_win_rate?: number | null;
+  skill_name: string;
+  status?: string;
+  times_triggered?: number;
+  total_pnl?: number;
+  updated_at?: string | null;
+  win_rate?: number;
+  wins_count?: number;
+}
+
+export interface SkillsCatalogResponse {
+  skills?: SkillCatalogItem[];
+  total?: number;
+}
+
+export interface SlowLlmResponse {
+  count?: number;
+  spans?: SlowLlmSpanItem[];
+  threshold_ms?: number;
+}
+
+export interface SlowLlmSpanItem {
+  cost_usd?: number | null;
+  cycle_id?: string | null;
+  duration_ms?: number;
+  error?: string | null;
+  input_tokens?: number | null;
+  model?: string | null;
+  name: string;
+  output_tokens?: number | null;
+  provider?: string | null;
+  start_time?: string | null;
+  status?: string;
+}
+
+export interface SteerRequest {
+  message: string;
   mode?: string | null;
-  /** Optional target symbols affected */
   symbols?: string[] | null;
 }
 
 export interface StrategyProfileSelectRequest {
-  /** Remove fixed USD risk cap (max_risk_amount_usd=None) */
   clear_max_risk_usd_cap?: boolean;
-  /** Optional decision mode override (quant_profile, hybrid, ai_only) */
   decision_mode?: string | null;
-  /** Optional USD risk cap (0 or clear_max_risk_usd_cap removes cap) */
   max_risk_amount_usd?: number | null;
-  /** Profile ID or alias (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only) */
   profile_id: string;
-  /** Audit log reason */
   reason?: string | null;
+}
+
+export interface StrategyProfileSelectResponse {
+  decision_mode: string;
+  message?: string;
+  paper_trading_enabled?: boolean;
+  reloaded?: boolean;
+  status?: string;
+  strategy_profile: string;
+}
+
+export interface StrategyProfileSpec {
+  aliases?: string[];
+  asset_universe?: string[];
+  auto_execute_min_confluence?: number | null;
+  decision_mode: string;
+  description: string;
+  expected_cagr_pct: string;
+  expected_max_dd_pct: string;
+  expected_trades_per_year: string;
+  expected_win_rate_pct: string;
+  label: string;
+  profile_id: string;
+  risk?: Record<string, unknown>;
+  short_name: string;
+  strategies?: Record<string, unknown>;
+}
+
+export interface StrategyProfilesResponse {
+  active_profile: string;
+  decision_mode: string;
+  max_portfolio_heat_pct?: number;
+  max_risk_amount_usd?: number | null;
+  paper_trading_enabled?: boolean;
+  profiles?: StrategyProfileSpec[];
+  risk_percent_per_trade?: number;
+  status?: string;
+  strategies?: Record<string, unknown>;
 }
 
 export interface StrategyToggleRequest {
-  /** Whether the strategy is enabled */
   enabled: boolean;
-  /** Audit log reason */
   reason?: string | null;
-  /** Strategy identifier (e.g. connors_rsi2_equity, asia_brk_metals, metals_donchian_trend) */
   strategy_id: string;
 }
 
+export interface StrategyToggleResponse {
+  enabled: boolean;
+  message?: string;
+  reloaded?: boolean;
+  status?: string;
+  strategy_id: string;
+}
+
+export interface StructureBreakItem {
+  direction: string;
+  formed_at?: string | null;
+  id?: number | null;
+  price: number;
+  time?: number | null;
+  type: string;
+}
+
+export interface SystemLogLineItem {
+  level?: string;
+  line?: string;
+}
+
+export interface SystemLogsResponse {
+  available_files?: string[];
+  file?: string | null;
+  lines?: SystemLogLineItem[];
+  min_level?: string | null;
+  total_lines?: number;
+}
+
+export interface TechnicalIndicatorsResponse {
+  indicators?: Record<string, unknown>;
+  symbol: string;
+  timeframe: string;
+  timestamp: string;
+  total_indicators?: number;
+}
+
+export interface TimesFMConeItem {
+  drift?: number;
+  generated_at?: string | null;
+  horizon_hours?: number | null;
+  horizon_steps?: number;
+  quantiles?: TimesFMQuantiles | null;
+  reachability_envelope?: unknown[];
+}
+
+export interface TimesFMQuantiles {
+  q10?: number[];
+  q50?: number[];
+  q90?: number[];
+}
+
+export interface TokenCyclesResponse {
+  avg_cost_per_turn_usd?: number;
+  cycles?: Record<string, unknown>[];
+  items?: Record<string, unknown>[];
+  total_cost_usd?: number;
+  total_cycles?: number;
+  total_turns?: number;
+}
+
+export interface TokenPerTurnCostResponse {
+  avg_cost_per_turn_usd?: number;
+  cycle_count?: number;
+  time_window_hours?: number;
+  total_cost_usd?: number;
+  total_turns?: number;
+}
+
+export interface TokenRecentResponse {
+  items?: Record<string, unknown>[];
+  total?: number;
+}
+
+export interface TokenRolesResponse {
+  items?: Record<string, unknown>[];
+  total_roles?: number;
+}
+
+export interface TokenSubsystemsResponse {
+  items?: Record<string, unknown>[];
+  total_subsystems?: number;
+}
+
+export interface TokenSummaryResponse {
+  avg_latency_ms?: number;
+  cache_creation_tokens?: number;
+  cache_hit_rate_pct?: number;
+  cached_tokens?: number;
+  context_tracker?: Record<string, unknown> | null;
+  error_count?: number;
+  fallback_count?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  period_hours?: number | null;
+  pure_content_tokens?: number;
+  rate_limit_count?: number;
+  success_count?: number;
+  thinking_pct_of_output?: number;
+  thinking_tokens?: number;
+  time_window_hours?: number;
+  total_calls?: number;
+  total_cost_usd?: number;
+  total_tokens?: number;
+}
+
+export interface TokenSymbolsResponse {
+  items?: Record<string, unknown>[];
+  total_symbols?: number;
+}
+
+export interface ToolLatenciesResponse {
+  tools?: Record<string, unknown>[];
+  total_tool_calls?: number;
+}
+
+export interface TraceSearchResponse {
+  count?: number;
+  spans?: Record<string, unknown>[];
+}
+
+export interface TraceTreeResponse {
+  roots?: Record<string, unknown>[];
+  trace_id: string;
+}
+
+export interface TracesResponse {
+  spans?: Record<string, unknown>[];
+  total?: number;
+}
+
+export interface TradeTriggerItem {
+  asset_analysis_id?: number | null;
+  condition?: unknown | null;
+  created_at?: string | null;
+  fired_at?: string | null;
+  id: number;
+  status: string;
+  trigger_type: string;
+}
+
+export interface TradeTriggersResponse {
+  items?: TradeTriggerItem[];
+  total?: number;
+}
+
+export interface TradingActionResponse {
+  cleared?: string[] | null;
+  closed_count?: number | null;
+  entry_price?: number | null;
+  executed?: boolean | null;
+  execution?: Record<string, unknown> | null;
+  failed_count?: number | null;
+  forced?: boolean | null;
+  id?: number | null;
+  injected_at?: string | null;
+  liquidation?: unknown | null;
+  message?: string | null;
+  mode?: string | null;
+  result?: unknown | null;
+  status: string;
+  symbol?: string | null;
+  ticket?: number | null;
+  triggered_at?: string | null;
+  type?: string | null;
+  volume?: number | null;
+}
+
 export interface TrailingOverrideRequest {
-  /** Trailing stop ATR multiplier (e.g. 1.5) */
   atr_multiplier?: number | null;
-  /** ATR multiple to trigger BE */
   breakeven_atr_multiple?: number | null;
-  /** Fixed profit in pips to trigger BE */
   breakeven_pips?: number | null;
-  /** Enable or disable trailing stop */
   enabled?: boolean;
-  /** Reset trailing stop to system defaults */
   reset_to_default?: boolean;
-  /** Alias for atr_multiplier */
   trail_atr_multiple?: number | null;
-  /** Fixed trailing distance in pips */
   trailing_pips?: number | null;
 }
 
+export interface TrajectoriesResponse {
+  total?: number;
+  trajectories?: Record<string, unknown>[];
+}
+
 export interface TriggerCycleRequest {
-  /** Ad-hoc context or specific hypothesis to analyze */
   context?: string | null;
-  /** Force execution even if scheduled time hasn't arrived */
   forced?: boolean;
-  /** Reason for triggering cycle */
   reason?: string;
-  /** Optional target symbol for ad-hoc analysis */
   symbol?: string | null;
 }
 
@@ -381,446 +1682,1366 @@ export interface UploadRefResponse {
 export interface ValidationError {
   ctx?: Record<string, unknown>;
   input?: unknown;
-  loc: string | number[];
+  loc: Array<string | number>;
   msg: string;
   type: string;
 }
 
-/** Registered API Routes and Methods */
+export interface VixDataPoint {
+  close?: number | null;
+  date?: string | null;
+}
+
+export interface VolumeProfileLevels {
+  poc: number;
+  vah: number;
+  val: number;
+}
+
+export interface WebhookIngressResponse {
+  event_id?: string | null;
+  message?: string;
+  result: string;
+  signal?: WebhookSignalSummary | null;
+  status: string;
+}
+
+export interface WebhookSignalSummary {
+  direction?: string | null;
+  price?: number | null;
+  sl?: number | null;
+  symbol?: string | null;
+  tp?: number | null;
+  volume?: number | null;
+}
+
+export interface WsTicketResponse {
+  expires_in_seconds?: number;
+  role?: string;
+  status?: string;
+  ticket: string;
+}
+
+export interface YieldsResponse {
+  global_bonds?: Record<string, unknown>[];
+  is_inverted?: boolean;
+  spread_2s10s?: number | null;
+  treasury_yields?: Record<string, unknown>[];
+}
+
+/** Complete Operation Contracts (Request, Query, Path Params, Response) */
+export interface ApiOperations {
+  'POST /api/v1/actions/approve-trade/{trade_id}': {
+    params: {
+      trade_id: number;
+    };
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/bulk-breakeven': {
+    request: BulkBreakevenRequest;
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/close-batch': {
+    request: BatchCloseRequest;
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/close-position': {
+    request: ClosePositionRequest;
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/emergency-kill': {
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/kill-symbol/{symbol}': {
+    params: {
+      symbol: string;
+    };
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/override-risk': {
+    request: OverrideRiskRequest;
+    response: RiskOverrideResponse;
+  };
+  'POST /api/v1/actions/pause': {
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/pause-trading': {
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/resume': {
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/resume-trading': {
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/shutdown': {
+    response: ActionStatusResponse;
+  };
+  'POST /api/v1/actions/steer': {
+    request: SteerRequest;
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/trigger-cycle': {
+    request: TriggerCycleRequest | null;
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/actions/unsuspend': {
+    response: TradingActionResponse;
+  };
+  'GET /api/v1/activity': {
+    query?: {
+      category?: string | null;
+      limit?: number;
+      offset?: number;
+    };
+    response: ActivityLogItem[];
+  };
+  'GET /api/v1/analysis': {
+    query?: {
+      limit?: number;
+      symbol?: string | null;
+    };
+    response: AnalysisItem[];
+  };
+  'GET /api/v1/analysis-quality-realtime': {
+    response: AnalysisQualityRealtimeResponse;
+  };
+  'GET /api/v1/analysis/decision-dossier/{analysis_id}': {
+    params: {
+      analysis_id: string;
+    };
+    query?: {
+      ticket?: number | null;
+    };
+    response: DecisionDossierResponse;
+  };
+  'POST /api/v1/auth/local-session': {
+    response: LocalSessionResponse;
+  };
+  'GET /api/v1/auth/role': {
+    response: AuthRoleResponse;
+  };
+  'POST /api/v1/backtest/run': {
+    request: BacktestRunRequest;
+    response: BacktestTriggerResponse;
+  };
+  'GET /api/v1/backtest/runs': {
+    query?: {
+      limit?: number;
+      offset?: number;
+    };
+    response: BacktestRunsResponse;
+  };
+  'GET /api/v1/backtest/runs/{run_id}': {
+    params: {
+      run_id: number;
+    };
+    query?: {
+      limit?: number | null;
+      offset?: number;
+    };
+    response: BacktestRunDetailsResponse;
+  };
+  'GET /api/v1/benchmark/compare': {
+    query: {
+      limit?: number;
+      task_id: string;
+    };
+    response: BenchmarkCompareResponse;
+  };
+  'GET /api/v1/benchmark/leaderboard': {
+    query?: {
+      run_id?: number | null;
+    };
+    response: BenchmarkLeaderboardResponse;
+  };
+  'GET /api/v1/benchmark/models': {
+    response: BenchmarkModelsResponse;
+  };
+  'GET /api/v1/benchmark/quadrant/{run_id}': {
+    params: {
+      run_id: number;
+    };
+    response: BenchmarkQuadrantResponse;
+  };
+  'POST /api/v1/benchmark/run': {
+    request: BenchmarkRunRequest;
+    response: BenchmarkTriggerResponse;
+  };
+  'GET /api/v1/benchmark/runs': {
+    query?: {
+      limit?: number;
+      offset?: number;
+    };
+    response: BenchmarkRunsResponse;
+  };
+  'GET /api/v1/benchmark/runs/{run_id}': {
+    params: {
+      run_id: number;
+    };
+    response: BenchmarkRunDetailResponse;
+  };
+  'GET /api/v1/benchmark/tasks': {
+    response: BenchmarkTasksResponse;
+  };
+  'GET /api/v1/brief': {
+    response: BriefResponse;
+  };
+  'GET /api/v1/calendar/events': {
+    query?: {
+      currency?: string | null;
+      days_ahead?: number;
+      impact?: string | null;
+      limit?: number;
+    };
+    response: CalendarEventItem[];
+  };
+  'GET /api/v1/calendar/upcoming': {
+    response: CalendarEventItem[];
+  };
+  'GET /api/v1/config/plugins/schemas': {
+    response: Record<string, unknown>;
+  };
+  'GET /api/v1/config/plugins/{plugin_id}/schema': {
+    params: {
+      plugin_id: string;
+    };
+    response: Record<string, unknown>;
+  };
+  'GET /api/v1/config/schema': {
+    response: Record<string, unknown>;
+  };
+  'GET /api/v1/config/settings': {
+    response: ConfigSettingsResponse;
+  };
+  'PUT /api/v1/config/settings': {
+    request: ConfigUpdateRequest;
+    response: ConfigUpdateResponse;
+  };
+  'POST /api/v1/config/strategy-profile': {
+    request: StrategyProfileSelectRequest;
+    response: StrategyProfileSelectResponse;
+  };
+  'GET /api/v1/config/strategy-profiles': {
+    response: StrategyProfilesResponse;
+  };
+  'POST /api/v1/config/strategy-toggle': {
+    request: StrategyToggleRequest;
+    response: StrategyToggleResponse;
+  };
+  'GET /api/v1/debate-outcomes': {
+    query?: {
+      limit?: number;
+    };
+    response: DebateOutcomesResponse;
+  };
+  'GET /api/v1/decision-distribution': {
+    response: Record<string, DecisionDistributionSymbolStats>;
+  };
+  'GET /api/v1/edge-metrics': {
+    response: EdgeMetricsResponse;
+  };
+  'GET /api/v1/factor-analysis': {
+    response: FactorAnalysisResponse;
+  };
+  'GET /api/v1/gemini-quota': {
+    response: GeminiQuotaResponse;
+  };
+  'POST /api/v1/harness/cycle': {
+    request: HarnessCycleRequest | null;
+    response: HarnessCycleResponse;
+  };
+  'GET /api/v1/harness/library': {
+    response: HarnessLibraryResponse;
+  };
+  'GET /api/v1/harness/tree': {
+    response: HarnessTreeResponse;
+  };
+  'GET /api/v1/health': {
+    response: HealthStatusResponse;
+  };
+  'GET /api/v1/health/diagnostics': {
+    response: HealthStatusResponse;
+  };
+  'POST /api/v1/kill': {
+    response: TradingActionResponse;
+  };
+  'GET /api/v1/market/candles/{symbol}': {
+    params: {
+      symbol: string;
+    };
+    query?: {
+      count?: number;
+      timeframe?: string;
+    };
+    response: MarketCandlesResponse;
+  };
+  'GET /api/v1/market/chart-config': {
+    response: ChartConfigBundleResponse;
+  };
+  'PUT /api/v1/market/chart-config': {
+    request: ChartConfigSaveRequest;
+    response: ChartConfigSaveResponse;
+  };
+  'DELETE /api/v1/market/chart-config/{symbol}': {
+    params: {
+      symbol: string;
+    };
+    response: ChartConfigDeleteResponse;
+  };
+  'GET /api/v1/market/chart-workspace/{symbol}': {
+    params: {
+      symbol: string;
+    };
+    query?: {
+      count?: number;
+      timeframe?: string | null;
+    };
+    response: ChartWorkspaceResponse;
+  };
+  'GET /api/v1/market/cot': {
+    query?: {
+      limit?: number;
+      market_code?: string | null;
+    };
+    response: COTReportItem[];
+  };
+  'GET /api/v1/market/fear-greed': {
+    response: FearGreedResponse;
+  };
+  'GET /api/v1/market/fedwatch': {
+    response: FedWatchResponse;
+  };
+  'GET /api/v1/market/indicators/{symbol}': {
+    params: {
+      symbol: string;
+    };
+    query?: {
+      timeframe?: string;
+    };
+    response: TechnicalIndicatorsResponse;
+  };
+  'GET /api/v1/market/sentiment-composite': {
+    response: SentimentCompositeResponse;
+  };
+  'GET /api/v1/market/structure/{symbol}': {
+    params: {
+      symbol: string;
+    };
+    query?: {
+      timeframe?: string;
+    };
+    response: MarketStructureResponse;
+  };
+  'GET /api/v1/market/yields': {
+    response: YieldsResponse;
+  };
+  'POST /api/v1/mcp/messages': {
+    query?: {
+      sessionId?: string | null;
+    };
+    response: McpMessageResponse;
+  };
+  'GET /api/v1/mcp/sse': {
+    response: unknown;
+  };
+  'GET /api/v1/mcp/tools': {
+    response: McpToolsResponse;
+  };
+  'GET /api/v1/memory/lessons': {
+    query?: {
+      limit?: number;
+      status?: string | null;
+      symbol?: string | null;
+    };
+    response: CandidateLessonItem[];
+  };
+  'GET /api/v1/memory/playbooks': {
+    query?: {
+      limit?: number;
+    };
+    response: PlaybookRuleItem[];
+  };
+  'GET /api/v1/memory/playbooks/{name}/history': {
+    params: {
+      name: string;
+    };
+    response: PlaybookHistoryEntry[];
+  };
+  'POST /api/v1/memory/playbooks/{name}/rollback': {
+    params: {
+      name: string;
+    };
+    request: PlaybookRollbackRequest | null;
+    response: PlaybookRollbackResponse;
+  };
+  'GET /api/v1/memory/reflections': {
+    query?: {
+      limit?: number;
+      profitable_only?: boolean | null;
+      search?: string | null;
+      symbol?: string | null;
+      whatif_only?: boolean | null;
+    };
+    response: DecisionReflectionItem[];
+  };
+  'POST /api/v1/memory/search': {
+    request: MemorySearchRequest;
+    response: MemorySearchResponse;
+  };
+  'GET /api/v1/metrics': {
+    response: string;
+  };
+  'GET /api/v1/news/classified': {
+    query?: {
+      hours?: number;
+      impact?: string | null;
+      limit?: number;
+      sentiment?: string | null;
+      symbol?: string | null;
+    };
+    response: ClassifiedNewsItem[];
+  };
+  'GET /api/v1/news/sentiment': {
+    response: AggregatedSentimentResponse;
+  };
+  'GET /api/v1/observability/cycles/{cycle_id}/feedback': {
+    params: {
+      cycle_id: string;
+    };
+    response: OperatorFeedbackListResponse;
+  };
+  'POST /api/v1/observability/cycles/{cycle_id}/feedback': {
+    params: {
+      cycle_id: string;
+    };
+    request: OperatorFeedbackRequest;
+    response: OperatorFeedbackSubmitResponse;
+  };
+  'GET /api/v1/observability/cycles/{cycle_id}/lineage': {
+    params: {
+      cycle_id: string;
+    };
+    query?: {
+      target_seq?: number | null;
+    };
+    response: CycleLineageResponse;
+  };
+  'GET /api/v1/observability/decision-quality': {
+    query?: {
+      days_back?: number;
+      symbol?: string | null;
+    };
+    response: DecisionQualityTelemetryResponse;
+  };
+  'GET /api/v1/observability/graph-state': {
+    query?: {
+      cycle_id?: string | null;
+      symbol?: string | null;
+    };
+    response: GraphStateResponse;
+  };
+  'GET /api/v1/observability/playbook-tree': {
+    response: PlaybookTreeResponse;
+  };
+  'GET /api/v1/observability/prompt-cache-metrics': {
+    query?: {
+      limit?: number;
+    };
+    response: PromptCacheMetricsResponse;
+  };
+  'GET /api/v1/observability/tool-latencies': {
+    response: ToolLatenciesResponse;
+  };
+  'GET /api/v1/observability/trajectories': {
+    query?: {
+      limit?: number;
+    };
+    response: TrajectoriesResponse;
+  };
+  'GET /api/v1/orders': {
+    query?: {
+      action?: string | null;
+      limit?: number;
+    };
+    response: OrderLogItem[];
+  };
+  'POST /api/v1/orders/preview': {
+    request: ManualOrderPreviewRequest;
+    response: ManualOrderPreviewResponse;
+  };
+  'POST /api/v1/orders/submit': {
+    request: ManualOrderSubmitRequest;
+    response: ManualOrderSubmitResponse;
+  };
+  'GET /api/v1/overview': {
+    response: OverviewResponse;
+  };
+  'GET /api/v1/paper-trading': {
+    response: PaperTradingStatsResponse;
+  };
+  'GET /api/v1/ping': {
+    response: PingResponse;
+  };
+  'GET /api/v1/plugins': {
+    response: PluginsResponse;
+  };
+  'GET /api/v1/plugins/': {
+    response: PluginsResponse;
+  };
+  'GET /api/v1/plugins/catalog': {
+    response: PluginCatalogResponse;
+  };
+  'POST /api/v1/plugins/install': {
+    request: PluginInstallRequest;
+    response: PluginInstallResponse;
+  };
+  'POST /api/v1/plugins/toggle': {
+    request: PluginToggleRequest;
+    response: PluginToggleResponse;
+  };
+  'POST /api/v1/plugins/uninstall': {
+    request: PluginUninstallRequest;
+    response: PluginInstallResponse;
+  };
+  'GET /api/v1/positions': {
+    query?: {
+      limit?: number;
+      status?: string;
+    };
+    response: PositionItem[];
+  };
+  'POST /api/v1/positions/{ticket}/breakeven': {
+    params: {
+      ticket: number;
+    };
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/positions/{ticket}/modify': {
+    params: {
+      ticket: number;
+    };
+    request: ModifyPositionRequest;
+    response: TradingActionResponse;
+  };
+  'POST /api/v1/positions/{ticket}/trailing': {
+    params: {
+      ticket: number;
+    };
+    request: TrailingOverrideRequest;
+    response: TradingActionResponse;
+  };
+  'GET /api/v1/reports/tearsheet/latest': {
+    response: QuantTearsheetResponse;
+  };
+  'POST /api/v1/resume': {
+    response: TradingActionResponse;
+  };
+  'GET /api/v1/risk': {
+    response: RiskStateResponse;
+  };
+  'GET /api/v1/risk/correlation-matrix': {
+    response: CorrelationMatrixResponse;
+  };
+  'GET /api/v1/risk/scorecard': {
+    query?: {
+      symbol?: string;
+    };
+    response: RiskScorecardResponse;
+  };
+  'GET /api/v1/sessions': {
+    query?: {
+      limit?: number;
+      source?: string | null;
+    };
+    response: ConversationSessionItem[];
+  };
+  'GET /api/v1/sessions/{session_id}/messages': {
+    params: {
+      session_id: string;
+    };
+    query?: {
+      limit?: number;
+    };
+    response: ConversationMessageItem[];
+  };
+  'POST /api/v1/setup/submit': {
+    response: SetupSubmitResponse;
+  };
+  'GET /api/v1/signals/mt5': {
+    query?: {
+      limit?: number;
+    };
+    response: MT5SignalsResponse;
+  };
+  'GET /api/v1/skills': {
+    response: SkillsCatalogResponse;
+  };
+  'POST /api/v1/skills/crystallize': {
+    request: CrystallizeSkillRequest | null;
+    response: SkillActionResponse;
+  };
+  'GET /api/v1/skills/crystallized': {
+    response: CrystallizedSkillsResponse;
+  };
+  'POST /api/v1/skills/curate': {
+    response: SkillActionResponse;
+  };
+  'POST /api/v1/skills/{name}/deprecate': {
+    params: {
+      name: string;
+    };
+    request: DeprecateSkillRequest;
+    response: SkillActionResponse;
+  };
+  'GET /api/v1/skills/{name}/stats': {
+    params: {
+      name: string;
+    };
+    response: SkillStatsResponse;
+  };
+  'GET /api/v1/ssvp-health': {
+    response: SSVPHealthResponse;
+  };
+  'GET /api/v1/system/logs': {
+    query?: {
+      file?: string | null;
+      level?: string;
+      limit?: number;
+    };
+    response: SystemLogsResponse;
+  };
+  'GET /api/v1/tokens/context-tracker': {
+    response: ContextTrackerResponse;
+  };
+  'GET /api/v1/tokens/cycles': {
+    query?: {
+      cycle_id?: string;
+      hours?: number;
+    };
+    response: TokenCyclesResponse;
+  };
+  'GET /api/v1/tokens/per-turn-cost': {
+    query?: {
+      hours?: number;
+    };
+    response: TokenPerTurnCostResponse;
+  };
+  'GET /api/v1/tokens/recent': {
+    query?: {
+      limit?: number;
+    };
+    response: TokenRecentResponse;
+  };
+  'GET /api/v1/tokens/roles': {
+    query?: {
+      hours?: number;
+    };
+    response: TokenRolesResponse;
+  };
+  'GET /api/v1/tokens/subsystems': {
+    query?: {
+      hours?: number;
+    };
+    response: TokenSubsystemsResponse;
+  };
+  'GET /api/v1/tokens/summary': {
+    query?: {
+      hours?: number;
+    };
+    response: TokenSummaryResponse;
+  };
+  'GET /api/v1/tokens/symbols': {
+    query?: {
+      hours?: number;
+    };
+    response: TokenSymbolsResponse;
+  };
+  'GET /api/v1/traces': {
+    query?: {
+      cycle_id?: string | null;
+      kind?: string | null;
+      limit?: number;
+      trace_id?: string | null;
+    };
+    response: TracesResponse;
+  };
+  'GET /api/v1/traces/cycle/{cycle_id}': {
+    params: {
+      cycle_id: string;
+    };
+    query?: {
+      symbol?: string | null;
+    };
+    response: CycleTraceSummaryResponse;
+  };
+  'GET /api/v1/traces/search': {
+    query?: {
+      kind?: string | null;
+      limit?: number;
+      min_duration_ms?: number | null;
+      model?: string | null;
+      provider?: string | null;
+      status?: string | null;
+    };
+    response: TraceSearchResponse;
+  };
+  'GET /api/v1/traces/slow-llm': {
+    query?: {
+      limit?: number;
+      threshold_ms?: number;
+    };
+    response: SlowLlmResponse;
+  };
+  'GET /api/v1/traces/{trace_id}': {
+    params: {
+      trace_id: string;
+    };
+    response: TraceTreeResponse;
+  };
+  'GET /api/v1/triggers': {
+    query?: {
+      limit?: number;
+      status?: string | null;
+    };
+    response: TradeTriggersResponse;
+  };
+  'POST /api/v1/uploads': {
+    request: Body_upload_image_api_v1_uploads_post;
+    response: UploadRefResponse;
+  };
+  'GET /api/v1/vix': {
+    query?: {
+      limit?: number;
+    };
+    response: VixDataPoint[];
+  };
+  'POST /api/v1/webhooks/ingress': {
+    response: WebhookIngressResponse;
+  };
+  'POST /api/v1/webhooks/tradingview': {
+    response: WebhookIngressResponse;
+  };
+  'POST /api/v1/ws/ticket': {
+    response: WsTicketResponse;
+  };
+  'GET /health': {
+    response: GatewayHealthResponse;
+  };
+  'POST /v1/chat/completions': {
+    request: ChatCompletionRequest;
+    response: ChatCompletionResponse;
+  };
+  'GET /v1/models': {
+    response: GatewayModelsResponse;
+  };
+  'GET /v1/status': {
+    response: GatewayHealthResponse;
+  };
+  'POST /webhooks/ingress': {
+    response: WebhookIngressResponse;
+  };
+  'POST /webhooks/tradingview': {
+    response: WebhookIngressResponse;
+  };
+}
+
+export type ApiOperationKey = keyof ApiOperations;
+export type ApiRequest<K extends ApiOperationKey> = ApiOperations[K] extends { request: infer R }
+  ? R
+  : ApiOperations[K] extends { request?: infer R }
+    ? R | undefined
+    : never;
+export type ApiQuery<K extends ApiOperationKey> = ApiOperations[K] extends { query: infer Q }
+  ? Q
+  : ApiOperations[K] extends { query?: infer Q }
+    ? Q | undefined
+    : never;
+export type ApiPathParams<K extends ApiOperationKey> = ApiOperations[K] extends { params: infer P }
+  ? P
+  : never;
+export type ApiResponse<K extends ApiOperationKey> = ApiOperations[K]['response'];
+
+/** Registered API Routes and Methods (ADR-005 Compatibility Map) */
 export interface ApiEndpoints {
   'POST /api/v1/actions/approve-trade/{trade_id}': {
     summary: 'Action Approve Trade';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/bulk-breakeven': {
     summary: 'Action Bulk Breakeven';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/close-batch': {
     summary: 'Action Close Batch';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/close-position': {
     summary: 'Action Close Position';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/emergency-kill': {
     summary: 'Action Emergency Kill';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/kill-symbol/{symbol}': {
     summary: 'Action Kill Symbol';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/override-risk': {
     summary: 'Action Override Risk';
+    response: RiskOverrideResponse;
   };
   'POST /api/v1/actions/pause': {
     summary: 'Action Pause Trading';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/pause-trading': {
     summary: 'Action Pause Trading';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/resume': {
     summary: 'Action Resume Trading';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/resume-trading': {
     summary: 'Action Resume Trading';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/shutdown': {
     summary: 'Shutdown System';
+    response: ActionStatusResponse;
   };
   'POST /api/v1/actions/steer': {
     summary: 'Action Steer';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/trigger-cycle': {
     summary: 'Action Trigger Cycle';
+    response: TradingActionResponse;
   };
   'POST /api/v1/actions/unsuspend': {
     summary: 'Action Unsuspend Symbols';
+    response: TradingActionResponse;
   };
   'GET /api/v1/activity': {
     summary: 'Get Activity';
+    response: ActivityLogItem[];
   };
   'GET /api/v1/analysis': {
     summary: 'Get Analysis';
+    response: AnalysisItem[];
   };
   'GET /api/v1/analysis-quality-realtime': {
     summary: 'Get Analysis Quality Realtime';
+    response: AnalysisQualityRealtimeResponse;
   };
   'GET /api/v1/analysis/decision-dossier/{analysis_id}': {
     summary: 'Get Decision Dossier';
+    response: DecisionDossierResponse;
   };
   'POST /api/v1/auth/local-session': {
     summary: 'Create Local Admin Session';
+    response: LocalSessionResponse;
   };
   'GET /api/v1/auth/role': {
     summary: 'Get Auth Role';
+    response: AuthRoleResponse;
   };
   'POST /api/v1/backtest/run': {
     summary: 'Trigger Backtest Run';
+    response: BacktestTriggerResponse;
   };
   'GET /api/v1/backtest/runs': {
     summary: 'List Backtest Runs';
+    response: BacktestRunsResponse;
   };
   'GET /api/v1/backtest/runs/{run_id}': {
     summary: 'Get Backtest Run Details';
+    response: BacktestRunDetailsResponse;
   };
   'GET /api/v1/benchmark/compare': {
     summary: 'Compare Task Benchmarks';
+    response: BenchmarkCompareResponse;
   };
   'GET /api/v1/benchmark/leaderboard': {
     summary: 'Get Benchmark Leaderboard';
+    response: BenchmarkLeaderboardResponse;
   };
   'GET /api/v1/benchmark/models': {
     summary: 'List Benchmark Models';
+    response: BenchmarkModelsResponse;
   };
   'GET /api/v1/benchmark/quadrant/{run_id}': {
     summary: 'Get Benchmark Quadrant Chart Data';
+    response: BenchmarkQuadrantResponse;
   };
   'POST /api/v1/benchmark/run': {
     summary: 'Trigger Benchmark Run';
+    response: BenchmarkTriggerResponse;
   };
   'GET /api/v1/benchmark/runs': {
     summary: 'List Benchmark Runs';
+    response: BenchmarkRunsResponse;
   };
   'GET /api/v1/benchmark/runs/{run_id}': {
     summary: 'Get Benchmark Run Detail';
+    response: BenchmarkRunDetailResponse;
   };
   'GET /api/v1/benchmark/tasks': {
     summary: 'List Benchmark Tasks';
+    response: BenchmarkTasksResponse;
   };
   'GET /api/v1/brief': {
     summary: 'Get Brief';
+    response: BriefResponse;
   };
   'GET /api/v1/calendar/events': {
     summary: 'Get Calendar Events';
+    response: CalendarEventItem[];
   };
   'GET /api/v1/calendar/upcoming': {
     summary: 'Get Upcoming High Impact Events';
+    response: CalendarEventItem[];
   };
   'GET /api/v1/config/plugins/schemas': {
     summary: 'Get All Plugin Config Schemas';
+    response: Record<string, unknown>;
   };
   'GET /api/v1/config/plugins/{plugin_id}/schema': {
     summary: 'Get Plugin Config Schema';
+    response: Record<string, unknown>;
   };
   'GET /api/v1/config/schema': {
     summary: 'Get Config Schema';
+    response: Record<string, unknown>;
   };
   'GET /api/v1/config/settings': {
     summary: 'Get Config Settings';
+    response: ConfigSettingsResponse;
   };
   'PUT /api/v1/config/settings': {
     summary: 'Update Config Settings';
+    response: ConfigUpdateResponse;
   };
   'POST /api/v1/config/strategy-profile': {
     summary: 'Select Strategy Profile';
+    response: StrategyProfileSelectResponse;
   };
   'GET /api/v1/config/strategy-profiles': {
     summary: 'List Strategy Profiles';
+    response: StrategyProfilesResponse;
   };
   'POST /api/v1/config/strategy-toggle': {
     summary: 'Toggle Strategy State';
+    response: StrategyToggleResponse;
   };
   'GET /api/v1/debate-outcomes': {
     summary: 'Get Debate Outcomes';
+    response: DebateOutcomesResponse;
   };
   'GET /api/v1/decision-distribution': {
     summary: 'Get Decision Distribution';
+    response: Record<string, DecisionDistributionSymbolStats>;
   };
   'GET /api/v1/edge-metrics': {
     summary: 'Get Edge Metrics';
+    response: EdgeMetricsResponse;
   };
   'GET /api/v1/factor-analysis': {
     summary: 'Get Factor Analysis';
+    response: FactorAnalysisResponse;
   };
   'GET /api/v1/gemini-quota': {
     summary: 'Get Gemini Quota';
+    response: GeminiQuotaResponse;
   };
   'POST /api/v1/harness/cycle': {
     summary: 'Trigger Harness Cycle';
+    response: HarnessCycleResponse;
   };
   'GET /api/v1/harness/library': {
     summary: 'Get Harness Library';
+    response: HarnessLibraryResponse;
   };
   'GET /api/v1/harness/tree': {
     summary: 'Get Harness Tree';
+    response: HarnessTreeResponse;
   };
   'GET /api/v1/health': {
     summary: 'Get Health';
+    response: HealthStatusResponse;
   };
   'GET /api/v1/health/diagnostics': {
     summary: 'Get Health Diagnostics';
+    response: HealthStatusResponse;
   };
   'POST /api/v1/kill': {
     summary: 'Action Emergency Kill';
+    response: TradingActionResponse;
   };
   'GET /api/v1/market/candles/{symbol}': {
     summary: 'Get Market Candles';
+    response: MarketCandlesResponse;
   };
   'GET /api/v1/market/chart-config': {
     summary: 'Get Chart Workspace Config Bundle';
+    response: ChartConfigBundleResponse;
   };
   'PUT /api/v1/market/chart-config': {
     summary: 'Save Chart Workspace Config';
+    response: ChartConfigSaveResponse;
   };
   'DELETE /api/v1/market/chart-config/{symbol}': {
     summary: 'Delete Chart Workspace Override';
+    response: ChartConfigDeleteResponse;
   };
   'GET /api/v1/market/chart-workspace/{symbol}': {
     summary: 'Get Chart Workspace';
+    response: ChartWorkspaceResponse;
   };
   'GET /api/v1/market/cot': {
     summary: 'Get Cot Reports';
+    response: COTReportItem[];
   };
   'GET /api/v1/market/fear-greed': {
     summary: 'Get Market Fear Greed';
+    response: FearGreedResponse;
   };
   'GET /api/v1/market/fedwatch': {
     summary: 'Get Market Fedwatch';
+    response: FedWatchResponse;
   };
   'GET /api/v1/market/indicators/{symbol}': {
     summary: 'Get Technical Indicators Snapshot';
+    response: TechnicalIndicatorsResponse;
   };
   'GET /api/v1/market/sentiment-composite': {
     summary: 'Get Market Sentiment Composite';
+    response: SentimentCompositeResponse;
   };
   'GET /api/v1/market/structure/{symbol}': {
     summary: 'Get Market Structure Levels';
+    response: MarketStructureResponse;
   };
   'GET /api/v1/market/yields': {
     summary: 'Get Market Yields';
+    response: YieldsResponse;
   };
   'POST /api/v1/mcp/messages': {
     summary: 'Mcp Post Message';
+    response: McpMessageResponse;
   };
   'GET /api/v1/mcp/sse': {
     summary: 'Mcp Sse Endpoint';
+    response: unknown;
   };
   'GET /api/v1/mcp/tools': {
     summary: 'List Mcp Tools';
+    response: McpToolsResponse;
   };
   'GET /api/v1/memory/lessons': {
     summary: 'Get Lessons';
+    response: CandidateLessonItem[];
   };
   'GET /api/v1/memory/playbooks': {
     summary: 'Get Playbooks';
+    response: PlaybookRuleItem[];
   };
   'GET /api/v1/memory/playbooks/{name}/history': {
     summary: 'Get Playbook History';
+    response: PlaybookHistoryEntry[];
   };
   'POST /api/v1/memory/playbooks/{name}/rollback': {
     summary: 'Rollback Playbook';
+    response: PlaybookRollbackResponse;
   };
   'GET /api/v1/memory/reflections': {
     summary: 'Get Reflections';
+    response: DecisionReflectionItem[];
   };
   'POST /api/v1/memory/search': {
     summary: 'Search Memory';
+    response: MemorySearchResponse;
   };
   'GET /api/v1/metrics': {
     summary: 'Get Metrics';
+    response: string;
   };
   'GET /api/v1/news/classified': {
     summary: 'Get Classified News';
+    response: ClassifiedNewsItem[];
   };
   'GET /api/v1/news/sentiment': {
     summary: 'Get Aggregated Sentiment';
+    response: AggregatedSentimentResponse;
   };
   'GET /api/v1/observability/cycles/{cycle_id}/feedback': {
     summary: 'List Cycle Operator Feedback';
+    response: OperatorFeedbackListResponse;
   };
   'POST /api/v1/observability/cycles/{cycle_id}/feedback': {
     summary: 'Submit Cycle Operator Feedback';
+    response: OperatorFeedbackSubmitResponse;
   };
   'GET /api/v1/observability/cycles/{cycle_id}/lineage': {
     summary: 'Get Cycle Decision Lineage';
+    response: CycleLineageResponse;
   };
   'GET /api/v1/observability/decision-quality': {
     summary: 'Get Decision Quality And Behavioral Telemetry';
+    response: DecisionQualityTelemetryResponse;
   };
   'GET /api/v1/observability/graph-state': {
     summary: 'Get Graph State';
+    response: GraphStateResponse;
   };
   'GET /api/v1/observability/playbook-tree': {
     summary: 'Get Playbook Tree';
+    response: PlaybookTreeResponse;
   };
   'GET /api/v1/observability/prompt-cache-metrics': {
     summary: 'Get Prompt Cache Metrics';
+    response: PromptCacheMetricsResponse;
   };
   'GET /api/v1/observability/tool-latencies': {
     summary: 'Get Tool Latencies';
+    response: ToolLatenciesResponse;
   };
   'GET /api/v1/observability/trajectories': {
     summary: 'Get Trade Trajectories';
+    response: TrajectoriesResponse;
   };
   'GET /api/v1/orders': {
     summary: 'Get Orders';
+    response: OrderLogItem[];
   };
   'POST /api/v1/orders/preview': {
     summary: 'Preview Manual Order';
+    response: ManualOrderPreviewResponse;
   };
   'POST /api/v1/orders/submit': {
     summary: 'Submit Manual Order';
+    response: ManualOrderSubmitResponse;
   };
   'GET /api/v1/overview': {
     summary: 'Get Overview';
+    response: OverviewResponse;
   };
   'GET /api/v1/paper-trading': {
     summary: 'Get Paper Trading Stats';
+    response: PaperTradingStatsResponse;
   };
   'GET /api/v1/ping': {
     summary: 'Ping';
+    response: PingResponse;
   };
   'GET /api/v1/plugins': {
     summary: 'Get Plugins';
+    response: PluginsResponse;
   };
   'GET /api/v1/plugins/': {
     summary: 'Get Plugins';
+    response: PluginsResponse;
   };
   'GET /api/v1/plugins/catalog': {
     summary: 'Get Plugin Catalog';
+    response: PluginCatalogResponse;
   };
   'POST /api/v1/plugins/install': {
     summary: 'Install Plugin';
+    response: PluginInstallResponse;
   };
   'POST /api/v1/plugins/toggle': {
     summary: 'Toggle Plugin';
+    response: PluginToggleResponse;
   };
   'POST /api/v1/plugins/uninstall': {
     summary: 'Uninstall Plugin';
+    response: PluginInstallResponse;
   };
   'GET /api/v1/positions': {
     summary: 'Get Positions';
+    response: PositionItem[];
   };
   'POST /api/v1/positions/{ticket}/breakeven': {
     summary: 'Action Position Breakeven';
+    response: TradingActionResponse;
   };
   'POST /api/v1/positions/{ticket}/modify': {
     summary: 'Modify Position';
+    response: TradingActionResponse;
   };
   'POST /api/v1/positions/{ticket}/trailing': {
     summary: 'Action Trailing Override';
+    response: TradingActionResponse;
   };
   'GET /api/v1/reports/tearsheet/latest': {
     summary: 'Get Latest Tearsheet';
+    response: QuantTearsheetResponse;
   };
   'POST /api/v1/resume': {
     summary: 'Action Resume Trading';
+    response: TradingActionResponse;
   };
   'GET /api/v1/risk': {
     summary: 'Get Risk';
+    response: RiskStateResponse;
   };
   'GET /api/v1/risk/correlation-matrix': {
     summary: 'Get Risk Correlation Matrix';
+    response: CorrelationMatrixResponse;
   };
   'GET /api/v1/risk/scorecard': {
     summary: 'Get Risk Scorecard';
+    response: RiskScorecardResponse;
   };
   'GET /api/v1/sessions': {
     summary: 'List Sessions';
+    response: ConversationSessionItem[];
   };
   'GET /api/v1/sessions/{session_id}/messages': {
     summary: 'Get Session Messages';
+    response: ConversationMessageItem[];
   };
   'POST /api/v1/setup/submit': {
     summary: 'Submit Setup Configuration';
+    response: SetupSubmitResponse;
   };
   'GET /api/v1/signals/mt5': {
     summary: 'Get Mt5 Signals';
+    response: MT5SignalsResponse;
   };
   'GET /api/v1/skills': {
     summary: 'Get Skills Catalog';
+    response: SkillsCatalogResponse;
   };
   'POST /api/v1/skills/crystallize': {
     summary: 'Crystallize Skills Now';
+    response: SkillActionResponse;
   };
   'GET /api/v1/skills/crystallized': {
     summary: 'Get Crystallized Skills';
+    response: CrystallizedSkillsResponse;
   };
   'POST /api/v1/skills/curate': {
     summary: 'Curate Crystallized Skills';
+    response: SkillActionResponse;
   };
   'POST /api/v1/skills/{name}/deprecate': {
     summary: 'Deprecate Crystallized Skill';
+    response: SkillActionResponse;
   };
   'GET /api/v1/skills/{name}/stats': {
     summary: 'Get Skill Stats';
+    response: SkillStatsResponse;
   };
   'GET /api/v1/ssvp-health': {
     summary: 'Get Ssvp Health';
+    response: SSVPHealthResponse;
   };
   'GET /api/v1/system/logs': {
     summary: 'Get System Logs';
+    response: SystemLogsResponse;
   };
   'GET /api/v1/tokens/context-tracker': {
     summary: 'Get Context Tracker Metrics';
+    response: ContextTrackerResponse;
   };
   'GET /api/v1/tokens/cycles': {
     summary: 'Get Tokens By Cycle';
+    response: TokenCyclesResponse;
   };
   'GET /api/v1/tokens/per-turn-cost': {
     summary: 'Get Per Turn Cost Metrics';
+    response: TokenPerTurnCostResponse;
   };
   'GET /api/v1/tokens/recent': {
     summary: 'Get Tokens Recent';
+    response: TokenRecentResponse;
   };
   'GET /api/v1/tokens/roles': {
     summary: 'Get Tokens By Role';
+    response: TokenRolesResponse;
   };
   'GET /api/v1/tokens/subsystems': {
     summary: 'Get Tokens By Subsystem';
+    response: TokenSubsystemsResponse;
   };
   'GET /api/v1/tokens/summary': {
     summary: 'Get Tokens Summary';
+    response: TokenSummaryResponse;
   };
   'GET /api/v1/tokens/symbols': {
     summary: 'Get Tokens By Symbol';
+    response: TokenSymbolsResponse;
   };
   'GET /api/v1/traces': {
     summary: 'Get Traces';
+    response: TracesResponse;
   };
   'GET /api/v1/traces/cycle/{cycle_id}': {
     summary: 'Get Cycle Trace Summary';
+    response: CycleTraceSummaryResponse;
   };
   'GET /api/v1/traces/search': {
     summary: 'Search Traces';
+    response: TraceSearchResponse;
   };
   'GET /api/v1/traces/slow-llm': {
     summary: 'Slow Llm Calls';
+    response: SlowLlmResponse;
   };
   'GET /api/v1/traces/{trace_id}': {
     summary: 'Get Trace Tree';
+    response: TraceTreeResponse;
   };
   'GET /api/v1/triggers': {
     summary: 'Get Trade Triggers';
+    response: TradeTriggersResponse;
   };
   'POST /api/v1/uploads': {
     summary: 'Upload Image';
+    response: UploadRefResponse;
   };
   'GET /api/v1/vix': {
     summary: 'Get Vix';
+    response: VixDataPoint[];
   };
   'POST /api/v1/webhooks/ingress': {
     summary: 'General Webhook Ingress';
+    response: WebhookIngressResponse;
   };
   'POST /api/v1/webhooks/tradingview': {
     summary: 'Tradingview Webhook';
+    response: WebhookIngressResponse;
   };
   'POST /api/v1/ws/ticket': {
     summary: 'Create Ws Ticket';
+    response: WsTicketResponse;
   };
   'GET /health': {
     summary: 'Health Check';
+    response: GatewayHealthResponse;
   };
   'POST /v1/chat/completions': {
     summary: 'Chat Completions';
+    response: ChatCompletionResponse;
   };
   'GET /v1/models': {
     summary: 'List Models';
+    response: GatewayModelsResponse;
   };
   'GET /v1/status': {
     summary: 'Health Check';
+    response: GatewayHealthResponse;
   };
   'POST /webhooks/ingress': {
     summary: 'General Webhook Ingress';
+    response: WebhookIngressResponse;
   };
   'POST /webhooks/tradingview': {
     summary: 'Tradingview Webhook';
+    response: WebhookIngressResponse;
   };
 }

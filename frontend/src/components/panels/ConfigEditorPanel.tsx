@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { ConfigDiffModal, type DiffItem } from './config/ConfigDiffModal';
 import { ConfigSection, type ConfigSectionType } from './config/ConfigSection';
-import type { StrategyProfilesResponse, StrategyProfileSpec } from '../../types/api';
+import type { StrategyProfilesResponse, StrategyProfileSpec } from '../../types/openapi';
 import YAML from 'yaml';
 
 export const ConfigEditorPanel: React.FC = () => {
@@ -100,7 +100,7 @@ export const ConfigEditorPanel: React.FC = () => {
   // Compute key-by-key differences between initial and current config
   const diffItems = useMemo(() => {
     const diffs: DiffItem[] = [];
-    const walk = (o1: any, o2: any, prefix = '') => {
+    const walk = (o1: Record<string, unknown>, o2: Record<string, unknown>, prefix = '') => {
       const keys = Array.from(new Set([...Object.keys(o1 || {}), ...Object.keys(o2 || {})]));
       for (const k of keys) {
         const p = prefix ? `${prefix}.${k}` : k;
@@ -115,7 +115,7 @@ export const ConfigEditorPanel: React.FC = () => {
           typeof v2 === 'object' && v2 !== null &&
           !Array.isArray(v1) && !Array.isArray(v2)
         ) {
-          walk(v1, v2, p);
+          walk(v1 as Record<string, unknown>, v2 as Record<string, unknown>, p);
         } else if (JSON.stringify(v1) !== JSON.stringify(v2)) {
           diffs.push({ path: p, oldVal: v1, newVal: v2 });
         }
@@ -127,10 +127,10 @@ export const ConfigEditorPanel: React.FC = () => {
 
   // Helper to get nested field value safely
   const getFieldValue = (path: string[], fallback: unknown = ''): unknown => {
-    let curr: any = config;
+    let curr: unknown = config;
     for (const key of path) {
-      if (curr === undefined || curr === null) return fallback;
-      curr = curr[key];
+      if (curr === undefined || curr === null || typeof curr !== 'object') return fallback;
+      curr = (curr as Record<string, unknown>)[key];
     }
     return curr !== undefined && curr !== null ? curr : fallback;
   };
@@ -198,10 +198,10 @@ export const ConfigEditorPanel: React.FC = () => {
             }
           }
           payload = parsed;
-        } catch (yamlErr: any) {
+        } catch (yamlErr: unknown) {
           setFeedback({
             type: 'error',
-            message: `Invalid YAML syntax: ${yamlErr.message}`,
+            message: `Invalid YAML syntax: ${yamlErr instanceof Error ? yamlErr.message : String(yamlErr)}`,
           });
           setShowDiffModal(false);
           setSaving(false);
@@ -222,10 +222,10 @@ export const ConfigEditorPanel: React.FC = () => {
         setInitialRawYaml(r.raw_yaml || '');
       });
       api.strategyProfiles().then(setProfilesInfo).catch(() => {});
-    } catch (err: any) {
+    } catch (err: unknown) {
       setFeedback({
         type: 'error',
-        message: `Failed to save settings: ${err.message || String(err)}`,
+        message: `Failed to save settings: ${err instanceof Error ? err.message : String(err)}`,
       });
       setShowDiffModal(false);
     } finally {
@@ -410,8 +410,8 @@ export const ConfigEditorPanel: React.FC = () => {
             if (typeof prof.auto_execute_min_confluence === 'number') {
               trading.auto_execute_min_confluence = prof.auto_execute_min_confluence;
             }
-            trading.asset_universe = [...prof.asset_universe];
-            trading.symbols = [...prof.asset_universe];
+            trading.asset_universe = [...(prof.asset_universe || [])];
+            trading.symbols = [...(prof.asset_universe || [])];
             trading.risk = { ...(trading.risk || {}), ...(prof.risk || {}) };
             const prevEdge = trading.edge_strategy && typeof trading.edge_strategy === 'object' ? trading.edge_strategy : {};
             const disabledExisting = Object.fromEntries(

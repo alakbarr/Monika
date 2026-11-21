@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from monika.application.services.observability_query_service import ObservabilityQueryService
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.schemas import McpMessageResponse, McpToolsResponse
 
 logger = logging.getLogger("TradingAgent.Dashboard.MCP")
 
@@ -47,7 +48,7 @@ def get_dispatcher() -> Any:
     return McpDispatcherRuntime.get()
 
 
-@mcp_router.get("/tools")
+@mcp_router.get("/tools", response_model=McpToolsResponse)
 @require_role(Role.OPERATOR)
 async def list_mcp_tools(request: Request):
     """List all MCP tools exposed by Monika."""
@@ -56,7 +57,7 @@ async def list_mcp_tools(request: Request):
     return JSONResponse(content={"tools": tools, "count": len(tools)})
 
 
-@mcp_router.get("/sse")
+@mcp_router.get("/sse", response_class=StreamingResponse)
 @require_role(Role.OPERATOR)
 async def mcp_sse_endpoint(request: Request):
     """Server-Sent Events (SSE) endpoint for standard MCP client connections."""
@@ -98,7 +99,7 @@ async def mcp_sse_endpoint(request: Request):
     )
 
 
-@mcp_router.post("/messages")
+@mcp_router.post("/messages", response_model=McpMessageResponse)
 @require_role(Role.ADMIN)
 async def mcp_post_message(request: Request, sessionId: Optional[str] = Query(None)):
     """Receives JSON-RPC requests from MCP clients and returns response."""

@@ -15,7 +15,8 @@ import type {
   YieldsResponse,
   FearGreedResponse,
   SentimentCompositeResponse,
-} from '../../types/api';
+  MarketStructureResponse,
+} from '../../types/openapi';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
 
 const BIAS_ICON: Record<string, React.ReactNode> = {
@@ -52,7 +53,7 @@ export const MarketDataPanel: React.FC = () => {
 
   // Technical Indicators & SMC Structure State (FASE 3B)
   const [indicators, setIndicators] = useState<Record<string, any> | null>(null);
-  const [structure, setStructure] = useState<import('../../types/api').MarketStructureResponse | null>(null);
+  const [structure, setStructure] = useState<MarketStructureResponse | null>(null);
   const [techLoading, setTechLoading] = useState(false);
 
   const handleSelectSymbol = useCallback(async (symbol: string) => {
@@ -127,7 +128,14 @@ export const MarketDataPanel: React.FC = () => {
   const vixS = latest ? vixSentiment(latest.close) : null;
 
   const watchlist = DEFAULT_SYMBOLS.map((item) => {
-    const live = marketQuotes?.[item.symbol] as any;
+    const live = marketQuotes?.[item.symbol] as {
+      price?: number;
+      bid?: number;
+      ask?: number;
+      spread?: number;
+      changePct?: number;
+      change_pct?: number;
+    } | undefined;
     if (!live || (!live.price && !live.bid)) {
       return {
         ...item,
@@ -174,14 +182,14 @@ export const MarketDataPanel: React.FC = () => {
       })
     : (brief?.structured?.key_upcoming_risks && brief.structured.key_upcoming_risks.length > 0)
     ? brief.structured.key_upcoming_risks.map((evt) => ({
-        time: evt.time || 'Upcoming',
+        time: String(evt.time || 'Upcoming'),
         currency: 'MACRO',
-        event: evt.event,
-        impact: evt.expected_impact || 'medium',
+        event: String(evt.event || ''),
+        impact: String(evt.expected_impact || 'medium').toLowerCase(),
         forecast: '—',
         previous: '—',
-        actual: null,
-        surprise: null,
+        actual: null as string | null,
+        surprise: null as number | null,
       }))
     : [];
 
@@ -351,7 +359,7 @@ export const MarketDataPanel: React.FC = () => {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
             <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}>Current VIX Level:</span>
-            {vixS && latest && (
+            {vixS && latest && latest.close != null && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span className="tabular-nums" style={{ fontSize: '18px', fontWeight: 800, color: vixS.color }}>
                   {latest.close.toFixed(2)}
@@ -475,7 +483,7 @@ export const MarketDataPanel: React.FC = () => {
                         structure.order_blocks.slice(0, 3).map((ob, i) => (
                           <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
                             <Badge variant={ob.direction === 'bullish' ? 'profit' : 'loss'} size="sm">
-                              {ob.direction.toUpperCase().replace(/_/g, ' ')}
+                              {(ob.direction || 'neutral').toUpperCase().replace(/_/g, ' ')}
                             </Badge>
                             <span className="tabular-nums">{ob.price_low?.toFixed(4)} - {ob.price_high?.toFixed(4)}</span>
                           </div>
@@ -514,7 +522,7 @@ export const MarketDataPanel: React.FC = () => {
                       {structure?.fair_value_gaps && structure.fair_value_gaps.length > 0 ? (
                         structure.fair_value_gaps.slice(0, 3).map((fvg, i) => (
                           <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
-                            <Badge variant="neutral" size="sm">{fvg.direction.replace(/_/g, ' ')}</Badge>
+                            <Badge variant="neutral" size="sm">{(fvg.direction || 'neutral').replace(/_/g, ' ')}</Badge>
                             <span className="tabular-nums">
                               {(fvg.gap_low ?? fvg.bottom_price)?.toFixed(4)} - {(fvg.gap_high ?? fvg.top_price)?.toFixed(4)}
                             </span>
@@ -654,30 +662,36 @@ export const MarketDataPanel: React.FC = () => {
       </div>
 
       {/* Structured Macro Intelligence Section */}
-      {(brief?.structured?.priced_in_assessment || brief?.structured?.contrarian_opportunities) && (
+      {Boolean(brief?.structured?.priced_in_assessment || brief?.structured?.contrarian_opportunities) && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
           {/* Priced-In Intelligence */}
-          {brief?.structured?.priced_in_assessment && (
+          {brief?.structured?.priced_in_assessment != null && (() => {
+            const pia = brief.structured.priced_in_assessment as {
+              dominant_driver?: string;
+              priced_in_score?: number;
+              sell_the_news_risk?: string;
+            };
+            return (
             <Card title="MACRO PRICED-IN ASSESSMENT" variant="blue">
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', color: 'var(--color-ink)' }}>
                 {typeof brief.structured.priced_in_assessment === 'object' ? (
                   <>
-                    {brief.structured.priced_in_assessment.dominant_driver && (
+                    {pia.dominant_driver && (
                       <div>
-                        <strong>Dominant Driver:</strong> {brief.structured.priced_in_assessment.dominant_driver}
+                        <strong>Dominant Driver:</strong> {pia.dominant_driver}
                       </div>
                     )}
-                    {brief.structured.priced_in_assessment.priced_in_score != null && (
+                    {pia.priced_in_score != null && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <strong>Priced-In Score:</strong>
-                        <Badge variant={brief.structured.priced_in_assessment.priced_in_score >= 8 ? 'error' : brief.structured.priced_in_assessment.priced_in_score >= 5 ? 'warn' : 'profit'}>
-                          {brief.structured.priced_in_assessment.priced_in_score} / 10
+                        <Badge variant={pia.priced_in_score >= 8 ? 'error' : pia.priced_in_score >= 5 ? 'warn' : 'profit'}>
+                          {pia.priced_in_score} / 10
                         </Badge>
                       </div>
                     )}
-                    {brief.structured.priced_in_assessment.sell_the_news_risk && (
+                    {pia.sell_the_news_risk && (
                       <div>
-                        <strong>Sell-The-News Risk:</strong> {brief.structured.priced_in_assessment.sell_the_news_risk}
+                        <strong>Sell-The-News Risk:</strong> {pia.sell_the_news_risk}
                       </div>
                     )}
                   </>
@@ -686,15 +700,18 @@ export const MarketDataPanel: React.FC = () => {
                 )}
               </div>
             </Card>
-          )}
+            );
+          })()}
 
           {/* Contrarian Opportunities */}
-          {brief?.structured?.contrarian_opportunities && (
+          {brief?.structured?.contrarian_opportunities != null && (
             <Card title="CONTRARIAN ASYMMETRY ALERTS" variant="coral">
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-                {Array.isArray(brief.structured.contrarian_opportunities) && brief.structured.contrarian_opportunities.map((opp: any, i: number) => (
+                {Array.isArray(brief.structured.contrarian_opportunities) && brief.structured.contrarian_opportunities.map((rawOpp: unknown, i: number) => {
+                  const opp = (rawOpp && typeof rawOpp === 'object' ? rawOpp : {}) as { asset?: string; opportunity?: string; rationale?: string; description?: string; summary?: string };
+                  return (
                   <div key={i} style={{ padding: '6px 8px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                    {typeof opp === 'object' ? (
+                    {typeof rawOpp === 'object' && rawOpp !== null ? (
                       <>
                         <div style={{ fontWeight: 800, color: 'var(--color-brass)' }}>{opp.asset || opp.opportunity || `Opportunity #${i + 1}`}</div>
                         <div style={{ color: 'var(--color-ink-soft)', marginTop: '2px' }}>
@@ -702,10 +719,11 @@ export const MarketDataPanel: React.FC = () => {
                         </div>
                       </>
                     ) : (
-                      <div style={{ color: 'var(--color-ink)' }}>{String(opp)}</div>
+                      <div style={{ color: 'var(--color-ink)' }}>{String(rawOpp)}</div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </Card>
           )}
@@ -824,19 +842,21 @@ export const MarketDataPanel: React.FC = () => {
 
             {/* US Treasury Benchmark Maturity Curve */}
             {(() => {
-              const allTreasuries = yields?.treasury_yields || [];
+              const allTreasuries = (yields?.treasury_yields || []) as Array<{ tenor?: string; yield_percent?: number | string }>;
               const benchmarkOrder = ['3M', '6M', '1Y', '2Y', '5Y', '7Y', '10Y', '20Y', '30Y'];
               const benchmarks = allTreasuries
-                .filter((t) => !t.tenor.includes('_'))
+                .filter((t) => !(t.tenor ?? '').includes('_'))
                 .sort((a, b) => {
-                  const idxA = benchmarkOrder.indexOf(a.tenor);
-                  const idxB = benchmarkOrder.indexOf(b.tenor);
+                  const ta = a.tenor ?? '';
+                  const tb = b.tenor ?? '';
+                  const idxA = benchmarkOrder.indexOf(ta);
+                  const idxB = benchmarkOrder.indexOf(tb);
                   if (idxA !== -1 && idxB !== -1) return idxA - idxB;
                   if (idxA !== -1) return -1;
                   if (idxB !== -1) return 1;
-                  return a.tenor.localeCompare(b.tenor);
+                  return ta.localeCompare(tb);
                 });
-              const inflationReal = allTreasuries.filter((t) => t.tenor.includes('_'));
+              const inflationReal = allTreasuries.filter((t) => (t.tenor ?? '').includes('_'));
 
               if (benchmarks.length === 0 && inflationReal.length === 0) {
                 return (
@@ -871,9 +891,9 @@ export const MarketDataPanel: React.FC = () => {
                           textAlign: 'center',
                         }}
                       >
-                        <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', fontWeight: 800 }}>{t.tenor}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', fontWeight: 800 }}>{t.tenor ?? '—'}</div>
                         <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '2px', color: 'var(--color-ink)' }}>
-                          {typeof t.yield_percent === 'number' ? `${t.yield_percent.toFixed(2)}%` : String(t.yield_percent)}
+                          {typeof t.yield_percent === 'number' ? `${t.yield_percent.toFixed(2)}%` : String(t.yield_percent ?? '—')}
                         </div>
                       </div>
                     ))}
@@ -883,11 +903,12 @@ export const MarketDataPanel: React.FC = () => {
                   {inflationReal.length > 0 && (
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       {inflationReal.map((t, idx) => {
-                        const cleanTenorName = t.tenor === '10Y_INFLATION'
+                        const tenorStr = t.tenor ?? '';
+                        const cleanTenorName = tenorStr === '10Y_INFLATION'
                           ? '10Y Breakeven Inflation'
-                          : t.tenor === '10Y_REAL'
+                          : tenorStr === '10Y_REAL'
                           ? '10Y Real TIPS Yield'
-                          : t.tenor.replace(/_/g, ' ');
+                          : tenorStr.replace(/_/g, ' ');
                         return (
                           <div
                             key={idx}
@@ -904,7 +925,7 @@ export const MarketDataPanel: React.FC = () => {
                           >
                             <span style={{ color: 'var(--color-ink-soft)', fontWeight: 600 }}>{cleanTenorName}:</span>
                             <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--color-ink)' }}>
-                              {typeof t.yield_percent === 'number' ? `${t.yield_percent.toFixed(2)}%` : String(t.yield_percent)}
+                              {typeof t.yield_percent === 'number' ? `${t.yield_percent.toFixed(2)}%` : String(t.yield_percent ?? '—')}
                             </span>
                           </div>
                         );
@@ -918,11 +939,11 @@ export const MarketDataPanel: React.FC = () => {
             {/* Global Sovereign Bonds Strip */}
             {yields?.global_bonds && yields.global_bonds.length > 0 && (
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', fontSize: '11px', color: 'var(--color-ink-soft)', paddingTop: '4px' }}>
-                {yields.global_bonds.map((b, idx) => (
+                {(yields.global_bonds as Array<{ country_tenor?: string; yield_percent?: number | string }>).map((b, idx) => (
                   <div key={idx} style={{ background: 'var(--color-paper)', padding: '4px 8px', border: '1px solid var(--color-rule)', borderRadius: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <strong style={{ color: 'var(--color-ink)' }}>{b.country_tenor.replace(/_/g, ' ')}:</strong>
+                    <strong style={{ color: 'var(--color-ink)' }}>{(b.country_tenor ?? '').replace(/_/g, ' ')}:</strong>
                     <span className="tabular-nums" style={{ color: 'var(--color-ink)' }}>
-                      {typeof b.yield_percent === 'number' ? `${b.yield_percent.toFixed(2)}%` : b.yield_percent}
+                      {typeof b.yield_percent === 'number' ? `${b.yield_percent.toFixed(2)}%` : String(b.yield_percent ?? '—')}
                     </span>
                   </div>
                 ))}
@@ -938,7 +959,10 @@ export const MarketDataPanel: React.FC = () => {
         <Card title="CME FEDWATCH & CENTRAL BANK POLICY EXPECTATIONS" variant="green">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '12px' }}>
             {(() => {
-              const fwItem = fedwatch?.fedwatch?.[0];
+              const fwItem = fedwatch?.fedwatch?.[0] as {
+                probabilities?: Record<string, unknown>;
+                meeting_date?: string;
+              } | undefined;
               if (!fwItem) {
                 return (
                   <div
@@ -957,27 +981,36 @@ export const MarketDataPanel: React.FC = () => {
                 );
               }
 
-              const fwRaw = (fwItem.probabilities || {}) as any;
-              const fedCBRate = fedwatch?.central_banks?.find((cb) => cb.bank?.toUpperCase() === 'FED')?.current_rate;
+              const fwRaw = (fwItem.probabilities || {}) as {
+                current_rate_ref?: number;
+                most_likely?: string;
+                probabilities?: Record<string, unknown>;
+                [key: string]: unknown;
+              };
+              const cbList = (fedwatch?.central_banks || []) as Array<{
+                bank?: string;
+                current_rate?: number | string;
+                prob_cut?: number;
+              }>;
+              const fedCBRate = cbList.find((cb) => cb.bank?.toUpperCase() === 'FED')?.current_rate;
 
               // Current Rate Ref calculation
-              let currentRateRef = typeof fwRaw?.current_rate_ref === 'number' ? fwRaw.current_rate_ref : null;
+              let currentRateRef = typeof fwRaw.current_rate_ref === 'number' ? fwRaw.current_rate_ref : null;
               if (currentRateRef != null && currentRateRef > 0 && currentRateRef < 1.0) {
                 currentRateRef = currentRateRef * 100;
               }
               if (!currentRateRef || currentRateRef <= 0) {
-                currentRateRef = fedCBRate || 4.0;
+                currentRateRef = typeof fedCBRate === 'number' ? fedCBRate : 4.0;
               }
 
-              const mostLikelyOutcome = fwRaw?.most_likely ? String(fwRaw.most_likely) : null;
+              const mostLikelyOutcome = fwRaw.most_likely ? String(fwRaw.most_likely) : null;
 
               // Extract inner target rate probabilities
               const rateBuckets: Array<{ bucket: string; label: string; prob: number; action?: string }> = [];
-              const rawProbsMap = (fwRaw?.probabilities && typeof fwRaw.probabilities === 'object')
-                ? fwRaw.probabilities
-                : typeof fwRaw === 'object' && !('current_rate_ref' in fwRaw)
-                ? fwRaw
-                : {};
+              const rawProbsMap: Record<string, unknown> =
+                fwRaw.probabilities && typeof fwRaw.probabilities === 'object'
+                  ? fwRaw.probabilities
+                  : fwRaw;
 
               Object.entries(rawProbsMap).forEach(([k, v]) => {
                 if (k === 'current_rate_ref' || k === 'most_likely' || k === 'probabilities') return;
@@ -987,7 +1020,7 @@ export const MarketDataPanel: React.FC = () => {
                 if (typeof v === 'number') {
                   prob = v;
                 } else if (v && typeof v === 'object') {
-                  const vObj = v as any;
+                  const vObj = v as { probability?: number; action?: string };
                   if (typeof vObj.probability === 'number') prob = vObj.probability;
                   if (typeof vObj.action === 'string') action = vObj.action;
                 }
@@ -1099,11 +1132,11 @@ export const MarketDataPanel: React.FC = () => {
             {/* Central Bank Policy Rates */}
             {fedwatch?.central_banks && fedwatch.central_banks.length > 0 ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px', textAlign: 'center' }}>
-                {fedwatch.central_banks.slice(0, 5).map((cb, idx) => (
+                {(fedwatch.central_banks as Array<{ bank?: string; current_rate?: number | string; prob_cut?: number }>).slice(0, 5).map((cb, idx) => (
                   <div key={idx} style={{ background: 'var(--color-paper)', padding: '6px', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                    <div style={{ fontWeight: 800, fontSize: '11px', color: 'var(--color-ink)' }}>{cb.bank}</div>
+                    <div style={{ fontWeight: 800, fontSize: '11px', color: 'var(--color-ink)' }}>{cb.bank ?? '—'}</div>
                     <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700, marginTop: '2px' }}>
-                      {typeof cb.current_rate === 'number' ? `${cb.current_rate.toFixed(2)}%` : cb.current_rate}
+                      {typeof cb.current_rate === 'number' ? `${cb.current_rate.toFixed(2)}%` : String(cb.current_rate ?? '—')}
                     </div>
                     <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
                       Cut: {typeof cb.prob_cut === 'number' ? `${cb.prob_cut.toFixed(0)}%` : '—'}
@@ -1134,19 +1167,21 @@ export const MarketDataPanel: React.FC = () => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '11px' }}>
             {/* Retail Positioning */}
             {(() => {
-              const btcLong = sentimentComp?.crypto?.ratios?.BTCUSDT?.long_percent
-                ?? sentimentComp?.crypto?.ratios?.BTCUSDT?.long_pct;
-              const btcShort = sentimentComp?.crypto?.ratios?.BTCUSDT?.short_percent
-                ?? sentimentComp?.crypto?.ratios?.BTCUSDT?.short_pct;
+              interface RatioPair { long_percent?: number; long_pct?: number; short_percent?: number; short_pct?: number }
+              const cryptoObj = sentimentComp?.crypto as { ratios?: Record<string, RatioPair> } | undefined;
+              const fxssiObj = sentimentComp?.forex_fxssi as { ratios?: Record<string, RatioPair>; EURUSD?: RatioPair } | undefined;
+              const myfxObj = sentimentComp?.forex_myfxbook as { ratios?: Record<string, RatioPair> } | undefined;
+              const btcLong = cryptoObj?.ratios?.BTCUSDT?.long_percent ?? cryptoObj?.ratios?.BTCUSDT?.long_pct;
+              const btcShort = cryptoObj?.ratios?.BTCUSDT?.short_percent ?? cryptoObj?.ratios?.BTCUSDT?.short_pct;
 
-              const eurusdLong = sentimentComp?.forex_fxssi?.ratios?.EURUSD?.long_percent
-                ?? sentimentComp?.forex_fxssi?.EURUSD?.long_percent
-                ?? sentimentComp?.forex_fxssi?.EURUSD?.long_pct
-                ?? sentimentComp?.forex_myfxbook?.ratios?.EURUSD?.long_percent;
-              const eurusdShort = sentimentComp?.forex_fxssi?.ratios?.EURUSD?.short_percent
-                ?? sentimentComp?.forex_fxssi?.EURUSD?.short_percent
-                ?? sentimentComp?.forex_fxssi?.EURUSD?.short_pct
-                ?? sentimentComp?.forex_myfxbook?.ratios?.EURUSD?.short_percent;
+              const eurusdLong = fxssiObj?.ratios?.EURUSD?.long_percent
+                ?? fxssiObj?.EURUSD?.long_percent
+                ?? fxssiObj?.EURUSD?.long_pct
+                ?? myfxObj?.ratios?.EURUSD?.long_percent;
+              const eurusdShort = fxssiObj?.ratios?.EURUSD?.short_percent
+                ?? fxssiObj?.EURUSD?.short_percent
+                ?? fxssiObj?.EURUSD?.short_pct
+                ?? myfxObj?.ratios?.EURUSD?.short_percent;
 
               return (
                 <div style={{ background: 'var(--color-paper)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
@@ -1207,14 +1242,17 @@ export const MarketDataPanel: React.FC = () => {
               </div>
               {sentimentComp?.institutional_cot && sentimentComp.institutional_cot.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                  {sentimentComp.institutional_cot.slice(0, 3).map((cot, idx) => (
+                  {sentimentComp.institutional_cot.slice(0, 3).map((cot, idx) => {
+                    const netPos = cot.net_position ?? 0;
+                    return (
                     <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
                       <span style={{ color: 'var(--color-ink-soft)' }}>Market {cot.market_code.replace(/_/g, ' ')}:</span>
-                      <span style={{ color: cot.net_position >= 0 ? 'var(--color-profit)' : 'var(--color-loss)', fontWeight: 700 }}>
-                        {cot.net_position >= 0 ? '+' : ''}{cot.net_position.toLocaleString()} contracts
+                      <span style={{ color: netPos >= 0 ? 'var(--color-profit)' : 'var(--color-loss)', fontWeight: 700 }}>
+                        {netPos >= 0 ? '+' : ''}{netPos.toLocaleString()} contracts
                       </span>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>

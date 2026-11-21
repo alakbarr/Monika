@@ -496,7 +496,8 @@ class DashboardAnalysisService:
                         "rationale": (a.rationale or "")[:200] if a else None,
                     }
                 )
-            return {"total": len(items), "items": items}
+            executed_count = sum(1 for item in items if str(item.get("status") or "").lower() == "executed")
+            return {"total": len(items), "executed_count": executed_count, "items": items}
 
     @staticmethod
     async def get_trade_triggers(

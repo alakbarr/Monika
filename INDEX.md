@@ -1095,6 +1095,24 @@
     - `__init__(window_seconds: float, max_messages: int, similarity_threshold: float, ...) -> None`
     - `check_and_record(platform: str, chat_id: str, sender_id: str, ...) -> Tuple[bool, Optional[str]]` - *Evaluate whether an incoming message is part of an automated loop.*
 
+#### `live_event_hub.py` - *Framework-neutral live event hub shared by Dashboard, Telegram, and Application services.*
+- **Path**: [`src/monika/core/streaming/live_event_hub.py`](src/monika/core/streaming/live_event_hub.py)
+- **Classes**:
+  - `class StreamSequenceManager`: Manages monotonic sequence counter and ring buffer for live websocket stream events.
+    - `get_seq() -> int`
+    - `next_seq() -> int`
+    - `record_event(message: dict[str, Any]) -> dict[str, Any]`
+    - `get_events_since(since_seq: int) -> List[dict[str, Any]]`
+    - `reset() -> None`
+- **Top-Level Functions**:
+  - `get_current_stream_seq() -> int`: Return latest monotonic WebSocket event sequence number.
+  - `get_buffered_events_since(since_seq: int) -> List[dict[str, Any]]`: Retrieve buffered events strictly newer than since_seq for reconnect replay.
+  - `record_stream_event(message: dict[str, Any]) -> dict[str, Any]`: Stamp message with monotonic seq and as_of_seq and append to ring buffer.
+  - `async broadcast_live_event(event_type: str, payload: dict[str, Any]) -> None`: Broadcast an event to all connected dashboard live-feed WebSockets non-blockingly.
+
+#### `markup_sanitizer.py` - *Canonical omnichannel markup sanitizer re-exporting Telegram-safe HTML*
+- **Path**: [`src/monika/core/streaming/markup_sanitizer.py`](src/monika/core/streaming/markup_sanitizer.py)
+
 #### `message_debouncer.py`
 - **Path**: [`src/monika/core/streaming/message_debouncer.py`](src/monika/core/streaming/message_debouncer.py)
 - **Classes**:
@@ -1102,6 +1120,18 @@
     - `__init__(window_s: float, max_batch_chars: int) -> None`
     - `async submit(key: str, message: str, handler: Callable[[str], Awaitable[T]]) -> T` - *Submit incoming text for coalescing; slash commands execute immediately.*
     - `async shutdown() -> None` - *Cancel all pending debounce timers and futures cleanly.*
+
+#### `omnichannel_streamer.py` - *Omnichannel Adaptive Stream Consumer with 3-Strikes Flood Fallback.*
+- **Path**: [`src/monika/core/streaming/omnichannel_streamer.py`](src/monika/core/streaming/omnichannel_streamer.py)
+- **Classes**:
+  - `class OmnichannelStreamer`: Adaptive live-stream consumer with:
+    - `__init__(send_message_fn: Callable[[str], Coroutine[Any, Any, Any]], edit_message_fn: Optional[Callable[[Any, str], Coroutine[Any, Any, Any]]], initial_interval: float, ...)`
+    - `is_fallback_tail_only() -> bool`
+    - `async feed_token(token: str) -> None` - *Process an incoming token from the streaming generator.*
+    - `async finish() -> str` - *Finalizes streaming, removes cursor, and commits clean text to message.*
+- **Top-Level Functions**:
+  - `scrub_thinking_tokens(text: str) -> Tuple[str, str]`: Separates internal thinking tokens (<think>...</think> or <thought>...</thought>)
+  - `balance_code_fences(text: str) -> str`: Balances unclosed markdown code blocks for partial streaming message previews.
 
 #### `sanitizer.py` - *Text Sanitizer and Unicode/Emoji Stripper.*
 - **Path**: [`src/monika/core/streaming/sanitizer.py`](src/monika/core/streaming/sanitizer.py)
@@ -10818,6 +10848,21 @@
 #### `__init__.py` - *Monika Application Service Layer.*
 - **Path**: [`src/monika/application/services/__init__.py`](src/monika/application/services/__init__.py)
 
+#### `acp_service.py` - *Agent Client Protocol (ACP) Service.*
+- **Path**: [`src/monika/application/services/acp_service.py`](src/monika/application/services/acp_service.py)
+- **Classes**:
+  - `class AcpServer`: Hardened JSON-RPC 2.0 stdio protocol server for editor integration.
+    - `__init__(agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]], unified_loop: Optional[Any], settings: Optional[Dict[str, Any]]) -> None`
+    - `shutdown() -> None`
+    - `send_response(request_id: Any, result: Any, error: Optional[Dict[str, Any]]) -> None` - *Emits a formatted JSON-RPC response to stdout safely under _stdout_lock.*
+    - `send_notification(method: str, params: Any) -> None` - *Emits an asynchronous JSON-RPC notification to stdout safely under _stdout_lock.*
+    - `send_request(method: str, params: Any) -> str` - *Emits an outbound JSON-RPC request to editor client and returns request id.*
+    - `handle_message(raw_line: str) -> None` - *Parses and dispatches a JSON-RPC message from editor.*
+    - `request_permission(session_id: str, tool_name: str, tool_args: Dict[str, Any], ...) -> bool`
+    - `run_stdio_loop() -> None`
+- **Top-Level Functions**:
+  - `run_acp_stdio() -> int`: Entrypoint for `monika acp` stdio JSON-RPC 2.0 server.
+
 #### `agent_runtime_service.py`
 - **Path**: [`src/monika/application/services/agent_runtime_service.py`](src/monika/application/services/agent_runtime_service.py)
 - **Classes**:
@@ -10826,6 +10871,51 @@
     - `create_acp_default_loop(settings: Optional[Dict[str, Any]]) -> UnifiedAgentLoop`
     - `async run_acp_turn() -> str`
     - `async run_gateway_unified_turn() -> tuple[str, Dict[str, int]]` - *Execute a gateway OpenAI chat-completions turn cleanly inside application layer.*
+
+#### `backtest_service.py` - *Application facade for Backtest management, historical queries, and execution.*
+- **Path**: [`src/monika/application/services/backtest_service.py`](src/monika/application/services/backtest_service.py)
+- **Classes**:
+  - `class BacktestService`: Encapsulates BacktestRun/BacktestTrade queries and background engine runs.
+    - `async list_runs() -> Dict[str, Any]`
+    - `async get_run_details() -> Optional[Dict[str, Any]]`
+    - `async execute_backtest() -> Optional[int]`
+
+#### `benchmark_query_service.py` - *Application facade for LLM Benchmark suite queries, model matrices, and runs.*
+- **Path**: [`src/monika/application/services/benchmark_query_service.py`](src/monika/application/services/benchmark_query_service.py)
+- **Classes**:
+  - `class BenchmarkQueryService`: Consolidates Benchmark DB queries, model registry lookups, and async execution.
+    - `list_tasks() -> Dict[str, Any]`
+    - `list_models() -> Dict[str, Any]`
+    - `get_candidate_models_and_tiers() -> Dict[str, Any]`
+    - `async list_runs() -> Dict[str, Any]`
+    - `async get_run_detail() -> Optional[Dict[str, Any]]`
+    - `async compare_task() -> Dict[str, Any]`
+    - `async get_quadrant() -> Dict[str, Any]`
+    - `async get_leaderboard() -> Dict[str, Any]`
+    - `prepare_run_params() -> Dict[str, Any]`
+    - `async execute_benchmark() -> None`
+
+#### `cli_runtime_service.py` - *Application runtime facade for CLI commands, TUI dashboard data sync, and setup wizard.*
+- **Path**: [`src/monika/application/services/cli_runtime_service.py`](src/monika/application/services/cli_runtime_service.py)
+- **Classes**:
+  - `class CliRuntimeService`: Encapsulates DB, benchmark, auth, and runtime queries for CLI & TUI interfaces.
+    - `async create_db_backup(settings: Dict[str, Any]) -> Dict[str, Any]`
+    - `async log_activity(category: str, description: str, actor: str) -> None`
+    - `async inject_tui_steer(message: str, mode: str) -> None`
+    - `async get_cli_sessions() -> List[Dict[str, Any]]`
+    - `async get_cli_logs() -> List[Dict[str, Any]]`
+    - `async get_tui_active_sessions_summary(limit: int) -> List[Dict[str, Any]]`
+    - `async get_daemon_status_snapshot() -> Dict[str, Any]`
+    - `async get_tui_db_snapshot(settings: Dict[str, Any]) -> Dict[str, Any]`
+    - `get_context_tracker_summary() -> Optional[Dict[str, Any]]`
+    - `async get_latest_benchmark_results(run_id: Optional[int]) -> Dict[str, Any]`
+    - `async get_benchmark_runs(limit: int) -> List[Dict[str, Any]]`
+    - `get_auth_module() -> Any`
+    - `get_telegram_notifier_class() -> Any`
+    - `async check_paper_graduation(settings_updates: Dict[str, Any]) -> tuple[bool, str]`
+    - `async pause_trading() -> None`
+    - `async emergency_kill() -> None`
+    - `async resume_trading() -> None`
 
 #### `config_management_service.py`
 - **Path**: [`src/monika/application/services/config_management_service.py`](src/monika/application/services/config_management_service.py)
@@ -10840,6 +10930,78 @@
     - `async set_trading_mode() -> Dict[str, Any]` - *Switch trading execution mode ('paper' or 'live') through the graduation gate.*
 - **Top-Level Functions**:
   - `is_paper_mode_enabled(settings: Optional[Dict[str, Any]]) -> bool`: Resolve canonical paper_trading.enabled state (fail-closed -> True).
+
+#### `dashboard_analysis_service.py` - *Application facade for Analysis History, Decision Dossier, Debate Outcomes, MT5 Signals & Triggers.*
+- **Path**: [`src/monika/application/services/dashboard_analysis_service.py`](src/monika/application/services/dashboard_analysis_service.py)
+- **Classes**:
+  - `class DashboardAnalysisService`: Consolidates SQLAlchemy queries for Analysis, Dossier, Distribution, Debate, Signals, and Triggers.
+    - `async get_analysis() -> List[Dict[str, Any]]`
+    - `async get_decision_dossier() -> Optional[Dict[str, Any]]`
+    - `async get_decision_distribution() -> Dict[str, Any]`
+    - `async get_debate_outcomes() -> Dict[str, Any]`
+    - `async get_mt5_signals() -> Dict[str, Any]`
+    - `async get_trade_triggers() -> Dict[str, Any]`
+
+#### `dashboard_query_service.py` - *Application facade for System Health, Diagnostics, Overview, Activity, and Edge Metrics.*
+- **Path**: [`src/monika/application/services/dashboard_query_service.py`](src/monika/application/services/dashboard_query_service.py)
+- **Classes**:
+  - `class DashboardQueryService`: Encapsulates DB, telemetry, and MT5 health queries for Dashboard system & overview routes.
+    - `async record_activity() -> None`
+    - `async get_health() -> Dict[str, Any]`
+    - `async get_health_diagnostics() -> Dict[str, Any]`
+    - `async get_gemini_quota_summary() -> Dict[str, Any]`
+    - `async get_vix_history() -> List[Dict[str, Any]]`
+    - `async get_latest_brief() -> Dict[str, Any]`
+    - `async get_overview() -> Dict[str, Any]`
+    - `async get_paper_trading_stats() -> Dict[str, Any]`
+    - `async get_activity() -> List[Dict[str, Any]]`
+    - `async get_factor_analysis() -> Dict[str, Any]`
+    - `async get_edge_metrics() -> Dict[str, Any]`
+    - `async get_analysis_quality_realtime() -> Dict[str, Any]`
+    - `async get_ssvp_health() -> Dict[str, Any]`
+- **Top-Level Functions**:
+  - `parse_iso_datetime(val: Any) -> Optional[datetime]`: Parse raw string, date, or datetime from DB into a UTC-aware datetime object.
+
+#### `dashboard_trading_service.py` - *Application facade for Dashboard Trading, Positions, Orders, Risk & Operator Actions.*
+- **Path**: [`src/monika/application/services/dashboard_trading_service.py`](src/monika/application/services/dashboard_trading_service.py)
+- **Classes**:
+  - `class DashboardTradingService`: Encapsulates DB, PositionRepository, TradingService, and RiskGate calls for Dashboard routes.
+    - `async get_positions() -> List[Dict[str, Any]]`
+    - `async close_position() -> tuple[int, Dict[str, Any]]`
+    - `async breakeven_position() -> tuple[int, Dict[str, Any]]`
+    - `async bulk_breakeven() -> Any`
+    - `async set_trailing_override() -> bool`
+    - `async close_batch() -> tuple[int, Dict[str, Any]]`
+    - `async modify_position() -> tuple[int, Dict[str, Any]]`
+    - `async get_orders() -> List[Dict[str, Any]]`
+    - `async preview_manual_order() -> Dict[str, Any]`
+    - `async submit_manual_order() -> Any`
+    - `async get_risk() -> Dict[str, Any]`
+    - `async get_risk_scorecard() -> Dict[str, Any]`
+    - `async get_risk_correlation_matrix() -> Dict[str, Any]`
+    - `async record_tactical_directive() -> datetime`
+    - `async unsuspend_symbols() -> List[str]`
+    - `async approve_trade() -> tuple[int, Dict[str, Any]]`
+
+#### `intelligence_query_service.py` - *Application facade for Market Intelligence, Calendar, COT, News, Skills & Tearsheet.*
+- **Path**: [`src/monika/application/services/intelligence_query_service.py`](src/monika/application/services/intelligence_query_service.py)
+- **Classes**:
+  - `class IntelligenceQueryService`: Encapsulates all SQLAlchemy & infrastructure queries for /calendar, /news, /market, /skills, /tearsheet.
+    - `async get_calendar_events() -> List[Dict[str, Any]]`
+    - `async get_upcoming_events() -> List[Dict[str, Any]]`
+    - `async get_cot_reports() -> List[Dict[str, Any]]`
+    - `async get_classified_news() -> List[Dict[str, Any]]`
+    - `async get_aggregated_sentiment() -> Dict[str, Any]`
+    - `async get_latest_tearsheet() -> Dict[str, Any]`
+    - `async get_market_fedwatch() -> Dict[str, Any]`
+    - `async get_market_yields() -> Dict[str, Any]`
+    - `async get_market_fear_greed() -> Dict[str, Any]`
+    - `async get_market_sentiment_composite() -> Dict[str, Any]`
+    - `async get_crystallized_skills() -> Dict[str, Any]`
+    - `async get_skill_stats(clean_name: str) -> Dict[str, Any]`
+    - `async curate_crystallized_skills() -> Dict[str, Any]`
+    - `async deprecate_crystallized_skill(clean_name: str, reason: str) -> Dict[str, Any]`
+    - `async crystallize_skills_now(symbol: Optional[str]) -> Dict[str, Any]`
 
 #### `log_stream_service.py`
 - **Path**: [`src/monika/application/services/log_stream_service.py`](src/monika/application/services/log_stream_service.py)
@@ -10897,12 +11059,98 @@
     - `async analyze_all(symbols: list[str], timeframes: list[str]) -> dict[str, dict[str, int]]` - *Menjalankan analisis untuk kumpulan symbol dan timeframe.*
     - `async get_structure_snapshot(symbol: str, timeframe: str, as_of: Optional[datetime]) -> dict` - *Snapshot ringkas struktur pasar (Swings, S/R, FVG, dll).*
 
+#### `market_workspace_service.py` - *Application facade for Market Data, Technical Indicators, SMC, and Chart Workspace.*
+- **Path**: [`src/monika/application/services/market_workspace_service.py`](src/monika/application/services/market_workspace_service.py)
+- **Classes**:
+  - `class MarketWorkspaceService`: Unified Market Data, Indicators, SMC, and Chart Workspace Application Service.
+    - `is_valid_timeframe(tf: str) -> bool`
+    - `supported_timeframes() -> List[str]`
+    - `async get_technical_indicators_snapshot(symbol: str, timeframe: str) -> Dict[str, Any]`
+    - `async get_market_structure_levels(symbol: str, timeframe: str) -> Dict[str, Any]`
+    - `async get_market_candles(symbol: str, timeframe: str, count: int) -> Dict[str, Any]`
+    - `async get_chart_config_bundle() -> Dict[str, Any]`
+    - `async save_chart_config() -> Dict[str, Any]`
+    - `async delete_chart_config(symbol: str) -> Dict[str, Any]`
+    - `async get_chart_workspace() -> Dict[str, Any]`
+
+#### `memory_query_service.py` - *Application facade for Memory Browsing (Reflections, Lessons, Playbooks, Search).*
+- **Path**: [`src/monika/application/services/memory_query_service.py`](src/monika/application/services/memory_query_service.py)
+- **Classes**:
+  - `class MemoryQueryService`: Consolidates SQLAlchemy memory queries and PlaybookLedger operations.
+    - `async get_reflections() -> List[Dict[str, Any]]`
+    - `async get_lessons() -> List[Dict[str, Any]]`
+    - `async get_playbooks() -> List[Dict[str, Any]]`
+    - `async search_memory() -> Dict[str, Any]`
+    - `get_playbook_history(name: str) -> List[Dict[str, Any]]`
+    - `rollback_playbook(name: str, target_hash: Optional[str]) -> bool`
+
+#### `observability_query_service.py` - *Application facade for Observability, Traces, Playbook Tree, Tokens, and MCP Runtime.*
+- **Path**: [`src/monika/application/services/observability_query_service.py`](src/monika/application/services/observability_query_service.py)
+- **Classes**:
+  - `class ObservabilityQueryService`: Encapsulates observability DB/infrastructure queries and MCP runtime singleton.
+    - `get_mcp_dispatcher() -> Any`
+    - `reset_mcp_dispatcher() -> None`
+    - `get_context_tracker_summary() -> Dict[str, Any]`
+    - `async get_playbook_tree() -> Dict[str, Any]`
+    - `async get_prompt_cache_metrics() -> Dict[str, Any]`
+    - `async get_decision_quality_and_behavioral() -> Dict[str, Any]`
+
+#### `onboarding_service.py` - *Application facade for DB lifecycle, onboarding wizard, startup recovery, and sidecars.*
+- **Path**: [`src/monika/application/services/onboarding_service.py`](src/monika/application/services/onboarding_service.py)
+- **Classes**:
+  - `class OnboardingService`: Encapsulates infrastructure DB lifecycle, MT5 probing, web/CLI setup, and sidecar startup.
+    - `get_session() -> Any`
+    - `async get_db() -> AsyncGenerator[Any, None]`
+    - `get_async_session_factory() -> Any`
+    - `get_write_session() -> Any`
+    - `async init_db() -> None`
+    - `async close_db() -> None`
+    - `get_database_models() -> Any`
+    - `get_pty_bridge_manager() -> Any`
+    - `get_database_module() -> Any`
+    - `async run_dashboard_startup_recovery() -> None` - *Non-blocking TurnJournal and RepairLedger recovery on API startup.*
+    - `build_sqlite_url(db_file: Path) -> str`
+    - `async test_database_connectivity(db_url: str) -> Optional[str]` - *Verify async SQLAlchemy connectivity (`SELECT 1`). Returns None on success, else error text.*
+    - `async run_alembic_upgrade(repo_root: Optional[Path]) -> tuple[bool, str]` - *Execute `python -m alembic upgrade head` asynchronously without blocking the event loop.*
+    - `run_alembic_upgrade_sync(repo_root: Optional[Path]) -> tuple[bool, str]` - *Synchronous alembic upgrade helper for interactive CLI setup.*
+    - `probe_mt5_connection(account: str, password: str, server: str, ...) -> Dict[str, Any]` - *Probe MT5 terminal connectivity and return structured diagnostics.*
+    - `detect_available_profiles() -> Dict[str, bool]`
+    - `async submit_web_setup(data: Dict[str, Any]) -> Dict[str, Any]` - *Persist Web Onboarding configuration safely through ConfigManagementService.*
+    - `configure_daemon_rate_limiters(settings: Dict[str, Any]) -> None`
+    - `configure_alembic_logging() -> None`
+    - `async ensure_daemon_sidecars(settings: Dict[str, Any]) -> None`
+    - `async run_mcp_stdio(settings: Dict[str, Any]) -> None`
+    - `get_mcp_dispatcher_class() -> Any`
+    - `create_telegram_notifier() -> Any`
+    - `build_trading_agent() -> Any`
+    - `async run_startup_checks(settings: Dict[str, Any]) -> bool`
+
 #### `order_flow_service.py` - *Order Flow Application Service.*
 - **Path**: [`src/monika/application/services/order_flow_service.py`](src/monika/application/services/order_flow_service.py)
 - **Classes**:
   - `class OrderFlowService`: Application Service for Order Flow querying and execution.
     - `async analyze_order_flow(session: Any, symbol: str, lookback: int, ...) -> OrderFlowSnapshot` - *Compute OrderFlowSnapshot from live DOM L2 if supported, else DB/in-memory Lee-Ready CVD.*
     - `async fetch_latest_order_flow(session: Any, symbol: str, as_of: Optional[Any]) -> OrderFlowSnapshot` - *Fetch latest point-in-time OrderFlowSnapshot from DB or compute on-the-fly.*
+
+#### `pairing_service.py` - *Production Paired DM Authorization & Direct Message Security Service.*
+- **Path**: [`src/monika/application/services/pairing_service.py`](src/monika/application/services/pairing_service.py)
+- **Classes**:
+  - `class PairedUserRecord`: Record of a verified and authorized user for a specific platform.
+  - `class ActivePairingRequest`: In-memory active OTP challenge waiting for user input.
+  - `class PairingManager`: Manages user authorization via secure out-of-band console OTP pairing.
+    - `get_instance(store_path: str) -> PairingManager`
+    - `reset() -> None`
+    - `__init__(store_path: str)`
+    - `is_user_paired(platform: str, user_id: str) -> bool`
+    - `get_paired_user(platform: str, user_id: str) -> Optional[PairedUserRecord]`
+    - `generate_otp_code() -> str`
+    - `create_pairing_request(platform: str, user_id: str, username: Optional[str], ...) -> Tuple[str, str]` - *Creates an active OTP challenge with rate limiting & out-of-band local file output.*
+    - `verify_pairing_code(platform: str, user_id: str, input_code: str) -> Tuple[bool, str]`
+    - `unpair_user(platform: str, user_id: str) -> bool`
+    - `list_paired_users(platform: Optional[str]) -> List[PairedUserRecord]`
+- **Top-Level Functions**:
+  - `get_pairing_manager(store_path: str) -> PairingManager`: Returns global singleton PairingManager.
+  - `reset_pairing_manager() -> None`: Resets global singleton for testing purposes.
 
 #### `portfolio_service.py` - *Portfolio & Position Application Service.*
 - **Path**: [`src/monika/application/services/portfolio_service.py`](src/monika/application/services/portfolio_service.py)
@@ -10931,6 +11179,14 @@
 - **Top-Level Functions**:
   - `latch_disk_kill_flag(reason: str, actor: str) -> tuple[bool, bool]`: Step 1 (<5ms): Arm in-memory ESTOP and atomically write+fsync ``data/kill_switch.flag``.
 
+#### `session_history_service.py` - *Application facade for conversation session history (single-SQL ROW_NUMBER, zero N+1).*
+- **Path**: [`src/monika/application/services/session_history_service.py`](src/monika/application/services/session_history_service.py)
+- **Classes**:
+  - `class SessionHistoryService`: Unified session browser and transcript service across Dashboard, CLI, TUI, and Telegram.
+    - `async list_sessions() -> List[Dict[str, Any]]` - *Return recent conversation sessions with latest message in ONE SQL query.*
+    - `async get_session_messages() -> List[Dict[str, Any]]`
+    - `async list_tui_active_sessions() -> List[Dict[str, Any]]`
+
 #### `system_status_service.py` - *System Status Application Service.*
 - **Path**: [`src/monika/application/services/system_status_service.py`](src/monika/application/services/system_status_service.py)
 - **Classes**:
@@ -10953,6 +11209,78 @@
     - `async compute_multi_tf_workspace_summary(symbol: str, workspace_config: Optional[dict[str, Any]], timeframes: tuple[str, ...]) -> dict[str, Any]` - *Compute multi-timeframe workspace alignment, merged declared figures, and confluence summary.*
     - `async get_latest(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict]` - *Mengambil metrik indikator terbaru untuk suatu symbol/timeframe (Hot cache first).*
     - `async get_snapshot(symbol: str, timeframe: str, series_depth: int, ...) -> dict` - *Mengambil semua nilai indikator pada timestamp terkini dengan konteks delta, arah,*
+
+#### `telegram_command_service.py` - *Application facade for Telegram bot commands, callbacks, admin tools, and market charts.*
+- **Path**: [`src/monika/application/services/telegram_command_service.py`](src/monika/application/services/telegram_command_service.py)
+- **Classes**:
+  - `class TelegramCommandService`: Encapsulates DB, RiskGate, Broker, and Memory operations for Telegram command handlers.
+    - `async get_cost_report(settings: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]`
+    - `async get_calibration_lines(settings: Dict[str, Any]) -> List[str]`
+    - `async get_edge_assessment() -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]`
+    - `async get_open_positions() -> List[Any]`
+    - `async run_debate(symbol: str, settings: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_audit_trail(ticket: Optional[int]) -> Dict[str, Any]`
+    - `async get_tearsheet_trades(days: int) -> List[Any]`
+    - `async set_trailing_override() -> Dict[str, Any]`
+    - `get_broker_pending_orders() -> List[Dict[str, Any]]`
+    - `async pause_trading() -> None`
+    - `async resume_trading() -> None`
+    - `async get_suspended_symbols(settings: Dict[str, Any]) -> List[str]`
+    - `async suspend_symbol() -> Dict[str, Any]`
+    - `async unsuspend_symbol() -> bool`
+    - `async unsuspend_all() -> List[str]`
+    - `async compute_partial_close_volume() -> Tuple[bool, Any]`
+    - `async apply_risk_override() -> Dict[str, Any]`
+    - `async reject_trade_proposal(analysis_id_str: str) -> None`
+    - `async trigger_emergency_kill_callback(execution_service: Any) -> Any`
+    - `async record_system_activity(category: str, description: str, actor: str) -> None`
+    - `get_runtime_model_registry() -> Any`
+    - `async execute_voice_approved_analysis() -> Any`
+    - `async simulate_counterfactual(trade_id: int, sl_delta: float, tp_delta: float) -> Dict[str, Any]`
+    - `async export_user_chat(user_id: str, limit: int) -> List[Dict[str, str]]`
+    - `async undo_user_chat(user_id: str) -> int`
+    - `async create_db_backup(settings: Dict[str, Any]) -> Dict[str, Any]`
+    - `async search_memory_reflections(query: str) -> List[Any]`
+    - `async get_playbook_attributions(limit: int) -> List[Any]`
+    - `async get_weekly_macro_summary(days: int, curr: Optional[str], settings: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_ohlcv_and_smc_data(sym: str, tf: str) -> Dict[str, Any]`
+    - `async get_active_market_intel() -> List[Any]`
+    - `async archive_market_intel(intel_id: int, user_id_str: str) -> str`
+    - `async get_regime_snapshot(symbol: str, settings: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_upcoming_calendar_36h(currency: Optional[str]) -> List[Any]`
+
+#### `telegram_query_service.py` - *Application query facade for Telegram bot formatters, telemetry slips, and voice providers.*
+- **Path**: [`src/monika/application/services/telegram_query_service.py`](src/monika/application/services/telegram_query_service.py)
+- **Classes**:
+  - `class TelegramQueryService`: Encapsulates read-only DB and infrastructure queries for Telegram formatters and voice.
+    - `resolve_voice_client_and_keys(settings: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_stats_data() -> Tuple[Dict[str, Any], Any]`
+    - `async get_status_data(execution_service: Any) -> Dict[str, Any]`
+    - `async get_open_positions() -> List[Any]`
+    - `async get_latest_brief() -> Any`
+    - `async get_latest_analysis(symbol: str) -> Any`
+    - `async get_recent_activity(limit: int) -> List[Any]`
+    - `async get_risk_slip_data(settings: Dict[str, Any]) -> Dict[str, Any]`
+    - `async get_risk_deep_data(settings: Dict[str, Any], execution_service: Any) -> Dict[str, Any]`
+    - `async get_latest_analysis_time() -> Optional[datetime]`
+    - `async get_trailing_positions() -> List[Dict[str, Any]]`
+    - `async get_fedwatch_data() -> Dict[str, Any]`
+    - `async get_yields_data() -> Dict[str, Any]`
+    - `async get_fear_greed_data() -> Dict[str, Any]`
+    - `async get_cot_data(market_code: Optional[str]) -> List[Dict[str, Any]]`
+    - `async get_vix_recent(limit: int) -> List[Any]`
+    - `async get_credit_report() -> Dict[str, Any]`
+    - `async get_weekly_report_data() -> Dict[str, Any]`
+
+#### `topic_binding_service.py` - *Application service mapping Telegram forum topics to isolated ChatAgent sessions.*
+- **Path**: [`src/monika/application/services/topic_binding_service.py`](src/monika/application/services/topic_binding_service.py)
+- **Classes**:
+  - `class TopicManager`: Maps Telegram forum topics to isolated ChatAgent sessions.
+    - `__init__(session_factory: Optional[Any])`
+    - `async get_session_for_topic(chat_id: int, topic_id: Optional[int]) -> Optional[str]` - *Look up existing session ID for this topic.*
+    - `async create_topic_session(chat_id: int, topic_id: Optional[int], topic_name: str) -> str` - *Create new session for topic (or return existing), return session_id.*
+    - `async cleanup_deleted_topic(chat_id: int, topic_id: int) -> None` - *Prune binding when Telegram topic is deleted.*
+    - `async list_topics_for_chat(chat_id: int) -> List[Any]` - *List all topic bindings for a specific chat/group.*
 
 #### `trading_service.py` - *Trading Application Service.*
 - **Path**: [`src/monika/application/services/trading_service.py`](src/monika/application/services/trading_service.py)
@@ -12440,6 +12768,13 @@
 - **Top-Level Functions**:
   - `enable_batched_telemetry(flush_interval_seconds: float) -> BatchedTelemetrySink`: Enable global batched telemetry sink for high-throughput non-stop operation.
   - `async disable_batched_telemetry() -> None`: Disable and flush global batched telemetry sink.
+
+#### `webhook_nonce_store.py` - *Durable SQLite WAL store for webhook replay-protection nonces.*
+- **Path**: [`src/monika/infrastructure/database/webhook_nonce_store.py`](src/monika/infrastructure/database/webhook_nonce_store.py)
+- **Classes**:
+  - `class SqliteWebhookNonceStore`: Thread-safe SQLite WAL nonce store with cutoff pruning.
+    - `__init__(db_path: Union[str, Path]) -> None`
+    - `check_and_record(nonce: str, now: float, cutoff: float) -> bool` - *Return True if nonce is fresh and newly recorded; False if duplicate.*
 
 ### Folder: `src/monika/infrastructure/database/domain_models` <a id="folder-srcmonikainfrastructuredatabasedomainmodels"></a>
 
@@ -15199,31 +15534,6 @@
   - `require_role(minimum: Role)`: Decorator for FastAPI endpoint handlers.
   - `require_role_dep(minimum: Role) -> Callable[[Request], Awaitable[Role]]`: FastAPI router-level dependency enforcing minimum RBAC role.
 
-#### `schemas.py`
-- **Path**: [`src/monika/interfaces/dashboard/schemas.py`](src/monika/interfaces/dashboard/schemas.py)
-- **Classes**:
-  - `class BaseSchema(BaseModel)`: Base schema with permissive attributes and camel/snake flexibility.
-  - `class PingResponse(BaseSchema)`
-  - `class ActionStatusResponse(BaseSchema)`
-  - `class AuthRoleResponse(BaseSchema)`
-  - `class HealthDiagnostics(BaseSchema)`
-  - `class HealthStatusResponse(BaseSchema)`
-  - `class OverviewResponse(BaseSchema)`
-  - `class PositionItem(BaseSchema)`
-  - `class OrderLogItem(BaseSchema)`
-  - `class RiskScorecardResponse(BaseSchema)`
-  - `class ConfigSettingsResponse(BaseSchema)`
-  - `class ConfigUpdateResponse(BaseSchema)`
-  - `class WsTicketResponse(BaseSchema)`
-  - `class CalendarEventItem(BaseSchema)`
-  - `class ClassifiedNewsItem(BaseSchema)`
-  - `class COTReportItem(BaseSchema)`
-  - `class DebateOutcomeItem(BaseSchema)`
-  - `class MT5SignalItem(BaseSchema)`
-  - `class TradeTriggerItem(BaseSchema)`
-  - `class TokenSummaryResponse(BaseSchema)`
-  - `class ChartConfigSaveRequest(BaseModel)`: Request payload for saving global or per-symbol chart workspace configuration.
-
 #### `ws_ticket.py` - *Compatibility re-export of single-use WebSocket ticket manager from core.security.*
 - **Path**: [`src/monika/interfaces/dashboard/ws_ticket.py`](src/monika/interfaces/dashboard/ws_ticket.py)
 
@@ -15237,23 +15547,23 @@
 - **Classes**:
   - `class BacktestRunRequest(BaseModel)`
 - **Top-Level Functions**:
-  - `async list_backtest_runs(request: Request, limit: int, offset: int) -> Dict[str, Any]`: List historical backtest run records with summary metrics.
-  - `async get_backtest_run_details(run_id: int, request: Request, limit: Optional[int], ...) -> Dict[str, Any]`: Get detailed telemetry and executed trades for a specific backtest run.
-  - `async trigger_backtest_run(req: BacktestRunRequest, background_tasks: BackgroundTasks, request: Request) -> Dict[str, Any]`: Trigger an asynchronous backtest run in the background.
+  - `async list_backtest_runs(request: Request, limit: int, offset: int)`: List historical backtest run records with summary metrics.
+  - `async get_backtest_run_details(run_id: int, request: Request, limit: Optional[int], ...)`: Get detailed telemetry and executed trades for a specific backtest run.
+  - `async trigger_backtest_run(req: BacktestRunRequest, background_tasks: BackgroundTasks, request: Request)`: Trigger an asynchronous backtest run in the background.
 
 #### `benchmark.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/benchmark.py`](src/monika/interfaces/dashboard/routes/benchmark.py)
 - **Classes**:
   - `class BenchmarkRunRequest(BaseModel)`
 - **Top-Level Functions**:
-  - `async list_benchmark_tasks(request: Request) -> Dict[str, Any]`: List all available benchmark evaluation tasks.
-  - `async list_benchmark_models(request: Request) -> Dict[str, Any]`: List model registry candidates, tiers, and router matrices.
-  - `async list_benchmark_runs(request: Request, limit: int, offset: int) -> Dict[str, Any]`: List past benchmark runs.
-  - `async get_benchmark_run_detail(run_id: int, request: Request) -> Dict[str, Any]`: Get full details and individual results for a benchmark run.
-  - `async compare_task_benchmarks(request: Request, task_id: str, limit: int) -> Dict[str, Any]`: Compare all models evaluated on a specific task_role across benchmark runs.
-  - `async get_benchmark_quadrant_chart_data(run_id: int, request: Request) -> Dict[str, Any]`: Get quadrant matrix data (Cost / Latency vs Quality Score) for bubble chart visualization.
-  - `async get_benchmark_leaderboard(request: Request, run_id: Optional[int]) -> Dict[str, Any]`: Aggregate leaderboard metrics per model for a benchmark run.
-  - `async trigger_benchmark_run(req: BenchmarkRunRequest, background_tasks: BackgroundTasks, request: Request) -> Dict[str, Any]`: Trigger a new asynchronous benchmark execution.
+  - `async list_benchmark_tasks(request: Request)`: List all available benchmark evaluation tasks.
+  - `async list_benchmark_models(request: Request)`: List model registry candidates, tiers, and router matrices.
+  - `async list_benchmark_runs(request: Request, limit: int, offset: int)`: List past benchmark runs.
+  - `async get_benchmark_run_detail(run_id: int, request: Request)`: Get full details and individual results for a benchmark run.
+  - `async compare_task_benchmarks(request: Request, task_id: str, limit: int)`: Compare all models evaluated on a specific task_role across benchmark runs.
+  - `async get_benchmark_quadrant_chart_data(run_id: int, request: Request)`: Get quadrant matrix data (Cost / Latency vs Quality Score) for bubble chart visualization.
+  - `async get_benchmark_leaderboard(request: Request, run_id: Optional[int])`: Aggregate leaderboard metrics per model for a benchmark run.
+  - `async trigger_benchmark_run(req: BenchmarkRunRequest, background_tasks: BackgroundTasks, request: Request)`: Trigger a new asynchronous benchmark execution.
 
 #### `common.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/common.py`](src/monika/interfaces/dashboard/routes/common.py)
@@ -15334,12 +15644,12 @@
   - `class MemorySearchRequest(BaseModel)`
   - `class PlaybookRollbackRequest(BaseModel)`
 - **Top-Level Functions**:
-  - `async get_reflections(symbol: Optional[str], limit: int, profitable_only: Optional[bool], ...) -> List[Dict[str, Any]]`: Retrieve historical post-trade reflections, lessons learned, and what-if analyses.
-  - `async get_lessons(symbol: Optional[str], status: Optional[str], limit: int) -> List[Dict[str, Any]]`: Retrieve candidate and promoted empirical trading lessons.
-  - `async get_playbooks(limit: int) -> List[Dict[str, Any]]`: Retrieve playbook rule attributions and performance evolutions.
-  - `async search_memory(payload: MemorySearchRequest) -> Dict[str, Any]`: Unified search over reflections and lessons learned.
-  - `async get_playbook_history(name: str) -> List[Dict[str, Any]]`: Retrieve version mutation history for a specific playbook.
-  - `async rollback_playbook(name: str, request: Request, payload: Optional[PlaybookRollbackRequest]) -> Dict[str, Any]`: Roll back a playbook rule to an immediate prior or specified SHA-256 target blob.
+  - `async get_reflections(symbol: Optional[str], limit: int, profitable_only: Optional[bool], ...)`: Retrieve historical post-trade reflections, lessons learned, and what-if analyses.
+  - `async get_lessons(symbol: Optional[str], status: Optional[str], limit: int)`: Retrieve candidate and promoted empirical trading lessons.
+  - `async get_playbooks(limit: int)`: Retrieve playbook rule attributions and performance evolutions.
+  - `async search_memory(payload: MemorySearchRequest)`: Unified search over reflections and lessons learned.
+  - `async get_playbook_history(name: str)`: Retrieve version mutation history for a specific playbook.
+  - `async rollback_playbook(name: str, request: Request, payload: Optional[PlaybookRollbackRequest])`: Roll back a playbook rule to an immediate prior or specified SHA-256 target blob.
 
 #### `observability.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/observability.py`](src/monika/interfaces/dashboard/routes/observability.py)
@@ -15379,7 +15689,7 @@
   - `async get_metrics()`: Prometheus metrics scrape endpoint.
   - `async get_health()`: Mengecek uptime, koneksi DB, dan status koneksi MT5 (Liveness Probe).
   - `async get_health_diagnostics()`: Diagnostik internal mendalam: kuota LLM, freshness data, heartbeat, biaya API.
-  - `async get_system_logs(request: Request, file: Optional[str], level: str, ...) -> Dict[str, Any]`: Return read-only secret-redacted runtime log lines confined strictly to logs/.
+  - `async get_system_logs(request: Request, file: Optional[str], level: str, ...)`: Return read-only secret-redacted runtime log lines confined strictly to logs/.
   - `async get_gemini_quota()`: Cek kuota rate limiter API Gemini (harian).
   - `async get_vix(limit: int)`: Data historis VIX untuk chart sparkline.
   - `async get_brief()`: Ringkasan Stage 1 (Fundamental Brief) paling baru.
@@ -15410,8 +15720,6 @@
 
 #### `uploads.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/uploads.py`](src/monika/interfaces/dashboard/routes/uploads.py)
-- **Classes**:
-  - `class UploadRefResponse(BaseModel)`: Structured reference returned after sanitizing and storing an uploaded image.
 - **Top-Level Functions**:
   - `async upload_image(request: Request, file: Annotated[UploadFile, File(...)], session_id: Annotated[str, Form()]) -> UploadRefResponse`: Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB).
 

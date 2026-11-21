@@ -11,6 +11,16 @@ from pydantic import BaseModel, Field
 
 from monika.application.services.benchmark_query_service import BenchmarkQueryService
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.schemas import (
+    BenchmarkCompareResponse,
+    BenchmarkLeaderboardResponse,
+    BenchmarkModelsResponse,
+    BenchmarkQuadrantResponse,
+    BenchmarkRunDetailResponse,
+    BenchmarkRunsResponse,
+    BenchmarkTasksResponse,
+    BenchmarkTriggerResponse,
+)
 
 logger = logging.getLogger("TradingAgent.Dashboard.Benchmark")
 
@@ -43,27 +53,27 @@ class BenchmarkRunRequest(BaseModel):
     )
 
 
-@benchmark_router.get("/tasks")
+@benchmark_router.get("/tasks", response_model=BenchmarkTasksResponse)
 @require_role(Role.VIEWER)
-async def list_benchmark_tasks(request: Request) -> Dict[str, Any]:
+async def list_benchmark_tasks(request: Request):
     """List all available benchmark evaluation tasks."""
     return BenchmarkQueryService.list_tasks()
 
 
-@benchmark_router.get("/models")
+@benchmark_router.get("/models", response_model=BenchmarkModelsResponse)
 @require_role(Role.VIEWER)
-async def list_benchmark_models(request: Request) -> Dict[str, Any]:
+async def list_benchmark_models(request: Request):
     """List model registry candidates, tiers, and router matrices."""
     return BenchmarkQueryService.list_models()
 
 
-@benchmark_router.get("/runs")
+@benchmark_router.get("/runs", response_model=BenchmarkRunsResponse)
 @require_role(Role.VIEWER)
 async def list_benchmark_runs(
     request: Request,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-) -> Dict[str, Any]:
+):
     """List past benchmark runs."""
     try:
         eff_limit = limit if isinstance(limit, int) else getattr(limit, "default", 20)
@@ -78,12 +88,12 @@ async def list_benchmark_runs(
         return {"total": 0, "runs": []}
 
 
-@benchmark_router.get("/runs/{run_id}")
+@benchmark_router.get("/runs/{run_id}", response_model=BenchmarkRunDetailResponse)
 @require_role(Role.VIEWER)
 async def get_benchmark_run_detail(
     run_id: int,
     request: Request,
-) -> Dict[str, Any]:
+):
     """Get full details and individual results for a benchmark run."""
     detail = await BenchmarkQueryService.get_run_detail(run_id=run_id)
     if detail is None:
@@ -91,13 +101,13 @@ async def get_benchmark_run_detail(
     return detail
 
 
-@benchmark_router.get("/compare")
+@benchmark_router.get("/compare", response_model=BenchmarkCompareResponse)
 @require_role(Role.VIEWER)
 async def compare_task_benchmarks(
     request: Request,
     task_id: str = Query(..., description="Target task role ID to compare"),
     limit: int = Query(default=50, ge=1, le=200),
-) -> Dict[str, Any]:
+):
     """Compare all models evaluated on a specific task_role across benchmark runs."""
     try:
         eff_limit = limit if isinstance(limit, int) else getattr(limit, "default", 50)
@@ -109,22 +119,22 @@ async def compare_task_benchmarks(
         return {"task_id": task_id, "total_evaluations": 0, "comparisons": []}
 
 
-@benchmark_router.get("/quadrant/{run_id}")
+@benchmark_router.get("/quadrant/{run_id}", response_model=BenchmarkQuadrantResponse)
 @require_role(Role.VIEWER)
 async def get_benchmark_quadrant_chart_data(
     run_id: int,
     request: Request,
-) -> Dict[str, Any]:
+):
     """Get quadrant matrix data (Cost / Latency vs Quality Score) for bubble chart visualization."""
     return await BenchmarkQueryService.get_quadrant(run_id=run_id)
 
 
-@benchmark_router.get("/leaderboard")
+@benchmark_router.get("/leaderboard", response_model=BenchmarkLeaderboardResponse)
 @require_role(Role.VIEWER)
 async def get_benchmark_leaderboard(
     request: Request,
     run_id: Optional[int] = Query(None, description="Specific run ID (defaults to latest run)"),
-) -> Dict[str, Any]:
+):
     """Aggregate leaderboard metrics per model for a benchmark run."""
     try:
         return await BenchmarkQueryService.get_leaderboard(run_id=run_id)
@@ -156,13 +166,13 @@ async def _execute_background_benchmark(
     )
 
 
-@benchmark_router.post("/run")
+@benchmark_router.post("/run", response_model=BenchmarkTriggerResponse)
 @require_role(Role.OPERATOR)
 async def trigger_benchmark_run(
     req: BenchmarkRunRequest,
     background_tasks: BackgroundTasks,
     request: Request,
-) -> Dict[str, Any]:
+):
     """Trigger a new asynchronous benchmark execution."""
     params = BenchmarkQueryService.prepare_run_params(
         tasks=req.tasks,

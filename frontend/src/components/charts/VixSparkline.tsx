@@ -1,7 +1,7 @@
 import React from 'react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { format, parseISO } from 'date-fns';
-import type { VixDataPoint } from '../../types/api';
+import type { VixDataPoint } from '../../types/openapi';
 import { vixSentiment } from '../../lib/formatters';
 
 interface VixSparklineProps {
@@ -20,7 +20,7 @@ const safeDateFormat = (dateStr: string | null | undefined, pattern: string): st
   }
 };
 
-const CustomTooltip = ({ active, payload }: any) => {
+const CustomTooltip = ({ active, payload }: { active?: boolean; payload?: Array<{ payload?: VixDataPoint }> }) => {
   if (!active || !payload?.length || !payload[0]?.payload) return null;
   const d = payload[0].payload as VixDataPoint;
   if (!d || d.close == null) return null;

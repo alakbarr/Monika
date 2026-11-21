@@ -124,9 +124,9 @@ export const AnalysisGrid: React.FC = () => {
 };
 
 const AnalysisCard: React.FC<{
-  analysis: any;
+  analysis: import('../../types/openapi').AnalysisItem;
   onClick: () => void;
-  onDossierClick: (analysis: any) => void;
+  onDossierClick: (analysis: import('../../types/openapi').AnalysisItem) => void;
 }> = ({ analysis, onClick, onDossierClick }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const rawConf = analysis.confidence;
@@ -175,9 +175,15 @@ const AnalysisCard: React.FC<{
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Badge variant={(analysis.decision || 'wait') as any}>
-            {(analysis.decision || 'WAIT').toUpperCase()}
-          </Badge>
+          {(() => {
+            const d = (analysis.decision || 'wait').toLowerCase();
+            const variant = (d === 'buy' || d === 'sell' || d === 'wait' || d === 'avoid') ? d : 'wait';
+            return (
+              <Badge variant={variant}>
+                {(analysis.decision || 'WAIT').toUpperCase()}
+              </Badge>
+            );
+          })()}
           {conf !== null && (
             <span className="tabular-nums" style={{ fontSize: 'var(--text-xs)', fontWeight: 'bold', color: confColor }}>
               {conf.toFixed(0)}%
@@ -189,7 +195,7 @@ const AnalysisCard: React.FC<{
       <div>
         {isExpanded ? (
           <div style={{ marginTop: '4px', marginBottom: '8px' }}>
-            <PhasedRationaleView text={analysis.rationale} variant="card" />
+            <PhasedRationaleView text={analysis.rationale ?? ''} variant="card" />
           </div>
         ) : (
           <p

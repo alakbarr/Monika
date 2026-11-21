@@ -13,7 +13,7 @@ interface ChartHudProps {
   palette: {
     upColor: string;
     downColor: string;
-    [key: string]: any;
+    [key: string]: unknown;
   };
   isLight: boolean;
 }

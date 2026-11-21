@@ -32,6 +32,7 @@ from monika.core.security.http_auth import (
     resolve_client_locality,
 )
 from monika.interfaces.dashboard.rbac import Role, require_role, resolve_role
+from monika.interfaces.dashboard.schemas import SetupSubmitResponse
 from monika.interfaces.dashboard.routes import (
     ClosePositionRequest,
     OverrideRiskRequest,
@@ -350,7 +351,7 @@ async def serve_setup_page():
     raise HTTPException(status_code=404, detail="Setup page template not found")
 
 
-@app.post("/api/v1/setup/submit")
+@app.post("/api/v1/setup/submit", response_model=SetupSubmitResponse)
 @require_role(Role.ADMIN)
 async def submit_setup_configuration(request: Request):
     """Receive and persist configuration submitted from Web Onboarding Wizard."""

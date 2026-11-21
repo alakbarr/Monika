@@ -75,19 +75,20 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
       });
 
       setPreview({
-        risk_amount: res.estimated_risk_usd,
-        reward_amount: res.estimated_reward_usd,
-        risk_reward_ratio: res.rr_ratio,
-        sl_distance_pips: res.sl_distance_pips,
-        tp_distance_pips: res.tp_distance_pips,
+        risk_amount: res.estimated_risk_usd ?? undefined,
+        reward_amount: res.estimated_reward_usd ?? undefined,
+        risk_reward_ratio: res.rr_ratio ?? undefined,
+        sl_distance_pips: res.sl_distance_pips ?? undefined,
+        tp_distance_pips: res.tp_distance_pips ?? undefined,
         passed_risk_gate: Boolean(res.risk_gate_allowed),
         violations: res.risk_gate_reason ? [res.risk_gate_reason] : [],
-        preview_token: res.preview_token,
-        expires_at: res.expires_at,
+        preview_token: res.preview_token ?? undefined,
+        expires_at: res.expires_at ?? undefined,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Preview failed — order submission blocked (Fail-Closed).';
       setPreview(null);
-      setPreviewError(err?.message || 'Preview failed — order submission blocked (Fail-Closed).');
+      setPreviewError(msg);
     } finally {
       setLoadingPreview(false);
     }
@@ -163,17 +164,18 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
         token_expires_at: preview.expires_at,
       });
 
-      if (res.status === 'success' || (res as any).result?.success) {
-        setSuccessMsg(`Order executed successfully! Ticket: ${(res as any).result?.ticket ?? res.ticket ?? 'Placed'}`);
+      const resObj = (res.result ?? {}) as { success?: boolean; ticket?: number; error?: string };
+      if (res.status === 'success' || resObj.success) {
+        setSuccessMsg(`Order executed successfully! Ticket: ${resObj.ticket ?? res.ticket ?? 'Placed'}`);
         if (onOrderSuccess) onOrderSuccess();
         setTimeout(() => {
           onClose();
         }, 1500);
       } else {
-        setErrorMsg((res as any).message || (res as any).result?.error || 'Order execution rejected.');
+        setErrorMsg(res.message || resObj.error || 'Order execution rejected.');
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to submit manual order.');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to submit manual order.');
     } finally {
       setSubmitting(false);
     }

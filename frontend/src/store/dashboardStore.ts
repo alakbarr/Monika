@@ -1,12 +1,26 @@
 import { create } from 'zustand';
 import { api } from '../lib/api';
 import type {
-  HealthStatus, Overview, Position, ActivityLog,
-  Analysis, PaperTradingStats, FactorAnalysis,
-  EdgeMetrics, VixDataPoint, Brief, RiskState,
-  DecisionDistribution, GeminiQuota, AnalysisQualityRealtime,
-  ChartPresetId, ChartWorkspaceConfig,
-} from '../types/api';
+  HealthStatusResponse,
+  OverviewResponse,
+  PositionItem,
+  ActivityLogItem,
+  AnalysisItem,
+  PaperTradingStatsResponse,
+  FactorAnalysisResponse,
+  EdgeMetricsResponse,
+  VixDataPoint,
+  BriefItem,
+  RiskStateResponse,
+  DecisionDistributionSymbolStats,
+  GeminiQuotaResponse,
+  AnalysisQualityRealtimeResponse,
+} from '../types/openapi';
+import type {
+  ChartPresetId,
+  ChartWorkspaceConfig,
+  UserRole,
+} from '../types/ui';
 import {
   CHART_PRESETS,
   DEFAULT_CHART_WORKSPACE_CONFIG,
@@ -78,20 +92,20 @@ const resolveTab = (raw: string | null | undefined): string => {
 
 interface DashboardState {
   // Data
-  health: HealthStatus | null;
-  overview: Overview | null;
-  positions: Position[];
-  activity: ActivityLog[];
-  analyses: Analysis[];
-  paperStats: PaperTradingStats | null;
-  factorAnalysis: FactorAnalysis | null;
-  edgeMetrics: EdgeMetrics | null;
+  health: HealthStatusResponse | null;
+  overview: OverviewResponse | null;
+  positions: PositionItem[];
+  activity: ActivityLogItem[];
+  analyses: AnalysisItem[];
+  paperStats: PaperTradingStatsResponse | null;
+  factorAnalysis: FactorAnalysisResponse | null;
+  edgeMetrics: EdgeMetricsResponse | null;
   vixHistory: VixDataPoint[];
-  brief: Brief | null;
-  riskState: RiskState | null;
-  geminiQuota: GeminiQuota | null;
-  decisionDist: DecisionDistribution | null;
-  analysisQuality: AnalysisQualityRealtime | null;
+  brief: BriefItem | null;
+  riskState: RiskStateResponse | null;
+  geminiQuota: GeminiQuotaResponse | null;
+  decisionDist: Record<string, DecisionDistributionSymbolStats> | null;
+  analysisQuality: AnalysisQualityRealtimeResponse | null;
   marketQuotes: Record<string, { price: number; changePct: number }>;
 
   // Chart Workspace & Indicator Studio State
@@ -110,7 +124,7 @@ interface DashboardState {
   activeTab: string;
   agentSheetOpen: boolean;
   wsConnected: boolean;
-  userRole: import('../types/api').UserRole | null;
+  userRole: UserRole | null;
   theme: 'light' | 'dark';
   timeZoneDisplay: 'UTC' | 'LOCAL';
 
@@ -185,7 +199,9 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     try {
       const res = await api.authRole();
       if (res && res.role) {
-        set({ userRole: res.role });
+        const r = res.role.toLowerCase();
+        const role: UserRole = r === 'admin' || r === 'operator' ? r : 'viewer';
+        set({ userRole: role });
       }
     } catch {
       set({ userRole: 'viewer' });
@@ -401,10 +417,10 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         ? `${(event.type as string) || 'Trade'} #${event.trade_id} ${event.status || 'approved'}`
         : JSON.stringify(event));
 
-    const activityLog: ActivityLog = {
+    const activityLog: ActivityLogItem = {
       id: typeof event.id === 'number' ? event.id : Date.now() + Math.random(),
       timestamp: (event.timestamp as string) || new Date().toISOString(),
-      category: (event.category as ActivityLog['category']) || 'trading',
+      category: (event.category as ActivityLogItem['category']) || 'trading',
       description: desc,
       related_id: relatedId,
       actor: (event.actor as string) || 'dashboard',
@@ -421,7 +437,9 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         const symbolsNorm: Record<string, ChartWorkspaceConfig> = {};
         if (res.symbols && typeof res.symbols === 'object') {
           for (const [sym, cfg] of Object.entries(res.symbols)) {
-            symbolsNorm[sym] = normalizeChartWorkspaceConfig(cfg);
+            if (cfg && typeof cfg === 'object') {
+              symbolsNorm[sym] = normalizeChartWorkspaceConfig(cfg as Partial<ChartWorkspaceConfig>);
+            }
           }
         }
         const updated = {

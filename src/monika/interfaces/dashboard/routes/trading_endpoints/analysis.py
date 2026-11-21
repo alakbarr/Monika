@@ -6,19 +6,27 @@
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
 from monika.application.services.dashboard_analysis_service import DashboardAnalysisService
+from monika.interfaces.dashboard.schemas import (
+    AnalysisItem,
+    DebateOutcomesResponse,
+    DecisionDistributionSymbolStats,
+    DecisionDossierResponse,
+    MT5SignalsResponse,
+    TradeTriggersResponse,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Analysis")
 
 analysis_router = APIRouter()
 
 
-@analysis_router.get("/api/v1/analysis", tags=["Analysis"])
+@analysis_router.get("/api/v1/analysis", response_model=List[AnalysisItem], tags=["Analysis"])
 async def get_analysis(
     limit: int = Query(default=20, ge=1, le=100),
     symbol: Optional[str] = Query(default=None),
@@ -27,7 +35,11 @@ async def get_analysis(
     return await DashboardAnalysisService.get_analysis(limit=limit, symbol=symbol)
 
 
-@analysis_router.get("/api/v1/analysis/decision-dossier/{analysis_id}", tags=["Analysis"])
+@analysis_router.get(
+    "/api/v1/analysis/decision-dossier/{analysis_id}",
+    response_model=DecisionDossierResponse,
+    tags=["Analysis"],
+)
 async def get_decision_dossier(
     analysis_id: str,
     ticket: Optional[int] = Query(None, description="Optional MT5 ticket filter for execution telemetry"),
@@ -42,26 +54,35 @@ async def get_decision_dossier(
     return dossier
 
 
-@analysis_router.get("/api/v1/decision-distribution", tags=["Analysis"])
+@analysis_router.get(
+    "/api/v1/decision-distribution",
+    response_model=Dict[str, DecisionDistributionSymbolStats],
+    tags=["Analysis"],
+)
 async def get_decision_distribution():
     """Return 30-day decision distribution per symbol."""
     return await DashboardAnalysisService.get_decision_distribution()
 
 
-@analysis_router.get("/api/v1/debate-outcomes", tags=["Analysis"])
+@analysis_router.get("/api/v1/debate-outcomes", response_model=DebateOutcomesResponse, tags=["Analysis"])
 async def get_debate_outcomes(limit: int = Query(default=20, ge=1, le=100)):
     """Ambil ringkasan hasil debate bull/bear & adjudikasi spesialis (M-4)."""
     return await DashboardAnalysisService.get_debate_outcomes(limit=limit)
 
 
-@analysis_router.get("/api/v1/signals/mt5", tags=["Execution"])
-@analysis_router.get("/api/v1/mt5/signals", tags=["Execution"], include_in_schema=False)
+@analysis_router.get("/api/v1/signals/mt5", response_model=MT5SignalsResponse, tags=["Execution"])
+@analysis_router.get(
+    "/api/v1/mt5/signals",
+    response_model=MT5SignalsResponse,
+    tags=["Execution"],
+    include_in_schema=False,
+)
 async def get_mt5_signals(limit: int = Query(default=50, ge=1, le=200)):
     """Ambil riwayat sinyal dan korelasi eksekusi MT5 yang diperkaya dengan analisis AI (M-4)."""
     return await DashboardAnalysisService.get_mt5_signals(limit=limit)
 
 
-@analysis_router.get("/api/v1/triggers", tags=["Analysis"])
+@analysis_router.get("/api/v1/triggers", response_model=TradeTriggersResponse, tags=["Analysis"])
 async def get_trade_triggers(status: Optional[str] = None, limit: int = Query(default=50, ge=1, le=200)):
     """Ambil daftar trade triggers kondisional (M-4)."""
     return await DashboardAnalysisService.get_trade_triggers(status=status, limit=limit)

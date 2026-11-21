@@ -12,7 +12,7 @@ import type {
   ChartWorkspaceConfig,
   IndicatorSummaryItem,
   IndicatorTimePoint,
-} from '../types/api';
+} from '../types/ui';
 import workspacePresetsJson from '../data/workspace_presets.json';
 
 export const TIMEFRAME_SECONDS: Record<string, number> = {

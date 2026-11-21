@@ -3,7 +3,10 @@ import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
-import type { ConversationSession, ConversationMessage } from '../../types/api';
+import type {
+  ConversationSessionItem,
+  ConversationMessageItem,
+} from '../../types/openapi';
 import {
   MessageSquare,
   Bot,
@@ -14,9 +17,9 @@ import {
 } from 'lucide-react';
 
 export const SessionBrowserPanel: React.FC = () => {
-  const [sessions, setSessions] = useState<ConversationSession[]>([]);
+  const [sessions, setSessions] = useState<ConversationSessionItem[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [messages, setMessages] = useState<ConversationMessageItem[]>([]);
   const [loadingSessions, setLoadingSessions] = useState<boolean>(false);
   const [loadingMessages, setLoadingMessages] = useState<boolean>(false);
   const [filterSource, setFilterSource] = useState<'all' | 'dashboard' | 'telegram'>('all');
@@ -336,7 +339,7 @@ export const SessionBrowserPanel: React.FC = () => {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-precision)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                       <Clock size={10} />
-                      <span>{formatTimestamp(sess.last_active || sess.first_active)}</span>
+                      <span>{formatTimestamp((sess.last_active || sess.first_active) ?? null)}</span>
                     </div>
                     <span style={{
                       background: 'var(--color-surface)',
@@ -378,7 +381,7 @@ export const SessionBrowserPanel: React.FC = () => {
                     </Badge>
                   </div>
                   <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '2px', fontFamily: 'var(--font-precision)' }}>
-                    Opened: {formatTimestamp(selectedSession.first_active)} · Last Entry: {formatTimestamp(selectedSession.last_active)} · Recorded Items: {messages.length}
+                    Opened: {formatTimestamp(selectedSession.first_active ?? null)} · Last Entry: {formatTimestamp(selectedSession.last_active ?? null)} · Recorded Items: {messages.length}
                   </div>
                 </div>
               </div>
@@ -460,7 +463,7 @@ export const SessionBrowserPanel: React.FC = () => {
                           color: 'var(--color-ink-muted)',
                           fontFamily: 'var(--font-precision)',
                         }}>
-                          <span>{formatTimestamp(m.timestamp)}</span>
+                          <span>{formatTimestamp(m.timestamp ?? null)}</span>
                         </div>
                       </div>
 

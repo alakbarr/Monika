@@ -1,3 +1,106 @@
+import type {
+  ActionStatusResponse,
+  ActivityLogItem,
+  AggregatedSentimentResponse,
+  AnalysisItem,
+  AnalysisQualityRealtimeResponse,
+  AuthRoleResponse,
+  BacktestRunDetailsResponse,
+  BacktestRunsResponse,
+  BacktestTriggerResponse,
+  BenchmarkCompareResponse,
+  BenchmarkLeaderboardResponse,
+  BenchmarkModelsResponse,
+  BenchmarkQuadrantResponse,
+  BenchmarkRunDetailResponse,
+  BenchmarkRunRequest,
+  BenchmarkRunsResponse,
+  BenchmarkTasksResponse,
+  BenchmarkTriggerResponse,
+  BriefResponse,
+  COTReportItem,
+  CalendarEventItem,
+  CandidateLessonItem,
+  ChartConfigBundleResponse,
+  ChartConfigDeleteResponse,
+  ChartConfigSaveResponse,
+  ChartWorkspaceResponse,
+  ClassifiedNewsItem,
+  ConfigSettingsResponse,
+  ConfigUpdateResponse,
+  ContextTrackerResponse,
+  ConversationMessageItem,
+  ConversationSessionItem,
+  CorrelationMatrixResponse,
+  CrystallizedSkillsResponse,
+  CycleLineageResponse,
+  CycleTraceSummaryResponse,
+  DebateOutcomesResponse,
+  DecisionDistributionSymbolStats,
+  DecisionDossierResponse,
+  DecisionReflectionItem,
+  EdgeMetricsResponse,
+  FactorAnalysisResponse,
+  FearGreedResponse,
+  FedWatchResponse,
+  GeminiQuotaResponse,
+  GraphStateResponse,
+  HealthStatusResponse,
+  MT5SignalsResponse,
+  ManualOrderPreviewResponse,
+  ManualOrderSubmitResponse,
+  MarketCandlesResponse,
+  MarketStructureResponse,
+  MemorySearchResponse,
+  OrderLogItem,
+  OverviewResponse,
+  PaperTradingStatsResponse,
+  PlaybookHistoryEntry,
+  PlaybookRollbackResponse,
+  PlaybookRuleItem,
+  PlaybookTreeResponse,
+  PluginCatalogResponse,
+  PluginInstallResponse,
+  PluginToggleResponse,
+  PluginsResponse,
+  PositionItem,
+  PromptCacheMetricsResponse,
+  QuantTearsheetResponse,
+  RiskOverrideResponse,
+  RiskScorecardResponse,
+  RiskStateResponse,
+  SSVPHealthResponse,
+  SentimentCompositeResponse,
+  SkillActionResponse,
+  SkillStatsResponse,
+  SkillsCatalogResponse,
+  SlowLlmResponse,
+  StrategyProfileSelectResponse,
+  StrategyProfilesResponse,
+  StrategyToggleResponse,
+  SystemLogsResponse,
+  TechnicalIndicatorsResponse,
+  TokenCyclesResponse,
+  TokenPerTurnCostResponse,
+  TokenSummaryResponse,
+  ToolLatenciesResponse,
+  TraceSearchResponse,
+  TraceTreeResponse,
+  TradeTriggersResponse,
+  TradingActionResponse,
+  TrajectoriesResponse,
+  VixDataPoint,
+  WsTicketResponse,
+  YieldsResponse,
+} from '../types/openapi';
+import type {
+  ChartWorkspaceConfig,
+  TokenRecentLog,
+  TokenRoleItem,
+  TokenSubsystemItem,
+  TokenSymbolItem,
+} from '../types/ui';
+
 const BASE = '/api/v1';
 
 export type TokenStorageType = 'session' | 'memory';
@@ -71,7 +174,7 @@ async function get<T>(endpoint: string): Promise<T> {
     }
   }
   if (!res.ok) throw new Error(`API ${endpoint}: ${res.status}`);
-  return res.json();
+  return res.json() as Promise<T>;
 }
 
 async function post<T>(endpoint: string, body?: unknown): Promise<T> {
@@ -87,10 +190,10 @@ async function post<T>(endpoint: string, body?: unknown): Promise<T> {
     }
   }
   if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
+    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
     throw new Error(errData.detail || errData.message || `API POST ${endpoint}: ${res.status}`);
   }
-  return res.json();
+  return res.json() as Promise<T>;
 }
 
 async function put<T>(endpoint: string, body?: unknown): Promise<T> {
@@ -106,10 +209,10 @@ async function put<T>(endpoint: string, body?: unknown): Promise<T> {
     }
   }
   if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
+    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
     throw new Error(errData.detail || errData.message || `API PUT ${endpoint}: ${res.status}`);
   }
-  return res.json();
+  return res.json() as Promise<T>;
 }
 
 async function del<T>(endpoint: string): Promise<T> {
@@ -124,79 +227,75 @@ async function del<T>(endpoint: string): Promise<T> {
     }
   }
   if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
+    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
     throw new Error(errData.detail || errData.message || `API DELETE ${endpoint}: ${res.status}`);
   }
-  return res.json();
+  return res.json() as Promise<T>;
 }
 
 export const api = {
-  health: () => get<import('../types/api').HealthStatus>('/health/diagnostics'),
-  overview: () => get<import('../types/api').Overview>('/overview'),
+  health: () => get<HealthStatusResponse>('/health/diagnostics'),
+  overview: () => get<OverviewResponse>('/overview'),
   positions: (status: 'open' | 'closed' | 'all' = 'open', limit = 200) =>
-    get<import('../types/api').Position[]>(`/positions?status=${status}&limit=${limit}`),
+    get<PositionItem[]>(`/positions?status=${status}&limit=${limit}`),
   activity: (limit = 50, category?: string) =>
-    get<import('../types/api').ActivityLog[]>(
+    get<ActivityLogItem[]>(
       `/activity?limit=${limit}${category ? `&category=${category}` : ''}`
     ),
   analysis: (limit = 20, symbol?: string) =>
-    get<import('../types/api').Analysis[]>(
+    get<AnalysisItem[]>(
       `/analysis?limit=${limit}${symbol ? `&symbol=${symbol}` : ''}`
     ),
   paperTrading: () =>
-    get<import('../types/api').PaperTradingStats>('/paper-trading'),
+    get<PaperTradingStatsResponse>('/paper-trading'),
   factorAnalysis: () =>
-    get<import('../types/api').FactorAnalysis>('/factor-analysis'),
+    get<FactorAnalysisResponse>('/factor-analysis'),
   edgeMetrics: () =>
-    get<import('../types/api').EdgeMetrics>('/edge-metrics'),
+    get<EdgeMetricsResponse>('/edge-metrics'),
   vix: (limit = 30) =>
-    get<import('../types/api').VixDataPoint[]>(`/vix?limit=${limit}`),
-  brief: () => get<{ brief: import('../types/api').Brief | null }>('/brief'),
-  risk: () => get<import('../types/api').RiskState>('/risk'),
+    get<VixDataPoint[]>(`/vix?limit=${limit}`),
+  brief: () => get<BriefResponse>('/brief'),
+  risk: () => get<RiskStateResponse>('/risk'),
   geminiQuota: () =>
-    get<import('../types/api').GeminiQuota>('/gemini-quota'),
+    get<GeminiQuotaResponse>('/gemini-quota'),
   decisionDistribution: () =>
-    get<import('../types/api').DecisionDistribution>('/decision-distribution'),
+    get<Record<string, DecisionDistributionSymbolStats>>('/decision-distribution'),
   analysisQuality: () =>
-    get<import('../types/api').AnalysisQualityRealtime>('/analysis-quality-realtime'),
+    get<AnalysisQualityRealtimeResponse>('/analysis-quality-realtime'),
 
   // Token Audit & Observability
   tokensSummary: (hours = 24) =>
-    get<import('../types/api').TokenSummary>(`/tokens/summary?hours=${hours}`),
+    get<TokenSummaryResponse>(`/tokens/summary?hours=${hours}`),
   tokensRoles: (hours = 24) =>
-    get<{ total_roles: number; items: import('../types/api').TokenRoleItem[] }>(
+    get<{ total_roles: number; items: TokenRoleItem[] }>(
       `/tokens/roles?hours=${hours}`
     ),
   tokensSubsystems: (hours = 24) =>
-    get<{ total_subsystems: number; items: import('../types/api').TokenSubsystemItem[] }>(
+    get<{ total_subsystems: number; items: TokenSubsystemItem[] }>(
       `/tokens/subsystems?hours=${hours}`
     ),
   tokensSymbols: (hours = 24) =>
-    get<{ total_symbols: number; items: import('../types/api').TokenSymbolItem[] }>(
+    get<{ total_symbols: number; items: TokenSymbolItem[] }>(
       `/tokens/symbols?hours=${hours}`
     ),
   tokensRecent: (limit = 50) =>
-    get<{ total: number; items: import('../types/api').TokenRecentLog[] }>(
+    get<{ total: number; items: TokenRecentLog[] }>(
       `/tokens/recent?limit=${limit}`
     ),
 
   // Signals, Triggers & Debate Outcomes
   mt5Signals: (limit = 50) =>
-    get<{ total: number; items: import('../types/api').MT5SignalItem[] }>(
-      `/signals/mt5?limit=${limit}`
-    ),
+    get<MT5SignalsResponse>(`/signals/mt5?limit=${limit}`),
   triggers: (status?: string, limit = 50) =>
-    get<{ total: number; items: import('../types/api').TradeTriggerItem[] }>(
+    get<TradeTriggersResponse>(
       `/triggers?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ''}`
     ),
   debateOutcomes: (limit = 20) =>
-    get<{ total: number; items: import('../types/api').DebateOutcomeItem[] }>(
-      `/debate-outcomes?limit=${limit}`
-    ),
+    get<DebateOutcomesResponse>(`/debate-outcomes?limit=${limit}`),
 
   // Phase 2: RBAC & Auth
   authRole: () =>
-    get<import('../types/api').AuthRoleResponse>('/auth/role'),
+    get<AuthRoleResponse>('/auth/role'),
   ensureLocalSession: async (): Promise<boolean> => {
     if (getStoredToken()) return true;
     try {
@@ -212,7 +311,7 @@ export const api = {
 
   // Phase 2: Full Config Editor
   configSettings: () =>
-    get<import('../types/api').ConfigResponse>('/config/settings'),
+    get<ConfigSettingsResponse>('/config/settings'),
   configSchema: () =>
     get<Record<string, unknown>>('/config/schema'),
   updateConfigSettings: (
@@ -220,13 +319,13 @@ export const api = {
     reason?: string,
     extra?: { force_graduation_override?: boolean; override_reason?: string }
   ) =>
-    put<import('../types/api').ConfigUpdateResult>('/config/settings', {
+    put<ConfigUpdateResponse>('/config/settings', {
       settings,
       reason,
       ...(extra || {}),
     }),
   strategyProfiles: () =>
-    get<import('../types/api').StrategyProfilesResponse>('/config/strategy-profiles'),
+    get<StrategyProfilesResponse>('/config/strategy-profiles'),
   selectStrategyProfile: (payload: {
     profile_id: string;
     decision_mode?: string;
@@ -234,20 +333,17 @@ export const api = {
     clear_max_risk_usd_cap?: boolean;
     reason?: string;
   }) =>
-    post<import('../types/api').StrategyProfileSelectResult>('/config/strategy-profile', payload),
+    post<StrategyProfileSelectResponse>('/config/strategy-profile', payload),
   toggleStrategy: (payload: { strategy_id: string; enabled: boolean; reason?: string }) =>
-    post<{ status: string; strategy_id: string; enabled: boolean; reloaded: boolean; message: string }>(
-      '/config/strategy-toggle',
-      payload
-    ),
+    post<StrategyToggleResponse>('/config/strategy-toggle', payload),
 
   // Phase 2: Session Browser
   sessions: (source?: string, limit = 50) =>
-    get<import('../types/api').ConversationSession[]>(
+    get<ConversationSessionItem[]>(
       `/sessions?limit=${limit}${source ? `&source=${encodeURIComponent(source)}` : ''}`
     ),
   sessionMessages: (sessionId: string, limit = 100) =>
-    get<import('../types/api').ConversationMessage[]>(
+    get<ConversationMessageItem[]>(
       `/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}`
     ),
 
@@ -255,30 +351,32 @@ export const api = {
   systemLogs: (file?: string, level = 'INFO', limit = 200) => {
     const params = new URLSearchParams({ level, limit: String(limit) });
     if (file) params.set('file', file);
-    return get<{ file: string; available_files: string[]; min_level: string; count: number; lines: { level: string; line: string }[] }>(`/system/logs?${params.toString()}`);
+    return get<SystemLogsResponse>(`/system/logs?${params.toString()}`);
   },
 
   // Operational Actions
   triggerCycle: (forced = true, reason = 'Triggered from Dashboard') =>
-    post<{ status: string; message: string }>('/actions/trigger-cycle', { forced, reason }),
+    post<TradingActionResponse>('/actions/trigger-cycle', { forced, reason }),
   overrideRisk: (payload: Record<string, unknown>) =>
-    post<{ status: string; message: string }>('/actions/override-risk', payload),
+    post<RiskOverrideResponse>('/actions/override-risk', payload),
   emergencyKill: () =>
-    post<{ status: string; message: string }>('/actions/emergency-kill', {}),
+    post<TradingActionResponse>('/actions/emergency-kill', {}),
   resumeTrading: () =>
-    post<{ status: string; message: string }>('/actions/resume-trading', {}),
+    post<TradingActionResponse>('/actions/resume-trading', {}),
   createWsTicket: () =>
-    post<{ status: string; ticket: string; expires_in_seconds: number; role: string }>('/ws/ticket', {}),
+    post<WsTicketResponse>('/ws/ticket', {}),
   closePosition: (ticketOrId: { ticket?: number; position_id?: number; volume?: number; percentage?: number; reason?: string }) =>
-    post<{ status: string; result: unknown }>('/actions/close-position', ticketOrId),
+    post<TradingActionResponse>('/actions/close-position', ticketOrId),
   breakevenPosition: (ticket: number) =>
-    post<{ status: string; message: string }>(`/positions/${ticket}/breakeven`, {}),
+    post<TradingActionResponse>(`/positions/${ticket}/breakeven`, {}),
   bulkBreakeven: (onlyProfit = true, symbol?: string) =>
-    post<{ status: string; message: string }>('/actions/bulk-breakeven', { only_profit: onlyProfit, symbol }),
+    post<TradingActionResponse>('/actions/bulk-breakeven', { only_profit: onlyProfit, symbol }),
   killSymbol: (symbol: string) =>
-    post<{ status: string; message: string }>(`/actions/kill-symbol/${symbol}`, {}),
+    post<TradingActionResponse>(`/actions/kill-symbol/${symbol}`, {}),
   approveTrade: (tradeId: number) =>
-    post<{ status: string; message?: string }>(`/actions/approve-trade/${tradeId}`),
+    post<TradingActionResponse>(`/actions/approve-trade/${tradeId}`),
+  shutdownSystem: () =>
+    post<ActionStatusResponse>('/actions/shutdown', {}),
 
   // Phase 5: LangGraph Pipeline Visualizer
   graphState: (cycleId?: string, symbol?: string) => {
@@ -286,20 +384,20 @@ export const api = {
     if (cycleId) sp.append('cycle_id', cycleId);
     if (symbol) sp.append('symbol', symbol);
     const qs = sp.toString();
-    return get<import('../types/api').GraphStateResponse>(
+    return get<GraphStateResponse>(
       `/observability/graph-state${qs ? `?${qs}` : ''}`
     );
   },
   cycleTraceSummary: (cycleId: string) =>
-    get<import('../types/api').CycleTraceSummaryResponse>(
+    get<CycleTraceSummaryResponse>(
       `/traces/cycle/${encodeURIComponent(cycleId)}`
     ),
   playbookTree: () =>
-    get<any>('/observability/playbook-tree'),
+    get<PlaybookTreeResponse>('/observability/playbook-tree'),
   promptCacheMetrics: (limit = 10) =>
-    get<any>(`/observability/prompt-cache-metrics?limit=${limit}`),
+    get<PromptCacheMetricsResponse>(`/observability/prompt-cache-metrics?limit=${limit}`),
   toolLatencies: () =>
-    get<{ tools: any[] }>('/observability/tool-latencies'),
+    get<ToolLatenciesResponse>('/observability/tool-latencies'),
 
   // Phase 5: Memory System Browser & Search
   memoryReflections: (params?: {
@@ -316,7 +414,7 @@ export const api = {
     if (params?.whatif_only !== undefined) sp.append('whatif_only', String(params.whatif_only));
     if (params?.search) sp.append('search', params.search);
     const qs = sp.toString();
-    return get<import('../types/api').DecisionReflectionItem[]>(`/memory/reflections${qs ? `?${qs}` : ''}`);
+    return get<DecisionReflectionItem[]>(`/memory/reflections${qs ? `?${qs}` : ''}`);
   },
   memoryLessons: (params?: { symbol?: string; status?: string; limit?: number }) => {
     const sp = new URLSearchParams();
@@ -324,22 +422,20 @@ export const api = {
     if (params?.status) sp.append('status', params.status);
     if (params?.limit) sp.append('limit', String(params.limit));
     const qs = sp.toString();
-    return get<import('../types/api').CandidateLessonItem[]>(`/memory/lessons${qs ? `?${qs}` : ''}`);
+    return get<CandidateLessonItem[]>(`/memory/lessons${qs ? `?${qs}` : ''}`);
   },
   memorySearch: (query: string, symbol?: string, limit = 50) =>
-    post<import('../types/api').MemorySearchResult>('/memory/search', { query, symbol, limit }),
+    post<MemorySearchResponse>('/memory/search', { query, symbol, limit }),
   memoryPlaybooks: (limit = 50) =>
-    get<import('../types/api').PlaybookRuleItem[]>(`/memory/playbooks?limit=${limit}`),
+    get<PlaybookRuleItem[]>(`/memory/playbooks?limit=${limit}`),
 
   // Backtest Management & Telemetry
   backtestRuns: (limit = 20, offset = 0) =>
-    get<{ total: number; runs: import('../types/api').BacktestRunItem[] }>(
-      `/backtest/runs?limit=${limit}&offset=${offset}`
-    ),
+    get<BacktestRunsResponse>(`/backtest/runs?limit=${limit}&offset=${offset}`),
   backtestRunDetails: (runId: number) =>
-    get<import('../types/api').BacktestRunDetails>(`/backtest/runs/${runId}`),
+    get<BacktestRunDetailsResponse>(`/backtest/runs/${runId}`),
   triggerBacktest: (body: { days: number; mode: string; initial_equity: number; step_hours: number }) =>
-    post<{ status: string; message: string }>('/backtest/run', body),
+    post<BacktestTriggerResponse>('/backtest/run', body),
 
   // Trace Search & Distributed Spans
   searchTraces: (params?: {
@@ -358,40 +454,40 @@ export const api = {
     if (params?.model) sp.append('model', params.model);
     if (params?.limit) sp.append('limit', String(params.limit));
     const qs = sp.toString();
-    return get<{ count: number; spans: import('../types/api').TraceSpanItem[] }>(`/traces/search${qs ? `?${qs}` : ''}`);
+    return get<TraceSearchResponse>(`/traces/search${qs ? `?${qs}` : ''}`);
   },
   slowLlmCalls: (thresholdMs = 15000, limit = 20) =>
-    get<{ threshold_ms: number; count: number; spans: import('../types/api').SlowLlmSpanItem[] }>(
+    get<SlowLlmResponse>(
       `/traces/slow-llm?threshold_ms=${thresholdMs}&limit=${limit}`
     ),
   traceTree: (traceId: string) =>
-    get<{ trace_id: string; roots: any[] }>(`/traces/${encodeURIComponent(traceId)}`),
+    get<TraceTreeResponse>(`/traces/${encodeURIComponent(traceId)}`),
 
   // Token Context & Turn Cost
   tokenContextTracker: () =>
-    get<Record<string, any>>('/tokens/context-tracker'),
+    get<ContextTrackerResponse>('/tokens/context-tracker'),
   tokenCycles: (cycleId?: string, hours = 24) => {
     const sp = new URLSearchParams();
     if (cycleId) sp.append('cycle_id', cycleId);
     sp.append('hours', String(hours));
-    return get<Record<string, any>>(`/tokens/cycles?${sp.toString()}`);
+    return get<TokenCyclesResponse>(`/tokens/cycles?${sp.toString()}`);
   },
   tokenPerTurnCost: (hours = 24) =>
-    get<import('../types/api').TokenTurnCostMetrics>(`/tokens/per-turn-cost?hours=${hours}`),
+    get<TokenPerTurnCostResponse>(`/tokens/per-turn-cost?hours=${hours}`),
 
   // Orders Audit Trail
   orders: (limit = 50, action?: string) =>
-    get<import('../types/api').OrderLogItem[]>(
+    get<OrderLogItem[]>(
       `/orders?limit=${limit}${action ? `&action=${encodeURIComponent(action)}` : ''}`
     ),
 
   // SSVP Health Telemetry
   ssvpHealth: () =>
-    get<import('../types/api').SSVPHealthMetrics>('/ssvp-health'),
+    get<SSVPHealthResponse>('/ssvp-health'),
 
   // Steer Directive
   steer: (body: { message: string; mode?: string; symbols?: string[] }) =>
-    post<{ status: string; message: string; mode?: string; injected_at?: string }>('/actions/steer', body),
+    post<TradingActionResponse>('/actions/steer', body),
 
   // Market Intelligence & Calendar
   calendarEvents: (params?: { currency?: string; impact?: string; days_ahead?: number; limit?: number }) => {
@@ -401,12 +497,12 @@ export const api = {
     if (params?.days_ahead !== undefined) sp.append('days_ahead', String(params.days_ahead));
     if (params?.limit !== undefined) sp.append('limit', String(params.limit));
     const qs = sp.toString();
-    return get<import('../types/api').CalendarEventItem[]>(`/calendar/events${qs ? `?${qs}` : ''}`);
+    return get<CalendarEventItem[]>(`/calendar/events${qs ? `?${qs}` : ''}`);
   },
   calendarUpcoming: () =>
-    get<import('../types/api').CalendarEventItem[]>('/calendar/upcoming'),
+    get<CalendarEventItem[]>('/calendar/upcoming'),
   marketCot: (marketCode?: string, limit = 20) =>
-    get<import('../types/api').COTReportItem[]>(
+    get<COTReportItem[]>(
       `/market/cot?limit=${limit}${marketCode ? `&market_code=${encodeURIComponent(marketCode)}` : ''}`
     ),
   newsClassified: (params?: { symbol?: string; sentiment?: string; impact?: string; hours?: number; limit?: number }) => {
@@ -417,149 +513,131 @@ export const api = {
     if (params?.hours !== undefined) sp.append('hours', String(params.hours));
     if (params?.limit !== undefined) sp.append('limit', String(params.limit));
     const qs = sp.toString();
-    return get<import('../types/api').ClassifiedNewsItem[]>(`/news/classified${qs ? `?${qs}` : ''}`);
+    return get<ClassifiedNewsItem[]>(`/news/classified${qs ? `?${qs}` : ''}`);
   },
   newsSentiment: () =>
-    get<import('../types/api').AggregatedSentimentItem>('/news/sentiment'),
+    get<AggregatedSentimentResponse>('/news/sentiment'),
   skillsList: () =>
-    get<{ skills: import('../types/api').SkillCatalogItem[]; total: number }>('/skills'),
+    get<SkillsCatalogResponse>('/skills'),
   pluginsList: () =>
-    get<{ plugins: import('../types/api').PluginCatalogItem[]; total: number }>('/plugins'),
+    get<PluginsResponse>('/plugins'),
   tearsheetLatest: () =>
-    get<import('../types/api').QuantTearsheetItem>('/reports/tearsheet/latest'),
+    get<QuantTearsheetResponse>('/reports/tearsheet/latest'),
 
   // Risk Scorecard & Correlation Matrix
   riskScorecard: (symbol = 'EURUSD') =>
-    get<import('../types/api').RiskScorecardItem>(`/risk/scorecard?symbol=${encodeURIComponent(symbol)}`),
+    get<RiskScorecardResponse>(`/risk/scorecard?symbol=${encodeURIComponent(symbol)}`),
   riskCorrelationMatrix: () =>
-    get<import('../types/api').CorrelationMatrixItem>('/risk/correlation-matrix'),
+    get<CorrelationMatrixResponse>('/risk/correlation-matrix'),
 
   // Playbook Mutation History & 1-Click Rollback
   playbookHistory: (name: string) =>
-    get<import('../types/api').PlaybookHistoryEntry[]>(`/memory/playbooks/${encodeURIComponent(name)}/history`),
+    get<PlaybookHistoryEntry[]>(`/memory/playbooks/${encodeURIComponent(name)}/history`),
   playbookRollback: (name: string, targetHash?: string) =>
-    post<{ status: string; message: string; target_hash?: string }>(
+    post<PlaybookRollbackResponse>(
       `/memory/playbooks/${encodeURIComponent(name)}/rollback`,
       { target_hash: targetHash, reason: 'Operator rollback from dashboard' }
     ),
 
   // Market Intelligence & Sentiment
   marketFedWatch: () =>
-    get<import('../types/api').FedWatchResponse>('/market/fedwatch'),
+    get<FedWatchResponse>('/market/fedwatch'),
   marketYields: () =>
-    get<import('../types/api').YieldsResponse>('/market/yields'),
+    get<YieldsResponse>('/market/yields'),
   marketFearGreed: () =>
-    get<import('../types/api').FearGreedResponse>('/market/fear-greed'),
+    get<FearGreedResponse>('/market/fear-greed'),
   marketSentimentComposite: () =>
-    get<import('../types/api').SentimentCompositeResponse>('/market/sentiment-composite'),
+    get<SentimentCompositeResponse>('/market/sentiment-composite'),
 
   // Technical Indicators & SMC Structure
   marketIndicators: (symbol: string, timeframe = 'H1') =>
-    get<import('../types/api').TechnicalIndicatorsResponse>(
+    get<TechnicalIndicatorsResponse>(
       `/market/indicators/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`
     ),
   marketStructure: (symbol: string, timeframe = 'H4') =>
-    get<import('../types/api').MarketStructureResponse>(
+    get<MarketStructureResponse>(
       `/market/structure/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`
     ),
 
   // Position Management & Modification
   positionModify: (ticket: number, body: { sl?: number; tp?: number; comment?: string }) =>
-    post<import('../types/api').ModifyPositionResponse>(`/positions/${ticket}/modify`, body),
+    post<TradingActionResponse>(`/positions/${ticket}/modify`, body),
 
   // Autonomous Skill Crystallizer & Lifecycle
   skillsCrystallized: () =>
-    get<{ skills: import('../types/api').CrystallizedSkillItem[]; total: number }>('/skills/crystallized'),
+    get<CrystallizedSkillsResponse>('/skills/crystallized'),
   skillStats: (name: string) =>
-    get<import('../types/api').SkillStatsItem>(`/skills/${encodeURIComponent(name)}/stats`),
+    get<SkillStatsResponse>(`/skills/${encodeURIComponent(name)}/stats`),
   skillCurate: () =>
-    post<{ status: string; pruned_skills: any[]; pruned_count: number }>('/skills/curate', {}),
+    post<SkillActionResponse>('/skills/curate', {}),
   skillDeprecate: (name: string, reason?: string) =>
-    post<{ status: string; skill_name: string; success: boolean }>(
+    post<SkillActionResponse>(
       `/skills/${encodeURIComponent(name)}/deprecate`,
       { reason: reason || 'Operator manual deprecation' }
     ),
   skillCrystallize: (symbol?: string) =>
-    post<{ status: string; new_skills: any[]; count: number }>(
+    post<SkillActionResponse>(
       '/skills/crystallize',
       symbol ? { symbol } : {}
     ),
 
   // Trajectories & Decision Lineage (FASE 5)
   tradeTrajectories: (limit = 50) =>
-    get<import('../types/api').TrajectoriesResponse>(`/observability/trajectories?limit=${limit}`),
+    get<TrajectoriesResponse>(`/observability/trajectories?limit=${limit}`),
   cycleLineage: (cycleId: string, targetSeq?: number) => {
     const qs = targetSeq !== undefined ? `?target_seq=${targetSeq}` : '';
-    return get<import('../types/api').CycleLineageResponse>(
+    return get<CycleLineageResponse>(
       `/observability/cycles/${encodeURIComponent(cycleId)}/lineage${qs}`
     );
   },
 
   // Plugin Marketplace & Harness Lifecycle
   plugins: () =>
-    get<import('../types/api').PluginsResponse>('/plugins'),
+    get<PluginsResponse>('/plugins'),
   pluginCatalog: () =>
-    get<import('../types/api').PluginCatalogResponse>('/plugins/catalog'),
+    get<PluginCatalogResponse>('/plugins/catalog'),
   pluginToggle: (pluginId: string, category: string, enabled: boolean) =>
-    post<import('../types/api').PluginToggleResponse>('/plugins/toggle', {
+    post<PluginToggleResponse>('/plugins/toggle', {
       plugin_id: pluginId,
       category,
       enabled,
     }),
   pluginInstall: (packageName: string) =>
-    post<import('../types/api').PluginInstallResponse>('/plugins/install', {
+    post<PluginInstallResponse>('/plugins/install', {
       package_name: packageName,
     }),
   pluginUninstall: (packageName: string) =>
-    post<{ status: string; output: string; plugins: import('../types/api').PluginItem[] }>('/plugins/uninstall', {
+    post<PluginInstallResponse>('/plugins/uninstall', {
       package_name: packageName,
     }),
 
   // Benchmark & Model Lab
   benchmarkTasks: () =>
-    get<{ total: number; tasks: any[]; categories: string[] }>('/benchmark/tasks'),
+    get<BenchmarkTasksResponse>('/benchmark/tasks'),
   benchmarkModels: () =>
-    get<{ candidates: string[]; tiers: Record<string, any>; router_matrix: Record<string, string[]>; defaults: any }>('/benchmark/models'),
+    get<BenchmarkModelsResponse>('/benchmark/models'),
   benchmarkRuns: (limit = 20, offset = 0) =>
-    get<{ total: number; runs: any[] }>(`/benchmark/runs?limit=${limit}&offset=${offset}`),
+    get<BenchmarkRunsResponse>(`/benchmark/runs?limit=${limit}&offset=${offset}`),
   benchmarkRunDetail: (runId: number) =>
-    get<{ run: any; total_results: number; report_markdown: string; results: any[] }>(`/benchmark/runs/${runId}`),
+    get<BenchmarkRunDetailResponse>(`/benchmark/runs/${runId}`),
   benchmarkQuadrant: (runId: number) =>
-    get<{ run_id: number; points: any[] }>(`/benchmark/quadrant/${runId}`),
+    get<BenchmarkQuadrantResponse>(`/benchmark/quadrant/${runId}`),
   benchmarkLeaderboard: (runId?: number) =>
-    get<{ run_id: number; leaderboard: any[] }>(runId ? `/benchmark/leaderboard?run_id=${runId}` : '/benchmark/leaderboard'),
-  benchmarkRunTrigger: (req: any) =>
-    post<{ status: string; message: string; tasks_count: number; models_count: number }>('/benchmark/run', req),
+    get<BenchmarkLeaderboardResponse>(runId ? `/benchmark/leaderboard?run_id=${runId}` : '/benchmark/leaderboard'),
+  benchmarkRunTrigger: (req: BenchmarkRunRequest) =>
+    post<BenchmarkTriggerResponse>('/benchmark/run', req),
   benchmarkCompare: (taskId: string, limit = 50) =>
-    get<{ task_id: string; total_evaluations: number; comparisons: any[] }>(`/benchmark/compare?task_id=${encodeURIComponent(taskId)}&limit=${limit}`),
+    get<BenchmarkCompareResponse>(`/benchmark/compare?task_id=${encodeURIComponent(taskId)}&limit=${limit}`),
 
   // Market Candles (OHLCV) & Structure Levels (SMC + TimesFM)
   marketCandles: (symbol: string, timeframe = 'H4', count = 150) =>
-    get<{ symbol: string; timeframe: string; count: number; candles: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }> }>(
+    get<MarketCandlesResponse>(
       `/market/candles/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}&count=${count}`
     ),
 
   // Manual Order Management & Batch Liquidation
   previewManualOrder: (req: { symbol: string; direction: 'buy' | 'sell' | 'BUY' | 'SELL'; volume?: number; price?: number; sl?: number; tp?: number }) =>
-    post<{
-      symbol: string;
-      direction: string;
-      entry_price: number;
-      sl?: number;
-      tp?: number;
-      volume: number;
-      sl_distance_pips?: number;
-      tp_distance_pips?: number;
-      estimated_risk_usd?: number;
-      estimated_reward_usd?: number;
-      rr_ratio?: number;
-      margin_required?: number;
-      risk_gate_allowed: boolean;
-      risk_gate_reason: string;
-      preview_token?: string;
-      expires_at?: number;
-      is_paper?: boolean;
-    }>('/orders/preview', req),
+    post<ManualOrderPreviewResponse>('/orders/preview', req),
   submitManualOrder: (req: {
     symbol: string;
     direction: 'buy' | 'sell' | 'BUY' | 'SELL';
@@ -573,34 +651,29 @@ export const api = {
     preview_token?: string;
     token_expires_at?: number;
   }) =>
-    post<{ status: string; message: string; ticket?: number; price?: number }>('/orders/submit', req),
+    post<ManualOrderSubmitResponse>('/orders/submit', req),
   closeBatchPositions: (req: { symbol?: string; tickets?: number[]; close_all?: boolean; filter_type?: string; reason?: string }) =>
-    post<{ status: string; message: string; closed_count?: number; failed_count?: number }>('/actions/close-batch', req),
+    post<TradingActionResponse>('/actions/close-batch', req),
 
   // Phase 4: 1-Click Decision Dossier
   decisionDossier: (analysisId: number | string, ticket?: number) =>
-    get<import('../types/api').DecisionDossierData>(
+    get<DecisionDossierResponse>(
       `/analysis/decision-dossier/${encodeURIComponent(String(analysisId))}${ticket ? `?ticket=${ticket}` : ''}`
     ),
 
   // Institutional Chart Workspace & Indicator Studio
   getChartConfig: () =>
-    get<import('../types/api').ChartConfigBundleResponse>('/market/chart-config'),
+    get<ChartConfigBundleResponse>('/market/chart-config'),
   saveChartConfig: (
     scope: 'global' | 'symbol',
-    config: import('../types/api').ChartWorkspaceConfig,
+    config: ChartWorkspaceConfig,
     symbol?: string
   ) =>
-    put<{
-      status: string;
-      scope: string;
-      symbol?: string;
-      config: import('../types/api').ChartWorkspaceConfig;
-    }>('/market/chart-config', { scope, symbol, config }),
+    put<ChartConfigSaveResponse>('/market/chart-config', { scope, symbol, config }),
   deleteChartConfigOverride: (symbol: string) =>
-    del<{ status: string; symbol: string }>(`/market/chart-config/${encodeURIComponent(symbol)}`),
+    del<ChartConfigDeleteResponse>(`/market/chart-config/${encodeURIComponent(symbol)}`),
   marketChartWorkspace: (symbol: string, timeframe?: string, count = 250) =>
-    get<import('../types/api').ChartWorkspacePayload>(
+    get<ChartWorkspaceResponse>(
       `/market/chart-workspace/${encodeURIComponent(symbol)}?count=${count}${
         timeframe ? `&timeframe=${encodeURIComponent(timeframe)}` : ''
       }`

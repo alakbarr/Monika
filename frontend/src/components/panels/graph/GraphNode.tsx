@@ -1,6 +1,6 @@
 import React from 'react';
 import { Clock } from 'lucide-react';
-import type { GraphNode as GraphNodeType } from '../../../types/api';
+import type { GraphNodeItem as GraphNodeType } from '../../../types/openapi';
 import { getNodeIcon, getStageKicker, getStatusColor } from './graphUtils';
 
 interface GraphNodeProps {
@@ -23,12 +23,13 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
   totalDurationMs = 0,
 }) => {
   const Icon = getNodeIcon(node.id);
-  const statusColor = getStatusColor(node.status);
+  const statusColor = getStatusColor(node.status as 'done' | 'running' | 'pending' | 'failed' | 'skipped');
   const stageKicker = getStageKicker(node.id, node.stage);
   const isFortressGate = node.id === 'risk_gate';
+  const durationMs = node.duration_ms ?? 0;
   const durationSharePct =
-    totalDurationMs > 0 && node.duration_ms > 0
-      ? Math.min(100, Math.max(2, Math.round((node.duration_ms / totalDurationMs) * 100)))
+    totalDurationMs > 0 && durationMs > 0
+      ? Math.min(100, Math.max(2, Math.round((durationMs / totalDurationMs) * 100)))
       : 0;
 
   return (
@@ -206,7 +207,7 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
               <Clock size={10} />
               {node.status === 'skipped'
                 ? 'BYPASSED'
-                : `${(node.duration_ms / 1000).toFixed(2)}s${durationSharePct > 0 ? ` (${durationSharePct}%)` : ''}`}
+                : `${((node.duration_ms ?? 0) / 1000).toFixed(2)}s${durationSharePct > 0 ? ` (${durationSharePct}%)` : ''}`}
             </span>
 
             <span
@@ -217,15 +218,15 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
                 fontWeight: 600,
                 color: isFortressGate
                   ? 'var(--color-brass)'
-                  : node.tokens.total > 0
+                  : (node.tokens.total ?? 0) > 0
                     ? 'var(--color-ink)'
                     : 'var(--color-ink-muted)',
               }}
             >
               {isFortressGate
                 ? 'FAIL-CLOSED'
-                : node.tokens.total > 0
-                  ? `${(node.tokens.total / 1000).toFixed(1)}k tok`
+                : (node.tokens.total ?? 0) > 0
+                  ? `${((node.tokens.total ?? 0) / 1000).toFixed(1)}k tok`
                   : 'DETERMINISTIC'}
             </span>
           </div>

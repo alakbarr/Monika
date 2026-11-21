@@ -7,7 +7,7 @@ import React, { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../../lib/api';
-import type { DecisionDossierData } from '../../types/api';
+import type { DecisionDossierResponse } from '../../types/openapi';
 import { fmt } from '../../lib/formatters';
 import { WindowFrame } from '../ui/WindowFrame';
 import { FileText, Download, Check, AlertTriangle, ShieldCheck, Scale, Terminal } from 'lucide-react';
@@ -31,7 +31,7 @@ export const DecisionDossierModal: React.FC<DecisionDossierModalProps> = ({
 }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dossier, setDossier] = useState<DecisionDossierData | null>(null);
+  const [dossier, setDossier] = useState<DecisionDossierResponse | null>(null);
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'stage1' | 'stage2' | 'stage3' | 'stage4' | 'stage5'>('all');
 
@@ -78,6 +78,46 @@ export const DecisionDossierModal: React.FC<DecisionDossierModalProps> = ({
 
   if (!isOpen) return null;
 
+  const s1 = (dossier?.stage1_macro ?? {}) as {
+    risk_sentiment?: string;
+    dxy_bias?: string;
+    volatility_regime?: string;
+    brief_age_hours?: number | null;
+    summary?: string;
+  };
+  const s2 = (dossier?.stage2_tactical ?? {}) as {
+    confluence_score?: number | null;
+    priced_in_score?: number | null;
+    ssvp_cds_score?: number | null;
+    factors?: string[];
+  };
+  const s3 = (dossier?.stage3_debate ?? {}) as {
+    judge_verdict?: string;
+    was_modified?: boolean;
+    judge_reason?: string;
+    bull_thesis?: string;
+    bear_dissent?: string;
+  };
+  const s4 = (dossier?.stage4_riskgate ?? {}) as {
+    execution_status?: string;
+    risk_multiplier?: number;
+    decision_source?: string;
+    was_ssvp_suppressed?: boolean;
+    execution_notes?: string;
+  };
+  const s5 = (dossier?.stage5_execution ?? {}) as {
+    integrity_valid?: boolean;
+    sha256_chain_hash?: string;
+    cycle_id?: string;
+    event_count?: number;
+    position?: {
+      ticket?: number;
+      entry_price?: number;
+      slippage_pips?: number | null;
+      pnl?: number | null;
+    } | null;
+  };
+
   const handleCopyReceipt = () => {
     if (!dossier) return;
     const receipt = `=== MONIKA DECISION DOSSIER RECEIPT ===
@@ -87,30 +127,30 @@ Generated: ${dossier.generated_at || 'N/A'}
 Market Regime: ${dossier.market_regime}
 
 --- STAGE 1: MACRO CONTEXT ---
-Risk Sentiment: ${dossier.stage1_macro.risk_sentiment}
-DXY Bias: ${dossier.stage1_macro.dxy_bias}
-Volatility Regime: ${dossier.stage1_macro.volatility_regime}
-Brief Age: ${dossier.stage1_macro.brief_age_hours ? `${dossier.stage1_macro.brief_age_hours}h` : 'N/A'}
+Risk Sentiment: ${s1.risk_sentiment || 'N/A'}
+DXY Bias: ${s1.dxy_bias || 'N/A'}
+Volatility Regime: ${s1.volatility_regime || 'N/A'}
+Brief Age: ${s1.brief_age_hours ? `${s1.brief_age_hours}h` : 'N/A'}
 
 --- STAGE 2: TACTICAL CONFLUENCE ---
-Confluence Score: ${dossier.stage2_tactical.confluence_score ?? 'N/A'}
-Priced-in Score: ${dossier.stage2_tactical.priced_in_score ?? 'N/A'}
+Confluence Score: ${s2.confluence_score ?? 'N/A'}
+Priced-in Score: ${s2.priced_in_score ?? 'N/A'}
 Stop Loss: ${dossier.stop_loss ?? 'N/A'} | Take Profit: ${dossier.take_profit ?? 'N/A'}
-Active Factors: ${dossier.stage2_tactical.factors.join(', ') || 'None'}
+Active Factors: ${(s2.factors ?? []).join(', ') || 'None'}
 
 --- STAGE 3: ADVERSARIAL DEBATE ---
-Judge Verdict: ${dossier.stage3_debate.judge_verdict} (Modified: ${dossier.stage3_debate.was_modified ? 'YES' : 'NO'})
-Reason: ${dossier.stage3_debate.judge_reason || 'N/A'}
+Judge Verdict: ${s3.judge_verdict || 'N/A'} (Modified: ${s3.was_modified ? 'YES' : 'NO'})
+Reason: ${s3.judge_reason || 'N/A'}
 
 --- STAGE 4: RISKGATE MECHANICAL FORTRESS ---
-Execution Status: ${dossier.stage4_riskgate.execution_status.toUpperCase()}
-Risk Multiplier: ${dossier.stage4_riskgate.risk_multiplier}x
-Notes: ${dossier.stage4_riskgate.execution_notes || 'None'}
+Execution Status: ${(s4.execution_status || 'pending').toUpperCase()}
+Risk Multiplier: ${s4.risk_multiplier ?? 1}x
+Notes: ${s4.execution_notes || 'None'}
 
 --- STAGE 5: EXECUTION TELEMETRY & INTEGRITY ---
-Ticket: ${dossier.stage5_execution.position?.ticket ?? 'N/A'}
-SHA-256 Chain Valid: ${dossier.stage5_execution.integrity_valid ? 'YES' : 'FAILED'}
-Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
+Ticket: ${s5.position?.ticket ?? 'N/A'}
+SHA-256 Chain Valid: ${s5.integrity_valid ? 'YES' : 'FAILED'}
+Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
 =======================================`;
 
     navigator.clipboard.writeText(receipt).then(() => {
@@ -370,17 +410,17 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                     <strong
                       style={{
                         color:
-                          dossier.stage4_riskgate.execution_status === 'approved' ||
-                          dossier.stage4_riskgate.execution_status === 'executed'
+                          s4.execution_status === 'approved' ||
+                          s4.execution_status === 'executed'
                             ? 'var(--color-text-profit)'
-                            : dossier.stage4_riskgate.execution_status === 'rejected' ||
-                              dossier.stage4_riskgate.execution_status === 'blocked'
+                            : s4.execution_status === 'rejected' ||
+                              s4.execution_status === 'blocked'
                             ? 'var(--color-text-loss)'
                             : 'var(--color-text-warn)',
                         textTransform: 'uppercase',
                       }}
                     >
-                      {dossier.stage4_riskgate.execution_status}
+                      {s4.execution_status || 'PENDING'}
                     </strong>
                   </div>
                 </div>
@@ -404,27 +444,27 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                           STAGE 1: MACRO REALITY
                         </strong>
                       </div>
-                      {dossier.stage1_macro.brief_age_hours !== null && (
+                      {s1.brief_age_hours != null && (
                         <span style={{ fontSize: 'var(--text-caption)', color: 'var(--color-ink-soft)' }}>
-                          Brief Age: {dossier.stage1_macro.brief_age_hours}h
+                          Brief Age: {s1.brief_age_hours}h
                         </span>
                       )}
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginBottom: '10px' }}>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Risk Sentiment</span>
-                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-ink)' }}>{cleanDisplayText(dossier.stage1_macro.risk_sentiment)}</strong>
+                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-ink)' }}>{cleanDisplayText(s1.risk_sentiment || 'N/A')}</strong>
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>DXY Bias</span>
-                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-info)' }}>{cleanDisplayText(dossier.stage1_macro.dxy_bias)}</strong>
+                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-info)' }}>{cleanDisplayText(s1.dxy_bias || 'N/A')}</strong>
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Volatility Regime</span>
-                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-warn)' }}>{cleanDisplayText(dossier.stage1_macro.volatility_regime)}</strong>
+                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-warn)' }}>{cleanDisplayText(s1.volatility_regime || 'N/A')}</strong>
                       </div>
                     </div>
-                    {dossier.stage1_macro.summary && (
+                    {s1.summary && (
                       <div
                         style={{
                           padding: '12px 14px',
@@ -442,7 +482,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         </span>
                         <div style={{ color: 'var(--color-ink)', fontFamily: 'var(--font-sans)', lineHeight: 1.65 }}>
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                            {cleanDisplayText(dossier.stage1_macro.summary)}
+                            {cleanDisplayText(s1.summary)}
                           </ReactMarkdown>
                         </div>
                       </div>
@@ -473,20 +513,20 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         <span>
                           Confluence:{' '}
                           <strong style={{ color: 'var(--color-text-profit)' }}>
-                            {dossier.stage2_tactical.confluence_score !== null && dossier.stage2_tactical.confluence_score !== undefined
-                              ? dossier.stage2_tactical.confluence_score <= 10
-                                ? `${dossier.stage2_tactical.confluence_score}/10`
-                                : `${dossier.stage2_tactical.confluence_score}/100`
+                            {s2.confluence_score != null
+                              ? s2.confluence_score <= 10
+                                ? `${s2.confluence_score}/10`
+                                : `${s2.confluence_score}/100`
                               : 'N/A'}
                           </strong>
                         </span>
                         <span>
                           Priced-in:{' '}
                           <strong style={{ color: 'var(--color-text-warn)' }}>
-                            {dossier.stage2_tactical.priced_in_score !== null && dossier.stage2_tactical.priced_in_score !== undefined
-                              ? dossier.stage2_tactical.priced_in_score <= 10
-                                ? `${dossier.stage2_tactical.priced_in_score}/10`
-                                : `${dossier.stage2_tactical.priced_in_score}/100`
+                            {s2.priced_in_score != null
+                              ? s2.priced_in_score <= 10
+                                ? `${s2.priced_in_score}/10`
+                                : `${s2.priced_in_score}/100`
                               : 'N/A'}
                           </strong>
                         </span>
@@ -507,7 +547,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>SSVP CDS Score</span>
-                        <strong style={{ color: 'var(--color-text-info)' }}>{dossier.stage2_tactical.ssvp_cds_score ?? 'N/A'}</strong>
+                        <strong style={{ color: 'var(--color-text-info)' }}>{s2.ssvp_cds_score ?? 'N/A'}</strong>
                       </div>
                     </div>
                     {dossier.rationale && (
@@ -518,10 +558,10 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         <PhasedRationaleView text={dossier.rationale} variant="modal" />
                       </div>
                     )}
-                    {dossier.stage2_tactical.factors.length > 0 && (
+                    {(s2.factors ?? []).length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 700 }}>ALPHA FACTORS:</span>
-                        {dossier.stage2_tactical.factors.map((factor, idx) => (
+                        {(s2.factors ?? []).map((factor: string, idx: number) => (
                           <span key={idx} style={badgeStyle('var(--color-paper-raised)', 'var(--color-ink)')}>
                             {humanizeSlug(factor)}
                           </span>
@@ -551,8 +591,8 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         </strong>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: 'var(--text-caption)' }}>
-                        <span>Judicial Verdict: <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-accent)' }}>{cleanDisplayText(dossier.stage3_debate.judge_verdict)}</strong></span>
-                        {dossier.stage3_debate.was_modified && (
+                        <span>Judicial Verdict: <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-accent)' }}>{cleanDisplayText(s3.judge_verdict || 'N/A')}</strong></span>
+                        {s3.was_modified && (
                           <span style={badgeStyle('var(--color-warn-dim)', 'var(--color-text-warn)')}>
                             DEBATE MODIFIED
                           </span>
@@ -564,20 +604,20 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-profit)', marginBottom: '8px' }}>
                           I. BULL ADVOCATE THESIS
                         </span>
-                        <StructuredThesisView content={dossier.stage3_debate.bull_thesis} type="bull" symbol={dossier.symbol} />
+                        <StructuredThesisView content={s3.bull_thesis} type="bull" symbol={dossier.symbol} />
                       </div>
                       <div style={{ padding: '12px 14px', background: 'var(--color-loss-bg)', border: '1px solid var(--color-ledger-red)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-loss)', marginBottom: '8px' }}>
                           II. BEAR DISSENT REBUTTAL
                         </span>
-                        <StructuredThesisView content={dossier.stage3_debate.bear_dissent} type="bear" symbol={dossier.symbol} />
+                        <StructuredThesisView content={s3.bear_dissent} type="bear" symbol={dossier.symbol} />
                       </div>
                     </div>
-                    {dossier.stage3_debate.judge_reason && (
+                    {s3.judge_reason && (
                       <div style={{ padding: '10px 12px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-body-sm)', lineHeight: 1.55 }}>
                         <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '6px', fontWeight: 700 }}>III. JUDICIAL CONSIDERATIONS</span>
                         <p style={{ margin: 0, color: 'var(--color-ink)', fontFamily: 'var(--font-sans)', lineHeight: 1.6 }}>
-                          {cleanDisplayText(dossier.stage3_debate.judge_reason)}
+                          {cleanDisplayText(s3.judge_reason)}
                         </p>
                       </div>
                     )}
@@ -604,7 +644,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         </strong>
                       </div>
                       <span style={{ fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)' }}>
-                        Risk Multiplier: <strong style={{ color: 'var(--color-text-info)' }}>{dossier.stage4_riskgate.risk_multiplier}x</strong>
+                        Risk Multiplier: <strong style={{ color: 'var(--color-text-info)' }}>{s4.risk_multiplier ?? 1}x</strong>
                       </span>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginBottom: '10px' }}>
@@ -614,30 +654,30 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                           style={{
                             textTransform: 'uppercase',
                             color:
-                              dossier.stage4_riskgate.execution_status === 'approved' ||
-                              dossier.stage4_riskgate.execution_status === 'executed'
+                              s4.execution_status === 'approved' ||
+                              s4.execution_status === 'executed'
                                 ? 'var(--color-text-profit)'
                                 : 'var(--color-text-loss)',
                           }}
                         >
-                          {dossier.stage4_riskgate.execution_status}
+                          {s4.execution_status || 'PENDING'}
                         </strong>
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Decision Source</span>
-                        <strong style={{ color: 'var(--color-ink)' }}>{dossier.stage4_riskgate.decision_source}</strong>
+                        <strong style={{ color: 'var(--color-ink)' }}>{s4.decision_source || '—'}</strong>
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>SSVP Suppression</span>
-                        <strong style={{ color: dossier.stage4_riskgate.was_ssvp_suppressed ? 'var(--color-text-warn)' : 'var(--color-ink)' }}>
-                          {dossier.stage4_riskgate.was_ssvp_suppressed ? 'SUPPRESSED' : 'CLEAN'}
+                        <strong style={{ color: s4.was_ssvp_suppressed ? 'var(--color-text-warn)' : 'var(--color-ink)' }}>
+                          {s4.was_ssvp_suppressed ? 'SUPPRESSED' : 'CLEAN'}
                         </strong>
                       </div>
                     </div>
-                    {dossier.stage4_riskgate.execution_notes && (
+                    {s4.execution_notes && (
                       <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
                         <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>RISKGATE AUDIT NOTES:</span>
-                        {cleanDisplayText(dossier.stage4_riskgate.execution_notes)}
+                        {cleanDisplayText(s4.execution_notes)}
                       </div>
                     )}
                   </div>
@@ -664,15 +704,15 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                       </div>
                       <span
                         style={badgeStyle(
-                          dossier.stage5_execution.integrity_valid ? 'var(--color-profit-bg)' : 'var(--color-loss-bg)',
-                          dossier.stage5_execution.integrity_valid ? 'var(--color-text-profit)' : 'var(--color-text-loss)'
+                          s5.integrity_valid ? 'var(--color-profit-bg)' : 'var(--color-loss-bg)',
+                          s5.integrity_valid ? 'var(--color-text-profit)' : 'var(--color-text-loss)'
                         )}
                       >
-                        {dossier.stage5_execution.integrity_valid ? '✓ SHA-256 VALID' : '✕ INTEGRITY COMPROMISED'}
+                        {s5.integrity_valid ? '✓ SHA-256 VALID' : '✕ INTEGRITY COMPROMISED'}
                       </span>
                     </div>
 
-                    {dossier.stage5_execution.position ? (
+                    {s5.position ? (
                       <div
                         style={{
                           display: 'grid',
@@ -689,20 +729,20 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                       >
                         <div>
                           <span style={{ color: 'var(--color-ink-soft)', display: 'block' }}>MT5 Ticket</span>
-                          <strong>#{dossier.stage5_execution.position.ticket}</strong>
+                          <strong>#{s5.position.ticket ?? '—'}</strong>
                         </div>
                         <div>
                           <span style={{ color: 'var(--color-ink-soft)', display: 'block' }}>Fill Price</span>
-                          <strong>{fmt.price(dossier.stage5_execution.position.entry_price, dossier.symbol)}</strong>
+                          <strong>{fmt.price(s5.position.entry_price ?? 0, dossier.symbol)}</strong>
                         </div>
                         <div>
                           <span style={{ color: 'var(--color-ink-soft)', display: 'block' }}>Slippage</span>
-                          <strong>{(dossier.stage5_execution.position.slippage_pips ?? 0).toFixed(1)} pips</strong>
+                          <strong>{(s5.position.slippage_pips ?? 0).toFixed(1)} pips</strong>
                         </div>
                         <div>
                           <span style={{ color: 'var(--color-ink-soft)', display: 'block' }}>PnL</span>
-                          <strong style={{ color: (dossier.stage5_execution.position.pnl ?? 0) >= 0 ? 'var(--color-text-profit)' : 'var(--color-text-loss)' }}>
-                            {fmt.usd(dossier.stage5_execution.position.pnl ?? 0, true)}
+                          <strong style={{ color: (s5.position.pnl ?? 0) >= 0 ? 'var(--color-text-profit)' : 'var(--color-text-loss)' }}>
+                            {fmt.usd(s5.position.pnl ?? 0, true)}
                           </strong>
                         </div>
                       </div>
@@ -714,12 +754,12 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
 
                     <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <span>Cycle ID: <strong>{dossier.stage5_execution.cycle_id}</strong></span>
-                        <span>Total Events: <strong style={{ color: 'var(--color-text-info)' }}>{dossier.stage5_execution.event_count}</strong></span>
+                        <span>Cycle ID: <strong>{s5.cycle_id || '—'}</strong></span>
+                        <span>Total Events: <strong style={{ color: 'var(--color-text-info)' }}>{s5.event_count ?? 0}</strong></span>
                       </div>
-                      {dossier.stage5_execution.sha256_chain_hash && (
+                      {s5.sha256_chain_hash && (
                         <div style={{ wordBreak: 'break-all', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
-                          Chain Hash: <code style={{ color: 'var(--color-text-info)' }}>{dossier.stage5_execution.sha256_chain_hash}</code>
+                          Chain Hash: <code style={{ color: 'var(--color-text-info)' }}>{s5.sha256_chain_hash}</code>
                         </div>
                       )}
                     </div>

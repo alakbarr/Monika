@@ -31,6 +31,12 @@ from monika.core.security.http_auth import ROLE_HIERARCHY, Role, resolve_client_
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
+from monika.interfaces.gateway.schemas import (
+    ChatCompletionResponse,
+    GatewayHealthResponse,
+    GatewayModelsResponse,
+    WebhookIngressResponse,
+)
 
 logger = logging.getLogger("TradingAgent.Gateway.ApiServer")
 
@@ -76,8 +82,8 @@ class ChatCompletionRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = None
 
 
-@gateway_router.get("/health")
-@gateway_router.get("/v1/status")
+@gateway_router.get("/health", response_model=GatewayHealthResponse)
+@gateway_router.get("/v1/status", response_model=GatewayHealthResponse)
 async def health_check():
     """Health check endpoint."""
     return {
@@ -89,7 +95,7 @@ async def health_check():
     }
 
 
-@gateway_router.get("/v1/models")
+@gateway_router.get("/v1/models", response_model=GatewayModelsResponse)
 async def list_models():
     """List available models."""
     return {
@@ -284,7 +290,7 @@ async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any
         return f"Monika Trading Intelligence: Error processing query (error_id={err_id})."
 
 
-@gateway_router.post("/v1/chat/completions")
+@gateway_router.post("/v1/chat/completions", response_model=ChatCompletionResponse)
 async def chat_completions(req: ChatCompletionRequest, request: Request):
     """
     OpenAI-compatible Chat Completions endpoint.
@@ -486,8 +492,8 @@ def _webhook_http_status(status: Any) -> int:
     return 202
 
 
-@gateway_router.post("/api/v1/webhooks/tradingview")
-@gateway_router.post("/webhooks/tradingview")
+@gateway_router.post("/api/v1/webhooks/tradingview", response_model=WebhookIngressResponse)
+@gateway_router.post("/webhooks/tradingview", response_model=WebhookIngressResponse)
 async def tradingview_webhook(request: Request):
     """
     Ingress point for TradingView Webhook Alerts.
@@ -560,8 +566,8 @@ async def tradingview_webhook(request: Request):
     )
 
 
-@gateway_router.post("/api/v1/webhooks/ingress")
-@gateway_router.post("/webhooks/ingress")
+@gateway_router.post("/api/v1/webhooks/ingress", response_model=WebhookIngressResponse)
+@gateway_router.post("/webhooks/ingress", response_model=WebhookIngressResponse)
 async def general_webhook_ingress(request: Request):
     """General purpose webhook ingress endpoint for external integrations."""
     from monika.interfaces.gateway.webhook_ingress import WebhookIngressStatus, get_webhook_router

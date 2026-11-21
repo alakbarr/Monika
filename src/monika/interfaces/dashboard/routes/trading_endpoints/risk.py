@@ -21,13 +21,19 @@ from monika.interfaces.dashboard.routes.common import (
     broadcast_live_event,
     get_dashboard_dependency,
 )
+from monika.interfaces.dashboard.schemas import (
+    CorrelationMatrixResponse,
+    RiskOverrideResponse,
+    RiskScorecardResponse,
+    RiskStateResponse,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Risk")
 
 risk_router = APIRouter()
 
 
-@risk_router.get("/api/v1/risk", tags=["Risk"])
+@risk_router.get("/api/v1/risk", response_model=RiskStateResponse, tags=["Risk"])
 async def get_risk():
     """State PnL hari ini, status auto-trading (paused/active), margin, dan parameter risiko."""
     return await DashboardTradingService.get_risk(
@@ -36,7 +42,7 @@ async def get_risk():
     )
 
 
-@risk_router.get("/api/v1/risk/scorecard", tags=["Risk"])
+@risk_router.get("/api/v1/risk/scorecard", response_model=RiskScorecardResponse, tags=["Risk"])
 @require_role(Role.VIEWER)
 async def get_risk_scorecard(
     symbol: str = Query(default="EURUSD", description="Asset symbol to evaluate against risk gate"),
@@ -49,14 +55,14 @@ async def get_risk_scorecard(
     )
 
 
-@risk_router.get("/api/v1/risk/correlation-matrix", tags=["Risk"])
+@risk_router.get("/api/v1/risk/correlation-matrix", response_model=CorrelationMatrixResponse, tags=["Risk"])
 @require_role(Role.VIEWER)
 async def get_risk_correlation_matrix():
     """Compute rolling cross-asset correlation matrix and aggregate portfolio heat score."""
     return await DashboardTradingService.get_risk_correlation_matrix()
 
 
-@risk_router.post("/api/v1/actions/override-risk", tags=["Actions"])
+@risk_router.post("/api/v1/actions/override-risk", response_model=RiskOverrideResponse, tags=["Actions"])
 @require_role(Role.ADMIN)
 async def action_override_risk(payload: OverrideRiskRequest, request: Request):
     """Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds."""

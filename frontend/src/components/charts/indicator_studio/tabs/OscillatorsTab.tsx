@@ -4,7 +4,7 @@
 // ==============================================================================
 
 import React from 'react';
-import type { ChartWorkspaceConfig } from '../../../../types/api';
+import type { ChartWorkspaceConfig } from '../../../../types/ui';
 
 interface OscillatorsTabProps {
   activeConfig: ChartWorkspaceConfig;
@@ -358,7 +358,7 @@ export const OscillatorsTab: React.FC<OscillatorsTabProps> = ({ activeConfig, co
                   value={activeConfig.oscillators.cvd_volatility.mode}
                   onChange={(e) =>
                     commitConfig((p) => {
-                      p.oscillators.cvd_volatility.mode = e.target.value as any;
+                      p.oscillators.cvd_volatility.mode = e.target.value as 'cvd' | 'yz_vol' | 'ac1' | 'yang_zhang';
                       return p;
                     })
                   }

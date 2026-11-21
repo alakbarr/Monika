@@ -5,12 +5,15 @@ import { Skeleton } from '../ui/Skeleton';
 import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
 import type {
-  TokenSummary,
+  TokenSummaryResponse,
+  TokenPerTurnCostResponse,
+} from '../../types/openapi';
+import type {
   TokenRoleItem,
   TokenSubsystemItem,
   TokenSymbolItem,
   TokenRecentLog,
-} from '../../types/api';
+} from '../../types/ui';
 import {
   Layers,
   DollarSign,
@@ -31,13 +34,13 @@ export const TokenAuditPanel: React.FC = () => {
   const [hours, setHours] = useState<number>(24);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [summary, setSummary] = useState<TokenSummary | null>(null);
+  const [summary, setSummary] = useState<TokenSummaryResponse | null>(null);
   const [roles, setRoles] = useState<TokenRoleItem[]>([]);
   const [subsystems, setSubsystems] = useState<TokenSubsystemItem[]>([]);
   const [symbols, setSymbols] = useState<TokenSymbolItem[]>([]);
   const [recentLogs, setRecentLogs] = useState<TokenRecentLog[]>([]);
-  const [contextTracker, setContextTracker] = useState<Record<string, any> | null>(null);
-  const [turnCost, setTurnCost] = useState<import('../../types/api').TokenTurnCostMetrics | null>(null);
+  const [contextTracker, setContextTracker] = useState<Record<string, unknown> | null>(null);
+  const [turnCost, setTurnCost] = useState<TokenPerTurnCostResponse | null>(null);
   const [roleSearch, setRoleSearch] = useState<string>('');
   const [subsystemFilter, setSubsystemFilter] = useState<string>('all');
 
@@ -50,7 +53,7 @@ export const TokenAuditPanel: React.FC = () => {
   const [roleSortAsc, setRoleSortAsc] = useState<boolean>(false);
 
   const budgetTier = useMemo<'NORMAL' | 'COMPRESSED' | 'DEGRADED'>(() => {
-    const util = contextTracker?.utilization_pct || 0;
+    const util = Number(contextTracker?.utilization_pct ?? 0);
     const errors = summary?.error_count || 0;
     if (util > 80 || errors > 5) return 'DEGRADED';
     if (util > 60 || (summary?.cache_hit_rate_pct || 100) < 40) return 'COMPRESSED';
@@ -77,7 +80,7 @@ export const TokenAuditPanel: React.FC = () => {
       if (subsRes.status === 'fulfilled') setSubsystems(subsRes.value.items || []);
       if (symsRes.status === 'fulfilled') setSymbols(symsRes.value.items || []);
       if (logsRes.status === 'fulfilled') setRecentLogs(logsRes.value.items || []);
-      if (ctxRes.status === 'fulfilled') setContextTracker(ctxRes.value);
+      if (ctxRes.status === 'fulfilled') setContextTracker(ctxRes.value as unknown as Record<string, unknown>);
       if (turnRes.status === 'fulfilled') setTurnCost(turnRes.value);
     } catch (err) {
       console.error('Failed to load token audit data:', err);
@@ -417,7 +420,7 @@ export const TokenAuditPanel: React.FC = () => {
               />
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '4px', fontFamily: 'var(--font-precision)' }}>
-              {fmt.num(contextTracker?.used_tokens || 0, 0)} / {fmt.num(contextTracker?.max_context_window || 200000, 0)} tok ({contextTracker?.model || 'active'})
+              {fmt.num(Number(contextTracker?.used_tokens ?? 0), 0)} / {fmt.num(Number(contextTracker?.max_context_window ?? 200000), 0)} tok ({String(contextTracker?.model || 'active')})
             </div>
           </div>
         </Card>
@@ -595,9 +598,9 @@ export const TokenAuditPanel: React.FC = () => {
                     <td>
                       <span>{fmt.num(log.input_tokens, 0)}</span> /{' '}
                       <span style={{ color: 'var(--color-ink)' }}>{fmt.num(log.output_tokens, 0)}</span>
-                      {log.cached_tokens > 0 && (
+                      {(log.cached_tokens ?? 0) > 0 && (
                         <span style={{ color: 'var(--color-profit)', marginLeft: '4px' }}>
-                          (⚡{fmt.num(log.cached_tokens, 0)})
+                          (⚡{fmt.num(log.cached_tokens ?? 0, 0)})
                         </span>
                       )}
                     </td>

@@ -1,5 +1,5 @@
 import React from 'react';
-import type { GraphNode } from '../../../types/api';
+import type { GraphNodeItem as GraphNode } from '../../../types/openapi';
 
 interface GraphEdgeProps {
   fromId: string;

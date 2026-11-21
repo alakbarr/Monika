@@ -12,6 +12,14 @@ from pydantic import BaseModel, Field
 from monika.application.services.memory_query_service import MemoryQueryService
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import get_dashboard_dependency
+from monika.interfaces.dashboard.schemas import (
+    CandidateLessonItem,
+    DecisionReflectionItem,
+    MemorySearchResponse,
+    PlaybookHistoryEntry,
+    PlaybookRollbackResponse,
+    PlaybookRuleItem,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Memory")
 
@@ -30,14 +38,14 @@ class MemorySearchRequest(BaseModel):
     symbol: Optional[str] = None
 
 
-@memory_router.get("/reflections")
+@memory_router.get("/reflections", response_model=List[DecisionReflectionItem])
 async def get_reflections(
     symbol: Optional[str] = Query(None, description="Filter by asset symbol (e.g. XAUUSD)"),
     limit: int = Query(50, ge=1, le=200),
     profitable_only: Optional[bool] = Query(None, description="Filter by profitable trades"),
     whatif_only: Optional[bool] = Query(None, description="Filter by paper what-if reflections"),
     search: Optional[str] = Query(None, description="Keyword search in reflection/lesson text"),
-) -> List[Dict[str, Any]]:
+):
     """Retrieve historical post-trade reflections, lessons learned, and what-if analyses."""
     try:
         return await MemoryQueryService.get_reflections(
@@ -52,12 +60,12 @@ async def get_reflections(
         raise HTTPException(status_code=500, detail="Failed to fetch decision reflections.")
 
 
-@memory_router.get("/lessons")
+@memory_router.get("/lessons", response_model=List[CandidateLessonItem])
 async def get_lessons(
     symbol: Optional[str] = Query(None, description="Filter by asset symbol"),
     status: Optional[str] = Query(None, description="Filter by status (shadow, promoted, rejected)"),
     limit: int = Query(50, ge=1, le=200),
-) -> List[Dict[str, Any]]:
+):
     """Retrieve candidate and promoted empirical trading lessons."""
     try:
         return await MemoryQueryService.get_lessons(symbol=symbol, status=status, limit=limit)
@@ -66,8 +74,8 @@ async def get_lessons(
         raise HTTPException(status_code=500, detail="Failed to fetch candidate lessons.")
 
 
-@memory_router.get("/playbooks")
-async def get_playbooks(limit: int = Query(50, ge=1, le=200)) -> List[Dict[str, Any]]:
+@memory_router.get("/playbooks", response_model=List[PlaybookRuleItem])
+async def get_playbooks(limit: int = Query(50, ge=1, le=200)):
     """Retrieve playbook rule attributions and performance evolutions."""
     try:
         return await MemoryQueryService.get_playbooks(limit=limit)
@@ -76,8 +84,8 @@ async def get_playbooks(limit: int = Query(50, ge=1, le=200)) -> List[Dict[str, 
         return []
 
 
-@memory_router.post("/search")
-async def search_memory(payload: MemorySearchRequest) -> Dict[str, Any]:
+@memory_router.post("/search", response_model=MemorySearchResponse)
+async def search_memory(payload: MemorySearchRequest):
     """Unified search over reflections and lessons learned."""
     try:
         engine = get_dashboard_dependency("session_search_engine")
@@ -97,17 +105,15 @@ class PlaybookRollbackRequest(BaseModel):
     reason: Optional[str] = "Manual operator rollback from dashboard"
 
 
-@memory_router.get("/playbooks/{name}/history")
-async def get_playbook_history(name: str) -> List[Dict[str, Any]]:
+@memory_router.get("/playbooks/{name}/history", response_model=List[PlaybookHistoryEntry])
+async def get_playbook_history(name: str):
     """Retrieve version mutation history for a specific playbook."""
     return MemoryQueryService.get_playbook_history(name=name)
 
 
-@memory_router.post("/playbooks/{name}/rollback")
+@memory_router.post("/playbooks/{name}/rollback", response_model=PlaybookRollbackResponse)
 @require_role(Role.ADMIN)
-async def rollback_playbook(
-    name: str, request: Request, payload: Optional[PlaybookRollbackRequest] = None
-) -> Dict[str, Any]:
+async def rollback_playbook(name: str, request: Request, payload: Optional[PlaybookRollbackRequest] = None):
     """Roll back a playbook rule to an immediate prior or specified SHA-256 target blob."""
     target_hash = payload.target_hash if payload else None
     success = MemoryQueryService.rollback_playbook(name=name, target_hash=target_hash)

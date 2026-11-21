@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
@@ -22,13 +22,18 @@ from monika.interfaces.dashboard.routes.common import (
     broadcast_live_event,
     get_dashboard_dependency,
 )
+from monika.interfaces.dashboard.schemas import (
+    ManualOrderPreviewResponse,
+    ManualOrderSubmitResponse,
+    OrderLogItem,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Orders")
 
 orders_router = APIRouter()
 
 
-@orders_router.get("/api/v1/orders", tags=["Orders"])
+@orders_router.get("/api/v1/orders", response_model=List[OrderLogItem], tags=["Orders"])
 async def get_orders(
     limit: int = Query(default=30, ge=1, le=100),
     action: Optional[str] = Query(default=None, description="Filter: place, modify, close"),
@@ -37,7 +42,7 @@ async def get_orders(
     return await DashboardTradingService.get_orders(limit=limit, action=action)
 
 
-@orders_router.post("/api/v1/orders/preview", tags=["Trading"])
+@orders_router.post("/api/v1/orders/preview", response_model=ManualOrderPreviewResponse, tags=["Trading"])
 @require_role(Role.OPERATOR)
 async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Request):
     """Preview manual order metrics via TradingService (Decimal + InstrumentSpec + RiskGate + HMAC token)."""
@@ -98,7 +103,7 @@ async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Requ
         return JSONResponse(status_code=422, content={"status": "rejected", "message": str(val_err)})
 
 
-@orders_router.post("/api/v1/orders/submit", tags=["Trading"])
+@orders_router.post("/api/v1/orders/submit", response_model=ManualOrderSubmitResponse, tags=["Trading"])
 @require_role(Role.OPERATOR)
 async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Request):
     """Execute a manual trade order via TradingService with HMAC token, Paper shield, and RiskGate."""

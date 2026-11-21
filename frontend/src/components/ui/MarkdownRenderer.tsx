@@ -378,7 +378,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
           em: ({ children }) => (
             <em style={{ fontStyle: 'italic' }}>{children}</em>
           ),
-          code: CodeBlock as any,
+          code: CodeBlock as React.ComponentType<React.ClassAttributes<HTMLElement> & React.HTMLAttributes<HTMLElement>>,
         }}
       >
         {content}

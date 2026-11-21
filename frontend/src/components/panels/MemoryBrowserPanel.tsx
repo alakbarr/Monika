@@ -9,7 +9,13 @@ import { Badge } from '../ui/Badge';
 import { TypewriterButton } from '../ui/TypewriterButton';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { api } from '../../lib/api';
-import type { DecisionReflectionItem, CandidateLessonItem, MemorySearchResult, PlaybookRuleItem, PlaybookHistoryEntry } from '../../types/api';
+import type {
+  DecisionReflectionItem,
+  CandidateLessonItem,
+  MemorySearchResponse,
+  PlaybookRuleItem,
+  PlaybookHistoryEntry,
+} from '../../types/openapi';
 import { fmt } from '../../lib/formatters';
 import { sounds } from '../../lib/soundEffects';
 import {
@@ -31,7 +37,7 @@ export const MemoryBrowserPanel: React.FC = () => {
   const [reflections, setReflections] = useState<DecisionReflectionItem[]>([]);
   const [lessons, setLessons] = useState<CandidateLessonItem[]>([]);
   const [playbooks, setPlaybooks] = useState<PlaybookRuleItem[]>([]);
-  const [searchResults, setSearchResults] = useState<MemorySearchResult | null>(null);
+  const [searchResults, setSearchResults] = useState<MemorySearchResponse | null>(null);
   const [selectedPlaybookForHistory, setSelectedPlaybookForHistory] = useState<string | null>(null);
   const [playbookHistoryEntries, setPlaybookHistoryEntries] = useState<PlaybookHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
@@ -50,9 +56,9 @@ export const MemoryBrowserPanel: React.FC = () => {
     try {
       const hData = await api.playbookHistory(symbol);
       setPlaybookHistoryEntries(hData || []);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load playbook history:', err);
-      setRollbackStatus({ type: 'err', text: err.message || 'Failed to fetch playbook history' });
+      setRollbackStatus({ type: 'err', text: err instanceof Error ? err.message : 'Failed to fetch playbook history' });
     } finally {
       setHistoryLoading(false);
     }
@@ -71,8 +77,8 @@ export const MemoryBrowserPanel: React.FC = () => {
       } else {
         setRollbackStatus({ type: 'err', text: res.message || 'Rollback failed.' });
       }
-    } catch (err: any) {
-      setRollbackStatus({ type: 'err', text: err.message || 'Rollback execution error.' });
+    } catch (err: unknown) {
+      setRollbackStatus({ type: 'err', text: err instanceof Error ? err.message : 'Rollback execution error.' });
     }
   };
 
@@ -332,18 +338,28 @@ export const MemoryBrowserPanel: React.FC = () => {
             SEARCH RESULTS FOR "{searchResults.query}": {searchResults.total_matches} TOTAL MATCHES
           </div>
 
-          {searchResults.reflections.length > 0 && (
+          {(searchResults.reflections ?? []).length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <span className="stamp-badge" style={{ width: 'fit-content' }}>
-                MATCHING REFLECTIONS ({searchResults.reflections.length})
+                MATCHING REFLECTIONS ({(searchResults.reflections ?? []).length})
               </span>
-              {searchResults.reflections.map((r) => (
+              {(searchResults.reflections ?? []).map((rawR) => {
+                const r = rawR as {
+                  id?: number;
+                  symbol?: string;
+                  decision?: string;
+                  outcome_pnl_usd?: number | null;
+                  reflection_text?: string;
+                  specific_lesson?: string;
+                  next_trade_adjustment?: string;
+                };
+                return (
                 <Card key={`search-ref-${r.id}`} padding="12px 16px" variant="gray">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Badge variant="active">{r.symbol}</Badge>
-                      <Badge variant={r.decision === 'buy' ? 'active' : 'warn'}>{r.decision.toUpperCase()}</Badge>
-                      {r.outcome_pnl_usd !== null && r.outcome_pnl_usd !== undefined && (
+                      <Badge variant="active">{r.symbol || '—'}</Badge>
+                      <Badge variant={r.decision === 'buy' ? 'active' : 'warn'}>{(r.decision || 'wait').toUpperCase()}</Badge>
+                      {r.outcome_pnl_usd != null && (
                         <span style={{ fontWeight: 800, color: r.outcome_pnl_usd >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
                           {fmt.usd(r.outcome_pnl_usd, true)}
                         </span>
@@ -359,31 +375,41 @@ export const MemoryBrowserPanel: React.FC = () => {
                     </div>
                   )}
                 </Card>
-              ))}
+                );
+              })}
             </div>
           )}
 
-          {searchResults.lessons.length > 0 && (
+          {(searchResults.lessons ?? []).length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
               <span className="stamp-badge" style={{ width: 'fit-content' }}>
-                MATCHING CANDIDATE LESSONS ({searchResults.lessons.length})
+                MATCHING CANDIDATE LESSONS ({(searchResults.lessons ?? []).length})
               </span>
-              {searchResults.lessons.map((l) => (
+              {(searchResults.lessons ?? []).map((rawL) => {
+                const l = rawL as {
+                  id?: number;
+                  symbol?: string;
+                  status?: string;
+                  win_rate_delta?: number;
+                  lesson_text?: string;
+                };
+                return (
                 <Card key={`search-les-${l.id}`} padding="12px 16px" variant="yellow">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Badge variant="active">{l.symbol}</Badge>
+                      <Badge variant="active">{l.symbol || '—'}</Badge>
                       <Badge variant={l.status === 'promoted' ? 'active' : l.status === 'shadow' ? 'warn' : 'neutral'}>
-                        {l.status.toUpperCase()}
+                        {(l.status || 'shadow').toUpperCase()}
                       </Badge>
                     </div>
                     <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ledger-green)' }}>
-                      WR Δ: {(l.win_rate_delta * 100).toFixed(1)}%
+                      WR Δ: {(Number(l.win_rate_delta ?? 0) * 100).toFixed(1)}%
                     </span>
                   </div>
                   <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)' }}>{l.lesson_text}</div>
                 </Card>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -424,11 +450,11 @@ export const MemoryBrowserPanel: React.FC = () => {
                     <span>
                       Trades: <strong>{lesson.evaluated_trades_count}</strong>
                     </span>
-                    <span style={{ color: lesson.win_rate_delta >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)', fontWeight: 800 }}>
-                      Win Rate Δ: {(lesson.win_rate_delta * 100).toFixed(1)}%
+                    <span style={{ color: (lesson.win_rate_delta ?? 0) >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)', fontWeight: 800 }}>
+                      Win Rate Δ: {((lesson.win_rate_delta ?? 0) * 100).toFixed(1)}%
                     </span>
                     <span style={{ color: 'var(--color-ink-soft)' }}>
-                      Sharpe Δ: {lesson.sharpe_delta.toFixed(2)}
+                      Sharpe Δ: {(lesson.sharpe_delta ?? 0).toFixed(2)}
                     </span>
                   </div>
                 </div>
@@ -476,11 +502,11 @@ export const MemoryBrowserPanel: React.FC = () => {
                       <span>
                         Wins / Losses: <strong style={{ color: 'var(--color-ledger-green)' }}>{rule.wins_count}</strong> / <strong style={{ color: 'var(--color-ledger-red)' }}>{rule.losses_count}</strong>
                       </span>
-                      <span style={{ fontWeight: 800, color: rule.win_rate >= 0.5 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
-                        Win Rate: {(rule.win_rate * 100).toFixed(1)}%
+                      <span style={{ fontWeight: 800, color: (rule.win_rate ?? 0) >= 0.5 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
+                        Win Rate: {((rule.win_rate ?? 0) * 100).toFixed(1)}%
                       </span>
-                      <span style={{ fontWeight: 800, color: rule.total_pnl >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
-                        PnL: {fmt.usd(rule.total_pnl, true)}
+                      <span style={{ fontWeight: 800, color: (rule.total_pnl ?? 0) >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
+                        PnL: {fmt.usd(rule.total_pnl ?? 0, true)}
                       </span>
                     </div>
 

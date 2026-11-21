@@ -161,9 +161,14 @@ export const ActivityFeed: React.FC = () => {
   );
 };
 
-const ActivityRow: React.FC<{ item: any; idx: number }> = ({ item, idx }) => {
+const ActivityRow: React.FC<{ item: { id: number; timestamp?: string | null; category: string; description: string; actor: string }; idx: number }> = ({ item, idx }) => {
   const [showJson, setShowJson] = useState(false);
   const { text, json } = parseLogDescription(item.description);
+  const badgeVariant = (
+    item.category === 'trading' || item.category === 'risk' || item.category === 'analysis' || item.category === 'system'
+      ? item.category
+      : 'neutral'
+  ) as 'trading' | 'risk' | 'analysis' | 'system' | 'neutral';
 
   return (
     <div
@@ -178,7 +183,7 @@ const ActivityRow: React.FC<{ item: any; idx: number }> = ({ item, idx }) => {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Badge variant={item.category as any} size="sm">
+            <Badge variant={badgeVariant} size="sm">
               {item.category}
             </Badge>
             {json && (

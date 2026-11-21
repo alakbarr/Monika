@@ -24,6 +24,11 @@ from monika.core.streaming.session_keys import assert_session_owner
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
 from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, require_role, resolve_role
+from monika.interfaces.dashboard.schemas import (
+    ConversationMessageItem,
+    ConversationSessionItem,
+    WsTicketResponse,
+)
 from monika.interfaces.dashboard.routes.common import (
     _active_websockets,
     _client_queues,
@@ -60,7 +65,7 @@ def _is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
     return origin in allowed
 
 
-@router.post("/api/v1/ws/ticket", tags=["WebSocket"])
+@router.post("/api/v1/ws/ticket", response_model=WsTicketResponse, tags=["WebSocket"])
 @require_role(Role.VIEWER)
 async def create_ws_ticket(request: Request):
     """Generate an ephemeral, single-use ticket for secure WebSocket connection."""
@@ -945,7 +950,7 @@ async def websocket_agent_chat(websocket: WebSocket):
             turn_task.cancel()
 
 
-@router.get("/api/v1/sessions", tags=["Sessions"])
+@router.get("/api/v1/sessions", response_model=List[ConversationSessionItem], tags=["Sessions"])
 @require_role(Role.VIEWER)
 async def list_sessions(
     request: Request,
@@ -958,7 +963,7 @@ async def list_sessions(
     return await SessionHistoryService.list_sessions(source=source, limit=limit)
 
 
-@router.get("/api/v1/sessions/{session_id}/messages", tags=["Sessions"])
+@router.get("/api/v1/sessions/{session_id}/messages", response_model=List[ConversationMessageItem], tags=["Sessions"])
 @require_role(Role.VIEWER)
 async def get_session_messages(
     session_id: str,

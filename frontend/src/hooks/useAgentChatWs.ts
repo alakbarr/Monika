@@ -5,7 +5,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, getStoredToken } from '../lib/api';
-import type { ChatMessage, ChatToolEvent, ChatProposedAction } from '../types/api';
+import type { ChatMessage, ChatToolEvent, ChatProposedAction } from '../types/ui';
 
 const DEFAULT_WELCOME: ChatMessage = {
   id: 'welcome',

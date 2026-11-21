@@ -17,7 +17,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { formatPrice, PRESET_BUTTONS, TIMEFRAMES } from './chartUtils';
-import type { ChartPresetId, ChartWorkspaceConfig } from '../../../types/api';
+import type { ChartPresetId, ChartWorkspaceConfig } from '../../../types/ui';
 
 interface ChartControlsToolbarProps {
   symbol: string;

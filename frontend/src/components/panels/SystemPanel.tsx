@@ -5,12 +5,12 @@ import { Badge } from '../ui/Badge';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { fmt } from '../../lib/formatters';
 import { api } from '../../lib/api';
-import type { SSVPHealthMetrics } from '../../types/api';
+import type { SSVPHealthResponse } from '../../types/openapi';
 import { Database, Terminal, Cpu, Activity, AlertTriangle, ShieldCheck } from 'lucide-react';
 
 export const SystemPanel: React.FC = () => {
   const { health, geminiQuota, analysisQuality } = useDashboardStore();
-  const [ssvpHealth, setSsvpHealth] = useState<SSVPHealthMetrics | null>(null);
+  const [ssvpHealth, setSsvpHealth] = useState<SSVPHealthResponse | null>(null);
   const [logsOpen, setLogsOpen] = useState(false);
   const [logLevel, setLogLevel] = useState('INFO');
   const [logLines, setLogLines] = useState<{ level: string; line: string }[]>([]);
@@ -38,8 +38,8 @@ export const SystemPanel: React.FC = () => {
     api.systemLogs(undefined, logLevel, 150)
       .then((res) => {
         if (!active) return;
-        setLogFile(res.file);
-        setLogLines(res.lines || []);
+        setLogFile(res.file || 'monika.log');
+        setLogLines((res.lines || []).map((l) => ({ level: l.level ?? 'INFO', line: l.line ?? '' })));
         setLogError(null);
       })
       .catch((err) => {
@@ -160,9 +160,9 @@ export const SystemPanel: React.FC = () => {
                   { label: 'VIX', value: health.data_freshness.vix_days_old, unit: 'd', limit: 5 },
                   { label: 'COT', value: health.data_freshness.cot_days_old, unit: 'd', limit: 7 },
                 ].map(({ label, value, unit, limit }) => {
-                  const isOld = value !== null && value > limit;
-                  const isWarn = value !== null && value > limit * 0.6 && !isOld;
-                  const pct = value !== null ? Math.min(100, (value / limit) * 100) : 0;
+                  const isOld = value != null && value > limit;
+                  const isWarn = value != null && value > limit * 0.6 && !isOld;
+                  const pct = value != null ? Math.min(100, (value / limit) * 100) : 0;
 
                   return (
                     <div key={label} style={{
@@ -243,7 +243,9 @@ export const SystemPanel: React.FC = () => {
             {[
               { label: 'Flash', data: geminiQuota.flash },
               { label: 'Flash Lite', data: geminiQuota.flash_lite },
-            ].map(({ label, data }) => (
+            ].map(({ label, data }) => {
+              const pctUsed = data.pct_used ?? 0;
+              return (
               <div key={label}>
                 <div style={{
                   display: 'flex',
@@ -259,13 +261,13 @@ export const SystemPanel: React.FC = () => {
                     fontVariantNumeric: 'tabular-nums',
                     fontSize: 'var(--text-xs)',
                     fontWeight: 'var(--weight-bold)',
-                    color: data.pct_used >= 90
+                    color: pctUsed >= 90
                       ? 'var(--color-loss)'
-                      : data.pct_used >= 70
+                      : pctUsed >= 70
                       ? 'var(--color-brass)'
                       : 'var(--color-ink-muted)',
                   }}>
-                    {data.used.toLocaleString()} / {data.max_rpd.toLocaleString()} <span style={{ opacity: 0.7 }}>({data.pct_used.toFixed(1)}%)</span>
+                    {(data.used ?? 0).toLocaleString()} / {(data.max_rpd ?? 0).toLocaleString()} <span style={{ opacity: 0.7 }}>({pctUsed.toFixed(1)}%)</span>
                   </span>
                 </div>
                 <div style={{
@@ -277,17 +279,18 @@ export const SystemPanel: React.FC = () => {
                 }}>
                   <div style={{
                     height: '100%',
-                    width: `${Math.min(data.pct_used, 100)}%`,
-                    background: data.pct_used >= 90
+                    width: `${Math.min(pctUsed, 100)}%`,
+                    background: pctUsed >= 90
                       ? 'var(--color-loss)'
-                      : data.pct_used >= 70
+                      : pctUsed >= 70
                       ? 'var(--color-brass)'
                       : 'var(--color-profit)',
                     borderRadius: '1px',
                   }} />
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </Card>
       )}
@@ -357,14 +360,14 @@ export const SystemPanel: React.FC = () => {
                 {[
                   {
                     label: 'Compliance',
-                    value: fmt.pct(analysisQuality.compliance_rate_pct),
-                    color: analysisQuality.compliance_rate_pct >= 90
+                    value: fmt.pct(analysisQuality.compliance_rate_pct ?? 0),
+                    color: (analysisQuality.compliance_rate_pct ?? 0) >= 90
                       ? 'var(--color-profit)'
                       : 'var(--color-brass)',
                   },
                   {
                     label: 'Win Rate',
-                    value: analysisQuality.win_rate_pct !== null
+                    value: analysisQuality.win_rate_pct != null
                       ? fmt.pct(analysisQuality.win_rate_pct)
                       : '—',
                     color: (analysisQuality.win_rate_pct ?? 0) >= 45
@@ -414,9 +417,9 @@ export const SystemPanel: React.FC = () => {
                 </div>
                 <div style={{ display: 'flex', gap: '2px', alignItems: 'center', height: '8px', borderRadius: '2px', overflow: 'hidden', border: '1px solid var(--color-rule)' }}>
                   {(['high', 'medium', 'low'] as const).map(tier => {
-                    const dist = analysisQuality.confluence_score_distribution;
-                    const total = dist.high + dist.medium + dist.low;
-                    const pct = total > 0 ? (dist[tier] / total * 100) : 0;
+                    const dist = analysisQuality.confluence_score_distribution ?? { high: 0, medium: 0, low: 0 };
+                    const total = (dist.high ?? 0) + (dist.medium ?? 0) + (dist.low ?? 0);
+                    const pct = total > 0 ? ((dist[tier] ?? 0) / total * 100) : 0;
                     const colors = {
                       high: 'var(--color-profit)',
                       medium: 'var(--color-brass)',
@@ -426,7 +429,7 @@ export const SystemPanel: React.FC = () => {
                       <div
                         key={tier}
                         style={{ width: `${pct || 1}%`, height: '100%', background: colors[tier] }}
-                        title={`${tier}: ${dist[tier]} (${pct.toFixed(0)}%)`}
+                        title={`${tier}: ${dist[tier] ?? 0} (${pct.toFixed(0)}%)`}
                       />
                     );
                   })}
@@ -441,9 +444,9 @@ export const SystemPanel: React.FC = () => {
                   fontVariantNumeric: 'tabular-nums',
                   fontWeight: 'var(--weight-bold)'
                 }}>
-                  <span style={{ color: 'var(--color-profit)' }}>High: {analysisQuality.confluence_score_distribution.high}</span>
-                  <span style={{ color: 'var(--color-brass)' }}>Med: {analysisQuality.confluence_score_distribution.medium}</span>
-                  <span style={{ color: 'var(--color-loss)' }}>Low: {analysisQuality.confluence_score_distribution.low}</span>
+                  <span style={{ color: 'var(--color-profit)' }}>High: {analysisQuality.confluence_score_distribution?.high ?? 0}</span>
+                  <span style={{ color: 'var(--color-brass)' }}>Med: {analysisQuality.confluence_score_distribution?.medium ?? 0}</span>
+                  <span style={{ color: 'var(--color-loss)' }}>Low: {analysisQuality.confluence_score_distribution?.low ?? 0}</span>
                 </div>
               </div>
             </div>
@@ -470,10 +473,14 @@ export const SystemPanel: React.FC = () => {
               <span>SSVP & CDS CALIBRATION TELEMETRY</span>
             </div>
             <Badge variant={ssvpHealth.status === 'healthy' ? 'profit' : 'warn'}>
-              {ssvpHealth.status.toUpperCase()}
+              {(ssvpHealth.status || 'degraded').toUpperCase()}
             </Badge>
           </div>
         }>
+          {(() => {
+            const cal = (ssvpHealth.calibration ?? {}) as { result?: { is_cds_predictive?: boolean }; calibrated_threshold?: number };
+            const inf = (ssvpHealth.inflation ?? {}) as { detected?: boolean };
+            return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{
               display: 'grid',
@@ -494,7 +501,7 @@ export const SystemPanel: React.FC = () => {
                   fontSize: 'var(--text-body)',
                   color: ssvpHealth.status === 'healthy' ? 'var(--color-profit)' : 'var(--color-brass)'
                 }}>
-                  {ssvpHealth.calibration?.result?.is_cds_predictive !== false ? 'VALID / PREDICTIVE' : 'CALIBRATION DRIFT'}
+                  {cal.result?.is_cds_predictive !== false ? 'VALID / PREDICTIVE' : 'CALIBRATION DRIFT'}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -502,7 +509,7 @@ export const SystemPanel: React.FC = () => {
                   CDS Threshold
                 </span>
                 <span style={{ fontFamily: 'var(--font-precision)', fontWeight: 'var(--weight-bold)', fontSize: 'var(--text-body)', color: 'var(--color-ink)' }}>
-                  {ssvpHealth.calibration?.calibrated_threshold ? `${ssvpHealth.calibration.calibrated_threshold.toFixed(2)}` : 'DEFAULT (60.0)'}
+                  {cal.calibrated_threshold ? `${cal.calibrated_threshold.toFixed(2)}` : 'DEFAULT (60.0)'}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -513,9 +520,9 @@ export const SystemPanel: React.FC = () => {
                   fontFamily: 'var(--font-precision)',
                   fontWeight: 'var(--weight-bold)',
                   fontSize: 'var(--text-body)',
-                  color: ssvpHealth.inflation?.detected ? 'var(--color-loss)' : 'var(--color-profit)'
+                  color: inf.detected ? 'var(--color-loss)' : 'var(--color-profit)'
                 }}>
-                  {ssvpHealth.inflation?.detected ? 'INFLATION DETECTED' : 'NORMAL / UNBIASED'}
+                  {inf.detected ? 'INFLATION DETECTED' : 'NORMAL / UNBIASED'}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -528,6 +535,8 @@ export const SystemPanel: React.FC = () => {
               </div>
             </div>
           </div>
+            );
+          })()}
         </Card>
       )}
       {/* Read-Only Redacted Live System Logs */}

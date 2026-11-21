@@ -4,7 +4,7 @@
 // ==============================================================================
 
 import React from 'react';
-import type { ChartWorkspaceConfig } from '../../../../types/api';
+import type { ChartWorkspaceConfig } from '../../../../types/ui';
 
 interface OverlaysTabProps {
   activeConfig: ChartWorkspaceConfig;
@@ -670,7 +670,7 @@ export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitCo
                   value={activeConfig.overlays.pivot_points.method}
                   onChange={(e) =>
                     commitConfig((p) => {
-                      p.overlays.pivot_points.method = e.target.value as any;
+                      p.overlays.pivot_points.method = e.target.value as 'classic' | 'fibonacci' | 'camarilla';
                       return p;
                     })
                   }

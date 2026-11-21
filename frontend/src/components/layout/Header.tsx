@@ -41,10 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   // UX-041 / D-05: Strict derivation of live execution mode. Fails closed to PAPER.
   const isLiveMode = Boolean(
-    (overview as any)?.paper_trading === false ||
-    (overview as any)?.mode === 'live' ||
-    (overview as any)?.trading_mode === 'LIVE' ||
-    (overview?.is_live === true && overview?.is_paper === false)
+    overview?.is_live === true && overview?.is_paper === false
   );
   const isPaper = !isLiveMode;
   const totalPaperTrades = paperStats?.total_trades ?? 0;
@@ -82,11 +79,10 @@ export const Header: React.FC<HeaderProps> = ({
       await api.emergencyKill();
       sounds.playAlert();
       await fetchAll();
-    } catch (err: any) {
+    } catch (err: unknown) {
       sounds.playAlert();
-      setActionError(
-        `EMERGENCY HALT FAILED: ${err?.message || 'Backend unreachable or unauthorized. Check API key / terminal immediately!'}`
-      );
+      const msg = err instanceof Error ? err.message : 'Backend unreachable or unauthorized. Check API key / terminal immediately!';
+      setActionError(`EMERGENCY HALT FAILED: ${msg}`);
     } finally {
       setActionBusy(false);
     }
@@ -101,8 +97,9 @@ export const Header: React.FC<HeaderProps> = ({
       await api.resumeTrading();
       sounds.playClick('bell');
       await fetchAll();
-    } catch (err: any) {
-      setActionError(`RESUME TRADING FAILED: ${err?.message || 'Unable to resume trading.'}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to resume trading.';
+      setActionError(`RESUME TRADING FAILED: ${msg}`);
     } finally {
       setActionBusy(false);
     }

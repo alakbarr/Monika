@@ -79,8 +79,19 @@ export const EdgeMetricsPanel: React.FC = () => {
               </div>
             );
           }
-          const isInsuff = data.insufficient_data;
-          const isProfitable = data.is_profitable;
+          const m = data as {
+            insufficient_data?: boolean;
+            is_profitable?: boolean;
+            win_rate_pct?: number;
+            expectancy_per_trade_R?: number;
+            avg_rr_achieved?: number;
+            total_trades?: number;
+            avg_holding_hours?: number;
+          };
+          const isInsuff = Boolean(m.insufficient_data);
+          const isProfitable = Boolean(m.is_profitable);
+          const winRatePct = Number(m.win_rate_pct ?? 0);
+          const expR = Number(m.expectancy_per_trade_R ?? 0);
 
           return (
             <div
@@ -120,18 +131,18 @@ export const EdgeMetricsPanel: React.FC = () => {
                         style={{
                           fontFamily: 'var(--font-display)',
                           fontSize: '26px',
-                          color: data.win_rate_pct >= 55 ? 'var(--color-profit)' : data.win_rate_pct >= 44 ? 'var(--color-ink)' : 'var(--color-loss)',
+                          color: winRatePct >= 55 ? 'var(--color-profit)' : winRatePct >= 44 ? 'var(--color-ink)' : 'var(--color-loss)',
                         }}
                       >
-                        {data.win_rate_pct.toFixed(1)}%
+                        {winRatePct.toFixed(1)}%
                       </span>
                     </div>
                     <div style={{ width: '100%', height: '3px', background: 'var(--color-rule)', overflow: 'hidden' }}>
                       <div
                         style={{
                           height: '100%',
-                          width: `${Math.min(100, Math.max(0, data.win_rate_pct))}%`,
-                          background: data.win_rate_pct >= 55 ? 'var(--color-profit)' : data.win_rate_pct >= 44 ? 'var(--color-brass)' : 'var(--color-loss)',
+                          width: `${Math.min(100, Math.max(0, winRatePct))}%`,
+                          background: winRatePct >= 55 ? 'var(--color-profit)' : winRatePct >= 44 ? 'var(--color-brass)' : 'var(--color-loss)',
                         }}
                       />
                     </div>
@@ -139,19 +150,19 @@ export const EdgeMetricsPanel: React.FC = () => {
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid var(--color-rule)' }}>
                     <span style={{ fontSize: '12px', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>Expectancy</span>
-                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', fontWeight: 600, color: data.expectancy_per_trade_R >= 0 ? 'var(--color-profit)' : 'var(--color-loss)' }}>{fmt.r(data.expectancy_per_trade_R)}</span>
+                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', fontWeight: 600, color: expR >= 0 ? 'var(--color-profit)' : 'var(--color-loss)' }}>{fmt.r(expR)}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid var(--color-rule)' }}>
                     <span style={{ fontSize: '12px', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>Avg R:R</span>
-                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{(data.avg_rr_achieved ?? 0).toFixed(2)}</span>
+                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{Number(m.avg_rr_achieved ?? 0).toFixed(2)}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid var(--color-rule)' }}>
                     <span style={{ fontSize: '12px', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>Trades</span>
-                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{data.total_trades ?? 0}</span>
+                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{Number(m.total_trades ?? 0)}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: '12px', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>Avg Hold</span>
-                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{fmt.hours(data.avg_holding_hours ?? 0)}</span>
+                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{fmt.hours(Number(m.avg_holding_hours ?? 0))}</span>
                   </div>
                 </div>
               )}

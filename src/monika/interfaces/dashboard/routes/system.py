@@ -21,8 +21,13 @@ from monika.interfaces.dashboard.routes.common import _start_time
 from monika.interfaces.dashboard.schemas import (
     ActionStatusResponse,
     AuthRoleResponse,
+    BriefResponse,
+    GeminiQuotaResponse,
     HealthStatusResponse,
+    LocalSessionResponse,
     PingResponse,
+    SystemLogsResponse,
+    VixDataPoint,
 )
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.System")
@@ -54,7 +59,12 @@ async def ping():
     return {"status": "pong", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
-@router.get("/metrics", tags=["Observability"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
+@router.get(
+    "/metrics",
+    response_class=PlainTextResponse,
+    tags=["Observability"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 async def get_metrics():
     """Prometheus metrics scrape endpoint."""
     from monika.core.telemetry.metrics_exporter import metrics
@@ -74,7 +84,12 @@ async def get_health():
     return await DashboardQueryService.get_health(start_time=_start_time)
 
 
-@router.get("/health/diagnostics", tags=["System"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
+@router.get(
+    "/health/diagnostics",
+    response_model=HealthStatusResponse,
+    tags=["System"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 async def get_health_diagnostics():
     """Diagnostik internal mendalam: kuota LLM, freshness data, heartbeat, biaya API."""
     from monika.application.services.dashboard_query_service import DashboardQueryService
@@ -82,14 +97,14 @@ async def get_health_diagnostics():
     return await DashboardQueryService.get_health_diagnostics(start_time=_start_time)
 
 
-@router.get("/system/logs", tags=["System"])
+@router.get("/system/logs", response_model=SystemLogsResponse, tags=["System"])
 @require_role(Role.OPERATOR)
 async def get_system_logs(
     request: Request,
     file: Optional[str] = Query(default=None, description="Log filename inside logs/"),
     level: str = Query(default="INFO", description="Minimum log severity (DEBUG, INFO, WARNING, ERROR)"),
     limit: int = Query(default=200, ge=1, le=1000),
-) -> Dict[str, Any]:
+):
     """Return read-only secret-redacted runtime log lines confined strictly to logs/."""
     from monika.application.services.log_stream_service import LogStreamService
 
@@ -99,7 +114,12 @@ async def get_system_logs(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/gemini-quota", tags=["System"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
+@router.get(
+    "/gemini-quota",
+    response_model=GeminiQuotaResponse,
+    tags=["System"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 async def get_gemini_quota():
     """Cek kuota rate limiter API Gemini (harian)."""
     from monika.application.services.dashboard_query_service import DashboardQueryService
@@ -112,7 +132,12 @@ async def get_gemini_quota():
         raise HTTPException(status_code=500, detail=f"Failed to get gemini quota (error_id={err_id})")
 
 
-@router.get("/vix", tags=["Market Data"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
+@router.get(
+    "/vix",
+    response_model=List[VixDataPoint],
+    tags=["Market Data"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 async def get_vix(limit: int = Query(default=30, ge=1, le=90)):
     """Data historis VIX untuk chart sparkline."""
     from monika.application.services.dashboard_query_service import DashboardQueryService
@@ -120,7 +145,12 @@ async def get_vix(limit: int = Query(default=30, ge=1, le=90)):
     return await DashboardQueryService.get_vix_history(limit=limit)
 
 
-@router.get("/brief", tags=["Analysis"], dependencies=[Depends(require_role_dep(Role.VIEWER))])
+@router.get(
+    "/brief",
+    response_model=BriefResponse,
+    tags=["Analysis"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
 async def get_brief():
     """Ringkasan Stage 1 (Fundamental Brief) paling baru."""
     from monika.application.services.dashboard_query_service import DashboardQueryService
@@ -142,7 +172,7 @@ async def get_auth_role(request: Request):
     }
 
 
-@router.post("/auth/local-session", tags=["Auth"])
+@router.post("/auth/local-session", response_model=LocalSessionResponse, tags=["Auth"])
 async def create_local_admin_session(request: Request):
     """Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost."""
     from fastapi.responses import JSONResponse

@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 import { api } from '../../lib/api';
-import type { DebateOutcomeItem } from '../../types/api';
+import type { DebateOutcomeItem } from '../../types/openapi';
 import { cleanDisplayText } from '../../lib/editorialFormatters';
 import {
   StructuredThesisView,
@@ -506,7 +506,7 @@ export const DebateOutcomesPanel: React.FC = () => {
                       )}
 
                       {/* Specialist Adjudication breakdown */}
-                      {adj && (
+                      {Boolean(adj) && (
                         <div style={{ paddingTop: '12px', borderTop: '1px solid var(--color-rule)' }}>
                           <div className="editorial-kicker" style={{ marginBottom: '10px' }}>
                             IV. SPECIALIST DIALECTIC ADJUDICATION MATRIX

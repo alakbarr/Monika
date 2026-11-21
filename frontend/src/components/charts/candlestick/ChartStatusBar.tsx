@@ -5,11 +5,18 @@
 
 import React from 'react';
 import { Badge } from '../../ui/Badge';
-import type { ActivePositionOverlay, AiProposalOverlay } from '../../../types/api';
+import type { ActivePositionOverlay, AiProposalOverlay } from '../../../types/ui';
 
 interface ChartStatusBarProps {
   symbol: string;
-  structureData: any;
+  structureData: {
+    order_blocks?: Array<unknown>;
+    fair_value_gaps?: Array<unknown>;
+    structure_breaks?: Array<unknown>;
+    breaks?: Array<unknown>;
+    liquidity_pools?: Array<unknown>;
+    timesfm_cone?: { drift?: number } | null;
+  } | null;
   activePositions: ActivePositionOverlay[];
   latestAiProposal: AiProposalOverlay | null;
 }
@@ -50,10 +57,10 @@ export const ChartStatusBar: React.FC<ChartStatusBarProps> = ({
             {structureData.liquidity_pools.length} LIQ POOLS
           </Badge>
         )}
-        {structureData?.timesfm_cone && (
+        {structureData?.timesfm_cone && typeof structureData.timesfm_cone.drift === 'number' && (
           <Badge variant="warn" size="sm">
             TIMESFM {structureData.timesfm_cone.drift >= 0 ? '▲ BULL' : '▼ BEAR'} (
-            {((structureData.timesfm_cone.drift || 0) * 100).toFixed(2)}%)
+            {(structureData.timesfm_cone.drift * 100).toFixed(2)}%)
           </Badge>
         )}
       </div>

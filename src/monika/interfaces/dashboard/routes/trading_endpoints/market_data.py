@@ -14,7 +14,16 @@ from monika.application.services.market_workspace_service import MarketWorkspace
 from monika.application.services.onboarding_service import OnboardingService
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import get_dashboard_dependency
-from monika.interfaces.dashboard.schemas import ChartConfigSaveRequest
+from monika.interfaces.dashboard.schemas import (
+    ChartConfigBundleResponse,
+    ChartConfigDeleteResponse,
+    ChartConfigSaveRequest,
+    ChartConfigSaveResponse,
+    ChartWorkspaceResponse,
+    MarketCandlesResponse,
+    MarketStructureResponse,
+    TechnicalIndicatorsResponse,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Market_data")
 
@@ -30,7 +39,11 @@ async def get_db_session() -> AsyncGenerator[Any, None]:
 _DB_SESSION = Depends(get_db_session)
 
 
-@market_data_router.get("/api/v1/market/indicators/{symbol}", tags=["Market Data"])
+@market_data_router.get(
+    "/api/v1/market/indicators/{symbol}",
+    response_model=TechnicalIndicatorsResponse,
+    tags=["Market Data"],
+)
 @require_role(Role.VIEWER)
 async def get_technical_indicators_snapshot(
     symbol: str,
@@ -40,7 +53,11 @@ async def get_technical_indicators_snapshot(
     return await MarketWorkspaceService.get_technical_indicators_snapshot(symbol=symbol, timeframe=timeframe)
 
 
-@market_data_router.get("/api/v1/market/structure/{symbol}", tags=["Market Data"])
+@market_data_router.get(
+    "/api/v1/market/structure/{symbol}",
+    response_model=MarketStructureResponse,
+    tags=["Market Data"],
+)
 @require_role(Role.VIEWER)
 async def get_market_structure_levels(
     symbol: str,
@@ -50,7 +67,11 @@ async def get_market_structure_levels(
     return await MarketWorkspaceService.get_market_structure_levels(symbol=symbol, timeframe=timeframe)
 
 
-@market_data_router.get("/api/v1/market/candles/{symbol}", tags=["Market Data"])
+@market_data_router.get(
+    "/api/v1/market/candles/{symbol}",
+    response_model=MarketCandlesResponse,
+    tags=["Market Data"],
+)
 @require_role(Role.VIEWER)
 async def get_market_candles(
     symbol: str,
@@ -67,7 +88,11 @@ async def get_market_candles(
     )
 
 
-@market_data_router.get("/api/v1/market/chart-config", tags=["Market Data"])
+@market_data_router.get(
+    "/api/v1/market/chart-config",
+    response_model=ChartConfigBundleResponse,
+    tags=["Market Data"],
+)
 @require_role(Role.VIEWER)
 async def get_chart_workspace_config_bundle(
     request: Request,
@@ -77,7 +102,11 @@ async def get_chart_workspace_config_bundle(
     return await MarketWorkspaceService.get_chart_config_bundle(session=session)
 
 
-@market_data_router.put("/api/v1/market/chart-config", tags=["Market Data"])
+@market_data_router.put(
+    "/api/v1/market/chart-config",
+    response_model=ChartConfigSaveResponse,
+    tags=["Market Data"],
+)
 @require_role(Role.OPERATOR)
 async def save_chart_workspace_config(
     payload: ChartConfigSaveRequest,
@@ -93,7 +122,11 @@ async def save_chart_workspace_config(
     )
 
 
-@market_data_router.delete("/api/v1/market/chart-config/{symbol}", tags=["Market Data"])
+@market_data_router.delete(
+    "/api/v1/market/chart-config/{symbol}",
+    response_model=ChartConfigDeleteResponse,
+    tags=["Market Data"],
+)
 @require_role(Role.OPERATOR)
 async def delete_chart_workspace_override(
     symbol: str,
@@ -104,7 +137,11 @@ async def delete_chart_workspace_override(
     return await MarketWorkspaceService.delete_chart_config(symbol=symbol, session=session)
 
 
-@market_data_router.get("/api/v1/market/chart-workspace/{symbol}", tags=["Market Data"])
+@market_data_router.get(
+    "/api/v1/market/chart-workspace/{symbol}",
+    response_model=ChartWorkspaceResponse,
+    tags=["Market Data"],
+)
 @require_role(Role.VIEWER)
 async def get_chart_workspace(
     symbol: str,

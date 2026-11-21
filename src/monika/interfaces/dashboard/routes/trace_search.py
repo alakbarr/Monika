@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query
 
 from monika.core.telemetry.tracing.exporters import global_trace_store
 from monika.interfaces.dashboard.rbac import Role, require_role_dep
+from monika.interfaces.dashboard.schemas import SlowLlmResponse, TraceSearchResponse
 
 logger = logging.getLogger("TradingAgent.Dashboard.TraceSearch")
 
@@ -20,7 +21,7 @@ trace_search_router = APIRouter(
 )
 
 
-@trace_search_router.get("/search")
+@trace_search_router.get("/search", response_model=TraceSearchResponse)
 async def search_traces(
     kind: Optional[str] = Query(None, description="Span kind: llm, tool, node, cycle"),
     min_duration_ms: Optional[float] = Query(None, description="Minimum duration in ms"),
@@ -44,7 +45,7 @@ async def search_traces(
     }
 
 
-@trace_search_router.get("/slow-llm")
+@trace_search_router.get("/slow-llm", response_model=SlowLlmResponse)
 async def slow_llm_calls(
     threshold_ms: float = Query(15000.0, description="Duration threshold in ms"),
     limit: int = Query(20, le=100),

@@ -322,11 +322,15 @@ const App: React.FC = () => {
                       }}
                     >
                       <span className="section-kicker">LATEST INVESTMENT DISPATCH</span>
-                      {latestDispatch && (
-                        <Badge variant={(latestDispatch.decision || 'wait') as any}>
-                          {(latestDispatch.decision || 'WAIT').toUpperCase()}
-                        </Badge>
-                      )}
+                      {latestDispatch && (() => {
+                        const d = (latestDispatch.decision || 'wait').toLowerCase();
+                        const variant = (d === 'buy' || d === 'sell' || d === 'wait' || d === 'avoid') ? d : 'wait';
+                        return (
+                          <Badge variant={variant}>
+                            {(latestDispatch.decision || 'WAIT').toUpperCase()}
+                          </Badge>
+                        );
+                      })()}
                     </div>
 
                     {latestDispatch ? (
@@ -436,10 +440,12 @@ const App: React.FC = () => {
                       </button>
                     </div>
 
-                    {(brief?.structured?.risk_sentiment ||
-                      brief?.structured?.yield_curve_regime ||
-                      brief?.structured?.systemic_liquidity_trend ||
-                      brief?.structured?.key_data_points_used?.vix_close) && (
+                    {brief?.structured && (
+                      brief.structured.risk_sentiment ||
+                      brief.structured.yield_curve_regime ||
+                      brief.structured.systemic_liquidity_trend ||
+                      brief.structured.key_data_points_used?.vix_close != null
+                    ) && (
                       <div
                         style={{
                           display: 'flex',
@@ -529,7 +535,7 @@ const App: React.FC = () => {
                               letterSpacing: '0.04em',
                             }}
                           >
-                            VIX REF: {brief.structured.key_data_points_used.vix_close}
+                            VIX REF: {String(brief.structured.key_data_points_used.vix_close)}
                           </span>
                         )}
                       </div>

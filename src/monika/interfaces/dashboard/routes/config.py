@@ -26,6 +26,13 @@ from monika.interfaces.dashboard.routes.common import (
     broadcast_live_event,
     get_dashboard_dependency,
 )
+from monika.interfaces.dashboard.schemas import (
+    ConfigSettingsResponse,
+    ConfigUpdateResponse,
+    StrategyProfileSelectResponse,
+    StrategyProfilesResponse,
+    StrategyToggleResponse,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Config")
 
@@ -283,7 +290,7 @@ def _mask_yaml_text(text: str) -> str:
     return _redact_string_secrets("".join(out_lines))
 
 
-@router.get("/settings", tags=["Config"])
+@router.get("/settings", response_model=ConfigSettingsResponse, tags=["Config"])
 @require_role(Role.VIEWER)
 async def get_config_settings(request: Request):
     """Return full settings.yaml as structured JSON along with raw YAML text with secrets masked."""
@@ -310,7 +317,7 @@ async def get_config_settings(request: Request):
     }
 
 
-@router.get("/schema", tags=["Config"])
+@router.get("/schema", response_model=Dict[str, Any], tags=["Config"])
 @require_role(Role.VIEWER)
 async def get_config_schema(request: Request):
     """Return Pydantic TradingAgentConfig as JSON Schema for form rendering."""
@@ -326,7 +333,7 @@ async def get_config_schema(request: Request):
         )
 
 
-@router.get("/plugins/schemas", tags=["Config"])
+@router.get("/plugins/schemas", response_model=Dict[str, Any], tags=["Config"])
 @require_role(Role.VIEWER)
 async def get_all_plugin_config_schemas(request: Request):
     """Return dictionary of plugin_id -> JSON Schema for registered plugins."""
@@ -355,7 +362,7 @@ async def get_all_plugin_config_schemas(request: Request):
     return schemas
 
 
-@router.get("/plugins/{plugin_id}/schema", tags=["Config"])
+@router.get("/plugins/{plugin_id}/schema", response_model=Dict[str, Any], tags=["Config"])
 @require_role(Role.VIEWER)
 async def get_plugin_config_schema(plugin_id: str, request: Request):
     """Return JSON Schema for a specific plugin configuration if available."""
@@ -382,7 +389,7 @@ async def get_plugin_config_schema(plugin_id: str, request: Request):
     }
 
 
-@router.put("/settings", tags=["Config"])
+@router.put("/settings", response_model=ConfigUpdateResponse, tags=["Config"])
 @require_role(Role.ADMIN)
 async def update_config_settings(payload: ConfigUpdateRequest, request: Request):
     """Validate payload, enforce FR-5.3 Paper Graduation Gate, rotate backups, write settings.yaml, and reload."""
@@ -448,7 +455,7 @@ async def update_config_settings(payload: ConfigUpdateRequest, request: Request)
     }
 
 
-@router.get("/strategy-profiles", tags=["Config"])
+@router.get("/strategy-profiles", response_model=StrategyProfilesResponse, tags=["Config"])
 @require_role(Role.VIEWER)
 async def list_strategy_profiles(request: Request):
     """List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags."""
@@ -504,7 +511,7 @@ async def list_strategy_profiles(request: Request):
     }
 
 
-@router.post("/strategy-profile", tags=["Config"])
+@router.post("/strategy-profile", response_model=StrategyProfileSelectResponse, tags=["Config"])
 @require_role(Role.ADMIN)
 async def select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request):
     """Switch active strategy profile atomically while strictly preserving paper_trading.enabled."""
@@ -587,7 +594,7 @@ async def select_strategy_profile(payload: StrategyProfileSelectRequest, request
     }
 
 
-@router.post("/strategy-toggle", tags=["Config"])
+@router.post("/strategy-toggle", response_model=StrategyToggleResponse, tags=["Config"])
 @require_role(Role.ADMIN)
 async def toggle_strategy_state(payload: StrategyToggleRequest, request: Request):
     """Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled."""
