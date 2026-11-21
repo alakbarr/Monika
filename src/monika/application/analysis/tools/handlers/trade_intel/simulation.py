@@ -294,9 +294,16 @@ async def handle_run_trade_counterfactual(
             )
 
 
-@register_tool("run_trade_counterfactual", aliases=["trade_counterfactual", "counterfactual_replay"])
+@register_tool(
+    "run_trade_counterfactual",
+    aliases=["trade_counterfactual", "counterfactual_replay"],
+    category="POSITION",
+    parallel_safe=True,
+)
 class RunTradeCounterfactualHandler(ToolHandler):
     name = "run_trade_counterfactual"
+    category: str = "POSITION"
+    parallel_safe: bool = True
 
     async def execute(
         self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs

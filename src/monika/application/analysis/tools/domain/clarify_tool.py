@@ -64,5 +64,14 @@ async def handle_clarify_with_user(
         ],
         context=context,
     )
+    output = {
+        "type": "clarification_request",
+        "question": params.question,
+        "options": params.options,
+        "default_choice": params.default_choice,
+        "urgency": params.urgency,
+        "status": "awaiting_user_response",
+        "hub_response": res,
+    }
     logger.info(f"[ClarifyTool] Emitted clarification request: {params.question}")
-    return json.dumps(res, indent=2)
+    return json.dumps(output, indent=2)

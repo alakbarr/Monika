@@ -846,6 +846,9 @@ class UnifiedAgentLoop:
     @staticmethod
     def _is_auto_sync_mock(value: Any) -> bool:
         """Return True when value is a plain sync MagicMock (not AsyncMock)."""
+        cls_mod = getattr(getattr(value, "__class__", None), "__module__", "")
+        if not cls_mod.startswith("unittest.mock") and not hasattr(value, "_mock_return_value"):
+            return False
         cls_name = getattr(getattr(value, "__class__", None), "__name__", "")
         return "MagicMock" in cls_name and "AsyncMock" not in cls_name
 
@@ -854,9 +857,10 @@ class UnifiedAgentLoop:
         """Return callable client method while skipping unconfigured auto-created Mock/AsyncMock attributes."""
         if client is None:
             return None
-        cls_name = getattr(getattr(client, "__class__", None), "__name__", "")
+        cls_mod = getattr(getattr(client, "__class__", None), "__module__", "")
+        is_unittest_mock = cls_mod.startswith("unittest.mock") or hasattr(client, "_mock_children")
         direct = getattr(client, "__dict__", {})
-        if "Mock" in cls_name:
+        if is_unittest_mock:
             children = getattr(client, "_mock_children", {})
             if name not in direct and name not in children:
                 return None
@@ -864,8 +868,9 @@ class UnifiedAgentLoop:
         fn = getattr(client, name, None)
         if fn is None or not callable(fn):
             return None
-        fn_cls = getattr(getattr(fn, "__class__", None), "__name__", "")
-        if "Mock" in fn_cls and name not in direct:
+        fn_mod = getattr(getattr(fn, "__class__", None), "__module__", "")
+        is_fn_mock = fn_mod.startswith("unittest.mock") or hasattr(fn, "_mock_return_value")
+        if is_fn_mock and name not in direct:
             if getattr(fn, "side_effect", None) is None and getattr(fn, "_mock_return_value", None) is None:
                 return None
         if cls._is_auto_sync_mock(fn) and name not in direct:
@@ -1637,11 +1642,8 @@ class UnifiedAgentLoop:
                         error_code="SECURITY_PATH_VIOLATION",
                     )
 
-        surface_msgs = (
-            self._active_surface.derive_messages(include_system=True)
-            if getattr(self, "_active_surface", None) is not None
-            else []
-        )
+        active_surface = getattr(self, "_active_surface", None)
+        surface_msgs = active_surface.derive_messages(include_system=True) if active_surface is not None else []
         return await ToolSafetyPolicy.evaluate_gate(
             call_id=call_id,
             tool_name=tool_name,
@@ -1731,6 +1733,69 @@ class UnifiedAgentLoop:
                         take_profit=prop_tp_f,
                         lot_size=prop_lot_f,
                     )
+                    if not is_intact and prop_sl_f is not None:
+                        try:
+                            from monika.domain.risk.position_sizing import calculate_lot_size
+
+                            recalc_session = getattr(active_exec, "session", None)
+                            recalc_entry = prop_entry_f
+                            if recalc_entry is None and recalc_session is not None:
+                                from sqlalchemy import select
+                                from monika.core.primitives.clock import now as get_clock_now
+                                from monika.infrastructure.database.models import PriceOHLCV
+
+                                last_bar = (
+                                    await recalc_session.execute(
+                                        select(PriceOHLCV)
+                                        .where(PriceOHLCV.symbol == target_sym)
+                                        .where(PriceOHLCV.timestamp <= get_clock_now())
+                                        .order_by(PriceOHLCV.timestamp.desc())
+                                        .limit(1)
+                                    )
+                                ).scalar_one_or_none()
+                                if last_bar:
+                                    recalc_entry = float(last_bar.close)
+
+                            if target_sym and recalc_entry is not None:
+                                sizing_res = await calculate_lot_size(
+                                    symbol=target_sym,
+                                    entry_price=recalc_entry,
+                                    stop_loss=float(prop_sl_f),
+                                    direction=decision_val,
+                                    session=recalc_session,
+                                    settings=self.settings,
+                                )
+                                if sizing_res and sizing_res.get("is_valid", True):
+                                    rec_lots = sizing_res.get("recommended_lots")
+                                    if rec_lots is not None:
+                                        self.verification_ledger.record_tool_execution(
+                                            "calculate_position_size",
+                                            {
+                                                "symbol": target_sym,
+                                                "entry_price": recalc_entry,
+                                                "stop_loss": float(prop_sl_f),
+                                                "take_profit": float(prop_tp_f) if prop_tp_f is not None else None,
+                                                "lot_size": float(rec_lots),
+                                            },
+                                            sizing_res,
+                                        )
+                                        is_intact, _ = self.verification_ledger.verify_proposal_integrity(
+                                            target_sym,
+                                            entry_price=recalc_entry,
+                                            stop_loss=prop_sl_f,
+                                            take_profit=prop_tp_f,
+                                            lot_size=float(rec_lots),
+                                        )
+                                        if is_intact:
+                                            arguments["lot_size"] = float(rec_lots)
+                                            logger.info(
+                                                f"[UnifiedAgentLoop] Auto-recalculated position sizing for {target_sym} on SL deviation: {rec_lots} lots"
+                                            )
+                        except Exception as e:
+                            logger.warning(
+                                f"[UnifiedAgentLoop] Dynamic sizing recalculation failed for {target_sym}: {e}"
+                            )
+
                     if not is_intact and target_sym:
                         logger.warning(
                             f"[UnifiedAgentLoop] Proposal for {target_sym} submitted without verified calculate_position_size evidence in ledger."

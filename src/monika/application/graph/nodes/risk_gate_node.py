@@ -82,6 +82,8 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
             state=state,
         )
         rejected_candidates.extend(arb_rejected)
+        if isinstance(state.get("asset_analyses"), dict):
+            state["asset_analyses"].update(asset_analyses)
     except Exception as e:
         logger.critical(
             f"[RiskGateNode] SignalArbitrator check failed with error: {e}. Failing closed -> stopping actionable trades.",

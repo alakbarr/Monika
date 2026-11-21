@@ -805,16 +805,18 @@ class ChatToolRouter:
         model_name: Optional[str] = None,
         provider_name: Optional[str] = None,
         max_tools: Optional[int] = None,
-        is_admin: bool = False,
-        allow_developer_tools: bool = False,
+        is_admin: Optional[bool] = None,
+        allow_developer_tools: Optional[bool] = None,
     ) -> List[Dict[str, Any]]:
         """
         Hybrid Semantic Router with strict domain isolation and adaptive tool budget
         (<=16 default; <=8 for small/local/Ollama/:free/flash-lite COMPACT models).
-        Option A Security: Non-admin sessions are restricted from dangerous dev/OS tools.
+        Option A Security: Non-admin sessions (is_admin=False or allow_developer_tools=False)
+        are restricted from dangerous dev/OS tools.
         """
+        strip_dangerous_tools = (is_admin is False) or (allow_developer_tools is False)
         effective_domain = domain
-        if not is_admin and not allow_developer_tools:
+        if strip_dangerous_tools:
             if effective_domain in ("coding", "devops", "cua"):
                 effective_domain = "trading"
 
@@ -822,7 +824,7 @@ class ChatToolRouter:
         if not selected:
             return selected
 
-        if not is_admin and not allow_developer_tools:
+        if strip_dangerous_tools:
             selected = [
                 td for td in selected if isinstance(td, dict) and td.get("name") not in self.DANGEROUS_DEV_TOOLS
             ]

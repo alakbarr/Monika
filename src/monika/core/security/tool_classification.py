@@ -704,6 +704,9 @@ _PURE_COMPUTE_TOOL_NAMES: FrozenSet[str] = frozenset(
         "simulate_price_shock",
         "run_walk_forward_analysis",
         "run_parameter_plateau_optimization",
+        "run_trade_counterfactual",
+        "trade_counterfactual",
+        "counterfactual_replay",
         "trigger_market_scan",
     }
 )
@@ -749,12 +752,12 @@ def resolve_tool_capability(
     if clean in {"create_skill", "skill_manage"}:
         return ToolCapability.ADMIN_CONTROL
 
-    if clean == "computer_use" or "screenshot" in clean:
+    if clean == "computer_use" or ("screenshot" in clean and not clean.startswith("capture_")):
         return ToolCapability.CUA_INPUT
 
     canon_cat = normalize_tool_category(category or "", tool_name=clean)
 
-    if canon_cat == ToolCategory.EXECUTION.value:
+    if canon_cat == ToolCategory.EXECUTION.value and not clean.startswith(_READ_TOOL_PREFIXES):
         return ToolCapability.BROKER_WRITE
     if canon_cat == ToolCategory.CUA.value:
         return ToolCapability.CUA_INPUT
@@ -777,18 +780,43 @@ def resolve_tool_capability(
             "monika_execute_quant_calc",
         }
         or clean.startswith("terminal_interactive")
-        or canon_cat == ToolCategory.SHELL.value
+        or (
+            canon_cat == ToolCategory.SHELL.value
+            and not (
+                clean.startswith(("probe", "test_", "echo", "custom_", "run_system_doctor_check"))
+                or "probe" in clean
+                or "doctor" in clean
+                or "screenshot" in clean
+                or clean in AUDITED_PARALLEL_SAFE_READ_TOOLS
+                or clean.startswith(_READ_TOOL_PREFIXES)
+            )
+        )
     ):
         return ToolCapability.WORKSPACE_WRITE
 
-    if clean in _PURE_COMPUTE_TOOL_NAMES or any(tok in clean for tok in ("calculate", "simulate", "compute")):
+    if clean in _PURE_COMPUTE_TOOL_NAMES or any(
+        tok in clean for tok in ("calculate", "simulate", "compute", "counterfactual", "replay")
+    ):
         return ToolCapability.PURE_COMPUTE
 
     if (
         clean in AUDITED_PARALLEL_SAFE_READ_TOOLS
         or clean in _EXTERNAL_MCP_HOST_INTERNAL_TOOLS
-        or clean in {"skills_list", "skill_view", "search_historical_memories"}
+        or clean
+        in {
+            "skills_list",
+            "skill_view",
+            "search_historical_memories",
+            "query_database_sql",
+            "run_system_doctor_check",
+            "capture_terminal_screenshot",
+            "get_active_triggers",
+        }
         or clean.startswith(_READ_TOOL_PREFIXES)
+        or "probe" in clean
+        or "doctor" in clean
+        or "screenshot" in clean
+        or clean.startswith(("probe", "test_", "echo", "custom_"))
         or canon_cat
         in {
             ToolCategory.TECHNICAL.value,
@@ -796,6 +824,7 @@ def resolve_tool_capability(
             ToolCategory.SENTIMENT.value,
             ToolCategory.POSITION.value,
             ToolCategory.MEMORY.value,
+            ToolCategory.CORE.value,
         }
     ):
         if clean.startswith(("monika_get_", "monika_list_", "monika_search_")) or not is_mutating_mcp_tool(clean):

@@ -1256,12 +1256,23 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             extra_headers=headers or None,
         )
 
+    def _drain_request_body(self) -> None:
+        try:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is not None:
+                length = int(raw_len)
+                if 0 < length <= MAX_BODY_BYTES:
+                    self.rfile.read(length)
+        except Exception:
+            pass
+
     def _check_bearer_auth(self) -> bool:
         expected = _BRIDGE_AUTH_TOKEN
         if not expected:
             return True
         auth_header = self.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
+            self._drain_request_body()
             self._send_error_json(
                 401,
                 "401 unauthorized: Missing or malformed Antigravity bridge bearer token",
@@ -1270,6 +1281,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             return False
         provided = auth_header[7:].strip()
         if not hmac.compare_digest(provided, expected):
+            self._drain_request_body()
             self._send_error_json(
                 401,
                 "401 unauthorized: Invalid Antigravity bridge bearer token",

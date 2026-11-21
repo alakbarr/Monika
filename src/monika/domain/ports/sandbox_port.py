@@ -24,8 +24,7 @@ class ContainerSandboxPort(Protocol):
 
     async def aexecute(
         self,
-        command: str,
-        *,
+        cmd: str,
         cwd: Optional[str] = None,
         timeout: float = 30.0,
         env: Optional[Dict[str, str]] = None,

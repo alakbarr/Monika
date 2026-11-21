@@ -279,8 +279,8 @@ def test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts():
     assert not violations, "Infrastructure hygiene/layer smuggling violations:\n" + "\n".join(violations)
 
 
-def test_application_fase6_architecture_guards():
-    """Verify Fase 6 application/ invariants: no interface smuggling, no sys.modules hacks, no mock-sniffing, no leaked runtime dirs."""
+def test_application_layer_architecture_guards():
+    """Verify application layer invariants: no interface smuggling, no sys.modules hacks, no mock-sniffing, no leaked runtime dirs."""
     app_root = _SRC_ROOT / "application"
     assert app_root.is_dir(), f"Missing application directory: {app_root}"
 
@@ -322,7 +322,10 @@ def test_application_fase6_architecture_guards():
                     if rel.startswith(("orchestrator/", "scheduler/", "execution/", "plugins/", "skills/")):
                         violations.append(f"{rel}:{node.lineno} forbidden mock-sniffing literal {node.value!r}")
 
-    assert not violations, "Application Fase 6 architecture guard violations:\n" + "\n".join(violations)
+    assert not violations, "Application layer architecture guard violations:\n" + "\n".join(violations)
+
+
+test_application_fase6_architecture_guards = test_application_layer_architecture_guards
 
 
 def _run_ast_guards() -> int:
@@ -334,7 +337,7 @@ def _run_ast_guards() -> int:
         test_domain_has_no_mock_detection,
         test_domain_risk_financial_math_hygiene,
         test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts,
-        test_application_fase6_architecture_guards,
+        test_application_layer_architecture_guards,
     )
     failed = 0
     for check in checks:

@@ -2448,7 +2448,8 @@ Monika/
 │   ├── architecture/
 │   │   ├── test_docs_parity.py
 │   │   ├── test_domain_ports_compliance.py
-│   │   └── test_layer_contracts.py
+│   │   ├── test_layer_contracts.py
+│   │   └── test_tool_registry_parity.py
 │   ├── auth/
 │   │   ├── __init__.py
 │   │   ├── test_antigravity_bridge.py
@@ -2892,11 +2893,13 @@ Monika/
 │   │   ├── test_scraper_language_isolation.py
 │   │   └── test_scraper_models.py
 │   ├── security/
+│   │   ├── test_action_reviewer_prompt_injection.py
 │   │   ├── test_credential_vault.py
 │   │   ├── test_fase3_security_hardening.py
 │   │   ├── test_fase4_central_config_and_security.py
 │   │   ├── test_fase5_redteam_and_invariants.py
 │   │   ├── test_p0d_security_ingress.py
+│   │   ├── test_ptc_sandbox_escape.py
 │   │   ├── test_security_guards.py
 │   │   └── test_supply_chain_and_win32.py
 │   ├── services/
@@ -3413,4 +3416,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3061
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3064

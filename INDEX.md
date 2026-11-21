@@ -3744,7 +3744,7 @@
 - **Classes**:
   - `class ContainerSandboxPort(Protocol)`: Protocol for containerized execution sandboxes (e.g. Docker, Podman).
     - `is_available() -> bool` - *Return True if the container daemon/runtime is available.*
-    - `async aexecute(command: str) -> Any` - *Asynchronously execute a command inside the container sandbox.*
+    - `async aexecute(cmd: str, cwd: Optional[str], timeout: float, ...) -> Any` - *Asynchronously execute a command inside the container sandbox.*
     - `async get_or_create_session_container(session_id: str) -> Optional[str]` - *Ensure a session-scoped persistent container exists.*
     - `async stop_session_container(session_id: str) -> None` - *Stop and tear down the container for a session.*
     - `async aclose() -> None` - *Gracefully release all container resources.*

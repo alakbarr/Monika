@@ -1227,6 +1227,19 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                     rec_lots = sizing_res.get("recommended_lots")
                     if inp.get("lot_size") is None:
                         inp["lot_size"] = rec_lots
+                    v_ledger = getattr(self, "verification_ledger", None)
+                    if v_ledger is not None:
+                        v_ledger.record_tool_execution(
+                            "calculate_position_size",
+                            {
+                                "symbol": symbol,
+                                "entry_price": entry_val,
+                                "stop_loss": float(raw_sl),
+                                "take_profit": float(raw_tp) if raw_tp is not None else None,
+                                "lot_size": rec_lots,
+                            },
+                            sizing_res,
+                        )
                     logger.info(
                         f"[{symbol}] submit_asset_analysis calculated sizing: "
                         f"Lots={rec_lots}, Risk=${sizing_res.get('risk_amount_usd')}"

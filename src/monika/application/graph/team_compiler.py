@@ -579,21 +579,20 @@ class TeamCompiler:
                 if r_res.get("risk_veto"):
                     vr = str(r_res.get("veto_reason") or f"Veto enforced by {r_def.name}")
                     veto_reasons.append(vr)
-                    if "risk" in r_def.role_id.lower() or "risk" in r_def.name.lower():
-                        hard_risk_violation = True
-                    elif any(
+                    if any(
                         kw in vr.lower()
                         for kw in (
                             "r:r",
                             "stale",
                             "geometry",
                             "atr floor",
-                            "invalid",
-                            "spread",
                             "drawdown",
                             "exposure",
                             "margin",
-                            "risk",
+                            "hard_risk",
+                            "hard risk",
+                            "circuit breaker",
+                            "ruin",
                         )
                     ):
                         hard_risk_violation = True

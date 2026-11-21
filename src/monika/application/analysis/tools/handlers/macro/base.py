@@ -27,12 +27,17 @@ async def _safe_execute(session: Optional[AsyncSession], stmt: Any, max_retries:
     if not session:
         return None
     lock = getattr(session, "_session_lock", None)
+    cur_task = asyncio.current_task()
 
     for attempt in range(max_retries):
         try:
-            if lock:
+            if lock and getattr(lock, "_owner_task", None) is not cur_task:
                 async with lock:
-                    return await session.execute(stmt)
+                    setattr(lock, "_owner_task", cur_task)
+                    try:
+                        return await session.execute(stmt)
+                    finally:
+                        setattr(lock, "_owner_task", None)
             return await session.execute(stmt)
         except Exception as e:
             err_str = str(e).lower()
