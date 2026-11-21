@@ -54,7 +54,10 @@ async def test_strategy_registry_dynamic_parameter_loading():
     mock_empty.scalars.return_value.all.return_value = []
     mock_session.execute.return_value = mock_empty
 
-    signals = await StrategyRegistry.evaluate_all(mock_session, "EURUSD", {"trading": {"edge_strategy": {}}})
+    with patch(
+        "monika.application.analysis.strategies.decay_monitor.StrategyDecayMonitor.is_tradeable", return_value=True
+    ):
+        signals = await StrategyRegistry.evaluate_all(mock_session, "EURUSD", {"trading": {"edge_strategy": {}}})
     assert len(signals) == 1
     assert signals[0].meta["donchian_period"] == 35
 

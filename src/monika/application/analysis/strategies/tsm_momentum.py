@@ -37,28 +37,21 @@ class TimeSeriesMomentum(EdgeStrategy):
         max_lb = max(lookbacks)
         min_lb = min(lookbacks)
 
-        rows = (
-            (
-                await session.execute(
-                    select(PriceOHLCV.close)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "D1", PriceOHLCV.timestamp <= now)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(max_lb + 5)
-                )
-            )
-            .scalars()
-            .all()
+        d1_candles = await self.get_historical_candles(
+            session=session, symbol=symbol, timeframe="D1", limit=max_lb + 5, as_of=now, closed_only=True
         )
+        rows = [float(c.close) for c in reversed(d1_candles)]
         if len(rows) < min_lb + 1:
             # Fallback: Resample from H1 candles grouped by actual calendar date
-            h1_records = (
-                await session.execute(
-                    select(PriceOHLCV.timestamp, PriceOHLCV.close)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H1", PriceOHLCV.timestamp <= now)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit((max_lb + 10) * 24)
-                )
-            ).all()
+            h1_candles = await self.get_historical_candles(
+                session=session,
+                symbol=symbol,
+                timeframe="H1",
+                limit=(max_lb + 10) * 24,
+                as_of=now,
+                closed_only=True,
+            )
+            h1_records = [(c.timestamp, float(c.close)) for c in reversed(h1_candles)]
             seen_dates = set()
             daily_closes = []
             for ts, cl in h1_records:

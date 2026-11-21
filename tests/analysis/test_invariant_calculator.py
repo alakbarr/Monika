@@ -32,13 +32,13 @@ def test_compute_trade_invariants_buy():
 
     # SL max is entry - 1.0 * ATR = 1.1000 - 0.0020 = 1.0980
     assert buy_sl[1] == 1.0980
-    # SL min is entry - min(2.5 * ATR, 0.35 * ADR) = 1.1000 - min(0.0050, 0.0028) = 1.0972
-    assert buy_sl[0] == 1.0972
+    # SL min is entry - min(2.5 * ATR, 0.75 * ADR) = 1.1000 - min(0.0050, 0.0060) = 1.0950
+    assert buy_sl[0] == 1.0950
 
-    # TP min is entry + 0.5 * ADR = 1.1000 + 0.0040 = 1.1040
-    assert buy_tp[0] == 1.1040
-    # TP max is entry + 0.8 * ADR = 1.1000 + 0.0064 = 1.1064
-    assert buy_tp[1] == 1.1064
+    # TP min is entry + 0.4 * ADR = 1.1000 + 0.0032 = 1.1032
+    assert buy_tp[0] == 1.1032
+    # TP max is max(entry + 0.9 * ADR, long_option_a.take_profit) = 1.10825
+    assert buy_tp[1] == 1.10825
 
     # Anchors detected
     assert len(res["structural_anchors"]) >= 1

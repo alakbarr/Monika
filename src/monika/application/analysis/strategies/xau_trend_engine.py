@@ -50,26 +50,15 @@ class XAUTrendEngine(EdgeStrategy):
             )
         ).scalar_one_or_none()
 
-        bars_res = await session.execute(
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == tf, PriceOHLCV.timestamp <= now)
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(max(n + 15, 60))
+        raw_candles = await self.get_historical_candles(
+            session=session,
+            symbol=symbol,
+            timeframe=tf,
+            limit=max(n + 15, 60),
+            as_of=now,
+            closed_only=True,
         )
-        bars = (
-            bars_res.scalars().all()
-            if hasattr(bars_res, "scalars")
-            else (bars_res if isinstance(bars_res, list) else [])
-        )
-        if not bars:
-            raw_candles = await self.get_historical_candles(
-                session=session,
-                symbol=symbol,
-                timeframe=tf,
-                limit=max(n + 15, 60),
-                as_of=now,
-            )
-            bars = list(reversed(raw_candles))
+        bars = list(reversed(raw_candles))
 
         if len(bars) < n + 5:
             return EdgeSignal(

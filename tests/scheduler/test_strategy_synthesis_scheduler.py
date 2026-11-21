@@ -374,7 +374,11 @@ async def test_strategy_registry_evaluate_all_isolation():
     StrategyRegistry.register(WorkingStrategy, overwrite=True)
     try:
         mock_session = create_mock_async_session()
-        signals = await StrategyRegistry.evaluate_all(mock_session, "EURUSD", {})
+        with patch(
+            "monika.application.analysis.strategies.decay_monitor.StrategyDecayMonitor.is_tradeable",
+            return_value=True,
+        ):
+            signals = await StrategyRegistry.evaluate_all(mock_session, "EURUSD", {})
 
         # Working strategy must still produce signal despite BrokenInitStrategy failing
         assert any(s.strategy_id == "working_strat" for s in signals)

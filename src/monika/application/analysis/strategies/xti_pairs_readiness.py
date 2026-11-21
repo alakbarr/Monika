@@ -40,35 +40,19 @@ class XTIPairsReadiness(EdgeStrategy):
 
         query_limit = max(lookback_bars + 15, 75)
 
-        # Fetch Brent from DB (replaces yfinance)
-        brent_rows = (
-            await session.execute(
-                select(PriceOHLCV.timestamp, PriceOHLCV.close)
-                .where(
-                    PriceOHLCV.symbol == brent_symbol,
-                    PriceOHLCV.timeframe == "D1",
-                    PriceOHLCV.timestamp <= now,
-                )
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(query_limit)
-            )
-        ).all()
+        # Fetch Brent from closed historical candles
+        brent_candles = await self.get_historical_candles(
+            session=session, symbol=brent_symbol, timeframe="D1", limit=query_limit, as_of=now, closed_only=True
+        )
+        brent_rows = [(c.timestamp, float(c.close)) for c in brent_candles]
         if not brent_rows:
             return EdgeSignal(self.strategy_id, symbol, None, False, 0.0, rationale=f"{brent_symbol} data missing")
 
-        # Fetch daily XTIUSD from DB
-        xti_rows = (
-            await session.execute(
-                select(PriceOHLCV.timestamp, PriceOHLCV.close)
-                .where(
-                    PriceOHLCV.symbol == "XTIUSD",
-                    PriceOHLCV.timeframe == "D1",
-                    PriceOHLCV.timestamp <= now,
-                )
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(query_limit)
-            )
-        ).all()
+        # Fetch daily XTIUSD from closed historical candles
+        xti_candles = await self.get_historical_candles(
+            session=session, symbol="XTIUSD", timeframe="D1", limit=query_limit, as_of=now, closed_only=True
+        )
+        xti_rows = [(c.timestamp, float(c.close)) for c in xti_candles]
         if not xti_rows:
             return EdgeSignal(self.strategy_id, symbol, None, False, 0.0, rationale="XTIUSD data missing")
 

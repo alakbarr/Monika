@@ -68,18 +68,20 @@ async def test_xti_pairs_successful_buy_signal_and_hedge_leg():
     brent_data.append((dt_latest, 85.0))
     xti_data.append((dt_latest, 70.0))
 
-    # Reverse order like order_by desc
-    brent_rows = list(reversed(brent_data))
-    xti_rows = list(reversed(xti_data))
+    from monika.application.analysis.strategies.base_strategy import CandleDict
 
-    brent_res = MagicMock()
-    brent_res.all.return_value = brent_rows
-
-    xti_res = MagicMock()
-    xti_res.all.return_value = xti_rows
-
-    # Call 1: Brent, Call 2: XTI
-    mock_session.execute = AsyncMock(side_effect=[brent_res, xti_res])
+    strategy.get_historical_candles = AsyncMock(
+        side_effect=[
+            [
+                CandleDict({"timestamp": dt, "open": px, "high": px, "low": px, "close": px, "volume": 100.0})
+                for dt, px in brent_data
+            ],
+            [
+                CandleDict({"timestamp": dt, "open": px, "high": px, "low": px, "close": px, "volume": 100.0})
+                for dt, px in xti_data
+            ],
+        ]
+    )
 
     res = await strategy.evaluate(mock_session, "XTIUSD", settings)
     assert isinstance(res, EdgeSignal)
@@ -123,15 +125,20 @@ async def test_xti_pairs_successful_sell_signal_and_hedge_leg():
     brent_data.append((dt_latest, 75.0))
     xti_data.append((dt_latest, 85.0))
 
-    brent_rows = list(reversed(brent_data))
-    xti_rows = list(reversed(xti_data))
+    from monika.application.analysis.strategies.base_strategy import CandleDict
 
-    brent_res = MagicMock()
-    brent_res.all.return_value = brent_rows
-    xti_res = MagicMock()
-    xti_res.all.return_value = xti_rows
-
-    mock_session.execute = AsyncMock(side_effect=[brent_res, xti_res])
+    strategy.get_historical_candles = AsyncMock(
+        side_effect=[
+            [
+                CandleDict({"timestamp": dt, "open": px, "high": px, "low": px, "close": px, "volume": 100.0})
+                for dt, px in brent_data
+            ],
+            [
+                CandleDict({"timestamp": dt, "open": px, "high": px, "low": px, "close": px, "volume": 100.0})
+                for dt, px in xti_data
+            ],
+        ]
+    )
 
     res = await strategy.evaluate(mock_session, "XTIUSD", settings)
     assert isinstance(res, EdgeSignal)
@@ -190,11 +197,20 @@ async def test_xti_pairs_rejects_non_stationary_trending_spread():
     brent_data.append((dt_latest, 100.0))
     xti_data.append((dt_latest, 70.0))
 
-    brent_res = MagicMock()
-    brent_res.all.return_value = list(reversed(brent_data))
-    xti_res = MagicMock()
-    xti_res.all.return_value = list(reversed(xti_data))
-    mock_session.execute = AsyncMock(side_effect=[brent_res, xti_res])
+    from monika.application.analysis.strategies.base_strategy import CandleDict
+
+    strategy.get_historical_candles = AsyncMock(
+        side_effect=[
+            [
+                CandleDict({"timestamp": dt, "open": px, "high": px, "low": px, "close": px, "volume": 100.0})
+                for dt, px in brent_data
+            ],
+            [
+                CandleDict({"timestamp": dt, "open": px, "high": px, "low": px, "close": px, "volume": 100.0})
+                for dt, px in xti_data
+            ],
+        ]
+    )
 
     res = await strategy.evaluate(mock_session, "XTIUSD", settings)
     assert isinstance(res, EdgeSignal)
@@ -229,11 +245,20 @@ async def test_xti_pairs_dollar_neutral_size_multiplier():
     brent_data.append((dt_latest, 110.0))
     xti_data.append((dt_latest, 80.0))
 
-    brent_res = MagicMock()
-    brent_res.all.return_value = list(reversed(brent_data))
-    xti_res = MagicMock()
-    xti_res.all.return_value = list(reversed(xti_data))
-    mock_session.execute = AsyncMock(side_effect=[brent_res, xti_res])
+    from monika.application.analysis.strategies.base_strategy import CandleDict
+
+    strategy.get_historical_candles = AsyncMock(
+        side_effect=[
+            [
+                CandleDict({"timestamp": dt, "open": px, "high": px, "low": px, "close": px, "volume": 100.0})
+                for dt, px in brent_data
+            ],
+            [
+                CandleDict({"timestamp": dt, "open": px, "high": px, "low": px, "close": px, "volume": 100.0})
+                for dt, px in xti_data
+            ],
+        ]
+    )
 
     res = await strategy.evaluate(mock_session, "XTIUSD", settings)
     assert res.valid is True
@@ -251,11 +276,14 @@ async def test_xti_pairs_rejects_zero_or_negative_price():
     settings = {"trading": {"edge_strategy": {"xti_pairs_readiness": {"enabled": True, "brent_symbol": "XBRUSD"}}}}
 
     dt = datetime(2026, 9, 10, 0, 0, tzinfo=timezone.utc)
-    brent_res = MagicMock()
-    brent_res.all.return_value = [(dt, 0.0)]
-    xti_res = MagicMock()
-    xti_res.all.return_value = [(dt, 70.0)]
-    mock_session.execute = AsyncMock(side_effect=[brent_res, xti_res])
+    from monika.application.analysis.strategies.base_strategy import CandleDict
+
+    strategy.get_historical_candles = AsyncMock(
+        side_effect=[
+            [CandleDict({"timestamp": dt, "open": 0.0, "high": 0.0, "low": 0.0, "close": 0.0, "volume": 100.0})],
+            [CandleDict({"timestamp": dt, "open": 70.0, "high": 70.0, "low": 70.0, "close": 70.0, "volume": 100.0})],
+        ]
+    )
 
     res = await strategy.evaluate(mock_session, "XTIUSD", settings)
     assert res.valid is False

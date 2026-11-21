@@ -2,12 +2,9 @@ from datetime import datetime
 import statistics
 from typing import Optional
 
-from sqlalchemy import select
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
-from monika.infrastructure.database.models import PriceOHLCV
 
 
 @StrategyRegistry.register
@@ -20,18 +17,10 @@ class BTCDonchianBreakout(EdgeStrategy):
     async def evaluate(self, session, symbol, settings, as_of: Optional[datetime] = None) -> EdgeSignal:
         now = as_of or clock.now()
         n = int(self.cfg.get("donchian_period", 20))
-        bars = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H4", PriceOHLCV.timestamp <= now)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(n + 20)
-                )
-            )
-            .scalars()
-            .all()
+        raw_candles = await self.get_historical_candles(
+            session=session, symbol=symbol, timeframe="H4", limit=n + 20, as_of=now, closed_only=True
         )
+        bars = list(reversed(raw_candles))
         if len(bars) < n + 12:
             return EdgeSignal(self.strategy_id, symbol, None, False, 0.0, rationale="insufficient H4 history")
 

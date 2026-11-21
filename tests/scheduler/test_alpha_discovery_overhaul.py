@@ -57,11 +57,7 @@ async def test_tsm_momentum_dynamic_config():
     }
 
     mock_session = create_mock_async_session()
-    mock_scalars = MagicMock()
-    mock_scalars.all.return_value = [100.0] * 5  # insufficient candles
-    mock_res = MagicMock()
-    mock_res.scalars.return_value = mock_scalars
-    mock_session.execute.return_value = mock_res
+    strat.get_historical_candles = AsyncMock(return_value=[])
 
     sig = await strat.evaluate(mock_session, "EURUSD", {})
     assert sig.valid is False

@@ -136,7 +136,7 @@ class LondonTrendBreakoutStrategy(EdgeStrategy):
         c_close = float(curr.close if hasattr(curr, "close") else curr["close"])
 
         closes = [float(c.close if hasattr(c, "close") else c["close"]) for c in candles]
-        ema_20 = float(np.mean(closes[-20:]))
+        ema_20 = self.compute_ema(closes, 20)
 
         direction: Optional[str] = None
         reasons = []

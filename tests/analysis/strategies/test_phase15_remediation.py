@@ -197,10 +197,23 @@ async def test_xau_trend_engine_gold_minimum_sl_buffer():
     mock_row_res = MagicMock()
     mock_row_res.scalar_one_or_none.return_value = None
 
-    mock_bars_res = MagicMock()
-    mock_bars_res.scalars.return_value.all.return_value = bars
+    from monika.application.analysis.strategies.base_strategy import CandleDict
 
-    session.execute = AsyncMock(side_effect=[mock_row_res, mock_row_res, mock_bars_res])
+    session.execute = AsyncMock(side_effect=[mock_row_res, mock_row_res])
+    candle_bars = [
+        CandleDict(
+            {
+                "timestamp": None,
+                "open": float(b.open),
+                "high": float(b.high),
+                "low": float(b.low),
+                "close": float(b.close),
+                "volume": float(getattr(b, "volume", 100.0)),
+            }
+        )
+        for b in reversed(bars)
+    ]
+    strat.get_historical_candles = AsyncMock(return_value=candle_bars)
 
     sig = await strat.evaluate(session, "XAUUSD", {})
     if sig.valid and sig.entry_price and sig.stop_loss:
