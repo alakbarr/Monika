@@ -23,10 +23,11 @@ from monika.application.benchmark.report import (
 
 
 def main():
-    s1_path = REPO_ROOT / "src" / "monika" / "application" / "benchmark" / "results" / "benchmark_stage1_results.json"
-    s2_path = REPO_ROOT / "src" / "monika" / "application" / "benchmark" / "results" / "benchmark_stage2_results.json"
-    out_json = REPO_ROOT / "src" / "monika" / "application" / "benchmark" / "results" / "benchmark_leaderboard.json"
-    out_md = REPO_ROOT / "src" / "monika" / "application" / "benchmark" / "results" / "benchmark_leaderboard.md"
+    results_dir = REPO_ROOT / "data" / "benchmark_results"
+    s1_path = results_dir / "benchmark_stage1_results.json"
+    s2_path = results_dir / "benchmark_stage2_results.json"
+    out_json = results_dir / "benchmark_leaderboard.json"
+    out_md = results_dir / "benchmark_leaderboard.md"
 
     s1_data = json.load(open(s1_path, encoding="utf-8")).get("results", [])
     s2_data = json.load(open(s2_path, encoding="utf-8")).get("results", [])

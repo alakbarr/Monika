@@ -301,13 +301,13 @@ HTML_TEMPLATE_PART1 = """<!DOCTYPE html>
               Batas Skor Minimum (Sumbu Y)
             </label>
             <div class="flex items-center gap-1">
-              <input 
-                id="numScore" 
-                type="number" 
-                min="20.0" 
-                max="62.0" 
-                step="0.25" 
-                value="44.95" 
+              <input
+                id="numScore"
+                type="number"
+                min="20.0"
+                max="62.0"
+                step="0.25"
+                value="44.95"
                 class="w-24 bg-dark-950 border border-slate-700 focus:border-emerald-500 focus:outline-none rounded-lg px-2.5 py-1 text-right text-xs font-bold text-emerald-400 font-mono"
               />
               <span class="text-xs text-slate-400">pts</span>
@@ -327,14 +327,14 @@ HTML_TEMPLATE_PART1 = """<!DOCTYPE html>
 
           <!-- Range Slider -->
           <div class="space-y-1 pt-1">
-            <input 
-              id="rangeScore" 
-              type="range" 
-              min="21.9" 
-              max="59.15" 
-              step="0.05" 
-              value="44.95" 
-              class="w-full accent-emerald-500 bg-slate-800 rounded-lg cursor-pointer h-2" 
+            <input
+              id="rangeScore"
+              type="range"
+              min="21.9"
+              max="59.15"
+              step="0.05"
+              value="44.95"
+              class="w-full accent-emerald-500 bg-slate-800 rounded-lg cursor-pointer h-2"
             />
             <div class="flex justify-between text-[10px] text-slate-500 font-mono">
               <span>Min: 21.90</span>
@@ -353,13 +353,13 @@ HTML_TEMPLATE_PART1 = """<!DOCTYPE html>
             </label>
             <div class="flex items-center gap-1">
               <span class="text-xs text-slate-400 font-bold">$</span>
-              <input 
-                id="numCost" 
-                type="number" 
-                min="0.000" 
-                max="1.850" 
-                step="0.005" 
-                value="0.115" 
+              <input
+                id="numCost"
+                type="number"
+                min="0.000"
+                max="1.850"
+                step="0.005"
+                value="0.115"
                 class="w-24 bg-dark-950 border border-slate-700 focus:border-amber-500 focus:outline-none rounded-lg px-2.5 py-1 text-right text-xs font-bold text-amber-400 font-mono"
               />
             </div>
@@ -378,14 +378,14 @@ HTML_TEMPLATE_PART1 = """<!DOCTYPE html>
 
           <!-- Range Slider -->
           <div class="space-y-1 pt-1">
-            <input 
-              id="rangeCost" 
-              type="range" 
-              min="0.000" 
-              max="1.800" 
-              step="0.005" 
-              value="0.115" 
-              class="w-full accent-amber-500 bg-slate-800 rounded-lg cursor-pointer h-2" 
+            <input
+              id="rangeCost"
+              type="range"
+              min="0.000"
+              max="1.800"
+              step="0.005"
+              value="0.115"
+              class="w-full accent-amber-500 bg-slate-800 rounded-lg cursor-pointer h-2"
             />
             <div class="flex justify-between text-[10px] text-slate-500 font-mono">
               <span>Min: $0.00</span>
@@ -696,8 +696,8 @@ HTML_TEMPLATE_PART2 = """;
 
     // Render ECharts
     function renderChart() {
-      const filtered = rawModels.filter(m => 
-        selectedProviders.has(m.provider) && 
+      const filtered = rawModels.filter(m =>
+        selectedProviders.has(m.provider) &&
         selectedThinking.has(m.thinking)
       );
 
@@ -984,8 +984,8 @@ HTML_TEMPLATE_PART2 = """;
       let list = rawModels.filter(m => {
         const matchProvider = selectedProviders.has(m.provider);
         const matchThinking = selectedThinking.has(m.thinking);
-        const matchSearch = query === '' || 
-          m.model.toLowerCase().includes(query) || 
+        const matchSearch = query === '' ||
+          m.model.toLowerCase().includes(query) ||
           m.provider.toLowerCase().includes(query);
         return matchProvider && matchThinking && matchSearch;
       });
@@ -1083,10 +1083,10 @@ HTML_TEMPLATE_PART2 = """;
       if (!found) return;
 
       setThresholds(
-        found.score, 
-        found.cost, 
-        'model', 
-        true, 
+        found.score,
+        found.cost,
+        'model',
+        true,
         `Patokan disetel ke ${found.model}: Skor ${found.score.toFixed(2)}, Cost $${found.cost.toFixed(2)}`
       );
     };
@@ -1179,10 +1179,10 @@ HTML_TEMPLATE_PART2 = """;
           let costVal = Math.max(0, parseFloat(pointInGrid[0].toFixed(3)));
           let scoreVal = Math.max(20, Math.min(62, parseFloat(pointInGrid[1].toFixed(2))));
           setThresholds(
-            scoreVal, 
-            costVal, 
-            'custom', 
-            true, 
+            scoreVal,
+            costVal,
+            'custom',
+            true,
             `Titik tengah dipindah ke: Skor ${scoreVal.toFixed(2)}, Cost $${costVal.toFixed(3)}`
           );
         }
@@ -1193,7 +1193,7 @@ HTML_TEMPLATE_PART2 = """;
     function initFiltersUI() {
       const providers = Array.from(new Set(rawModels.map(m => m.provider))).sort();
       const pContainer = document.getElementById('providerFilterContainer');
-      pContainer.innerHTML = '<span class="font-semibold text-slate-400 mr-1">Provider:</span>' + 
+      pContainer.innerHTML = '<span class="font-semibold text-slate-400 mr-1">Provider:</span>' +
         providers.map(p => `
           <button data-provider="${p}" class="provider-pill px-2 py-0.5 rounded text-[11px] font-medium border border-slate-700 bg-slate-800 text-slate-200 hover:border-slate-500 transition flex items-center gap-1">
             <span class="w-1.5 h-1.5 rounded-full" style="background-color: ${providerColors[p] || '#fff'}"></span>
@@ -1388,7 +1388,7 @@ HTML_TEMPLATE_PART2 = """;
     initScaleControls();
     initTableTabs();
     initTableSorting();
-    
+
     // Apply initial thresholds
     setThresholds(scoreThreshold, costThreshold, currentCenterMode);
   </script>
@@ -1408,10 +1408,10 @@ def generate_html(models, stats, output_path: str):
 
 def main():
     root_dir = Path(__file__).resolve().parent.parent
-    csv_path = root_dir / "model_all.csv"
+    csv_path = root_dir / "data" / "benchmark_results" / "model_all.csv"
     if not csv_path.exists():
-        csv_path = root_dir / "src" / "monika" / "application" / "benchmark" / "results" / "model_all.csv"
-    output_path = root_dir / "model_quadrant_analysis.html"
+        csv_path = root_dir / "tests" / "fixtures" / "benchmark" / "model_all.csv"
+    output_path = root_dir / "data" / "benchmark_results" / "model_quadrant_analysis.html"
 
     if not csv_path.exists():
         print(f"Error: CSV file not found at {csv_path}")

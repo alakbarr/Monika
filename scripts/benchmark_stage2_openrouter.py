@@ -109,12 +109,8 @@ MODELS_TO_BENCHMARK = [
     },
 ]
 
-JSON_OUTPUT_PATH = (
-    REPO_ROOT / "src" / "monika" / "application" / "benchmark" / "results" / "benchmark_stage2_results.json"
-)
-MARKDOWN_OUTPUT_PATH = (
-    REPO_ROOT / "src" / "monika" / "application" / "benchmark" / "results" / "benchmark_stage2_per_asset_openrouter.md"
-)
+JSON_OUTPUT_PATH = REPO_ROOT / "data" / "benchmark_results" / "benchmark_stage2_results.json"
+MARKDOWN_OUTPUT_PATH = REPO_ROOT / "data" / "benchmark_results" / "benchmark_stage2_per_asset_openrouter.md"
 
 
 def extract_turn_details(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

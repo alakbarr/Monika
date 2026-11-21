@@ -424,6 +424,10 @@ class SkillManager:
             f'description: "{desc_clean}"\n'
             f"version: 1.0.0\n"
             f"category: CRYSTALLIZED\n"
+            f"symbol: ALL\n"
+            f"regime: ANY\n"
+            f"timeframe: ANY\n"
+            f"min_rr: 1.5\n"
             f'learned_at: "{now_str}"\n'
             f"---\n\n"
             f"# {clean_name}\n\n"

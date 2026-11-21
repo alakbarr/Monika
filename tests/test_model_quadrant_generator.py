@@ -14,9 +14,7 @@ from monika.core.paths import get_repo_root
 root_dir = get_repo_root()
 sys.path.insert(0, str(root_dir))
 
-csv_path = root_dir / "src" / "monika" / "application" / "benchmark" / "results" / "model_all.csv"
-if not csv_path.exists():
-    csv_path = root_dir / "model_all.csv"
+csv_path = root_dir / "tests" / "fixtures" / "benchmark" / "model_all.csv"
 
 from scripts.generate_model_quadrant import (
     clean_num,
