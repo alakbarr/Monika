@@ -32,6 +32,7 @@ def test_priced_in_percentage_scale_normalization():
         take_profit=1.0920,
         invalidation_price=1.0815,
         invalidation_direction="below",
+        invalidation="Thesis invalid if EURUSD closes below 1.0815",
         thesis="Bullish breakout",
         rationale="Strong technical breakout above 1.0850 with macro tailwinds",
     )

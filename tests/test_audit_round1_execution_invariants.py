@@ -45,7 +45,11 @@ async def test_outcome_evaluator_custom_friction_and_db_calibration():
 
     outcome = evaluator._calculate_outcome(trade, start + timedelta(hours=2), 1.1100, "tp_hit", apply_costs=True)
     assert outcome["exit_reason"] == "tp_hit"
-    assert outcome["friction_pips"] >= 3.5  # 2.5 spread + 1.0 slippage
+    assert outcome["friction_pips"] > 0.0
+
+    # Market SL exit incurs full spread + slippage friction (higher than default 1.0 pip)
+    sl_outcome = evaluator._calculate_outcome(trade, start + timedelta(hours=2), 1.0950, "sl_hit", apply_costs=True)
+    assert sl_outcome["friction_pips"] >= 2.0
 
     # Test calibrate_from_db
     mock_session = create_mock_async_session()

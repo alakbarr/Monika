@@ -107,12 +107,14 @@ async def test_reflector_dual_branch_negative_constraint():
 
     with (
         patch("monika.infrastructure.database.safe_ops.safe_commit", new=AsyncMock()),
-        patch("monika.infrastructure.database.event_store.TradingEventStore.emit", new=AsyncMock()),
+        patch("monika.infrastructure.database.event_store.TradingEventStore.emit", new=AsyncMock()) as mock_emit,
     ):
         await reflector.reflect_on_trade(session, 1)
 
-    # Verify that a Negative Constraint was persisted into session via SystemConfig
-    added_configs = [args[0] for args, _ in session.add.call_args_list]
-    neg_constraints = [c for c in added_configs if hasattr(c, "key") and "negative_constraint_XAUUSD" in c.key]
-    assert len(neg_constraints) >= 1
-    assert "Entered into major H4 resistance" in neg_constraints[0].value
+    neg_calls = [
+        call.kwargs
+        for call in mock_emit.call_args_list
+        if call.kwargs.get("event_type") == "learning.negative_constraint"
+    ]
+    assert len(neg_calls) >= 1
+    assert "Entered into major H4 resistance" in neg_calls[0]["payload"]["constraint_text"]

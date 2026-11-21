@@ -181,7 +181,7 @@ async def test_gepa_lite_evolver_uses_evaluator_fn():
         "Preserves mathematical constraints, strict risk limits, and compact formatting."
     )
 
-    with patch("monika.infrastructure.providers.llm_factory.get_client_for_task", return_value=mock_client):
+    with patch("monika.application.benchmark.prompt_evolution.get_llm_client_for_task", return_value=mock_client):
         evolver = GEPALiteEvolver()
 
         def custom_oracle_evaluator(prompt: str, scenarios: list) -> float:

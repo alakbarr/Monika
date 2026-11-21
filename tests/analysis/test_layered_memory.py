@@ -20,6 +20,7 @@ async def test_layered_memory_symbol():
     mgr = LayeredMemoryManager()
     mgr.session_search.get_symbol_precedents_hybrid = AsyncMock(return_value=[])
     mgr.session_search.get_symbol_precedents = MagicMock(return_value=[])
+    mgr.get_playbook_memory = AsyncMock(return_value="")
     mem = await mgr.get_symbol_memory(session=None, symbol="XAUUSD")
     assert mem == ""
 

@@ -71,6 +71,7 @@ def test_recursive_prober_uses_deterministic_point_in_time_engine() -> None:
     tree = HarnessTree.from_dict(
         {
             "guardrails.md": "Fail-closed risk gate enabled.",
+            "systemprompt.md": "Evaluate market structure with strict risk control.",
             "skills/confluence.md": "Use multi-timeframe confluence.",
         }
     )

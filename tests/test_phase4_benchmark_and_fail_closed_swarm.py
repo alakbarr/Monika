@@ -119,7 +119,7 @@ async def test_gepa_non_trading_roles_load_and_evolve_without_trading_bleed() ->
         requested_roles.append(task_role)
         return mock_client
 
-    with patch("monika.infrastructure.providers.llm_factory.get_client_for_task", side_effect=_fake_get_client):
+    with patch("monika.application.benchmark.prompt_evolution.get_llm_client_for_task", side_effect=_fake_get_client):
         result = await lite.evolve_round(
             session=None,
             population_size=1,

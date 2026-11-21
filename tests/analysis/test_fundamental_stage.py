@@ -186,9 +186,11 @@ class TestFundamentalStage:
         mock_session = self._create_mock_session()
         mock_session.add = MagicMock(side_effect=Exception("DB error"))
 
-        # Should not raise exception
-        await stage._log(mock_session, "test")
+        # Should not raise exception and must not commit failed log row
+        result = await stage._log(mock_session, "test")
+        assert result is None
         mock_session.add.assert_called_once()
+        mock_session.commit.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_run_weekend_btc_only_mode_no_neutral_escalation(self):

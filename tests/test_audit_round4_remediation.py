@@ -113,6 +113,9 @@ async def test_signal_arbitrator_direction_none():
         "decision": "buy",
         "confidence": 0.80,
         "risk_multiplier": 1.0,
+        "entry_price": 1.1000,
+        "stop_loss": 1.0950,
+        "take_profit": 1.1100,
         "rationale": "Strong macro confluence",
     }
     res_llm = await arbitrator.arbitrate(

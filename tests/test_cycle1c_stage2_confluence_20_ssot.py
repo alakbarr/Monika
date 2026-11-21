@@ -81,8 +81,13 @@ def test_stage2_and_risk_modules_have_no_14_denominator_drift() -> None:
 
 def test_context_builder_deduplicates_stage2_synergy_rules_with_ssot_20() -> None:
     assert f"0-{DEFAULT_MAX_CONFLUENCE_SCORE}" in _STAGE2_SYNERGY_AND_EXECUTION_RULES
-    cb_path = Path("src/monika/application/analysis/stages/per_asset/context_builder.py")
-    text = cb_path.read_text(encoding="utf-8")
-    assert "_STAGE2_SYNERGY_AND_EXECUTION_RULES" in text
-    assert text.count("ZERO-ARITHMETIC BRACKET ADOPTION") == 1
-    assert text.count("_format_stage2_synergy_and_execution_rules(") == 3
+    helpers_text = Path("src/monika/application/analysis/stages/per_asset/context_helpers.py").read_text(
+        encoding="utf-8"
+    )
+    fetch_text = Path("src/monika/application/analysis/stages/per_asset/context_data_fetch.py").read_text(
+        encoding="utf-8"
+    )
+    assert "_STAGE2_SYNERGY_AND_EXECUTION_RULES" in helpers_text
+    assert helpers_text.count("ZERO-ARITHMETIC BRACKET ADOPTION") == 1
+    assert helpers_text.count("def _format_stage2_synergy_and_execution_rules(") == 1
+    assert fetch_text.count("_format_stage2_synergy_and_execution_rules(") == 2

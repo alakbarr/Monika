@@ -261,12 +261,14 @@ async def test_process_paper_whatifs_timeframe_h1_filter():
     # 1. Main join query for reflections
     # 2. Target 24h bar query -> returns bar
     mock_session = create_mock_async_session()
+    mock_session.get.return_value = reflection
 
     mock_res_main = MagicMock()
     mock_res_main.all.return_value = [(reflection, analysis)]
 
     mock_res_bar = MagicMock()
     mock_res_bar.scalar_one_or_none.return_value = bar
+    mock_res_bar.scalars.return_value.all.return_value = [bar]
 
     mock_session.execute.side_effect = [mock_res_main, mock_res_bar]
 
@@ -322,6 +324,7 @@ async def test_process_paper_whatifs_wait_decision_infers_sell_bracket():
     analysis.take_profit = 75741.9  # Lower than entry (SELL take profit)
 
     mock_session = create_mock_async_session()
+    mock_session.get.return_value = reflection
     mock_res_main = MagicMock()
     mock_res_main.all.return_value = [(reflection, analysis)]
     mock_session.execute.side_effect = [mock_res_main]

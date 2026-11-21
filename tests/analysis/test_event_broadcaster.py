@@ -62,12 +62,23 @@ async def test_event_broadcaster_coroutine_function_with_loop():
 
 
 def test_event_broadcaster_listener_raising_exception_safe():
+    healthy_received = []
+
     def broken_listener(event_type, payload):
         raise ValueError("Simulated error in listener")
 
+    def healthy_listener(event_type, payload):
+        healthy_received.append((event_type, payload))
+
     register_event_listener(broken_listener)
+    register_event_listener(healthy_listener)
     try:
-        # Should not raise exception
-        emit_analysis_event("test_fail_event", {})
+        # Should not raise exception and must still deliver to healthy listeners
+        emit_analysis_event("test_fail_event", {"ok": True})
     finally:
         unregister_event_listener(broken_listener)
+        unregister_event_listener(healthy_listener)
+
+    assert len(healthy_received) == 1
+    assert healthy_received[0][0] == "test_fail_event"
+    assert healthy_received[0][1]["ok"] is True

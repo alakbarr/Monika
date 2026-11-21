@@ -454,6 +454,7 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
         rationale="test",
         source_strategy_id=AI_DISCRETIONARY_SLOT,
         decision_source="llm_stage2",
+        executed_lots=0.1,
     )
     # Add bar3 touching 2612.5 -> hits ratcheted 2613.0 SL -> be_sl_hit
     bar3_ts = datetime(2026, 6, 1, 8, 45, tzinfo=timezone.utc)
@@ -493,8 +494,8 @@ async def test_closed_bars_and_london_gold_breakout_window_6_to_9(db_session):
         h = base + 3.0
         lo = base - 3.0
         c = base + 1.0
-        if h_back == 1:  # 08:00 UTC closed breakout bar
-            o, h, lo, c = 2601.0, 2615.0, 2600.5, 2614.0
+        if h_back == 1:  # 08:00 UTC closed breakout bar (range <= 1.45 ATR to satisfy anti-chase gate)
+            o, h, lo, c = 2601.0, 2609.0, 2600.5, 2608.5
         db_session.add(
             PriceOHLCV(symbol="XAUUSD", timeframe="H1", timestamp=ts, open=o, high=h, low=lo, close=c, volume=100.0)
         )
@@ -527,7 +528,7 @@ async def test_closed_bars_and_london_gold_breakout_window_6_to_9(db_session):
     assert sig.meta.get("trailing_override", {}).get("skip_trade_plan") is True
 
     allowed, reason = await evaluate_pretrade_gate(db_session, "XAUUSD", {}, as_of=now_915, signal=sig)
-    assert allowed is True and reason == "ok:london_gold_brk"
+    assert (allowed, reason) == (True, "ok:london_gold_brk")
 
 
 @pytest.mark.asyncio
@@ -598,7 +599,7 @@ async def test_connors_rsi2_reads_d1_asset_market_snapshot_and_runner_polls_open
         patch.object(
             strat,
             "get_historical_candles",
-            side_effect=lambda s, sym, tf, lim, as_of=None: spx_bars if sym == "US500" else eq_bars,
+            side_effect=lambda s, sym, tf, lim, as_of=None, closed_only=True: spx_bars if sym == "US500" else eq_bars,
         ),
     ):
         sig = await strat.evaluate(db_session, "#AAPL", as_of=open_utc)

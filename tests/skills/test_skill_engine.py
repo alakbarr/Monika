@@ -35,9 +35,12 @@ def temp_skills_dir(tmp_path):
         "tags: [test, dummy]\n"
         "---\n\n"
         "# Test Dummy\n"
+        "## Trigger\n"
         "Initial instructions line 1.\n"
         "Line 2: Target to be edited.\n"
-        "Line 3: Final step.\n",
+        "Line 3: Final step.\n\n"
+        "## Invalidation\n"
+        "Stop if preconditions fail.\n",
         encoding="utf-8",
     )
     return skills_base
@@ -48,7 +51,7 @@ def test_skill_manager_create_and_inspect(temp_skills_dir):
     manager = SkillManager(base_dir=temp_skills_dir, skills_hub=hub)
 
     # 1. Create a new skill
-    content = "# Custom Workflow\nFollow step 1 and step 2 carefully."
+    content = "# Custom Workflow\n## Trigger\nFollow step 1 and step 2 carefully.\n## Invalidation\nAbort on error."
     success, msg = manager.create_skill(
         name="custom_workflow",
         content=content,

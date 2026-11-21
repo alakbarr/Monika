@@ -32,7 +32,19 @@ def test_fundamental_brief_schema_auto_healing():
         "confidence": 0.85,
         "key_drivers": ["US labor resiliency", "Middle East tensions"],
         "narrative": "DXY trades at 101.48 while VIX remains at 16.7 under elevated geopolitical risk.",
-        # Omitted: key_data_points_used, dxy_context, vix_context, strongest_counter_thesis, invalidation_conditions
+        "priced_in_assessment": {
+            "dominant_driver": "US labor resiliency",
+            "priced_in_score": 5,
+            "sell_the_news_risk": "medium",
+        },
+        "strongest_counter_thesis": (
+            "If US payrolls cool sharply and Middle East tensions de-escalate, USD safe-haven bid could unwind rapidly."
+        ),
+        "invalidation_conditions": {
+            "USD": "Invalid if DXY breaks below 100.00 on dovish Fed pivot.",
+            "EUR": "Invalid if ECB turns hawkish above 1.1200.",
+            "XAU": "Invalid if real yields surge and gold breaks below 2550.",
+        },
     }
 
     brief = SubmitFundamentalBriefSchema.model_validate(raw)
@@ -106,6 +118,19 @@ async def test_guarded_tool_executor_context():
             "confidence": 0.85,
             "key_drivers": ["US labor resiliency", "Middle East tensions"],
             "narrative": "DXY trades at 101.48 while VIX is 16.7.",
+            "priced_in_assessment": {
+                "dominant_driver": "US labor resiliency",
+                "priced_in_score": 5,
+                "sell_the_news_risk": "medium",
+            },
+            "strongest_counter_thesis": (
+                "If US payrolls cool sharply and Middle East tensions de-escalate, USD safe-haven bid could unwind."
+            ),
+            "invalidation_conditions": {
+                "USD": "Invalid if DXY breaks below 100.00 on dovish Fed pivot.",
+                "EUR": "Invalid if ECB turns hawkish above 1.1200.",
+                "XAU": "Invalid if real yields surge and gold breaks below 2550.",
+            },
         }
         res_write = await executor.execute("submit_fundamental_brief", brief_payload)
         assert res_write["status"] == "saved"

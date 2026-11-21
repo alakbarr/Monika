@@ -111,7 +111,22 @@ async def test_universal_macro_analyzer():
         "MIXED_IMPACT",
     ]
 
-    g10_res = await analyzer.analyze_g10_macro_divergence("EURUSD")
+    from unittest.mock import patch
+
+    mock_macro_port = AsyncMock()
+    mock_macro_port.get_macro_liquidity_series = AsyncMock(return_value=[])
+    mock_macro_port.get_treasury_yield_series = AsyncMock(return_value=[])
+    mock_macro_port.get_interest_rates = AsyncMock(
+        return_value=[
+            {"bank": "FED", "rate_percent": 5.25},
+            {"bank": "ECB", "rate_percent": 3.50},
+        ]
+    )
+    with patch(
+        "monika.application.analysis.calculators.universal_macro_analyzer.get_macro_data_port",
+        return_value=mock_macro_port,
+    ):
+        g10_res = await analyzer.analyze_g10_macro_divergence("EURUSD")
     assert "relative_macro_score" in g10_res
     assert "fundamental_bias" in g10_res
 

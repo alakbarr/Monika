@@ -19,20 +19,30 @@ from monika.domain.risk.position_sizing import PositionSizer, InstrumentSpec
 
 def test_sharpe_ratio_annualization_sqrt_252():
     """Verify that ReportGenerator computes Sharpe ratio scaled by sqrt(252)."""
-    run = BacktestRun(initial_equity=10000.0)
-    # Generate 5 returns: 10000 -> 10100 -> 10200 -> 10300 -> 10400 -> 10500
-    equity_curve = [10000.0, 10100.0, 10200.0, 10300.0, 10400.0, 10500.0]
+    from datetime import datetime, timedelta, timezone
+
+    start_dt = datetime(2026, 8, 3, 0, 0, tzinfo=timezone.utc)  # Monday
+    end_dt = start_dt + timedelta(days=4)  # Friday (5 weekdays)
+    run = BacktestRun(initial_equity=10000.0, start_date=start_dt, end_date=end_dt)
+    # Generate 5 daily returns across 5 weekdays: 10000 -> 10100 -> 10200 -> 10300 -> 10400 -> 10500
+    raw_eq = [10000.0, 10100.0, 10200.0, 10300.0, 10400.0, 10500.0]
+    equity_curve = [
+        {"timestamp": (start_dt + timedelta(days=i)).isoformat(), "equity": eq} for i, eq in enumerate(raw_eq[1:])
+    ]
     trades = [
-        BacktestTrade(symbol="EURUSD", direction="buy", pnl_pct=1.0),
-        BacktestTrade(symbol="EURUSD", direction="buy", pnl_pct=1.0),
-        BacktestTrade(symbol="EURUSD", direction="buy", pnl_pct=1.0),
-        BacktestTrade(symbol="EURUSD", direction="buy", pnl_pct=1.0),
-        BacktestTrade(symbol="EURUSD", direction="buy", pnl_pct=1.0),
+        BacktestTrade(
+            symbol="EURUSD",
+            direction="buy",
+            pnl_pct=1.0,
+            entry_time=start_dt + timedelta(days=i),
+            exit_time=start_dt + timedelta(days=i, hours=4),
+        )
+        for i in range(5)
     ]
     gen = ReportGenerator(run=run, trades=trades, equity_curve=equity_curve)
     gen.calculate_metrics()
 
-    returns = np.diff(equity_curve) / equity_curve[:-1]
+    returns = np.diff(raw_eq[1:]) / raw_eq[1:-1]
     expected_sharpe = float(np.mean(returns) / np.std(returns, ddof=1) * np.sqrt(252))
     assert abs(run.sharpe_ratio - round(expected_sharpe, 2)) < 1e-4
     assert run.sharpe_ratio > 0.0
@@ -45,7 +55,12 @@ def test_outcome_evaluator_pip_calculation():
 
     # Gold test (pip_size = 0.01 or 0.1 depending on spec, here 0.01 for 100 multiplier)
     gold_trade = BacktestTrade(
-        symbol="XAUUSD", direction="buy", entry_price=2000.0, stop_loss=1990.0, take_profit=2020.0
+        symbol="XAUUSD",
+        direction="buy",
+        entry_price=2000.0,
+        stop_loss=1990.0,
+        take_profit=2020.0,
+        executed_lots=0.1,
     )
     outcome_gold = evaluator._calculate_outcome(
         gold_trade, exit_time=datetime.now(timezone.utc), exit_price=2010.0, reason="tp_hit"
@@ -56,7 +71,12 @@ def test_outcome_evaluator_pip_calculation():
 
     # BTC test (pip_size = 1.0)
     btc_trade = BacktestTrade(
-        symbol="BTCUSD", direction="sell", entry_price=60000.0, stop_loss=61000.0, take_profit=58000.0
+        symbol="BTCUSD",
+        direction="sell",
+        entry_price=60000.0,
+        stop_loss=61000.0,
+        take_profit=58000.0,
+        executed_lots=0.1,
     )
     outcome_btc = evaluator._calculate_outcome(
         btc_trade, exit_time=datetime.now(timezone.utc), exit_price=59000.0, reason="tp_hit"

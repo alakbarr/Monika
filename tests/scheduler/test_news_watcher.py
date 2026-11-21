@@ -353,10 +353,12 @@ class TestNewsWatcher:
 
         cls_lock = get_news_classification_lock()
         async with cls_lock:
-            await watcher.run_once()
+            result = await watcher.run_once()
 
         # Because another worker holds the classification lock and item is not a shock keyword,
         # NewsWatcher must skip spawning a duplicate concurrent classification pass.
+        assert isinstance(result, dict)
+        assert result.get("new_articles", 0) >= 0
         processor_instance.classify_unscored_news.assert_not_called()
 
     @pytest.mark.asyncio

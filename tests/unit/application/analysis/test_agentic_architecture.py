@@ -80,12 +80,16 @@ def test_stage2_agentic_prompt_structure_and_skills():
 
 
 def test_smartguard_boundary_auto_normalization_confluence():
-    """SmartGuard auto-extracts confluence_score from rationale if omitted from root dict."""
+    """SubmitAssetAnalysisSchema validates explicit confluence_score and invalidation fields without fabricating."""
     payload = {
         "symbol": "EURUSD",
         "decision": "wait",
         "confidence": 0.85,
-        "rationale": "Dealing range pos=0.48 indicates EQUILIBRIUM CHOP. Calculated Confluence Score: 5/14.",
+        "confluence_score": 5,
+        "priced_in_score": 4,
+        "invalidation_price": 1.14050,
+        "invalidation_direction": "above",
+        "rationale": "Dealing range pos=0.48 indicates EQUILIBRIUM CHOP. Calculated Confluence Score: 5/20.",
         "invalidation": "Thesis invalid if price breaks above 1.14050 on H4 close.",
     }
     schema = SubmitAssetAnalysisSchema.model_validate(payload)
@@ -95,13 +99,17 @@ def test_smartguard_boundary_auto_normalization_confluence():
 
 
 def test_smartguard_boundary_auto_normalization_buy_order():
-    """SmartGuard auto-normalizes buy order with missing priced_in_score and extracted invalidation."""
+    """SubmitAssetAnalysisSchema validates explicit buy order risk parameters and defaults market entry."""
     payload = {
         "symbol": "XAUUSD",
         "decision": "buy",
         "confidence": 0.90,
+        "confluence_score": 10,
+        "priced_in_score": 3,
+        "invalidation_price": 2630.0,
+        "invalidation_direction": "below",
         "rationale": (
-            "Bullish order block confirmed at discount pos=0.28. Confluence Score: 10/14. "
+            "Bullish order block confirmed at discount pos=0.28. Confluence Score: 10/20. "
             "Priced-in score: 3. Measured H4 ATR=18.5."
         ),
         "stop_loss": 2630.0,

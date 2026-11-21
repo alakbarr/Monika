@@ -70,7 +70,7 @@ async def test_bull_analyst_wait_mode_does_not_leak_literal_numbers_and_is_balan
         return {"evidence_cited": ["DXY=104.2", "ATR=0.005"], "bull_thesis": "Neutral chop", "strength_score": 3}
 
     with patch(
-        "monika.infrastructure.providers.structured_fallback.invoke_validated_json_with_repair",
+        "monika.application.analysis.debate.bull_analyst.invoke_validated_json_with_repair",
         side_effect=fake_invoke,
     ):
         out = await generate_bull_advocacy(

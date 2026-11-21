@@ -62,6 +62,7 @@ class TestEdgeStrategyRunner:
             with patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route:
                 await runner.run_once()
                 mock_route.assert_not_called()
+                assert ("tsm_momentum", "GBPUSD") not in runner._signal_cooldowns
 
     @pytest.mark.asyncio
     async def test_signal_cooldown_prevents_re_evaluation(self, settings):
@@ -109,6 +110,7 @@ class TestEdgeStrategyRunner:
             with patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route:
                 await runner.run_once()
                 mock_route.assert_not_called()
+                assert len(runner._signal_cooldowns) == 1
 
     @pytest.mark.asyncio
     async def test_materialize_and_route_updates_execution_status(self, settings):
@@ -200,6 +202,7 @@ class TestEdgeStrategyRunner:
             with patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route:
                 await runner.run_once()
                 mock_route.assert_not_called()
+                assert ("tsm_momentum", "GBPUSD") not in runner._signal_cooldowns
 
     @pytest.mark.asyncio
     async def test_persistent_cooldown_from_database(self, settings):

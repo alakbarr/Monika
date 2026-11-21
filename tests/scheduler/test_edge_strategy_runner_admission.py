@@ -52,8 +52,10 @@ async def test_edge_strategy_runner_suppresses_quarantined_strategy():
         mock_get_session.return_value.__aenter__.return_value = mock_session
         await runner.run_once()
 
-        # Quarantined signal must never be routed
+        # Quarantined signal must never be routed or recorded in cooldowns
         mock_route.assert_not_called()
+        assert ("smc_fvg", "EURUSD") not in runner._signal_cooldowns
+        mock_session.add.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -106,5 +108,9 @@ async def test_edge_strategy_runner_blocks_experimental_alpha_in_live_mode():
     ):
         await runner._materialize_and_route(mock_session, sig)
 
-        # Reactive graph must NOT be called in live mode for experimental alpha
+        # Reactive graph must NOT be called in live mode; only shadow AssetAnalysis is persisted
         mock_graph.assert_not_called()
+        mock_session.add.assert_called_once()
+        shadow_analysis = mock_session.add.call_args[0][0]
+        assert shadow_analysis.symbol == "EURUSD"
+        assert shadow_analysis.execution_status == "shadow_only"

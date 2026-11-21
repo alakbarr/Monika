@@ -308,8 +308,10 @@ class TestPerAssetStage:
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock(side_effect=Exception("DB error"))
 
-        await stage._log(mock_session, "test")
+        result = await stage._log(mock_session, "test")
+        assert result is None
         mock_session.add.assert_called_once()
+        mock_session.commit.assert_not_awaited()
 
     @pytest.mark.asyncio
     @patch(

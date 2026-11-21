@@ -97,6 +97,9 @@ def test_submit_asset_analysis_bracket_and_trade_aliases():
         "tp": 1.1034,
         "confluence_score": 9,
         "priced_in_score": 3,
+        "invalidation_price": 1.0950,
+        "invalidation_direction": "below",
+        "invalidation": "Thesis invalid if price closes below 1.095",
     }
     obj = SubmitAssetAnalysisSchema.model_validate(payload)
     assert obj.adopted_bracket == "LONG_OPTION_A"
@@ -248,6 +251,11 @@ def test_submit_fundamental_brief_full_coercion():
             "priced_in_score": "6",
             "sell_the_news_risk": "medium",
             "cot_positioning_percentile": "75.0%",
+        },
+        "strongest_counter_thesis": "Counter thesis: If inflation re-accelerates and Fed hikes instead of cutting rates.",
+        "invalidation_conditions": {
+            "USD": "Invalid if DXY breaks above 105.00.",
+            "EUR": "Invalid if EURUSD drops below 1.0500.",
         },
     }
 
@@ -503,6 +511,15 @@ def test_fundamental_brief_transmission_matrix_and_usdjpy_inversion():
         "risk_sentiment": "mixed",
         "macro_regime": "mixed",
         "strongest_counter_thesis": "Counter thesis: If US data softens and BOJ surprises with rate hike above 0.50% then bias inverts.",
+        "priced_in_assessment": {
+            "dominant_driver": "Fed hawkishness",
+            "priced_in_score": 5,
+            "sell_the_news_risk": "medium",
+        },
+        "invalidation_conditions": {
+            "USD": "Invalid if DXY breaks below 100.00.",
+            "JPY": "Invalid if BOJ hikes aggressively.",
+        },
     }
     brief_a = SubmitFundamentalBriefSchema.model_validate(payload_a)
     matrix_a = brief_a.per_asset_macro_matrix
@@ -528,6 +545,15 @@ def test_fundamental_brief_transmission_matrix_and_usdjpy_inversion():
         "risk_sentiment": "risk-on",
         "macro_regime": "risk_on",
         "strongest_counter_thesis": "Counter thesis: If risk sentiment reverses abruptly and safe havens surge then USD and JPY rally.",
+        "priced_in_assessment": {
+            "dominant_driver": "Risk-on rotation",
+            "priced_in_score": 5,
+            "sell_the_news_risk": "medium",
+        },
+        "invalidation_conditions": {
+            "USD": "Invalid if DXY breaks above 104.00.",
+            "JPY": "Invalid if USDJPY drops below 145.00.",
+        },
     }
     brief_b = SubmitFundamentalBriefSchema.model_validate(payload_b)
     matrix_b = brief_b.per_asset_macro_matrix
@@ -606,6 +632,15 @@ def test_fundamental_brief_reverse_auto_healing_and_aliases():
         "asset_priced_in_scores": {"XTIUSD": 8},
         "confidence": 0.80,
         "strongest_counter_thesis": "Counter thesis: If US growth abruptly stalls and Fed slashes rates by 100 bps immediately.",
+        "priced_in_assessment": {
+            "dominant_driver": "USD strength",
+            "priced_in_score": 5,
+            "sell_the_news_risk": "medium",
+        },
+        "invalidation_conditions": {
+            "USD": "Invalid if DXY drops below 101.00.",
+            "EUR": "Invalid if EURUSD breaks above 1.1100.",
+        },
     }
     brief = SubmitFundamentalBriefSchema.model_validate(payload_matrix)
     cb = brief.currency_bias
@@ -635,6 +670,15 @@ def test_fundamental_brief_reverse_auto_healing_and_aliases():
         },
         "confidence": 0.75,
         "strongest_counter_thesis": "Counter thesis: If geopolitical tensions collapse and global disinflation accelerates rapidly.",
+        "priced_in_assessment": {
+            "dominant_driver": "Geopolitical risk",
+            "priced_in_score": 5,
+            "sell_the_news_risk": "medium",
+        },
+        "invalidation_conditions": {
+            "USD": "Invalid if DXY drops below 100.00.",
+            "XAU": "Invalid if XAUUSD drops below 2450.00.",
+        },
     }
     brief_alias = SubmitFundamentalBriefSchema.model_validate(payload_aliases)
     cb_alias = brief_alias.currency_bias
@@ -666,6 +710,15 @@ def test_fundamental_brief_validate_confidence_scales():
         "confidence": 5.0,
         "currency_confidence": {"USD": 7.0, "EUR": 8.5},
         "strongest_counter_thesis": "Counter thesis: If unanticipated macro shocks hit sovereign debt markets with high volatility.",
+        "priced_in_assessment": {
+            "dominant_driver": "Neutral macro",
+            "priced_in_score": 5,
+            "sell_the_news_risk": "low",
+        },
+        "invalidation_conditions": {
+            "USD": "Invalid if DXY breaks out of range.",
+            "EUR": "Invalid if EURUSD breaks out of range.",
+        },
     }
     b10 = SubmitFundamentalBriefSchema.model_validate(payload_scale_10)
     assert b10.confidence == 0.5
@@ -686,6 +739,15 @@ def test_fundamental_brief_validate_confidence_scales():
         "confidence": 85.0,
         "currency_confidence": {"USD": 90.0, "EUR": 65.0},
         "strongest_counter_thesis": "Counter thesis: If unanticipated macro shocks hit sovereign debt markets with high volatility.",
+        "priced_in_assessment": {
+            "dominant_driver": "Neutral macro",
+            "priced_in_score": 5,
+            "sell_the_news_risk": "low",
+        },
+        "invalidation_conditions": {
+            "USD": "Invalid if DXY breaks out of range.",
+            "EUR": "Invalid if EURUSD breaks out of range.",
+        },
     }
     b100 = SubmitFundamentalBriefSchema.model_validate(payload_scale_100)
     assert b100.confidence == 0.85

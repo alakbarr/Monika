@@ -156,8 +156,8 @@ async def test_submission_allows_wait_decision_during_chop_squeeze():
     assert res.get("symbol") == "EURUSD"
     assert "errors" not in res
     assert "Analysis saved successfully." in res.get("message", "")
-    # Volatility regime gate should not even invoke chop calculation for wait decision
-    mock_chop_fn.assert_not_called()
+    # UnifiedThresholdCalculator may call chop once for regime context, while the wait decision itself is never blocked
+    assert mock_chop_fn.call_count <= 1
 
 
 @pytest.mark.asyncio

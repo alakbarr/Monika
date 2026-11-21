@@ -45,7 +45,9 @@ async def test_lesson_consolidator_symbol_partitioning():
         m.status = "resolved"
         m.specific_lesson = f"Lesson for {sym} setup {idx}"
         m.next_trade_adjustment = f"Adjustment {idx}"
-        m.resolved_at = datetime(2026, 8, 20, 12, 0, tzinfo=timezone.utc)
+        from monika.core.primitives import clock
+
+        m.resolved_at = clock.now() - timedelta(days=2)
         m.is_paper_whatif = False
         m.was_profitable = True
         m.process_was_sound = True
@@ -63,6 +65,9 @@ async def test_lesson_consolidator_symbol_partitioning():
         res = MagicMock()
         res.scalars.return_value.all.return_value = s_list
         mock_results.append(res)
+    res_gen = MagicMock()
+    res_gen.scalars.return_value.all.return_value = []
+    mock_results.append(res_gen)
 
     mock_session.execute.side_effect = mock_results
 
@@ -71,7 +76,7 @@ async def test_lesson_consolidator_symbol_partitioning():
     mock_client = AsyncMock()
     mock_client.generate.return_value = "## EURUSD\n- Rule 1\n## GBPUSD\n- Rule 2\n## BTCUSD\n- Rule 3"
 
-    with patch("monika.infrastructure.providers.llm_factory.get_client_for_task", return_value=mock_client):
+    with patch("monika.domain.ports.runtime_ports.get_llm_client_for_task", return_value=mock_client):
         result = await consolidate_lessons_to_playbook(mock_session, settings, auto_propose_only=True)
         assert result is not None
         assert "## EURUSD" in result

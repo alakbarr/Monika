@@ -45,6 +45,7 @@ async def test_outcome_evaluator_cost_friction():
         stop_loss=1.0900,
         take_profit=1.1100,
         entry_time=entry_time,
+        executed_lots=0.1,
     )
 
     # 1. Gross calculation (apply_costs=False)
@@ -131,6 +132,7 @@ async def test_signal_arbitrator_conflict_regime_and_vix():
         "decision": "sell",
         "confidence": 0.70,
         "risk_multiplier": 1.0,
+        "entry_price": 2000.0,
         "stop_loss": 2020.0,
         "take_profit": 1950.0,
         "rationale": "Hawkish Fed commentary",
@@ -195,21 +197,21 @@ async def test_signal_arbitrator_conflict_regime_and_vix():
         assert res_trend_neutral.decision == "avoid"
         assert res_trend_neutral.selected_source == "conflict_suppression"
         assert res_trend_neutral.risk_multiplier == 0.0
+
+        # Case 3: Ranging market conflict -> Mutual Suppression (equal conviction)
+        res_ranging = await arbitrator.arbitrate(
+            session=mock_session,
+            symbol="XAUUSD",
+            quant_signal=quant_sig,
+            llm_decision={**llm_dec, "confidence": 0.85},
+            vix_level=18.0,
+            regime_info={"regime": "ranging"},
+        )
+        assert res_ranging.decision == "avoid"
+        assert res_ranging.selected_source == "conflict_suppression"
     finally:
         monitor.register_incubating_strategy("xau_trend")
         StrategyDecayMonitor.reset()
-
-    # Case 3: Ranging market conflict -> Mutual Suppression (equal conviction)
-    res_ranging = await arbitrator.arbitrate(
-        session=mock_session,
-        symbol="XAUUSD",
-        quant_signal=quant_sig,
-        llm_decision={**llm_dec, "confidence": 0.85},
-        vix_level=18.0,
-        regime_info={"regime": "ranging"},
-    )
-    assert res_ranging.decision == "avoid"
-    assert res_ranging.selected_source == "conflict_suppression"
 
 
 @pytest.mark.asyncio
