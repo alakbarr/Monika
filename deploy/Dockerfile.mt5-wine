@@ -30,18 +30,21 @@ WORKDIR /wine
 # Create shared bridge folder, mt5 directory, and wine prefix
 RUN mkdir -p /wine/prefix /shared/mt5_bridge /opt/mt5
 
-# Download and install Windows Python 3.11 inside Wine for MetaTrader5 / RPyC bridge
-RUN curl -fsSL -o /wine/python-installer.exe https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe && \
+# Download and install Windows Python 3.14 inside Wine for MetaTrader5 / authenticated RPC bridge
+ARG PYTHON_WIN_SHA256=""
+RUN curl -fsSL -o /wine/python-installer.exe https://www.python.org/ftp/python/3.14.0/python-3.14.0-amd64.exe && \
+    if [ -n "${PYTHON_WIN_SHA256}" ]; then echo "${PYTHON_WIN_SHA256}  /wine/python-installer.exe" | sha256sum -c -; fi && \
     xvfb-run -a wineboot --init && \
-    xvfb-run -a wine /wine/python-installer.exe /quiet InstallAllUsers=1 PrependPath=1 TargetDir=C:\\Python311 && \
+    xvfb-run -a wine /wine/python-installer.exe /quiet InstallAllUsers=1 PrependPath=1 TargetDir=C:\\Python314 && \
     rm -f /wine/python-installer.exe && \
-    xvfb-run -a wine C:\\Python311\\python.exe -m pip install --no-cache-dir --upgrade pip && \
-    xvfb-run -a wine C:\\Python311\\python.exe -m pip install --no-cache-dir MetaTrader5 rpyc
+    xvfb-run -a wine C:\\Python314\\python.exe -m pip install --no-cache-dir --upgrade pip && \
+    xvfb-run -a wine C:\\Python314\\python.exe -m pip install --no-cache-dir MetaTrader5 numpy
 
-COPY entrypoint_mt5.sh /wine/entrypoint.sh
+COPY deploy/entrypoint_mt5.sh /wine/entrypoint.sh
+COPY src/monika/infrastructure/brokers/mt5_rpc_bridge.py /wine/mt5_rpc_bridge.py
 RUN chmod +x /wine/entrypoint.sh
 
-# Expose MT5 Linux RPyC RPC bridge port
+# Internal-only authenticated MT5 RPC bridge port (never publish unencrypted to public internet)
 EXPOSE 18812
 
 # Healthcheck: verifies virtual X11 display and process readiness

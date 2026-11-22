@@ -230,3 +230,85 @@ def test_ensure_mt5_fallback_when_no_bridge(monkeypatch):
             sys.modules["MetaTrader5"] = orig
         elif "MetaTrader5" in sys.modules:
             del sys.modules["MetaTrader5"]
+
+
+def test_mt5_authenticated_rpc_bridge_roundtrip_and_security(monkeypatch):
+    """Verify HMAC-authenticated MT5 RPC bridge executes whitelisted calls and rejects unauth/arbitrary calls."""
+    import socket
+    import threading
+    from types import SimpleNamespace
+
+    from monika.infrastructure.brokers.mt5_rpc_bridge import (
+        MT5AuthenticatedRpcClient,
+        MT5AuthenticatedRpcServer,
+        MT5RpcAuthError,
+        _recv_frame,
+        _send_frame,
+    )
+
+    class _FakeMT5:
+        @staticmethod
+        def initialize(**kwargs):
+            return True
+
+        @staticmethod
+        def account_info():
+            return SimpleNamespace(login=555, balance=12345.67, equity=12345.67, leverage=100)
+
+        @staticmethod
+        def positions_get(**kwargs):
+            return (SimpleNamespace(ticket=42, symbol="EURUSD", volume=0.10),)
+
+        @staticmethod
+        def shutdown():
+            return True
+
+    secret = "unit-test-mt5-rpc-secret-key"
+    srv = MT5AuthenticatedRpcServer(("127.0.0.1", 0), _FakeMT5(), secret=secret, timeout=5.0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        # 1. Missing/short secret fails closed
+        monkeypatch.delenv("MT5_RPC_SECRET", raising=False)
+        with pytest.raises(MT5RpcAuthError):
+            MT5AuthenticatedRpcClient("127.0.0.1", port, secret="short")
+
+        # 2. Wrong secret rejected by challenge-response
+        with pytest.raises(MT5RpcAuthError, match="Unauthorized"):
+            MT5AuthenticatedRpcClient("127.0.0.1", port, secret="wrong-secret-0123456789")
+
+        # 3. Valid proxy round-trip preserves SimpleNamespace attributes & tuples
+        monkeypatch.setenv("MT5_RPC_SECRET", secret)
+        proxy = MT5BridgeProxy(host="127.0.0.1", port=port)
+        assert proxy.initialize() is True
+        acc = proxy.account_info()
+        assert acc is not None and acc.login == 555 and acc.balance == 12345.67
+        pos = proxy.positions_get(symbol="EURUSD")
+        assert pos is not None and len(pos) == 1 and pos[0].ticket == 42
+
+        # 4. Non-whitelisted method rejected client-side and server-side
+        with pytest.raises(AttributeError):
+            _ = getattr(proxy._bridge_client, "modules")
+        with pytest.raises(AttributeError):
+            proxy._bridge_client.call("eval", "1+1")
+
+        proxy.shutdown()
+        assert proxy._rpyc_conn is None
+
+        # 5. Server rejects non-whitelisted RPC call directly over authenticated socket
+        import hashlib
+        import hmac
+
+        with socket.create_connection(("127.0.0.1", port), timeout=5.0) as raw:
+            nonce = _recv_frame(raw)["nonce"]
+            digest = hmac.new(secret.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+            _send_frame(raw, {"hmac": digest})
+            assert _recv_frame(raw)["ok"] is True
+            _send_frame(raw, {"method": "os.system", "args": ["whoami"], "kwargs": {}})
+            deny = _recv_frame(raw)
+            assert deny["ok"] is False
+            assert "not whitelisted" in deny["error"]
+    finally:
+        srv.shutdown()
+        srv.server_close()

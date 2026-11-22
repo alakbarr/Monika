@@ -11553,6 +11553,10 @@
   - `is_antigravity_installed() -> bool`: Check whether the official Antigravity CLI (`agy`) binary is installed locally.
   - `is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool`: Check if settings explicitly enable or actively reference the Antigravity provider.
   - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity ACP bridge `/v1/health` endpoint without triggering LLM generation.
+  - `terminate_pid_tree(pid: int | None) -> bool`: Terminate a spawned process tree safely by PID.
+  - `cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None) -> None`: Prune ephemeral ACP conversation DBs and brain directories under isolated `--gemini-dir`.
+  - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
+  - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
   - `probe_agy_cli_auth_status(timeout: float) -> dict[str, Any]`: Verify official OS-level Antigravity CLI login status via a zero-inference
   - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
 
@@ -11725,7 +11729,7 @@
 #### `mt5_compat.py` - *MT5 Cross-Platform Compatibility & RPC Bridge Layer*
 - **Path**: [`src/monika/infrastructure/brokers/mt5_compat.py`](src/monika/infrastructure/brokers/mt5_compat.py)
 - **Classes**:
-  - `class MT5BridgeProxy`: Proxy adaptor untuk jembatan RPyC / pymt5linux / mt5linux RPC.
+  - `class MT5BridgeProxy`: Proxy adaptor for the authenticated, method-whitelisted MT5 RPC bridge.
     - `__init__(host: Optional[str], port: Optional[int])`
     - `initialize(path: Optional[str]) -> bool` - *Inisialisasi koneksi ke MetaTrader 5 melalui RPC bridge.*
     - `login(login: int, password: str, server: str) -> bool` - *Otentikasi ke broker MT5 melalui RPC bridge.*
@@ -11777,7 +11781,7 @@
     - `reset() -> None`
 - **Top-Level Functions**:
   - `is_native_mt5_available() -> bool`: Mengecek apakah paket resmi MetaTrader5 native Windows tersedia dan dapat diimpor.
-  - `is_mt5linux_available() -> bool`: Mengecek apakah paket RPC bridge (rpyc, pymt5linux, atau mt5linux) tersedia.
+  - `is_mt5linux_available() -> bool`: Return True when the authenticated MT5 RPC bridge has required credentials/TLS configured.
   - `get_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Mengembalikan instance atau modul MetaTrader5 yang tepat sesuai lingkungan runtime:
   - `ensure_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Memastikan modul `MetaTrader5` terdaftar di `sys.modules`.
 

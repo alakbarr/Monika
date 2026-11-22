@@ -214,7 +214,7 @@ def test_ensure_timesfm_sidecar_running_spawns_process():
             assert mock_popen.called
             call_args = mock_popen.call_args[0][0]
             assert any("--parent-pid" in arg for arg in call_args)
-            assert any("timesfm_sidecar.py" in arg for arg in call_args)
+            assert "monika.infrastructure.ml.timesfm.server" in call_args
             assert "--port" in call_args
             assert call_args[call_args.index("--port") + 1] == "8002"
 
@@ -239,3 +239,21 @@ def test_ensure_timesfm_sidecar_running_dynamic_port():
             call_args = mock_popen.call_args[0][0]
             assert "--port" in call_args
             assert call_args[call_args.index("--port") + 1] == "9095"
+
+
+def test_timesfm_server_watchdog_graceful_shutdown_and_run_dir(tmp_path, monkeypatch):
+    import threading
+    from monika.infrastructure.ml.timesfm.server import _resolve_run_dir, parent_watchdog
+
+    class _FakeServer:
+        should_exit: bool = False
+
+    monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
+    assert _resolve_run_dir() == tmp_path / "run" / "timesfm"
+
+    stop_event = threading.Event()
+    fake_server = _FakeServer()
+    # Non-existent PID must trigger graceful uvicorn shutdown flag rather than os._exit
+    parent_watchdog(parent_pid=999999999, stop_event=stop_event, server=fake_server, poll_interval=0.01)
+    assert fake_server.should_exit is True
+    assert stop_event.is_set() is True

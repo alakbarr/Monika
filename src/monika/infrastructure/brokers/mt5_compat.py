@@ -273,35 +273,28 @@ def is_native_mt5_available() -> bool:
 
 
 def is_mt5linux_available() -> bool:
-    """Mengecek apakah paket RPC bridge (rpyc, pymt5linux, atau mt5linux) tersedia."""
+    """Return True when the authenticated MT5 RPC bridge has required credentials/TLS configured."""
+    has_secret = len(os.getenv("MT5_RPC_SECRET", "").strip()) >= 16
+    has_mtls = bool(
+        os.getenv("MT5_RPC_TLS_CA", "").strip()
+        and os.getenv("MT5_RPC_TLS_CERT", "").strip()
+        and os.getenv("MT5_RPC_TLS_KEY", "").strip()
+    )
+    if not (has_secret or has_mtls):
+        return False
     try:
-        import rpyc
+        from monika.infrastructure.brokers.mt5_rpc_bridge import MT5AuthenticatedRpcClient
 
-        return True
-    except ImportError, SyntaxError, Exception:
-        pass
-
-    try:
-        import importlib
-
-        importlib.import_module("pymt5linux")
-        return True
-    except ImportError, SyntaxError, Exception:
-        pass
-
-    try:
-        import mt5linux
-
-        return True
-    except ImportError, SyntaxError, Exception:
+        return MT5AuthenticatedRpcClient is not None
+    except ImportError:
         return False
 
 
 class MT5BridgeProxy:
     """
-    Proxy adaptor untuk jembatan RPyC / pymt5linux / mt5linux RPC.
-    Meneruskan panggilan metode ke terminal MT5 yang berjalan di Wine/Windows
-    serta menyediakan konstanta resmi MT5.
+    Proxy adaptor for the authenticated, method-whitelisted MT5 RPC bridge.
+    Forwards allowed calls to MT5 running inside Wine/Windows while enforcing
+    HMAC-SHA256 / mutual TLS and explicit socket timeouts.
     """
 
     def __init__(self, host: Optional[str] = None, port: Optional[int] = None):
@@ -316,7 +309,7 @@ class MT5BridgeProxy:
 
     @staticmethod
     def _validate_rpc_host(host: str) -> None:
-        """Fail closed on non-loopback RPC hosts unless MT5_RPYC_ALLOW_REMOTE=true."""
+        """Fail closed on non-loopback RPC hosts unless explicitly permitted on an isolated private network."""
         h = (host or "").strip()
         if h.lower() == "localhost":
             return
@@ -325,67 +318,30 @@ class MT5BridgeProxy:
                 return
         except ValueError:
             pass
+        if os.getenv("MT5_RPC_ALLOW_REMOTE", "").strip().lower() in ("1", "true", "yes"):
+            return
         if os.getenv("MT5_RPYC_ALLOW_REMOTE", "").strip().lower() in ("1", "true", "yes"):
             return
         raise ConnectionError(
             f"Refusing insecure non-loopback MT5 RPC bridge host {h!r}. "
-            "Set MT5_RPYC_ALLOW_REMOTE=true only inside an isolated private network."
+            "Set MT5_RPC_ALLOW_REMOTE=true only inside an isolated private network."
         )
 
     def _ensure_client(self) -> Any:
-        """Membuat instance jembatan RPyC / pymt5linux / mt5linux jika belum tersedia."""
+        """Establish an authenticated MT5 RPC bridge connection (fail-closed without auth/TLS)."""
         if self._bridge_client is not None:
             return self._bridge_client
 
-        # Security gate BEFORE all 3 backend connection attempts (never swallowed)
+        # Security gate BEFORE connection attempts (never swallowed)
         self._validate_rpc_host(self.host)
 
-        # 1. Direct RPyC classic client (universal, explicit socket connect timeout)
-        try:
-            import rpyc
+        from monika.infrastructure.brokers.mt5_rpc_bridge import MT5AuthenticatedRpcClient
 
-            if hasattr(rpyc, "SocketStream") and hasattr(rpyc.classic, "connect_stream"):
-                sock = socket.create_connection((self.host, self.port), timeout=10.0)
-                conn = rpyc.classic.connect_stream(rpyc.SocketStream(sock))
-            else:
-                conn = rpyc.classic.connect(self.host, self.port)
-            self._rpyc_conn = conn
-            self._bridge_client = conn.modules.MetaTrader5
-            logger.info(f"[MT5Bridge] Connected via direct RPyC MetaTrader5 proxy -> {self.host}:{self.port}")
-            return self._bridge_client
-        except Exception:
-            pass
-
-        # 2. Try pymt5linux (modern, maintained)
-        try:
-            import importlib
-
-            pymt5_mod = importlib.import_module("pymt5linux")
-            PyMT5LinuxBridge = getattr(pymt5_mod, "MetaTrader5", None)
-            if PyMT5LinuxBridge is not None:
-                self._bridge_client = PyMT5LinuxBridge(host=self.host, port=self.port)
-                logger.info(f"[MT5Bridge] Initialized pymt5linux client -> {self.host}:{self.port}")
-                return self._bridge_client
-        except ImportError, SyntaxError, Exception:
-            pass
-
-        # 3. Try mt5linux (legacy)
-        try:
-            import importlib
-
-            MT5LinuxBridge = importlib.import_module("mt5linux").MetaTrader5
-            self._bridge_client = MT5LinuxBridge(host=self.host, port=self.port)
-            logger.info(f"[MT5Bridge] Initialized mt5linux client -> {self.host}:{self.port}")
-            return self._bridge_client
-        except ImportError, SyntaxError, Exception:
-            pass
-
-        msg = (
-            f"Unable to connect to MT5 RPC Bridge at {self.host}:{self.port}. "
-            "Ensure MT5 terminal and mt5server (or RPyC server) are running on the target host/container."
-        )
-        logger.error(f"[MT5Bridge] {msg}")
-        raise ConnectionError(msg)
+        client = MT5AuthenticatedRpcClient(host=self.host, port=self.port, timeout=10.0)
+        self._rpyc_conn = client
+        self._bridge_client = client
+        logger.info(f"[MT5Bridge] Connected via authenticated MT5 RPC bridge -> {self.host}:{self.port}")
+        return self._bridge_client
 
     def initialize(self, path: Optional[str] = None, **kwargs) -> bool:
         """

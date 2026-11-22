@@ -20,10 +20,10 @@ import urllib.request
 import pytest
 
 import monika.infrastructure.auth as auth_pkg
+import monika.infrastructure.auth.acp_server as bridge_srv
 import monika.infrastructure.auth.antigravity_bridge as ag_bridge
 from monika.infrastructure.auth.oauth_store import list_authenticated_providers, save_oauth_tokens
 from monika.infrastructure.providers.provider_failover_classifier import FailoverReason, classify_error
-import scripts.antigravity_bridge_server as bridge_srv
 
 
 def test_spoofed_oauth_and_pooling_symbols_permanently_removed():
@@ -194,3 +194,7 @@ def test_apply_model_cooldown_clamps_bounds(monkeypatch):
     assert bridge_srv._apply_model_cooldown("gemini-4-argon", 5) == 15
     assert bridge_srv._apply_model_cooldown("gemini-4-argon", 99999) == 1800
     assert state.model_cooldowns["gemini-4-argon"] > time.monotonic()
+
+
+def test_acp_server_default_busy_wait_matches_spec():
+    assert bridge_srv.BUSY_WAIT_SEC == 2.0

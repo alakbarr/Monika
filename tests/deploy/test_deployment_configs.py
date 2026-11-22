@@ -76,6 +76,15 @@ def test_mt5_wine_dockerfile_directives(repo_root):
     assert "wine" in content.lower()
     assert "xvfb" in content.lower()
     assert "ENTRYPOINT" in content
+    assert "3.14.0" in content
+    assert "rpyc" not in content.lower()
+    assert "mt5_rpc_bridge.py" in content
+
+    entrypoint = (repo_root / "deploy" / "entrypoint_mt5.sh").read_text(encoding="utf-8")
+    assert "rpyc" not in entrypoint.lower()
+    assert "mt5_rpc_bridge.py" in entrypoint
+    assert "MT5SETUP_SHA256" in entrypoint
+    assert "sha256sum" in entrypoint
 
 
 def test_vps_deployment_guide_exists(repo_root):

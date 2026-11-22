@@ -2,7 +2,7 @@
 # ==============================================================================
 # Monika — MT5 Wine Container Entrypoint
 # Initializes virtual X11 display (Xvfb) and launches terminal64.exe under Wine
-# along with MT5 Linux RPC Server (mt5server / RPyC bridge) on port 18812
+# along with the authenticated, method-whitelisted MT5 RPC server on port 18812.
 # ==============================================================================
 
 set -e
@@ -18,26 +18,44 @@ wineboot --init || true
 
 echo "[MT5-Wine] Shared bridge available at /shared/mt5_bridge"
 
-# Launch MT5 RPyC classic bridge if Wine Python is available
-PYTHON_BIN="C:\\Python311\\python.exe"
-if wine "$PYTHON_BIN" --version &>/dev/null; then
-    echo "[MT5-Wine] Starting Wine Python RPyC bridge on 0.0.0.0:18812..."
-    wine "$PYTHON_BIN" -m rpyc.cli.rpyc_classic --host 0.0.0.0 --port 18812 &
-elif wine python --version &>/dev/null; then
-    echo "[MT5-Wine] Starting Wine Python RPyC bridge on 0.0.0.0:18812..."
-    wine python -m rpyc.cli.rpyc_classic --host 0.0.0.0 --port 18812 &
+# Fail closed unless MT5_RPC_SECRET (min 16 chars) or mTLS cert/key/CA is configured
+MTLS_READY=false
+if [ -n "${MT5_RPC_TLS_CA:-}" ] && [ -n "${MT5_RPC_TLS_CERT:-}" ] && [ -n "${MT5_RPC_TLS_KEY:-}" ]; then
+    MTLS_READY=true
 fi
 
-# Determine terminal64.exe path (mounted /opt/mt5 or internal Wine installation)
+RPC_SECRET="${MT5_RPC_SECRET:-}"
+if [ "${#RPC_SECRET}" -lt 16 ] && [ "${MTLS_READY}" != "true" ]; then
+    echo "[MT5-Wine] ERROR: Refusing to launch MT5 RPC server without MT5_RPC_SECRET (>=16 chars) or mutual TLS." >&2
+    exit 1
+fi
+
+PYTHON_BIN="C:\\Python314\\python.exe"
+RPC_BIND_HOST="${MT5_RPC_BIND_HOST:-0.0.0.0}"
+RPC_PORT="${MT5_LINUX_PORT:-18812}"
+if wine "$PYTHON_BIN" --version &>/dev/null; then
+    echo "[MT5-Wine] Starting authenticated MT5 RPC bridge on ${RPC_BIND_HOST}:${RPC_PORT}..."
+    wine "$PYTHON_BIN" /wine/mt5_rpc_bridge.py --host "$RPC_BIND_HOST" --port "$RPC_PORT" &
+elif wine python --version &>/dev/null; then
+    echo "[MT5-Wine] Starting authenticated MT5 RPC bridge on ${RPC_BIND_HOST}:${RPC_PORT}..."
+    wine python /wine/mt5_rpc_bridge.py --host "$RPC_BIND_HOST" --port "$RPC_PORT" &
+fi
+
+# Determine terminal64.exe path (mounted /opt/mt5 or checksum-verified download)
 MT5_EXE=""
 if [ -f "/opt/mt5/terminal64.exe" ]; then
     MT5_EXE="/opt/mt5/terminal64.exe"
 elif [ -f "${WINEPREFIX}/drive_c/Program Files/MetaTrader 5/terminal64.exe" ]; then
     MT5_EXE="${WINEPREFIX}/drive_c/Program Files/MetaTrader 5/terminal64.exe"
-elif [ "${AUTO_INSTALL_MT5:-true}" = "true" ]; then
-    echo "[MT5-Wine] /opt/mt5/terminal64.exe not found. Attempting silent download & installation of MetaTrader 5..."
+elif [ "${AUTO_INSTALL_MT5:-false}" = "true" ]; then
+    if [ -z "${MT5SETUP_SHA256:-}" ]; then
+        echo "[MT5-Wine] ERROR: AUTO_INSTALL_MT5=true requires MT5SETUP_SHA256 for SHA-256 verification (or mount /opt/mt5)." >&2
+        exit 1
+    fi
+    echo "[MT5-Wine] Downloading MetaTrader 5 installer with mandatory SHA-256 verification..."
     if curl -fsSL -o /tmp/mt5setup.exe https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe; then
-        echo "[MT5-Wine] Running silent installer via Wine..."
+        echo "${MT5SETUP_SHA256}  /tmp/mt5setup.exe" | sha256sum -c -
+        echo "[MT5-Wine] Running verified silent installer via Wine..."
         wine /tmp/mt5setup.exe /auto || true
         sleep 5
         rm -f /tmp/mt5setup.exe

@@ -103,11 +103,6 @@ def ensure_timesfm_sidecar_running(
     from monika.core.paths import get_repo_root
 
     repo_root = get_repo_root()
-    script_path = repo_root / "scripts" / "timesfm_sidecar.py"
-    if not script_path.exists():
-        logger.warning(f"[TimesFMEngine] Sidecar script not found at {script_path}")
-        return False
-
     parsed_url = urllib.parse.urlparse(sidecar_url)
     sidecar_host = parsed_url.hostname or "127.0.0.1"
     sidecar_port = str(parsed_url.port or 8002)
@@ -116,7 +111,8 @@ def ensure_timesfm_sidecar_running(
     current_pid = os.getpid()
     cmd = [
         python_exe,
-        str(script_path),
+        "-m",
+        "monika.infrastructure.ml.timesfm.server",
         "--host",
         sidecar_host,
         "--port",

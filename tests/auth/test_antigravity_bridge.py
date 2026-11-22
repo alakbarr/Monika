@@ -4,7 +4,7 @@
 
 """
 Comprehensive tests for the hardened official Antigravity ACP Bridge (`antigravity_bridge.py`
-and `scripts/antigravity_bridge_server.py`).
+and `monika.infrastructure.auth.acp_server`).
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ import urllib.request
 
 import pytest
 
+import monika.infrastructure.auth.acp_server as bridge_srv
 import monika.infrastructure.auth.antigravity_bridge as ag_auth
-import scripts.antigravity_bridge_server as bridge_srv
 
 
 class _FakePipeProc:
@@ -72,6 +72,38 @@ class _FakePipeProc:
                 stream.close()
             except Exception:
                 pass
+
+
+def _make_acp_popen(fake_proc: _FakePipeProc, recorded_cmds: list[list[str]] | None = None):
+    """Return fake ACP subprocess for `agy acp` and a harmless stub for `taskkill` cleanup calls."""
+
+    class _NoopCleanupProc:
+        returncode = 0
+
+        def __init__(self, args: list[str]) -> None:
+            self.args = args
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def communicate(self, *args, **kwargs):
+            return ("", "")
+
+        def poll(self):
+            return 0
+
+    def _popen(cmd, *a, **kw):
+        cmd_list = [str(part) for part in cmd]
+        if cmd_list and "taskkill" in cmd_list[0].lower():
+            return _NoopCleanupProc(cmd_list)
+        if recorded_cmds is not None:
+            recorded_cmds.append(cmd_list)
+        return fake_proc
+
+    return _popen
 
 
 def test_find_agy_binary_discovery_order(tmp_path: Path):
@@ -553,10 +585,6 @@ def test_full_http_acp_bridge_roundtrip_auth_streaming_tools_and_permission_deny
     worker = bridge_srv.AntigravityACPWorker(state)
     spawned_cmds: list[list[str]] = []
 
-    def _fake_popen(cmd, *a, **kw):
-        spawned_cmds.append(list(cmd))
-        return fake_proc
-
     monkeypatch.setattr(bridge_srv, "_STATE", state)
     monkeypatch.setattr(bridge_srv, "_WORKER", worker)
     monkeypatch.setattr(bridge_srv, "MIN_SPACING_SEC", 0.0)
@@ -565,7 +593,7 @@ def test_full_http_acp_bridge_roundtrip_auth_streaming_tools_and_permission_deny
     monkeypatch.setattr(bridge_srv, "find_agy_binary", lambda: fake_agy)
     monkeypatch.setattr(bridge_srv, "get_antigravity_gemini_dir", lambda: gemini_dir)
     monkeypatch.setattr(bridge_srv, "get_antigravity_sandbox_dir", lambda: sandbox_dir)
-    monkeypatch.setattr(bridge_srv.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(bridge_srv.subprocess, "Popen", _make_acp_popen(fake_proc, spawned_cmds))
 
     worker.ensure_ready(probe_auth=True)
     assert "--disable-telemetry" in spawned_cmds[0]
@@ -793,10 +821,6 @@ def test_option3_parallel_sessions_fifo_chunks_and_safe_cancel(tmp_path: Path, m
     fake_agy.write_text("cli", encoding="utf-8")
     spawned_cmds: list[list[str]] = []
 
-    def _fake_popen(cmd, *a, **kw):
-        spawned_cmds.append(list(cmd))
-        return fake_proc
-
     state = bridge_srv.BridgeState(
         execution_sem=threading.BoundedSemaphore(2),
         admission_sem=threading.BoundedSemaphore(3),
@@ -813,7 +837,7 @@ def test_option3_parallel_sessions_fifo_chunks_and_safe_cancel(tmp_path: Path, m
     monkeypatch.setattr(bridge_srv, "find_agy_binary", lambda: fake_agy)
     monkeypatch.setattr(bridge_srv, "get_antigravity_gemini_dir", lambda: tmp_path / "gem")
     monkeypatch.setattr(bridge_srv, "get_antigravity_sandbox_dir", lambda: tmp_path / "sbx")
-    monkeypatch.setattr(bridge_srv.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(bridge_srv.subprocess, "Popen", _make_acp_popen(fake_proc, spawned_cmds))
 
     worker.ensure_ready(probe_auth=True)
     assert "--process-per-session" in spawned_cmds[0]
@@ -1027,7 +1051,7 @@ def test_per_model_family_hourly_soft_quota_isolation(tmp_path: Path, monkeypatc
     monkeypatch.setattr(bridge_srv, "find_agy_binary", lambda: fake_agy)
     monkeypatch.setattr(bridge_srv, "get_antigravity_gemini_dir", lambda: tmp_path / "gem")
     monkeypatch.setattr(bridge_srv, "get_antigravity_sandbox_dir", lambda: tmp_path / "sbx")
-    monkeypatch.setattr(bridge_srv.subprocess, "Popen", lambda *a, **kw: fake_proc)
+    monkeypatch.setattr(bridge_srv.subprocess, "Popen", _make_acp_popen(fake_proc))
 
     worker.ensure_ready(probe_auth=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), bridge_srv.AntigravityBridgeHandler)

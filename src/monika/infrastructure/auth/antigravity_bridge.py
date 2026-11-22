@@ -13,6 +13,7 @@ hardened, isolated localhost HTTP->ACP bridge.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import logging
 import os
@@ -326,9 +327,9 @@ def check_antigravity_bridge_health(proxy_url: str | None = None, timeout: float
         }
 
 
-def _terminate_pid_tree(pid: int) -> bool:
+def terminate_pid_tree(pid: int | None, *, kill_process_group: bool = False) -> bool:
     """Terminate a spawned process tree safely by PID."""
-    if pid <= 0 or pid == os.getpid():
+    if not pid or pid <= 0 or pid == os.getpid():
         return False
     try:
         if sys.platform == "win32":
@@ -341,6 +342,12 @@ def _terminate_pid_tree(pid: int) -> bool:
                 check=False,
             )
             return True
+        if kill_process_group:
+            try:
+                os.killpg(os.getpgid(pid), signal.SIGTERM)
+                return True
+            except OSError:
+                pass
         os.kill(pid, signal.SIGTERM)
         return True
     except OSError as exc:
@@ -348,8 +355,13 @@ def _terminate_pid_tree(pid: int) -> bool:
         return False
 
 
+def _terminate_pid_tree(pid: int) -> bool:
+    """Terminate a spawned process tree safely by PID."""
+    return terminate_pid_tree(pid, kill_process_group=False)
+
+
 def _is_antigravity_bridge_pid(pid: int) -> bool:
-    """Verify OS process cmdline corresponds to antigravity_bridge_server before termination."""
+    """Verify OS process cmdline corresponds to the ACP bridge before termination."""
     if pid <= 0 or pid == os.getpid():
         return False
     try:
@@ -357,7 +369,7 @@ def _is_antigravity_bridge_pid(pid: int) -> bool:
 
         proc = psutil.Process(pid)
         cmdline = " ".join(proc.cmdline()).lower()
-        return "antigravity_bridge_server" in cmdline
+        return "antigravity_bridge_server" in cmdline or "monika.infrastructure.auth.acp_server" in cmdline
     except Exception:
         return False
 
@@ -376,19 +388,23 @@ def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
 
     try:
         if not _is_antigravity_bridge_pid(pid):
-            logger.warning("[Antigravity] Refusing PID %d cleanup: cmdline is not antigravity_bridge_server.", pid)
+            logger.warning("[Antigravity] Refusing PID %d cleanup: cmdline is not ACP bridge.", pid)
             return False
         return _terminate_pid_tree(pid)
     finally:
         pid_path.unlink(missing_ok=True)
 
 
-def _build_agy_clean_env() -> dict[str, str]:
+def _build_agy_clean_env(extra_keys: Iterable[str] = ()) -> dict[str, str]:
     """Build a sanitized allowlist environment for `agy` without trading/broker secrets."""
     clean_env = get_sanitized_environment()
     for key in _BRIDGE_ENV_PASSTHROUGH_KEYS:
         val = os.environ.get(key)
         if val:
+            clean_env[key] = val
+    for key in extra_keys:
+        val = os.environ.get(key)
+        if val is not None and val != "":
             clean_env[key] = val
     return clean_env
 
@@ -407,9 +423,45 @@ def _build_bridge_process_env(port: int, agy_path: Path | None) -> dict[str, str
     return clean_env
 
 
-def _prepare_isolated_probe_dirs() -> tuple[Path, Path]:
-    """Ensure isolated `--gemini-dir` and sandbox `cwd` exist before ACP auth probing."""
-    gemini_dir = get_antigravity_gemini_dir()
+def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None = None) -> None:
+    """Prune ephemeral ACP conversation DBs and brain directories under isolated `--gemini-dir`."""
+    cli_dir = gemini_dir / "antigravity-cli"
+    conv_dir = cli_dir / "conversations"
+    brain_dir = cli_dir / "brain"
+
+    if session_id is not None:
+        clean_sid = session_id.strip()
+        if not clean_sid or "/" in clean_sid or "\\" in clean_sid or ".." in clean_sid:
+            return
+        for suffix in (".db", ".db-wal", ".db-shm"):
+            try:
+                (conv_dir / f"{clean_sid}{suffix}").unlink(missing_ok=True)
+            except OSError:
+                pass
+        shutil.rmtree(brain_dir / clean_sid, ignore_errors=True)
+        return
+
+    if conv_dir.is_dir():
+        for db_path in conv_dir.glob("*.db*"):
+            try:
+                if db_path.is_file():
+                    db_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if brain_dir.is_dir():
+        for child in brain_dir.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                try:
+                    child.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
+def ensure_isolated_gemini_dir(base_dir: Path | None = None, *, prune_existing: bool = False) -> Path:
+    """Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults."""
+    gemini_dir = base_dir or get_antigravity_gemini_dir()
     cli_dir = gemini_dir / "antigravity-cli"
     cli_dir.mkdir(parents=True, exist_ok=True)
     settings_path = cli_dir / "settings.json"
@@ -427,10 +479,30 @@ def _prepare_isolated_probe_dirs() -> tuple[Path, Path]:
         ),
         encoding="utf-8",
     )
-    sandbox_dir = get_antigravity_sandbox_dir()
+    if prune_existing:
+        cleanup_ephemeral_session_artifacts(gemini_dir)
+    return gemini_dir
+
+
+def ensure_isolated_sandbox_dir(base_dir: Path | None = None) -> Path:
+    """Create isolated sandbox working directory with no workspace rule files."""
+    sandbox_dir = base_dir or get_antigravity_sandbox_dir()
     sandbox_dir.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        for d in (sandbox_dir.parent, sandbox_dir):
+            try:
+                os.chmod(d, 0o700)
+            except OSError:
+                pass
     for doc_name in ("AGENTS.md", "GEMINI.md"):
         (sandbox_dir / doc_name).unlink(missing_ok=True)
+    return sandbox_dir
+
+
+def _prepare_isolated_probe_dirs() -> tuple[Path, Path]:
+    """Ensure isolated `--gemini-dir` and sandbox `cwd` exist before ACP auth probing."""
+    gemini_dir = ensure_isolated_gemini_dir(prune_existing=False)
+    sandbox_dir = ensure_isolated_sandbox_dir()
     return gemini_dir, sandbox_dir
 
 
@@ -654,10 +726,6 @@ def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds
         return False
 
     repo_root = Path(__file__).resolve().parents[4]
-    bridge_script = repo_root / "scripts" / "antigravity_bridge_server.py"
-    if not bridge_script.is_file():
-        logger.error("[Antigravity] Bridge script not found at %s", bridge_script)
-        return False
 
     sandbox_dir = get_antigravity_sandbox_dir()
     sandbox_dir.mkdir(parents=True, exist_ok=True)
@@ -706,8 +774,8 @@ def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds
         try:
             with open(log_path, "ab") as log_file:
                 subprocess.Popen(
-                    [sys.executable, str(bridge_script)],
-                    cwd=str(repo_root),
+                    [sys.executable, "-m", "monika.infrastructure.auth.acp_server"],
+                    cwd=str(repo_root if repo_root.is_dir() else sandbox_dir),
                     env=child_env,
                     stdin=subprocess.DEVNULL,
                     stdout=log_file,
