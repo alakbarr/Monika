@@ -5,76 +5,101 @@
 """
 Canonical Domain Port #5: Model Provider & LLM Client Gateway Port.
 
-Unifies LlmPort, provider client creation, task-role routing, failover, model
-capabilities, runtime model registry, and structured JSON repair.
+Defines strictly typed protocols and immutable DTOs for resolving `LlmPort` clients
+by task role or explicit provider/model, querying model capabilities and available
+runtime models, and executing structured JSON generation with repair fallback.
+Pure JSON extraction helpers live in `monika.core.llm.json_parsing`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Protocol, runtime_checkable
+from dataclasses import dataclass
+from typing import Mapping, Optional, Protocol, runtime_checkable
+
+from monika.domain.ports.llm import LlmPort
+
+
+@dataclass(frozen=True)
+class ModelCapabilitySpec:
+    """Typed context window, output ceiling, and feature capabilities for a model."""
+
+    provider: str
+    model: str
+    context_window: int
+    max_output_tokens: int
+    supports_tools: bool = True
+    supports_thinking: bool = False
+    supports_vision: bool = False
+
+
+@dataclass(frozen=True)
+class StructuredGenerationResult:
+    """Typed result of structured JSON LLM generation with automatic validation/repair."""
+
+    succeeded: bool
+    parsed: Optional[dict[str, object]] = None
+    raw_text: str = ""
+    repaired: bool = False
+    error: Optional[str] = None
 
 
 @runtime_checkable
 class ModelProviderGatewayPort(Protocol):
-    """Canonical gateway for LLM provider resolution, routing, capabilities, and failover."""
+    """Canonical typed gateway for resolving LlmPort clients, capabilities, and structured generation."""
 
-    def create_client(self, *args: Any, **kwargs: Any) -> Any:
-        """Instantiate an LLM client for a specific provider/model."""
+    def resolve_client_for_role(
+        self,
+        task_role: str,
+        settings: Optional[Mapping[str, object]] = None,
+    ) -> LlmPort:
+        """Resolve configured LlmPort client for a logical task role."""
         ...
 
-    def get_client_for_task(self, task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
-        """Resolve configured LLM client for a logical task role."""
-        ...
-
-    def resolve_task_client_or_fallback(
-        self, task_role: str, settings: Optional[Dict[str, Any]] = None, **kwargs: Any
-    ) -> Any:
+    def resolve_client_with_fallback(
+        self,
+        task_role: str,
+        settings: Optional[Mapping[str, object]] = None,
+    ) -> LlmPort:
         """Resolve task client with deterministic tier fallback."""
         ...
 
-    def get_base_client_class(self) -> Any:
-        """Return BaseLLMClient base class (for agent harness factory registration or type checks)."""
+    def create_client(
+        self,
+        provider: str,
+        model: str,
+        settings: Optional[Mapping[str, object]] = None,
+    ) -> LlmPort:
+        """Instantiate an LlmPort client for an explicit provider and model."""
         ...
 
-    def get_provider_class(self, provider_name: str) -> Any:
-        """Return concrete provider class by canonical name ('anthropic', 'gemini', 'openai', 'openrouter', etc.)."""
+    def get_model_capabilities(self, model: str, *, provider: str = "") -> ModelCapabilitySpec:
+        """Return typed capability limits for `model`."""
         ...
 
-    def get_capabilities_facade(self) -> Any:
-        """Return model capabilities/headroom helper facade."""
+    def list_candidate_models(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+        *,
+        tier: Optional[str] = None,
+    ) -> list[str]:
+        """Return ordered runtime candidate model identifiers."""
         ...
 
-    def get_runtime_model_registry(self) -> Any:
-        """Return runtime model registry facade."""
+    async def generate_structured_with_repair(
+        self,
+        task_role: str,
+        prompt: str,
+        *,
+        system_prompt: str = "",
+        required_fields: Optional[list[str]] = None,
+        settings: Optional[Mapping[str, object]] = None,
+    ) -> StructuredGenerationResult:
+        """Invoke an LLM role client and return validated/repaired JSON structure."""
         ...
-
-    def get_structured_fallback(self) -> Any:
-        """Return structured JSON fallback & repair facade."""
-        ...
-
-    def extract_and_parse_json(self, text: str) -> Any:
-        """Extract and parse JSON payload from LLM output text."""
-        ...
-
-
-_MODEL_PROVIDER_PORT: Optional[ModelProviderGatewayPort] = None
-
-
-def register_model_provider_port(port: ModelProviderGatewayPort) -> None:
-    """Register the canonical ModelProviderGatewayPort from bootstrap."""
-    global _MODEL_PROVIDER_PORT
-    _MODEL_PROVIDER_PORT = port
-
-
-def get_model_provider_port() -> ModelProviderGatewayPort:
-    """Return the registered ModelProviderGatewayPort (fail-closed if unregistered)."""
-    if _MODEL_PROVIDER_PORT is None:
-        raise RuntimeError("ModelProviderGatewayPort is not registered in domain.ports.model_provider_port")
-    return _MODEL_PROVIDER_PORT
 
 
 __all__ = [
+    "ModelCapabilitySpec",
     "ModelProviderGatewayPort",
-    "register_model_provider_port",
-    "get_model_provider_port",
+    "StructuredGenerationResult",
 ]

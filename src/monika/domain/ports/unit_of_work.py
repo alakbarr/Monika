@@ -12,7 +12,8 @@ isolating application services from direct session management and commit semanti
 
 from __future__ import annotations
 
-from typing import Any, Optional, Protocol, runtime_checkable
+from types import TracebackType
+from typing import AsyncContextManager, Optional, Protocol, runtime_checkable
 
 from monika.domain.ports.repository import (
     ActivityLogRepositoryPort,
@@ -41,7 +42,7 @@ class UnitOfWorkPort(Protocol):
         self,
         exc_type: Optional[type[BaseException]],
         exc_val: Optional[BaseException],
-        exc_tb: Optional[Any],
+        exc_tb: Optional[TracebackType],
     ) -> None:
         """Exit transactional context with auto-rollback on failure."""
         ...
@@ -52,6 +53,10 @@ class UnitOfWorkPort(Protocol):
 
     async def rollback(self) -> None:
         """Rollback all pending changes within this unit of work."""
+        ...
+
+    def nested(self) -> AsyncContextManager[object]:
+        """Enter an isolated savepoint / nested transaction context."""
         ...
 
     @property

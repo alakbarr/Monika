@@ -6,80 +6,96 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import Any
+from typing import Mapping, Optional
 
-from monika.domain.ports.llm_runtime_port import LlmRuntimePort
-from monika.infrastructure.llm import (
-    adaptive_thinking,
-    cache_breakpoint_manager,
-    caveman_compressor,
-    context_tracker,
-    data_dedup,
-    embedding,
-    instruction_budgeter,
-    prompt_compressor,
-    prompt_disciplines,
-    prompt_tiers,
-    tool_condenser,
+from monika.domain.ports.llm_runtime_port import (
+    CondensedObservation,
+    ContextUsageSnapshot,
+    CreditBalanceReport,
+    EmbeddingVector,
+    LlmRuntimePort,
 )
-from monika.infrastructure.llm.compaction import spill as compaction_spill
-from monika.infrastructure.llm.rate_limiting import (
-    claude_rate_limiter,
-    credit_balance_tracker,
-    gemini_rate_limiter,
-    groq_rate_limiter,
-    openrouter_rate_limiter,
-)
+from monika.infrastructure.llm.context_tracker import ContextTracker, get_context_tracker
+from monika.infrastructure.llm.embedding import DEFAULT_EMBEDDING_MODEL, generate_gemini_embedding
+from monika.infrastructure.llm.rate_limiting.credit_balance_tracker import CreditBalanceTracker
+from monika.infrastructure.llm.tool_condenser import ToolObservationCondenser
 
 
 class InfrastructureLlmRuntimeAdapter(LlmRuntimePort):
-    """Concrete LlmRuntimePort exposing context engineering, compression, caching, and rate-limiter facades."""
+    """Concrete typed LlmRuntimePort wrapping remote embeddings, quota checks, spill condensation, and context tracking."""
 
-    def get_cache_breakpoint_manager(self) -> Any:
-        return cache_breakpoint_manager.CacheBreakpointManager
+    def __init__(self, context_tracker: Optional[ContextTracker] = None) -> None:
+        self._tracker = context_tracker
 
-    def get_prompt_compressor(self) -> Any:
-        return prompt_compressor
-
-    def get_prompt_tiers(self) -> Any:
-        return prompt_tiers
-
-    def get_prompt_disciplines(self) -> Any:
-        return prompt_disciplines
-
-    def get_adaptive_thinking(self) -> Any:
-        return adaptive_thinking
-
-    def get_instruction_budgeter(self) -> Any:
-        return instruction_budgeter.InstructionBudgeter
-
-    def get_tool_condenser(self) -> Any:
-        return SimpleNamespace(
-            ToolObservationCondenser=tool_condenser.ToolObservationCondenser,
-            compress_tool_payload=caveman_compressor.compress_tool_payload,
+    async def generate_embedding(
+        self,
+        text: str,
+        *,
+        model: Optional[str] = None,
+        settings: Optional[Mapping[str, object]] = None,
+        output_dimensionality: Optional[int] = 768,
+    ) -> Optional[EmbeddingVector]:
+        vec = await generate_gemini_embedding(
+            text=text,
+            model=model,
+            settings=dict(settings) if settings is not None else None,
+            output_dimensionality=output_dimensionality,
+        )
+        if not vec:
+            return None
+        values = tuple(float(v) for v in vec)
+        return EmbeddingVector(
+            model=model or DEFAULT_EMBEDDING_MODEL,
+            values=values,
+            dimensions=len(values),
         )
 
-    def get_compaction_spill(self) -> Any:
-        return compaction_spill
+    async def get_credit_balance_report(self) -> CreditBalanceReport:
+        raw = await CreditBalanceTracker.get_full_credit_report()
+        providers: dict[str, dict[str, object]] = {}
+        healthy = True
+        if isinstance(raw, dict):
+            for key, val in raw.items():
+                if isinstance(val, dict):
+                    providers[str(key)] = {str(k): v for k, v in val.items()}
+                    if val.get("error"):
+                        healthy = False
+        return CreditBalanceReport(providers=providers, healthy=healthy)
 
-    def get_data_deduplicator(self) -> Any:
-        return data_dedup.DataFetchDeduplicator
-
-    def get_embedding_facade(self) -> Any:
-        return embedding
-
-    def get_rate_limiters(self) -> Any:
-        return SimpleNamespace(
-            claude=claude_rate_limiter,
-            gemini=gemini_rate_limiter,
-            groq=groq_rate_limiter,
-            openrouter=openrouter_rate_limiter,
-            credit_balance=credit_balance_tracker,
+    async def condense_tool_observation(
+        self,
+        tool_name: str,
+        raw_output: str,
+        *,
+        symbol: Optional[str] = None,
+        session_id: Optional[str] = None,
+        settings: Optional[Mapping[str, object]] = None,
+    ) -> CondensedObservation:
+        condenser = ToolObservationCondenser(settings=dict(settings) if settings is not None else None)
+        condensed = await condenser.condense_observation(
+            tool_name=tool_name,
+            tool_output=raw_output,
+            symbol=symbol,
+            session=None,
+            cycle_id=session_id,
+        )
+        text = str(condensed)
+        return CondensedObservation(
+            content=text,
+            original_chars=len(raw_output),
+            condensed_chars=len(text),
+            was_spilled=len(text) < len(raw_output),
         )
 
-    def get_context_tracker(self) -> Any:
-        return context_tracker
+    def get_context_usage(self) -> ContextUsageSnapshot:
+        tracker = self._tracker or get_context_tracker()
+        return ContextUsageSnapshot(
+            used_tokens=int(tracker.get_used_tokens()),
+            max_context_window=int(tracker.max_context_window),
+            utilization_ratio=float(tracker.get_utilization_ratio()),
+            cache_hit_rate=float(tracker.get_cache_hit_rate()),
+            approaching_limit=bool(tracker.is_approaching_limit()),
+        )
 
 
 __all__ = ["InfrastructureLlmRuntimeAdapter"]

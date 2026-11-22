@@ -5,78 +5,110 @@
 """
 Canonical Domain Port #3: Market Data Feed & External Ingestion Port.
 
-Encapsulates live/historical macro fetchers, scrapers, web search/reader,
-academic search, prediction markets, data feed circuit breakers, and bar validators.
+Defines strictly typed domain protocols and immutable DTOs for external web search,
+web document extraction, academic search, prediction markets, feed circuit-breakers,
+and headless scraper profile maintenance. Pure bar validation logic resides in
+`monika.domain.market.feed_validators`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Protocol, runtime_checkable
+from dataclasses import dataclass, field
+from typing import Optional, Protocol, runtime_checkable
+
+
+@dataclass(frozen=True)
+class WebSearchResult:
+    """Single normalized web or academic search hit."""
+
+    title: str
+    url: str
+    snippet: str
+    source: str = ""
+    published_at: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class WebDocumentSnapshot:
+    """Normalized content extracted from a remote web URL."""
+
+    url: str
+    title: str
+    content: str
+    succeeded: bool
+    status_code: int = 200
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class PredictionMarketSnapshot:
+    """Normalized prediction market macro probability contract."""
+
+    event_id: str
+    question: str
+    probability: float
+    volume_usd: float = 0.0
+    metadata: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class FeedCircuitSnapshot:
+    """Health and trip state of an external data feed circuit breaker."""
+
+    feed_name: str
+    is_tripped: bool
+    is_stale: bool
+    age_seconds: Optional[float] = None
+    reason: str = ""
 
 
 @runtime_checkable
 class MarketDataFeedPort(Protocol):
-    """Canonical gateway for all external market data, macro, news, and sentiment feeds."""
+    """Canonical typed gateway for external web, research, prediction-market, and feed-health I/O."""
 
-    def create_fetcher(self, name: str, *args: Any, **kwargs: Any) -> Any:
-        """Instantiate a named data source fetcher or scraper (e.g. 'vix', 'dxy', 'cot', 'calendar_investing')."""
+    async def search_web(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        topic: str = "general",
+    ) -> list[WebSearchResult]:
+        """Execute a web search and return normalized hits."""
         ...
 
-    def get_fetcher_class(self, name: str) -> Any:
-        """Return a named data source or scraper class/function."""
+    async def read_web_url(self, url: str) -> WebDocumentSnapshot:
+        """Fetch and extract readable text from `url` under SSRF protections."""
         ...
 
-    def get_web_search(self, *args: Any, **kwargs: Any) -> Any:
-        """Return WebSearch service instance."""
+    async def search_academic(self, query: str, *, max_results: int = 5) -> list[WebSearchResult]:
+        """Search academic preprints/papers and return normalized hits."""
         ...
 
-    def get_web_reader(self, *args: Any, **kwargs: Any) -> Any:
-        """Return WebReader service instance."""
+    async def fetch_prediction_markets(self, *, limit: int = 10) -> list[PredictionMarketSnapshot]:
+        """Fetch active macro prediction market probability contracts."""
         ...
 
-    def get_academic_search(self, *args: Any, **kwargs: Any) -> Any:
-        """Return AcademicSearchClient instance."""
+    def check_feed_circuit(self, feed_name: str) -> FeedCircuitSnapshot:
+        """Inspect staleness and circuit-breaker trip status for `feed_name`."""
         ...
 
-    def get_prediction_market_client(self, *args: Any, **kwargs: Any) -> Any:
-        """Return PredictionMarketClient instance."""
+    def record_feed_heartbeat(self, feed_name: str, *, metadata: Optional[dict[str, object]] = None) -> None:
+        """Record a fresh heartbeat for `feed_name` on the feed circuit breaker."""
         ...
 
-    def get_circuit_breaker(self) -> Any:
-        """Return data feed circuit breaker."""
+    def trip_feed_circuit(self, feed_name: str, reason: str, *, cooldown_seconds: float = 300.0) -> bool:
+        """Trip the circuit breaker for `feed_name`."""
         ...
 
-    def get_validators(self) -> Any:
-        """Return market data validators module/facade."""
+    def reap_stale_scraper_profiles(self, *, max_age_days: float = 7.0) -> int:
+        """Remove expired ephemeral browser scraper profiles and return deleted count."""
         ...
-
-    def get_scraper_adapters(self) -> Any:
-        """Return scraper-to-persistence adapters facade."""
-        ...
-
-    def get_browser_profile_reaper(self) -> Any:
-        """Return browser scraper profile reaper utility."""
-        ...
-
-
-_MARKET_DATA_FEED_PORT: Optional[MarketDataFeedPort] = None
-
-
-def register_market_data_feed_port(port: MarketDataFeedPort) -> None:
-    """Register the canonical MarketDataFeedPort from bootstrap."""
-    global _MARKET_DATA_FEED_PORT
-    _MARKET_DATA_FEED_PORT = port
-
-
-def get_market_data_feed_port() -> MarketDataFeedPort:
-    """Return the registered MarketDataFeedPort (fail-closed if unregistered)."""
-    if _MARKET_DATA_FEED_PORT is None:
-        raise RuntimeError("MarketDataFeedPort is not registered in domain.ports.market_data_feed_port")
-    return _MARKET_DATA_FEED_PORT
 
 
 __all__ = [
+    "FeedCircuitSnapshot",
     "MarketDataFeedPort",
-    "register_market_data_feed_port",
-    "get_market_data_feed_port",
+    "PredictionMarketSnapshot",
+    "WebDocumentSnapshot",
+    "WebSearchResult",
 ]

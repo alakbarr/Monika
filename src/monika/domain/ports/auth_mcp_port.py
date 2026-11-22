@@ -3,109 +3,171 @@
 # ==============================================================================
 
 """
-Canonical Domain Port #8: Auth, Credentials, MCP, Browser, LSP, Checkpointer & Catalog Port.
+Canonical Domain Port #8: Auth, MCP, Graph Checkpointing, Browser, LSP, HTTP & Catalog Port.
 
-Consolidates remaining infrastructure gateways (OAuth/Antigravity bridge auth,
-credential error taxonomy, MCP client/dispatcher, SQLite graph checkpointer,
-Playwright browser controller, LSP service, HttpClientFactory, AlphaCatalogLoader).
+Defines strictly typed protocols and immutable DTOs for external OAuth token state,
+MCP server tools, persistence-agnostic graph checkpointing, headless browser fetches,
+language-server queries, SSRF-guarded HTTP fetches, and static alpha factor catalog loading.
+Pure error taxonomy classification lives in `monika.core.errors.taxonomy`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Optional, Protocol, runtime_checkable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping, Optional, Protocol, runtime_checkable
+
+
+@dataclass(frozen=True)
+class AuthProviderStatus:
+    """Typed OAuth authentication state for an external model/service provider."""
+
+    provider: str
+    authenticated: bool
+    expiring_soon: bool = False
+    expires_at_epoch: Optional[float] = None
+    account_count: int = 0
+
+
+@dataclass(frozen=True)
+class McpToolInvocationResult:
+    """Typed outcome of invoking an external MCP server tool."""
+
+    succeeded: bool
+    content: str = ""
+    payload: dict[str, object] = field(default_factory=dict)
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class BrowserPageResult:
+    """Typed snapshot returned from a headless browser navigation."""
+
+    url: str
+    title: str
+    text_content: str
+    succeeded: bool
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class LspSymbolLocation:
+    """Typed file location returned by an LSP or AST code query."""
+
+    file_path: str
+    line: int
+    character: int
+    preview: str = ""
+
+
+@dataclass(frozen=True)
+class HttpFetchResult:
+    """Typed response from an SSRF-checked outbound public HTTP request."""
+
+    status_code: int
+    body_text: str
+    succeeded: bool
+    error: Optional[str] = None
 
 
 @runtime_checkable
 class AlphaCatalogPort(Protocol):
-    """Port for loading static alpha factor catalogs without direct domain disk I/O."""
+    """Typed port for loading static alpha factor catalogs without direct domain disk I/O."""
 
-    def load_factors_json(self) -> Any:
-        """Load compiled alpha factors payload."""
+    def load_catalog_dict(self, catalog_path: Optional[Path] = None) -> dict[str, object]:
+        """Load compiled alpha factor catalog payload."""
         ...
 
-    def load_catalog_entries(self) -> Any:
-        """Load structured alpha catalog entries."""
+    def hydrate_factor_registry(self, catalog_path: Optional[Path] = None) -> int:
+        """Populate domain FactorRegistry from catalog storage and return loaded count."""
+        ...
+
+
+@runtime_checkable
+class GraphCheckpointPort(Protocol):
+    """Persistence-agnostic port for pruning and inspecting durable graph execution checkpoints."""
+
+    async def prune_checkpoints(
+        self,
+        *,
+        max_threads: int = 50,
+        retention_days: Optional[int] = 3,
+    ) -> int:
+        """Prune old durable graph checkpoints and return deleted count."""
+        ...
+
+    async def has_checkpoint(self, thread_id: str) -> bool:
+        """Return True if a persisted checkpoint exists for `thread_id`."""
         ...
 
 
 @runtime_checkable
 class AuthAndMcpPort(Protocol):
-    """Canonical gateway for auth/OAuth, error taxonomy, MCP, graph checkpointers, browser, LSP, HTTP, catalogs."""
+    """Canonical typed gateway for OAuth status, MCP calls, checkpoints, browser, LSP, HTTP, and catalogs."""
 
-    def get_auth_facade(self) -> Any:
-        """Return OAuth & Antigravity CLI/Bridge auth helpers."""
+    def get_auth_status(self, provider: str) -> AuthProviderStatus:
+        """Inspect OAuth authentication and expiry state for `provider`."""
         ...
 
-    def get_error_taxonomy(self) -> Any:
-        """Return credential/provider error classifier & taxonomy facade."""
+    def list_authenticated_providers(self) -> list[str]:
+        """Return names of all currently authenticated OAuth providers."""
         ...
 
-    def get_mcp_client_manager_class(self) -> Any:
-        """Return McpClientManager class."""
+    async def invoke_mcp_tool(
+        self,
+        server_name: str,
+        tool_name: str,
+        arguments: Mapping[str, object],
+    ) -> McpToolInvocationResult:
+        """Execute a tool exposed by a configured external MCP server."""
         ...
 
-    def get_mcp_dispatcher_class(self) -> Any:
-        """Return MonikaMcpDispatcher class."""
+    async def navigate_browser(
+        self,
+        session_id: str,
+        url: str,
+    ) -> BrowserPageResult:
+        """Navigate a managed headless browser session to `url` and capture text."""
         ...
 
-    def get_sqlite_checkpointer_class(self) -> Any:
-        """Return SqliteCheckpointSaver class."""
+    async def query_lsp(
+        self,
+        operation: str,
+        file_path: Path,
+        *,
+        line: int = 1,
+        character: int = 0,
+    ) -> list[LspSymbolLocation]:
+        """Execute a language-server code intelligence query (`definition`, `references`, `symbols`)."""
         ...
 
-    def get_browser_controller_facade(self) -> Any:
-        """Return Playwright browser controller & BrowserSessionError facade."""
+    async def fetch_public_url(
+        self,
+        url: str,
+        *,
+        timeout_seconds: float = 15.0,
+    ) -> HttpFetchResult:
+        """Perform an SSRF-validated outbound HTTP GET request."""
         ...
 
-    def get_lsp_service(self) -> Any:
-        """Return LspService singleton."""
+    @property
+    def checkpoints(self) -> GraphCheckpointPort:
+        """Durable graph execution checkpoint maintenance port."""
         ...
 
-    def get_http_client_factory(self) -> Any:
-        """Return HttpClientFactory class."""
+    @property
+    def alpha_catalog(self) -> AlphaCatalogPort:
+        """Static alpha factor catalog loader port."""
         ...
-
-    def get_alpha_catalog_loader(self) -> Any:
-        """Return AlphaCatalogLoader class/adapter."""
-        ...
-
-
-_AUTH_MCP_PORT: Optional[AuthAndMcpPort] = None
-_ALPHA_CATALOG_LOADER: Any = None
-
-
-def register_auth_mcp_port(port: AuthAndMcpPort) -> None:
-    """Register the canonical AuthAndMcpPort from bootstrap."""
-    global _AUTH_MCP_PORT
-    _AUTH_MCP_PORT = port
-
-
-def get_auth_mcp_port() -> AuthAndMcpPort:
-    """Return the registered AuthAndMcpPort (fail-closed if unregistered)."""
-    if _AUTH_MCP_PORT is None:
-        raise RuntimeError("AuthAndMcpPort is not registered in domain.ports.auth_mcp_port")
-    return _AUTH_MCP_PORT
-
-
-def register_alpha_catalog_loader(loader: Any) -> None:
-    """Register the AlphaCatalogLoader implementation for domain/application consumers."""
-    global _ALPHA_CATALOG_LOADER
-    _ALPHA_CATALOG_LOADER = loader
-
-
-def get_alpha_catalog_loader() -> Any:
-    """Return the registered AlphaCatalogLoader (or None if not yet wired)."""
-    if _ALPHA_CATALOG_LOADER is not None:
-        return _ALPHA_CATALOG_LOADER
-    if _AUTH_MCP_PORT is not None:
-        return _AUTH_MCP_PORT.get_alpha_catalog_loader()
-    return None
 
 
 __all__ = [
     "AlphaCatalogPort",
     "AuthAndMcpPort",
-    "register_auth_mcp_port",
-    "get_auth_mcp_port",
-    "register_alpha_catalog_loader",
-    "get_alpha_catalog_loader",
+    "AuthProviderStatus",
+    "BrowserPageResult",
+    "GraphCheckpointPort",
+    "HttpFetchResult",
+    "LspSymbolLocation",
+    "McpToolInvocationResult",
 ]

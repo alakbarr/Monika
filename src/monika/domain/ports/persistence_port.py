@@ -5,146 +5,201 @@
 """
 Canonical Domain Port #1: Persistence & Unit-of-Work Gateway Port.
 
-Defines pure abstract interfaces for transactional database access, repositories,
-event stores, cost tracking, session WAL management, and SQLite maintenance without
-exposing SQLAlchemy, ORM models, or driver specifics to the domain/application layers.
+Defines strictly typed domain protocols and immutable DTOs for atomic transactions,
+database lifecycle/maintenance, event sourcing, LLM cost budgeting, and durable
+webhook replay protection — completely encapsulating ORM and session mechanics
+inside `monika.infrastructure.database`.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional, Protocol, runtime_checkable
+from typing import AsyncContextManager, Mapping, Optional, Protocol, runtime_checkable
 
 from monika.domain.ports.unit_of_work import UnitOfWorkPort
 
 
-@runtime_checkable
-class SqliteMaintenancePort(Protocol):
-    """Port for SQLite WAL maintenance operations (e.g. PRAGMA shrink_memory)."""
+@dataclass(frozen=True)
+class DatabaseHealthStatus:
+    """Typed connectivity and engine health snapshot."""
 
-    async def shrink_memory(self, db_path: Optional[Path] = None) -> bool:
-        """Run PRAGMA shrink_memory asynchronously off the event loop."""
+    healthy: bool
+    backend: str
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackupOutcome:
+    """Typed outcome of an automated or manual database backup."""
+
+    succeeded: bool
+    backup_path: Optional[str] = None
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class CleanupSummary:
+    """Typed summary of database retention and maintenance cleanup."""
+
+    succeeded: bool
+    details: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PersistedEventRecord:
+    """Immutable domain event record returned from the event store."""
+
+    event_id: str
+    event_type: str
+    correlation_id: str
+    causation_id: Optional[str]
+    actor: str
+    payload: dict[str, object]
+    created_at: Optional[datetime] = None
+
+
+@runtime_checkable
+class UnitOfWorkFactoryPort(Protocol):
+    """Typed factory creating transactional UnitOfWorkPort scopes."""
+
+    def create(self, *, read_only: bool = False) -> UnitOfWorkPort:
+        """Create a new UnitOfWorkPort scope."""
+        ...
+
+
+@runtime_checkable
+class DatabaseMaintenancePort(Protocol):
+    """Typed port for database lifecycle, health checks, backups, retention, and memory compaction."""
+
+    async def initialize(self) -> None:
+        """Initialize persistence schema and connection pools."""
+        ...
+
+    async def close(self) -> None:
+        """Gracefully close database pools and release file handles."""
+        ...
+
+    async def check_health(self) -> DatabaseHealthStatus:
+        """Probe active database connectivity and report backend type."""
+        ...
+
+    async def compact_memory(self, db_path: Optional[Path] = None) -> bool:
+        """Release cached embedded-database page memory off the event loop."""
+        ...
+
+    async def create_backup(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+        *,
+        force: bool = False,
+    ) -> BackupOutcome:
+        """Execute a database backup and return its typed outcome."""
+        ...
+
+    async def run_retention_cleanup(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+    ) -> CleanupSummary:
+        """Apply data retention policies and post-cleanup maintenance."""
+        ...
+
+
+@runtime_checkable
+class EventStorePort(Protocol):
+    """Typed append-only trading event store port."""
+
+    async def emit_event(
+        self,
+        event_type: str,
+        payload: Mapping[str, object],
+        *,
+        correlation_id: str = "system",
+        causation_id: Optional[str] = None,
+        actor: str = "system",
+        strict: Optional[bool] = None,
+    ) -> str:
+        """Append an immutable event and return its generated event ID."""
+        ...
+
+    async def get_event_chain(self, correlation_id: str) -> list[PersistedEventRecord]:
+        """Return chronologically ordered events sharing `correlation_id`."""
+        ...
+
+
+@runtime_checkable
+class CostTrackingPort(Protocol):
+    """Typed port for LLM budget pause state and rolling cost telemetry."""
+
+    async def is_budget_paused(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+        *,
+        bucket: str = "trading",
+    ) -> bool:
+        """Return True if the specified LLM cost bucket is currently paused."""
+        ...
+
+    async def clear_budget_pause(self, *, bucket: Optional[str] = None) -> None:
+        """Clear budget pause flags for one or all cost buckets."""
+        ...
+
+    async def get_rolling_7day_cost(self) -> dict[str, object]:
+        """Return rolling 7-day LLM spend breakdown."""
+        ...
+
+
+@runtime_checkable
+class WebhookNonceStorePort(Protocol):
+    """Typed durable anti-replay nonce store port."""
+
+    def check_and_record(self, nonce: str, now: float, cutoff: float) -> bool:
+        """Return True and record `nonce` if unseen since `cutoff`; False on replay."""
         ...
 
 
 @runtime_checkable
 class PersistencePort(Protocol):
-    """Canonical persistence gateway coordinating UnitOfWork, repositories, and DB services."""
+    """Canonical persistence gateway coordinating UnitOfWork, locks, maintenance, events, and costs."""
 
-    def unit_of_work(self, session: Any = None, *, read_only: bool = False) -> UnitOfWorkPort:
-        """Create a transactional UnitOfWork bound to an optional existing session."""
+    def unit_of_work(self, *, read_only: bool = False) -> UnitOfWorkPort:
+        """Create a transactional UnitOfWorkPort without exposing database sessions."""
         ...
 
-    def session_scope(self, *, read_only: bool = False) -> Any:
-        """Return an async context manager yielding a persistence session."""
+    def advisory_lock(self, key: str) -> AsyncContextManager[bool]:
+        """Acquire a named transactional advisory lock asynchronously."""
         ...
 
-    def write_session_scope(self) -> Any:
-        """Return an async context manager yielding a write-locked persistence session."""
+    @property
+    def maintenance(self) -> DatabaseMaintenancePort:
+        """Database lifecycle, health probe, backup, cleanup, and memory compaction port."""
         ...
 
-    async def init_db(self) -> None:
-        """Initialize persistence schema / connection pools."""
+    @property
+    def events(self) -> EventStorePort:
+        """Append-only trading event store port."""
         ...
 
-    async def close_db(self) -> None:
-        """Gracefully close persistence connection pools."""
+    @property
+    def costs(self) -> CostTrackingPort:
+        """LLM spend and budget pause tracking port."""
         ...
 
-    async def safe_commit(self, session: Any, **kwargs: Any) -> Any:
-        """Commit a session with retry/deadlock protection."""
+    def open_webhook_nonce_store(self, db_path: Path) -> WebhookNonceStorePort:
+        """Open a durable webhook replay nonce store bound to `db_path`."""
         ...
-
-    async def check_connectivity(self) -> bool:
-        """Probe active database connectivity (returns True if healthy)."""
-        ...
-
-    def get_database_url(self) -> str:
-        """Return sanitized/active database URL scheme."""
-        ...
-
-    def get_event_store(self) -> Any:
-        """Return canonical TradingEventStore class/instance."""
-        ...
-
-    def get_cost_tracker(self) -> Any:
-        """Return canonical CostTracker class/instance."""
-        ...
-
-    def get_session_db(self, *args: Any, **kwargs: Any) -> Any:
-        """Return canonical SQLite WAL session store."""
-        ...
-
-    def get_repair_ledger(self, *args: Any, **kwargs: Any) -> Any:
-        """Return canonical tool/session repair ledger."""
-        ...
-
-    def get_webhook_nonce_store(self, *args: Any, **kwargs: Any) -> Any:
-        """Return canonical webhook replay nonce store."""
-        ...
-
-    def get_backup_service(self) -> Any:
-        """Return database backup utility module/facade."""
-        ...
-
-    def get_cleanup_service(self) -> Any:
-        """Return database retention/cleanup utility module/facade."""
-        ...
-
-    def get_fts5_helper(self) -> Any:
-        """Return CJK/FTS5 search normalization helper module/facade."""
-        ...
-
-    def get_telemetry_sinks(self) -> Any:
-        """Return batched database telemetry sink utilities."""
-        ...
-
-    def get_repository(self, name: str, session: Any = None, **kwargs: Any) -> Any:
-        """Resolve a named repository adapter bound to `session`."""
-        ...
-
-    async def shrink_sqlite_memory(self, db_path: Optional[Path] = None) -> bool:
-        """Invoke PRAGMA shrink_memory via off-loop SQLite WAL maintenance adapter."""
-        ...
-
-
-_UOW_FACTORY: Optional[Callable[..., UnitOfWorkPort]] = None
-_PERSISTENCE_PORT: Optional[PersistencePort] = None
-
-
-def register_unit_of_work_factory(factory: Callable[..., UnitOfWorkPort]) -> None:
-    """Register the concrete UnitOfWork factory from the composition root."""
-    global _UOW_FACTORY
-    _UOW_FACTORY = factory
-
-
-def get_unit_of_work(session: Any = None, *, read_only: bool = False) -> UnitOfWorkPort:
-    """Instantiate a UnitOfWorkPort from the registered composition root factory."""
-    if _UOW_FACTORY is not None:
-        return _UOW_FACTORY(session=session, read_only=read_only)
-    if _PERSISTENCE_PORT is not None:
-        return _PERSISTENCE_PORT.unit_of_work(session=session, read_only=read_only)
-    raise RuntimeError("UnitOfWork factory is not registered in domain.ports.persistence_port")
-
-
-def register_persistence_port(port: PersistencePort) -> None:
-    """Register the canonical PersistencePort implementation from bootstrap."""
-    global _PERSISTENCE_PORT
-    _PERSISTENCE_PORT = port
-
-
-def get_persistence_port() -> PersistencePort:
-    """Return the registered canonical PersistencePort (fail-closed if unregistered)."""
-    if _PERSISTENCE_PORT is None:
-        raise RuntimeError("PersistencePort is not registered in domain.ports.persistence_port")
-    return _PERSISTENCE_PORT
 
 
 __all__ = [
-    "SqliteMaintenancePort",
+    "BackupOutcome",
+    "CleanupSummary",
+    "CostTrackingPort",
+    "DatabaseHealthStatus",
+    "DatabaseMaintenancePort",
+    "EventStorePort",
+    "PersistedEventRecord",
     "PersistencePort",
-    "register_unit_of_work_factory",
-    "get_unit_of_work",
-    "register_persistence_port",
-    "get_persistence_port",
+    "UnitOfWorkFactoryPort",
+    "WebhookNonceStorePort",
 ]

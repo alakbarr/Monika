@@ -381,10 +381,8 @@ def build_application_container(
         lambda c: TaskRegistry.get_instance(shutdown_event=c.get("shutdown_event", None)),
     )
 
-    # Infrastructure ports & adapters
-    from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
-
-    container.register_factory("unit_of_work", lambda c: SqlAlchemyUnitOfWork())
+    # Infrastructure ports & adapters — 8 Canonical Domain Ports wired in ServiceContainer (PR R3.1)
+    register_canonical_ports_in_container(container)
 
     from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
     from monika.infrastructure.brokers.mt5.client import MT5Client
@@ -771,48 +769,41 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
             claude_rate_limiter_cls=ClaudeRateLimiter,
         )
 
-        # Wire all 8 Canonical Domain Ports (PR R3.1) from the single Composition Root
-        from monika.domain.ports import (
-            register_alpha_catalog_loader,
-            register_auth_mcp_port,
-            register_broker_gateway_port,
-            register_llm_runtime_port,
-            register_market_data_feed_port,
-            register_model_provider_port,
-            register_notification_port,
-            register_persistence_port,
-            register_sandbox_storage_port,
-            register_unit_of_work_factory,
-        )
-        from monika.infrastructure.adapters import (
-            InfrastructureAuthMcpAdapter,
-            InfrastructureBrokerGatewayAdapter,
-            InfrastructureLlmRuntimeAdapter,
-            InfrastructureMarketDataFeedAdapter,
-            InfrastructureModelProviderAdapter,
-            InfrastructureNotificationAdapter,
-            InfrastructureSandboxStorageAdapter,
-            SqlAlchemyPersistenceAdapter,
-        )
-        from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
+        from monika.domain.execution.order_creator import OrderCreator
+        from monika.infrastructure.database.models import Order
 
-        persistence_adapter = SqlAlchemyPersistenceAdapter()
-        auth_mcp_adapter = InfrastructureAuthMcpAdapter()
-        register_persistence_port(persistence_adapter)
-        register_unit_of_work_factory(
-            lambda session=None, read_only=False: SqlAlchemyUnitOfWork(session=session, read_only=read_only)
-        )
-        register_broker_gateway_port(InfrastructureBrokerGatewayAdapter())
-        register_market_data_feed_port(InfrastructureMarketDataFeedAdapter())
-        register_notification_port(InfrastructureNotificationAdapter())
-        register_model_provider_port(InfrastructureModelProviderAdapter())
-        register_llm_runtime_port(InfrastructureLlmRuntimeAdapter())
-        register_sandbox_storage_port(InfrastructureSandboxStorageAdapter())
-        register_auth_mcp_port(auth_mcp_adapter)
-        register_alpha_catalog_loader(auth_mcp_adapter.get_alpha_catalog_loader())
+        OrderCreator.set_order_class(Order)
     except Exception as e:
         logger.critical(f"Fatal error wiring domain infra/MCP ports at bootstrap (fail-closed): {e}")
         raise
+
+
+def register_canonical_ports_in_container(container: Any) -> None:
+    """Wire all 8 strongly-typed Canonical Domain Ports into `ServiceContainer` (zero global singletons)."""
+    from monika.infrastructure.adapters import (
+        InfrastructureAuthMcpAdapter,
+        InfrastructureBrokerGatewayAdapter,
+        InfrastructureLlmRuntimeAdapter,
+        InfrastructureMarketDataFeedAdapter,
+        InfrastructureModelProviderAdapter,
+        InfrastructureNotificationAdapter,
+        InfrastructureSandboxStorageAdapter,
+        SqlAlchemyPersistenceAdapter,
+        SqlAlchemyUnitOfWorkFactory,
+    )
+    from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
+
+    container.register_factory("unit_of_work", lambda c: SqlAlchemyUnitOfWork())
+    container.register_factory("uow_factory", lambda c: SqlAlchemyUnitOfWorkFactory())
+    container.register_factory("persistence_port", lambda c: SqlAlchemyPersistenceAdapter())
+    container.register_factory("broker_gateway_port", lambda c: InfrastructureBrokerGatewayAdapter())
+    container.register_factory("market_data_feed_port", lambda c: InfrastructureMarketDataFeedAdapter())
+    container.register_factory("notification_port", lambda c: InfrastructureNotificationAdapter())
+    container.register_factory("model_provider_port", lambda c: InfrastructureModelProviderAdapter())
+    container.register_factory("llm_runtime_port", lambda c: InfrastructureLlmRuntimeAdapter())
+    container.register_factory("sandbox_storage_port", lambda c: InfrastructureSandboxStorageAdapter())
+    container.register_factory("auth_mcp_port", lambda c: InfrastructureAuthMcpAdapter())
+    container.register_factory("alpha_catalog_port", lambda c: c.get("auth_mcp_port").alpha_catalog)
 
 
 def ensure_risk_ports_registered(settings: dict | None = None) -> None:

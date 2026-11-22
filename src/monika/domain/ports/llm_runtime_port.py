@@ -3,89 +3,98 @@
 # ==============================================================================
 
 """
-Canonical Domain Port #6: LLM Runtime & Context Engineering Port.
+Canonical Domain Port #6: LLM Runtime I/O Port.
 
-Encapsulates prompt caching, token estimation/budgeting, context compression,
-tool observation condensation, adaptive thinking allocation, prompt tiers,
-execution disciplines, embeddings, and rate-limiter credit/key inspection.
+Encapsulates ONLY genuine I/O and stateful runtime boundaries for LLM execution:
+remote vector embeddings, live provider credit/quota probes, persistence-backed
+tool observation condensation, and active context-span telemetry. Pure stateless
+prompt/compression/dedup utilities live in `monika.core.llm`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Protocol, runtime_checkable
+from dataclasses import dataclass, field
+from typing import Mapping, Optional, Protocol, runtime_checkable
+
+
+@dataclass(frozen=True)
+class EmbeddingVector:
+    """Typed dense vector embedding returned by an external embedding model."""
+
+    model: str
+    values: tuple[float, ...]
+    dimensions: int
+
+
+@dataclass(frozen=True)
+class CreditBalanceReport:
+    """Typed snapshot of live LLM provider credit balances and quota health."""
+
+    providers: dict[str, dict[str, object]] = field(default_factory=dict)
+    healthy: bool = True
+
+
+@dataclass(frozen=True)
+class CondensedObservation:
+    """Typed result of condensing and optionally spilling a large tool output."""
+
+    content: str
+    original_chars: int
+    condensed_chars: int
+    was_spilled: bool = False
+
+
+@dataclass(frozen=True)
+class ContextUsageSnapshot:
+    """Typed active context window utilization metrics."""
+
+    used_tokens: int
+    max_context_window: int
+    utilization_ratio: float
+    cache_hit_rate: float
+    approaching_limit: bool
 
 
 @runtime_checkable
 class LlmRuntimePort(Protocol):
-    """Canonical gateway for LLM context engineering, compression, caching, and rate limiters."""
+    """Canonical typed gateway for remote embeddings, quota checks, spill condensation, and context tracking."""
 
-    def get_cache_breakpoint_manager(self) -> Any:
-        """Return CacheBreakpointManager class/facade."""
+    async def generate_embedding(
+        self,
+        text: str,
+        *,
+        model: Optional[str] = None,
+        settings: Optional[Mapping[str, object]] = None,
+        output_dimensionality: Optional[int] = 768,
+    ) -> Optional[EmbeddingVector]:
+        """Generate a dense vector embedding via remote embedding API."""
         ...
 
-    def get_prompt_compressor(self) -> Any:
-        """Return prompt compression helpers (PromptBundleCompressor, estimate_tokens, truncate_to_budget)."""
+    async def get_credit_balance_report(self) -> CreditBalanceReport:
+        """Query external provider APIs for remaining credit/quota status."""
         ...
 
-    def get_prompt_tiers(self) -> Any:
-        """Return prompt capacity tier compilation facade."""
+    async def condense_tool_observation(
+        self,
+        tool_name: str,
+        raw_output: str,
+        *,
+        symbol: Optional[str] = None,
+        session_id: Optional[str] = None,
+        settings: Optional[Mapping[str, object]] = None,
+    ) -> CondensedObservation:
+        """Condense a large tool observation, spilling full payload to storage when needed."""
         ...
 
-    def get_prompt_disciplines(self) -> Any:
-        """Return canonical prompt/model execution disciplines facade."""
+    def get_context_usage(self) -> ContextUsageSnapshot:
+        """Return active context token utilization and cache-hit metrics."""
         ...
-
-    def get_adaptive_thinking(self) -> Any:
-        """Return adaptive thinking budget allocators facade."""
-        ...
-
-    def get_instruction_budgeter(self) -> Any:
-        """Return InstructionBudgeter class."""
-        ...
-
-    def get_tool_condenser(self) -> Any:
-        """Return ToolObservationCondenser / caveman compression facade."""
-        ...
-
-    def get_compaction_spill(self) -> Any:
-        """Return compaction spill helper facade."""
-        ...
-
-    def get_data_deduplicator(self) -> Any:
-        """Return DataFetchDeduplicator class."""
-        ...
-
-    def get_embedding_facade(self) -> Any:
-        """Return embedding generation helper facade."""
-        ...
-
-    def get_rate_limiters(self) -> Any:
-        """Return rate limiter & credit balance tracker facade."""
-        ...
-
-    def get_context_tracker(self) -> Any:
-        """Return LLM context span tracker facade."""
-        ...
-
-
-_LLM_RUNTIME_PORT: Optional[LlmRuntimePort] = None
-
-
-def register_llm_runtime_port(port: LlmRuntimePort) -> None:
-    """Register the canonical LlmRuntimePort from bootstrap."""
-    global _LLM_RUNTIME_PORT
-    _LLM_RUNTIME_PORT = port
-
-
-def get_llm_runtime_port() -> LlmRuntimePort:
-    """Return the registered LlmRuntimePort (fail-closed if unregistered)."""
-    if _LLM_RUNTIME_PORT is None:
-        raise RuntimeError("LlmRuntimePort is not registered in domain.ports.llm_runtime_port")
-    return _LLM_RUNTIME_PORT
 
 
 __all__ = [
+    "CondensedObservation",
+    "ContextUsageSnapshot",
+    "CreditBalanceReport",
+    "EmbeddingVector",
     "LlmRuntimePort",
-    "register_llm_runtime_port",
-    "get_llm_runtime_port",
 ]

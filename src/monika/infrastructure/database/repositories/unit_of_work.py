@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import logging
-from typing import Any, Optional
+from types import TracebackType
+from typing import Any, AsyncIterator, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -144,7 +145,7 @@ class SqlAlchemyUnitOfWork(UnitOfWorkPort):
         return self._user_preferences
 
     @asynccontextmanager
-    async def nested(self):
+    async def nested(self) -> AsyncIterator[object]:
         """Savepoint / nested transaction context manager."""
         async with self.session.begin_nested() as savepoint:
             yield savepoint
@@ -192,7 +193,7 @@ class SqlAlchemyUnitOfWork(UnitOfWorkPort):
         self,
         exc_type: Optional[type[BaseException]],
         exc_val: Optional[BaseException],
-        exc_tb: Optional[Any],
+        exc_tb: Optional[TracebackType],
     ) -> None:
         """Exit transactional context manager with auto-rollback on exception and mutex release."""
         try:

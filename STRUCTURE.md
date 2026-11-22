@@ -1379,21 +1379,29 @@ Monika/
 │       │   ├── ports/
 │       │   │   ├── __init__.py
 │       │   │   ├── analysis_repository.py
+│       │   │   ├── auth_mcp_port.py
 │       │   │   ├── backtest_port.py
 │       │   │   ├── benchmark_repository.py
+│       │   │   ├── broker_gateway_port.py
 │       │   │   ├── delivery_ledger_port.py
 │       │   │   ├── execution.py
 │       │   │   ├── llm.py
 │       │   │   ├── llm_hooks.py
+│       │   │   ├── llm_runtime_port.py
 │       │   │   ├── macro_data_port.py
 │       │   │   ├── market_data.py
+│       │   │   ├── market_data_feed_port.py
 │       │   │   ├── mcp.py
 │       │   │   ├── memory_store_port.py
+│       │   │   ├── model_provider_port.py
+│       │   │   ├── notification_port.py
 │       │   │   ├── notifier.py
+│       │   │   ├── persistence_port.py
 │       │   │   ├── repository.py
 │       │   │   ├── risk_ports.py
 │       │   │   ├── runtime_ports.py
 │       │   │   ├── sandbox_port.py
+│       │   │   ├── sandbox_storage_port.py
 │       │   │   └── unit_of_work.py
 │       │   ├── risk/
 │       │   │   ├── evaluators/
@@ -1427,6 +1435,16 @@ Monika/
 │       │   │   └── trade_proposal.py
 │       │   └── __init__.py
 │       ├── infrastructure/
+│       │   ├── adapters/
+│       │   │   ├── __init__.py
+│       │   │   ├── auth_mcp_adapter.py
+│       │   │   ├── broker_gateway_adapter.py
+│       │   │   ├── llm_runtime_adapter.py
+│       │   │   ├── market_data_feed_adapter.py
+│       │   │   ├── model_provider_adapter.py
+│       │   │   ├── notification_adapter.py
+│       │   │   ├── persistence_adapter.py
+│       │   │   └── sandbox_storage_adapter.py
 │       │   ├── auth/
 │       │   │   ├── __init__.py
 │       │   │   ├── acp_server.py
@@ -2552,6 +2570,7 @@ Monika/
 │   │   ├── test_profitability_structural_fixes.py
 │   │   └── test_signal_arbitrator_refinement.py
 │   ├── architecture/
+│   │   ├── test_canonical_domain_ports.py
 │   │   ├── test_docs_parity.py
 │   │   ├── test_domain_ports_compliance.py
 │   │   ├── test_layer_contracts.py
@@ -3556,4 +3575,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 335 | **Total Tracked Files**: 3190
+**Total Tracked Directories**: 336 | **Total Tracked Files**: 3208

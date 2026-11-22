@@ -1,9 +1,9 @@
 """
 Monika Unified Error Taxonomy & Recovery Strategy Assignment.
-Facade delegating to `monika.infrastructure.credentials.taxonomy`.
+Backward-compatible facade delegating to `monika.core.errors.taxonomy`.
 """
 
-from monika.infrastructure.credentials.taxonomy import (
+from monika.core.errors.taxonomy import (
     ClassifiedError,
     ErrorCategory,
     ErrorClassifier,

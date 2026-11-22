@@ -110,6 +110,7 @@
 - [`src/monika/application/skills`](#folder-srcmonikaapplicationskills)
 - [`src/monika/application/validation`](#folder-srcmonikaapplicationvalidation)
 - [`src/monika/infrastructure`](#folder-srcmonikainfrastructure)
+- [`src/monika/infrastructure/adapters`](#folder-srcmonikainfrastructureadapters)
 - [`src/monika/infrastructure/auth`](#folder-srcmonikainfrastructureauth)
 - [`src/monika/infrastructure/brokers`](#folder-srcmonikainfrastructurebrokers)
 - [`src/monika/infrastructure/brokers/ea_bridge`](#folder-srcmonikainfrastructurebrokerseabridge)
@@ -3621,6 +3622,30 @@
   - `get_analysis_data_port(session: Any) -> Optional[AnalysisDataPort]`
   - `get_analysis_port_registry_state() -> Dict[str, Any]`
 
+#### `auth_mcp_port.py` - *Canonical Domain Port #8: Auth, MCP, Graph Checkpointing, Browser, LSP, HTTP & Catalog Port.*
+- **Path**: [`src/monika/domain/ports/auth_mcp_port.py`](src/monika/domain/ports/auth_mcp_port.py)
+- **Classes**:
+  - `class AuthProviderStatus`: Typed OAuth authentication state for an external model/service provider.
+  - `class McpToolInvocationResult`: Typed outcome of invoking an external MCP server tool.
+  - `class BrowserPageResult`: Typed snapshot returned from a headless browser navigation.
+  - `class LspSymbolLocation`: Typed file location returned by an LSP or AST code query.
+  - `class HttpFetchResult`: Typed response from an SSRF-checked outbound public HTTP request.
+  - `class AlphaCatalogPort(Protocol)`: Typed port for loading static alpha factor catalogs without direct domain disk I/O.
+    - `load_catalog_dict(catalog_path: Optional[Path]) -> dict[str, object]` - *Load compiled alpha factor catalog payload.*
+    - `hydrate_factor_registry(catalog_path: Optional[Path]) -> int` - *Populate domain FactorRegistry from catalog storage and return loaded count.*
+  - `class GraphCheckpointPort(Protocol)`: Persistence-agnostic port for pruning and inspecting durable graph execution checkpoints.
+    - `async prune_checkpoints() -> int` - *Prune old durable graph checkpoints and return deleted count.*
+    - `async has_checkpoint(thread_id: str) -> bool` - *Return True if a persisted checkpoint exists for `thread_id`.*
+  - `class AuthAndMcpPort(Protocol)`: Canonical typed gateway for OAuth status, MCP calls, checkpoints, browser, LSP, HTTP, and catalogs.
+    - `get_auth_status(provider: str) -> AuthProviderStatus` - *Inspect OAuth authentication and expiry state for `provider`.*
+    - `list_authenticated_providers() -> list[str]` - *Return names of all currently authenticated OAuth providers.*
+    - `async invoke_mcp_tool(server_name: str, tool_name: str, arguments: Mapping[str, object]) -> McpToolInvocationResult` - *Execute a tool exposed by a configured external MCP server.*
+    - `async navigate_browser(session_id: str, url: str) -> BrowserPageResult` - *Navigate a managed headless browser session to `url` and capture text.*
+    - `async query_lsp(operation: str, file_path: Path) -> list[LspSymbolLocation]` - *Execute a language-server code intelligence query (`definition`, `references`, `symbols`).*
+    - `async fetch_public_url(url: str) -> HttpFetchResult` - *Perform an SSRF-validated outbound HTTP GET request.*
+    - `checkpoints() -> GraphCheckpointPort` - *Durable graph execution checkpoint maintenance port.*
+    - `alpha_catalog() -> AlphaCatalogPort` - *Static alpha factor catalog loader port.*
+
 #### `backtest_port.py` - *Domain port and pure record dataclasses for backtest data access and persistence.*
 - **Path**: [`src/monika/domain/ports/backtest_port.py`](src/monika/domain/ports/backtest_port.py)
 - **Classes**:
@@ -3650,6 +3675,39 @@
 - **Top-Level Functions**:
   - `register_benchmark_repository_port_factory(factory: Any) -> None`
   - `get_benchmark_repository_port(session: Any) -> Optional[BenchmarkRepositoryPort]`
+
+#### `broker_gateway_port.py` - *Canonical Domain Port #2: Broker Gateway Port.*
+- **Path**: [`src/monika/domain/ports/broker_gateway_port.py`](src/monika/domain/ports/broker_gateway_port.py)
+- **Classes**:
+  - `class BrokerHealthSnapshot`: Typed connectivity and watchdog health state for the active broker.
+  - `class BrokerClockSnapshot`: Typed broker clock offset relative to UTC.
+  - `class RateLimitVerdict`: Typed verdict from the broker order rate throttler.
+  - `class OrderFlowSnapshot`: Typed order-book / DOM snapshot for an instrument.
+  - `class BrokerClockPort(Protocol)`: Pure domain port resolving broker server UTC offset and canonical bar timestamps.
+    - `resolve_offset_seconds(settings: Optional[Mapping[str, object]]) -> int` - *Resolve broker server UTC offset in seconds.*
+    - `get_clock_snapshot(settings: Optional[Mapping[str, object]]) -> BrokerClockSnapshot` - *Return current UTC time alongside active broker offset.*
+  - `class BrokerHealthPort(Protocol)`: Pure domain port probing broker terminal connectivity and EA watchdog liveness.
+    - `async probe_health() -> BrokerHealthSnapshot` - *Probe broker connectivity and watchdog status.*
+    - `check_watchdog_alive(stale_threshold_seconds: Optional[float]) -> tuple[bool, int]` - *Return `(is_alive, age_seconds)` from the execution watchdog.*
+  - `class OrderIdempotencyPort(Protocol)`: Pure domain port guarding against duplicate broker order submissions.
+    - `generate_key() -> str` - *Compute deterministic idempotency key for an order intent.*
+    - `async acquire_lock(key: str, symbol: str, direction: str) -> tuple[bool, Optional[str]]` - *Acquire exclusive submission lock for `key`; returns `(acquired, rejection_reason)`.*
+    - `async mark_completed(key: str, ticket: int, metadata: Optional[Mapping[str, object]]) -> None` - *Record successful broker ticket completion for `key`.*
+    - `async mark_failed(key: str, error: str) -> None` - *Record terminal failure for `key`.*
+    - `async release_lock(key: str) -> None` - *Release an in-flight idempotency lock.*
+  - `class OrderRateThrottlerPort(Protocol)`: Pure domain port enforcing broker submission rate limits.
+    - `async acquire() -> RateLimitVerdict` - *Attempt to acquire a rate-limit token immediately.*
+    - `async wait_and_acquire() -> RateLimitVerdict` - *Wait up to `timeout` seconds for a rate-limit token.*
+  - `class OrderFlowPort(Protocol)`: Pure domain port reading broker depth-of-market / order-flow snapshots.
+    - `async fetch_snapshot(symbol: str) -> OrderFlowSnapshot` - *Fetch aggregated DOM / order-flow snapshot for `symbol`.*
+  - `class BrokerGatewayPort(Protocol)`: Canonical gateway resolving typed broker adapters, clock, health, idempotency, throttling, and order flow.
+    - `resolve_broker(settings: Mapping[str, object]) -> Optional[BrokerPort]` - *Resolve configured BrokerPort (Simulated, Live Terminal, Remote Gateway, or IBKR).*
+    - `create_simulated_broker() -> BrokerPort` - *Create an isolated simulated BrokerPort for paper trading or backtesting.*
+    - `clock() -> BrokerClockPort` - *Broker clock offset resolution port.*
+    - `health() -> BrokerHealthPort` - *Broker connectivity and watchdog health port.*
+    - `idempotency() -> OrderIdempotencyPort` - *Order submission idempotency guard port.*
+    - `throttler() -> OrderRateThrottlerPort` - *Broker API rate-limiting port.*
+    - `order_flow() -> OrderFlowPort` - *Depth-of-market / order-flow inspection port.*
 
 #### `delivery_ledger_port.py`
 - **Path**: [`src/monika/domain/ports/delivery_ledger_port.py`](src/monika/domain/ports/delivery_ledger_port.py)
@@ -3708,6 +3766,19 @@
   - `register_prompt_role_compiler(fn: Optional[PromptRoleCompilerFn]) -> None`
   - `get_prompt_role_compiler() -> Optional[PromptRoleCompilerFn]`
 
+#### `llm_runtime_port.py` - *Canonical Domain Port #6: LLM Runtime I/O Port.*
+- **Path**: [`src/monika/domain/ports/llm_runtime_port.py`](src/monika/domain/ports/llm_runtime_port.py)
+- **Classes**:
+  - `class EmbeddingVector`: Typed dense vector embedding returned by an external embedding model.
+  - `class CreditBalanceReport`: Typed snapshot of live LLM provider credit balances and quota health.
+  - `class CondensedObservation`: Typed result of condensing and optionally spilling a large tool output.
+  - `class ContextUsageSnapshot`: Typed active context window utilization metrics.
+  - `class LlmRuntimePort(Protocol)`: Canonical typed gateway for remote embeddings, quota checks, spill condensation, and context tracking.
+    - `async generate_embedding(text: str) -> Optional[EmbeddingVector]` - *Generate a dense vector embedding via remote embedding API.*
+    - `async get_credit_balance_report() -> CreditBalanceReport` - *Query external provider APIs for remaining credit/quota status.*
+    - `async condense_tool_observation(tool_name: str, raw_output: str) -> CondensedObservation` - *Condense a large tool observation, spilling full payload to storage when needed.*
+    - `get_context_usage() -> ContextUsageSnapshot` - *Return active context token utilization and cache-hit metrics.*
+
 #### `macro_data_port.py` - *Domain port for macroeconomic, sentiment, calendar, and brief data queries.*
 - **Path**: [`src/monika/domain/ports/macro_data_port.py`](src/monika/domain/ports/macro_data_port.py)
 - **Classes**:
@@ -3754,6 +3825,23 @@
     - `async get_quote(symbol: str) -> Optional[Dict[str, Any]]` - *Fetch current quote for a symbol.*
     - `async get_bars(symbol: str, timeframe: str, count: int) -> Any` - *Retrieve historical OHLCV price bars.*
     - `async get_order_book(symbol: str) -> Dict[str, Any]` - *Retrieve current order book depth / market liquidity.*
+
+#### `market_data_feed_port.py` - *Canonical Domain Port #3: Market Data Feed & External Ingestion Port.*
+- **Path**: [`src/monika/domain/ports/market_data_feed_port.py`](src/monika/domain/ports/market_data_feed_port.py)
+- **Classes**:
+  - `class WebSearchResult`: Single normalized web or academic search hit.
+  - `class WebDocumentSnapshot`: Normalized content extracted from a remote web URL.
+  - `class PredictionMarketSnapshot`: Normalized prediction market macro probability contract.
+  - `class FeedCircuitSnapshot`: Health and trip state of an external data feed circuit breaker.
+  - `class MarketDataFeedPort(Protocol)`: Canonical typed gateway for external web, research, prediction-market, and feed-health I/O.
+    - `async search_web(query: str) -> list[WebSearchResult]` - *Execute a web search and return normalized hits.*
+    - `async read_web_url(url: str) -> WebDocumentSnapshot` - *Fetch and extract readable text from `url` under SSRF protections.*
+    - `async search_academic(query: str) -> list[WebSearchResult]` - *Search academic preprints/papers and return normalized hits.*
+    - `async fetch_prediction_markets() -> list[PredictionMarketSnapshot]` - *Fetch active macro prediction market probability contracts.*
+    - `check_feed_circuit(feed_name: str) -> FeedCircuitSnapshot` - *Inspect staleness and circuit-breaker trip status for `feed_name`.*
+    - `record_feed_heartbeat(feed_name: str) -> None` - *Record a fresh heartbeat for `feed_name` on the feed circuit breaker.*
+    - `trip_feed_circuit(feed_name: str, reason: str) -> bool` - *Trip the circuit breaker for `feed_name`.*
+    - `reap_stale_scraper_profiles() -> int` - *Remove expired ephemeral browser scraper profiles and return deleted count.*
 
 #### `mcp.py` - *Domain-level ports decoupling infrastructure/mcp from application tool registries, guardrails, and handlers.*
 - **Path**: [`src/monika/domain/ports/mcp.py`](src/monika/domain/ports/mcp.py)
@@ -3821,6 +3909,32 @@
   - `register_memory_store_port_factory(factory: Any) -> None`
   - `get_memory_store_port(session: Any) -> Optional[MemoryStorePort]`
 
+#### `model_provider_port.py` - *Canonical Domain Port #5: Model Provider & LLM Client Gateway Port.*
+- **Path**: [`src/monika/domain/ports/model_provider_port.py`](src/monika/domain/ports/model_provider_port.py)
+- **Classes**:
+  - `class ModelCapabilitySpec`: Typed context window, output ceiling, and feature capabilities for a model.
+  - `class StructuredGenerationResult`: Typed result of structured JSON LLM generation with automatic validation/repair.
+  - `class ModelProviderGatewayPort(Protocol)`: Canonical typed gateway for resolving LlmPort clients, capabilities, and structured generation.
+    - `resolve_client_for_role(task_role: str, settings: Optional[Mapping[str, object]]) -> LlmPort` - *Resolve configured LlmPort client for a logical task role.*
+    - `resolve_client_with_fallback(task_role: str, settings: Optional[Mapping[str, object]]) -> LlmPort` - *Resolve task client with deterministic tier fallback.*
+    - `create_client(provider: str, model: str, settings: Optional[Mapping[str, object]]) -> LlmPort` - *Instantiate an LlmPort client for an explicit provider and model.*
+    - `get_model_capabilities(model: str) -> ModelCapabilitySpec` - *Return typed capability limits for `model`.*
+    - `list_candidate_models(settings: Optional[Mapping[str, object]]) -> list[str]` - *Return ordered runtime candidate model identifiers.*
+    - `async generate_structured_with_repair(task_role: str, prompt: str) -> StructuredGenerationResult` - *Invoke an LLM role client and return validated/repaired JSON structure.*
+
+#### `notification_port.py` - *Canonical Domain Port #4: Notification & Outbound Alerting Port.*
+- **Path**: [`src/monika/domain/ports/notification_port.py`](src/monika/domain/ports/notification_port.py)
+- **Classes**:
+  - `class NotificationDeliveryResult`: Typed outcome of an outbound notification dispatch.
+  - `class NotificationPort(Protocol)`: Canonical typed gateway for outbound operator notifications and alert outbox flushing.
+    - `notifier() -> NotifierPort` - *Underlying pure NotifierPort transport.*
+    - `async send_info(message: str) -> NotificationDeliveryResult` - *Send an informational notification.*
+    - `async send_warning(message: str) -> NotificationDeliveryResult` - *Send a warning notification.*
+    - `async send_critical(message: str) -> NotificationDeliveryResult` - *Send a critical emergency alert.*
+    - `async send_proposal(message: str) -> NotificationDeliveryResult` - *Send a trade proposal notification with optional approval reference.*
+    - `async send_cycle_summary(summary: Mapping[str, object]) -> NotificationDeliveryResult` - *Dispatch a structured cycle summary report.*
+    - `async flush_outbox() -> int` - *Flush queued persistent outbox alerts and return delivered count.*
+
 #### `notifier.py` - *Domain Notifier Port.*
 - **Path**: [`src/monika/domain/ports/notifier.py`](src/monika/domain/ports/notifier.py)
 - **Classes**:
@@ -3832,6 +3946,39 @@
 - **Top-Level Functions**:
   - `register_notifier_factory(factory: Any) -> None`
   - `get_notifier() -> Optional[NotifierPort]`
+
+#### `persistence_port.py` - *Canonical Domain Port #1: Persistence & Unit-of-Work Gateway Port.*
+- **Path**: [`src/monika/domain/ports/persistence_port.py`](src/monika/domain/ports/persistence_port.py)
+- **Classes**:
+  - `class DatabaseHealthStatus`: Typed connectivity and engine health snapshot.
+  - `class BackupOutcome`: Typed outcome of an automated or manual database backup.
+  - `class CleanupSummary`: Typed summary of database retention and maintenance cleanup.
+  - `class PersistedEventRecord`: Immutable domain event record returned from the event store.
+  - `class UnitOfWorkFactoryPort(Protocol)`: Typed factory creating transactional UnitOfWorkPort scopes.
+    - `create() -> UnitOfWorkPort` - *Create a new UnitOfWorkPort scope.*
+  - `class DatabaseMaintenancePort(Protocol)`: Typed port for database lifecycle, health checks, backups, retention, and memory compaction.
+    - `async initialize() -> None` - *Initialize persistence schema and connection pools.*
+    - `async close() -> None` - *Gracefully close database pools and release file handles.*
+    - `async check_health() -> DatabaseHealthStatus` - *Probe active database connectivity and report backend type.*
+    - `async compact_memory(db_path: Optional[Path]) -> bool` - *Release cached embedded-database page memory off the event loop.*
+    - `async create_backup(settings: Optional[Mapping[str, object]]) -> BackupOutcome` - *Execute a database backup and return its typed outcome.*
+    - `async run_retention_cleanup(settings: Optional[Mapping[str, object]]) -> CleanupSummary` - *Apply data retention policies and post-cleanup maintenance.*
+  - `class EventStorePort(Protocol)`: Typed append-only trading event store port.
+    - `async emit_event(event_type: str, payload: Mapping[str, object]) -> str` - *Append an immutable event and return its generated event ID.*
+    - `async get_event_chain(correlation_id: str) -> list[PersistedEventRecord]` - *Return chronologically ordered events sharing `correlation_id`.*
+  - `class CostTrackingPort(Protocol)`: Typed port for LLM budget pause state and rolling cost telemetry.
+    - `async is_budget_paused(settings: Optional[Mapping[str, object]]) -> bool` - *Return True if the specified LLM cost bucket is currently paused.*
+    - `async clear_budget_pause() -> None` - *Clear budget pause flags for one or all cost buckets.*
+    - `async get_rolling_7day_cost() -> dict[str, object]` - *Return rolling 7-day LLM spend breakdown.*
+  - `class WebhookNonceStorePort(Protocol)`: Typed durable anti-replay nonce store port.
+    - `check_and_record(nonce: str, now: float, cutoff: float) -> bool` - *Return True and record `nonce` if unseen since `cutoff`; False on replay.*
+  - `class PersistencePort(Protocol)`: Canonical persistence gateway coordinating UnitOfWork, locks, maintenance, events, and costs.
+    - `unit_of_work() -> UnitOfWorkPort` - *Create a transactional UnitOfWorkPort without exposing database sessions.*
+    - `advisory_lock(key: str) -> AsyncContextManager[bool]` - *Acquire a named transactional advisory lock asynchronously.*
+    - `maintenance() -> DatabaseMaintenancePort` - *Database lifecycle, health probe, backup, cleanup, and memory compaction port.*
+    - `events() -> EventStorePort` - *Append-only trading event store port.*
+    - `costs() -> CostTrackingPort` - *LLM spend and budget pause tracking port.*
+    - `open_webhook_nonce_store(db_path: Path) -> WebhookNonceStorePort` - *Open a durable webhook replay nonce store bound to `db_path`.*
 
 #### `repository.py` - *Domain Repository Ports & Protocols.*
 - **Path**: [`src/monika/domain/ports/repository.py`](src/monika/domain/ports/repository.py)
@@ -4112,12 +4259,31 @@
     - `async run_python_code(code: str, timeout_seconds: float, session_id: Optional[str]) -> Any` - *Execute Python code inside the sandbox.*
     - `async aclose() -> None` - *Asynchronously close sandbox resources.*
 
+#### `sandbox_storage_port.py` - *Canonical Domain Port #7: Sandbox, Artifact Storage, Audit Ledger & Neural ML Port.*
+- **Path**: [`src/monika/domain/ports/sandbox_storage_port.py`](src/monika/domain/ports/sandbox_storage_port.py)
+- **Classes**:
+  - `class SpillArtifactRecord`: Immutable pointer to an artifact persisted in the spill store.
+  - `class JournalWriteResult`: Typed outcome of writing a trade journal entry to the operator workspace.
+  - `class AuditChainIntegrity`: Typed verification result for the cryptographic audit ledger chain.
+  - `class NeuralForecastSummary`: Typed forecast output from the neural time-series forecasting engine.
+  - `class SandboxAndStoragePort(Protocol)`: Canonical typed gateway for sandboxes, spill storage, trade journaling, audit chain, and ML sidecars.
+    - `create_container_sandbox() -> ContainerSandboxPort` - *Instantiate a hardened container sandbox adhering to ContainerSandboxPort.*
+    - `save_spill_text(session_id: str, tool_name: str, content: str) -> SpillArtifactRecord` - *Persist redacted tool output text and return an immutable SpillArtifactRecord.*
+    - `load_spill_text(artifact_id_or_path: str) -> Optional[str]` - *Read previously spilled artifact text by ID or path.*
+    - `cleanup_expired_spills() -> int` - *Prune expired spill artifacts and return removed count.*
+    - `record_trade_journal(trade_data: Mapping[str, object]) -> JournalWriteResult` - *Write a trade summary to the configured workspace journal files.*
+    - `async append_audit_record(action: str, payload: Mapping[str, object]) -> str` - *Append a tamper-evident record to the cryptographic audit ledger and return its hash.*
+    - `verify_audit_chain() -> AuditChainIntegrity` - *Verify cryptographic hash-chain integrity of the audit ledger.*
+    - `is_neural_forecast_sidecar_healthy() -> bool` - *Check whether the neural forecasting sidecar process is reachable.*
+    - `async compute_neural_forecast(symbol: str, timeframe: str, values: Sequence[float]) -> NeuralForecastSummary` - *Compute statistical/neural quantile forecast for `values`.*
+
 #### `unit_of_work.py` - *Domain Unit of Work Port.*
 - **Path**: [`src/monika/domain/ports/unit_of_work.py`](src/monika/domain/ports/unit_of_work.py)
 - **Classes**:
   - `class UnitOfWorkPort(Protocol)`: Asynchronous Unit of Work interface guaranteeing atomic business transactions.
     - `async commit() -> None` - *Commit all pending database changes within this unit of work.*
     - `async rollback() -> None` - *Rollback all pending changes within this unit of work.*
+    - `nested() -> AsyncContextManager[object]` - *Enter an isolated savepoint / nested transaction context.*
     - `positions() -> PositionRepositoryPort` - *Position and order domain repository.*
     - `trade_proposals() -> TradeProposalRepositoryPort` - *Trade proposals, triggers, and signals repository.*
     - `system_config() -> SystemConfigRepositoryPort` - *System configurations and safety flags repository.*
@@ -4470,6 +4636,7 @@
   - `clear_kill_switch_and_estop() -> None`
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
   - `ensure_infra_ports_registered(settings: dict | None) -> None`: Wire domain ports for infrastructure/llm, providers, and mcp idempotently.
+  - `register_canonical_ports_in_container(container: Any) -> None`: Wire all 8 strongly-typed Canonical Domain Ports into `ServiceContainer` (zero global singletons).
   - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently.
   - `register_interface_overrides_builder(builder: Callable[..., dict[str, Any]]) -> None`: Register presentation-layer interface overrides factory without creating upward imports.
   - `get_registered_interface_overrides() -> dict[str, Any]`: Build interface overrides if registered, defaulting cleanly to dry_run flag.
@@ -11229,6 +11396,157 @@
 #### `__init__.py` - *Monika Infrastructure Layer.*
 - **Path**: [`src/monika/infrastructure/__init__.py`](src/monika/infrastructure/__init__.py)
 
+### Folder: `src/monika/infrastructure/adapters` <a id="folder-srcmonikainfrastructureadapters"></a>
+
+#### `__init__.py` - *Concrete Infrastructure Adapters implementing the 8 Canonical Domain Ports.*
+- **Path**: [`src/monika/infrastructure/adapters/__init__.py`](src/monika/infrastructure/adapters/__init__.py)
+
+#### `auth_mcp_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #8 (AuthAndMcpPort).*
+- **Path**: [`src/monika/infrastructure/adapters/auth_mcp_adapter.py`](src/monika/infrastructure/adapters/auth_mcp_adapter.py)
+- **Classes**:
+  - `class FileAlphaCatalogAdapter(AlphaCatalogPort)`: Concrete AlphaCatalogPort wrapping AlphaCatalogLoader without exposing disk I/O to domain.
+    - `load_catalog_dict(catalog_path: Optional[Path]) -> dict[str, object]`
+    - `hydrate_factor_registry(catalog_path: Optional[Path]) -> int`
+  - `class DurableGraphCheckpointAdapter(GraphCheckpointPort)`: Concrete GraphCheckpointPort encapsulating durable SQLite graph checkpoint persistence.
+    - `__init__(saver: Optional[SqliteCheckpointSaver]) -> None`
+    - `async prune_checkpoints() -> int`
+    - `async has_checkpoint(thread_id: str) -> bool`
+  - `class InfrastructureAuthMcpAdapter(AuthAndMcpPort)`: Concrete typed AuthAndMcpPort wrapping OAuth store, MCP, checkpoints, browser, LSP, HTTP, and catalogs.
+    - `__init__() -> None`
+    - `get_auth_status(provider: str) -> AuthProviderStatus`
+    - `list_authenticated_providers() -> list[str]`
+    - `async invoke_mcp_tool(server_name: str, tool_name: str, arguments: Mapping[str, object]) -> McpToolInvocationResult`
+    - `async navigate_browser(session_id: str, url: str) -> BrowserPageResult`
+    - `async query_lsp(operation: str, file_path: Path) -> list[LspSymbolLocation]`
+    - `async fetch_public_url(url: str) -> HttpFetchResult`
+    - `checkpoints() -> GraphCheckpointPort`
+    - `alpha_catalog() -> AlphaCatalogPort`
+
+#### `broker_gateway_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #2 (BrokerGatewayPort).*
+- **Path**: [`src/monika/infrastructure/adapters/broker_gateway_adapter.py`](src/monika/infrastructure/adapters/broker_gateway_adapter.py)
+- **Classes**:
+  - `class InfrastructureBrokerClockAdapter(BrokerClockPort)`: Concrete BrokerClockPort delegating to BrokerTimeResolver.
+    - `resolve_offset_seconds(settings: Optional[Mapping[str, object]]) -> int`
+    - `get_clock_snapshot(settings: Optional[Mapping[str, object]]) -> BrokerClockSnapshot`
+  - `class InfrastructureBrokerHealthAdapter(BrokerHealthPort)`: Concrete BrokerHealthPort probing terminal availability and EA watchdog liveness.
+    - `__init__(heartbeat_manager: Optional[HeartbeatManager]) -> None`
+    - `async probe_health() -> BrokerHealthSnapshot`
+    - `check_watchdog_alive(stale_threshold_seconds: Optional[float]) -> tuple[bool, int]`
+  - `class InfrastructureOrderIdempotencyAdapter(OrderIdempotencyPort)`: Concrete OrderIdempotencyPort wrapping IdempotencyGuard.
+    - `__init__(guard: Optional[IdempotencyGuard]) -> None`
+    - `generate_key() -> str`
+    - `async acquire_lock(key: str, symbol: str, direction: str) -> tuple[bool, Optional[str]]`
+    - `async mark_completed(key: str, ticket: int, metadata: Optional[Mapping[str, object]]) -> None`
+    - `async mark_failed(key: str, error: str) -> None`
+    - `async release_lock(key: str) -> None`
+  - `class InfrastructureOrderRateThrottlerAdapter(OrderRateThrottlerPort)`: Concrete OrderRateThrottlerPort wrapping RateThrottler.
+    - `__init__(throttler: Optional[RateThrottler]) -> None`
+    - `async acquire() -> RateLimitVerdict`
+    - `async wait_and_acquire() -> RateLimitVerdict`
+  - `class InfrastructureOrderFlowAdapter(OrderFlowPort)`: Concrete OrderFlowPort wrapping broker depth-of-market reads.
+    - `__init__(dom_adapter: Optional[Mt5OrderFlowAdapter]) -> None`
+    - `async fetch_snapshot(symbol: str) -> OrderFlowSnapshot`
+  - `class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort)`: Concrete BrokerGatewayPort encapsulating all broker adapters and supporting infrastructure.
+    - `__init__() -> None`
+    - `resolve_broker(settings: Mapping[str, object]) -> Optional[BrokerPort]`
+    - `create_simulated_broker() -> BrokerPort`
+    - `clock() -> BrokerClockPort`
+    - `health() -> BrokerHealthPort`
+    - `idempotency() -> OrderIdempotencyPort`
+    - `throttler() -> OrderRateThrottlerPort`
+    - `order_flow() -> OrderFlowPort`
+
+#### `llm_runtime_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #6 (LlmRuntimePort).*
+- **Path**: [`src/monika/infrastructure/adapters/llm_runtime_adapter.py`](src/monika/infrastructure/adapters/llm_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureLlmRuntimeAdapter(LlmRuntimePort)`: Concrete typed LlmRuntimePort wrapping remote embeddings, quota checks, spill condensation, and context tracking.
+    - `__init__(context_tracker: Optional[ContextTracker]) -> None`
+    - `async generate_embedding(text: str) -> Optional[EmbeddingVector]`
+    - `async get_credit_balance_report() -> CreditBalanceReport`
+    - `async condense_tool_observation(tool_name: str, raw_output: str) -> CondensedObservation`
+    - `get_context_usage() -> ContextUsageSnapshot`
+
+#### `market_data_feed_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #3 (MarketDataFeedPort).*
+- **Path**: [`src/monika/infrastructure/adapters/market_data_feed_adapter.py`](src/monika/infrastructure/adapters/market_data_feed_adapter.py)
+- **Classes**:
+  - `class InfrastructureMarketDataFeedAdapter(MarketDataFeedPort)`: Concrete typed MarketDataFeedPort wrapping web search, web reader, academic, prediction markets, and feed breaker.
+    - `__init__() -> None`
+    - `async search_web(query: str) -> list[WebSearchResult]`
+    - `async read_web_url(url: str) -> WebDocumentSnapshot`
+    - `async search_academic(query: str) -> list[WebSearchResult]`
+    - `async fetch_prediction_markets() -> list[PredictionMarketSnapshot]`
+    - `check_feed_circuit(feed_name: str) -> FeedCircuitSnapshot`
+    - `record_feed_heartbeat(feed_name: str) -> None`
+    - `trip_feed_circuit(feed_name: str, reason: str) -> bool`
+    - `reap_stale_scraper_profiles() -> int`
+
+#### `model_provider_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #5 (ModelProviderGatewayPort).*
+- **Path**: [`src/monika/infrastructure/adapters/model_provider_adapter.py`](src/monika/infrastructure/adapters/model_provider_adapter.py)
+- **Classes**:
+  - `class InfrastructureModelProviderAdapter(ModelProviderGatewayPort)`: Concrete typed ModelProviderGatewayPort bridging LLM factory, capabilities, and structured repair.
+    - `resolve_client_for_role(task_role: str, settings: Optional[Mapping[str, object]]) -> LlmPort`
+    - `resolve_client_with_fallback(task_role: str, settings: Optional[Mapping[str, object]]) -> LlmPort`
+    - `create_client(provider: str, model: str, settings: Optional[Mapping[str, object]]) -> LlmPort`
+    - `get_model_capabilities(model: str) -> ModelCapabilitySpec`
+    - `list_candidate_models(settings: Optional[Mapping[str, object]]) -> list[str]`
+    - `async generate_structured_with_repair(task_role: str, prompt: str) -> StructuredGenerationResult`
+
+#### `notification_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #4 (NotificationPort).*
+- **Path**: [`src/monika/infrastructure/adapters/notification_adapter.py`](src/monika/infrastructure/adapters/notification_adapter.py)
+- **Classes**:
+  - `class InfrastructureNotificationAdapter(NotificationPort)`: Concrete typed NotificationPort delegating to AgentNotifier.
+    - `__init__(notifier: Optional[AgentNotifier]) -> None`
+    - `notifier() -> NotifierPort`
+    - `async send_info(message: str) -> NotificationDeliveryResult`
+    - `async send_warning(message: str) -> NotificationDeliveryResult`
+    - `async send_critical(message: str) -> NotificationDeliveryResult`
+    - `async send_proposal(message: str) -> NotificationDeliveryResult`
+    - `async send_cycle_summary(summary: Mapping[str, object]) -> NotificationDeliveryResult`
+    - `async flush_outbox() -> int`
+
+#### `persistence_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #1 (Persistence & UnitOfWork).*
+- **Path**: [`src/monika/infrastructure/adapters/persistence_adapter.py`](src/monika/infrastructure/adapters/persistence_adapter.py)
+- **Classes**:
+  - `class SqlAlchemyUnitOfWorkFactory(UnitOfWorkFactoryPort)`: Typed factory instantiating SqlAlchemyUnitOfWork scopes.
+    - `create() -> UnitOfWorkPort`
+  - `class SqlAlchemyDatabaseMaintenanceAdapter(DatabaseMaintenancePort)`: Concrete DatabaseMaintenancePort wrapping lifecycle, connectivity, backup, retention, and WAL shrink.
+    - `async initialize() -> None`
+    - `async close() -> None`
+    - `async check_health() -> DatabaseHealthStatus`
+    - `async compact_memory(db_path: Optional[Path]) -> bool`
+    - `async create_backup(settings: Optional[Mapping[str, object]]) -> BackupOutcome`
+    - `async run_retention_cleanup(settings: Optional[Mapping[str, object]]) -> CleanupSummary`
+  - `class SqlAlchemyEventStoreAdapter(EventStorePort)`: Concrete EventStorePort encapsulating session handling around TradingEventStore.
+    - `async emit_event(event_type: str, payload: Mapping[str, object]) -> str`
+    - `async get_event_chain(correlation_id: str) -> list[PersistedEventRecord]`
+  - `class SqlAlchemyCostTrackingAdapter(CostTrackingPort)`: Concrete CostTrackingPort encapsulating session handling around CostTracker.
+    - `async is_budget_paused(settings: Optional[Mapping[str, object]]) -> bool`
+    - `async clear_budget_pause() -> None`
+    - `async get_rolling_7day_cost() -> dict[str, object]`
+  - `class SqlAlchemyPersistenceAdapter(PersistencePort)`: Concrete PersistencePort encapsulating all SQLAlchemy sessions, locks, and repositories.
+    - `__init__() -> None`
+    - `unit_of_work() -> UnitOfWorkPort`
+    - `advisory_lock(key: str) -> AsyncContextManager[bool]`
+    - `maintenance() -> DatabaseMaintenancePort`
+    - `events() -> EventStorePort`
+    - `costs() -> CostTrackingPort`
+    - `open_webhook_nonce_store(db_path: Path) -> WebhookNonceStorePort`
+
+#### `sandbox_storage_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #7 (SandboxAndStoragePort).*
+- **Path**: [`src/monika/infrastructure/adapters/sandbox_storage_adapter.py`](src/monika/infrastructure/adapters/sandbox_storage_adapter.py)
+- **Classes**:
+  - `class InfrastructureSandboxStorageAdapter(SandboxAndStoragePort)`: Concrete typed SandboxAndStoragePort wrapping Docker sandbox, SpillStore, Journal, AuditLedger, and TimesFM.
+    - `__init__() -> None`
+    - `create_container_sandbox() -> ContainerSandboxPort`
+    - `save_spill_text(session_id: str, tool_name: str, content: str) -> SpillArtifactRecord`
+    - `load_spill_text(artifact_id_or_path: str) -> Optional[str]`
+    - `cleanup_expired_spills() -> int`
+    - `record_trade_journal(trade_data: Mapping[str, object]) -> JournalWriteResult`
+    - `async append_audit_record(action: str, payload: Mapping[str, object]) -> str`
+    - `verify_audit_chain() -> AuditChainIntegrity`
+    - `is_neural_forecast_sidecar_healthy() -> bool`
+    - `async compute_neural_forecast(symbol: str, timeframe: str, values: Sequence[float]) -> NeuralForecastSummary`
+
 ### Folder: `src/monika/infrastructure/auth` <a id="folder-srcmonikainfrastructureauth"></a>
 
 #### `__init__.py` - *OAuth and Subscription Credential Management for Monika Trading Agent.*
@@ -11789,49 +12107,17 @@
 
 ### Folder: `src/monika/infrastructure/credentials/taxonomy` <a id="folder-srcmonikainfrastructurecredentialstaxonomy"></a>
 
-#### `__init__.py` - *Modular error taxonomy package for credential failover, harness routing, and trading recovery.*
+#### `__init__.py` - *Backward-compatible re-export facade delegating to `monika.core.errors.taxonomy`.*
 - **Path**: [`src/monika/infrastructure/credentials/taxonomy/__init__.py`](src/monika/infrastructure/credentials/taxonomy/__init__.py)
 
-#### `classifier.py` - *Unified LLM & trading domain error classification engine.*
+#### `classifier.py` - *Backward-compatible re-export facade delegating to `monika.core.errors.taxonomy.classifier`.*
 - **Path**: [`src/monika/infrastructure/credentials/taxonomy/classifier.py`](src/monika/infrastructure/credentials/taxonomy/classifier.py)
-- **Classes**:
-  - `class ErrorClassifier`: Unified error classifier diagnosing LLM provider exceptions & trading domain anomalies.
-    - `classify(exc: Exception, response: Optional[dict]) -> ClassifiedError`
-    - `classify_trading_error(exc_or_code: Union[Exception, int, str], context: Optional[dict]) -> ClassifiedError` - *Dedicated classifier for MT5 return codes and execution exceptions.*
-    - `classify_response(response: dict) -> Optional[ClassifiedError]` - *Classify issues from a successful but problematic response.*
 
-#### `models.py` - *Error category, recovery action, classified error models, and payload sanitizers.*
+#### `models.py` - *Backward-compatible re-export facade delegating to `monika.core.errors.taxonomy.models`.*
 - **Path**: [`src/monika/infrastructure/credentials/taxonomy/models.py`](src/monika/infrastructure/credentials/taxonomy/models.py)
-- **Classes**:
-  - `class ErrorCategory(str, Enum)`: Broad error category for harness routing, maintaining 100% backward compatibility.
-  - `class RecoveryAction(str, Enum)`: Actionable mitigation policy assigned by the classifier.
-  - `class ClassifiedError`: Classified error token providing prescriptive recovery instructions.
-    - `__init__(category: Optional[ErrorCategory], recovery: Optional[RecoveryAction], message: str, ...)`
-    - `retryable() -> bool` - *Whether this error allows any retry attempt.*
-    - `should_compress() -> bool`
-    - `should_rotate_cred() -> bool`
-    - `should_rotate_credential() -> bool`
-    - `should_fallback_model() -> bool`
-    - `should_fallback() -> bool`
-    - `is_trading_domain() -> bool`
-    - `cooldown_seconds() -> float`
-- **Top-Level Functions**:
-  - `sanitize_unicode_surrogates(data: Any) -> Any`: Strip illegal isolated Unicode surrogate pairs (U+D800 to U+DFFF) to prevent JSON serialization errors.
-  - `fallback_multimodal_to_text(messages: List[dict]) -> List[dict]`: Graceful multimodal fallback: If image/chart payload fails or exceeds size limit,
 
-#### `reasons.py` - *Failover reason enum and deterministic domain/no-failover policy sets.*
+#### `reasons.py` - *Backward-compatible re-export facade delegating to `monika.core.errors.taxonomy.reasons`.*
 - **Path**: [`src/monika/infrastructure/credentials/taxonomy/reasons.py`](src/monika/infrastructure/credentials/taxonomy/reasons.py)
-- **Classes**:
-  - `class FailoverReason(str, Enum)`: Granular reason for provider failover or trading system recovery.
-    - `is_trading_domain() -> bool` - *Check if error originates from trading domain / broker layer.*
-    - `should_failover() -> bool` - *Whether this error warrants trying a different LLM model.*
-    - `can_failover(is_hot_path: bool) -> bool` - *Whether this error warrants trying a different model, accounting for hot-path zero-downtime urgency.*
-    - `should_compress() -> bool` - *Whether to compact context instead of failover.*
-    - `is_output_cap() -> bool`
-    - `is_completion_ceiling() -> bool`
-    - `is_hard_quota_exhausted() -> bool`
-    - `backoff_seconds() -> float`
-    - `max_retries() -> int`
 
 ### Folder: `src/monika/infrastructure/data_ingestion` <a id="folder-srcmonikainfrastructuredataingestion"></a>
 
@@ -12291,15 +12577,8 @@
     - `get_spreads_sync() -> Dict[str, Any]` - *Synchronous wrapper around get_spreads().*
     - `async get_spreads(session: Optional[Any]) -> Dict[str, Any]` - *Asynchronously calculates macro yield spreads across core FX pairs.*
 
-#### `validators.py` - *Market Data & OHLCV Validation Engine.*
+#### `validators.py` - *Backward-compatible re-export facade delegating to `monika.domain.market.feed_validators`.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/validators.py`](src/monika/infrastructure/data_ingestion/sources/validators.py)
-- **Classes**:
-  - `class NoMarketDataError(Exception)`: Raised when market data is completely absent or empty.
-  - `class StaleDataError(Exception)`: Raised when market data exceeds the maximum permissible staleness.
-  - `class NonMonotonicDataError(Exception)`: Raised when OHLCV time series is not chronologically ordered.
-- **Top-Level Functions**:
-  - `validate_ohlcv_freshness(data: List[Dict[str, Any]], symbol: str, reference_date: Optional[datetime], ...) -> List[Dict[str, Any]]`: Validates:
-  - `is_intraday_cache_expired(last_cached_at: Union[datetime, str, int, float], ttl_seconds: int, now: Optional[datetime]) -> bool`: Checks whether intraday candle cache is expired based on TTL.
 
 #### `vix_mt5.py` - *MetaTrader 5 Real-Time VIX CFD Fetcher (Tier 0).*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/vix_mt5.py`](src/monika/infrastructure/data_ingestion/sources/vix_mt5.py)
@@ -13165,7 +13444,7 @@
     - `paper_trades() -> PaperTradeRepositoryPort` - *Simulated paper trade records repository.*
     - `market_data() -> MarketDataRepositoryPort` - *Market data, OHLCV bars, and rate indicators repository.*
     - `user_preferences() -> SqlAlchemyUserPreferenceRepository` - *User persistent preferences and chart workspaces repository.*
-    - `async nested()` - *Savepoint / nested transaction context manager.*
+    - `async nested() -> AsyncIterator[object]` - *Savepoint / nested transaction context manager.*
     - `async commit() -> None` - *Commit all pending database changes within this unit of work.*
     - `async rollback() -> None` - *Rollback all pending database changes within this unit of work.*
 
@@ -13223,21 +13502,8 @@
   - `clamp_thinking_budget_to_answer_room(budget: int, max_tokens: int, min_answer_tokens: int, ...) -> int`: Clamps thinking token budget so it never starves max_tokens of answer completion headroom.
   - `resolve_turn_thinking_budget(turn: int, called_tools: Optional[Any], base_thinking: Union[str, int, None], ...) -> int`: Computes turn-phase cognitive routing budget for agentic cycles:
 
-#### `cache_breakpoint_manager.py` - *Cache Breakpoint Manager — Optimizes Anthropic / Gemini Prompt Caching.*
+#### `cache_breakpoint_manager.py` - *Backward-compatible re-export facade delegating to `monika.core.llm.cache_breakpoint_manager`.*
 - **Path**: [`src/monika/infrastructure/llm/cache_breakpoint_manager.py`](src/monika/infrastructure/llm/cache_breakpoint_manager.py)
-- **Classes**:
-  - `class CacheBreakpointManager`: Manages explicit Anthropic cache_control breakpoints (up to 4 per request).
-    - `get_canonical_debate_system_prompt(include_discipline: bool) -> str` - *Returns the byte-identical canonical debate system prompt shared across all debate and risk personas.*
-    - `build_shared_debate_user_message(fact_sheet: Any, original_context: Any, append_ledger: Optional[Dict[str, Any]], ...) -> str` - *Constructs a three-segment debate user message designed for prefix-cache sharing:*
-    - `compute_disjoint_cache_metrics(uncached_input_tokens: int, cache_read_tokens: int, cache_write_tokens: int, ...) -> Dict[str, float | int]` - *Computes accurate disjoint KV prompt cache metrics:*
-    - `get_min_cacheable_chars(model_name: Optional[str]) -> int` - *Returns required minimum characters for Anthropic / Gemini / provider prompt caching.*
-    - `is_small_roles_anchor_enabled(settings: Optional[Dict[str, Any]], task_role: Optional[str]) -> bool` - *Check whether small_roles_anchor padding is enabled for task_role under settings.*
-    - `should_inject_anchor(model_name: Optional[str], provider_name: Optional[str], current_prompt_chars: int, ...) -> bool` - *Determines whether CANONICAL_TIER0_ANCHOR should be injected.*
-    - `pad_system_prompt_to_threshold(system_prompt: str, model_name: Optional[str], provider_name: Optional[str], ...) -> str` - *Pads system prompts with canonical invariant rules or shared model anchor for small roles.*
-    - `wrap_system_tiers(tier1_immutable: str, tier2_session_stable: str, tier3_cycle_stable: str, ...) -> List[Dict[str, Any]]` - *Wraps system prompt tiers into structured Anthropic content blocks with cache_control.*
-    - `find_completed_transaction_endpoints(messages: List[Dict[str, Any]]) -> List[int]` - *Finds the message indices that represent the clean end of a completed tool transaction.*
-    - `apply_to_messages(messages: List[Dict[str, Any]], max_message_breakpoints: int, checkpoint_turn_index: Optional[int], ...) -> List[Dict[str, Any]]` - *Applies sliding cache breakpoints to the endpoints of the last completed tool transactions.*
-    - `wrap_classify_json(system_prompt: Optional[str], tool_schema: Optional[Dict[str, Any]], pad_to_cache_threshold: bool) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]` - *Wraps system prompt and single tool schema into structured Anthropic blocks with cache_control.*
 
 #### `cache_miss_detector.py` - *Cache Miss Detector — identifies prompt cache misses and calculates financial waste.*
 - **Path**: [`src/monika/infrastructure/llm/cache_miss_detector.py`](src/monika/infrastructure/llm/cache_miss_detector.py)
@@ -13267,10 +13533,8 @@
   - `is_replayable(model_name: str, thinking_enabled: bool, adaptive_thinking: bool) -> bool`: Determines whether a model invocation can be safely replayed for cache warming.
   - `evaluate_warming_decision(prompt_tokens: int, warm_cost: float, miss_cost: float, ...) -> Dict[str, Any]`: Evaluates whether warming the prompt cache is economically rational:
 
-#### `caveman_compressor.py`
+#### `caveman_compressor.py` - *Backward-compatible re-export facade delegating to `monika.core.llm.caveman_compressor`.*
 - **Path**: [`src/monika/infrastructure/llm/caveman_compressor.py`](src/monika/infrastructure/llm/caveman_compressor.py)
-- **Top-Level Functions**:
-  - `compress_tool_payload(data, strip_empty_collections: bool, preserve_keys: tuple, ...)`: Mengompresi payload JSON secara rekursif untuk mengurangi penggunaan token LLM:
 
 #### `constrained_sampling.py` - *Constrained Sampling Support — grammar-based structured output for local & remote providers.*
 - **Path**: [`src/monika/infrastructure/llm/constrained_sampling.py`](src/monika/infrastructure/llm/constrained_sampling.py)
@@ -13318,13 +13582,8 @@
 - **Top-Level Functions**:
   - `get_cycle_budget_guard(settings: Optional[dict]) -> CycleBudgetGuard`: Mengambil atau menginisialisasi singleton instance CycleBudgetGuard.
 
-#### `data_dedup.py` - *Generation-tracked deduplication for repeated market data fetches.*
+#### `data_dedup.py` - *Backward-compatible re-export facade delegating to `monika.core.llm.data_dedup`.*
 - **Path**: [`src/monika/infrastructure/llm/data_dedup.py`](src/monika/infrastructure/llm/data_dedup.py)
-- **Classes**:
-  - `class DataFetchDeduplicator`: Tracks market data query results within an analysis cycle.
-    - `__init__(maxsize: int)`
-    - `check_and_record(tool_name: str, args: Dict[str, Any], result_str: str) -> Optional[str]` - *If result_str is identical to a prior call with same args in the current generation,*
-    - `invalidate_on_compaction() -> None` - *Increments generation counter and clears cached results after context compaction.*
 
 #### `embedding.py` - *Gemini Embedding Generation Service.*
 - **Path**: [`src/monika/infrastructure/llm/embedding.py`](src/monika/infrastructure/llm/embedding.py)
@@ -13370,12 +13629,8 @@
   - `lfsp_condense_indicators(data: Any) -> Optional[Dict[str, Any]]`: Trim trailing arrays in indicator snapshots while preserving scalar readings.
   - `lfsp_condense_news(data: Any) -> Optional[str]`: Condense news item lists to headlines, timestamps, sentiment, and bounded summaries.
 
-#### `prompt_disciplines.py` - *Semantic XML execution discipline blocks for trading, coding, research, CUA, and general agents.*
+#### `prompt_disciplines.py` - *Backward-compatible re-export facade delegating to `monika.core.llm.prompt_disciplines`.*
 - **Path**: [`src/monika/infrastructure/llm/prompt_disciplines.py`](src/monika/infrastructure/llm/prompt_disciplines.py)
-- **Top-Level Functions**:
-  - `get_universal_execution_discipline(domain_profile: str) -> str`: Returns the standardized execution discipline XML block for the requested domain profile.
-  - `get_universal_anti_slop_and_effort_rubric() -> str`: Returns the universal effort, completeness, and anti-slop rubric block.
-  - `get_model_discipline(model_name: str | None, domain_profile: str) -> str`: Returns targeted operational guidance based on model family traits and active domain profile.
 
 #### `prompt_tiers.py` - *Three-tier system prompt architecture for prompt cache stability.*
 - **Path**: [`src/monika/infrastructure/llm/prompt_tiers.py`](src/monika/infrastructure/llm/prompt_tiers.py)
@@ -14192,10 +14447,8 @@
     - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict`
     - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict`
 
-#### `json_parsing.py` - *Resilient JSON extraction and progressive repair from raw LLM responses.*
+#### `json_parsing.py` - *Backward-compatible re-export facade delegating to `monika.core.llm.json_parsing`.*
 - **Path**: [`src/monika/infrastructure/providers/base/json_parsing.py`](src/monika/infrastructure/providers/base/json_parsing.py)
-- **Top-Level Functions**:
-  - `extract_and_parse_json(text: str) -> Optional[dict]`: Robust extraction and parsing of JSON from LLM responses.
 
 #### `mock_models.py` - *Anthropic-compatible response and content-block wrappers shared across providers.*
 - **Path**: [`src/monika/infrastructure/providers/base/mock_models.py`](src/monika/infrastructure/providers/base/mock_models.py)

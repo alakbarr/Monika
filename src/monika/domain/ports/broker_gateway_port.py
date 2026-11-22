@@ -5,93 +5,217 @@
 """
 Canonical Domain Port #2: Broker Gateway Port.
 
-Unifies BrokerPort, BrokerPlugin, MT5 client lifecycle, EA heartbeat/watchdog,
-idempotency guard, trade audit logging, broker clock resolution, and order flow
-adapters behind a pure domain protocol.
+Encapsulates concrete broker transports (live terminal, remote gateway, IBKR,
+simulated paper engine) behind strictly typed domain protocols and immutable DTOs.
+Zero broker-SDK specifics leak into the domain or application layers.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Protocol, runtime_checkable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Mapping, Optional, Protocol, runtime_checkable
 
 from monika.domain.ports.execution import BrokerPort
 
 
+@dataclass(frozen=True)
+class BrokerHealthSnapshot:
+    """Typed connectivity and watchdog health state for the active broker."""
+
+    connected: bool
+    backend: str
+    watchdog_alive: bool = False
+    watchdog_age_seconds: Optional[int] = None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BrokerClockSnapshot:
+    """Typed broker clock offset relative to UTC."""
+
+    utc_now: datetime
+    offset_seconds: int
+    source: str = "broker_clock"
+
+
+@dataclass(frozen=True)
+class RateLimitVerdict:
+    """Typed verdict from the broker order rate throttler."""
+
+    allowed: bool
+    reason: str = ""
+    retry_after_seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class OrderFlowSnapshot:
+    """Typed order-book / DOM snapshot for an instrument."""
+
+    symbol: str
+    dom_supported: bool
+    bid_volume: float = 0.0
+    ask_volume: float = 0.0
+    imbalance: float = 0.0
+    levels_count: int = 0
+
+
+@runtime_checkable
+class BrokerClockPort(Protocol):
+    """Pure domain port resolving broker server UTC offset and canonical bar timestamps."""
+
+    def resolve_offset_seconds(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+        *,
+        force_refresh: bool = False,
+    ) -> int:
+        """Resolve broker server UTC offset in seconds."""
+        ...
+
+    def get_clock_snapshot(self, settings: Optional[Mapping[str, object]] = None) -> BrokerClockSnapshot:
+        """Return current UTC time alongside active broker offset."""
+        ...
+
+
+@runtime_checkable
+class BrokerHealthPort(Protocol):
+    """Pure domain port probing broker terminal connectivity and EA watchdog liveness."""
+
+    async def probe_health(self) -> BrokerHealthSnapshot:
+        """Probe broker connectivity and watchdog status."""
+        ...
+
+    def check_watchdog_alive(self, stale_threshold_seconds: Optional[float] = None) -> tuple[bool, int]:
+        """Return `(is_alive, age_seconds)` from the execution watchdog."""
+        ...
+
+
+@runtime_checkable
+class OrderIdempotencyPort(Protocol):
+    """Pure domain port guarding against duplicate broker order submissions."""
+
+    def generate_key(
+        self,
+        *,
+        symbol: str,
+        direction: str,
+        entry_price: float = 0.0,
+        analysis_id: Optional[int] = None,
+        proposal_id: Optional[str] = None,
+    ) -> str:
+        """Compute deterministic idempotency key for an order intent."""
+        ...
+
+    async def acquire_lock(
+        self,
+        key: str,
+        symbol: str,
+        direction: str,
+        *,
+        ttl_seconds: float = 60.0,
+        require_durable: bool = True,
+    ) -> tuple[bool, Optional[str]]:
+        """Acquire exclusive submission lock for `key`; returns `(acquired, rejection_reason)`."""
+        ...
+
+    async def mark_completed(
+        self,
+        key: str,
+        ticket: int,
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> None:
+        """Record successful broker ticket completion for `key`."""
+        ...
+
+    async def mark_failed(self, key: str, error: str) -> None:
+        """Record terminal failure for `key`."""
+        ...
+
+    async def release_lock(self, key: str) -> None:
+        """Release an in-flight idempotency lock."""
+        ...
+
+
+@runtime_checkable
+class OrderRateThrottlerPort(Protocol):
+    """Pure domain port enforcing broker submission rate limits."""
+
+    async def acquire(self, *, category: str = "orders") -> RateLimitVerdict:
+        """Attempt to acquire a rate-limit token immediately."""
+        ...
+
+    async def wait_and_acquire(self, *, timeout: float = 10.0, category: str = "orders") -> RateLimitVerdict:
+        """Wait up to `timeout` seconds for a rate-limit token."""
+        ...
+
+
+@runtime_checkable
+class OrderFlowPort(Protocol):
+    """Pure domain port reading broker depth-of-market / order-flow snapshots."""
+
+    async def fetch_snapshot(self, symbol: str) -> OrderFlowSnapshot:
+        """Fetch aggregated DOM / order-flow snapshot for `symbol`."""
+        ...
+
+
 @runtime_checkable
 class BrokerGatewayPort(Protocol):
-    """Canonical gateway for broker adapters, client lifecycle, EA watchdog, and audit logging."""
+    """Canonical gateway resolving typed broker adapters, clock, health, idempotency, throttling, and order flow."""
 
-    def get_mt5_client(self, settings: Optional[Dict[str, Any]] = None) -> Any:
-        """Return singleton/configured MT5 client adapter."""
+    def resolve_broker(
+        self,
+        settings: Mapping[str, object],
+        *,
+        dry_run: Optional[bool] = None,
+    ) -> Optional[BrokerPort]:
+        """Resolve configured BrokerPort (Simulated, Live Terminal, Remote Gateway, or IBKR)."""
         ...
 
-    def create_mt5_client(self, settings: Optional[Dict[str, Any]] = None) -> Any:
-        """Instantiate a fresh MT5 client adapter."""
+    def create_simulated_broker(
+        self,
+        *,
+        initial_balance: float = 10000.0,
+        atr_slippage_pips: float = 0.5,
+    ) -> BrokerPort:
+        """Create an isolated simulated BrokerPort for paper trading or backtesting."""
         ...
 
-    def create_broker_adapter(self, settings: Dict[str, Any], **kwargs: Any) -> Optional[BrokerPort]:
-        """Create configured broker adapter (Paper/Simulated, MT5 Live, Remote Gateway, or IBKR)."""
+    @property
+    def clock(self) -> BrokerClockPort:
+        """Broker clock offset resolution port."""
         ...
 
-    def get_adapter_class(self, kind: str) -> Any:
-        """Return broker adapter class by kind ('base', 'mt5_live', 'simulated', 'remote', 'ibkr')."""
+    @property
+    def health(self) -> BrokerHealthPort:
+        """Broker connectivity and watchdog health port."""
         ...
 
-    def get_heartbeat_manager(self, *args: Any, **kwargs: Any) -> Any:
-        """Create or resolve EA HeartbeatManager."""
+    @property
+    def idempotency(self) -> OrderIdempotencyPort:
+        """Order submission idempotency guard port."""
         ...
 
-    def get_ea_watchdog(self, *args: Any, **kwargs: Any) -> Any:
-        """Create or resolve EAWatchdog monitor."""
+    @property
+    def throttler(self) -> OrderRateThrottlerPort:
+        """Broker API rate-limiting port."""
         ...
 
-    def get_idempotency_guard(self) -> Any:
-        """Return canonical broker order IdempotencyGuard."""
+    @property
+    def order_flow(self) -> OrderFlowPort:
+        """Depth-of-market / order-flow inspection port."""
         ...
-
-    def get_trade_audit_logger(self, *args: Any, **kwargs: Any) -> Any:
-        """Return TradeAuditLogger."""
-        ...
-
-    def get_broker_time_resolver(self) -> Any:
-        """Return BrokerTimeResolver utility."""
-        ...
-
-    def get_order_flow_adapter(self, *args: Any, **kwargs: Any) -> Any:
-        """Return broker order-flow/DOM adapter."""
-        ...
-
-    def get_rate_throttler(self, *args: Any, **kwargs: Any) -> Any:
-        """Return broker API rate throttler."""
-        ...
-
-    def get_mt5_compat_status(self) -> Dict[str, Any]:
-        """Return native/mt5linux compatibility probe helpers and status."""
-        ...
-
-    def ensure_mt5_module(self) -> Any:
-        """Resolve native/compat MetaTrader5 module via infrastructure compat layer."""
-        ...
-
-
-_BROKER_GATEWAY_PORT: Optional[BrokerGatewayPort] = None
-
-
-def register_broker_gateway_port(port: BrokerGatewayPort) -> None:
-    """Register the canonical BrokerGatewayPort from the composition root."""
-    global _BROKER_GATEWAY_PORT
-    _BROKER_GATEWAY_PORT = port
-
-
-def get_broker_gateway_port() -> BrokerGatewayPort:
-    """Return the registered BrokerGatewayPort (fail-closed if unregistered)."""
-    if _BROKER_GATEWAY_PORT is None:
-        raise RuntimeError("BrokerGatewayPort is not registered in domain.ports.broker_gateway_port")
-    return _BROKER_GATEWAY_PORT
 
 
 __all__ = [
+    "BrokerClockPort",
+    "BrokerClockSnapshot",
     "BrokerGatewayPort",
-    "register_broker_gateway_port",
-    "get_broker_gateway_port",
+    "BrokerHealthPort",
+    "BrokerHealthSnapshot",
+    "OrderFlowPort",
+    "OrderFlowSnapshot",
+    "OrderIdempotencyPort",
+    "OrderRateThrottlerPort",
+    "RateLimitVerdict",
 ]

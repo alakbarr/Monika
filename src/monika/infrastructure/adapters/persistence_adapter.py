@@ -6,141 +6,208 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Optional
+from typing import AsyncContextManager, AsyncIterator, Mapping, Optional
 
 from sqlalchemy import text
 
-from monika.domain.ports.persistence_port import PersistencePort
+from monika.domain.ports.persistence_port import (
+    BackupOutcome,
+    CleanupSummary,
+    CostTrackingPort,
+    DatabaseHealthStatus,
+    DatabaseMaintenancePort,
+    EventStorePort,
+    PersistedEventRecord,
+    PersistencePort,
+    UnitOfWorkFactoryPort,
+    WebhookNonceStorePort,
+)
 from monika.domain.ports.unit_of_work import UnitOfWorkPort
-from monika.infrastructure.database import backup, cleanup, fts5_cjk, telemetry_sinks
+from monika.infrastructure.database import backup, cleanup
 from monika.infrastructure.database.cost_tracker import CostTracker
 from monika.infrastructure.database.db import (
     close_db,
     get_database_url,
     get_engine,
-    get_read_session,
     get_session,
-    get_write_session,
     init_db,
+    transactional_advisory_lock,
 )
 from monika.infrastructure.database.event_store import TradingEventStore
-from monika.infrastructure.database.repair_ledger import RepairLedger
-from monika.infrastructure.database.repositories.activity_log_repository import ActivityLogRepository
-from monika.infrastructure.database.repositories.analysis_data_repository import SqlAlchemyAnalysisDataRepository
-from monika.infrastructure.database.repositories.asset_analysis_repository import SqlAlchemyAssetAnalysisRepository
-from monika.infrastructure.database.repositories.backtest_repository import SqlAlchemyBacktestDataRepository
-from monika.infrastructure.database.repositories.benchmark_repository import SqlAlchemyBenchmarkRepository
-from monika.infrastructure.database.repositories.delivery_ledger_repo import SqlAlchemyDeliveryLedgerRepository
-from monika.infrastructure.database.repositories.harness_experience_repository import HarnessExperienceRepository
-from monika.infrastructure.database.repositories.macro_data_repository import SqlAlchemyMacroDataRepository
-from monika.infrastructure.database.repositories.market_data_repository import SqlAlchemyMarketDataRepository
-from monika.infrastructure.database.repositories.memory_store_repository import SqlAlchemyMemoryStoreRepository
-from monika.infrastructure.database.repositories.paper_trade_repository import SqlAlchemyPaperTradeRepository
-from monika.infrastructure.database.repositories.pattern_similarity_repository import (
-    SqlAlchemyPatternSimilarityRepository,
-)
-from monika.infrastructure.database.repositories.position_repository import PositionRepository
-from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
-from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
-from monika.infrastructure.database.repositories.trade_proposal_repository import TradeProposalRepository
 from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
-from monika.infrastructure.database.repositories.user_preference_repository import SqlAlchemyUserPreferenceRepository
-from monika.infrastructure.database.safe_ops import safe_commit
-from monika.infrastructure.database.session_db_wal import SessionDbWal
 from monika.infrastructure.database.sqlite_wal import shrink_memory
 from monika.infrastructure.database.webhook_nonce_store import SqliteWebhookNonceStore
 
-_REPO_MAP: dict[str, Any] = {
-    "activity_log": ActivityLogRepository,
-    "analysis_data": SqlAlchemyAnalysisDataRepository,
-    "asset_analysis": SqlAlchemyAssetAnalysisRepository,
-    "backtest": SqlAlchemyBacktestDataRepository,
-    "benchmark": SqlAlchemyBenchmarkRepository,
-    "delivery_ledger": SqlAlchemyDeliveryLedgerRepository,
-    "harness_experience": HarnessExperienceRepository,
-    "macro_data": SqlAlchemyMacroDataRepository,
-    "market_data": SqlAlchemyMarketDataRepository,
-    "memory_store": SqlAlchemyMemoryStoreRepository,
-    "paper_trade": SqlAlchemyPaperTradeRepository,
-    "pattern_similarity": SqlAlchemyPatternSimilarityRepository,
-    "position": PositionRepository,
-    "risk": SqlAlchemyRiskRepository,
-    "system_config": SystemConfigRepository,
-    "trade_proposal": TradeProposalRepository,
-    "user_preference": SqlAlchemyUserPreferenceRepository,
-}
+
+class SqlAlchemyUnitOfWorkFactory(UnitOfWorkFactoryPort):
+    """Typed factory instantiating SqlAlchemyUnitOfWork scopes."""
+
+    def create(self, *, read_only: bool = False) -> UnitOfWorkPort:
+        return SqlAlchemyUnitOfWork(read_only=read_only)
 
 
-class SqlAlchemyPersistenceAdapter(PersistencePort):
-    """Concrete PersistencePort binding SQLAlchemy UnitOfWork, repositories, and SQLite WAL helpers."""
+class SqlAlchemyDatabaseMaintenanceAdapter(DatabaseMaintenancePort):
+    """Concrete DatabaseMaintenancePort wrapping lifecycle, connectivity, backup, retention, and WAL shrink."""
 
-    def unit_of_work(self, session: Any = None, *, read_only: bool = False) -> UnitOfWorkPort:
-        return SqlAlchemyUnitOfWork(session=session, read_only=read_only)
-
-    def session_scope(self, *, read_only: bool = False) -> Any:
-        return get_read_session() if read_only else get_session()
-
-    def write_session_scope(self) -> Any:
-        return get_write_session()
-
-    async def init_db(self) -> None:
+    async def initialize(self) -> None:
         await init_db()
 
-    async def close_db(self) -> None:
+    async def close(self) -> None:
         await close_db()
 
-    async def safe_commit(self, session: Any, **kwargs: Any) -> Any:
-        return await safe_commit(session, **kwargs)
-
-    async def check_connectivity(self) -> bool:
+    async def check_health(self) -> DatabaseHealthStatus:
+        url = get_database_url().lower()
+        backend = "postgresql" if "postgres" in url else "sqlite"
         try:
             async with get_engine().connect() as conn:
                 await conn.execute(text("SELECT 1"))
-            return True
-        except Exception:
-            return False
+            return DatabaseHealthStatus(healthy=True, backend=backend, detail="ok")
+        except Exception as exc:
+            return DatabaseHealthStatus(healthy=False, backend=backend, detail=str(exc))
 
-    def get_database_url(self) -> str:
-        return get_database_url()
-
-    def get_event_store(self) -> Any:
-        return TradingEventStore
-
-    def get_cost_tracker(self) -> Any:
-        return CostTracker
-
-    def get_session_db(self, *args: Any, **kwargs: Any) -> Any:
-        return SessionDbWal(*args, **kwargs)
-
-    def get_repair_ledger(self, *args: Any, **kwargs: Any) -> Any:
-        return RepairLedger(*args, **kwargs)
-
-    def get_webhook_nonce_store(self, *args: Any, **kwargs: Any) -> Any:
-        return SqliteWebhookNonceStore(*args, **kwargs)
-
-    def get_backup_service(self) -> Any:
-        return backup
-
-    def get_cleanup_service(self) -> Any:
-        return cleanup
-
-    def get_fts5_helper(self) -> Any:
-        return fts5_cjk
-
-    def get_telemetry_sinks(self) -> Any:
-        return telemetry_sinks
-
-    def get_repository(self, name: str, session: Any = None, **kwargs: Any) -> Any:
-        repo_cls = _REPO_MAP.get(name)
-        if repo_cls is None:
-            raise KeyError(f"Unknown repository port name: '{name}'")
-        if session is None:
-            return repo_cls(**kwargs)
-        return repo_cls(session, **kwargs)
-
-    async def shrink_sqlite_memory(self, db_path: Optional[Path] = None) -> bool:
+    async def compact_memory(self, db_path: Optional[Path] = None) -> bool:
         return await shrink_memory(db_path=db_path)
 
+    async def create_backup(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+        *,
+        force: bool = False,
+    ) -> BackupOutcome:
+        result = await backup.create_backup(dict(settings or {}), force=force)
+        succeeded = bool(result.get("success", result.get("ok", False)))
+        raw_path = result.get("path") or result.get("backup_path")
+        raw_err = result.get("error")
+        return BackupOutcome(
+            succeeded=succeeded,
+            backup_path=str(raw_path) if raw_path is not None else None,
+            error=str(raw_err) if raw_err is not None else None,
+        )
 
-__all__ = ["SqlAlchemyPersistenceAdapter"]
+    async def run_retention_cleanup(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+    ) -> CleanupSummary:
+        cfg = dict(settings or {})
+        async with get_session() as session:
+            await cleanup.cleanup_old_data(session, settings=cfg)
+            await session.commit()
+        maintenance = await cleanup.run_post_cleanup_maintenance()
+        return CleanupSummary(
+            succeeded=True,
+            details={str(k): v for k, v in maintenance.items()},
+        )
+
+
+class SqlAlchemyEventStoreAdapter(EventStorePort):
+    """Concrete EventStorePort encapsulating session handling around TradingEventStore."""
+
+    async def emit_event(
+        self,
+        event_type: str,
+        payload: Mapping[str, object],
+        *,
+        correlation_id: str = "system",
+        causation_id: Optional[str] = None,
+        actor: str = "system",
+        strict: Optional[bool] = None,
+    ) -> str:
+        async with get_session() as session:
+            event_id = await TradingEventStore.emit(
+                session,
+                event_type=event_type,
+                payload=dict(payload),
+                correlation_id=correlation_id,
+                causation_id=causation_id,
+                actor=actor,
+                strict=strict,
+            )
+            await session.commit()
+            return event_id
+
+    async def get_event_chain(self, correlation_id: str) -> list[PersistedEventRecord]:
+        async with get_session() as session:
+            rows = await TradingEventStore.get_chain(session, correlation_id)
+            return [
+                PersistedEventRecord(
+                    event_id=str(row.id),
+                    event_type=str(row.event_type),
+                    correlation_id=str(row.correlation_id),
+                    causation_id=str(row.causation_id) if row.causation_id is not None else None,
+                    actor=str(row.actor or "system"),
+                    payload=dict(row.payload) if isinstance(row.payload, dict) else {},
+                    created_at=row.ts_created,
+                )
+                for row in rows
+            ]
+
+
+class SqlAlchemyCostTrackingAdapter(CostTrackingPort):
+    """Concrete CostTrackingPort encapsulating session handling around CostTracker."""
+
+    async def is_budget_paused(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+        *,
+        bucket: str = "trading",
+    ) -> bool:
+        async with get_session() as session:
+            return bool(await CostTracker.is_budget_paused(session, settings=dict(settings or {}), bucket=bucket))
+
+    async def clear_budget_pause(self, *, bucket: Optional[str] = None) -> None:
+        async with get_session() as session:
+            await CostTracker.clear_budget_pause(session, bucket=bucket)
+            await session.commit()
+
+    async def get_rolling_7day_cost(self) -> dict[str, object]:
+        async with get_session() as session:
+            raw = await CostTracker.get_rolling_7day_cost(session)
+            return {str(k): v for k, v in raw.items()}
+
+
+class SqlAlchemyPersistenceAdapter(PersistencePort):
+    """Concrete PersistencePort encapsulating all SQLAlchemy sessions, locks, and repositories."""
+
+    def __init__(self) -> None:
+        self._uow_factory = SqlAlchemyUnitOfWorkFactory()
+        self._maintenance = SqlAlchemyDatabaseMaintenanceAdapter()
+        self._events = SqlAlchemyEventStoreAdapter()
+        self._costs = SqlAlchemyCostTrackingAdapter()
+
+    def unit_of_work(self, *, read_only: bool = False) -> UnitOfWorkPort:
+        return self._uow_factory.create(read_only=read_only)
+
+    def advisory_lock(self, key: str) -> AsyncContextManager[bool]:
+        @asynccontextmanager
+        async def _lock_scope() -> AsyncIterator[bool]:
+            async with get_session() as session:
+                async with transactional_advisory_lock(session, key) as acquired:
+                    yield bool(acquired)
+
+        return _lock_scope()
+
+    @property
+    def maintenance(self) -> DatabaseMaintenancePort:
+        return self._maintenance
+
+    @property
+    def events(self) -> EventStorePort:
+        return self._events
+
+    @property
+    def costs(self) -> CostTrackingPort:
+        return self._costs
+
+    def open_webhook_nonce_store(self, db_path: Path) -> WebhookNonceStorePort:
+        return SqliteWebhookNonceStore(db_path)
+
+
+__all__ = [
+    "SqlAlchemyCostTrackingAdapter",
+    "SqlAlchemyDatabaseMaintenanceAdapter",
+    "SqlAlchemyEventStoreAdapter",
+    "SqlAlchemyPersistenceAdapter",
+    "SqlAlchemyUnitOfWorkFactory",
+]

@@ -393,6 +393,124 @@ def test_runtime_hygiene_ast_ratchet_guards():
     assert not violations, "PR R1.7 runtime hygiene AST violations:\n" + "\n".join(violations[:50])
 
 
+_LEGACY_PRE_R3_PORT_FILES: frozenset[str] = frozenset(
+    {
+        "__init__.py",
+        "analysis_repository.py",
+        "backtest_port.py",
+        "benchmark_repository.py",
+        "llm.py",
+        "llm_hooks.py",
+        "macro_data_port.py",
+        "market_data.py",
+        "mcp.py",
+        "memory_store_port.py",
+        "notifier.py",
+        "repository.py",
+        "risk_ports.py",
+        "runtime_ports.py",
+        "sandbox_port.py",
+    }
+)
+
+_FORBIDDEN_PORT_INFRA_TOKENS: tuple[str, ...] = (
+    "mt5",
+    "sqlalchemy",
+    "sqlite_checkpointer",
+    "async_session",
+    "session_scope",
+    "session_factory",
+    "safe_commit",
+    "get_repository",
+)
+
+
+def _annotation_is_raw_any(node: ast.expr | None) -> bool:
+    """Return True if a return annotation is `Any`, `Optional[Any]`, or `Any | None`."""
+    if node is None:
+        return False
+    if isinstance(node, ast.Name) and node.id == "Any":
+        return True
+    if isinstance(node, ast.Attribute) and node.attr == "Any":
+        return True
+    if isinstance(node, ast.Subscript):
+        base = node.value
+        if (isinstance(base, ast.Name) and base.id == "Optional") or (
+            isinstance(base, ast.Attribute) and base.attr == "Optional"
+        ):
+            return _annotation_is_raw_any(node.slice)
+        if (isinstance(base, ast.Name) and base.id == "Union") or (
+            isinstance(base, ast.Attribute) and base.attr == "Union"
+        ):
+            if isinstance(node.slice, ast.Tuple):
+                return any(_annotation_is_raw_any(elt) for elt in node.slice.elts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _annotation_is_raw_any(node.left) or _annotation_is_raw_any(node.right)
+    return False
+
+
+def test_domain_ports_strict_typing_and_no_global_singletons():
+    """Enforce PR R3.1 architectural contract on canonical and newly created `domain/ports/` modules:
+    1. ZERO untyped `-> Any` / `-> Optional[Any]` service-locator return annotations.
+    2. ZERO module-level mutable `_..._PORT` / `_..._FACTORY` / `_..._LOADER` singletons or `register_*_port`/`get_*_port`.
+    3. ZERO infrastructure leakage tokens (mt5, sqlalchemy, session_scope, session_factory, safe_commit, etc.).
+    """
+    ports_root = _DOMAIN_ROOT / "ports"
+    assert ports_root.is_dir(), f"Missing domain/ports directory: {ports_root}"
+
+    violations: list[str] = []
+
+    for py_file in sorted(ports_root.rglob("*.py")):
+        rel = py_file.relative_to(ports_root).as_posix()
+        if rel in _LEGACY_PRE_R3_PORT_FILES:
+            continue
+
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for stmt in tree.body:
+            # Guard 2: No module-level mutable port/factory/loader singletons
+            if isinstance(stmt, ast.Assign):
+                for tgt in stmt.targets:
+                    if (
+                        isinstance(tgt, ast.Name)
+                        and tgt.id.startswith("_")
+                        and tgt.id.endswith(("_PORT", "_FACTORY", "_LOADER", "_REGISTRY", "_INSTANCE"))
+                    ):
+                        violations.append(f"{rel}:{stmt.lineno} forbidden mutable module singleton '{tgt.id}'")
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                name = stmt.target.id
+                if name.startswith("_") and name.endswith(("_PORT", "_FACTORY", "_LOADER", "_REGISTRY", "_INSTANCE")):
+                    violations.append(f"{rel}:{stmt.lineno} forbidden mutable module singleton '{name}'")
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if (stmt.name.startswith("register_") and stmt.name.endswith(("_port", "_factory", "_loader"))) or (
+                    stmt.name.startswith("get_") and stmt.name.endswith(("_port", "_loader", "_unit_of_work"))
+                ):
+                    violations.append(f"{rel}:{stmt.lineno} forbidden global port service-locator '{stmt.name}'")
+                if _annotation_is_raw_any(stmt.returns):
+                    violations.append(f"{rel}:{stmt.lineno} forbidden untyped `-> Any` return on '{stmt.name}'")
+            elif isinstance(stmt, ast.ClassDef):
+                for item in stmt.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        if _annotation_is_raw_any(item.returns):
+                            violations.append(
+                                f"{rel}:{item.lineno} forbidden untyped `-> Any` return on '{stmt.name}.{item.name}'"
+                            )
+                        lowered_name = item.name.lower()
+                        for tok in _FORBIDDEN_PORT_INFRA_TOKENS:
+                            if tok in lowered_name:
+                                violations.append(
+                                    f"{rel}:{item.lineno} infrastructure leakage token '{tok}' in '{stmt.name}.{item.name}'"
+                                )
+                        for arg in (*item.args.args, *item.args.kwonlyargs):
+                            lowered_arg = arg.arg.lower()
+                            for tok in _FORBIDDEN_PORT_INFRA_TOKENS:
+                                if tok in lowered_arg:
+                                    violations.append(
+                                        f"{rel}:{item.lineno} infrastructure leakage token '{tok}' in param '{arg.arg}' of '{stmt.name}.{item.name}'"
+                                    )
+
+    assert not violations, "Domain port strict typing / zero-singleton guard violations:\n" + "\n".join(violations)
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     checks = (
@@ -404,6 +522,7 @@ def _run_ast_guards() -> int:
         test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts,
         test_application_layer_architecture_guards,
         test_runtime_hygiene_ast_ratchet_guards,
+        test_domain_ports_strict_typing_and_no_global_singletons,
     )
     failed = 0
     for check in checks:

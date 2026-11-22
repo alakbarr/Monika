@@ -5,60 +5,67 @@
 """
 Canonical Domain Port #4: Notification & Outbound Alerting Port.
 
-Unifies NotifierPort and outbound channel dispatchers (Telegram, WhatsApp, Discord)
-so application services and schedulers never import infrastructure.notifications directly.
+Defines strictly typed operational delivery contracts composing `NotifierPort`
+for outbound alerts, trade proposals, cycle summaries, and outbox flushing.
 """
 
 from __future__ import annotations
 
-from typing import Any, Optional, Protocol, runtime_checkable
+from dataclasses import dataclass
+from typing import Mapping, Optional, Protocol, runtime_checkable
 
 from monika.domain.ports.notifier import NotifierPort
 
 
+@dataclass(frozen=True)
+class NotificationDeliveryResult:
+    """Typed outcome of an outbound notification dispatch."""
+
+    delivered: bool
+    channel: str = "telegram"
+    error: Optional[str] = None
+
+
 @runtime_checkable
 class NotificationPort(Protocol):
-    """Canonical gateway for creating and resolving outbound notification dispatchers."""
+    """Canonical typed gateway for outbound operator notifications and alert outbox flushing."""
 
-    def get_notifier(self) -> NotifierPort:
-        """Return canonical shared NotifierPort instance."""
+    @property
+    def notifier(self) -> NotifierPort:
+        """Underlying pure NotifierPort transport."""
         ...
 
-    def create_notifier(self, *args: Any, **kwargs: Any) -> Any:
-        """Create a configured AgentNotifier instance."""
+    async def send_info(self, message: str) -> NotificationDeliveryResult:
+        """Send an informational notification."""
         ...
 
-    def set_shared_bot(self, bot: Any, chat_id: Optional[str] = None) -> None:
-        """Bind active Telegram bot transport to the notification infrastructure."""
+    async def send_warning(self, message: str) -> NotificationDeliveryResult:
+        """Send a warning notification."""
         ...
 
-    def clear_shared_bot(self) -> None:
-        """Unbind active Telegram bot transport during shutdown."""
+    async def send_critical(self, message: str) -> NotificationDeliveryResult:
+        """Send a critical emergency alert."""
         ...
 
-    def get_alert_formatter(self) -> Any:
-        """Return alert formatting helper facade."""
+    async def send_proposal(
+        self,
+        message: str,
+        *,
+        analysis_id: Optional[int] = None,
+    ) -> NotificationDeliveryResult:
+        """Send a trade proposal notification with optional approval reference."""
         ...
 
+    async def send_cycle_summary(self, summary: Mapping[str, object]) -> NotificationDeliveryResult:
+        """Dispatch a structured cycle summary report."""
+        ...
 
-_NOTIFICATION_PORT: Optional[NotificationPort] = None
-
-
-def register_notification_port(port: NotificationPort) -> None:
-    """Register the canonical NotificationPort from bootstrap."""
-    global _NOTIFICATION_PORT
-    _NOTIFICATION_PORT = port
-
-
-def get_notification_port() -> NotificationPort:
-    """Return the registered NotificationPort (fail-closed if unregistered)."""
-    if _NOTIFICATION_PORT is None:
-        raise RuntimeError("NotificationPort is not registered in domain.ports.notification_port")
-    return _NOTIFICATION_PORT
+    async def flush_outbox(self) -> int:
+        """Flush queued persistent outbox alerts and return delivered count."""
+        ...
 
 
 __all__ = [
+    "NotificationDeliveryResult",
     "NotificationPort",
-    "register_notification_port",
-    "get_notification_port",
 ]

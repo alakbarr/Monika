@@ -6,83 +6,256 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from datetime import datetime, timezone
+from typing import Mapping, Optional
 
-from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+from monika.domain.ports.broker_gateway_port import (
+    BrokerClockPort,
+    BrokerClockSnapshot,
+    BrokerGatewayPort,
+    BrokerHealthPort,
+    BrokerHealthSnapshot,
+    OrderFlowPort,
+    OrderFlowSnapshot,
+    OrderIdempotencyPort,
+    OrderRateThrottlerPort,
+    RateLimitVerdict,
+)
 from monika.domain.ports.execution import BrokerPort
 from monika.infrastructure.brokers import mt5_compat
-from monika.infrastructure.brokers.audit_logger import TradeAuditLogger
 from monika.infrastructure.brokers.broker_adapter import (
-    BrokerAdapter,
-    MT5LiveAdapter,
-    MT5RemoteGatewayAdapter,
     SimulatedBrokerAdapter,
     create_broker_adapter_from_settings,
 )
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
-from monika.infrastructure.brokers.ea_bridge.watchdog import EAWatchdog
-from monika.infrastructure.brokers.ibkr_adapter import IBKRBrokerAdapter
-from monika.infrastructure.brokers.idempotency_guard import get_idempotency_guard
+from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard, get_idempotency_guard
 from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
-from monika.infrastructure.brokers.mt5.client import MT5Client, get_mt5_client
 from monika.infrastructure.brokers.mt5_order_flow_adapter import Mt5OrderFlowAdapter
 from monika.infrastructure.brokers.rate_throttler import RateThrottler
 
 
+class InfrastructureBrokerClockAdapter(BrokerClockPort):
+    """Concrete BrokerClockPort delegating to BrokerTimeResolver."""
+
+    def resolve_offset_seconds(
+        self,
+        settings: Optional[Mapping[str, object]] = None,
+        *,
+        force_refresh: bool = False,
+    ) -> int:
+        cfg = dict(settings) if settings is not None else None
+        return int(BrokerTimeResolver.resolve_offset_seconds(settings=cfg, force_refresh=force_refresh))
+
+    def get_clock_snapshot(self, settings: Optional[Mapping[str, object]] = None) -> BrokerClockSnapshot:
+        offset = self.resolve_offset_seconds(settings=settings)
+        return BrokerClockSnapshot(
+            utc_now=datetime.now(timezone.utc),
+            offset_seconds=offset,
+            source="broker_time_resolver",
+        )
+
+
+class InfrastructureBrokerHealthAdapter(BrokerHealthPort):
+    """Concrete BrokerHealthPort probing terminal availability and EA watchdog liveness."""
+
+    def __init__(self, heartbeat_manager: Optional[HeartbeatManager] = None) -> None:
+        self._heartbeat = heartbeat_manager or HeartbeatManager()
+
+    async def probe_health(self) -> BrokerHealthSnapshot:
+        native = bool(mt5_compat.is_native_mt5_available())
+        linux_bridge = bool(mt5_compat.is_mt5linux_available())
+        backend = "native_terminal" if native else ("remote_bridge" if linux_bridge else "simulated")
+        alive, age = self._heartbeat.check_ea_alive()
+        return BrokerHealthSnapshot(
+            connected=native or linux_bridge,
+            backend=backend,
+            watchdog_alive=bool(alive),
+            watchdog_age_seconds=int(age) if age >= 0 else None,
+            detail="healthy" if (native or linux_bridge or alive) else "offline_or_paper",
+        )
+
+    def check_watchdog_alive(self, stale_threshold_seconds: Optional[float] = None) -> tuple[bool, int]:
+        alive, age = self._heartbeat.check_ea_alive(stale_threshold_seconds=stale_threshold_seconds)
+        return (bool(alive), int(age))
+
+
+class InfrastructureOrderIdempotencyAdapter(OrderIdempotencyPort):
+    """Concrete OrderIdempotencyPort wrapping IdempotencyGuard."""
+
+    def __init__(self, guard: Optional[IdempotencyGuard] = None) -> None:
+        self._guard = guard or get_idempotency_guard()
+
+    def generate_key(
+        self,
+        *,
+        symbol: str,
+        direction: str,
+        entry_price: float = 0.0,
+        analysis_id: Optional[int] = None,
+        proposal_id: Optional[str] = None,
+    ) -> str:
+        return self._guard.generate_key(
+            symbol=symbol,
+            direction=direction,
+            entry_price=entry_price,
+            analysis_id=analysis_id,
+            proposal_id=proposal_id,
+        )
+
+    async def acquire_lock(
+        self,
+        key: str,
+        symbol: str,
+        direction: str,
+        *,
+        ttl_seconds: float = 60.0,
+        require_durable: bool = True,
+    ) -> tuple[bool, Optional[str]]:
+        acquired, reason = await self._guard.acquire_lock(
+            key,
+            symbol=symbol,
+            direction=direction,
+            ttl_seconds=ttl_seconds,
+            require_durable=require_durable,
+        )
+        return (bool(acquired), str(reason) if reason is not None else None)
+
+    async def mark_completed(
+        self,
+        key: str,
+        ticket: int,
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> None:
+        await self._guard.mark_completed(key, ticket=ticket, metadata=dict(metadata) if metadata else None)
+
+    async def mark_failed(self, key: str, error: str) -> None:
+        await self._guard.mark_failed(key, error=error)
+
+    async def release_lock(self, key: str) -> None:
+        await self._guard.release_lock(key)
+
+
+class InfrastructureOrderRateThrottlerAdapter(OrderRateThrottlerPort):
+    """Concrete OrderRateThrottlerPort wrapping RateThrottler."""
+
+    def __init__(self, throttler: Optional[RateThrottler] = None) -> None:
+        self._throttler = throttler or RateThrottler()
+
+    async def acquire(self, *, category: str = "orders") -> RateLimitVerdict:
+        verdict = await self._throttler.acquire(category=category)
+        return RateLimitVerdict(
+            allowed=bool(verdict.allowed),
+            reason=str(verdict.reason or ""),
+            retry_after_seconds=float(verdict.retry_after or 0.0),
+        )
+
+    async def wait_and_acquire(self, *, timeout: float = 10.0, category: str = "orders") -> RateLimitVerdict:
+        verdict = await self._throttler.wait_and_acquire(timeout=timeout, category=category)
+        return RateLimitVerdict(
+            allowed=bool(verdict.allowed),
+            reason=str(verdict.reason or ""),
+            retry_after_seconds=float(verdict.retry_after or 0.0),
+        )
+
+
+class InfrastructureOrderFlowAdapter(OrderFlowPort):
+    """Concrete OrderFlowPort wrapping broker depth-of-market reads."""
+
+    def __init__(self, dom_adapter: Optional[Mt5OrderFlowAdapter] = None) -> None:
+        self._dom = dom_adapter or Mt5OrderFlowAdapter()
+
+    async def fetch_snapshot(self, symbol: str) -> OrderFlowSnapshot:
+        supported = await self._dom.check_dom_support(symbol)
+        if not supported:
+            return OrderFlowSnapshot(symbol=symbol, dom_supported=False)
+        books = await self._dom.fetch_dom_books(symbol)
+        if not books:
+            return OrderFlowSnapshot(symbol=symbol, dom_supported=True, levels_count=0)
+        bid_vol = 0.0
+        ask_vol = 0.0
+        for item in books:
+            vol = float(getattr(item, "volume_real", 0.0) or getattr(item, "volume", 0.0) or 0.0)
+            entry_type = int(getattr(item, "type", 0) or 0)
+            if entry_type == 2:
+                bid_vol += vol
+            elif entry_type == 1:
+                ask_vol += vol
+        total = bid_vol + ask_vol
+        imbalance = (bid_vol - ask_vol) / total if total > 0.0 else 0.0
+        return OrderFlowSnapshot(
+            symbol=symbol,
+            dom_supported=True,
+            bid_volume=bid_vol,
+            ask_volume=ask_vol,
+            imbalance=imbalance,
+            levels_count=len(books),
+        )
+
+
 class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
-    """Concrete BrokerGatewayPort unifying MT5, IBKR, Simulated, EA Watchdog, and Audit adapters."""
+    """Concrete BrokerGatewayPort encapsulating all broker adapters and supporting infrastructure."""
 
-    def get_mt5_client(self, settings: Optional[Dict[str, Any]] = None) -> Any:
-        return get_mt5_client(settings=settings)
+    def __init__(
+        self,
+        *,
+        clock_port: Optional[BrokerClockPort] = None,
+        health_port: Optional[BrokerHealthPort] = None,
+        idempotency_port: Optional[OrderIdempotencyPort] = None,
+        throttler_port: Optional[OrderRateThrottlerPort] = None,
+        order_flow_port: Optional[OrderFlowPort] = None,
+    ) -> None:
+        self._clock = clock_port or InfrastructureBrokerClockAdapter()
+        self._health = health_port or InfrastructureBrokerHealthAdapter()
+        self._idempotency = idempotency_port or InfrastructureOrderIdempotencyAdapter()
+        self._throttler = throttler_port or InfrastructureOrderRateThrottlerAdapter()
+        self._order_flow = order_flow_port or InfrastructureOrderFlowAdapter()
 
-    def create_mt5_client(self, settings: Optional[Dict[str, Any]] = None) -> Any:
-        return MT5Client(settings=settings)
+    def resolve_broker(
+        self,
+        settings: Mapping[str, object],
+        *,
+        dry_run: Optional[bool] = None,
+    ) -> Optional[BrokerPort]:
+        _ = dry_run
+        return create_broker_adapter_from_settings(dict(settings))
 
-    def create_broker_adapter(self, settings: Dict[str, Any], **kwargs: Any) -> Optional[BrokerPort]:
-        return create_broker_adapter_from_settings(settings, **kwargs)
+    def create_simulated_broker(
+        self,
+        *,
+        initial_balance: float = 10000.0,
+        atr_slippage_pips: float = 0.5,
+    ) -> BrokerPort:
+        return SimulatedBrokerAdapter(
+            initial_balance=initial_balance,
+            atr_slippage_pips=atr_slippage_pips,
+        )
 
-    def get_adapter_class(self, kind: str) -> Any:
-        mapping: dict[str, Any] = {
-            "base": BrokerAdapter,
-            "mt5_live": MT5LiveAdapter,
-            "simulated": SimulatedBrokerAdapter,
-            "remote": MT5RemoteGatewayAdapter,
-            "ibkr": IBKRBrokerAdapter,
-        }
-        key = (kind or "base").strip().lower()
-        if key not in mapping:
-            raise KeyError(f"Unknown broker adapter kind: '{kind}'")
-        return mapping[key]
+    @property
+    def clock(self) -> BrokerClockPort:
+        return self._clock
 
-    def get_heartbeat_manager(self, *args: Any, **kwargs: Any) -> Any:
-        return HeartbeatManager(*args, **kwargs)
+    @property
+    def health(self) -> BrokerHealthPort:
+        return self._health
 
-    def get_ea_watchdog(self, *args: Any, **kwargs: Any) -> Any:
-        return EAWatchdog(*args, **kwargs)
+    @property
+    def idempotency(self) -> OrderIdempotencyPort:
+        return self._idempotency
 
-    def get_idempotency_guard(self) -> Any:
-        return get_idempotency_guard()
+    @property
+    def throttler(self) -> OrderRateThrottlerPort:
+        return self._throttler
 
-    def get_trade_audit_logger(self, *args: Any, **kwargs: Any) -> Any:
-        return TradeAuditLogger(*args, **kwargs)
-
-    def get_broker_time_resolver(self) -> Any:
-        return BrokerTimeResolver
-
-    def get_order_flow_adapter(self, *args: Any, **kwargs: Any) -> Any:
-        return Mt5OrderFlowAdapter(*args, **kwargs)
-
-    def get_rate_throttler(self, *args: Any, **kwargs: Any) -> Any:
-        return RateThrottler(*args, **kwargs)
-
-    def get_mt5_compat_status(self) -> Dict[str, Any]:
-        return {
-            "native_available": bool(mt5_compat.is_native_mt5_available()),
-            "mt5linux_available": bool(mt5_compat.is_mt5linux_available()),
-        }
-
-    def ensure_mt5_module(self) -> Any:
-        return mt5_compat.ensure_mt5_module()
+    @property
+    def order_flow(self) -> OrderFlowPort:
+        return self._order_flow
 
 
-__all__ = ["InfrastructureBrokerGatewayAdapter"]
+__all__ = [
+    "InfrastructureBrokerClockAdapter",
+    "InfrastructureBrokerGatewayAdapter",
+    "InfrastructureBrokerHealthAdapter",
+    "InfrastructureOrderFlowAdapter",
+    "InfrastructureOrderIdempotencyAdapter",
+    "InfrastructureOrderRateThrottlerAdapter",
+]
