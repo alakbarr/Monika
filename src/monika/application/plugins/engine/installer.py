@@ -160,7 +160,8 @@ def validate_package_spec(
     release_date: Any = None,
     expected_sha256: Optional[str] = None,
     package_bytes: Optional[bytes] = None,
-    require_catalog: bool = False,
+    require_catalog: bool = True,
+    require_integrity: bool = True,
 ) -> Tuple[bool, str]:
     """
     Validate that a package specification string is safe for execution via pip.
@@ -199,12 +200,22 @@ def validate_package_spec(
         )
 
     pkg_name, pkg_ver = _extract_pkg_name_and_version(spec_clean)
+    quarantine = SupplyChainQuarantine()
+    typo_match = quarantine.check_typosquatting(pkg_name)
+    if typo_match is not None:
+        target_lib, score = typo_match
+        return False, (
+            f"Supply chain security violation (TYPOSQUAT_SUSPECT): '{pkg_name}' is {score:.2%} "
+            f"similar to institutional core library '{target_lib}'."
+        )
+
     catalog = _load_catalog_allowlist()
     if require_catalog:
-        entry = catalog.get(pkg_name.lower())
+        entry = catalog.get(pkg_name.lower()) or catalog.get(_normalize_pep503(pkg_name))
         if not entry:
             return False, f"Package '{pkg_name}' is not in the official plugin_catalog.yaml allowlist."
         expected_sha256 = expected_sha256 or entry.get("sha256")
+        release_date = release_date or entry.get("release_date")
         if not expected_sha256:
             return False, f"Catalog entry for '{pkg_name}' lacks mandatory sha256 pin."
 
@@ -214,12 +225,13 @@ def validate_package_spec(
         if whl_path.is_file():
             resolved_bytes = whl_path.read_bytes()
 
-    verdict = SupplyChainQuarantine().evaluate_package(
+    verdict = quarantine.evaluate_package(
         pkg_name,
         pkg_ver,
         release_date=release_date,
         package_bytes=resolved_bytes,
         expected_sha256=expected_sha256,
+        require_integrity=require_integrity,
     )
     if not verdict.allowed:
         return False, f"Security Violation ({verdict.status}): {verdict.reason}"

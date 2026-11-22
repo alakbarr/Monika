@@ -322,7 +322,11 @@ class AgentMonitorsMixin:
                         if self.mt5_health_checker is not None:
                             self.mt5_health_checker.record_success()
                         if self.market_data_scheduler:
-                            asyncio.create_task(self.market_data_scheduler.sync_now())
+                            sync_task = asyncio.create_task(self.market_data_scheduler.sync_now())
+                            if not hasattr(self, "_background_tasks") or self._background_tasks is None:
+                                self._background_tasks = set()
+                            self._background_tasks.add(sync_task)
+                            sync_task.add_done_callback(self._background_tasks.discard)
                         try:
                             from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 

@@ -2813,6 +2813,7 @@ Monika/
 │   │   ├── test_p0b_order_kill_ea.py
 │   │   ├── test_paired_execution.py
 │   │   ├── test_partial_fill_and_slippage.py
+│   │   ├── test_r14_invariants.py
 │   │   ├── test_rate_throttler.py
 │   │   ├── test_real_concurrency_locking.py
 │   │   ├── test_self_healing_executor.py
@@ -3604,4 +3605,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 341 | **Total Tracked Files**: 3233
+**Total Tracked Directories**: 341 | **Total Tracked Files**: 3234

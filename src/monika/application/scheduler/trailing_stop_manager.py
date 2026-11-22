@@ -89,11 +89,26 @@ class TrailingStopManager:
                     logger.debug("TrailingStopManager: Skipped check because kill_switch is active")
                     return {"skipped": True, "reason": "kill_switch_active"}
 
+            from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
+            eff_dry = bool(getattr(self.execution_service, "dry_run", False)) if self.execution_service else False
+            eff_is_paper = resolve_paper_trading_enabled(self.settings, dry_run=eff_dry)
             if prefetched_positions is not None:
-                open_positions = list(prefetched_positions)
+                open_positions = [
+                    p for p in prefetched_positions if bool(getattr(p, "is_paper", False)) == eff_is_paper
+                ]
             else:
                 open_positions = list(
-                    (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+                    (
+                        await session.execute(
+                            select(Position).where(
+                                Position.status == "open",
+                                Position.is_paper.is_(bool(eff_is_paper)),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
                 )
 
             # Update in-memory state cache with fresh open symbols
@@ -1071,10 +1086,22 @@ class TrailingStopManager:
         from monika.infrastructure.database.db import get_session
         from monika.infrastructure.database.models import Position
 
-        if not self.state_cache.is_fresh():
-            await self.state_cache.ensure_fresh(session_factory=get_session)
-            if self.state_cache.is_fresh() and not self.state_cache.has_open_position(sym_clean):
+        from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
+        eff_dry = bool(getattr(self.execution_service, "dry_run", False)) if self.execution_service else False
+        eff_is_paper = resolve_paper_trading_enabled(self.settings, dry_run=eff_dry)
+        if not (self.state_cache.is_fresh() and self.state_cache.is_kill_fresh()):
+            await self.state_cache.ensure_fresh(session_factory=get_session, is_paper=eff_is_paper)
+            if (
+                self.state_cache.is_fresh()
+                and self.state_cache.is_kill_fresh()
+                and not self.state_cache.has_open_position(sym_clean)
+            ):
                 return
+
+        if len(self._last_tick_check) > 512:
+            for old_sym in list(self._last_tick_check.keys())[:256]:
+                self._last_tick_check.pop(old_sym, None)
 
         try:
             async with get_session() as session:
@@ -1084,6 +1111,7 @@ class TrailingStopManager:
                             select(Position)
                             .where(Position.symbol.in_(symbol_query_aliases(symbol)))
                             .where(Position.status == "open")
+                            .where(Position.is_paper.is_(bool(eff_is_paper)))
                         )
                     )
                     .scalars()

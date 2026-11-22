@@ -104,6 +104,8 @@ class SupplyChainQuarantine:
         release_date: datetime | str | None = None,
         package_bytes: bytes | None = None,
         expected_sha256: str | None = None,
+        *,
+        require_integrity: bool = True,
     ) -> QuarantineVerdict:
         """
         Evaluates a package against quarantine rules, hash integrity, and typosquatting.
@@ -137,20 +139,7 @@ class SupplyChainQuarantine:
                 details={"target_library": target_lib, "similarity_score": score},
             )
 
-        # 3. Check cryptographic hash mismatch if provided
-        if package_bytes is not None and expected_sha256:
-            actual_sha256 = hashlib.sha256(package_bytes).hexdigest()
-            if actual_sha256.lower() != expected_sha256.lower():
-                return QuarantineVerdict(
-                    package_name=package_name,
-                    version=version,
-                    allowed=False,
-                    status="HASH_MISMATCH",
-                    reason=f"SHA-256 hash mismatch! Expected {expected_sha256}, got {actual_sha256}.",
-                    details={"expected_sha256": expected_sha256, "actual_sha256": actual_sha256},
-                )
-
-        # 4. Check 14-day release quarantine
+        # 3. Validate explicit release_date format and 14-day quarantine window first
         if release_date is not None:
             if isinstance(release_date, str):
                 try:
@@ -197,6 +186,37 @@ class SupplyChainQuarantine:
                     release_age_days=age_days,
                     details={"quarantine_remaining_days": quarantine_remaining},
                 )
+
+        # 4. Check cryptographic hash verification (fail-closed if expected_sha256 missing when require_integrity=True)
+        if not expected_sha256 and require_integrity:
+            return QuarantineVerdict(
+                package_name=package_name,
+                version=version,
+                allowed=False,
+                status="HASH_MISSING",
+                reason=f"Package '{package_name}=={version}' lacks mandatory expected_sha256 pin (fail-closed).",
+            )
+        if expected_sha256 and package_bytes is not None:
+            actual_sha256 = hashlib.sha256(package_bytes).hexdigest()
+            if actual_sha256.lower() != expected_sha256.lower():
+                return QuarantineVerdict(
+                    package_name=package_name,
+                    version=version,
+                    allowed=False,
+                    status="HASH_MISMATCH",
+                    reason=f"SHA-256 hash mismatch! Expected {expected_sha256}, got {actual_sha256}.",
+                    details={"expected_sha256": expected_sha256, "actual_sha256": actual_sha256},
+                )
+
+        # 5. Enforce mandatory release_date presence when require_integrity=True
+        if release_date is None and require_integrity:
+            return QuarantineVerdict(
+                package_name=package_name,
+                version=version,
+                allowed=False,
+                status="QUARANTINED",
+                reason=f"Package '{package_name}=={version}' missing mandatory release_date (fail-closed).",
+            )
 
         return QuarantineVerdict(
             package_name=package_name,

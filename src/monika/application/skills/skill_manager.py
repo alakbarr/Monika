@@ -110,6 +110,7 @@ class SkillManager:
         description: Optional[str] = None,
         tags: Optional[List[str]] = None,
         overwrite: bool = False,
+        target_base: Optional[Path] = None,
     ) -> Tuple[bool, str]:
         """
         Creates a new domain skill with standardized frontmatter and AST security check.
@@ -127,8 +128,9 @@ class SkillManager:
         if not clean_cat:
             return False, "Invalid skill category."
 
-        target_dir = (self.base_dir / clean_cat / clean_name).resolve()
-        if not target_dir.is_relative_to(self.base_dir.resolve()):
+        base_root = Path(target_base).resolve() if target_base is not None else self.base_dir.resolve()
+        target_dir = (base_root / clean_cat / clean_name).resolve()
+        if not target_dir.is_relative_to(base_root):
             return False, f"Security rejection: skill path '{target_dir}' escapes base skills directory."
         target_file = target_dir / "SKILL.md"
 
@@ -413,7 +415,7 @@ class SkillManager:
         clean_name = re.sub(r"[^a-zA-Z0-9_-]", "_", skill_name.strip().lower())
         if not clean_name:
             return False, "Invalid skill_name for crystallization."
-        if clean_name in PROTECTED_SKILLS:
+        if self._is_protected(clean_name) or self._is_protected(skill_name):
             return False, f"Cannot overwrite protected core skill '{clean_name}'."
 
         desc_clean = description.strip()[:80]
@@ -436,15 +438,11 @@ class SkillManager:
             f"## Invalidation / Verification Checklist\n"
             f"- Confirm constraints and edge cases before executing.\n"
         )
-        orig_base = self.base_dir
-        try:
-            self.base_dir = get_runtime_skills_dir()
-            return self.create_skill(
-                name=clean_name,
-                content=content,
-                category="crystallized",
-                description=desc_clean,
-                overwrite=True,
-            )
-        finally:
-            self.base_dir = orig_base
+        return self.create_skill(
+            name=clean_name,
+            content=content,
+            category="crystallized",
+            description=desc_clean,
+            overwrite=True,
+            target_base=get_runtime_skills_dir(),
+        )

@@ -201,7 +201,7 @@ class AgentLifecycleMixin:
             except Exception:
                 pass
 
-        print(BANNER)
+        logger.info("%s", BANNER)
         logger.info("=" * 62)
         logger.info("Monika (MT5 Trading Agent) starting up...")
         logger.info(f"Environment: {self.settings.get('environment', 'development')}")
@@ -712,6 +712,7 @@ class AgentLifecycleMixin:
         # Close DB pool
         try:
             await close_db()
+            self._shutdown_completed = True
             logger.info("  [OK] DB connection pool closed")
         except Exception as e:
             logger.warning(f"  [WARN] DB close error: {e}")

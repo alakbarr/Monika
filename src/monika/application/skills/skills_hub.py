@@ -445,6 +445,7 @@ class SkillsHub:
             release_date=skill_release_date,
             package_bytes=skill_bytes,
             expected_sha256=skill_sha256,
+            require_integrity=bool(skill_sha256 or skill_release_date),
         )
         if enforce_security and not quarantine_verdict.allowed:
             return (

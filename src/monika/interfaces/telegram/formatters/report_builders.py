@@ -47,8 +47,8 @@ def _read_crystallized_skills_sync(skills_dir: Path) -> List[Dict[str, Any]]:
                     "total_pnl_usd": float(meta.get("total_pnl_usd", 0.0)),
                 }
             )
-        except Exception:
-            pass
+        except Exception as err:
+            logger.debug("Skipping malformed crystallized skill %s: %s", f.name, err)
     return items
 
 

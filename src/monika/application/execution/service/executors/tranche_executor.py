@@ -57,8 +57,8 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
         PositionGuardian automatically moves Leg 2 SL to Breakeven when Leg 1 hits TP.
         """
         from monika.application.execution.service.order_executor import (
-            _EXECUTED_ANALYSIS_IDS,
             AgentNotifier,
+            mark_analysis_executed,
             safe_commit,
             transactional_advisory_lock,
         )
@@ -385,11 +385,12 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
 
             # Save both positions to DB with pair_group_id safely wrapped
             try:
-                from copy import copy
+                from copy import deepcopy
+                from types import SimpleNamespace
 
-                sizing_1 = copy(sizing)
+                sizing_1 = deepcopy(sizing)
                 sizing_1.recommended_lots = lots_1
-                sizing_2 = copy(sizing)
+                sizing_2 = deepcopy(sizing)
                 sizing_2.recommended_lots = lots_2
 
                 await self._save_position(
@@ -402,7 +403,21 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                     order_id=order_leg1.id if order_leg1 else None,
                 )
 
-                analysis_leg2 = copy(analysis)
+                try:
+                    analysis_leg2 = deepcopy(analysis)
+                except Exception:
+                    raw_meta = getattr(analysis, "_trade_meta", None)
+                    analysis_leg2 = SimpleNamespace(
+                        id=getattr(analysis, "id", None),
+                        symbol=getattr(analysis, "symbol", symbol),
+                        decision=getattr(analysis, "decision", decision),
+                        stop_loss=getattr(analysis, "stop_loss", None),
+                        take_profit=tp_2,
+                        source_strategy_id=getattr(analysis, "source_strategy_id", None),
+                        decision_source=getattr(analysis, "decision_source", None),
+                        _trailing_override_json=getattr(analysis, "_trailing_override_json", None),
+                        _trade_meta=deepcopy(raw_meta) if isinstance(raw_meta, dict) else None,
+                    )
                 analysis_leg2.take_profit = tp_2
 
                 await self._save_position(
@@ -437,7 +452,7 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                             )
                 return {"success": False, "reason": f"Database save failed: {db_save_err}"}
 
-            _EXECUTED_ANALYSIS_IDS[analysis.id] = time.time()
+            mark_analysis_executed(analysis.id, bool(getattr(self, "dry_run", True)))
 
             logger.info(
                 f"[OK] Multi-leg Tranche executed: {symbol} {decision.upper()} "

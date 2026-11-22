@@ -87,9 +87,9 @@ class OrderLifecycleService:
         try:
             bus = get_event_bus()
             bus_details = details or {}
-            if ticket:
+            if ticket is not None:
                 bus_details["ticket"] = ticket
-            if executed_price:
+            if executed_price is not None:
                 bus_details["price"] = executed_price
             if reason:
                 bus_details["reason"] = reason

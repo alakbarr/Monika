@@ -223,7 +223,7 @@ async def cmd_plugin_uninstall(bot: Any, update: Update, ctx: ContextTypes.DEFAU
     pkg = ctx.args[0].strip()
     from monika.application.plugins.engine.installer import run_pip_uninstall, validate_package_spec
 
-    valid, err = validate_package_spec(pkg)
+    valid, err = validate_package_spec(pkg, require_catalog=False, require_integrity=False)
     if not valid:
         await update.message.reply_text(
             f"[GAGAL] <b>Validasi Paket Ditolak:</b>\n{html.escape(str(err))}", parse_mode=ParseMode.HTML

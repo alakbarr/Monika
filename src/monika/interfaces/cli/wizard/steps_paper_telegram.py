@@ -93,8 +93,9 @@ def step_paper(
     min_trades = int(min_trades_str) if min_trades_str.isdigit() else DEFAULT_GRADUATION_MIN_TRADES
     if min_trades < DEFAULT_GRADUATION_MIN_TRADES:
         console.print(
-            f"  {stamp_warn('FR-5.3 ADVISORY')} Threshold {min_trades} is below recommended {DEFAULT_GRADUATION_MIN_TRADES} trades."
+            f"  {stamp_warn('FR-5.3 ENFORCED')} Threshold {min_trades} below minimum {DEFAULT_GRADUATION_MIN_TRADES}; clamping to {DEFAULT_GRADUATION_MIN_TRADES} trades."
         )
+        min_trades = DEFAULT_GRADUATION_MIN_TRADES
 
     min_wr_str = ask_step(
         f"Minimum win rate percent target before live graduation (default: {DEFAULT_GRADUATION_MIN_WIN_RATE_PCT})",

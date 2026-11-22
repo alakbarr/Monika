@@ -134,10 +134,10 @@ class CycleScheduler:
             ch = 8.0
         if ch <= 0 or ch == 8.0:
             return ["07:00", "15:00", "20:00"]
-        n = max(1, int(round(24 / cycle_hours)))
+        n = max(1, int(round(24.0 / ch)))
         times = []
         for i in range(n):
-            total_minutes = int(round(i * cycle_hours * 60)) % (24 * 60)
+            total_minutes = int(round(i * ch * 60)) % (24 * 60)
             hh, mm = divmod(total_minutes, 60)
             times.append(f"{hh:02d}:{mm:02d}")
         return times
@@ -226,7 +226,19 @@ class CycleScheduler:
                     is_blocked = blocked_cfg and blocked_cfg.value == "true"
                     is_mt5_demo = bool(self._mt5 and getattr(self._mt5, "is_demo_account", False))
 
-                    if is_mt5_demo:
+                    if paper_trades >= min_paper_trades and paper_wr < min_paper_wr:
+                        if not is_blocked:
+                            if blocked_cfg:
+                                blocked_cfg.value = "true"
+                            else:
+                                perf_session.add(SystemConfig(key="auto_execute_paper_blocked", value="true"))
+                            await perf_session.commit()
+                        logger.warning(
+                            f"[PaperGate] Win-rate gate triggered ({'MT5 Demo' if is_mt5_demo else 'Live'}): "
+                            f"{paper_trades}/{min_paper_trades} trades, WR {paper_wr:.1f}% < {min_paper_wr:.1f}%. Blocking auto_execute."
+                        )
+                        result["effective_auto_execute"] = False
+                    elif is_mt5_demo:
                         logger.info(
                             f"[PaperGate] MT5 Demo Account detected ({getattr(self._mt5, 'account', 'active')}). "
                             f"Auto-execute allowed for live demo validation ({paper_trades}/{min_paper_trades} accumulated, WR: {paper_wr:.1f}%)."
@@ -237,27 +249,17 @@ class CycleScheduler:
                         result["effective_auto_execute"] = self.settings.get("trading", {}).get("auto_execute", False)
                     elif paper_trades < min_paper_trades:
                         logger.info(
-                            f"[PaperGate] Accumulation phase: {paper_trades}/{min_paper_trades} trades. auto_execute allowed to accumulate paper trade data. Ensure --dry-run flag is active."
+                            f"[PaperGate] Accumulation phase: {paper_trades}/{min_paper_trades} trades. auto_execute allowed to accumulate paper trade data. Ensure dry_run mode is active."
                         )
                         if is_blocked and blocked_cfg:
                             blocked_cfg.value = "false"
                             await perf_session.commit()
-                        import sys
-
-                        is_dry_run = "--dry-run" in sys.argv or getattr(self, "dry_run", False)
+                        is_dry_run = bool(getattr(self, "dry_run", False))
                         if not is_dry_run and self.settings.get("trading", {}).get("auto_execute", False):
                             logger.critical(
                                 f"[SAFETY WARNING] auto_execute=True and paper_trades={paper_trades} < {min_paper_trades}. Real account requires {min_paper_trades} paper trades first! Suppressing live execution."
                             )
                             result["effective_auto_execute"] = False
-                    elif paper_trades >= min_paper_trades and paper_wr < min_paper_wr:
-                        if not is_blocked:
-                            if blocked_cfg:
-                                blocked_cfg.value = "true"
-                            else:
-                                perf_session.add(SystemConfig(key="auto_execute_paper_blocked", value="true"))
-                            await perf_session.commit()
-                        result["effective_auto_execute"] = False
                         if self.settings.get("trading", {}).get("auto_execute", False):
                             logger.warning(
                                 f"AUTO-EXECUTE SUPPRESSED: Performance gate failed. Trades: {paper_trades}/{min_paper_trades}, WR: {paper_wr:.1f}%/{min_paper_wr}%."

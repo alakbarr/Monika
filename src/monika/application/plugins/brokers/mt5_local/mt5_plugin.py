@@ -173,29 +173,44 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
         return AccountInfo(balance=0.0, equity=0.0, margin=0.0, free_margin=0.0, leverage=100.0)
 
     async def submit_order(self, order: Any, **kwargs) -> Dict[str, Any]:
+        import math
+
         if not self.mt5_client:
             return {"success": False, "error": "MT5 client not initialized"}
+        raw_vol: Any = None
         if isinstance(order, dict):
             sym = order.get("symbol", "")
             direction = str(order.get("direction", "buy")).lower()
-            volume = float(order.get("volume", order.get("requested_volume", 0.01)) or 0.01)
+            raw_vol = order.get("volume", order.get("requested_volume"))
             price = order.get("price", order.get("requested_price", None))
             sl = kwargs.pop("sl", order.get("sl", None))
             tp = kwargs.pop("tp", order.get("tp", None))
         elif isinstance(order, str):
             sym = order
             direction = str(kwargs.pop("direction", "buy")).lower()
-            volume = float(kwargs.pop("volume", 0.01) or 0.01)
+            raw_vol = kwargs.pop("volume", None)
             price = kwargs.pop("price", None)
             sl = kwargs.pop("sl", None)
             tp = kwargs.pop("tp", None)
         else:
             sym = getattr(order, "symbol", "")
             direction = str(getattr(order, "direction", "buy")).lower()
-            volume = float(getattr(order, "requested_volume", getattr(order, "volume", 0.01)) or 0.01)
+            raw_vol = getattr(order, "requested_volume", getattr(order, "volume", None))
             price = getattr(order, "requested_price", getattr(order, "price", None))
             sl = kwargs.pop("sl", getattr(order, "sl", None))
             tp = kwargs.pop("tp", getattr(order, "tp", None))
+
+        if isinstance(raw_vol, bool) or raw_vol is None:
+            return {"success": False, "error": "Invalid or missing order volume (fail-closed)"}
+        try:
+            volume = float(raw_vol)
+        except TypeError, ValueError:
+            return {"success": False, "error": f"Unparseable order volume: {raw_vol!r} (fail-closed)"}
+        if not math.isfinite(volume) or volume <= 0.0:
+            return {"success": False, "error": f"Order volume must be finite and > 0, got {volume} (fail-closed)"}
+        if not str(sym or "").strip():
+            return {"success": False, "error": "Missing order symbol (fail-closed)"}
+
         return await self.mt5_client.place_order(
             symbol=sym,
             direction=direction,

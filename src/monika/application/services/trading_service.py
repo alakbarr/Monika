@@ -18,7 +18,10 @@ import inspect
 import logging
 import math
 import os
+import secrets
+import threading
 import time
+from weakref import WeakKeyDictionary
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -79,16 +82,68 @@ class TradeExecutionResult:
     execution_time: Optional[datetime] = None
 
 
+class _LoopBoundOrderLock:
+    """Thread-safe and event-loop-safe asyncio.Lock proxy."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+        self._fallback_lock: Optional[asyncio.Lock] = None
+
+    def _resolve(self) -> asyncio.Lock:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            with self._guard:
+                if self._fallback_lock is None:
+                    self._fallback_lock = asyncio.Lock()
+                return self._fallback_lock
+        with self._guard:
+            lock = self._locks.get(loop)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._locks[loop] = lock
+            return lock
+
+    async def acquire(self) -> bool:
+        return await self._resolve().acquire()
+
+    def release(self) -> None:
+        self._resolve().release()
+
+    def locked(self) -> bool:
+        return self._resolve().locked()
+
+    async def __aenter__(self) -> Any:
+        return await self._resolve().__aenter__()
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Any:
+        return await self._resolve().__aexit__(exc_type, exc_val, exc_tb)
+
+
 class TradingService:
     """Canonical Application Service orchestrating order placement and safety."""
 
-    _order_lock: Optional[asyncio.Lock] = None
+    _order_lock: _LoopBoundOrderLock = _LoopBoundOrderLock()
+    _sim_ticket_guard = threading.Lock()
+    _sim_ticket_seq: int = 0
+
+    def __init__(self) -> None:
+        self._instance_lock = _LoopBoundOrderLock()
 
     @classmethod
-    def _get_order_lock(cls) -> asyncio.Lock:
-        if cls._order_lock is None:
-            cls._order_lock = asyncio.Lock()
+    def _get_order_lock(cls) -> _LoopBoundOrderLock:
         return cls._order_lock
+
+    @classmethod
+    def _next_sim_ticket(cls) -> int:
+        """Generate a monotonically non-colliding positive 31-bit simulated paper ticket."""
+        with cls._sim_ticket_guard:
+            ms_base = (int(time.time() * 1000) % 1_000_000_000) + 1_000_000
+            cls._sim_ticket_seq = max(cls._sim_ticket_seq + 1, ms_base)
+            if cls._sim_ticket_seq >= 2_147_483_000:
+                cls._sim_ticket_seq = (int.from_bytes(secrets.token_bytes(4), "big") % 1_000_000_000) + 1
+            return cls._sim_ticket_seq
 
     _ephemeral_secret: Optional[bytes] = None
 
@@ -99,8 +154,6 @@ class TradingService:
             if is_live:
                 raise ValueError("MONIKA_ORDER_SIGNING_SECRET must be configured for live order execution.")
             if cls._ephemeral_secret is None:
-                import secrets
-
                 cls._ephemeral_secret = secrets.token_bytes(32)
             return cls._ephemeral_secret
         return secret.encode("utf-8")
@@ -241,8 +294,41 @@ class TradingService:
             tp_pips = float(d_tp_pips.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
             d_est_reward = d_tp_pips * d_pip_val * d_vol
 
+        acc_info_cache: Any = None
+        leverage_val: Optional[Decimal] = None
+        if not is_paper and broker_adapter is not None and hasattr(broker_adapter, "get_account_info"):
+            async with asyncio.timeout(5.0):
+                acc_info_cache = await broker_adapter.get_account_info()
+            raw_lev = (
+                acc_info_cache.get("leverage")
+                if isinstance(acc_info_cache, dict)
+                else getattr(acc_info_cache, "leverage", None)
+            )
+            if raw_lev is not None:
+                lev_f = float(raw_lev)
+                if not math.isfinite(lev_f) or lev_f <= 0.0:
+                    raise ValueError(f"Invalid broker leverage for {sym}: {raw_lev}")
+                leverage_val = Decimal(str(lev_f))
+        if leverage_val is None and risk_gate is not None:
+            raw_rg_settings = getattr(risk_gate, "settings", None)
+            if isinstance(raw_rg_settings, dict):
+                cfg_lev = raw_rg_settings.get("trading", {}).get("mt5", {}).get("leverage")
+                if isinstance(cfg_lev, (int, float, Decimal, str)) and not isinstance(cfg_lev, bool):
+                    try:
+                        cfg_lev_f = float(cfg_lev)
+                        if math.isfinite(cfg_lev_f) and cfg_lev_f > 0:
+                            leverage_val = Decimal(str(cfg_lev_f))
+                    except TypeError, ValueError:
+                        pass
+        if leverage_val is None:
+            spec_lev = getattr(spec, "leverage", None)
+            if spec_lev is not None and float(spec_lev) > 0:
+                leverage_val = Decimal(str(spec_lev))
+            else:
+                leverage_val = Decimal("100")
+
         d_rr = (d_est_reward / d_est_risk) if d_est_risk > 0 else Decimal("0")
-        d_margin = (d_entry * d_vol * d_contract) / Decimal("100")
+        d_margin = (d_entry * d_vol * d_contract) / leverage_val
 
         est_risk_f = float(d_est_risk.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
         est_reward_f = float(d_est_reward.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
@@ -282,7 +368,11 @@ class TradingService:
                             except TypeError, ValueError:
                                 resolved_eq = None
                     elif broker_adapter is not None and hasattr(broker_adapter, "get_account_info"):
-                        acc_info = await broker_adapter.get_account_info()
+                        acc_info = (
+                            acc_info_cache
+                            if acc_info_cache is not None
+                            else await asyncio.wait_for(broker_adapter.get_account_info(), timeout=5.0)
+                        )
                         raw_eq = (
                             acc_info.get("equity") if isinstance(acc_info, dict) else getattr(acc_info, "equity", None)
                         )
@@ -583,8 +673,8 @@ class TradingService:
                     error_message="Live execution refused: broker_adapter is unavailable (fail-closed)",
                 )
             if is_paper:
-                # Deterministic simulated ticket
-                sim_ticket = int(time.time() * 1000) % 2147483647
+                # Collision-free atomic simulated ticket
+                sim_ticket = cls._next_sim_ticket()
                 pos = await pos_repo.create_position(
                     symbol=sym,
                     direction=act.lower(),
@@ -1033,6 +1123,25 @@ class TradingService:
                     tp=getattr(pos, "take_profit", None),
                 )
                 updated += 1
+
+        if not isinstance(session, UnitOfWorkPort) and hasattr(session, "add"):
+            import json as _json
+
+            from monika.infrastructure.database.models import OrderLog
+
+            for pos in succeeded_positions:
+                session.add(
+                    OrderLog(
+                        action="breakeven",
+                        symbol=getattr(pos, "symbol", symbol or "ALL"),
+                        params_json=_json.dumps(
+                            {"ticket": pos.ticket, "sl": pos.entry_price, "tp": getattr(pos, "take_profit", None)}
+                        ),
+                        requested_by=actor,
+                        approved_by="execution_service",
+                        result=_json.dumps({"success": True, "ticket": pos.ticket, "new_sl": pos.entry_price}),
+                    )
+                )
 
         await activity_repo.log_activity(
             category="TRADING",

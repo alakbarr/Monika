@@ -9,14 +9,21 @@ with proportional equity lot-sizing and parallel order dispatch.
 """
 
 import asyncio
+from collections import OrderedDict
 import copy
 from decimal import Decimal, ROUND_DOWN
+import json
 import logging
+import math
 from typing import Any, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
+from monika.application.execution.effect_gate import AbortRequested
+from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 from monika.domain.execution.broker_plugin import OrderRequest, normalize_order_request
+from monika.domain.risk.position_sizing import get_instrument_spec
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter
+from monika.infrastructure.brokers.idempotency_guard import get_idempotency_guard
 
 logger = logging.getLogger("TradingAgent.MultiAccountAdapter")
 
@@ -41,7 +48,9 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
         self.min_lot = min_lot
         self.max_lot = max_lot
         self.risk_gate = kwargs.get("risk_gate")
-        self._ticket_correlations: Dict[int, Dict[str, int]] = {}
+        self.effect_gate = kwargs.get("effect_gate")
+        self.idempotency_guard = kwargs.get("idempotency_guard")
+        self._ticket_correlations: OrderedDict[int, Dict[str, int]] = OrderedDict()
 
     def add_slave(self, account_id: str, adapter: BrokerAdapter) -> None:
         """Register a new slave copier account adapter."""
@@ -72,7 +81,7 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
         req: OrderRequest = normalize_order_request(order)
 
         # 1. Execute on Master Account
-        master_res = await master.submit_order(req, **kwargs)
+        master_res = await asyncio.wait_for(master.submit_order(req, **kwargs), timeout=15.0)
         if not master_res.get("success"):
             logger.warning(
                 f"[MultiAccount] Master order failed: {master_res.get('error')}. Skipping slave replication."
@@ -83,28 +92,100 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
         if not self.slaves:
             return master_res
 
-        # 2. Compute proportional sizing and replicate to Slaves concurrently
-        master_info = await master.get_account_info()
+        # Fail closed if ESTOP active before any slave order dispatch
+        estop_err = OrderSubmissionGateway.check_estop()
+        if estop_err:
+            logger.error("[MultiAccount] Refusing slave replication: %s", estop_err)
+            master_res["slaves_replicated"] = {
+                acc_id: {"success": False, "error": f"ESTOP active (fail-closed): {estop_err}"}
+                for acc_id in self.slaves
+            }
+            return master_res
+
+        # 2. Compute proportional sizing and replicate to Slaves through fortress gates
+        spec = get_instrument_spec(req.symbol)
+        if spec is None or spec.lot_step <= 0:
+            logger.error(f"[MultiAccount] Instrument spec unavailable for {req.symbol}; skipping slaves (fail-closed)")
+            master_res["slaves_replicated"] = {
+                acc_id: {"success": False, "error": f"Missing instrument spec for {req.symbol}"}
+                for acc_id in self.slaves
+            }
+            return master_res
+
+        master_info = await asyncio.wait_for(master.get_account_info(), timeout=10.0)
         raw_master_eq = master_info.get("equity") or master_info.get("balance")
-        if raw_master_eq is None or float(raw_master_eq) <= 0:
+        if raw_master_eq is None or not math.isfinite(float(raw_master_eq)) or float(raw_master_eq) <= 0:
             logger.error("[MultiAccount] Master equity invalid/<=0; skipping slave replication (fail-closed)")
             return master_res
         master_equity_d = Decimal(str(raw_master_eq))
         master_ticket = master_res.get("ticket")
-        lot_step_d = Decimal("0.01")
-        min_lot_d = Decimal(str(self.min_lot))
-        max_lot_d = Decimal(str(self.max_lot))
+        lot_step_d = Decimal(str(spec.lot_step))
+        min_lot_d = max(Decimal(str(self.min_lot)), Decimal(str(spec.min_lot)))
+        max_lot_d = min(Decimal(str(self.max_lot)), Decimal(str(spec.max_lot)))
+
+        guard = self.idempotency_guard or get_idempotency_guard()
+        raw_entry_px = getattr(req, "price", None)
+        entry_px_val = (
+            float(raw_entry_px)
+            if isinstance(raw_entry_px, (int, float))
+            and not isinstance(raw_entry_px, bool)
+            and math.isfinite(float(raw_entry_px))
+            else 0.0
+        )
+        base_idem_key = guard.generate_key(
+            symbol=req.symbol,
+            direction=str(getattr(req, "direction", "") or getattr(req, "side", "")),
+            entry_price=entry_px_val,
+            proposal_id=f"master_{master_ticket}" if master_ticket is not None else req.comment,
+        )
 
         replication_results: Dict[str, Any] = {}
 
-        async def _replicate_to_slave(acc_id: str, slave_adapter: BrokerAdapter):
+        async def _record_slave_order_log(
+            acc_id: str,
+            slave_lot: float,
+            res_dict: Dict[str, Any],
+            approved_by: str,
+        ) -> None:
             try:
-                slave_info = await slave_adapter.get_account_info()
+                from monika.infrastructure.database.db import _session_factory, get_session
+                from monika.infrastructure.database.models import OrderLog
+
+                if _session_factory is None:
+                    return
+                async with get_session() as db_sess:
+                    db_sess.add(
+                        OrderLog(
+                            action="slave_copy",
+                            symbol=req.symbol,
+                            params_json=json.dumps(
+                                {
+                                    "account_id": acc_id,
+                                    "master_ticket": master_ticket,
+                                    "allocated_lot": slave_lot,
+                                    "direction": getattr(req, "direction", None) or getattr(req, "side", None),
+                                }
+                            ),
+                            requested_by="multi_account_adapter",
+                            approved_by=approved_by,
+                            result=json.dumps(res_dict),
+                        )
+                    )
+                    await db_sess.commit()
+            except Exception as log_err:
+                logger.debug(f"[MultiAccount] Slave OrderLog write skipped for {acc_id}: {log_err}")
+
+        async def _replicate_to_slave(acc_id: str, slave_adapter: BrokerAdapter):
+            slave_idem_key = f"{base_idem_key}:slave:{acc_id}"
+            lock_acquired = False
+            lock_settled = False
+            try:
+                slave_info = await asyncio.wait_for(slave_adapter.get_account_info(), timeout=10.0)
                 raw_slave_eq = slave_info.get("equity") or slave_info.get("balance")
-                if raw_slave_eq is None or float(raw_slave_eq) <= 0:
+                if raw_slave_eq is None or not math.isfinite(float(raw_slave_eq)) or float(raw_slave_eq) <= 0:
                     return acc_id, {"success": False, "error": "Slave equity invalid/<=0 (fail-closed)"}
                 free_margin = slave_info.get("free_margin")
-                if free_margin is not None and float(free_margin) <= 0:
+                if free_margin is not None and (not math.isfinite(float(free_margin)) or float(free_margin) <= 0):
                     return acc_id, {"success": False, "error": "Slave free_margin <= 0 (fail-closed)"}
 
                 slave_equity_d = Decimal(str(raw_slave_eq))
@@ -120,38 +201,118 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
                     }
                 slave_lot = float(min(max_lot_d, floored_lot_d))
 
-                if self.risk_gate is not None and hasattr(self.risk_gate, "check_slave_limits"):
-                    allowed, reason = await self.risk_gate.check_slave_limits(
-                        account_id=acc_id,
-                        symbol=req.symbol,
-                        volume=slave_lot,
-                        slave_info=slave_info,
-                    )
-                    if not allowed:
-                        return acc_id, {"success": False, "error": f"Slave RiskGate rejected: {reason}"}
+                # RiskGate & margin checks (fail-closed when paused or margin insufficient)
+                if self.risk_gate is not None:
+                    if hasattr(self.risk_gate, "check_slave_limits"):
+                        allowed, reason = await self.risk_gate.check_slave_limits(
+                            account_id=acc_id,
+                            symbol=req.symbol,
+                            volume=slave_lot,
+                            slave_info=slave_info,
+                        )
+                        if not allowed:
+                            return acc_id, {"success": False, "error": f"Slave RiskGate rejected: {reason}"}
+                    else:
+                        if getattr(self.risk_gate, "trading_paused", False):
+                            return acc_id, {
+                                "success": False,
+                                "error": "Slave RiskGate trading_paused=True (fail-closed)",
+                            }
+                        ks_cb = getattr(self.risk_gate, "_kill_switch_callback", None)
+                        if callable(ks_cb) and ks_cb():
+                            return acc_id, {
+                                "success": False,
+                                "error": "Slave RiskGate kill_switch active (fail-closed)",
+                            }
+                        lev_raw = slave_info.get("leverage")
+                        if lev_raw is not None:
+                            if not math.isfinite(float(lev_raw)) or float(lev_raw) <= 0:
+                                return acc_id, {"success": False, "error": "Slave leverage <= 0 (fail-closed)"}
+                            ref_px = getattr(req, "price", None) or master_res.get("price")
+                            if (
+                                ref_px is not None
+                                and math.isfinite(float(ref_px))
+                                and float(ref_px) > 0
+                                and free_margin is not None
+                            ):
+                                est_margin = (
+                                    Decimal(str(ref_px)) * Decimal(str(slave_lot)) * Decimal(str(spec.contract_size))
+                                ) / Decimal(str(lev_raw))
+                                if est_margin > Decimal(str(free_margin)):
+                                    return acc_id, {
+                                        "success": False,
+                                        "error": f"Slave margin {est_margin:.2f} > free_margin {free_margin} (fail-closed)",
+                                    }
+
+                lock_acquired, reject_msg = await guard.acquire_lock(
+                    key=slave_idem_key,
+                    symbol=req.symbol,
+                    direction=str(getattr(req, "direction", "") or getattr(req, "side", "")),
+                )
+                if not lock_acquired:
+                    return acc_id, {"success": False, "error": f"Slave IdempotencyGuard blocked: {reject_msg}"}
 
                 slave_req = copy.deepcopy(req)
                 slave_req.volume = slave_lot
                 tag = f"Copy:{master_ticket}" if master_ticket is not None else f"Copy:{req.comment or 'Monika'}"
                 slave_req.comment = tag[:31]
 
-                res = await slave_adapter.submit_order(slave_req, **kwargs)
+                async def _dispatch_slave_order() -> dict:
+                    return await asyncio.wait_for(slave_adapter.submit_order(slave_req, **kwargs), timeout=15.0)
+
+                if self.effect_gate is not None:
+                    res = await self.effect_gate.admit(
+                        _dispatch_slave_order,
+                        context_name=f"slave_copy:{acc_id}:{req.symbol}",
+                    )
+                else:
+                    res = await _dispatch_slave_order()
+
                 slave_ticket = res.get("ticket")
                 if res.get("success") and master_ticket is not None and slave_ticket is not None:
-                    if len(self._ticket_correlations) > 1000:
-                        for old_k in list(self._ticket_correlations.keys())[:500]:
-                            self._ticket_correlations.pop(old_k, None)
-                    self._ticket_correlations.setdefault(int(master_ticket), {})[acc_id] = int(slave_ticket)
-                return acc_id, {
+                    m_key = int(master_ticket)
+                    self._ticket_correlations.setdefault(m_key, {})[acc_id] = int(slave_ticket)
+                    self._ticket_correlations.move_to_end(m_key)
+                    while len(self._ticket_correlations) > 1000:
+                        self._ticket_correlations.popitem(last=False)
+
+                outcome = {
                     "success": res.get("success", False),
                     "ticket": slave_ticket,
                     "allocated_lot": slave_lot,
                     "price": res.get("price"),
                     "error": res.get("error"),
                 }
+                lock_settled = True
+                if outcome["success"] and slave_ticket is not None:
+                    await guard.mark_completed(slave_idem_key, ticket=int(slave_ticket))
+                elif outcome["success"]:
+                    await guard.release_lock(slave_idem_key)
+                else:
+                    await guard.mark_failed(slave_idem_key, error=str(outcome.get("error") or "Slave order rejected"))
+                await _record_slave_order_log(
+                    acc_id,
+                    slave_lot,
+                    outcome,
+                    "risk_gate" if self.risk_gate is not None else "multi_account_adapter",
+                )
+                return acc_id, outcome
+            except AbortRequested as abort_err:
+                if lock_acquired and not lock_settled:
+                    lock_settled = True
+                    await guard.release_lock(slave_idem_key)
+                err_outcome = {"success": False, "error": f"Slave EffectGate aborted: {abort_err}"}
+                await _record_slave_order_log(acc_id, 0.0, err_outcome, "REJECTED")
+                return acc_id, err_outcome
             except Exception as e:
+                if lock_acquired and not lock_settled:
+                    lock_settled = True
+                    await guard.mark_failed(slave_idem_key, error=str(e))
                 logger.error(f"[MultiAccount] Error copying to slave {acc_id}: {e}")
                 return acc_id, {"success": False, "error": str(e)}
+            finally:
+                if lock_acquired and not lock_settled:
+                    await guard.release_lock(slave_idem_key)
 
         tasks = [_replicate_to_slave(acc_id, adapter) for acc_id, adapter in self.slaves.items()]
         results = await asyncio.gather(*tasks, return_exceptions=False)

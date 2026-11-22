@@ -213,15 +213,10 @@ class TradingSkillLinter:
             parsed = yaml.safe_load(fm_text)
             if isinstance(parsed, dict):
                 return {str(k).strip().lower(): v for k, v in parsed.items()}, body
-        except Exception:
-            pass
-
-        data: Dict[str, Any] = {}
-        for line in fm_text.splitlines():
-            if ":" in line:
-                k, v = line.split(":", 1)
-                data[k.strip().lower()] = v.strip().strip("'\"")
-        return data, body
+            return None, content
+        except Exception as yaml_err:
+            logger.debug("Invalid YAML frontmatter in skill: %s", yaml_err)
+            return None, content
 
 
 if __name__ == "__main__":

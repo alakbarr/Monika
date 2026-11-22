@@ -1,6 +1,9 @@
+import asyncio
 import logging
+import threading
 import time
 from typing import Any, Callable, Dict, Optional
+from weakref import WeakKeyDictionary
 
 logger = logging.getLogger("TradingAgent.Execution.HealthCheck")
 
@@ -32,34 +35,53 @@ class FlakeTolerantHealthChecker:
         self._time_provider = time_provider or time.monotonic
         self._last_success: Optional[float] = None
         self._consecutive_failures: int = 0
+        self._lock_guard = threading.Lock()
+        self._locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+        self._fallback_lock: Optional[asyncio.Lock] = None
+
+    def _get_lock(self) -> asyncio.Lock:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            with self._lock_guard:
+                if self._fallback_lock is None:
+                    self._fallback_lock = asyncio.Lock()
+                return self._fallback_lock
+        with self._lock_guard:
+            lock = self._locks.get(loop)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._locks[loop] = lock
+            return lock
 
     async def is_healthy(self, force_check: bool = False) -> bool:
-        """Check MT5 health with TTL cache and grace window suppression."""
-        now = self._time_provider()
+        """Check MT5 health with locked TTL cache and grace window suppression."""
+        async with self._get_lock():
+            now = self._time_provider()
 
-        # Cached positive check
-        if not force_check and self._last_success is not None:
-            if (now - self._last_success) < self.ttl_seconds:
-                return True
+            # Cached positive check
+            if not force_check and self._last_success is not None:
+                if (now - self._last_success) < self.ttl_seconds:
+                    return True
 
-        try:
-            # Query client connection state
-            if hasattr(self.mt5_client, "is_connected"):
-                alive = await self.mt5_client.is_connected()
-            elif hasattr(self.mt5_client, "ping"):
-                alive = await self.mt5_client.ping()
-            else:
-                alive = bool(getattr(self.mt5_client, "connected", False))
+            try:
+                # Query client connection state
+                if hasattr(self.mt5_client, "is_connected"):
+                    alive = await self.mt5_client.is_connected()
+                elif hasattr(self.mt5_client, "ping"):
+                    alive = await self.mt5_client.ping()
+                else:
+                    alive = bool(getattr(self.mt5_client, "connected", False))
 
-            if alive:
-                self._last_success = now
-                self._consecutive_failures = 0
-                return True
-            else:
-                return self._handle_failure(now, reason="is_connected returned False")
+                if alive:
+                    self._last_success = now
+                    self._consecutive_failures = 0
+                    return True
+                else:
+                    return self._handle_failure(now, reason="is_connected returned False")
 
-        except Exception as exc:
-            return self._handle_failure(now, reason=f"Exception: {exc}")
+            except Exception as exc:
+                return self._handle_failure(now, reason=f"Exception: {exc}")
 
     def _handle_failure(self, now: float, reason: str) -> bool:
         """Evaluate failure against grace period."""

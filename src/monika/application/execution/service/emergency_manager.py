@@ -11,13 +11,15 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
-from monika.domain.risk.position_sizing import PositionSizer, SizingResult
+from monika.domain.risk.position_math import quantize_volume_down
+from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
 from monika.infrastructure.brokers.mt5_client import MT5Client
@@ -78,6 +80,15 @@ class _ReentrantAsyncLock(asyncio.Lock):
         return super().locked()
 
 
+def _compute_holding_hours(closed_at: Optional[datetime], opened_at: Optional[datetime]) -> float:
+    """Compute non-negative holding hours cleanly across tz-aware and SQLite tz-naive datetimes."""
+    if closed_at is None or opened_at is None:
+        return 0.0
+    c_utc = closed_at if closed_at.tzinfo is not None else closed_at.replace(tzinfo=timezone.utc)
+    o_utc = opened_at if opened_at.tzinfo is not None else opened_at.replace(tzinfo=timezone.utc)
+    return max(0.0, (c_utc - o_utc).total_seconds() / 3600.0)
+
+
 class EmergencyManagerMixin(_ExecutionServiceMixinBase):
     """Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal."""
 
@@ -106,10 +117,8 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         if not hasattr(self, "_closing_tickets"):
             self._closing_tickets = set()
 
-        if ticket_lock.locked() or ticket in self._closing_tickets:
-            logger.warning(
-                f"Position {ticket} close already in progress, skipping duplicate request from {requested_by}"
-            )
+        if ticket_lock.locked():
+            logger.warning(f"Position {ticket} lock already held, skipping duplicate close request from {requested_by}")
             return {"success": False, "error": f"Close already in progress for ticket {ticket}"}
 
         try:
@@ -169,7 +178,16 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                         is_partial = False
                         if close_lots is not None and db_pos.volume and db_pos.volume > (float(close_lots) + 1e-4):
                             is_partial = True
-                            db_pos.volume = round(float(db_pos.volume) - float(close_lots), 4)
+                            rem_raw = float(Decimal(str(db_pos.volume)) - Decimal(str(close_lots)))
+                            spec = get_instrument_spec(db_pos.symbol)
+                            step = spec.lot_step if spec and spec.lot_step > 0 else 0.01
+                            min_v = spec.min_lot if spec and spec.min_lot > 0 else step
+                            max_v = max(min_v, float(db_pos.volume))
+                            db_pos.volume = (
+                                quantize_volume_down(rem_raw, step=step, min_vol=min_v, max_vol=max_v)
+                                if rem_raw >= min_v
+                                else 0.0
+                            )
                             db_pos.pnl = (db_pos.pnl or 0.0) + (result.get("profit") or 0.0)
                         else:
                             db_pos.status = "closed"
@@ -202,13 +220,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                             try:
                                 from monika.application.analysis.memory.outcome_linker import OutcomeLinker
 
-                                holding_hours = 0.0
-                                c_dt = db_pos.closed_at
-                                o_dt = db_pos.opened_at
-                                if c_dt is not None and o_dt is not None:
-                                    c_time = c_dt if c_dt.tzinfo is not None else c_dt.replace(tzinfo=timezone.utc)
-                                    o_time = o_dt if o_dt.tzinfo is not None else o_dt.replace(tzinfo=timezone.utc)
-                                    holding_hours = max(0.0, (c_time - o_time).total_seconds() / 3600.0)
+                                holding_hours = _compute_holding_hours(db_pos.closed_at, db_pos.opened_at)
                                 await OutcomeLinker().process_closed_position(
                                     session,
                                     analysis_id=int(db_pos.analysis_id),
@@ -316,11 +328,19 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         is_partial = False
         if volume is not None and db_pos.volume and db_pos.volume > (float(volume) + 1e-4):
             is_partial = True
-            db_pos.volume = round(float(db_pos.volume) - float(volume), 4)
+            rem_raw = float(Decimal(str(db_pos.volume)) - Decimal(str(volume)))
+            spec = get_instrument_spec(db_pos.symbol)
+            step = spec.lot_step if spec and spec.lot_step > 0 else 0.01
+            min_v = spec.min_lot if spec and spec.min_lot > 0 else step
+            max_v = max(min_v, float(db_pos.volume))
+            db_pos.volume = (
+                quantize_volume_down(rem_raw, step=step, min_vol=min_v, max_vol=max_v) if rem_raw >= min_v else 0.0
+            )
         else:
             db_pos.status = "closed"
             db_pos.closed_at = now
 
+        closed_paper_id: Optional[int] = None
         if db_pos.analysis_id and not is_partial:
             paper = (
                 await session.execute(
@@ -330,6 +350,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                 )
             ).scalar_one_or_none()
             if paper:
+                closed_paper_id = getattr(paper, "id", None)
                 move = (exit_price - paper.entry_price) if paper.entry_price else 0
                 if paper.direction == "sell":
                     move = -move
@@ -342,7 +363,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                 paper.exit_price = exit_price
                 paper.accounting_status = "ok" if sl_dist else "invalid_initial_stop"
                 paper.exit_reason = f"manual_{requested_by}"[:100]
-                paper.holding_hours = (now - paper.opened_at).total_seconds() / 3600 if paper.opened_at else 0.0
+                paper.holding_hours = _compute_holding_hours(now, paper.opened_at)
                 try:
                     from monika.application.analysis.memory.outcome_linker import OutcomeLinker
 
@@ -360,7 +381,14 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
         await session.commit()
         logger.info(f"[PAPER] Position {db_pos.id} ({db_pos.symbol}) closed via {requested_by}: {reason}")
-        return {"success": True, "price": exit_price, "profit": None, "error": None}
+        return {
+            "success": True,
+            "price": exit_price,
+            "profit": None,
+            "error": None,
+            "paper_record_id": closed_paper_id,
+            "analysis_id": db_pos.analysis_id,
+        }
 
     async def trigger_circuit_breaker(
         self, reason: str = "Circuit breaker triggered", cooldown_seconds: int = 300
@@ -431,6 +459,8 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
             adapter = getattr(self, "broker_adapter", None)
             paper_closed_count = 0
             live_closed_count = 0
+            closed_paper_record_ids: set[int] = set()
+            closed_paper_analysis_ids: set[int] = set()
 
             # 0. CANCEL-BEFORE-FLATTEN INVARIANT:
             # Quiesce the orderbook by canceling all pending/resting orders FIRST.
@@ -487,6 +517,12 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                             )
                             if close_res and close_res.get("success"):
                                 paper_closed_count += 1
+                                rec_id = close_res.get("paper_record_id")
+                                if rec_id is not None:
+                                    closed_paper_record_ids.add(int(rec_id))
+                                ana_id = close_res.get("analysis_id") or getattr(pos, "analysis_id", None)
+                                if ana_id is not None:
+                                    closed_paper_analysis_ids.add(int(ana_id))
 
                     await temp_session.commit()
 
@@ -520,43 +556,51 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                     )
 
                     now = clock.now()
-                    for paper in open_papers:
+                    for paper_rec in open_papers:
+                        if paper_rec.id in closed_paper_record_ids or (
+                            paper_rec.analysis_id is not None and paper_rec.analysis_id in closed_paper_analysis_ids
+                        ):
+                            continue
                         last_bar = (
                             await paper_session.execute(
                                 select(PriceOHLCV)
-                                .where(PriceOHLCV.symbol == paper.symbol)
+                                .where(PriceOHLCV.symbol == paper_rec.symbol)
                                 .order_by(PriceOHLCV.timestamp.desc())
                                 .limit(1)
                             )
                         ).scalar_one_or_none()
 
-                        exit_price = last_bar.close if last_bar else paper.entry_price
-                        if paper.entry_price and exit_price and paper.entry_price > 0:
-                            move = exit_price - paper.entry_price
-                            if paper.direction == "sell":
+                        exit_price = last_bar.close if last_bar else paper_rec.entry_price
+                        if paper_rec.entry_price and exit_price and paper_rec.entry_price > 0:
+                            move = exit_price - paper_rec.entry_price
+                            if paper_rec.direction == "sell":
                                 move = -move
-                            if paper.stop_loss and paper.stop_loss > 0 and paper.stop_loss != paper.entry_price:
-                                sl_dist = abs(paper.entry_price - paper.stop_loss)
-                                pnl_pct = (move / sl_dist) * (paper.risk_pct or 0.75) if sl_dist > 0 else 0.0
+                            if (
+                                paper_rec.stop_loss
+                                and paper_rec.stop_loss > 0
+                                and paper_rec.stop_loss != paper_rec.entry_price
+                            ):
+                                sl_dist = abs(paper_rec.entry_price - paper_rec.stop_loss)
+                                pnl_pct = (move / sl_dist) * (paper_rec.risk_pct or 0.75) if sl_dist > 0 else 0.0
                             else:
-                                vol = float(paper.lot_size or paper.volume or 0.01)
+                                vol = float(paper_rec.lot_size or paper_rec.volume or 0.01)
                                 from monika.domain.risk.position_sizing import get_instrument_spec
 
-                                spec = get_instrument_spec(paper.symbol)
+                                spec = get_instrument_spec(paper_rec.symbol)
                                 c_size = spec.contract_size if spec else 100_000
                                 pnl_usd = move * vol * c_size
                                 eff_eq = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
                                 pnl_pct = (pnl_usd / eff_eq) * 100.0 if eff_eq > 0 else 0.0
                         else:
                             pnl_pct = 0.0
-                            exit_price = paper.entry_price
+                            exit_price = paper_rec.entry_price
 
-                        paper.status = "closed"
-                        paper.closed_at = now
-                        paper.exit_price = exit_price
-                        paper.exit_reason = "kill_switch"
-                        paper.pnl_pct = round(pnl_pct, 4)
-                        paper.holding_hours = (now - paper.opened_at).total_seconds() / 3600 if paper.opened_at else 0
+                        paper_rec.status = "closed"
+                        paper_rec.closed_at = now
+                        paper_rec.exit_price = exit_price
+                        paper_rec.exit_reason = "kill_switch"
+                        paper_rec.pnl_pct = round(pnl_pct, 4)
+                        paper_rec.holding_hours = _compute_holding_hours(now, paper_rec.opened_at)
                         paper_closed_count += 1
 
                     await paper_session.commit()
@@ -683,7 +727,9 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                         "success": False,
                         "message": f"Cannot resume trading: broker reconciliation failed ({rec_res['error']})",
                     }
-            effect_gate.reset()
+                if hasattr(effect_gate, "mark_reconciled"):
+                    effect_gate.mark_reconciled()
+            effect_gate.reset(clear_reconciliation=True)
 
         from monika.application.agent.estop import disarm_estop
         from monika.core.paths import get_data_dir

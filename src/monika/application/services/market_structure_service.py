@@ -595,14 +595,20 @@ class MarketStructureService(DomainMarketStructureAnalyzer):
             .all()
         )
 
+        from monika.domain.risk.position_sizing import get_instrument_spec
+
+        spec = get_instrument_spec(sym)
+        digits = spec.digits if spec and spec.digits >= 0 else 5
+
         existing_map = {
-            (round(float(f.gap_high), 5), round(float(f.gap_low), 5), str(f.direction)): f for f in existing_records
+            (round(float(f.gap_high), digits), round(float(f.gap_low), digits), str(f.direction)): f
+            for f in existing_records
         }
 
         new_count = 0
         seen_keys = set()
         for zone in target_zones:
-            key = (round(float(zone.gap_high), 5), round(float(zone.gap_low), 5), str(zone.direction))
+            key = (round(float(zone.gap_high), digits), round(float(zone.gap_low), digits), str(zone.direction))
             if key in seen_keys:
                 continue
             seen_keys.add(key)
@@ -692,15 +698,24 @@ class MarketStructureService(DomainMarketStructureAnalyzer):
             .all()
         )
 
+        from monika.domain.risk.position_sizing import get_instrument_spec
+
+        ob_spec = get_instrument_spec(symbol)
+        ob_digits = ob_spec.digits if ob_spec and ob_spec.digits >= 0 else 5
+
         existing_map = {
-            (round(float(ob.price_high), 5), round(float(ob.price_low), 5), str(ob.direction)): ob
+            (round(float(ob.price_high), ob_digits), round(float(ob.price_low), ob_digits), str(ob.direction)): ob
             for ob in existing_obs
         }
 
         saved = 0
         seen_keys = set()
         for block in blocks:
-            key = (round(float(block.price_high), 5), round(float(block.price_low), 5), str(block.direction))
+            key = (
+                round(float(block.price_high), ob_digits),
+                round(float(block.price_low), ob_digits),
+                str(block.direction),
+            )
             if key in seen_keys:
                 continue
             seen_keys.add(key)

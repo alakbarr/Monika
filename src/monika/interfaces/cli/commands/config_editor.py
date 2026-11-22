@@ -24,6 +24,30 @@ _parent_dir = os.path.dirname(
 )
 
 
+_ALLOWED_EDITORS = frozenset(
+    {
+        "notepad",
+        "notepad++",
+        "nano",
+        "vim",
+        "vi",
+        "nvim",
+        "emacs",
+        "micro",
+        "pico",
+        "helix",
+        "hx",
+        "code",
+        "code-insiders",
+        "subl",
+        "gedit",
+        "kate",
+        "mousepad",
+        "leafpad",
+    }
+)
+
+
 async def _cmd_config_edit(args: Any) -> int:
     """Open settings.yaml or plugin config in default editor and validate upon close."""
     from monika.core.config.atomic_writer import AtomicConfigWriter
@@ -65,7 +89,12 @@ async def _cmd_config_edit(args: Any) -> int:
     if resolved_exe is None and not Path(editor_cmd[0]).is_file():
         console.print(f"{stamp_err('SECURITY')} $EDITOR executable '{escape(editor_cmd[0])}' not found on PATH.")
         return 2
-    editor_cmd[0] = resolved_exe or str(Path(editor_cmd[0]).resolve())
+    exe_path = resolved_exe or str(Path(editor_cmd[0]).resolve())
+    exe_stem = Path(exe_path).stem.lower()
+    if exe_stem not in _ALLOWED_EDITORS:
+        console.print(f"{stamp_err('SECURITY')} Rejected non-allowlisted $EDITOR executable '{escape(exe_stem)}'.")
+        return 2
+    editor_cmd[0] = exe_path
 
     console.print(f"{stamp_info('EDIT')} Opening {escape(edit_target)} with {escape(editor_cmd[0])}...")
     backup_path: Optional[str] = None

@@ -416,7 +416,17 @@ class TriggerChecker:
         alerts = []
 
         async with get_session() as session:
-            open_positions = (await session.execute(_select(Position).where(Position.status == "open"))).scalars().all()
+            open_positions = (
+                (
+                    await session.execute(
+                        _select(Position)
+                        .where(Position.status == "open")
+                        .where(Position.is_paper.is_(bool(self.dry_run)))
+                    )
+                )
+                .scalars()
+                .all()
+            )
 
             for pos in open_positions:
                 analysis = (
@@ -438,9 +448,12 @@ class TriggerChecker:
                 mt5_inst = getattr(self._execution_service, "mt5", getattr(self._execution_service, "_mt5", None))
                 if mt5_inst:
                     try:
-                        tick = await mt5_inst.get_tick(pos.symbol)
-                        if tick and tick.get("bid"):
-                            current_price = float(tick["bid"])
+                        tick = await asyncio.wait_for(mt5_inst.get_tick(pos.symbol), timeout=5.0)
+                        if tick:
+                            px_key = "ask" if (getattr(pos, "direction", "") or "").lower() == "sell" else "bid"
+                            raw_px = tick.get(px_key) or tick.get("bid")
+                            if raw_px:
+                                current_price = float(raw_px)
                     except Exception as tick_err:
                         logger.debug(f"Failed to fetch live tick for {pos.symbol}: {tick_err}")
 
@@ -701,6 +714,7 @@ class TriggerChecker:
             if not open_positions and not open_papers:
                 return True
 
+            closed_paper_analysis_ids: set[int] = set()
             for pos in open_positions:
                 is_paper_pos = bool(getattr(pos, "is_paper", False))
                 if pos.mt5_ticket:
@@ -720,6 +734,9 @@ class TriggerChecker:
                                     f"ticket={pos.mt5_ticket}: {close_res.get('error')}"
                                 )
                                 return False
+                            ana_id = getattr(pos, "analysis_id", None)
+                            if is_paper_pos and isinstance(ana_id, int) and not isinstance(ana_id, bool):
+                                closed_paper_analysis_ids.add(int(ana_id))
                             logger.info(
                                 f"[TriggerChecker] Force-closed {pos.symbol} ticket={pos.mt5_ticket} (edge max-hold)"
                             )
@@ -734,6 +751,8 @@ class TriggerChecker:
                     pos.closed_at = now_utc
 
             for pt in open_papers:
+                if pt.analysis_id is not None and int(pt.analysis_id) in closed_paper_analysis_ids:
+                    continue
                 exit_px = None
                 sym_aliases = symbol_query_aliases(pt.symbol)
                 for tf in ("M15", "H1", "H4", "D1"):

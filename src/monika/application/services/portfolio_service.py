@@ -115,10 +115,10 @@ class PortfolioService:
                 total_short_lots += vol
 
         for data in by_symbol.values():
-            data["net_lots"] = float((data["long_lots"] - data["short_lots"]).quantize(q2))
-            data["long_lots"] = float(data["long_lots"].quantize(q2))
-            data["short_lots"] = float(data["short_lots"].quantize(q2))
-            data["unrealized_pnl"] = float(data["unrealized_pnl"].quantize(q2))
+            data["net_lots"] = (data["long_lots"] - data["short_lots"]).quantize(q2)
+            data["long_lots"] = data["long_lots"].quantize(q2)
+            data["short_lots"] = data["short_lots"].quantize(q2)
+            data["unrealized_pnl"] = data["unrealized_pnl"].quantize(q2)
 
         # Calculate Net Currency Exposure (e.g. USD, EUR, GBP, XAU)
         from monika.domain.market.instrument_identity import resolve_instrument_identity
@@ -149,21 +149,21 @@ class PortfolioService:
                 by_currency_dec[base]["short_lots"] += vol
                 by_currency_dec[quote]["long_lots"] += vol
 
-        by_currency: Dict[str, Dict[str, float]] = {}
+        by_currency: Dict[str, Dict[str, Decimal]] = {}
         for c_curr, data in by_currency_dec.items():
             by_currency[c_curr] = {
-                "long_lots": float(data["long_lots"].quantize(q2)),
-                "short_lots": float(data["short_lots"].quantize(q2)),
-                "net_lots": float((data["long_lots"] - data["short_lots"]).quantize(q2)),
+                "long_lots": data["long_lots"].quantize(q2),
+                "short_lots": data["short_lots"].quantize(q2),
+                "net_lots": (data["long_lots"] - data["short_lots"]).quantize(q2),
             }
 
         return {
             "open_positions_count": len(positions),
-            "total_gross_lots": float((total_long_lots + total_short_lots).quantize(q2)),
-            "total_net_lots": float((total_long_lots - total_short_lots).quantize(q2)),
-            "total_long_lots": float(total_long_lots.quantize(q2)),
-            "total_short_lots": float(total_short_lots.quantize(q2)),
-            "total_unrealized_pnl": float(total_unrealized_pnl.quantize(q2)),
+            "total_gross_lots": (total_long_lots + total_short_lots).quantize(q2),
+            "total_net_lots": (total_long_lots - total_short_lots).quantize(q2),
+            "total_long_lots": total_long_lots.quantize(q2),
+            "total_short_lots": total_short_lots.quantize(q2),
+            "total_unrealized_pnl": total_unrealized_pnl.quantize(q2),
             "by_symbol": by_symbol,
             "by_currency": by_currency,
         }

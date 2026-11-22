@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 if TYPE_CHECKING:
     from monika.application.execution.execution_service import ExecutionService
+    from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
     from monika.application.scheduler.graph_cycle_scheduler import GraphCycleScheduler
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
     from monika.application.scheduler.position_guardian import PositionGuardian
@@ -33,8 +34,10 @@ class AgentRecoveryMixin:
     _recovery_complete: asyncio.Event
     _fallback_always_approved: bool
     _mt5_degraded: bool
+    _background_tasks: set[asyncio.Task[object]]
     event_bus: Optional[Any]
     execution_service: Optional[ExecutionService]
+    flash_crash_detector: Optional[FlashCrashDetector]
     mt5_client: Optional[MT5Client]
     position_guardian: Optional[PositionGuardian]
     market_data_scheduler: Optional[MarketDataScheduler]
@@ -189,17 +192,27 @@ class AgentRecoveryMixin:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
-        if self.shutdown_event.is_set():
+        shutdown_ev = getattr(self, "shutdown_event", None)
+        if shutdown_ev is not None and shutdown_ev.is_set():
             return False
+
+        def _track_bg_task(coro: Any) -> None:
+            task = asyncio.create_task(coro)
+            bg_tasks = getattr(self, "_background_tasks", None)
+            if bg_tasks is None:
+                bg_tasks = set()
+                self._background_tasks = bg_tasks
+            bg_tasks.add(task)
+            task.add_done_callback(bg_tasks.discard)
 
         if not done:
             # Timeout reached
             approved = False
             always = False
             source = "Timeout (5 minutes)"
-            print("\n[FALLBACK] Approval timeout reached (5 minutes). Default: Rejected.")
+            logger.warning("[FALLBACK] Approval timeout reached (5 minutes). Default: Rejected.")
             if self.telegram_bot:
-                asyncio.create_task(
+                _track_bg_task(
                     self.telegram_bot.send_notification(
                         "[PROSES] Fallback approval timed out (5 minutes). Automated decision: *Rejected*."
                     )
@@ -208,13 +221,13 @@ class AgentRecoveryMixin:
             approved = tg_result["approved"]
             always = tg_result["always"]
             source = "Telegram"
-            print(f"\n[FALLBACK] Decision received from Telegram: {'Approved' if approved else 'Rejected'}")
+            logger.info(f"[FALLBACK] Decision received from Telegram: {'Approved' if approved else 'Rejected'}")
         else:
             approved = cli_result["approved"]
             always = cli_result["always"]
             source = "CLI"
             if self.telegram_bot:
-                asyncio.create_task(
+                _track_bg_task(
                     self.telegram_bot.send_notification(
                         f"[INFO] Fallback decision received from CLI: {'Approved' if approved else 'Rejected'}"
                     )
@@ -242,6 +255,13 @@ class AgentRecoveryMixin:
         logger.info("[Recovery] Starting post-restart recovery tasks...")
 
         try:
+            fcd = getattr(self, "flash_crash_detector", None)
+            if fcd is not None and hasattr(fcd, "ensure_blocks_loaded"):
+                try:
+                    await fcd.ensure_blocks_loaded()
+                except Exception as fc_err:
+                    logger.warning(f"[Recovery] Failed loading persisted flash crash blocks: {fc_err}")
+
             if self.execution_service:
                 try:
                     await self.execution_service._restore_executed_ids_from_db()
@@ -267,13 +287,24 @@ class AgentRecoveryMixin:
                     return await self.mt5_client.is_connected()
                 return True
 
-            while elapsed < max_wait:
+            shutdown_ev = getattr(self, "shutdown_event", None)
+            while elapsed < max_wait and not (shutdown_ev is not None and shutdown_ev.is_set()):
                 if await _check_broker_connected():
                     logger.info(f"[Recovery] Broker/MT5 connected after {elapsed}s")
                     break
                 logger.info(f"[Recovery] Waiting for Broker/MT5... ({elapsed}s/{max_wait}s)")
-                await asyncio.sleep(wait_interval)
+                if shutdown_ev is not None:
+                    try:
+                        await asyncio.wait_for(shutdown_ev.wait(), timeout=wait_interval)
+                        break
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(min(wait_interval, 0.05))
                 elapsed += wait_interval
+
+            if shutdown_ev is not None and shutdown_ev.is_set():
+                return
 
             if not await _check_broker_connected():
                 logger.error("[Recovery] Broker/MT5 failed to connect within timeout — entering degraded mode")

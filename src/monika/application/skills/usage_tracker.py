@@ -2,13 +2,66 @@
 Skill usage telemetry tracking (.usage.json ledger).
 """
 
+from contextlib import contextmanager
+from datetime import datetime, timezone
 import json
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+import sys
+import threading
+import time
+from typing import Any, Dict, Iterator, Optional, Union
 
 logger = logging.getLogger("TradingAgent.Skills.UsageTracker")
+
+_USAGE_THREAD_LOCK = threading.Lock()
+
+
+@contextmanager
+def _usage_file_lock(usage_file: Path) -> Iterator[None]:
+    """Serialize read-modify-write updates across threads and concurrent processes."""
+    lock_path = usage_file.with_suffix(usage_file.suffix + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _USAGE_THREAD_LOCK:
+        acquired = False
+        fh = None
+        try:
+            fh = open(lock_path, "a+", encoding="utf-8")
+            deadline = time.monotonic() + 2.0
+            while True:
+                try:
+                    if hasattr(fh, "fileno"):
+                        if sys.platform == "win32":
+                            import msvcrt
+
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        else:
+                            import fcntl
+
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.01)
+            yield
+        finally:
+            if fh is not None:
+                if acquired:
+                    try:
+                        if sys.platform == "win32":
+                            import msvcrt
+
+                            fh.seek(0)
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                fh.close()
 
 
 class SkillUsageTracker:
@@ -69,15 +122,19 @@ class SkillUsageTracker:
 
     @classmethod
     def record_use(cls, skill_path: Union[str, Path]) -> None:
-        """Records an active execution/invocation of a skill."""
-        data = cls.load(skill_path)
-        data["use_count"] = int(data.get("use_count", 0)) + 1
-        data["last_used_at"] = datetime.now(timezone.utc).isoformat()
-        cls.save(skill_path, data)
+        """Records an active execution/invocation of a skill under lock."""
+        uf = cls._get_usage_file(skill_path)
+        with _usage_file_lock(uf):
+            data = cls.load(skill_path)
+            data["use_count"] = int(data.get("use_count", 0)) + 1
+            data["last_used_at"] = datetime.now(timezone.utc).isoformat()
+            cls.save(skill_path, data)
 
     @classmethod
     def record_view(cls, skill_path: Union[str, Path]) -> None:
-        """Records an inspection/load of a skill into context."""
-        data = cls.load(skill_path)
-        data["view_count"] = int(data.get("view_count", 0)) + 1
-        cls.save(skill_path, data)
+        """Records an inspection/load of a skill into context under lock."""
+        uf = cls._get_usage_file(skill_path)
+        with _usage_file_lock(uf):
+            data = cls.load(skill_path)
+            data["view_count"] = int(data.get("view_count", 0)) + 1
+            cls.save(skill_path, data)

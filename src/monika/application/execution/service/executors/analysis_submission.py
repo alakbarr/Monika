@@ -95,11 +95,12 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
     ) -> ExecutionResult:
         """Executes order under transactional advisory lock and records post-trade audit trails."""
         from monika.application.execution.service.order_executor import (
-            _EXECUTED_ANALYSIS_IDS,
             _EXECUTION_LOCK,
             AgentNotifier,
             ExecutionResult,
             _prune_executed_analysis_ids,
+            is_analysis_executed,
+            mark_analysis_executed,
             safe_commit,
             transactional_advisory_lock,
         )
@@ -192,7 +193,9 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                     await session.execute(select(Position).where(Position.analysis_id == analysis.id).limit(1))
                 ).scalar_one_or_none()
 
-            if (analysis.id in _EXECUTED_ANALYSIS_IDS) or (db_duplicate_pos is not None):
+            if is_analysis_executed(analysis.id, bool(getattr(self, "dry_run", True))) or (
+                db_duplicate_pos is not None
+            ):
                 logger.warning(
                     f"Execution REJECTED post-lock for {symbol}: Position already executed "
                     f"while waiting for lock (analysis_id={analysis.id})."
@@ -890,8 +893,8 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                 # Step 4: Persist position to database if order is directly filled (market order)
                 position_id = None
                 if mt5_result.get("success"):
-                    # Update executed cache upon successful MT5 placement (Cache-Before-Commit pattern)
-                    _EXECUTED_ANALYSIS_IDS[analysis.id] = time.time()
+                    # Update mode-scoped executed cache upon successful MT5 placement (Cache-Before-Commit pattern)
+                    mark_analysis_executed(analysis.id, bool(getattr(self, "dry_run", True)))
 
                     if not is_pending:
                         try:
@@ -996,15 +999,21 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         from monika.infrastructure.database.models import TechnicalIndicator, TradePlan, TradePlanLeg
 
                         from monika.domain.risk.position_math import round_lots_down
+                        from monika.domain.risk.position_sizing import get_instrument_spec
+
+                        spec = get_instrument_spec(symbol)
+                        lot_step = spec.lot_step if spec and spec.lot_step > 0 else 0.01
+                        min_lot = spec.min_lot if spec and spec.min_lot > 0 else 0.01
+                        price_digits = spec.digits if spec and spec.digits >= 0 else 5
 
                         raw_lots = float(sizing.recommended_lots or 0.0)
                         total_lots = raw_lots if math.isfinite(raw_lots) and raw_lots > 0 else 0.0
-                        if total_lots <= 0.01:
-                            probe_lots = round_lots_down(total_lots, 0.01)
+                        if total_lots <= min_lot:
+                            probe_lots = round_lots_down(total_lots, lot_step)
                             runner_lots = 0.0
                         else:
-                            probe_lots = round_lots_down(max(0.01, total_lots * 0.30), 0.01)
-                            runner_lots = round_lots_down(max(0.0, total_lots - probe_lots), 0.01)
+                            probe_lots = round_lots_down(max(min_lot, total_lots * 0.30), lot_step)
+                            runner_lots = round_lots_down(max(0.0, total_lots - probe_lots), lot_step)
 
                         atr_val = None
                         atr_row = (
@@ -1029,10 +1038,12 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             atr_val = entry_price * 0.005
 
                         tp1_price = round(
-                            entry_price + (1.0 * atr_val) if decision == "buy" else entry_price - (1.0 * atr_val), 5
+                            entry_price + (1.0 * atr_val) if decision == "buy" else entry_price - (1.0 * atr_val),
+                            price_digits,
                         )
                         tp2_price = tp_price or round(
-                            entry_price + (2.0 * atr_val) if decision == "buy" else entry_price - (2.0 * atr_val), 5
+                            entry_price + (2.0 * atr_val) if decision == "buy" else entry_price - (2.0 * atr_val),
+                            price_digits,
                         )
 
                         plan_status = "PENDING_PROBE" if is_pending else "CONFIRMED_SCALE_IN"

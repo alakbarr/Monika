@@ -65,9 +65,9 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
         3. Immediate execution via transactional advisory lock to MT5.
         """
         from monika.application.execution.service.order_executor import (
-            _EXECUTED_ANALYSIS_IDS,
             AgentNotifier,
             ExecutionResult,
+            mark_analysis_executed,
             safe_commit,
             transactional_advisory_lock,
         )
@@ -333,7 +333,26 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                         elapsed_ms=elapsed,
                     )
             except Exception as spread_err:
-                logger.debug(f"[PreplannedExecution] Spread check non-fatal: {spread_err}")
+                logger.error(f"[PreplannedExecution] Spread verification failed (fail-closed): {spread_err}")
+                elapsed = (clock.now() - start).total_seconds() * 1000
+                return ExecutionResult(
+                    symbol=symbol,
+                    analysis_id=eff_analysis_id,
+                    decision=decision,
+                    sizing=None,
+                    risk_approved=False,
+                    risk_checks_passed=[],
+                    risk_checks_failed=["spread_verification_error"],
+                    risk_rejection_reasons=[f"Live spread verification failed (fail-closed): {spread_err}"],
+                    executed=False,
+                    mt5_ticket=None,
+                    executed_price=None,
+                    executed_lots=None,
+                    mt5_error=f"Spread verification error: {spread_err}",
+                    position_id=None,
+                    timestamp=start,
+                    elapsed_ms=elapsed,
+                )
 
         # 2. Equity & Deterministic Sizing
         if account_equity is None:
@@ -980,7 +999,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
             if mt5_result.get("success"):
                 if not is_pending:
                     if eff_analysis_id and analysis_obj is not None:
-                        _EXECUTED_ANALYSIS_IDS[eff_analysis_id] = time.time()
+                        mark_analysis_executed(eff_analysis_id, bool(getattr(self, "dry_run", True)))
                         position_id = await self._save_position(
                             session=session,
                             analysis=analysis_obj,

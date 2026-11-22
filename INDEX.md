@@ -4521,6 +4521,8 @@
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
   - `ensure_infra_ports_registered(settings: dict | None) -> None`: Wire domain ports for infrastructure/llm, providers, and mcp idempotently.
   - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently.
+  - `register_interface_overrides_builder(builder: Callable[..., dict[str, Any]]) -> None`: Register presentation-layer interface overrides factory without creating upward imports.
+  - `get_registered_interface_overrides() -> dict[str, Any]`: Build interface overrides if registered, defaulting cleanly to dry_run flag.
   - `resolve_shared_risk_gate(settings: Optional[dict[str, Any]], mt5_client: Any) -> Any`: Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed.
   - `bootstrap_application(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Unified one-shot application composition root.
   - `async preseed_market_state(container: Any) -> None`: Pre-seeds OHLCV bars and technical indicators on startup for all universe symbols.
@@ -9674,7 +9676,7 @@
     - `require_reconciliation(reason: str) -> None` - *Fail-closed latch blocking new order admissions until broker reconciliation succeeds.*
     - `mark_reconciled() -> None` - *Clears the reconciliation-required flag after broker state is verified.*
     - `request_abort(reason: str)` - *Triggers a synchronous abort signal on the gate and cancels active in-flight tasks.*
-    - `reset()` - *Resets gate status to active (used when trading is resumed).*
+    - `reset()` - *Resets abort latch to active while preserving pending reconciliation locks unless explicitly cleared.*
     - `async admit(effect_fn: Callable[[], Coroutine[Any, Any, T]], abort_signal: Optional[asyncio.Event], context_name: str) -> T` - *Executes coroutine effect_fn ONLY if no abort signal is active.*
 
 #### `execution_service.py` - *Layanan Eksekusi (Execution Service) - Backward-Compatible Facade.*
@@ -9689,7 +9691,7 @@
 - **Classes**:
   - `class FlakeTolerantHealthChecker`: Health checker for MT5 connection with caching and transient failure dampening.
     - `__init__(mt5_client: Any, ttl_seconds: float, grace_seconds: float, ...)` - *Args:*
-    - `async is_healthy(force_check: bool) -> bool` - *Check MT5 health with TTL cache and grace window suppression.*
+    - `async is_healthy(force_check: bool) -> bool` - *Check MT5 health with locked TTL cache and grace window suppression.*
     - `record_success() -> None` - *Record an explicit external success event (e.g. order placed or ticks fetched).*
     - `record_failure() -> None` - *Immediately invalidate cache and trigger hard failure state.*
     - `get_status() -> Dict[str, Any]` - *Return diagnostic metrics for observability/dashboard.*
@@ -9751,6 +9753,9 @@
     - `set_last_cleanup_time(ts: float) -> None`
     - `reset() -> None`
   - `class OrderExecutorMixin(ProposalOrderMixin, PreplannedOrderMixin, PairedOrderMixin, TrancheOrderMixin, AnalysisOrderMixin, _ExecutionServiceMixinBase)`: Mixin untuk alur eksekusi order (analisis tunggal, berpasangan, preplanned, tranche, proposal).
+- **Top-Level Functions**:
+  - `is_analysis_executed(analysis_id: Any, is_paper: bool) -> bool`: Return True if analysis_id was executed in the matching mode (or recorded as a bare legacy int key).
+  - `mark_analysis_executed(analysis_id: Any, is_paper: bool, ts: Optional[float]) -> None`: Record analysis_id execution timestamp scoped strictly to its execution mode.
 
 #### `order_lifecycle_service.py` - *Order Lifecycle Application Service.*
 - **Path**: [`src/monika/application/execution/service/order_lifecycle_service.py`](src/monika/application/execution/service/order_lifecycle_service.py)
@@ -9772,7 +9777,7 @@
 - **Path**: [`src/monika/application/execution/service/reconciliation.py`](src/monika/application/execution/service/reconciliation.py)
 - **Classes**:
   - `class ReconciliationHelper`: Helper for restoring executed analysis IDs and reconciling positions.
-    - `async restore_executed_ids_from_db(session: Union[AsyncSession, UnitOfWorkPort], executed_ids_dict: Dict[int, float], limit: int) -> int` - *Populate the in-memory deduplication dictionary from recent DB records*
+    - `async restore_executed_ids_from_db(session: Union[AsyncSession, UnitOfWorkPort], executed_ids_dict: Dict[Any, float], limit: int, ...) -> int` - *Populate the in-memory deduplication dictionary from recent DB records*
 
 #### `risk_evaluator.py`
 - **Path**: [`src/monika/application/execution/service/risk_evaluator.py`](src/monika/application/execution/service/risk_evaluator.py)
@@ -10499,6 +10504,9 @@
 - **Classes**:
   - `class AdHocCycleContext`: Fail-closed execution context for ad-hoc single-asset LangGraph pipelines.
     - `__init__(settings: Optional[Dict[str, Any]], symbols: Optional[List[str]], dry_run: bool, ...)`
+    - `risk_gate() -> Any`
+    - `execution_service() -> Any`
+    - `record_stage1_failure(exc: Optional[Exception]) -> None`
     - `fundamental_stage() -> Any`
     - `per_asset_stage() -> Any`
     - `paper_tracker() -> Any`
@@ -10580,6 +10588,7 @@
     - `get_symbol_thresholds(symbol: str) -> tuple[float, float]` - *Mengembalikan (atr_multiplier, min_pct_move) untuk simbol tertentu.*
     - `async get_latest_atr(session: AsyncSession, symbol: str) -> Optional[float]` - *Fetch latest H1 ATR_14 value for symbol from TechnicalIndicator table.*
     - `async load_persisted_blocks(session: AsyncSession) -> None` - *Memuat status karantina aktif dari database SystemConfig saat inisialisasi/restart.*
+    - `async ensure_blocks_loaded(session_factory: Any) -> None` - *Eagerly load persisted flash crash blocks if not yet loaded into memory.*
     - `is_symbol_blocked(symbol: str) -> bool` - *Mengecek apakah simbol sedang dalam status karantina flash crash.*
     - `record_tick(symbol: str, price: float, atr_h1: Optional[float], ...) -> bool` - *Record a tick in the 30-second sliding ring buffer (PRD FR-4.3).*
     - `async check(session: AsyncSession) -> list[dict]` - *Memeriksa semua simbol universe terhadap kondisi flash crash menggunakan Dual-Threshold Confluence.*
@@ -10679,7 +10688,7 @@
 - **Path**: [`src/monika/application/scheduler/position_state_cache.py`](src/monika/application/scheduler/position_state_cache.py)
 - **Classes**:
   - `class ActivePositionStateCache`: In-memory state cache of active positions and kill switch status.
-    - `__init__(ttl_seconds: float) -> None`
+    - `__init__(ttl_seconds: float, is_paper: Optional[bool]) -> None`
     - `generation() -> int` - *Atomic generation counter bumped on each state mutation.*
     - `is_positions_fresh(now_mono: Optional[float]) -> bool` - *Returns True if position snapshot was refreshed within ttl_seconds.*
     - `is_kill_fresh(now_mono: Optional[float]) -> bool` - *Returns True if kill-switch state was refreshed within ttl_seconds.*
@@ -10687,7 +10696,7 @@
     - `invalidate() -> None` - *Force the cache to be considered stale immediately.*
     - `mark_symbol_open(symbol: str) -> None` - *Record a symbol as having an active position.*
     - `mark_symbol_closed(symbol: str) -> None` - *Remove a symbol from open and orphan tracking.*
-    - `update_snapshot(open_symbols: Optional[Set[str]], orphan_symbols: Optional[Set[str]], kill_switch_active: Optional[bool], ...) -> None` - *Synchronously update the snapshot from an external authoritative source (e.g., PositionSupervisor).*
+    - `update_snapshot(open_symbols: Optional[Set[str]], orphan_symbols: Optional[Set[str]], kill_switch_active: Optional[bool], ...) -> None` - *Synchronously update the snapshot without extending stale kill-switch TTLs.*
     - `kill_switch_active() -> bool` - *True if either database or disk kill switch is latched.*
     - `disk_kill_active() -> bool` - *True if physical kill_switch.flag exists on disk.*
     - `has_any_open_positions() -> bool` - *True if there is at least one tracked open position.*
@@ -10696,7 +10705,7 @@
     - `has_open_position(symbol: str) -> bool` - *Check if an open position exists for the given symbol.*
     - `has_orphan_position(symbol: str) -> bool` - *Check if an orphan position exists for the given symbol.*
     - `has_active_or_orphan_position(symbol: str) -> bool` - *Check if an open or orphan position exists for the given symbol.*
-    - `async ensure_fresh(session_factory: Any) -> None` - *Refreshes cache from database if TTL expired.*
+    - `async ensure_fresh(session_factory: Any, is_paper: Optional[bool]) -> None` - *Refreshes cache from database if position or kill-switch TTL expired.*
 - **Top-Level Functions**:
   - `get_position_state_cache() -> ActivePositionStateCache`: Singleton getter for shared application-wide ActivePositionStateCache.
   - `reset_position_state_cache() -> None`: Reset singleton cache for test isolation and environment reloads.
@@ -11201,7 +11210,8 @@
 - **Path**: [`src/monika/application/services/system_status_service.py`](src/monika/application/services/system_status_service.py)
 - **Classes**:
   - `class SystemStatusService`: Consolidates system observability and component state queries.
-    - `get_system_health(container: Optional[ServiceContainer], engine: Optional[PluginEngine]) -> Dict[str, Any]` - *Aggregate health across container services, plugins, and execution channels.*
+    - `get_system_health(container: Optional[ServiceContainer], engine: Optional[PluginEngine]) -> Dict[str, Any]` - *Aggregate health across container services, safety latches, DB state, and plugins.*
+    - `async get_system_health_async(container: Optional[ServiceContainer], engine: Optional[PluginEngine], session: Any) -> Dict[str, Any]` - *Async health check performing a real DB connectivity probe before reporting status.*
     - `get_plugin_summary(engine: Optional[PluginEngine]) -> List[Dict[str, Any]]` - *Return a structured summary of all registered plugins.*
 
 #### `technical_indicator_service.py` - *Technical Indicator Application Service.*
@@ -11298,6 +11308,7 @@
   - `class OrderPreviewResult`: Pre-trade verification calculation with time-limited confirmation token.
   - `class TradeExecutionResult`: Execution outcome from broker adapter or paper emulator.
   - `class TradingService`: Canonical Application Service orchestrating order placement and safety.
+    - `__init__() -> None`
     - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str` - *Generate HMAC-SHA256 signature bound to full 7-tuple order parameters.*
     - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool` - *Verify validity, non-expiration, and full 7-tuple integrity of confirmation token.*
     - `async preview_manual_order(session: AsyncSession, symbol: str, action: str, ...) -> OrderPreviewResult` - *Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and*
@@ -11373,6 +11384,8 @@
 #### `presets.py` - *Chart workspace preset loader and parameter normalizer backed by config/workspace_presets.json.*
 - **Path**: [`src/monika/application/services/workspace_chart/presets.py`](src/monika/application/services/workspace_chart/presets.py)
 - **Top-Level Functions**:
+  - `get_chart_workspace_presets() -> dict[str, dict[str, Any]]`: Return workspace presets, loading from disk lazily on first access.
+  - `get_default_chart_workspace_config() -> dict[str, Any]`: Return the default workspace preset configuration.
   - `normalize_chart_workspace_config(raw: Optional[dict[str, Any]]) -> dict[str, Any]`: Deep-merge raw chart workspace configuration against canonical JSON presets with strict bounds clamping.
 
 #### `serializer.py` - *Timestamp extraction, Lightweight-Charts JSON serialization, and confluence summary.*
@@ -11509,8 +11522,8 @@
   - `class SkillUsageTracker`: Maintains lightweight execution and inspection telemetry alongside skill files.
     - `load(skill_path: Union[str, Path]) -> Dict[str, Any]` - *Loads usage telemetry from .usage.json file.*
     - `save(skill_path: Union[str, Path], data: Dict[str, Any]) -> None` - *Saves usage telemetry to .usage.json file.*
-    - `record_use(skill_path: Union[str, Path]) -> None` - *Records an active execution/invocation of a skill.*
-    - `record_view(skill_path: Union[str, Path]) -> None` - *Records an inspection/load of a skill into context.*
+    - `record_use(skill_path: Union[str, Path]) -> None` - *Records an active execution/invocation of a skill under lock.*
+    - `record_view(skill_path: Union[str, Path]) -> None` - *Records an inspection/load of a skill into context under lock.*
 
 ### Folder: `src/monika/application/validation` <a id="folder-srcmonikaapplicationvalidation"></a>
 
@@ -15817,6 +15830,7 @@
 - **Top-Level Functions**:
   - `async add_security_headers(request: Request, call_next)`
   - `async verify_api_key(request: Request, call_next)`
+  - `async http_exception_handler(request: Request, exc: StarletteHTTPException)`
   - `async global_exception_handler(request: Request, exc: Exception)`
   - `async serve_setup_page()`: Serve standalone Web Setup Wizard page.
   - `async submit_setup_configuration(request: Request)`: Receive and persist configuration submitted from Web Onboarding Wizard.
@@ -16363,16 +16377,16 @@
 #### `agent_runtime.py` - *Gateway Agent Runtime & OpenAI SSE Stream Generators.*
 - **Path**: [`src/monika/interfaces/gateway/agent_runtime.py`](src/monika/interfaces/gateway/agent_runtime.py)
 - **Classes**:
-  - `class GatewayAgentRuntime`: Manages injected runner and lazy singleton ChatAgent instance for the gateway API.
+  - `class GatewayAgentRuntime`: Manages injected runner and caller-isolated ChatAgent instances for the gateway API.
     - `get_runner() -> Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]`
     - `set_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None`
-    - `get_default_chat_agent(is_admin: bool) -> Any`
+    - `get_default_chat_agent(is_admin: bool, session_id: Optional[str]) -> Any`
     - `reset() -> None`
 - **Top-Level Functions**:
   - `async generate_live_sse_stream(request_id: str, model: str, token_queue: asyncio.Queue[Optional[str]]) -> AsyncGenerator[str, None]`: Emit Server-Sent Events (SSE) incrementally from live agent delta queue.
   - `async generate_stream_chunks(request_id: str, model: str, text_chunks: List[str]) -> AsyncGenerator[str, None]`: Emit Server-Sent Events (SSE) in OpenAI streaming format.
   - `set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None`: Inject a custom agent execution pipeline or mock runner.
-  - `get_default_chat_agent(is_admin: bool) -> Any`: Lazily load and cache the default ChatAgent instance from monika.application.agent.chat_agent.
+  - `get_default_chat_agent(is_admin: bool, session_id: Optional[str]) -> Any`: Lazily resolve a session- and privilege-isolated ChatAgent instance.
   - `async execute_gateway_unified_agent(agent: Any, session_id: str, user_text: str, ...) -> tuple[str, Dict[str, int]]`: Run real ChatAgent gateway turn through AgentRuntimeFacade (zero infra imports in gateway).
   - `async execute_query(session_id: str, user_text: str, metadata: Dict[str, Any]) -> str`: Dispatches query to registered runner or ChatAgent, with graceful fallback.
 

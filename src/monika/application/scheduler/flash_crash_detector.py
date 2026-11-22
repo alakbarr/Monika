@@ -16,6 +16,7 @@ Tindakan saat terdeteksi:
 4. Persistensi status karantina ke PostgreSQL SystemConfig agar tahan restart.
 """
 
+import asyncio
 from collections import deque
 import inspect
 import json
@@ -145,11 +146,27 @@ class FlashCrashDetector:
                     if expiry > now:
                         self._blocked_symbols[sym] = expiry
                         logger.info(f"Loaded active flash crash quarantine for {sym} until {expiry.isoformat()}")
+                    else:
+                        await session.delete(cfg)
                 except Exception as parse_err:
                     logger.debug(f"Could not parse flash crash config timestamp {cfg.value}: {parse_err}")
             self._persisted_loaded = True
+            await session.commit()
         except Exception as e:
             logger.debug(f"Failed loading persisted flash crash blocks: {e}")
+
+    async def ensure_blocks_loaded(self, session_factory: Any = None) -> None:
+        """Eagerly load persisted flash crash blocks if not yet loaded into memory."""
+        if self._persisted_loaded:
+            return
+        if session_factory is None:
+            from monika.infrastructure.database.db import _session_factory, get_session
+
+            if _session_factory is None:
+                return
+            session_factory = get_session
+        async with session_factory() as session:
+            await self.load_persisted_blocks(session)
 
     def is_symbol_blocked(self, symbol: str) -> bool:
         """Mengecek apakah simbol sedang dalam status karantina flash crash."""
@@ -393,10 +410,16 @@ class FlashCrashDetector:
     async def _protect_open_positions(self, session: AsyncSession, symbol: str, now: datetime):
         """Memperketat SL ke level breakeven untuk posisi terbuka pada simbol terdampak."""
         try:
+            from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
+            eff_is_paper = resolve_paper_trading_enabled(self.settings)
             positions = (
                 (
                     await session.execute(
-                        select(Position).where(Position.status == "open").where(Position.symbol == symbol)
+                        select(Position)
+                        .where(Position.status == "open")
+                        .where(Position.symbol == symbol)
+                        .where(Position.is_paper.is_(bool(eff_is_paper)))
                     )
                 )
                 .scalars()
@@ -404,69 +427,69 @@ class FlashCrashDetector:
             )
 
             for pos in positions:
-                if not pos.mt5_ticket:
-                    continue
-                direction = (pos.direction or "").lower()
-                entry = pos.entry_price
-                current_sl = pos.sl
+                try:
+                    if not pos.mt5_ticket:
+                        continue
+                    direction = (pos.direction or "").lower()
+                    entry = pos.entry_price
+                    current_sl = pos.sl
 
-                if not entry:
-                    continue
+                    if not entry:
+                        continue
 
-                # Fetch live quote to verify position is in profit before moving SL to breakeven
-                current_price = None
-                exec_svc = self.execution_service
-                mt5_cli = self._mt5 or (getattr(exec_svc, "mt5", None) if exec_svc else None)
-                if exec_svc and hasattr(exec_svc, "get_current_price"):
-                    try:
-                        p_val = await exec_svc.get_current_price(pos.symbol)
-                        if isinstance(p_val, (tuple, list)) and len(p_val) > 0:
-                            current_price = p_val[0]
-                        elif isinstance(p_val, dict):
-                            current_price = p_val.get("bid" if direction == "buy" else "ask") or p_val.get("price")
-                        else:
-                            current_price = p_val
-                    except Exception:
-                        pass
-                if current_price is None and mt5_cli and hasattr(mt5_cli, "get_current_price"):
-                    try:
-                        tick = await mt5_cli.get_current_price(pos.symbol)
-                        if isinstance(tick, dict):
-                            current_price = tick.get("bid") if direction == "buy" else tick.get("ask")
-                        else:
-                            current_price = tick
-                    except Exception:
-                        pass
-                pos_curr_price = getattr(pos, "current_price", None)
-                if current_price is None and pos_curr_price is not None:
-                    current_price = pos_curr_price
+                    # Fetch live quote to verify position is in profit before moving SL to breakeven
+                    current_price = None
+                    exec_svc = self.execution_service
+                    mt5_cli = self._mt5 or (getattr(exec_svc, "mt5", None) if exec_svc else None)
+                    if exec_svc and hasattr(exec_svc, "get_current_price"):
+                        try:
+                            p_val = await asyncio.wait_for(exec_svc.get_current_price(pos.symbol), timeout=5.0)
+                            if isinstance(p_val, (tuple, list)) and len(p_val) > 0:
+                                current_price = p_val[0]
+                            elif isinstance(p_val, dict):
+                                current_price = p_val.get("bid" if direction == "buy" else "ask") or p_val.get("price")
+                            else:
+                                current_price = p_val
+                        except Exception:
+                            pass
+                    if current_price is None and mt5_cli and hasattr(mt5_cli, "get_current_price"):
+                        try:
+                            tick = await asyncio.wait_for(mt5_cli.get_current_price(pos.symbol), timeout=5.0)
+                            if isinstance(tick, dict):
+                                current_price = tick.get("bid") if direction == "buy" else tick.get("ask")
+                            else:
+                                current_price = tick
+                        except Exception:
+                            pass
+                    pos_curr_price = getattr(pos, "current_price", None)
+                    if current_price is None and pos_curr_price is not None:
+                        current_price = pos_curr_price
 
-                parsed_price: Optional[float] = None
-                if isinstance(current_price, (int, float, str)):
-                    try:
-                        parsed_price = float(current_price)
-                    except ValueError, TypeError:
-                        parsed_price = None
-                current_price = parsed_price
+                    parsed_price: Optional[float] = None
+                    if isinstance(current_price, (int, float, str)):
+                        try:
+                            parsed_price = float(current_price)
+                        except ValueError, TypeError:
+                            parsed_price = None
+                    current_price = parsed_price
 
-                should_tighten = False
-                new_sl: Optional[float] = None
-                if current_price is not None and math.isfinite(current_price):
-                    # Only tighten to BE if position is currently in profit (avoid MT5 INVALID_STOPS rejection)
-                    if direction == "buy" and current_price > entry:
-                        if current_sl is None or current_sl < entry:
-                            should_tighten = True
-                            new_sl = entry
-                    elif direction == "sell" and current_price < entry:
-                        if current_sl is None or current_sl > entry:
-                            should_tighten = True
-                            new_sl = entry
+                    should_tighten = False
+                    new_sl: Optional[float] = None
+                    if current_price is not None and math.isfinite(current_price):
+                        # Only tighten to BE if position is currently in profit (avoid MT5 INVALID_STOPS rejection)
+                        if direction == "buy" and current_price > entry:
+                            if current_sl is None or current_sl < entry:
+                                should_tighten = True
+                                new_sl = entry
+                        elif direction == "sell" and current_price < entry:
+                            if current_sl is None or current_sl > entry:
+                                should_tighten = True
+                                new_sl = entry
 
-                be_cb = self._breakeven_callback or (
-                    getattr(exec_svc, "modify_position_sl_tp", None) if exec_svc else None
-                )
-                if should_tighten and new_sl is not None and callable(be_cb):
-                    try:
+                    be_cb = self._breakeven_callback or (
+                        getattr(exec_svc, "modify_position_sl_tp", None) if exec_svc else None
+                    )
+                    if should_tighten and new_sl is not None and callable(be_cb):
                         cb_result = be_cb(
                             ticket=pos.mt5_ticket, sl=new_sl, tp=pos.tp, requested_by="flash_crash_detector"
                         )
@@ -475,8 +498,8 @@ class FlashCrashDetector:
                         logger.info(
                             f"FlashCrash: SL tightened to breakeven ({new_sl}) for {pos.symbol} ticket={pos.mt5_ticket}"
                         )
-                    except Exception as e:
-                        logger.warning(f"FlashCrash: Failed tightening SL for ticket {pos.mt5_ticket}: {e}")
+                except Exception as pos_err:
+                    logger.warning(f"FlashCrash: Failed protecting ticket {getattr(pos, 'mt5_ticket', '?')}: {pos_err}")
         except Exception as e:
             logger.error(f"FlashCrash _protect_open_positions error for {symbol}: {e}")
 
@@ -496,10 +519,11 @@ class FlashCrashDetector:
         if self.is_symbol_blocked(sym_clean):
             return
 
-        bid = getattr(event, "bid", 0.0)
-        ask = getattr(event, "ask", 0.0)
-        current_price = getattr(event, "last", 0.0) or ((bid + ask) / 2.0 if bid and ask else bid or ask)
-        if current_price <= 0:
+        bid = float(getattr(event, "bid", 0.0) or 0.0)
+        ask = float(getattr(event, "ask", 0.0) or 0.0)
+        last_px = float(getattr(event, "last", 0.0) or 0.0)
+        current_price = last_px or ((bid + ask) / 2.0 if bid and ask else bid or ask)
+        if not math.isfinite(current_price) or current_price <= 0:
             return
 
         if not hasattr(self, "_tick_history"):
@@ -511,8 +535,6 @@ class FlashCrashDetector:
 
         history = self._tick_history.get(sym_clean)
         if history is None or not hasattr(history, "popleft"):
-            from collections import deque
-
             history = deque(maxlen=600)
             self._tick_history[sym_clean] = history
 
@@ -564,15 +586,12 @@ class FlashCrashDetector:
                             logger.debug(f"Failed to persist flash crash block to DB: {cfg_err}")
 
                         await self._protect_open_positions(session, sym_clean, now)
-                        alerts = [{"symbol": sym_clean, "range_move": range_move, "move_pct": move_pct}]
-
-                    if alerts:
                         try:
                             from monika.core.primitives.event_bus import CircuitBreakerEvent, get_event_bus
 
                             bus = get_event_bus()
                             cb_event = CircuitBreakerEvent(
-                                component="FlashCrashDetector",
+                                component=f"flash_crash:{sym_clean}",
                                 reason=f"Flash crash on {sym_clean}: {move_pct:.2f}% price move",
                                 is_active=True,
                                 cooldown_seconds=self.cooldown_minutes * 60,

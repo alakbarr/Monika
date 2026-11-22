@@ -18,15 +18,21 @@ antaranya.
 from __future__ import annotations
 
 import asyncio
-import logging
 from datetime import datetime, timedelta, timezone
 from datetime import time as dtime
+import logging
 from typing import Optional, Sequence
+
+import monika.core.primitives.clock as clock
 
 logger = logging.getLogger("TradingAgent.WallClockScheduler")
 
 _FIXED_OFFSETS_HOURS = {
     "Asia/Jakarta": 7,  # WIB
+    "Asia/Pontianak": 7,
+    "WIB": 7,
+    "UTC+7": 7,
+    "GMT+7": 7,
     "Asia/Makassar": 8,  # WITA
     "Asia/Jayapura": 9,  # WIT
     "UTC": 0,
@@ -36,27 +42,21 @@ _FIXED_OFFSETS_HOURS = {
 def get_tzinfo(tz_name: str):
     """
     Return a tzinfo object for `tz_name`. Prefers stdlib `zoneinfo` (IANA
-    tz database); falls back to a fixed UTC offset if the tz database is
-    unavailable (e.g. some Windows installs tanpa paket `tzdata`). WIB
-    tidak punya DST, jadi fallback fixed-offset tetap 100% akurat untuk
-    kasus penggunaan ini.
+    tz database); falls back to fixed UTC offset only for known Indonesia/UTC aliases
+    when host `tzdata` is missing, failing loudly on unknown invalid timezones.
     """
+    tz_clean = str(tz_name or "").strip()
+    if not tz_clean:
+        raise ValueError("Timezone name cannot be empty.")
     try:
         from zoneinfo import ZoneInfo
 
-        return ZoneInfo(tz_name)
-    except Exception:
-        offset_hours = _FIXED_OFFSETS_HOURS.get(tz_name)
-        if offset_hours is None:
-            if tz_name in ("Asia/Jakarta", "Asia/Pontianak", "WIB", "UTC+7", "GMT+7"):
-                offset_hours = 7
-            else:
-                logger.warning(
-                    f"[WallClockScheduler] Timezone '{tz_name}' tidak dikenal atau "
-                    f"zoneinfo/tzdata tidak tersedia — fallback ke UTC."
-                )
-                offset_hours = 0
-        return timezone(timedelta(hours=offset_hours))
+        return ZoneInfo(tz_clean)
+    except Exception as tz_err:
+        offset_hours = _FIXED_OFFSETS_HOURS.get(tz_clean)
+        if offset_hours is not None:
+            return timezone(timedelta(hours=offset_hours))
+        raise ValueError(f"Unknown or unavailable timezone '{tz_clean}': {tz_err}") from tz_err
 
 
 def parse_time_list(times: Sequence[str]) -> list[dtime]:
@@ -64,8 +64,13 @@ def parse_time_list(times: Sequence[str]) -> list[dtime]:
     parsed = []
     for t in times:
         t = str(t).strip()
-        hh, mm = t.split(":")
-        parsed.append(dtime(hour=int(hh), minute=int(mm)))
+        if ":" not in t:
+            raise ValueError(f"Invalid HH:MM time format: '{t}'")
+        hh_s, mm_s = t.split(":", 1)
+        hh, mm = int(hh_s), int(mm_s)
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            raise ValueError(f"Time out of range HH:MM: '{t}'")
+        parsed.append(dtime(hour=hh, minute=mm))
     if not parsed:
         raise ValueError("Minimal satu jam terjadwal harus dikonfigurasi.")
     return sorted(parsed)
@@ -83,7 +88,9 @@ def next_occurrence(
     if not times_local:
         raise ValueError("times_local cannot be empty.")
     tz = get_tzinfo(tz_name)
-    now_utc = now_utc or datetime.now(timezone.utc)
+    now_utc = now_utc or clock.now()
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
     now_local = now_utc.astimezone(tz)
 
     candidates = []
@@ -110,7 +117,9 @@ def previous_occurrence(
     if not times_local:
         raise ValueError("times_local cannot be empty.")
     tz = get_tzinfo(tz_name)
-    now_utc = now_utc or datetime.now(timezone.utc)
+    now_utc = now_utc or clock.now()
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
     now_local = now_utc.astimezone(tz)
 
     candidates = []
@@ -133,7 +142,9 @@ async def sleep_until_next(
 ) -> datetime:
     """Tidur sampai jam terjadwal berikutnya tiba atau shutdown_event diset. Mengembalikan target datetime (UTC)."""
     target = next_occurrence(times_local, tz_name)
-    now = datetime.now(timezone.utc)
+    now = clock.now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
     wait_seconds = max(0.0, (target - now).total_seconds())
     tz = get_tzinfo(tz_name)
     logger.info(

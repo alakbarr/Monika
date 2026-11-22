@@ -171,7 +171,9 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
 
     if req.stream:
         runner_active = GatewayAgentRuntime.get_runner() is not None
-        agent_candidate = None if runner_active else get_default_chat_agent(is_admin=(role == Role.ADMIN))
+        agent_candidate = (
+            None if runner_active else get_default_chat_agent(is_admin=(role == Role.ADMIN), session_id=session_id)
+        )
         is_mock_agent = agent_candidate is None or "unittest.mock" in type(agent_candidate).__module__
         if not is_mock_agent and hasattr(type(agent_candidate), "_resolve_domain_intent"):
             delta_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()

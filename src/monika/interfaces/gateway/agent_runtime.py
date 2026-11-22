@@ -5,12 +5,13 @@ Gateway Agent Runtime & OpenAI SSE Stream Generators.
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import json
 import logging
 import secrets
 import sys
 import time
-from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
+from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from monika.application.services.agent_runtime_service import AgentRuntimeFacade
 
@@ -88,10 +89,11 @@ async def generate_stream_chunks(
 
 
 class GatewayAgentRuntime:
-    """Manages injected runner and lazy singleton ChatAgent instance for the gateway API."""
+    """Manages injected runner and caller-isolated ChatAgent instances for the gateway API."""
 
+    _MAX_CACHED_SESSIONS: int = 256
     _runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]] = None
-    _agent_instances: Dict[bool, Any] = {}
+    _agent_instances: OrderedDict[Tuple[str, bool], Any] = OrderedDict()
 
     @classmethod
     def get_runner(cls) -> Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]:
@@ -102,19 +104,29 @@ class GatewayAgentRuntime:
         cls._runner = runner
 
     @classmethod
-    def get_default_chat_agent(cls, is_admin: bool = False) -> Any:
-        if is_admin not in cls._agent_instances:
+    def get_default_chat_agent(cls, is_admin: bool = False, session_id: Optional[str] = None) -> Any:
+        norm_session = str(session_id or "__default__").strip() or "__default__"
+        cache_key = (norm_session, bool(is_admin))
+        if cache_key not in cls._agent_instances:
             from monika.application.agent.chat_agent import ChatAgent
             from monika.core.config.settings import load_settings
 
             settings = load_settings()
-            cls._agent_instances[is_admin] = ChatAgent(settings=settings, user_id="api_client", is_admin=is_admin)
-        return cls._agent_instances[is_admin]
+            caller_id = "api_client" if norm_session == "__default__" else f"api_client:{norm_session}"
+            cls._agent_instances[cache_key] = ChatAgent(
+                settings=settings,
+                user_id=caller_id,
+                is_admin=bool(is_admin),
+            )
+        cls._agent_instances.move_to_end(cache_key)
+        while len(cls._agent_instances) > cls._MAX_CACHED_SESSIONS:
+            cls._agent_instances.popitem(last=False)
+        return cls._agent_instances[cache_key]
 
     @classmethod
     def reset(cls) -> None:
         cls._runner = None
-        cls._agent_instances = {}
+        cls._agent_instances.clear()
 
 
 def set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None:
@@ -122,9 +134,9 @@ def set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Await
     GatewayAgentRuntime.set_runner(runner)
 
 
-def get_default_chat_agent(is_admin: bool = False) -> Any:
-    """Lazily load and cache the default ChatAgent instance from monika.application.agent.chat_agent."""
-    return GatewayAgentRuntime.get_default_chat_agent(is_admin=is_admin)
+def get_default_chat_agent(is_admin: bool = False, session_id: Optional[str] = None) -> Any:
+    """Lazily resolve a session- and privilege-isolated ChatAgent instance."""
+    return GatewayAgentRuntime.get_default_chat_agent(is_admin=is_admin, session_id=session_id)
 
 
 async def execute_gateway_unified_agent(
@@ -155,9 +167,15 @@ async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any
         api_mod = sys.modules.get("monika.interfaces.gateway.api_server")
         if api_mod is not None and callable(getattr(api_mod, "get_default_chat_agent", None)):
             resolver_fn = getattr(api_mod, "get_default_chat_agent")
-            agent = resolver_fn(is_admin=is_admin)
+            import inspect
+
+            sig = inspect.signature(resolver_fn)
+            if "session_id" in sig.parameters:
+                agent = resolver_fn(is_admin=is_admin, session_id=session_id)
+            else:
+                agent = resolver_fn(is_admin=is_admin)
         else:
-            agent = get_default_chat_agent(is_admin=is_admin)
+            agent = get_default_chat_agent(is_admin=is_admin, session_id=session_id)
         is_mock_agent = "unittest.mock" in type(agent).__module__
         has_unified_cap = (
             not is_mock_agent

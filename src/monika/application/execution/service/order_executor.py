@@ -83,6 +83,28 @@ _EXECUTED_ANALYSIS_IDS = {}
 _LAST_CLEANUP_TIME = time.time()
 
 
+def _executed_analysis_key(analysis_id: Any, is_paper: bool) -> tuple[Any, bool]:
+    """Partition executed analysis ID cache keys by mode (paper vs live)."""
+    if isinstance(analysis_id, int) and not isinstance(analysis_id, bool):
+        return (int(analysis_id), bool(is_paper))
+    return (analysis_id, bool(is_paper))
+
+
+def is_analysis_executed(analysis_id: Any, is_paper: bool) -> bool:
+    """Return True if analysis_id was executed in the matching mode (or recorded as a bare legacy int key)."""
+    if analysis_id is None:
+        return False
+    mode_key = _executed_analysis_key(analysis_id, is_paper)
+    return mode_key in _EXECUTED_ANALYSIS_IDS or analysis_id in _EXECUTED_ANALYSIS_IDS
+
+
+def mark_analysis_executed(analysis_id: Any, is_paper: bool, ts: Optional[float] = None) -> None:
+    """Record analysis_id execution timestamp scoped strictly to its execution mode."""
+    if analysis_id is None:
+        return
+    _EXECUTED_ANALYSIS_IDS[_executed_analysis_key(analysis_id, is_paper)] = float(ts) if ts is not None else time.time()
+
+
 class _LoopBoundLockProxy:
     """Thread-safe and event-loop-safe proxy for asyncio.Lock."""
 
@@ -176,6 +198,8 @@ __all__ = [
     "OrderExecutorMixin",
     "_EXECUTION_LOCK",
     "_EXECUTED_ANALYSIS_IDS",
+    "is_analysis_executed",
+    "mark_analysis_executed",
     "_LAST_CLEANUP_TIME",
     "_prune_executed_analysis_ids",
     "get_session",

@@ -25,7 +25,7 @@ import selectors
 import socket
 import sys
 import time
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.Bootstrap")
 
@@ -910,6 +910,24 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
     except Exception as e:
         logger.critical(f"Fatal error wiring domain risk ports at bootstrap (fail-closed): {e}")
         raise
+
+
+_INTERFACE_OVERRIDES_BUILDER: Optional[Callable[..., dict[str, Any]]] = None
+
+
+def register_interface_overrides_builder(builder: Callable[..., dict[str, Any]]) -> None:
+    """Register presentation-layer interface overrides factory without creating upward imports."""
+    global _INTERFACE_OVERRIDES_BUILDER
+    _INTERFACE_OVERRIDES_BUILDER = builder
+
+
+def get_registered_interface_overrides(*, is_dry_run: bool) -> dict[str, Any]:
+    """Build interface overrides if registered, defaulting cleanly to dry_run flag."""
+    if callable(_INTERFACE_OVERRIDES_BUILDER):
+        built = _INTERFACE_OVERRIDES_BUILDER(is_dry_run=is_dry_run)
+        if isinstance(built, dict):
+            return dict(built)
+    return {"dry_run": bool(is_dry_run)}
 
 
 def resolve_shared_risk_gate(

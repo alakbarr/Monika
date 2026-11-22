@@ -421,20 +421,32 @@ class OrderReconciler:
                 )
                 continue
 
-            # Check deals or order history
+            # Check deals or order history (prefer canonical broker_adapter over raw mt5_client)
             deals = []
-            if self.mt5_client and hasattr(self.mt5_client, "get_deal_history") and t_ticket:
+            deal_fetch_failed = False
+            if t_ticket:
                 try:
-                    deals = await self.mt5_client.get_deal_history(t_ticket)
-                except Exception:
-                    deals = []
-            elif self.mt5_client and hasattr(self.mt5_client, "_run") and t_ticket:
-                try:
-                    from monika.infrastructure.brokers.mt5_client import _get_deal_history
+                    if self.broker_adapter and hasattr(self.broker_adapter, "get_deal_history"):
+                        deals = await asyncio.wait_for(self.broker_adapter.get_deal_history(t_ticket), timeout=10.0)
+                    elif self.broker_adapter and hasattr(self.broker_adapter, "get_deals"):
+                        deals = await asyncio.wait_for(self.broker_adapter.get_deals(t_ticket), timeout=10.0)
+                    elif self.mt5_client and hasattr(self.mt5_client, "get_deal_history"):
+                        deals = await asyncio.wait_for(self.mt5_client.get_deal_history(t_ticket), timeout=10.0)
+                    elif self.mt5_client and hasattr(self.mt5_client, "_run"):
+                        from monika.infrastructure.brokers.mt5_client import _get_deal_history
 
-                    deals = await self.mt5_client._run(_get_deal_history, t_ticket)
-                except Exception:
-                    deals = []
+                        deals = await asyncio.wait_for(self.mt5_client._run(_get_deal_history, t_ticket), timeout=10.0)
+                except Exception as deal_err:
+                    logger.error(
+                        "[OrderReconciler] Deal history fetch failed for Order %s (#%s) — preserving status (fail-closed): %s",
+                        order.id,
+                        t_ticket,
+                        deal_err,
+                    )
+                    deal_fetch_failed = True
+
+            if deal_fetch_failed:
+                continue
 
             if deals:
                 old_st = order.status.value
@@ -480,8 +492,16 @@ class OrderReconciler:
                     session.add(closed_pos)
                     await session.flush()
 
-                    # Create TradeOutcome
+                    # Create TradeOutcome with actual holding_hours
                     try:
+                        c_dt = closed_pos.closed_at
+                        o_dt = closed_pos.opened_at
+                        if c_dt is not None and o_dt is not None:
+                            c_utc = c_dt if c_dt.tzinfo is not None else c_dt.replace(tzinfo=timezone.utc)
+                            o_utc = o_dt if o_dt.tzinfo is not None else o_dt.replace(tzinfo=timezone.utc)
+                            calc_holding = max(0.0, (c_utc - o_utc).total_seconds() / 3600.0)
+                        else:
+                            calc_holding = 0.0
                         outcome = TradeOutcome(
                             analysis_id=order.analysis_id,
                             position_id=closed_pos.id,
@@ -494,7 +514,7 @@ class OrderReconciler:
                             pnl_usd=deal_pnl,
                             opened_at=closed_pos.opened_at,
                             closed_at=closed_pos.closed_at,
-                            holding_hours=0.01,
+                            holding_hours=calc_holding,
                             was_profitable=deal_pnl > 0,
                             exit_reason="external_terminal_deal_close",
                             source_strategy_id=getattr(order, "source_strategy_id", None),
@@ -525,27 +545,48 @@ class OrderReconciler:
                 terminal_reason = "Order removed or cancelled externally in terminal"
                 new_state = OrderStatus.CANCELLED
 
-                # Check if MT5 order history indicates expired
+                # Check broker/MT5 order history (fail-closed on query error)
                 hist_found = False
-                if self.mt5_client and hasattr(self.mt5_client, "get_order_history") and t_ticket:
+                hist_fetch_failed = False
+                if t_ticket:
                     try:
-                        hist_orders = await self.mt5_client.get_order_history(t_ticket)
+                        hist_orders = None
+                        if self.broker_adapter and hasattr(self.broker_adapter, "get_order_history"):
+                            hist_orders = await asyncio.wait_for(
+                                self.broker_adapter.get_order_history(t_ticket), timeout=10.0
+                            )
+                        elif self.mt5_client and hasattr(self.mt5_client, "get_order_history"):
+                            hist_orders = await asyncio.wait_for(
+                                self.mt5_client.get_order_history(t_ticket), timeout=10.0
+                            )
                         if hist_orders:
                             hist_found = True
                             hist_state = getattr(hist_orders[0], "state", None)
+                            if hist_state is None and isinstance(hist_orders[0], dict):
+                                hist_state = hist_orders[0].get("state")
                             if hist_state == 5 or str(hist_state).lower() == "expired":
                                 new_state = OrderStatus.EXPIRED
                                 terminal_reason = "Order expired externally in terminal"
-                    except Exception:
-                        pass
+                    except Exception as hist_err:
+                        logger.error(
+                            "[OrderReconciler] Order history fetch failed for Order %s (#%s) — preserving status (fail-closed): %s",
+                            order.id,
+                            t_ticket,
+                            hist_err,
+                        )
+                        hist_fetch_failed = True
+
+                if hist_fetch_failed:
+                    continue
 
                 if order.status == OrderStatus.SUBMITTED and not hist_found:
-                    # In-flight order was submitted, but completely vanished without history or deals
+                    # In-flight order was submitted, but completely vanished without history or deals:
+                    # NEVER mark CANCELLED — keep SUBMITTED, arm ESTOP and reconciliation latch.
                     stats["delta_classification"][ReconciliationDeltaType.MID_ORDER_AMBIGUOUS.value] += 1
                     logger.critical(
                         f"[OrderReconciler] HALT TRIGGERED: MID_ORDER_AMBIGUOUS detected for Order {order.id} "
                         f"({order.symbol} #{t_ticket}). Order submitted to broker but missing from all terminal feeds. "
-                        f"Arming ESTOP to preserve capital."
+                        f"Preserving SUBMITTED status and arming ESTOP."
                     )
                     try:
                         from monika.application.agent.estop import arm_estop
@@ -556,6 +597,12 @@ class OrderReconciler:
                         )
                     except Exception as estop_err:
                         logger.error(f"[OrderReconciler] Failed to arm ESTOP: {estop_err}")
+                    eg = getattr(self.execution_service, "effect_gate", None) if self.execution_service else None
+                    if eg is not None and hasattr(eg, "require_reconciliation"):
+                        eg.require_reconciliation(
+                            f"MID_ORDER_AMBIGUOUS on order {order.id} ({order.symbol} #{t_ticket})"
+                        )
+                    continue
                 else:
                     stats["delta_classification"][ReconciliationDeltaType.MATCHED.value] += 1
 
@@ -632,11 +679,18 @@ class OrderReconciler:
                 stats["positions_closed"] += 1
 
                 deals = []
-                if self.mt5_client and hasattr(self.mt5_client, "_run"):
+                if ticket is not None:
                     try:
-                        from monika.infrastructure.brokers.mt5_client import _get_deal_history
+                        if self.broker_adapter and hasattr(self.broker_adapter, "get_deal_history"):
+                            deals = await asyncio.wait_for(self.broker_adapter.get_deal_history(ticket), timeout=10.0)
+                        elif self.broker_adapter and hasattr(self.broker_adapter, "get_deals"):
+                            deals = await asyncio.wait_for(self.broker_adapter.get_deals(ticket), timeout=10.0)
+                        elif self.mt5_client and hasattr(self.mt5_client, "_run"):
+                            from monika.infrastructure.brokers.mt5_client import _get_deal_history
 
-                        deals = await self.mt5_client._run(_get_deal_history, ticket)
+                            deals = await asyncio.wait_for(
+                                self.mt5_client._run(_get_deal_history, ticket), timeout=10.0
+                            )
                     except Exception:
                         deals = []
 
@@ -690,7 +744,13 @@ class OrderReconciler:
                         opened_at = db_pos.opened_at
                         holding_duration = None
                         if closed_at is not None and opened_at is not None:
-                            holding_duration = max(0.0, (closed_at - opened_at).total_seconds() / 3600.0)
+                            c_utc = (
+                                closed_at if closed_at.tzinfo is not None else closed_at.replace(tzinfo=timezone.utc)
+                            )
+                            o_utc = (
+                                opened_at if opened_at.tzinfo is not None else opened_at.replace(tzinfo=timezone.utc)
+                            )
+                            holding_duration = max(0.0, (c_utc - o_utc).total_seconds() / 3600.0)
 
                         outcome = TradeOutcome(
                             analysis_id=db_pos.analysis_id,

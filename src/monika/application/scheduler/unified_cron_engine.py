@@ -1336,6 +1336,8 @@ class UnifiedCronEngine:
                             asyncio.run(notifier.send(msg))
                 elif channel in ("log", "cli"):
                     logger.info(f"[UnifiedCronEngine.Outbox] ({channel}) {payload}")
+                else:
+                    raise RuntimeError(f"Unsupported outbox channel '{channel}' with no dispatcher registered")
                 self.mark_outbox_sent(del_id)
                 flushed += 1
             except Exception as exc:

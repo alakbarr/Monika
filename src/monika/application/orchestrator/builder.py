@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 if TYPE_CHECKING:
@@ -430,6 +431,7 @@ class AgentBuilderMixin:
         # Universal ConfigManager Pub/Sub Subscriptions
         from monika.core.config.config_manager import ConfigManager
 
+        self._settings_lock = threading.Lock()
         self.config_manager = ConfigManager.get_instance()
 
         def _on_config_risk_update(payload: dict):
@@ -443,23 +445,24 @@ class AgentBuilderMixin:
         def _on_config_scheduler_update(payload: dict):
             cs = getattr(self, "cycle_scheduler", None)
             if cs:
-                if "analysis_cycle_hours" in payload:
+                raw_hours = payload.get("analysis_cycle_hours", payload.get("cycle_interval_hours"))
+                if raw_hours is not None:
                     try:
-                        cs.cycle_interval_hours = float(payload["analysis_cycle_hours"])
-                        logger.info(f"ConfigManager updated cycle_interval_hours to {cs.cycle_interval_hours}")
-                    except Exception:
-                        pass
-                elif "cycle_interval_hours" in payload:
-                    try:
-                        cs.cycle_interval_hours = float(payload["cycle_interval_hours"])
-                        logger.info(f"ConfigManager updated cycle_interval_hours to {cs.cycle_interval_hours}")
-                    except Exception:
-                        pass
+                        hours = float(raw_hours)
+                        if hours > 0:
+                            if hasattr(cs, "update_schedule"):
+                                cs.update_schedule(cycle_hours=hours)
+                            else:
+                                cs.cycle_hours = hours
+                            logger.info(f"ConfigManager updated cycle_hours to {hours}")
+                    except Exception as ex:
+                        logger.warning(f"Error applying ConfigManager scheduler update: {ex}")
 
         def _on_config_all_update(payload: dict):
             if isinstance(payload, dict):
-                self.settings.clear()
-                self.settings.update(payload)
+                with self._settings_lock:
+                    self.settings.clear()
+                    self.settings.update(payload)
                 mt5_cli = getattr(self, "mt5_client", None)
                 if mt5_cli is not None and hasattr(mt5_cli, "_broker_utc_offset_seconds"):
                     mt5_cli._broker_utc_offset_seconds = None

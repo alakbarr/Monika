@@ -13,6 +13,7 @@ import inspect
 import json
 import logging
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -92,6 +93,20 @@ class HistoricalSliceSession:
         pass
 
 
+class _LazyRuntimeStrategiesDir:
+    """Resolve runtime strategies directory dynamically on first attribute access unless set per-instance."""
+
+    def __get__(self, instance: Any, owner: Any = None) -> Path:
+        if instance is not None and "_synthesized_dir" in instance.__dict__:
+            return instance.__dict__["_synthesized_dir"]
+        from monika.core.paths import get_runtime_strategies_dir
+
+        return get_runtime_strategies_dir()
+
+    def __set__(self, instance: Any, value: Path) -> None:
+        instance.__dict__["_synthesized_dir"] = value
+
+
 class StrategySynthesisScheduler:
     """
     Autonomous scheduler that synthesizes novel EdgeStrategy code,
@@ -99,9 +114,7 @@ class StrategySynthesisScheduler:
     into the active StrategyRegistry.
     """
 
-    from monika.core.paths import get_runtime_strategies_dir
-
-    SYNTHESIZED_DIR = get_runtime_strategies_dir()
+    SYNTHESIZED_DIR: Any = _LazyRuntimeStrategiesDir()
 
     def __init__(
         self,
@@ -135,7 +148,10 @@ class StrategySynthesisScheduler:
         self._stop_event = asyncio.Event()
         self.candidates: List[SynthesizedStrategyCandidate] = []
         self.hypothesis_registry = HypothesisRegistry()
-        self.SYNTHESIZED_DIR.mkdir(parents=True, exist_ok=True)
+        from monika.core.paths import get_runtime_strategies_dir
+
+        self._synthesized_dir = get_runtime_strategies_dir()
+        self._synthesized_dir.mkdir(parents=True, exist_ok=True)
 
     # Institutional module allowlist for quantitative EdgeStrategy code
     # Institutional module allowlist & security definitions
@@ -299,6 +315,43 @@ class StrategySynthesisScheduler:
         }
 
         try:
+            # Sandbox-isolate strategy module compilation/top-level execution in a hard-timeout subprocess
+            # first so infinite top-level loops cannot freeze the main asyncio daemon loop.
+            import subprocess
+            import sys
+            from monika.core.paths import get_repo_root
+
+            sandbox_harness = (
+                "import sys\n"
+                "from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
+                "code_src = sys.stdin.read()\n"
+                "ns = {'EdgeStrategy': EdgeStrategy, 'EdgeSignal': EdgeSignal}\n"
+                "exec(compile(code_src, '<synthesized_sandbox>', 'exec'), ns)\n"
+            )
+            env_sub = dict(os.environ)
+            src_root = str(get_repo_root() / "src")
+            existing_pp = env_sub.get("PYTHONPATH", "")
+            env_sub["PYTHONPATH"] = f"{src_root}{os.pathsep}{existing_pp}" if existing_pp else src_root
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-c", sandbox_harness],
+                    input=code_str,
+                    text=True,
+                    capture_output=True,
+                    timeout=12.0,
+                    env=env_sub,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                msg = "Strategy code timed out during isolated subprocess compilation (timeout=12s)."
+                logger.error("[StrategySynthesis] %s", msg)
+                return None, msg
+            if proc.returncode != 0:
+                err_tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+                msg = f"Strategy failed isolated subprocess compilation: {err_tail or proc.returncode}"
+                logger.warning("[StrategySynthesis] %s", msg)
+                return None, msg
+
             compiled = compile(code_str, filename="<synthesized_strategy>", mode="exec")
             exec(compiled, namespace)
             strat_cls = namespace.get(class_name)
@@ -1049,20 +1102,7 @@ class StrategySynthesisScheduler:
                 f"WFE={wf_res.get('wfe', wf_res.get('overall_wfe', 0.0)):.2f}"
             )
 
-        # Transition hypothesis status to INCUBATING upon passing all gates
-        self.hypothesis_registry.update_status(
-            hyp.hypothesis_id,
-            HypothesisStatus.INCUBATING,
-            metrics={
-                "sharpe": sharpe,
-                "max_drawdown_pct": max_dd,
-                "win_rate": win_rate,
-                "trades": trades,
-                "strategy_id": strategy_id,
-            },
-        )
-
-        # Persist to disk and verify integrity
+        # Lint and format BEFORE transitioning INCUBATING or writing to disk
         file_path = self.SYNTHESIZED_DIR / f"{strategy_id}.py"
         try:
             formatted_code = code_str
@@ -1083,18 +1123,40 @@ class StrategySynthesisScheduler:
             except Exception as fe:
                 logger.debug(f"[StrategySynthesis] Ruff formatting skipped for {strategy_id}: {fe}")
 
-            from monika.core.paths import atomic_write_text
-
-            atomic_write_text(file_path, formatted_code, encoding="utf-8")
             lint_ok, lint_err = await asyncio.to_thread(self._lint_check_code, formatted_code)
             if not lint_ok:
-                logger.error(f"[StrategySynthesis] Post-write lint verification failed for {strategy_id}: {lint_err}")
-                if file_path.exists():
-                    file_path.unlink()
+                logger.error(f"[StrategySynthesis] Pre-write lint verification failed for {strategy_id}: {lint_err}")
                 return None
+
+            from monika.core.paths import atomic_write_text
+
+            self.SYNTHESIZED_DIR.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(file_path, formatted_code, encoding="utf-8")
         except Exception as e:
             logger.warning(f"[StrategySynthesis] Failed writing code to disk: {e}")
             return None
+
+        # Transition hypothesis status to INCUBATING and register DecayMonitor BEFORE StrategyRegistry
+        self.hypothesis_registry.update_status(
+            hyp.hypothesis_id,
+            HypothesisStatus.INCUBATING,
+            metrics={
+                "sharpe": sharpe,
+                "max_drawdown_pct": max_dd,
+                "win_rate": win_rate,
+                "trades": trades,
+                "strategy_id": strategy_id,
+            },
+        )
+        try:
+            async with get_session() as decay_sess:
+                from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+
+                decay_mon = get_strategy_decay_monitor()
+                decay_mon.register_incubating_strategy(strategy_id)
+                await decay_mon.save_to_db(decay_sess)
+        except Exception as dm_err:
+            logger.warning(f"[StrategySynthesis] DecayMonitor pre-registration note for {strategy_id}: {dm_err}")
 
         # Register in StrategyRegistry
         try:

@@ -243,12 +243,12 @@ class MacroDataScheduler:
                 logger.warning(f"MacroDataScheduler: Fear & Greed fetch failed: {err_msg}")
                 results["fear_greed"] = {"error": err_msg}
 
-            # 11. EIA Oil Inventory
+            # 11. EIA Oil Inventory (Wednesday regular release; Thursday holiday catch-up)
             try:
                 from monika.infrastructure.data_ingestion.sources.eia_oil_inventory import EIAInventoryFetcher
 
-                is_wednesday = datetime.now(timezone.utc).weekday() == 2
-                if is_wednesday:
+                utc_weekday = datetime.now(timezone.utc).weekday()
+                if utc_weekday in (2, 3):
                     async with asyncio.timeout(self.fetch_timeout_secs):
                         async with get_session() as session:
                             fetcher = EIAInventoryFetcher(session)
@@ -256,7 +256,7 @@ class MacroDataScheduler:
                             results["eia_oil"] = eia
                             logger.info("MacroDataScheduler: EIA Oil inventory refreshed")
                 else:
-                    results["eia_oil"] = {"status": "skipped_not_wednesday"}
+                    results["eia_oil"] = {"status": "skipped_outside_eia_window"}
             except Exception as e:
                 err_msg = self._fmt_err(e)
                 logger.warning(f"MacroDataScheduler: EIA fetch failed: {err_msg}")

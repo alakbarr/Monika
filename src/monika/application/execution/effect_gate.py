@@ -97,12 +97,16 @@ class EffectGate:
                     task.cancel()
         logger.warning(f"[EffectGate] ABORT TRIGGERED: {reason}. All future mutating effects blocked.")
 
-    def reset(self):
-        """Resets gate status to active (used when trading is resumed)."""
+    def reset(self, *, clear_reconciliation: bool = False):
+        """Resets abort latch to active while preserving pending reconciliation locks unless explicitly cleared."""
         self._abort_reason = ""
         self._abort_event.clear()
-        self._needs_reconciliation = False
-        logger.info("[EffectGate] Gate reset to ACTIVE.")
+        if clear_reconciliation:
+            self._needs_reconciliation = False
+        logger.info(
+            "[EffectGate] Gate reset to ACTIVE (needs_reconciliation=%s).",
+            self._needs_reconciliation,
+        )
 
     async def admit(
         self,

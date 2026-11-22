@@ -9,11 +9,13 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+import threading
 from typing import Any, Optional
 
 from monika.core.paths import resolve_config_path
 
 _PRESETS_PATH = resolve_config_path("workspace_presets.json")
+_PRESETS_LOCK = threading.Lock()
 
 
 def _load_presets() -> dict[str, dict[str, Any]]:
@@ -23,8 +25,79 @@ def _load_presets() -> dict[str, dict[str, Any]]:
     return data
 
 
-CHART_WORKSPACE_PRESETS: dict[str, dict[str, Any]] = _load_presets()
-DEFAULT_CHART_WORKSPACE_CONFIG: dict[str, Any] = CHART_WORKSPACE_PRESETS["smc_institutional"]
+class _LazyPresetDict(dict):
+    """Dictionary wrapper that defers disk JSON loading until first lookup."""
+
+    def __init__(self, loader_fn: Any) -> None:
+        super().__init__()
+        self._loader_fn = loader_fn
+        self._loaded = False
+
+    def _ensure_loaded(self) -> None:
+        if self._loaded:
+            return
+        with _PRESETS_LOCK:
+            if not self._loaded:
+                super().update(self._loader_fn())
+                self._loaded = True
+
+    def __getitem__(self, key: Any) -> Any:
+        self._ensure_loaded()
+        return super().__getitem__(key)
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        self._ensure_loaded()
+        return super().get(key, default)
+
+    def __contains__(self, key: object) -> bool:
+        self._ensure_loaded()
+        return super().__contains__(key)
+
+    def __iter__(self) -> Any:
+        self._ensure_loaded()
+        return super().__iter__()
+
+    def __len__(self) -> int:
+        self._ensure_loaded()
+        return super().__len__()
+
+    def keys(self) -> Any:
+        self._ensure_loaded()
+        return super().keys()
+
+    def values(self) -> Any:
+        self._ensure_loaded()
+        return super().values()
+
+    def items(self) -> Any:
+        self._ensure_loaded()
+        return super().items()
+
+    def copy(self) -> dict[str, Any]:
+        self._ensure_loaded()
+        return dict(super().items())
+
+    def __eq__(self, other: object) -> bool:
+        self._ensure_loaded()
+        return super().__eq__(other)
+
+    def __repr__(self) -> str:
+        self._ensure_loaded()
+        return super().__repr__()
+
+
+CHART_WORKSPACE_PRESETS: dict[str, dict[str, Any]] = _LazyPresetDict(_load_presets)
+DEFAULT_CHART_WORKSPACE_CONFIG: dict[str, Any] = _LazyPresetDict(lambda: CHART_WORKSPACE_PRESETS["smc_institutional"])
+
+
+def get_chart_workspace_presets() -> dict[str, dict[str, Any]]:
+    """Return workspace presets, loading from disk lazily on first access."""
+    return copy.deepcopy(dict(CHART_WORKSPACE_PRESETS))
+
+
+def get_default_chart_workspace_config() -> dict[str, Any]:
+    """Return the default workspace preset configuration."""
+    return copy.deepcopy(dict(DEFAULT_CHART_WORKSPACE_CONFIG))
 
 
 def _clamp_int(val: Any, low: int = 2, high: int = 500, default: int = 20) -> int:

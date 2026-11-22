@@ -218,7 +218,9 @@ async def submit_cycle_operator_feedback(cycle_id: str, payload: OperatorFeedbac
             target_event_seq=payload.target_event_seq,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        from monika.core.security.log_redactor import redact_sensitive_text
+
+        raise HTTPException(status_code=422, detail=redact_sensitive_text(str(exc))) from exc
     return {"status": "recorded", "feedback": fb.to_dict()}
 
 

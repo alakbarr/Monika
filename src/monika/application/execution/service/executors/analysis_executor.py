@@ -65,7 +65,9 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
         from monika.application.execution.service.reconciliation import ReconciliationHelper
 
         async with get_session() as session:
-            await ReconciliationHelper.restore_executed_ids_from_db(session, _EXECUTED_ANALYSIS_IDS)
+            await ReconciliationHelper.restore_executed_ids_from_db(
+                session, _EXECUTED_ANALYSIS_IDS, is_paper=bool(getattr(self, "dry_run", True))
+            )
 
     async def execute_analysis(
         self,

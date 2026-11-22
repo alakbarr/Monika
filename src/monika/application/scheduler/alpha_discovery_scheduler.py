@@ -620,17 +620,23 @@ class AlphaDiscoveryScheduler:
 
                 if (
                     target_prop.is_overfit
-                    or target_prop.total_oos_trades < 10
-                    or target_prop.overall_wfe < 0.4
-                    or target_prop.aggregate_oos_sharpe <= 0
+                    or target_prop.total_oos_trades < self.min_oos_trades
+                    or target_prop.overall_wfe < self.min_wfe
+                    or target_prop.aggregate_oos_sharpe < self.min_oos_sharpe
+                    or target_prop.max_drawdown_pct > self.max_drawdown_limit
                 ):
                     logger.warning(
-                        "[AlphaDiscovery] Rejected promotion of %s: overfit=%s oos_trades=%s wfe=%.3f oos_sharpe=%.3f",
+                        "[AlphaDiscovery] Rejected promotion of %s: overfit=%s oos_trades=%s/%s wfe=%.3f/%.3f oos_sharpe=%.3f/%.3f dd=%.2f/%.2f",
                         proposal_id,
                         target_prop.is_overfit,
                         target_prop.total_oos_trades,
+                        self.min_oos_trades,
                         target_prop.overall_wfe,
+                        self.min_wfe,
                         target_prop.aggregate_oos_sharpe,
+                        self.min_oos_sharpe,
+                        target_prop.max_drawdown_pct,
+                        self.max_drawdown_limit,
                     )
                     return False
 

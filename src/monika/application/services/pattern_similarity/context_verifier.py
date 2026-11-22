@@ -212,15 +212,15 @@ HISTORICAL MATCH ATTRIBUTES:
                 match=match,
                 relevance=relevance,
                 reason=reason,
-                adjustment_factor=max(0.1, min(1.0, adj)),
+                adjustment_factor=max(0.0, min(1.0, adj)),
             )
         except Exception as exc:
             logger.debug("LLM classify_json failed for match %s: %s", match_date_str, exc)
             return ContextVerdict(
                 match=match,
-                relevance="low",
+                relevance="unverified",
                 reason=f"Historical match {match_date_str} LLM verification unavailable (fail-closed).",
-                adjustment_factor=0.1,
+                adjustment_factor=0.0,
             )
 
     async def _get_chronicle_text(self, session: Any, match_dt: datetime) -> str:

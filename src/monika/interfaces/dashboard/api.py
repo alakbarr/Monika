@@ -13,7 +13,7 @@ import logging
 import os
 from pathlib import Path
 import secrets
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -174,16 +174,34 @@ async def verify_api_key(request: Request, call_next):
     return await verify_api_key_request(request, call_next)
 
 
+def _sanitize_http_detail(detail: Any) -> Any:
+    """Redact potential secret tokens or sensitive values before emitting HTTP error details."""
+    from monika.core.security.log_redactor import redact_sensitive_text
+
+    if isinstance(detail, str):
+        return redact_sensitive_text(detail)
+    if isinstance(detail, dict):
+        return {k: _sanitize_http_detail(v) for k, v in detail.items()}
+    if isinstance(detail, list):
+        return [_sanitize_http_detail(v) for v in detail]
+    return detail
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": _sanitize_http_detail(exc.detail)},
+        headers=getattr(exc, "headers", None),
+    )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     if isinstance(exc, StarletteHTTPException):
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"detail": exc.detail},
-            headers=getattr(exc, "headers", None),
-        )
+        return await http_exception_handler(request, exc)
     if isinstance(exc, RequestValidationError):
-        return JSONResponse(status_code=422, content={"detail": exc.errors()})
+        return JSONResponse(status_code=422, content={"detail": _sanitize_http_detail(exc.errors())})
     error_id = secrets.token_hex(8)
     logger.error(
         f"[DashboardAPI] Unhandled exception [ErrorID: {error_id}] on {request.method} {request.url.path}: {exc}",

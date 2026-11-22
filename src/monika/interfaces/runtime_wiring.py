@@ -85,3 +85,11 @@ def build_interface_overrides(*, is_dry_run: bool) -> Dict[str, Any]:
         "telegram_bot_factory": _telegram_bot_factory,
         "dashboard_runner": _dashboard_runner,
     }
+
+
+try:
+    from monika.application.bootstrap import register_interface_overrides_builder
+
+    register_interface_overrides_builder(build_interface_overrides)
+except Exception as _reg_err:
+    logger.debug("Interface overrides registration skipped: %s", _reg_err)

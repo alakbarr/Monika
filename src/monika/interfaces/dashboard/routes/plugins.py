@@ -156,7 +156,7 @@ async def install_plugin(request: Request, body: PluginInstallRequest) -> Dict[s
 @require_role(Role.ADMIN)
 async def uninstall_plugin(request: Request, body: PluginUninstallRequest) -> Dict[str, Any]:
     """Execute asynchronous pip uninstall."""
-    is_valid, err_msg = validate_package_spec(body.package_name)
+    is_valid, err_msg = validate_package_spec(body.package_name, require_catalog=False, require_integrity=False)
     if not is_valid:
         raise HTTPException(status_code=400, detail=err_msg)
 

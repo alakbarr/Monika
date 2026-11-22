@@ -214,9 +214,10 @@ class HookDispatcher:
                 return False, f"Waterfall hook '{handler_name}' timed out after {timeout_seconds}s"
             except Exception as e:
                 logger.error(
-                    f"[HookDispatcher] Error executing waterfall handler '{handler_name}' on '{event}': {e}",
+                    f"[HookDispatcher] Error executing waterfall handler '{handler_name}' on '{event}' (failing closed): {e}",
                     exc_info=True,
                 )
+                return False, f"Waterfall hook '{handler_name}' failed: {e}"
         return True, current
 
     async def apply_filter(self, event: str, payload: Any, **kwargs: Any) -> Any:

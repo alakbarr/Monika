@@ -33,11 +33,24 @@ class AdHocCycleContext:
 
         if container is None and (mt5_client is None or execution_service is None or risk_gate is None):
             from monika.application.bootstrap import bootstrap_application
+            from monika.core.container import get_container
 
-            container = bootstrap_application(
-                settings=self.settings,
-                overrides={"dry_run": self.dry_run},
+            existing_container = get_container()
+            has_core = bool(
+                existing_container
+                and (
+                    existing_container.has("execution_service")
+                    or existing_container.has("risk_gate")
+                    or existing_container.has("mt5_client")
+                )
             )
+            if has_core and bool(existing_container.get("dry_run", self.dry_run)) == self.dry_run:
+                container = existing_container
+            else:
+                container = bootstrap_application(
+                    settings=self.settings,
+                    overrides={"dry_run": self.dry_run},
+                )
         self.container = container
 
         self._mt5 = mt5_client if mt5_client is not None else (container.get("mt5_client") if container else None)
@@ -60,6 +73,23 @@ class AdHocCycleContext:
         self._fundamental = FundamentalStage(self.settings)
         self._per_asset = PerAssetStage(self.settings, mt5_client=self._mt5)
         self._paper_tracker = PaperTracker(self.settings)
+
+    @property
+    def risk_gate(self) -> Any:
+        return self._risk_gate
+
+    @property
+    def execution_service(self) -> Any:
+        return self._execution_service
+
+    def record_stage1_failure(self, exc: Optional[Exception] = None) -> None:
+        self._stage1_consecutive_failures += 1
+        logger.warning(
+            "[AdHocContext] Stage 1 failure recorded (%d/%d): %s",
+            self._stage1_consecutive_failures,
+            self._max_stage1_failures_before_alert,
+            exc,
+        )
 
     @property
     def fundamental_stage(self) -> Any:

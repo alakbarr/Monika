@@ -112,22 +112,26 @@ def acquire_single_instance_lock() -> bool:
 
 
 async def _amain() -> None:
-    """Async main — sets up DB then runs the agent."""
-    if not acquire_single_instance_lock():
-        sys.exit(75)
-
-    # Parse CLI flags early before bootstrap so container knows dry_run mode
+    """Async main — parse CLI args, harden process runtime, initialize DB, and launch agent."""
+    # Parse CLI flags BEFORE lock/DB init so --help/invalid flags exit cleanly without DB leaks
     parser = argparse.ArgumentParser(description="Monika: Autonomous MT5 Trading Agent")
     parser.add_argument("--dry-run", action="store_true", help="Run in dry-run mode (skip MT5 execution)")
     args, _ = parser.parse_known_args()
     if not getattr(args, "action", None):
         setattr(args, "action", "execute")
 
-    # Single composition root: bootstrap runtime and service container
-    from monika.application.bootstrap import bootstrap_application
+    from monika.application.bootstrap import bootstrap_application, get_registered_interface_overrides
+    from monika.application.main import init_process_runtime
     from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
-    overrides = {"dry_run": True} if args.dry_run else None
+    init_process_runtime()
+
+    if not acquire_single_instance_lock():
+        sys.exit(75)
+
+    overrides = get_registered_interface_overrides(is_dry_run=bool(args.dry_run))
+    if args.dry_run:
+        overrides["dry_run"] = True
     container = bootstrap_application(overrides=overrides)
     settings = container.settings
 
@@ -150,13 +154,15 @@ async def _amain() -> None:
     checks_ok = await run_startup_checks(settings)
     if not checks_ok:
         logger.critical("Critical startup check failed — aborting")
+        await close_db()
         sys.exit(1)
 
     agent = TradingAgent(settings, dry_run=effective_dry_run, container=container)
     try:
         await agent.start()
     finally:
-        await close_db()
+        if not getattr(agent, "_shutdown_completed", False):
+            await close_db()
 
 
 def main() -> None:

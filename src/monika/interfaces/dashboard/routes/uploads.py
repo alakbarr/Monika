@@ -63,7 +63,9 @@ async def upload_image(
             max_bytes=MAX_UPLOAD_BYTES,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        from monika.core.security.log_redactor import redact_sensitive_text
+
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
     except Exception as exc:
         logger.warning(f"[Uploads] Failed to decode uploaded image: {exc}")
         raise HTTPException(status_code=400, detail="Invalid or corrupted image payload.") from exc

@@ -111,7 +111,9 @@ async def get_system_logs(
     try:
         return await LogStreamService.read_recent_lines(filename=file, min_level=level, limit=limit)
     except (PermissionError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        from monika.core.security.log_redactor import redact_sensitive_text
+
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
 
 
 @router.get(

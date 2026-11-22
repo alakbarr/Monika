@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.execution.service.order_lifecycle_service import OrderLifecycleService
-from monika.domain.risk.position_sizing import PositionSizer, SizingResult
+from monika.domain.risk.position_math import quantize_price
+from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
 from monika.infrastructure.brokers.mt5_client import MT5Client
@@ -524,6 +525,18 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
 
                 # Modify position under canonical ticket lock & adapter/PaperTracker sync
                 ticket_id = pos.mt5_ticket or pos.id
+                spec = get_instrument_spec(pos.symbol)
+                raw_tick = float(getattr(spec, "tick_size", 0.0) or 0.0) if spec is not None else 0.0
+                eff_digits = int(spec.digits) if spec is not None and spec.digits >= 0 else 5
+                eff_be_price = (
+                    quantize_price(
+                        entry,
+                        tick_size=raw_tick if raw_tick > 0 else 0.0,
+                        digits=eff_digits,
+                    )
+                    if entry > 0
+                    else entry
+                )
                 ticket_lock = self.get_ticket_lock(ticket_id) if hasattr(self, "get_ticket_lock") else asyncio.Lock()
                 async with ticket_lock:
                     if hasattr(self, "_closing_tickets") and ticket_id in self._closing_tickets:
@@ -533,44 +546,91 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         continue
 
                     if getattr(pos, "is_paper", False):
-                        pos.sl = entry
+                        pos.sl = eff_be_price
                         ana_id = getattr(pos, "analysis_id", None)
                         if isinstance(ana_id, int) and not isinstance(ana_id, bool):
                             from monika.application.analytics.paper_tracker import PaperTracker
 
-                            await PaperTracker(self.settings).update_paper_trade_sl(session, ana_id, entry)
-                        updated.append({"ticket": ticket_id, "symbol": pos.symbol, "new_sl": entry, "mode": "paper"})
+                            await PaperTracker(self.settings).update_paper_trade_sl(session, ana_id, eff_be_price)
+                        be_entry = {"ticket": ticket_id, "symbol": pos.symbol, "new_sl": eff_be_price, "mode": "paper"}
+                        updated.append(be_entry)
+                        session.add(
+                            OrderLog(
+                                action="breakeven",
+                                symbol=pos.symbol,
+                                params_json=json.dumps(
+                                    {"ticket": ticket_id, "sl": eff_be_price, "tp": pos.tp, "mode": "paper"}
+                                ),
+                                requested_by=requested_by,
+                                approved_by="execution_service",
+                                result=json.dumps({"success": True, **be_entry}),
+                            )
+                        )
                     else:
                         throttler = getattr(self, "rate_throttler", None)
                         if throttler is not None:
                             throttle_verdict = await throttler.acquire()
                             if not throttle_verdict.allowed:
-                                skipped.append(
-                                    {
-                                        "ticket": pos.mt5_ticket,
-                                        "symbol": pos.symbol,
-                                        "reason": f"Rate throttled: {throttle_verdict.reason}",
-                                    }
+                                err_res = {
+                                    "ticket": pos.mt5_ticket,
+                                    "symbol": pos.symbol,
+                                    "reason": f"Rate throttled: {throttle_verdict.reason}",
+                                }
+                                skipped.append(err_res)
+                                session.add(
+                                    OrderLog(
+                                        action="breakeven",
+                                        symbol=pos.symbol,
+                                        params_json=json.dumps(
+                                            {"ticket": pos.mt5_ticket, "sl": eff_be_price, "tp": pos.tp, "mode": "live"}
+                                        ),
+                                        requested_by=requested_by,
+                                        approved_by="REJECTED",
+                                        result=json.dumps({"success": False, **err_res}),
+                                    )
                                 )
                                 continue
                         adapter = getattr(self, "broker_adapter", None)
                         if adapter is not None and hasattr(adapter, "modify_position"):
-                            res = await adapter.modify_position(pos.mt5_ticket, sl=entry, tp=pos.tp)
-                        else:
-                            res = await self.mt5.modify_position(pos.mt5_ticket, sl=entry, tp=pos.tp)
-                        if res.get("success"):
-                            pos.sl = entry
-                            updated.append(
-                                {"ticket": pos.mt5_ticket, "symbol": pos.symbol, "new_sl": entry, "mode": "live"}
+                            res = await asyncio.wait_for(
+                                adapter.modify_position(pos.mt5_ticket, sl=eff_be_price, tp=pos.tp),
+                                timeout=10.0,
                             )
                         else:
+                            res = await asyncio.wait_for(
+                                self.mt5.modify_position(pos.mt5_ticket, sl=eff_be_price, tp=pos.tp),
+                                timeout=10.0,
+                            )
+                        if isinstance(res, dict) and res.get("success"):
+                            pos.sl = eff_be_price
+                            updated.append(
+                                {"ticket": pos.mt5_ticket, "symbol": pos.symbol, "new_sl": eff_be_price, "mode": "live"}
+                            )
+                        else:
+                            err_txt = (
+                                res.get("error", "MT5 modify failed") if isinstance(res, dict) else "MT5 modify failed"
+                            )
                             skipped.append(
                                 {
                                     "ticket": pos.mt5_ticket,
                                     "symbol": pos.symbol,
-                                    "reason": res.get("error", "MT5 modify failed"),
+                                    "reason": err_txt,
                                 }
                             )
+                        session.add(
+                            OrderLog(
+                                action="breakeven",
+                                symbol=pos.symbol,
+                                params_json=json.dumps(
+                                    {"ticket": pos.mt5_ticket, "sl": eff_be_price, "tp": pos.tp, "mode": "live"}
+                                ),
+                                requested_by=requested_by,
+                                approved_by="execution_service"
+                                if (isinstance(res, dict) and res.get("success"))
+                                else "REJECTED",
+                                result=json.dumps(res if isinstance(res, dict) else {"success": bool(res)}),
+                            )
+                        )
 
             await session.commit()
 

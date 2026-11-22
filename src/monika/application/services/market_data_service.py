@@ -10,6 +10,8 @@ cascade across MT5, Database cache, and Yahoo Finance.
 """
 
 import asyncio
+import atexit
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import math
 from datetime import datetime, timezone
@@ -22,9 +24,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.domain.market.instrument_identity import resolve_instrument_identity
+from monika.domain.risk.position_sizing import get_instrument_spec
 from monika.core.container import ServiceContainer, get_container
 
 logger = logging.getLogger("TradingAgent.Services.MarketData")
+
+_YF_EXECUTOR: Optional[ThreadPoolExecutor] = None
+
+
+def _get_yf_executor() -> ThreadPoolExecutor:
+    global _YF_EXECUTOR
+    if _YF_EXECUTOR is None:
+        _YF_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="mkt_yf")
+    return _YF_EXECUTOR
+
+
+def _shutdown_yf_executor() -> None:
+    global _YF_EXECUTOR
+    if _YF_EXECUTOR is not None:
+        _YF_EXECUTOR.shutdown(wait=False)
+        _YF_EXECUTOR = None
+
+
+atexit.register(_shutdown_yf_executor)
 
 
 def _extract_float(val: object, default: float = 0.0) -> float:
@@ -32,11 +54,11 @@ def _extract_float(val: object, default: float = 0.0) -> float:
         return default
     if isinstance(val, (int, float)):
         f = float(val)
-        return default if math.isnan(f) else f
+        return default if not math.isfinite(f) else f
     if isinstance(val, str):
         try:
             f = float(val.strip())
-            return default if math.isnan(f) else f
+            return default if not math.isfinite(f) else f
         except ValueError:
             return default
     if isinstance(val, pd.Series):
@@ -51,7 +73,7 @@ def _extract_float(val: object, default: float = 0.0) -> float:
         return default
     try:
         f = float(str(val))
-        return default if math.isnan(f) else f
+        return default if not math.isfinite(f) else f
     except ValueError, TypeError:
         return default
 
@@ -124,11 +146,13 @@ class MarketDataService:
             elif hasattr(mt5_client, "get_symbol_info_tick"):
                 tick = mt5_client.get_symbol_info_tick(sym)
                 if tick:
+                    spec = get_instrument_spec(sym)
+                    digits = spec.digits if spec and spec.digits >= 0 else 5
                     return {
                         "symbol": sym,
                         "bid": getattr(tick, "bid", 0.0),
                         "ask": getattr(tick, "ask", 0.0),
-                        "spread": round((getattr(tick, "ask", 0.0) - getattr(tick, "bid", 0.0)), 5),
+                        "spread": round((getattr(tick, "ask", 0.0) - getattr(tick, "bid", 0.0)), digits),
                     }
         except Exception as e:
             logger.debug(f"[MarketDataService] Quote fetch note for {sym}: {e}")
@@ -213,7 +237,7 @@ class MarketDataService:
                 return df
 
             loop = asyncio.get_running_loop()
-            df = await asyncio.wait_for(loop.run_in_executor(None, _fetch_yf), timeout=15.0)
+            df = await asyncio.wait_for(loop.run_in_executor(_get_yf_executor(), _fetch_yf), timeout=15.0)
 
             if df is not None and not df.empty:
                 if as_of is not None:

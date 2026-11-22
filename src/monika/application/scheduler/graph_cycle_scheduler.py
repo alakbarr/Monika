@@ -631,11 +631,19 @@ class GraphCycleScheduler(CycleScheduler):
             # --- GRAPH EXECUTION ---
             cycle_id = f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{os.urandom(4).hex()}"
             from monika.application.agent.turn_lease_manager import SymbolTurnLeaseManager
+            from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
+
+            resolved_weekend_override = weekend_symbols_override
+            if resolved_weekend_override is None and not forced and is_forex_market_closed(start):
+                resolved_weekend_override = [s for s in self.asset_universe if is_crypto_symbol(s)]
+                logger.info(
+                    f"[Graph] Forex market closed for weekend. Restricting lease & execution symbols to crypto 24/7: {resolved_weekend_override}"
+                )
 
             lease_mgr = SymbolTurnLeaseManager.get_instance()
             cycle_holder_id = f"cycle_{cycle_id}"
             target_symbols = list(
-                weekend_symbols_override if weekend_symbols_override is not None else self.asset_universe
+                resolved_weekend_override if resolved_weekend_override is not None else self.asset_universe
             )
             leased_symbols = []
             for sym in target_symbols:
@@ -703,16 +711,9 @@ class GraphCycleScheduler(CycleScheduler):
                 except Exception as e:
                     logger.warning(f"Failed to load prior cycle state: {e}")
 
-                from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
-
-                weekend_symbols_override = None
-                if not forced and is_forex_market_closed(start):
-                    weekend_symbols_override = [s for s in self.asset_universe if is_crypto_symbol(s)]
-                    logger.info(
-                        f"[Graph] Forex market closed for weekend. Restricting symbols to crypto 24/7: {weekend_symbols_override}"
-                    )
-
-                base_symbols = weekend_symbols_override if weekend_symbols_override is not None else self.asset_universe
+                base_symbols = (
+                    resolved_weekend_override if resolved_weekend_override is not None else self.asset_universe
+                )
                 active_symbols = [s for s in base_symbols if s in leased_symbols]
                 if not active_symbols:
                     logger.info(
@@ -1152,7 +1153,8 @@ class GraphCycleScheduler(CycleScheduler):
                             except Exception as p_err:
                                 logger.debug(f"Recent proposals check note: {p_err}")
 
-                        has_analysis_errors = bool(summary.get("per_asset_errors")) or any(
+                        final_summary = final_state.get("summary", {})
+                        has_analysis_errors = bool(final_summary.get("per_asset_errors")) or any(
                             r.get("decision") in ("error", None) for r in decisions.values() if isinstance(r, dict)
                         )
 
@@ -1163,7 +1165,7 @@ class GraphCycleScheduler(CycleScheduler):
                             "last_buy_sell_cycle": datetime.now(timezone.utc).isoformat()
                             if has_buy_sell
                             else prior_insights.get("last_buy_sell_cycle"),
-                            "last_cycle_vix": summary.get("data_validation", {}).get("vix_latest", None),
+                            "last_cycle_vix": final_summary.get("data_validation", {}).get("vix_latest", None),
                             "last_cycle_decisions": {
                                 sym: r.get("decision") for sym, r in decisions.items() if isinstance(r, dict)
                             },

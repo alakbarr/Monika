@@ -164,4 +164,6 @@ async def get_chart_workspace(
             session=session,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        from monika.core.security.log_redactor import redact_sensitive_text
+
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc

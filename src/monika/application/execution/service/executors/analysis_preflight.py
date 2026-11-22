@@ -87,11 +87,12 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
         Returns (None, PreflightContext) if valid and ready for execution.
         """
         from monika.application.execution.service.order_executor import (
-            _EXECUTED_ANALYSIS_IDS,
             AgentNotifier,
             ExecutionResult,
             _prune_executed_analysis_ids,
             get_session,
+            is_analysis_executed,
+            mark_analysis_executed,
             transactional_advisory_lock,
         )
 
@@ -499,9 +500,10 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
         # Cegah eksekusi order duplikat (Phase 5)
         from monika.infrastructure.database.models import Position
 
-        # Memory cache check to prevent race conditions
+        # Memory cache check to prevent race conditions (partitioned by paper vs live mode)
         _prune_executed_analysis_ids()
-        if analysis.id in _EXECUTED_ANALYSIS_IDS:
+        eff_is_paper = bool(getattr(self, "dry_run", True))
+        if is_analysis_executed(analysis.id, eff_is_paper):
             logger.warning(
                 f"Execution REJECTED for {symbol}: Position already exists in memory cache for analysis_id {analysis.id} (duplicate_analysis_execution)"
             )
@@ -529,10 +531,10 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
         ).scalar_one_or_none()
 
         # Cache-Before-Commit pattern:
-        # Update _EXECUTED_ANALYSIS_IDS if position already exists in DB (duplicate).
+        # Update mode-partitioned executed cache if position already exists in DB (duplicate).
         # For new executions, cache is updated only after MT5 order placement succeeds.
         if is_duplicate:
-            _EXECUTED_ANALYSIS_IDS[analysis.id] = time.time()
+            mark_analysis_executed(analysis.id, eff_is_paper)
             logger.warning(
                 f"Execution REJECTED for {symbol}: Position already exists in DB for analysis_id {analysis.id} (duplicate_analysis_execution)"
             )
@@ -1017,8 +1019,30 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                                     .all()
                                 )
                             open_eq_count = sum(1 for sym_s in open_rows if is_equity_cfd_symbol(str(sym_s or "")))
-                        except Exception:
-                            open_eq_count = 0
+                        except Exception as eq_decay_err:
+                            logger.error(
+                                f"Execution ABORTED for {symbol}: failed querying open equity slots for slot_decay (fail-closed): {eq_decay_err}"
+                            )
+                            return ExecutionResult(
+                                symbol=symbol,
+                                analysis_id=analysis.id,
+                                decision=decision,
+                                sizing=None,
+                                risk_approved=False,
+                                risk_checks_passed=[],
+                                risk_checks_failed=["slot_decay_query_error"],
+                                risk_rejection_reasons=[
+                                    f"Failed verifying open equity exposure for slot_decay (fail-closed): {eq_decay_err}"
+                                ],
+                                executed=False,
+                                mt5_ticket=None,
+                                executed_price=None,
+                                executed_lots=None,
+                                mt5_error="Slot decay verification error",
+                                position_id=None,
+                                timestamp=start,
+                                elapsed_ms=(clock.now() - start).total_seconds() * 1000,
+                            ), None
                         slot_decay_mult = weights[min(open_eq_count, len(weights) - 1)]
                 elif is_metals_quant:
                     slot_decay_mult = float(risk_cfg.get("metals_risk_multiplier", 0.85))

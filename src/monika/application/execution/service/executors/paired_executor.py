@@ -53,8 +53,8 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
     ) -> dict:
         """Execute a paired stat-arb trade. Both legs must fill or neither does."""
         from monika.application.execution.service.order_executor import (
-            _EXECUTED_ANALYSIS_IDS,
             AgentNotifier,
+            mark_analysis_executed,
             safe_commit,
             transactional_advisory_lock,
         )
@@ -539,9 +539,9 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                     filled_volume=sizing_hedge.recommended_lots,
                 )
 
-            # Mark executed analysis IDs in dedup cache
-            _EXECUTED_ANALYSIS_IDS[primary.id] = time.time()
-            _EXECUTED_ANALYSIS_IDS[hedge.id] = time.time()
+            # Mark executed analysis IDs in mode-isolated dedup cache
+            mark_analysis_executed(primary.id, bool(getattr(self, "dry_run", True)))
+            mark_analysis_executed(hedge.id, bool(getattr(self, "dry_run", True)))
 
             # Phase 3: Save both positions with pair_group_id inside lock to prevent race conditions
             try:

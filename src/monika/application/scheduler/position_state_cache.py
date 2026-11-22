@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from typing import Any, Optional, Set
 
@@ -24,8 +25,13 @@ class ActivePositionStateCache:
     the system has no open positions or when kill switch is disarmed.
     """
 
-    def __init__(self, ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS) -> None:
+    def __init__(
+        self,
+        ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
+        is_paper: Optional[bool] = None,
+    ) -> None:
         self.ttl_seconds: float = max(0.5, float(ttl_seconds))
+        self._is_paper: Optional[bool] = is_paper
         self._open_symbols: Set[str] = set()
         self._orphan_symbols: Set[str] = set()
         self._kill_switch_active: bool = False
@@ -34,6 +40,7 @@ class ActivePositionStateCache:
         self._last_positions_refresh_mono: float = 0.0
         self._last_kill_refresh_mono: float = 0.0
         self._generation: int = 0
+        self._state_lock: threading.Lock = threading.Lock()
         self._lock: asyncio.Lock = asyncio.Lock()
 
     @staticmethod
@@ -64,24 +71,27 @@ class ActivePositionStateCache:
 
     def invalidate(self) -> None:
         """Force the cache to be considered stale immediately."""
-        self._last_refresh_mono = 0.0
-        self._last_positions_refresh_mono = 0.0
-        self._last_kill_refresh_mono = 0.0
-        self._generation += 1
+        with self._state_lock:
+            self._last_refresh_mono = 0.0
+            self._last_positions_refresh_mono = 0.0
+            self._last_kill_refresh_mono = 0.0
+            self._generation += 1
 
     def mark_symbol_open(self, symbol: str) -> None:
         """Record a symbol as having an active position."""
         norm = self._normalize(symbol)
         if norm:
-            self._open_symbols.add(norm)
-            self._generation += 1
+            with self._state_lock:
+                self._open_symbols.add(norm)
+                self._generation += 1
 
     def mark_symbol_closed(self, symbol: str) -> None:
         """Remove a symbol from open and orphan tracking."""
         norm = self._normalize(symbol)
-        self._open_symbols.discard(norm)
-        self._orphan_symbols.discard(norm)
-        self._generation += 1
+        with self._state_lock:
+            self._open_symbols.discard(norm)
+            self._orphan_symbols.discard(norm)
+            self._generation += 1
 
     def update_snapshot(
         self,
@@ -90,21 +100,22 @@ class ActivePositionStateCache:
         kill_switch_active: Optional[bool] = None,
         disk_kill_active: Optional[bool] = None,
     ) -> None:
-        """Synchronously update the snapshot from an external authoritative source (e.g., PositionSupervisor)."""
+        """Synchronously update the snapshot without extending stale kill-switch TTLs."""
         now = time.monotonic()
-        if open_symbols is not None:
-            self._open_symbols = {self._normalize(s) for s in open_symbols if s}
-            self._last_positions_refresh_mono = now
-        if orphan_symbols is not None:
-            self._orphan_symbols = {self._normalize(s) for s in orphan_symbols if s}
-        if kill_switch_active is not None:
-            self._kill_switch_active = bool(kill_switch_active)
-            self._last_kill_refresh_mono = now
-        if disk_kill_active is not None:
-            self._disk_kill_active = bool(disk_kill_active)
-            self._last_kill_refresh_mono = now
-        self._last_refresh_mono = now
-        self._generation += 1
+        with self._state_lock:
+            if open_symbols is not None:
+                self._open_symbols = {self._normalize(s) for s in open_symbols if s}
+                self._last_positions_refresh_mono = now
+                self._last_refresh_mono = now
+            if orphan_symbols is not None:
+                self._orphan_symbols = {self._normalize(s) for s in orphan_symbols if s}
+            if kill_switch_active is not None:
+                self._kill_switch_active = bool(kill_switch_active)
+                self._last_kill_refresh_mono = now
+            if disk_kill_active is not None:
+                self._disk_kill_active = bool(disk_kill_active)
+                self._last_kill_refresh_mono = now
+            self._generation += 1
 
     @property
     def kill_switch_active(self) -> bool:
@@ -144,17 +155,22 @@ class ActivePositionStateCache:
         norm = self._normalize(symbol)
         return (norm in self._open_symbols) or (norm in self._orphan_symbols)
 
-    async def ensure_fresh(self, session_factory: Any = None) -> None:
+    async def ensure_fresh(
+        self,
+        session_factory: Any = None,
+        is_paper: Optional[bool] = None,
+    ) -> None:
         """
-        Refreshes cache from database if TTL expired.
-        Consolidates kill_switch status and position lookups into ONE single read transaction.
+        Refreshes cache from database if position or kill-switch TTL expired.
+        Consolidates kill_switch status and mode-filtered position lookups into ONE read transaction.
         If database query fails, fails closed by leaving cache marked as stale.
         """
-        if self.is_fresh():
+        if self.is_fresh() and self.is_kill_fresh():
             return
 
+        eff_is_paper = self._is_paper if is_paper is None else bool(is_paper)
         async with self._lock:
-            if self.is_fresh():
+            if self.is_fresh() and self.is_kill_fresh():
                 return
 
             from monika.core.paths import get_data_dir
@@ -182,10 +198,12 @@ class ActivePositionStateCache:
                         cfg_val = None
                     db_kill = bool(cfg_val and str(getattr(cfg_val, "value", "")).lower() in ("true", "1", "yes"))
 
-                    # 2. Open and orphan positions
+                    # 2. Open and orphan positions (filtered by mode when known)
                     stmt_pos = select(Position.symbol, Position.status).where(
                         Position.status.in_(["open", "orphan_pending_close"])
                     )
+                    if eff_is_paper is not None:
+                        stmt_pos = stmt_pos.where(Position.is_paper.is_(bool(eff_is_paper)))
                     res_pos = await session.execute(stmt_pos)
 
                     # Support both ORM models, scalar results, and mock tuples

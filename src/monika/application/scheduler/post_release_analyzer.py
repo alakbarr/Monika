@@ -18,21 +18,30 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
+from monika.domain.market.currency_utils import SYMBOL_CURRENCIES
 
 logger = logging.getLogger("TradingAgent.PostReleaseAnalyzer")
 
-CURRENCY_TO_SYMBOLS = {
-    "USD": ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XTIUSD", "BTCUSD", "XBRUSD"],
-    "EUR": ["EURUSD"],
-    "GBP": ["GBPUSD"],
-    "JPY": ["USDJPY"],
-    "AUD": ["AUDUSD"],
-    "CAD": ["XTIUSD", "XBRUSD"],
-    "XAU": ["XAUUSD"],
-    "XTI": ["XTIUSD", "XBRUSD"],
-    "XBR": ["XTIUSD", "XBRUSD"],
-    "BTC": ["BTCUSD"],
-}
+
+def _build_currency_to_symbols() -> dict[str, list[str]]:
+    """Derive currency -> symbol map from canonical domain SYMBOL_CURRENCIES SSOT."""
+    mapping: dict[str, list[str]] = {}
+    for sym, currencies in SYMBOL_CURRENCIES.items():
+        for curr in currencies:
+            mapping.setdefault(curr, []).append(sym)
+    for extra_curr, extra_syms in (
+        ("XAU", ["XAUUSD"]),
+        ("XTI", ["XTIUSD", "XBRUSD"]),
+        ("XBR", ["XTIUSD", "XBRUSD"]),
+        ("BTC", ["BTCUSD"]),
+    ):
+        for s in extra_syms:
+            if s not in mapping.setdefault(extra_curr, []):
+                mapping[extra_curr].append(s)
+    return mapping
+
+
+CURRENCY_TO_SYMBOLS = _build_currency_to_symbols()
 
 
 class _AwaitableNone:
@@ -80,6 +89,7 @@ class PostReleaseAnalyzer:
         self._max_reruns_per_day = 8
         self._today_reruns = 0
         self._today_date: Optional[str] = None
+        self._rerun_lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task] = set()
 
         universe = settings.get("trading", {}).get("asset_universe", [])
@@ -142,8 +152,23 @@ class PostReleaseAnalyzer:
             except asyncio.CancelledError:
                 return
 
-        # Reserve daily rerun slot atomically BEFORE awaiting reanalysis
-        self._today_reruns += 1
+        # Reserve daily rerun slot atomically under lock BEFORE awaiting reanalysis
+        async with self._rerun_lock:
+            now_dt = clock.now()
+            if now_dt.tzinfo is None:
+                now_dt = now_dt.replace(tzinfo=timezone.utc)
+            today_str = now_dt.strftime("%Y-%m-%d")
+            if self._today_date != today_str:
+                self._today_date = today_str
+                self._today_reruns = 0
+            if self._today_reruns >= self._max_reruns_per_day:
+                logger.warning(
+                    "[PostReleaseAnalyzer] Daily rerun limit (%d/%d) reached; skipping delayed reanalysis.",
+                    self._today_reruns,
+                    self._max_reruns_per_day,
+                )
+                return
+            self._today_reruns += 1
         await self._run_targeted_reanalysis(affected_symbols, surprise_context, events)
 
     async def _check_releases(self):
@@ -157,13 +182,14 @@ class PostReleaseAnalyzer:
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
 
-        today_str = now.strftime("%Y-%m-%d")
-        if self._today_date != today_str:
-            self._today_date = today_str
-            self._today_reruns = 0
+        async with self._rerun_lock:
+            today_str = now.strftime("%Y-%m-%d")
+            if self._today_date != today_str:
+                self._today_date = today_str
+                self._today_reruns = 0
 
-        if self._today_reruns >= self._max_reruns_per_day:
-            return
+            if self._today_reruns >= self._max_reruns_per_day:
+                return
 
         # Find high-impact events released in last 30 minutes with actual data
         window_start = now - timedelta(minutes=30)
@@ -473,7 +499,7 @@ class PostReleaseAnalyzer:
                         logger.info(
                             "[PostReleaseAnalyzer] Routing actionable trades through LangGraph ReactiveStateGraph..."
                         )
-                        await reactive_graph.ainvoke(reactive_state, config=config)
+                        await asyncio.wait_for(reactive_graph.ainvoke(reactive_state, config=config), timeout=180.0)
                         routed_via_graph = True
                     except Exception as g_err:
                         logger.error(
@@ -487,7 +513,7 @@ class PostReleaseAnalyzer:
                 f"[PostReleaseAnalyzer] Complete. Events: {ev_names} | "
                 f"Analyzed: {len(pa_results)} symbols | "
                 f"Actionable: {len(actionable)} | "
-                f"Today reruns: {self._today_reruns + 1}/{self._max_reruns_per_day}"
+                f"Today reruns: {self._today_reruns}/{self._max_reruns_per_day}"
             )
 
             # Notify via Telegram if actionable
@@ -497,8 +523,11 @@ class PostReleaseAnalyzer:
 
                     notifier = get_notifier()
                     trade_summary = ", ".join(f"{s}: {r['decision'].upper()}" for s, r in actionable)
-                    await notifier.send(
-                        f"[LAPORAN] <b>Post-Release Trade Opportunity</b>\nEvents: {ev_names}\nTrades: {trade_summary}"
+                    await asyncio.wait_for(
+                        notifier.send(
+                            f"[LAPORAN] <b>Post-Release Trade Opportunity</b>\nEvents: {ev_names}\nTrades: {trade_summary}"
+                        ),
+                        timeout=10.0,
                     )
                 except Exception:
                     pass
