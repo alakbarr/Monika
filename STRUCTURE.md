@@ -881,6 +881,20 @@ Monika/
 │       │   ├── dataframe/
 │       │   │   ├── __init__.py
 │       │   │   └── polars_bridge.py
+│       │   ├── errors/
+│       │   │   ├── taxonomy/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── classifier.py
+│       │   │   │   ├── models.py
+│       │   │   │   └── reasons.py
+│       │   │   └── __init__.py
+│       │   ├── llm/
+│       │   │   ├── __init__.py
+│       │   │   ├── cache_breakpoint_manager.py
+│       │   │   ├── caveman_compressor.py
+│       │   │   ├── data_dedup.py
+│       │   │   ├── json_parsing.py
+│       │   │   └── prompt_disciplines.py
 │       │   ├── native/
 │       │   │   ├── monika_core_rs/
 │       │   │   │   ├── .cargo/
@@ -1369,6 +1383,7 @@ Monika/
 │       │   │   ├── currency_utils.py
 │       │   │   ├── direction.py
 │       │   │   ├── dynamic_correlation.py
+│       │   │   ├── feed_validators.py
 │       │   │   ├── instrument_identity.py
 │       │   │   ├── market_data_bus.py
 │       │   │   ├── news_impact_keywords.py
@@ -3575,4 +3590,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 336 | **Total Tracked Files**: 3208
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3220

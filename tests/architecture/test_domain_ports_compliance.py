@@ -15,7 +15,7 @@ import pytest
 from monika.domain.ports import (
     ActivityLogRepositoryPort,
     BrokerPort,
-    EventPublisherPort,
+    EventStorePort,
     ExecutionPort,
     LlmPort,
     MarketDataPort,
@@ -29,6 +29,7 @@ from monika.domain.ports import (
     TradeProposalRepositoryPort,
     UnitOfWorkPort,
 )
+from monika.infrastructure.adapters import SqlAlchemyEventStoreAdapter
 from monika.infrastructure.brokers.broker_adapter import (
     BrokerAdapter,
     MT5LiveAdapter,
@@ -43,7 +44,6 @@ from monika.infrastructure.database.repositories import (
     SystemConfigRepository,
     TradeProposalRepository,
 )
-from monika.infrastructure.database.event_store import TradingEventStore
 from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 
@@ -78,9 +78,10 @@ def test_notifier_port_compliance():
     assert isinstance(notifier, NotifierPort)
 
 
-def test_event_publisher_port_compliance():
-    """Verify TradingEventStore satisfies EventPublisherPort protocol."""
-    assert issubclass(TradingEventStore, EventPublisherPort)
+def test_event_store_port_compliance():
+    """Verify SqlAlchemyEventStoreAdapter satisfies canonical EventStorePort protocol."""
+    adapter = SqlAlchemyEventStoreAdapter()
+    assert isinstance(adapter, EventStorePort)
 
 
 def test_llm_port_compliance():

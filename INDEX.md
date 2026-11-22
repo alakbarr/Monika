@@ -12,6 +12,9 @@
 - [`src/monika/core/config`](#folder-srcmonikacoreconfig)
 - [`src/monika/core/contracts`](#folder-srcmonikacorecontracts)
 - [`src/monika/core/dataframe`](#folder-srcmonikacoredataframe)
+- [`src/monika/core/errors`](#folder-srcmonikacoreerrors)
+- [`src/monika/core/errors/taxonomy`](#folder-srcmonikacoreerrorstaxonomy)
+- [`src/monika/core/llm`](#folder-srcmonikacorellm)
 - [`src/monika/core/native`](#folder-srcmonikacorenative)
 - [`src/monika/core/primitives`](#folder-srcmonikacoreprimitives)
 - [`src/monika/core/risk`](#folder-srcmonikacorerisk)
@@ -609,6 +612,103 @@
     - `to_polars(df: Union[pd.DataFrame, pd.Series, pl.DataFrame, pl.Series, pl.LazyFrame, np.ndarray, dict]) -> pl.DataFrame` - *Converts arbitrary tabular input to a canonical Polars DataFrame.*
     - `to_pandas(df: Union[pl.DataFrame, pl.LazyFrame, pd.DataFrame], set_datetime_index: bool, use_pyarrow: bool) -> pd.DataFrame` - *Converts Polars DataFrame back to Pandas DataFrame.*
     - `is_polars(obj: Any) -> bool` - *Check if an object is a Polars DataFrame, Series, or LazyFrame.*
+
+### Folder: `src/monika/core/errors` <a id="folder-srcmonikacoreerrors"></a>
+
+#### `__init__.py` - *Pure stateless core utilities.*
+- **Path**: [`src/monika/core/errors/__init__.py`](src/monika/core/errors/__init__.py)
+
+### Folder: `src/monika/core/errors/taxonomy` <a id="folder-srcmonikacoreerrorstaxonomy"></a>
+
+#### `__init__.py` - *Modular error taxonomy package for credential failover, harness routing, and trading recovery.*
+- **Path**: [`src/monika/core/errors/taxonomy/__init__.py`](src/monika/core/errors/taxonomy/__init__.py)
+
+#### `classifier.py` - *Unified LLM & trading domain error classification engine.*
+- **Path**: [`src/monika/core/errors/taxonomy/classifier.py`](src/monika/core/errors/taxonomy/classifier.py)
+- **Classes**:
+  - `class ErrorClassifier`: Unified error classifier diagnosing LLM provider exceptions & trading domain anomalies.
+    - `classify(exc: Exception, response: Optional[dict]) -> ClassifiedError`
+    - `classify_trading_error(exc_or_code: Union[Exception, int, str], context: Optional[dict]) -> ClassifiedError` - *Dedicated classifier for MT5 return codes and execution exceptions.*
+    - `classify_response(response: dict) -> Optional[ClassifiedError]` - *Classify issues from a successful but problematic response.*
+
+#### `models.py` - *Error category, recovery action, classified error models, and payload sanitizers.*
+- **Path**: [`src/monika/core/errors/taxonomy/models.py`](src/monika/core/errors/taxonomy/models.py)
+- **Classes**:
+  - `class ErrorCategory(str, Enum)`: Broad error category for harness routing, maintaining 100% backward compatibility.
+  - `class RecoveryAction(str, Enum)`: Actionable mitigation policy assigned by the classifier.
+  - `class ClassifiedError`: Classified error token providing prescriptive recovery instructions.
+    - `__init__(category: Optional[ErrorCategory], recovery: Optional[RecoveryAction], message: str, ...)`
+    - `retryable() -> bool` - *Whether this error allows any retry attempt.*
+    - `should_compress() -> bool`
+    - `should_rotate_cred() -> bool`
+    - `should_rotate_credential() -> bool`
+    - `should_fallback_model() -> bool`
+    - `should_fallback() -> bool`
+    - `is_trading_domain() -> bool`
+    - `cooldown_seconds() -> float`
+- **Top-Level Functions**:
+  - `sanitize_unicode_surrogates(data: Any) -> Any`: Strip illegal isolated Unicode surrogate pairs (U+D800 to U+DFFF) to prevent JSON serialization errors.
+  - `fallback_multimodal_to_text(messages: List[dict]) -> List[dict]`: Graceful multimodal fallback: If image/chart payload fails or exceeds size limit,
+
+#### `reasons.py` - *Failover reason enum and deterministic domain/no-failover policy sets.*
+- **Path**: [`src/monika/core/errors/taxonomy/reasons.py`](src/monika/core/errors/taxonomy/reasons.py)
+- **Classes**:
+  - `class FailoverReason(str, Enum)`: Granular reason for provider failover or trading system recovery.
+    - `is_trading_domain() -> bool` - *Check if error originates from trading domain / broker layer.*
+    - `should_failover() -> bool` - *Whether this error warrants trying a different LLM model.*
+    - `can_failover(is_hot_path: bool) -> bool` - *Whether this error warrants trying a different model, accounting for hot-path zero-downtime urgency.*
+    - `should_compress() -> bool` - *Whether to compact context instead of failover.*
+    - `is_output_cap() -> bool`
+    - `is_completion_ceiling() -> bool`
+    - `is_hard_quota_exhausted() -> bool`
+    - `backoff_seconds() -> float`
+    - `max_retries() -> int`
+
+### Folder: `src/monika/core/llm` <a id="folder-srcmonikacorellm"></a>
+
+#### `__init__.py` - *Pure stateless LLM text, prompt, JSON extraction, and deduplication utilities.*
+- **Path**: [`src/monika/core/llm/__init__.py`](src/monika/core/llm/__init__.py)
+
+#### `cache_breakpoint_manager.py` - *Cache Breakpoint Manager — Optimizes Anthropic / Gemini Prompt Caching.*
+- **Path**: [`src/monika/core/llm/cache_breakpoint_manager.py`](src/monika/core/llm/cache_breakpoint_manager.py)
+- **Classes**:
+  - `class CacheBreakpointManager`: Manages explicit Anthropic cache_control breakpoints (up to 4 per request).
+    - `get_canonical_debate_system_prompt(include_discipline: bool) -> str` - *Returns the byte-identical canonical debate system prompt shared across all debate and risk personas.*
+    - `build_shared_debate_user_message(fact_sheet: Any, original_context: Any, append_ledger: Optional[Dict[str, Any]], ...) -> str` - *Constructs a three-segment debate user message designed for prefix-cache sharing:*
+    - `compute_disjoint_cache_metrics(uncached_input_tokens: int, cache_read_tokens: int, cache_write_tokens: int, ...) -> Dict[str, float | int]` - *Computes accurate disjoint KV prompt cache metrics:*
+    - `get_min_cacheable_chars(model_name: Optional[str]) -> int` - *Returns required minimum characters for Anthropic / Gemini / provider prompt caching.*
+    - `is_small_roles_anchor_enabled(settings: Optional[Dict[str, Any]], task_role: Optional[str]) -> bool` - *Check whether small_roles_anchor padding is enabled for task_role under settings.*
+    - `should_inject_anchor(model_name: Optional[str], provider_name: Optional[str], current_prompt_chars: int, ...) -> bool` - *Determines whether CANONICAL_TIER0_ANCHOR should be injected.*
+    - `pad_system_prompt_to_threshold(system_prompt: str, model_name: Optional[str], provider_name: Optional[str], ...) -> str` - *Pads system prompts with canonical invariant rules or shared model anchor for small roles.*
+    - `wrap_system_tiers(tier1_immutable: str, tier2_session_stable: str, tier3_cycle_stable: str, ...) -> List[Dict[str, Any]]` - *Wraps system prompt tiers into structured Anthropic content blocks with cache_control.*
+    - `find_completed_transaction_endpoints(messages: List[Dict[str, Any]]) -> List[int]` - *Finds the message indices that represent the clean end of a completed tool transaction.*
+    - `apply_to_messages(messages: List[Dict[str, Any]], max_message_breakpoints: int, checkpoint_turn_index: Optional[int], ...) -> List[Dict[str, Any]]` - *Applies sliding cache breakpoints to the endpoints of the last completed tool transactions.*
+    - `wrap_classify_json(system_prompt: Optional[str], tool_schema: Optional[Dict[str, Any]], pad_to_cache_threshold: bool) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]` - *Wraps system prompt and single tool schema into structured Anthropic blocks with cache_control.*
+
+#### `caveman_compressor.py`
+- **Path**: [`src/monika/core/llm/caveman_compressor.py`](src/monika/core/llm/caveman_compressor.py)
+- **Top-Level Functions**:
+  - `compress_tool_payload(data, strip_empty_collections: bool, preserve_keys: tuple, ...)`: Mengompresi payload JSON secara rekursif untuk mengurangi penggunaan token LLM:
+
+#### `data_dedup.py` - *Generation-tracked deduplication for repeated market data fetches.*
+- **Path**: [`src/monika/core/llm/data_dedup.py`](src/monika/core/llm/data_dedup.py)
+- **Classes**:
+  - `class DataFetchDeduplicator`: Tracks market data query results within an analysis cycle.
+    - `__init__(maxsize: int)`
+    - `check_and_record(tool_name: str, args: Dict[str, Any], result_str: str) -> Optional[str]` - *If result_str is identical to a prior call with same args in the current generation,*
+    - `invalidate_on_compaction() -> None` - *Increments generation counter and clears cached results after context compaction.*
+
+#### `json_parsing.py` - *Resilient JSON extraction and progressive repair from raw LLM responses.*
+- **Path**: [`src/monika/core/llm/json_parsing.py`](src/monika/core/llm/json_parsing.py)
+- **Top-Level Functions**:
+  - `extract_and_parse_json(text: str) -> Optional[dict]`: Robust extraction and parsing of JSON from LLM responses.
+
+#### `prompt_disciplines.py` - *Semantic XML execution discipline blocks for trading, coding, research, CUA, and general agents.*
+- **Path**: [`src/monika/core/llm/prompt_disciplines.py`](src/monika/core/llm/prompt_disciplines.py)
+- **Top-Level Functions**:
+  - `get_universal_execution_discipline(domain_profile: str) -> str`: Returns the standardized execution discipline XML block for the requested domain profile.
+  - `get_universal_anti_slop_and_effort_rubric() -> str`: Returns the universal effort, completeness, and anti-slop rubric block.
+  - `get_model_discipline(model_name: str | None, domain_profile: str) -> str`: Returns targeted operational guidance based on model family traits and active domain profile.
 
 ### Folder: `src/monika/core/native` <a id="folder-srcmonikacorenative"></a>
 
@@ -3484,6 +3584,16 @@
   - `calculate_pearson_correlation(series_a: list[float], series_b: list[float]) -> float`: Calculate Pearson correlation coefficient between two equal-length return series.
   - `async get_rolling_correlation(session: Any, symbol1: str, symbol2: str, ...) -> tuple[float, str]`: Menghitung korelasi dinamis antara 2 instrumen dengan metode EWMA (default) atau rolling Pearson.
   - `async compute_cross_asset_macro_correlation(session: Any, lookback_days: int, as_of: Optional[datetime]) -> dict`: Computes cross-asset macro correlations joining DB Treasury Yields (US10Y, US02Y),
+
+#### `feed_validators.py` - *Market Data & OHLCV Validation Engine.*
+- **Path**: [`src/monika/domain/market/feed_validators.py`](src/monika/domain/market/feed_validators.py)
+- **Classes**:
+  - `class NoMarketDataError(Exception)`: Raised when market data is completely absent or empty.
+  - `class StaleDataError(Exception)`: Raised when market data exceeds the maximum permissible staleness.
+  - `class NonMonotonicDataError(Exception)`: Raised when OHLCV time series is not chronologically ordered.
+- **Top-Level Functions**:
+  - `validate_ohlcv_freshness(data: List[Dict[str, Any]], symbol: str, reference_date: Optional[datetime], ...) -> List[Dict[str, Any]]`: Validates:
+  - `is_intraday_cache_expired(last_cached_at: Union[datetime, str, int, float], ttl_seconds: int, now: Optional[datetime]) -> bool`: Checks whether intraday candle cache is expired based on TTL.
 
 #### `instrument_identity.py`
 - **Path**: [`src/monika/domain/market/instrument_identity.py`](src/monika/domain/market/instrument_identity.py)
