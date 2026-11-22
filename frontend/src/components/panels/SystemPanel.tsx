@@ -133,6 +133,26 @@ export const SystemPanel: React.FC = () => {
                 {health?.gemini_api_available ? 'ONLINE' : 'OFFLINE'}
               </Badge>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <AlertTriangle size={16} color="var(--color-ink-muted)" />
+                <span style={{ fontSize: 'var(--text-body-sm)', fontFamily: 'var(--font-precision)', color: 'var(--color-ink)' }}>
+                  Delivery Ledger Dead Letters
+                </span>
+              </div>
+              <Badge
+                variant={
+                  health?.dead_letter_count == null
+                    ? 'warn'
+                    : health.dead_letter_count > 0
+                    ? 'loss'
+                    : 'profit'
+                }
+                size="sm"
+              >
+                {health?.dead_letter_count != null ? `${health.dead_letter_count} DEAD` : 'UNVERIFIED'}
+              </Badge>
+            </div>
           </div>
 
           {health?.data_freshness && (
@@ -499,9 +519,18 @@ export const SystemPanel: React.FC = () => {
                   fontFamily: 'var(--font-precision)',
                   fontWeight: 'var(--weight-bold)',
                   fontSize: 'var(--text-body)',
-                  color: ssvpHealth.status === 'healthy' ? 'var(--color-profit)' : 'var(--color-brass)'
+                  color:
+                    cal.result?.is_cds_predictive === true
+                      ? 'var(--color-profit)'
+                      : cal.result?.is_cds_predictive === false
+                      ? 'var(--color-loss)'
+                      : 'var(--color-brass)'
                 }}>
-                  {cal.result?.is_cds_predictive !== false ? 'VALID / PREDICTIVE' : 'CALIBRATION DRIFT'}
+                  {cal.result?.is_cds_predictive === true
+                    ? 'VALID / PREDICTIVE'
+                    : cal.result?.is_cds_predictive === false
+                    ? 'CALIBRATION DRIFT'
+                    : 'UNVERIFIED'}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -509,7 +538,7 @@ export const SystemPanel: React.FC = () => {
                   CDS Threshold
                 </span>
                 <span style={{ fontFamily: 'var(--font-precision)', fontWeight: 'var(--weight-bold)', fontSize: 'var(--text-body)', color: 'var(--color-ink)' }}>
-                  {cal.calibrated_threshold ? `${cal.calibrated_threshold.toFixed(2)}` : 'DEFAULT (60.0)'}
+                  {cal.calibrated_threshold != null ? `${cal.calibrated_threshold.toFixed(2)}` : 'UNVERIFIED'}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -520,9 +549,9 @@ export const SystemPanel: React.FC = () => {
                   fontFamily: 'var(--font-precision)',
                   fontWeight: 'var(--weight-bold)',
                   fontSize: 'var(--text-body)',
-                  color: inf.detected ? 'var(--color-loss)' : 'var(--color-profit)'
+                  color: inf.detected === true ? 'var(--color-loss)' : inf.detected === false ? 'var(--color-profit)' : 'var(--color-brass)'
                 }}>
-                  {inf.detected ? 'INFLATION DETECTED' : 'NORMAL / UNBIASED'}
+                  {inf.detected === true ? 'INFLATION DETECTED' : inf.detected === false ? 'NORMAL / UNBIASED' : 'UNVERIFIED'}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>

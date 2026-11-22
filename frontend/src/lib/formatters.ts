@@ -31,6 +31,30 @@ function isTwoDecimalInstrument(symbol?: string, absVal = 0): boolean {
   return TWO_DECIMAL_INSTRUMENT_TOKENS.some((tok) => upper.includes(tok));
 }
 
+export function pipSize(symbol?: string): number {
+  const s = (symbol || '').toUpperCase();
+  if (
+    s.includes('BTC') ||
+    s.includes('ETH') ||
+    s.includes('US30') ||
+    s.includes('NAS') ||
+    s.includes('SPX') ||
+    s.includes('US500') ||
+    s.includes('DE40') ||
+    s.includes('GER40') ||
+    s.includes('UK100')
+  ) {
+    return 1.0;
+  }
+  if (s.includes('XAU')) return 0.1;
+  if (s.includes('JPY') || s.includes('XAG')) return 0.01;
+  return 0.0001;
+}
+
+export function pipMultiplier(symbol?: string): number {
+  return 1 / pipSize(symbol);
+}
+
 export const fmt = {
   // Currency (canonical sign before currency symbol: +$1,234.56 / −$25.50 / $0.00)
   usd: (raw: unknown, showSign = false, decimals = 2) => {

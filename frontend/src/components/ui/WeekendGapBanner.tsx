@@ -17,16 +17,21 @@ export const WeekendGapBanner: React.FC = () => {
   const [flattening, setFlattening] = useState<boolean>(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
   const nonCryptoPositions = useMemo(() => {
     return positions.filter(
       (p) => p.status === 'open' && !CRYPTO_REGEX.test(p.symbol)
     );
   }, [positions]);
+
+  const utcDayNow = now.getUTCDay();
+  const isWeekendActiveWindow = utcDayNow === 5 || utcDayNow === 6 || utcDayNow === 0;
+
+  useEffect(() => {
+    if (nonCryptoPositions.length === 0) return;
+    const intervalMs = isWeekendActiveWindow ? 1000 : 60_000;
+    const timer = setInterval(() => setNow(new Date()), intervalMs);
+    return () => clearInterval(timer);
+  }, [nonCryptoPositions.length, isWeekendActiveWindow]);
 
   const utcDay = now.getUTCDay();
   const utcHour = now.getUTCHours();

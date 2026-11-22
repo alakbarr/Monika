@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../../lib/api';
 import { sounds } from '../../lib/soundEffects';
 import { useDashboardStore } from '../../store/dashboardStore';
@@ -45,6 +45,16 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (initialSymbol) {
@@ -168,7 +178,9 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
       if (res.status === 'success' || resObj.success) {
         setSuccessMsg(`Order executed successfully! Ticket: ${resObj.ticket ?? res.ticket ?? 'Placed'}`);
         if (onOrderSuccess) onOrderSuccess();
-        setTimeout(() => {
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
           onClose();
         }, 1500);
       } else {

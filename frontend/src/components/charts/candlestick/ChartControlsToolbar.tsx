@@ -65,14 +65,15 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
   const getSourceBadge = (src: string) => {
     switch (src) {
       case 'mt5':
+      case 'live_broker':
         return <Badge variant="profit" size="sm">MT5 LIVE</Badge>;
       case 'database':
         return <Badge variant="neutral" size="sm">DB HISTORICAL</Badge>;
       case 'synthetic_preview':
         return <Badge variant="warn" size="sm">SYNTHETIC PREVIEW</Badge>;
-      case 'demo':
+      case 'unavailable':
       default:
-        return <Badge variant="neutral" size="sm">DEMO</Badge>;
+        return <Badge variant="loss" size="sm">UNAVAILABLE</Badge>;
     }
   };
 

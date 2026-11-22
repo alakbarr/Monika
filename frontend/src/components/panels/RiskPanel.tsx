@@ -327,7 +327,7 @@ export const RiskPanel: React.FC = () => {
 
             <VuMeter
               label="MARGIN USAGE"
-              value={marginUsagePct ?? 0}
+              value={marginUsagePct}
               min={0}
               max={100}
               unit="%"
@@ -338,7 +338,7 @@ export const RiskPanel: React.FC = () => {
 
             <VuMeter
               label="VOLATILITY (VIX)"
-              value={overview?.vix ?? 0}
+              value={overview?.vix}
               min={10}
               max={40}
               unit=" pts"
@@ -501,25 +501,54 @@ export const RiskPanel: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-ink)' }}>
-                  <span>{isPaused ? '×' : '✓'} Position Guardian (Trailing Stop & Breakeven)</span>
-                  <span className="tabular-nums" style={{ color: isPaused ? 'var(--color-ledger-red)' : 'var(--color-ledger-green)' }}>
-                    {isPaused ? 'HALTED / CIRCUIT BREAKER' : 'ACTIVE (2m interval)'}
+                  <span>{isTelemetryOffline ? '—' : isPaused ? '×' : '✓'} Position Guardian (Trailing Stop & Breakeven)</span>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      color: isTelemetryOffline
+                        ? 'var(--color-warn)'
+                        : isPaused
+                        ? 'var(--color-ledger-red)'
+                        : 'var(--color-ledger-green)',
+                    }}
+                  >
+                    {isTelemetryOffline ? 'UNVERIFIED' : isPaused ? 'HALTED / CIRCUIT BREAKER' : 'ACTIVE (2m interval)'}
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-ink)' }}>
-                  <span>{isPaused ? '×' : '✓'} Exposure Gatekeeper</span>
-                  <span className="tabular-nums" style={{ color: isPaused ? 'var(--color-ledger-red)' : 'var(--color-ledger-green)' }}>
-                    {isPaused ? 'SUSPENDED' : 'VERIFIED / NOMINAL'}
+                  <span>{isTelemetryOffline ? '—' : isPaused ? '×' : '✓'} Exposure Gatekeeper</span>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      color: isTelemetryOffline
+                        ? 'var(--color-warn)'
+                        : isPaused
+                        ? 'var(--color-ledger-red)'
+                        : 'var(--color-ledger-green)',
+                    }}
+                  >
+                    {isTelemetryOffline ? 'UNVERIFIED' : isPaused ? 'SUSPENDED' : 'VERIFIED / NOMINAL'}
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-ink)' }}>
-                  <span>✓ News Blackout Filter (High-Impact Events)</span>
-                  <span className="tabular-nums" style={{ color: 'var(--color-brass)' }}>ARMED (T-15m release)</span>
+                  <span>{isTelemetryOffline ? '—' : '✓'} News Blackout Filter (High-Impact Events)</span>
+                  <span className="tabular-nums" style={{ color: 'var(--color-brass)' }}>
+                    {isTelemetryOffline ? 'UNVERIFIED' : 'ARMED (T-15m release)'}
+                  </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-ink)' }}>
-                  <span>{isPaused ? '×' : '✓'} Daily Drawdown Monitor (Hard Stop 3%)</span>
-                  <span className="tabular-nums" style={{ color: isPaused ? 'var(--color-ledger-red)' : 'var(--color-ledger-green)' }}>
-                    {isPaused ? 'CIRCUIT TRIPPED' : 'NOMINAL'}
+                  <span>{isTelemetryOffline ? '—' : isPaused ? '×' : '✓'} Daily Drawdown Monitor (Hard Stop 3%)</span>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      color: isTelemetryOffline
+                        ? 'var(--color-warn)'
+                        : isPaused
+                        ? 'var(--color-ledger-red)'
+                        : 'var(--color-ledger-green)',
+                    }}
+                  >
+                    {isTelemetryOffline ? 'UNVERIFIED' : isPaused ? 'CIRCUIT TRIPPED' : 'NOMINAL'}
                   </span>
                 </div>
               </div>
@@ -644,9 +673,9 @@ export const RiskPanel: React.FC = () => {
             {correlation && Array.isArray(correlation.symbols) ? (
               <>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px' }}>
-                  <span>Portfolio Heat: <strong className="tabular-nums">{(correlation.portfolio_heat ?? 0).toFixed(2)}</strong></span>
-                  <Badge variant={(correlation.status || 'normal') === 'normal' ? 'profit' : 'warn'} size="sm">
-                    {(correlation.status || 'normal').toUpperCase()}
+                  <span>Portfolio Heat: <strong className="tabular-nums">{correlation.portfolio_heat != null ? correlation.portfolio_heat.toFixed(2) : '—'}</strong></span>
+                  <Badge variant={correlation.status === 'normal' ? 'profit' : 'warn'} size="sm">
+                    {(correlation.status || 'unverified').toUpperCase()}
                   </Badge>
                 </div>
 
@@ -714,7 +743,7 @@ export const RiskPanel: React.FC = () => {
               </>
             ) : (
               <div style={{ color: 'var(--color-ink-soft)', textAlign: 'center', padding: '16px', fontSize: '12px' }}>
-                Loading correlation matrix...
+                {scorecardLoading ? 'Loading correlation matrix...' : 'Correlation matrix unavailable (UNVERIFIED)'}
               </div>
             )}
           </div>

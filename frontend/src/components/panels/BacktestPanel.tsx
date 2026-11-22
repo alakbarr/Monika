@@ -114,9 +114,11 @@ export const BacktestPanel: React.FC = () => {
     const sortino = downsideDev > 0 ? (meanReturn / downsideDev) * Math.sqrt(252) : null;
 
     const finalEq = run.final_equity != null ? run.final_equity : initialEq;
-    const totalReturnPct = initialEq > 0 ? (finalEq - initialEq) / initialEq : 0;
-    const maxDdPct = run.max_drawdown_pct != null && run.max_drawdown_pct > 0 ? run.max_drawdown_pct : 0.001;
-    const calmar = totalReturnPct / maxDdPct;
+    const totalReturnPct = initialEq > 0 ? ((finalEq - initialEq) / initialEq) * 100 : 0;
+    const calmar =
+      run.max_drawdown_pct != null && run.max_drawdown_pct > 0
+        ? totalReturnPct / run.max_drawdown_pct
+        : null;
 
     const sortedReturns = [...returns].sort((a, b) => a - b);
     const cutoffIndex = Math.max(1, Math.floor(n * 0.05));
@@ -140,7 +142,7 @@ export const BacktestPanel: React.FC = () => {
 
     return {
       sortino: sortino !== null ? sortino.toFixed(2) : '—',
-      calmar: calmar.toFixed(2),
+      calmar: calmar !== null ? calmar.toFixed(2) : '—',
       cvar95: `${cvar95.toFixed(2)}%`,
       wilsonLow: wilsonLow.toFixed(1),
       wilsonHigh: wilsonHigh.toFixed(1),
@@ -506,13 +508,15 @@ export const BacktestPanel: React.FC = () => {
                           </div>
                         </td>
                         <td style={{ padding: '8px', fontWeight: 700 }}>
-                          {r.win_rate != null ? `${(r.win_rate * 100).toFixed(1)}%` : '—'}
+                          {(r.win_rate_pct ?? r.win_rate) != null
+                            ? `${(r.win_rate_pct ?? r.win_rate ?? 0).toFixed(1)}%`
+                            : '—'}
                         </td>
                         <td style={{ padding: '8px' }}>
                           {r.sharpe_ratio != null ? r.sharpe_ratio.toFixed(2) : '—'}
                         </td>
                         <td style={{ padding: '8px', color: 'var(--color-loss)' }}>
-                          {r.max_drawdown_pct != null ? `${(r.max_drawdown_pct * 100).toFixed(1)}%` : '—'}
+                          {r.max_drawdown_pct != null ? `${r.max_drawdown_pct.toFixed(1)}%` : '—'}
                         </td>
                         <td style={{ padding: '8px', fontWeight: 700 }}>
                           {r.total_trades ?? '—'}

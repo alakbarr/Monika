@@ -2,7 +2,7 @@ import React from 'react';
 
 export interface VuMeterProps {
   label: string;
-  value: number;
+  value: number | null | undefined;
   min?: number;
   max?: number;
   unit?: string;
@@ -26,14 +26,17 @@ export const VuMeter: React.FC<VuMeterProps> = ({
   critThreshold = 85,
   width = 210,
 }) => {
-  const clamped = Math.max(min, Math.min(max, value));
-  const ratio = Math.min(1, Math.max(0, (clamped - min) / (max - min || 1)));
+  const isValid = typeof value === 'number' && Number.isFinite(value);
+  const clamped = isValid ? Math.max(min, Math.min(max, value)) : min;
+  const ratio = isValid ? Math.min(1, Math.max(0, (clamped - min) / (max - min || 1))) : 0;
   const warnRatio = Math.min(1, Math.max(0, (warnThreshold - min) / (max - min || 1)));
   const critRatio = Math.min(1, Math.max(0, (critThreshold - min) / (max - min || 1)));
 
-  const isCrit = clamped >= critThreshold;
-  const isWarn = clamped >= warnThreshold && !isCrit;
-  const statusColor = isCrit
+  const isCrit = isValid && clamped >= critThreshold;
+  const isWarn = isValid && clamped >= warnThreshold && !isCrit;
+  const statusColor = !isValid
+    ? 'var(--color-ink-muted)'
+    : isCrit
     ? 'var(--color-loss)'
     : isWarn
     ? 'var(--color-warn)'
@@ -74,10 +77,12 @@ export const VuMeter: React.FC<VuMeterProps> = ({
             color: statusColor,
           }}
         >
-          {typeof value === 'number' ? value.toFixed(1) : '0.0'}
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', marginLeft: '2px' }}>
-            {unit}
-          </span>
+          {isValid ? value.toFixed(1) : '—'}
+          {isValid && (
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', marginLeft: '2px' }}>
+              {unit}
+            </span>
+          )}
         </span>
       </div>
 

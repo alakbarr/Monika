@@ -27,7 +27,7 @@ import type {
 } from '../../types/ui';
 import {
   countActiveIndicators,
-} from '../../lib/chartIndicatorsClientMath';
+} from '../../lib/chartWorkspaceHelpers';
 import { OverlaysTab } from './indicator_studio/tabs/OverlaysTab';
 import { OscillatorsTab } from './indicator_studio/tabs/OscillatorsTab';
 import { SmcTab } from './indicator_studio/tabs/SmcTab';

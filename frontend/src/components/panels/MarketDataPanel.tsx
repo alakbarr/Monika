@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
+import { EmptyState } from '../ui/EmptyState';
 import { VixSparkline } from '../charts/VixSparkline';
 const CandlestickChart = React.lazy(() =>
   import('../charts/CandlestickChart').then((m) => ({ default: m.CandlestickChart }))
 );
 import { useDashboardStore } from '../../store/dashboardStore';
-import { fmt, vixSentiment } from '../../lib/formatters';
+import { fmt, pipMultiplier, vixSentiment } from '../../lib/formatters';
 import { formatIndicatorValue } from '../../lib/editorialFormatters';
 import { api } from '../../lib/api';
 import type {
@@ -148,9 +149,14 @@ export const MarketDataPanel: React.FC = () => {
     }
     const bid = (live.bid ?? live.price ?? null) as number | null;
     const ask = (live.ask ?? live.price ?? null) as number | null;
-    const spread = live.spread != null
-      ? live.spread
-      : (ask != null && bid != null ? Math.max(0, ask - bid) : null);
+    const rawDiff =
+      ask != null && bid != null && ask >= bid
+        ? ask - bid
+        : live.spread != null && live.spread >= 0
+        ? live.spread
+        : null;
+    const spread =
+      rawDiff != null ? Number((rawDiff * pipMultiplier(item.symbol)).toFixed(1)) : null;
     const chgPct = (live.changePct ?? live.change_pct ?? null) as number | null;
     return {
       ...item,
@@ -270,7 +276,7 @@ export const MarketDataPanel: React.FC = () => {
                           <span style={{ fontWeight: 800, color: 'var(--color-ink)' }}>{row.symbol}</span>
                           {row.isFallback && (
                             <Badge variant="warn" size="sm">
-                              DEMO
+                              OFFLINE
                             </Badge>
                           )}
                         </div>
@@ -569,7 +575,7 @@ export const MarketDataPanel: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--color-win-yellow)', background: 'var(--color-rule)', padding: '2px 5px', borderRadius: '2px' }}>
+                  <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--color-warn)', background: 'var(--color-rule)', padding: '2px 5px', borderRadius: '2px' }}>
                     {evt.time}
                   </span>
                   <span style={{ fontWeight: 800, color: 'var(--color-brass)', background: 'var(--color-surface)', padding: '2px 6px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
@@ -626,37 +632,10 @@ export const MarketDataPanel: React.FC = () => {
               ))}
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
-              {[
-                { c: 'USD', b: 'bullish' },
-                { c: 'EUR', b: 'neutral' },
-                { c: 'GBP', b: 'bullish' },
-                { c: 'JPY', b: 'bearish' },
-                { c: 'AUD', b: 'neutral' },
-                { c: 'CAD', b: 'neutral' },
-                { c: 'CHF', b: 'bearish' },
-                { c: 'NZD', b: 'neutral' },
-              ].map(({ c, b }) => (
-                <div
-                  key={c}
-                  style={{
-                    background: 'var(--color-paper)',
-                    borderRadius: '2px',
-                    padding: '8px',
-                    textAlign: 'center',
-                    border: `1px solid ${b === 'bullish' ? 'var(--color-ledger-green)' : b === 'bearish' ? 'var(--color-ledger-red)' : 'var(--color-rule)'}`,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '4px',
-                  }}
-                >
-                  <div style={{ fontWeight: 800, fontSize: '12px', color: 'var(--color-ink)' }}>{c}</div>
-                  <div>{BIAS_ICON[b]}</div>
-                  <div style={{ fontSize: '11px', color: BIAS_COLOR[b], fontWeight: 'bold', textTransform: 'uppercase' }}>{b}</div>
-                </div>
-              ))}
-            </div>
+            <EmptyState
+              title="UNVERIFIED — NO MACRO DATA"
+              message="Currency macro directional biases will appear once live Macro Brief telemetry is synchronized."
+            />
           )}
         </Card>
       </div>
@@ -994,13 +973,13 @@ export const MarketDataPanel: React.FC = () => {
               }>;
               const fedCBRate = cbList.find((cb) => cb.bank?.toUpperCase() === 'FED')?.current_rate;
 
-              // Current Rate Ref calculation
-              let currentRateRef = typeof fwRaw.current_rate_ref === 'number' ? fwRaw.current_rate_ref : null;
-              if (currentRateRef != null && currentRateRef > 0 && currentRateRef < 1.0) {
+              // Current Rate Ref calculation (fail-closed: never fabricate 4.0% fallback)
+              let currentRateRef = typeof fwRaw.current_rate_ref === 'number' && fwRaw.current_rate_ref > 0 ? fwRaw.current_rate_ref : null;
+              if (currentRateRef != null && currentRateRef < 1.0) {
                 currentRateRef = currentRateRef * 100;
               }
-              if (!currentRateRef || currentRateRef <= 0) {
-                currentRateRef = typeof fedCBRate === 'number' ? fedCBRate : 4.0;
+              if (currentRateRef == null && typeof fedCBRate === 'number' && fedCBRate > 0) {
+                currentRateRef = fedCBRate;
               }
 
               const mostLikelyOutcome = fwRaw.most_likely ? String(fwRaw.most_likely) : null;
@@ -1062,15 +1041,15 @@ export const MarketDataPanel: React.FC = () => {
                         Current Rate Ref
                       </div>
                       <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 900, fontFamily: 'var(--font-mono)', marginTop: '2px', color: 'var(--color-ink)' }}>
-                        {currentRateRef.toFixed(2)}%
+                        {currentRateRef != null ? `${currentRateRef.toFixed(2)}%` : 'UNVERIFIED'}
                       </div>
                     </div>
                     <div style={{ background: 'var(--color-surface)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
                       <div style={{ fontSize: '10px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>
                         Most Likely Decision
                       </div>
-                      <div style={{ fontSize: '13px', fontWeight: 800, marginTop: '4px', color: 'var(--color-win-yellow)' }}>
-                        {mostLikelyOutcome || 'PAUSE / HOLD'}
+                      <div style={{ fontSize: '13px', fontWeight: 800, marginTop: '4px', color: mostLikelyOutcome ? 'var(--color-warn)' : 'var(--color-ink-muted)' }}>
+                        {mostLikelyOutcome ?? 'UNVERIFIED'}
                       </div>
                     </div>
                   </div>
@@ -1255,8 +1234,8 @@ export const MarketDataPanel: React.FC = () => {
                   })}
                 </div>
               ) : (
-                <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>
-                  Institutional positioning aligned with macro cyclical bias.
+                <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
+                  UNVERIFIED — CFTC institutional positioning feed not yet synchronized.
                 </div>
               )}
             </div>

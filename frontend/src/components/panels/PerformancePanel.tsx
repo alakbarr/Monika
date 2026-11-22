@@ -93,8 +93,12 @@ export const PerformancePanel: React.FC = () => {
           </h2>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <Badge variant={isGraduated ? 'profit' : 'warn'}>
-            {isGraduated ? 'GRADUATION READY (55%+ WR & 50+ TRADES)' : `LOCKED (${Math.max(0, targetTrades - totalTrades)} TRADES REMAINING)`}
+          <Badge variant={!paperStats ? 'neutral' : isGraduated ? 'profit' : 'warn'}>
+            {!paperStats
+              ? 'UNVERIFIED — TELEMETRY OFFLINE'
+              : isGraduated
+              ? 'GRADUATION READY (55%+ WR & 50+ TRADES)'
+              : `LOCKED (${Math.max(0, targetTrades - totalTrades)} TRADES REMAINING)`}
           </Badge>
         </div>
       </div>
@@ -111,8 +115,12 @@ export const PerformancePanel: React.FC = () => {
                 Paper Trading Graduation Gate
               </span>
             </div>
-            <Badge variant={isGraduated ? 'profit' : 'warn'}>
-              {isGraduated ? 'GRADUATION READY (55%+ WR & 50+ TRADES)' : `LOCKED (${Math.max(0, targetTrades - totalTrades)} TRADES REMAINING)`}
+            <Badge variant={!paperStats ? 'neutral' : isGraduated ? 'profit' : 'warn'}>
+              {!paperStats
+                ? 'UNVERIFIED'
+                : isGraduated
+                ? 'GRADUATION READY (55%+ WR & 50+ TRADES)'
+                : `LOCKED (${Math.max(0, targetTrades - totalTrades)} TRADES REMAINING)`}
             </Badge>
           </div>
         }

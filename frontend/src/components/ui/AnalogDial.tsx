@@ -23,8 +23,9 @@ export const AnalogDial: React.FC<AnalogDialProps> = ({
   dangerInverted = false,
   style,
 }) => {
-  const clamped = Math.max(min, Math.min(max, value));
-  const ratio = (clamped - min) / (max - min || 1);
+  const isValid = typeof value === 'number' && Number.isFinite(value);
+  const clamped = isValid ? Math.max(min, Math.min(max, value)) : min;
+  const ratio = isValid ? (clamped - min) / (max - min || 1) : 0;
 
   const startAngle = 135;
   const endAngle = 405;
@@ -138,14 +139,14 @@ export const AnalogDial: React.FC<AnalogDialProps> = ({
           y1={cy}
           x2={needleTip.x}
           y2={needleTip.y}
-          stroke="var(--color-win-salmon)"
+          stroke="var(--color-loss)"
           strokeWidth="2.5"
           strokeLinecap="round"
           style={{ transition: 'all 200ms ease-out' }}
         />
 
         {/* Needle Center Hub */}
-        <circle cx={cx} cy={cy} r="4.5" fill="var(--color-win-yellow)" stroke="var(--color-rule)" strokeWidth="1.5" />
+        <circle cx={cx} cy={cy} r="4.5" fill="var(--color-warn)" stroke="var(--color-rule)" strokeWidth="1.5" />
         <circle cx={cx} cy={cy} r="1.5" fill="var(--color-rule)" />
       </svg>
 
@@ -159,7 +160,7 @@ export const AnalogDial: React.FC<AnalogDialProps> = ({
             color: 'var(--color-ink)',
           }}
         >
-          {typeof value === 'number' ? value.toFixed(1) : value}
+          {isValid ? value.toFixed(1) : '—'}
         </span>
         {unit && (
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginLeft: '2px' }}>

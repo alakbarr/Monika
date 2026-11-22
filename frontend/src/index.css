@@ -110,13 +110,13 @@
   --color-accent-subtle: rgba(17, 18, 21, 0.05);
   --color-win-dim: rgba(17, 18, 21, 0.05);
 
-  /* Legacy Accent Aliases (Neutralized to Swiss Precision) */
+  /* Legacy Accent Aliases (Accessible in Light & Dark Modes) */
   --color-win-blue: var(--color-info);
-  --color-win-yellow: var(--color-well);
-  --color-win-salmon: var(--color-well);
+  --color-win-yellow: rgba(154, 91, 0, 0.14);
+  --color-win-salmon: rgba(200, 40, 56, 0.14);
   --color-win-coral: var(--color-loss);
   --color-win-green: var(--color-gain);
-  --color-win-gray: var(--color-well);
+  --color-win-gray: var(--token-surface-2);
   --color-titlebar: var(--token-surface-2);
   --color-win-titlebar: var(--token-surface-2);
   --color-titlebar-text: var(--color-ink);
@@ -269,13 +269,13 @@
   --color-accent-subtle: rgba(243, 244, 246, 0.06);
   --color-win-dim: rgba(243, 244, 246, 0.06);
 
-  /* Legacy Accent Aliases (Neutralized to Swiss Precision) */
+  /* Legacy Accent Aliases (Accessible in Light & Dark Modes) */
   --color-win-blue: var(--color-info);
-  --color-win-yellow: var(--color-well);
-  --color-win-salmon: var(--color-well);
+  --color-win-yellow: rgba(154, 91, 0, 0.14);
+  --color-win-salmon: rgba(200, 40, 56, 0.14);
   --color-win-coral: var(--color-loss);
   --color-win-green: var(--color-gain);
-  --color-win-gray: var(--color-well);
+  --color-win-gray: var(--token-surface-2);
   --color-titlebar: var(--token-surface-2);
   --color-win-titlebar: var(--token-surface-2);
   --color-titlebar-text: var(--color-ink);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useDashboardStore } from '../../store/dashboardStore';
+import { useDashboardStore, deriveExecutionMode } from '../../store/dashboardStore';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { AudioToggleIcon } from '../ui/Icons';
@@ -39,10 +39,8 @@ export const Header: React.FC<HeaderProps> = ({
     if (!nextMuted) sounds.playClick('toggle');
   };
 
-  // UX-041 / D-05: Strict derivation of live execution mode. Fails closed to PAPER.
-  const isLiveMode = Boolean(
-    overview?.is_live === true && overview?.is_paper === false
-  );
+  // UX-041 / D-05: Strict SSOT derivation of live execution mode. Fails closed to PAPER.
+  const isLiveMode = deriveExecutionMode(overview, riskState) === 'LIVE';
   const isPaper = !isLiveMode;
   const totalPaperTrades = paperStats?.total_trades ?? 0;
 

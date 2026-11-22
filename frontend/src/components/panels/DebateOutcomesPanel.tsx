@@ -306,14 +306,20 @@ export const DebateOutcomesPanel: React.FC = () => {
                       }}
                     >
                       {item.symbol}
-                      <Badge variant={isBuy ? 'buy' : 'sell'} size="sm">
-                        {isBuy ? (
-                          <TrendingUp size={11} style={{ marginRight: 3 }} />
-                        ) : (
-                          <TrendingDown size={11} style={{ marginRight: 3 }} />
-                        )}
-                        {item.decision?.toUpperCase() ?? 'HOLD'}
-                      </Badge>
+                      {(() => {
+                        const dec = (item.decision || 'HOLD').toLowerCase();
+                        const badgeVariant = dec === 'buy' ? 'buy' : dec === 'sell' ? 'sell' : 'neutral';
+                        return (
+                          <Badge variant={badgeVariant} size="sm">
+                            {dec === 'buy' ? (
+                              <TrendingUp size={11} style={{ marginRight: 3 }} />
+                            ) : dec === 'sell' ? (
+                              <TrendingDown size={11} style={{ marginRight: 3 }} />
+                            ) : null}
+                            {dec.toUpperCase()}
+                          </Badge>
+                        );
+                      })()}
                     </div>
 
                     {/* Confidence with hairline meter */}

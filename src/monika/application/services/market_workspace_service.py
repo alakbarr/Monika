@@ -395,8 +395,10 @@ class MarketWorkspaceService:
             PaperTradeRecord,
             Position,
             PriceOHLCV,
+            RiskState,
             StructureBreak,
         )
+        from monika.infrastructure.database.repositories import SystemConfigRepository
         from monika.infrastructure.database.repositories.user_preference_repository import (
             SqlAlchemyUserPreferenceRepository,
         )
@@ -697,13 +699,38 @@ class MarketWorkspaceService:
                 .scalars()
                 .all()
             )
+            ref_equity: Optional[float] = None
+            if paper_rows:
+                risk_row = (
+                    await session.execute(select(RiskState).order_by(RiskState.date.desc()).limit(1))
+                ).scalar_one_or_none()
+                cfg_repo = SystemConfigRepository(session)
+                bal_cfg = await cfg_repo.get("account_balance") or await cfg_repo.get("initial_balance")
+                if bal_cfg:
+                    try:
+                        b_val = float(bal_cfg)
+                        if b_val > 0:
+                            ref_equity = b_val
+                    except ValueError, TypeError:
+                        pass
+                if ref_equity is None and risk_row and getattr(risk_row, "starting_balance", None):
+                    sb_val = float(risk_row.starting_balance)
+                    if sb_val > 0:
+                        ref_equity = sb_val
+                if ref_equity is not None and risk_row and risk_row.daily_pnl is not None:
+                    ref_equity = max(1.0, ref_equity + float(risk_row.daily_pnl))
             for pt in paper_rows:
                 ticket = pt.id
                 if ticket in seen_tickets:
                     continue
                 sl_v = float(pt.stop_loss) if pt.stop_loss is not None else None
                 tp_v = float(pt.take_profit) if pt.take_profit is not None else None
-                pnl_v = float(pt.pnl_pct or 0.0)
+                pnl_pct_v = float(pt.pnl_pct) if pt.pnl_pct is not None else None
+                pnl_usd_v = (
+                    round(ref_equity * (pnl_pct_v / 100.0), 2)
+                    if (ref_equity is not None and pnl_pct_v is not None)
+                    else None
+                )
                 active_positions.append(
                     {
                         "id": pt.id,
@@ -716,8 +743,9 @@ class MarketWorkspaceService:
                         "tp": tp_v,
                         "stop_loss": sl_v,
                         "take_profit": tp_v,
-                        "pnl": pnl_v,
-                        "unrealized_pnl": pnl_v,
+                        "pnl": pnl_usd_v,
+                        "unrealized_pnl": pnl_usd_v,
+                        "pnl_pct": pnl_pct_v,
                     }
                 )
 

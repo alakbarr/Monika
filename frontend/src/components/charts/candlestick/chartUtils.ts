@@ -4,7 +4,7 @@
 // utilities for CandlestickChart.
 // ==============================================================================
 
-import type { ClientCandle } from '../../../lib/chartIndicatorsClientMath';
+import type { ClientCandle } from '../../../lib/chartWorkspaceHelpers';
 import type { ChartPresetId } from '../../../types/ui';
 
 export interface HudItem {

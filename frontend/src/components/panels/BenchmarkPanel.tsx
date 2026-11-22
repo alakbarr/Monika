@@ -5,6 +5,7 @@ import type {
   BenchmarkLeaderboardItem,
   BenchmarkRunDetailResponse,
   BenchmarkRunItem,
+  BenchmarkTaskItem,
 } from '../../types/openapi';
 import { sounds } from '../../lib/soundEffects';
 import { Card } from '../ui/Card';
@@ -12,47 +13,21 @@ import { StatusIndicator } from '../ui/StatusIndicator';
 import { TypewriterButton } from '../ui/TypewriterButton';
 import { EmptyState } from '../ui/EmptyState';
 
-// Pre-curated model families for quick 1-click selection
-const MODEL_FAMILIES: Record<string, string[]> = {
-  'Google Gemini': [
-    'gemini-3.8-flash',
-    'gemini-3.7-flash',
-    'gemini-3.5-flash',
-    'gemini-3.1-pro-preview',
-    'gemini-3.5-flash-lite',
-  ],
-  'OpenAI': [
-    'gpt-sol-6.1',
-    'gpt-6.1-sol',
-    'gpt-sol-5.6',
-    'gpt-5.6-sol',
-    'gpt-5.6-terra',
-    'gpt-5.6-luna',
-    'gpt-4o',
-  ],
-  'Anthropic': [
-    'claude-sonnet-5',
-    'claude-opus-5',
-    'claude-sonnet-4-6',
-    'claude-haiku-4-5-20251001',
-  ],
-  'DeepSeek': [
-    'deepseek-v4-pro',
-    'deepseek-v4-flash',
-    'deepseek-chat',
-  ],
-  'Groq / Fast': [
-    'groq-compound',
-    'groq-qwen3.8-27b',
-    'groq-gpt-oss-120b',
-  ],
-  'Free Tier': [
-    'ox-alpha',
-    'z-ai/glm-5.2:free',
-    'google/gemma-4-31b:free',
-    'nvidia/nemotron-3-ultra:free',
-  ],
-};
+function groupCandidateModels(candidates: string[]): Record<string, string[]> {
+  const groups: Record<string, string[]> = {};
+  for (const m of candidates) {
+    const low = m.toLowerCase();
+    let group = 'Other Registered Models';
+    if (low.includes('gemini')) group = 'Google Gemini';
+    else if (low.includes('gpt') || low.startsWith('o1') || low.startsWith('o3') || low.startsWith('o4')) group = 'OpenAI';
+    else if (low.includes('claude')) group = 'Anthropic';
+    else if (low.includes('deepseek')) group = 'DeepSeek';
+    else if (low.includes('groq') || low.includes('qwen')) group = 'Groq / Fast';
+    if (!groups[group]) groups[group] = [];
+    groups[group].push(m);
+  }
+  return groups;
+}
 
 const PROVIDER_ROUTERS = [
   { id: 'direct', label: 'Direct Provider', desc: 'Direct native API (Gemini/OpenAI/Anthropic)' },
@@ -66,7 +41,7 @@ export const BenchmarkPanel: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'task_compare' | 'global_leaderboard' | 'run_history'>('task_compare');
 
   // Metadata
-  const [tasks, setTasks] = useState<any[]>([]);
+  const [tasks, setTasks] = useState<BenchmarkTaskItem[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [candidateList, setCandidateList] = useState<string[]>([]);
 
@@ -237,11 +212,22 @@ export const BenchmarkPanel: React.FC = () => {
     }
   };
 
+  // Cleanup polling interval on unmount
+  useEffect(() => {
+    return () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+    };
+  }, []);
+
   // Best performers calculation for summary cards
-  const validComparisons = taskComparisons.filter((c) => !c.error && c.score !== null);
-  const bestScoreModel = [...validComparisons].sort((a, b) => (b.score || 0) - (a.score || 0))[0];
-  const fastestModel = [...validComparisons].sort((a, b) => (a.latency_s || 999) - (b.latency_s || 999))[0];
-  const cheapestModel = [...validComparisons].sort((a, b) => (a.cost_usd_with_cache || 999) - (b.cost_usd_with_cache || 999))[0];
+  const validComparisons = taskComparisons.filter((c) => !c.error && c.score != null);
+  const bestScoreModel = [...validComparisons].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+  const fastestModel = [...validComparisons].sort((a, b) => (a.latency_s ?? 999) - (b.latency_s ?? 999))[0];
+  const cheapestModel = [...validComparisons].sort((a, b) => (a.cost_usd_with_cache ?? 999) - (b.cost_usd_with_cache ?? 999))[0];
+  const modelFamilies = groupCandidateModels(candidateList);
 
   const filteredTasksByCategory = selectedCategory === 'all'
     ? tasks
@@ -442,7 +428,12 @@ export const BenchmarkPanel: React.FC = () => {
 
                 {/* Model Family Chip Groups with Accessible Collapsible Headers */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {Object.entries(MODEL_FAMILIES).map(([family, models]) => {
+                  {Object.keys(modelFamilies).length === 0 ? (
+                    <EmptyState
+                      title="No Registered Models"
+                      message="Candidate model list will populate from /api/v1/benchmark/models."
+                    />
+                  ) : Object.entries(modelFamilies).map(([family, models]) => {
                     const isExpanded = expandedFamilies[family] ?? true;
                     const selectedCount = models.filter((m) => selectedModels.includes(m)).length;
                     return (

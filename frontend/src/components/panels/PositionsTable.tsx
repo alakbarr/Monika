@@ -7,7 +7,7 @@ import { ConfirmModal } from '../ui/ConfirmModal';
 import { ManualOrderDrawer } from '../ui/ManualOrderDrawer';
 import { EmptyState } from '../ui/EmptyState';
 import { useDashboardStore } from '../../store/dashboardStore';
-import { fmt } from '../../lib/formatters';
+import { fmt, pipMultiplier } from '../../lib/formatters';
 import { api } from '../../lib/api';
 import type { PositionItem as Position } from '../../types/openapi';
 import { sounds } from '../../lib/soundEffects';
@@ -160,14 +160,19 @@ export const PositionsTable: React.FC = () => {
     try {
       sounds.playClick('toggle');
       const volNum = closeVolume ? Number(closeVolume) : undefined;
+      const isCustomPartialVol =
+        typeof volNum === 'number' && Number.isFinite(volNum) && volNum > 0 && volNum < closingPos.volume;
+      const usePercentage = closePercentage < 100 && !isCustomPartialVol;
       await api.closePosition({
         ticket: closingPos.mt5_ticket ?? undefined,
         position_id: closingPos.id,
-        percentage: closePercentage < 100 ? closePercentage : undefined,
-        volume: volNum && volNum < closingPos.volume ? volNum : undefined,
+        percentage: usePercentage ? closePercentage : undefined,
+        volume: isCustomPartialVol ? volNum : undefined,
         reason:
-          closePercentage < 100
+          usePercentage
             ? `Manual partial close (${closePercentage}%)`
+            : isCustomPartialVol
+            ? `Manual partial close (${volNum} lots)`
             : 'Manual close from Dashboard',
       });
       setActionMsg(
@@ -803,13 +808,11 @@ const renderPnl = (pos: Position, unit: 'usd' | 'pips' | 'r') => {
     );
   }
 
-  const isJpy = pos.symbol.toUpperCase().includes('JPY');
-  const isGold = pos.symbol.toUpperCase().includes('XAU');
-  const pipMultiplier = isJpy ? 100 : isGold ? 10 : 10000;
+  const mult = pipMultiplier(pos.symbol);
   const currentPrice = pos.price_current ?? pos.current_price ?? pos.entry_price;
   const priceDiff =
     pos.direction === 'buy' ? currentPrice - pos.entry_price : pos.entry_price - currentPrice;
-  const pips = priceDiff * pipMultiplier;
+  const pips = priceDiff * mult;
 
   if (unit === 'pips') {
     const pipsPositive = pips >= 0;

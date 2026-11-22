@@ -52,11 +52,13 @@ export const TokenAuditPanel: React.FC = () => {
   const [roleSortKey, setRoleSortKey] = useState<keyof TokenRoleItem>('sum_total');
   const [roleSortAsc, setRoleSortAsc] = useState<boolean>(false);
 
-  const budgetTier = useMemo<'NORMAL' | 'COMPRESSED' | 'DEGRADED'>(() => {
+  const budgetTier = useMemo<'NORMAL' | 'COMPRESSED' | 'DEGRADED' | 'UNVERIFIED'>(() => {
+    if (!contextTracker && !summary) return 'UNVERIFIED';
     const util = Number(contextTracker?.utilization_pct ?? 0);
-    const errors = summary?.error_count || 0;
+    const errors = summary?.error_count ?? 0;
+    const hitRate = summary?.cache_hit_rate_pct;
     if (util > 80 || errors > 5) return 'DEGRADED';
-    if (util > 60 || (summary?.cache_hit_rate_pct || 100) < 40) return 'COMPRESSED';
+    if (util > 60 || (hitRate != null && hitRate < 40)) return 'COMPRESSED';
     return 'NORMAL';
   }, [contextTracker, summary]);
 
@@ -400,9 +402,9 @@ export const TokenAuditPanel: React.FC = () => {
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                {contextTracker?.utilization_pct !== undefined
+                {contextTracker?.utilization_pct != null
                   ? `${Math.max(0, 100 - Number(contextTracker.utilization_pct)).toFixed(1)}%`
-                  : '100.0%'}
+                  : '—'}
               </div>
             </div>
             <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-profit)' }}>
@@ -413,14 +415,16 @@ export const TokenAuditPanel: React.FC = () => {
             <div style={{ height: '6px', width: '100%', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px', overflow: 'hidden' }}>
               <div
                 style={{
-                  width: `${Math.min(100, Math.max(0, 100 - (Number(contextTracker?.utilization_pct) || 0)))}%`,
+                  width: contextTracker?.utilization_pct != null
+                    ? `${Math.min(100, Math.max(0, 100 - Number(contextTracker.utilization_pct)))}%`
+                    : '0%',
                   height: '100%',
-                  background: contextTracker?.utilization_pct !== undefined && (100 - Number(contextTracker.utilization_pct)) < 20 ? 'var(--color-loss)' : 'var(--color-profit)',
+                  background: contextTracker?.utilization_pct != null && (100 - Number(contextTracker.utilization_pct)) < 20 ? 'var(--color-loss)' : 'var(--color-profit)',
                 }}
               />
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '4px', fontFamily: 'var(--font-precision)' }}>
-              {fmt.num(Number(contextTracker?.used_tokens ?? 0), 0)} / {fmt.num(Number(contextTracker?.max_context_window ?? 200000), 0)} tok ({String(contextTracker?.model || 'active')})
+              {contextTracker ? `${fmt.num(Number(contextTracker.used_tokens ?? 0), 0)} / ${fmt.num(Number(contextTracker.max_context_window ?? 0), 0)} tok (${String(contextTracker.model || 'active')})` : 'UNVERIFIED — telemetry offline'}
             </div>
           </div>
         </Card>
@@ -467,7 +471,7 @@ export const TokenAuditPanel: React.FC = () => {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-muted)' }}>DEGRADATION TIER:</span>
-            <Badge variant={budgetTier === 'NORMAL' ? 'profit' : budgetTier === 'COMPRESSED' ? 'warn' : 'loss'}>
+            <Badge variant={budgetTier === 'NORMAL' ? 'profit' : budgetTier === 'DEGRADED' ? 'loss' : 'warn'}>
               {budgetTier}
             </Badge>
           </div>
@@ -608,15 +612,24 @@ export const TokenAuditPanel: React.FC = () => {
                       {(log.execution_time_ms ?? 0).toFixed(0)} ms
                     </td>
                     <td>
-                      {log.status === 'success' ? (
-                        <Badge variant="profit" size="sm">
-                          <CheckCircle2 size={10} style={{ marginRight: 3 }} /> OK
-                        </Badge>
-                      ) : (
-                        <Badge variant="loss" size="sm">
-                          <AlertTriangle size={10} style={{ marginRight: 3 }} /> {log.status || 'OK'}
-                        </Badge>
-                      )}
+                      {(() => {
+                        const st = (log.status || '').toLowerCase();
+                        if (st === 'success' || st === 'ok' || st === 'completed') {
+                          return (
+                            <Badge variant="profit" size="sm">
+                              <CheckCircle2 size={10} style={{ marginRight: 3 }} /> OK
+                            </Badge>
+                          );
+                        }
+                        if (!st) {
+                          return <Badge variant="neutral" size="sm">UNVERIFIED</Badge>;
+                        }
+                        return (
+                          <Badge variant="loss" size="sm">
+                            <AlertTriangle size={10} style={{ marginRight: 3 }} /> {log.status}
+                          </Badge>
+                        );
+                      })()}
                     </td>
                     <td style={{ textAlign: 'right', color: 'var(--color-brass)', fontWeight: 600 }}>
                       ${(log.cost_estimate ?? 0).toFixed(5)}

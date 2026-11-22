@@ -34,26 +34,40 @@ export const AgentChatPanel: React.FC = () => {
   const [inputText, setInputText] = useState<string>('');
   const [selectedModel, setSelectedModel] = useState<string>('auto');
   const [modalRequest, setModalRequest] = useState<TradeApprovalRequest | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
+  const hasPendingApprovals = messages.some((m) => Boolean(m.pendingAction));
 
-  const createApprovalRequest = (action: { action_id: string; action_type: string; params?: Record<string, any> }): TradeApprovalRequest => {
+  useEffect(() => {
+    if (!hasPendingApprovals) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [hasPendingApprovals]);
+
+  const createApprovalRequest = (action: { action_id: string; action_type: string; params?: Record<string, unknown> }): TradeApprovalRequest | null => {
     const p = action.params || {};
+    const sym = typeof p.symbol === 'string' ? p.symbol.trim().toUpperCase() : '';
+    const vol = Number(p.volume ?? p.lot_size);
+    if (!sym || !Number.isFinite(vol) || vol <= 0) {
+      return null;
+    }
     return {
       id: action.action_id,
-      symbol: (p.symbol || 'XAUUSD').toUpperCase(),
-      direction: (p.direction?.toLowerCase() === 'sell' ? 'sell' : 'buy') as 'buy' | 'sell',
-      volume: Number(p.volume || p.lot_size || 0.01),
-      entry_price: p.entry_price || p.price,
-      sl: p.sl || p.stop_loss,
-      tp: p.tp || p.take_profit,
-      risk_usd: p.risk_usd,
-      risk_pct: p.risk_pct,
-      confluence_score: p.confluence_score,
-      debate_verdict: p.debate_verdict,
-      reason: p.reason || `Execute ${action.action_type}`,
+      symbol: sym,
+      direction: (String(p.direction || '').toLowerCase() === 'sell' ? 'sell' : 'buy') as 'buy' | 'sell',
+      volume: vol,
+      entry_price: typeof (p.entry_price ?? p.price) === 'number' ? Number(p.entry_price ?? p.price) : undefined,
+      sl: typeof (p.sl ?? p.stop_loss) === 'number' ? Number(p.sl ?? p.stop_loss) : undefined,
+      tp: typeof (p.tp ?? p.take_profit) === 'number' ? Number(p.tp ?? p.take_profit) : undefined,
+      risk_usd: typeof p.risk_usd === 'number' ? p.risk_usd : undefined,
+      risk_pct: typeof p.risk_pct === 'number' ? p.risk_pct : undefined,
+      confluence_score: typeof p.confluence_score === 'number' ? p.confluence_score : undefined,
+      debate_verdict: typeof p.debate_verdict === 'string' ? p.debate_verdict : undefined,
+      reason: typeof p.reason === 'string' && p.reason ? p.reason : `Execute ${action.action_type}`,
       ttl_seconds: 90,
     };
   };
@@ -419,7 +433,14 @@ export const AgentChatPanel: React.FC = () => {
               <MarkdownRenderer content={msg.text} isStreaming={msg.isStreaming} />
 
               {/* HITL 3-Tier Approval Slip */}
-              {msg.pendingAction && (
+              {msg.pendingAction && (() => {
+                const approvalReq = createApprovalRequest(msg.pendingAction);
+                const createdMs = Date.parse(msg.timestamp);
+                const elapsedSec = Number.isFinite(createdMs) ? Math.max(0, Math.floor((nowMs - createdMs) / 1000)) : 0;
+                const remainingSec = Math.max(0, 90 - elapsedSec);
+                const isExpired = remainingSec === 0;
+                const canAuthorize = isOperatorOrAdmin && !isExpired && approvalReq !== null;
+                return (
                 <div
                   style={{
                     marginTop: '14px',
@@ -437,8 +458,16 @@ export const AgentChatPanel: React.FC = () => {
                     <span className="editorial-kicker" style={{ color: 'var(--color-accent)' }}>
                       HITL — ORDER AUTHORIZATION SLIP
                     </span>
-                    <Badge variant="warn">EXPIRES 90S</Badge>
+                    <Badge variant={isExpired ? 'loss' : 'warn'}>
+                      {isExpired ? 'EXPIRED' : `EXPIRES ${remainingSec}S`}
+                    </Badge>
                   </div>
+
+                  {!approvalReq && (
+                    <div style={{ fontSize: '11px', color: 'var(--color-ledger-red)', fontWeight: 700 }}>
+                      Proposal blocked (Fail-Closed): missing valid instrument symbol or positive volume.
+                    </div>
+                  )}
 
                   <div style={{ fontSize: '11px', color: 'var(--color-ink)', fontFamily: 'var(--font-precision)', lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <div>
@@ -468,7 +497,7 @@ export const AgentChatPanel: React.FC = () => {
                       size="sm"
                       variant="primary"
                       onClick={() => handleApproval(msg.pendingAction!.action_id, 'allow_once')}
-                      disabled={!isOperatorOrAdmin}
+                      disabled={!canAuthorize}
                     >
                       <Check size={12} /> AUTHORIZE ONCE
                     </TypewriterButton>
@@ -476,14 +505,17 @@ export const AgentChatPanel: React.FC = () => {
                     <TypewriterButton
                       size="sm"
                       onClick={() => handleApproval(msg.pendingAction!.action_id, 'allow_session')}
-                      disabled={!isOperatorOrAdmin}
+                      disabled={!canAuthorize}
                     >
                       <ShieldCheck size={12} /> 4H SESSION PERMIT
                     </TypewriterButton>
 
                     <TypewriterButton
                       size="sm"
-                      onClick={() => setModalRequest(createApprovalRequest(msg.pendingAction!))}
+                      onClick={() => {
+                        if (approvalReq) setModalRequest(approvalReq);
+                      }}
+                      disabled={!approvalReq}
                       title="Open interactive R:R ladder and order review modal"
                     >
                       <Maximize2 size={12} /> EXPAND ORDER LADDER
@@ -505,7 +537,8 @@ export const AgentChatPanel: React.FC = () => {
                     </span>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {msg.toolsUsed && msg.toolsUsed.length > 0 && (
                 <div style={{ marginTop: '10px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>

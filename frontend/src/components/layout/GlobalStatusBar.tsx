@@ -73,7 +73,7 @@ export const GlobalStatusBar: React.FC<GlobalStatusBarProps> = ({ onOpenCommandP
           </button>
         </div>
         <div style={{ maxHeight: 'calc(68vh - 42px)', overflow: 'hidden' }}>
-          <AgentChatPanel />
+          {agentSheetOpen && activeTab !== 'chat' && <AgentChatPanel />}
         </div>
       </div>
 

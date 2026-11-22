@@ -159,6 +159,9 @@ export const useWebSocket = () => {
         if (pingTimer.current) clearInterval(pingTimer.current);
 
         reconnectAttempts.current += 1;
+        if (ev.code === 1008 && reconnectAttempts.current >= 5) {
+          return;
+        }
         const baseDelay =
           ev.code === 1008
             ? 15000

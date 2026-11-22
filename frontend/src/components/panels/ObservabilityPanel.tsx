@@ -86,7 +86,7 @@ const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) => {
   let minTime = Infinity;
   let maxTime = -Infinity;
 
-  const traverse = (node: TraceSpanItem | null | undefined, depth = 0) => {
+  const traverse = (node: TraceSpanItem | null | undefined, depth = 0, path = '0') => {
     if (!node) return;
     const start = new Date(node.start_time || 0).getTime();
     const dur = Number(node.duration_ms || 0);
@@ -98,7 +98,7 @@ const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) => {
     }
 
     flatSpans.push({
-      id: node.span_id || String(Math.random()),
+      id: node.span_id || `span-${path}`,
       name: node.name || 'unnamed',
       kind: node.kind || 'span',
       start,
@@ -110,11 +110,11 @@ const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) => {
     });
 
     if (Array.isArray(node.children)) {
-      node.children.forEach((c) => traverse(c, depth + 1));
+      node.children.forEach((c, idx) => traverse(c, depth + 1, `${path}.${idx}`));
     }
   };
 
-  roots.forEach((r) => traverse(r, 0));
+  roots.forEach((r, idx) => traverse(r, 0, String(idx)));
 
   const totalRange = Math.max(1, maxTime - minTime);
 
@@ -228,7 +228,7 @@ const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) => {
                       {span.duration < 1000 ? `${span.duration.toFixed(0)}ms` : `${(span.duration / 1000).toFixed(2)}s`}
                     </span>
                     {span.attributes?.total_tokens != null ? (
-                      <span style={{ marginLeft: '4px', color: 'var(--color-win-yellow)' }}>
+                      <span style={{ marginLeft: '4px', color: 'var(--color-warn)' }}>
                         {String(span.attributes.total_tokens)}t
                       </span>
                     ) : null}
@@ -376,7 +376,7 @@ export const ObservabilityPanel: React.FC = () => {
   const [selectedTraj, setSelectedTraj] = useState<TradeTrajectoryItem | null>(null);
 
   // Lineage & SHA-256 Event Chain State (FASE 5B)
-  const [lineageCycleId, setLineageCycleId] = useState<string>('cycle-live-847');
+  const [lineageCycleId, setLineageCycleId] = useState<string>('');
   const [availableCycles, setAvailableCycles] = useState<string[]>([]);
   const [lineageData, setLineageData] = useState<CycleLineageResponse | null>(null);
   const [lineageLoading, setLineageLoading] = useState<boolean>(false);
@@ -963,7 +963,7 @@ export const ObservabilityPanel: React.FC = () => {
                     type="text"
                     value={lineageCycleId}
                     onChange={(e) => setLineageCycleId(e.target.value)}
-                    placeholder="e.g. cycle-live-847"
+                    placeholder="Enter cycle_id to inspect"
                     style={{
                       padding: '6px 10px',
                       background: 'var(--color-surface)',

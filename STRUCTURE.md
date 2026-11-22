@@ -1962,6 +1962,16 @@ Monika/
 │       │   │   │   ├── trading.py
 │       │   │   │   ├── uploads.py
 │       │   │   │   └── websocket.py
+│       │   │   ├── schemas/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── benchmark.py
+│       │   │   │   ├── config.py
+│       │   │   │   ├── market.py
+│       │   │   │   ├── memory.py
+│       │   │   │   ├── observability.py
+│       │   │   │   ├── risk.py
+│       │   │   │   ├── system.py
+│       │   │   │   └── trading.py
 │       │   │   ├── __init__.py
 │       │   │   ├── api.py
 │       │   │   ├── rbac.py
@@ -1972,6 +1982,7 @@ Monika/
 │       │   │   ├── api_server.py
 │       │   │   ├── omnichannel_streamer.py
 │       │   │   ├── pairing.py
+│       │   │   ├── schemas.py
 │       │   │   └── webhook_ingress.py
 │       │   ├── telegram/
 │       │   │   ├── formatters/
@@ -2099,7 +2110,6 @@ Monika/
 │   │   │   └── useWebSocket.ts
 │   │   ├── lib/
 │   │   │   ├── api.ts
-│   │   │   ├── chartIndicatorsClientMath.ts
 │   │   │   ├── editorialFormatters.ts
 │   │   │   ├── formatters.ts
 │   │   │   └── soundEffects.ts
@@ -2111,7 +2121,8 @@ Monika/
 │   │   │   └── tokens.ts
 │   │   ├── types/
 │   │   │   ├── openapi.json
-│   │   │   └── openapi.ts
+│   │   │   ├── openapi.ts
+│   │   │   └── ui.ts
 │   │   ├── App.css
 │   │   ├── App.tsx
 │   │   ├── index.css
@@ -3416,4 +3427,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 316 | **Total Tracked Files**: 3070
+**Total Tracked Directories**: 317 | **Total Tracked Files**: 3080

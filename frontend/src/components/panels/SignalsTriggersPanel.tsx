@@ -347,8 +347,8 @@ export const SignalsTriggersPanel: React.FC = () => {
   }, [fetchData]);
 
   // Derived stats (Fail-Closed: never claim 100% fill rate when 0 signals exist)
-  const totalSignals = signalsMeta.total || signals.length;
-  const executedSignals = signalsMeta.executed || signals.filter((s) => s.status?.toLowerCase() === 'executed').length;
+  const totalSignals = signalsMeta.total ?? signals.length;
+  const executedSignals = signalsMeta.executed ?? signals.filter((s) => s.status?.toLowerCase() === 'executed').length;
   const fillRatePct = totalSignals > 0 ? ((executedSignals / totalSignals) * 100).toFixed(1) : null;
 
   const pendingTriggers = triggersMeta.pending || triggers.filter((t) => t.status?.toLowerCase() === 'pending').length;

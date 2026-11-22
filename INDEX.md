@@ -171,6 +171,7 @@
 - [`src/monika/interfaces/dashboard`](#folder-srcmonikainterfacesdashboard)
 - [`src/monika/interfaces/dashboard/routes`](#folder-srcmonikainterfacesdashboardroutes)
 - [`src/monika/interfaces/dashboard/routes/trading_endpoints`](#folder-srcmonikainterfacesdashboardroutestradingendpoints)
+- [`src/monika/interfaces/dashboard/schemas`](#folder-srcmonikainterfacesdashboardschemas)
 - [`src/monika/interfaces/gateway`](#folder-srcmonikainterfacesgateway)
 - [`src/monika/interfaces/telegram`](#folder-srcmonikainterfacestelegram)
 - [`src/monika/interfaces/telegram/formatters`](#folder-srcmonikainterfacestelegramformatters)
@@ -15816,6 +15817,188 @@
   - `async get_risk_correlation_matrix()`: Compute rolling cross-asset correlation matrix and aggregate portfolio heat score.
   - `async action_override_risk(payload: OverrideRiskRequest, request: Request)`: Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds.
 
+### Folder: `src/monika/interfaces/dashboard/schemas` <a id="folder-srcmonikainterfacesdashboardschemas"></a>
+
+#### `__init__.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/__init__.py`](src/monika/interfaces/dashboard/schemas/__init__.py)
+
+#### `benchmark.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/benchmark.py`](src/monika/interfaces/dashboard/schemas/benchmark.py)
+- **Classes**:
+  - `class BenchmarkTaskItem(BaseSchema)`
+  - `class BenchmarkTasksResponse(BaseSchema)`
+  - `class BenchmarkModelsResponse(BaseSchema)`
+  - `class BenchmarkRunItem(BaseSchema)`
+  - `class BenchmarkRunsResponse(BaseSchema)`
+  - `class BenchmarkRunDetailResponse(BaseSchema)`
+  - `class BenchmarkComparisonItem(BaseSchema)`
+  - `class BenchmarkCompareResponse(BaseSchema)`
+  - `class BenchmarkQuadrantResponse(BaseSchema)`
+  - `class BenchmarkLeaderboardItem(BaseSchema)`
+  - `class BenchmarkLeaderboardResponse(BaseSchema)`
+  - `class BenchmarkTriggerResponse(BaseSchema)`
+  - `class BacktestRunItem(BaseSchema)`
+  - `class BacktestTradeItem(BaseSchema)`
+  - `class BacktestRunsResponse(BaseSchema)`
+  - `class BacktestRunDetailsResponse(BaseSchema)`
+  - `class BacktestTriggerResponse(BaseSchema)`
+
+#### `config.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/config.py`](src/monika/interfaces/dashboard/schemas/config.py)
+- **Classes**:
+  - `class ConfigSettingsResponse(BaseSchema)`
+  - `class ConfigUpdateResponse(BaseSchema)`
+  - `class StrategyProfileSpec(BaseSchema)`
+  - `class StrategyProfilesResponse(BaseSchema)`
+  - `class StrategyProfileSelectResponse(BaseSchema)`
+  - `class StrategyToggleResponse(BaseSchema)`
+  - `class PluginItem(BaseSchema)`
+  - `class PluginsResponse(BaseSchema)`
+  - `class PluginCatalogItem(BaseSchema)`
+  - `class PluginCatalogResponse(BaseSchema)`
+  - `class PluginToggleResponse(BaseSchema)`
+  - `class PluginInstallResponse(BaseSchema)`
+  - `class SkillCatalogItem(BaseSchema)`
+  - `class SkillsCatalogResponse(BaseSchema)`
+  - `class CrystallizedSkillItem(BaseSchema)`
+  - `class CrystallizedSkillsResponse(BaseSchema)`
+  - `class SkillStatsResponse(BaseSchema)`
+  - `class SkillActionResponse(BaseSchema)`
+  - `class QuantTearsheetResponse(BaseSchema)`
+  - `class HarnessTreeResponse(BaseSchema)`
+  - `class HarnessLibraryResponse(BaseSchema)`
+  - `class HarnessCycleResponse(BaseSchema)`
+
+#### `market.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/market.py`](src/monika/interfaces/dashboard/schemas/market.py)
+- **Classes**:
+  - `class ChartConfigSaveRequest(BaseModel)`: Request payload for saving global or per-symbol chart workspace configuration.
+  - `class TechnicalIndicatorsResponse(BaseSchema)`
+  - `class OrderBlockItem(BaseSchema)`
+  - `class StructureBreakItem(BaseSchema)`
+  - `class FVGItem(BaseSchema)`
+  - `class TimesFMQuantiles(BaseSchema)`
+  - `class TimesFMConeItem(BaseSchema)`
+  - `class LiquidityZoneItem(BaseSchema)`
+  - `class VolumeProfileLevels(BaseSchema)`
+  - `class ChartStructurePayload(BaseSchema)`
+  - `class MarketStructureResponse(BaseSchema)`
+  - `class OhlcvCandleItem(BaseSchema)`
+  - `class MarketCandlesResponse(BaseSchema)`
+  - `class ChartConfigBundleResponse(BaseSchema)`
+  - `class ChartConfigSaveResponse(BaseSchema)`
+  - `class ChartConfigDeleteResponse(BaseSchema)`
+  - `class ChartWorkspaceResponse(BaseSchema)`
+  - `class CalendarEventItem(BaseSchema)`
+  - `class ClassifiedNewsItem(BaseSchema)`
+  - `class AggregatedSentimentResponse(BaseSchema)`
+  - `class COTReportItem(BaseSchema)`
+  - `class FedWatchResponse(BaseSchema)`
+  - `class YieldsResponse(BaseSchema)`
+  - `class FearGreedResponse(BaseSchema)`
+  - `class SentimentCompositeResponse(BaseSchema)`
+
+#### `memory.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/memory.py`](src/monika/interfaces/dashboard/schemas/memory.py)
+- **Classes**:
+  - `class DecisionReflectionItem(BaseSchema)`
+  - `class CandidateLessonItem(BaseSchema)`
+  - `class PlaybookRuleItem(BaseSchema)`
+  - `class MemorySearchResponse(BaseSchema)`
+  - `class PlaybookHistoryEntry(BaseSchema)`
+  - `class PlaybookRollbackResponse(BaseSchema)`
+
+#### `observability.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/observability.py`](src/monika/interfaces/dashboard/schemas/observability.py)
+- **Classes**:
+  - `class TracesResponse(BaseSchema)`
+  - `class TraceTreeResponse(BaseSchema)`
+  - `class TraceSearchResponse(BaseSchema)`
+  - `class SlowLlmSpanItem(BaseSchema)`
+  - `class SlowLlmResponse(BaseSchema)`
+  - `class GraphNodeTokens(BaseSchema)`
+  - `class GraphNodeItem(BaseSchema)`
+  - `class GraphEdgeItem(BaseSchema)`
+  - `class GraphCycleItem(BaseSchema)`
+  - `class GraphStateResponse(BaseSchema)`
+  - `class CycleTraceSummaryResponse(BaseSchema)`
+  - `class PlaybookTreeResponse(BaseSchema)`
+  - `class PromptCacheMetricsResponse(BaseSchema)`
+  - `class ToolLatenciesResponse(BaseSchema)`
+  - `class TrajectoriesResponse(BaseSchema)`
+  - `class CycleLineageResponse(BaseSchema)`
+  - `class OperatorFeedbackSubmitResponse(BaseSchema)`
+  - `class OperatorFeedbackListResponse(BaseSchema)`
+  - `class DecisionQualityTelemetryResponse(BaseSchema)`
+  - `class TokenSummaryResponse(BaseSchema)`
+  - `class ContextTrackerResponse(BaseSchema)`
+  - `class TokenRolesResponse(BaseSchema)`
+  - `class TokenSubsystemsResponse(BaseSchema)`
+  - `class TokenSymbolsResponse(BaseSchema)`
+  - `class TokenRecentResponse(BaseSchema)`
+  - `class TokenCyclesResponse(BaseSchema)`
+  - `class TokenPerTurnCostResponse(BaseSchema)`
+
+#### `risk.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/risk.py`](src/monika/interfaces/dashboard/schemas/risk.py)
+- **Classes**:
+  - `class RiskStateResponse(BaseSchema)`
+  - `class RiskScorecardResponse(BaseSchema)`
+  - `class CorrelationMatrixResponse(BaseSchema)`
+  - `class RiskOverrideResponse(BaseSchema)`
+
+#### `system.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/system.py`](src/monika/interfaces/dashboard/schemas/system.py)
+- **Classes**:
+  - `class BaseSchema(BaseModel)`: Base schema with fail-closed explicit fields and camel/snake population.
+  - `class PingResponse(BaseSchema)`
+  - `class ActionStatusResponse(BaseSchema)`
+  - `class AuthRoleResponse(BaseSchema)`
+  - `class LocalSessionResponse(BaseSchema)`
+  - `class HealthDiagnostics(BaseSchema)`
+  - `class GeminiQuotaSlot(BaseSchema)`
+  - `class DataFreshnessSummary(BaseSchema)`
+  - `class HealthStatusResponse(BaseSchema)`
+  - `class GeminiQuotaResponse(BaseSchema)`
+  - `class SystemLogLineItem(BaseSchema)`
+  - `class SystemLogsResponse(BaseSchema)`
+  - `class VixDataPoint(BaseSchema)`
+  - `class BriefStructuredPayload(BaseSchema)`
+  - `class BriefItem(BaseSchema)`
+  - `class BriefResponse(BaseSchema)`
+  - `class WsTicketResponse(BaseSchema)`
+  - `class ConversationSessionItem(BaseSchema)`
+  - `class ConversationMessageItem(BaseSchema)`
+  - `class UploadRefResponse(BaseSchema)`
+  - `class McpToolsResponse(BaseSchema)`
+  - `class McpMessageResponse(BaseSchema)`
+  - `class SetupSubmitResponse(BaseSchema)`
+
+#### `trading.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/trading.py`](src/monika/interfaces/dashboard/schemas/trading.py)
+- **Classes**:
+  - `class OverviewResponse(BaseSchema)`
+  - `class PositionItem(BaseSchema)`
+  - `class OrderLogItem(BaseSchema)`
+  - `class ManualOrderPreviewResponse(BaseSchema)`
+  - `class ManualOrderSubmitResponse(BaseSchema)`
+  - `class PaperTradingStatsResponse(BaseSchema)`
+  - `class ActivityLogItem(BaseSchema)`
+  - `class FactorAnalysisResponse(BaseSchema)`
+  - `class EdgeMetricsResponse(BaseSchema)`
+  - `class AnalysisQualityRealtimeResponse(BaseSchema)`
+  - `class SSVPHealthResponse(BaseSchema)`
+  - `class AnalysisItem(BaseSchema)`
+  - `class DecisionDistributionSymbolStats(BaseSchema)`
+  - `class DecisionDossierResponse(BaseSchema)`
+  - `class DebateOutcomeItem(BaseSchema)`
+  - `class DebateOutcomesResponse(BaseSchema)`
+  - `class MT5SignalItem(BaseSchema)`
+  - `class MT5SignalsResponse(BaseSchema)`
+  - `class TradeTriggerItem(BaseSchema)`
+  - `class TradeTriggersResponse(BaseSchema)`
+  - `class TradingActionResponse(BaseSchema)`
+
 ### Folder: `src/monika/interfaces/gateway` <a id="folder-srcmonikainterfacesgateway"></a>
 
 #### `__init__.py`
@@ -15850,6 +16033,18 @@
 
 #### `pairing.py` - *Thin interface facade delegating to canonical application.services.pairing_service.*
 - **Path**: [`src/monika/interfaces/gateway/pairing.py`](src/monika/interfaces/gateway/pairing.py)
+
+#### `schemas.py`
+- **Path**: [`src/monika/interfaces/gateway/schemas.py`](src/monika/interfaces/gateway/schemas.py)
+- **Classes**:
+  - `class GatewayHealthResponse(_GatewayBaseSchema)`
+  - `class GatewayModelItem(_GatewayBaseSchema)`
+  - `class GatewayModelsResponse(_GatewayBaseSchema)`
+  - `class ChatCompletionChoiceMessage(_GatewayBaseSchema)`
+  - `class ChatCompletionChoice(_GatewayBaseSchema)`
+  - `class ChatCompletionResponse(_GatewayBaseSchema)`
+  - `class WebhookSignalSummary(_GatewayBaseSchema)`
+  - `class WebhookIngressResponse(_GatewayBaseSchema)`
 
 #### `webhook_ingress.py` - *Secure Webhook Ingress & Omnichannel Event Receiver.*
 - **Path**: [`src/monika/interfaces/gateway/webhook_ingress.py`](src/monika/interfaces/gateway/webhook_ingress.py)

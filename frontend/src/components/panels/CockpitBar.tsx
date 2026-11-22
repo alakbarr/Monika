@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { useDashboardStore } from '../../store/dashboardStore';
+import { useDashboardStore, deriveExecutionMode } from '../../store/dashboardStore';
 import { SegmentedProgressBar } from '../ui/SegmentedProgressBar';
 import { fmt, vixSentiment } from '../../lib/formatters';
 import { api } from '../../lib/api';
@@ -32,7 +32,7 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
     return () => clearTimeout(timer);
   }, []);
 
-  const isLiveTrading = overview?.is_live === true;
+  const isLiveTrading = deriveExecutionMode(overview, riskState) === 'LIVE';
   const isPaperTrading = !isLiveTrading;
 
   const paperUnrealizedPnl = useMemo(() => {
@@ -629,7 +629,7 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
             {loading ? '…' : !hasVerifiedSnapshot ? '—' : fmt.usd(dailyPnl, true)}
           </div>
           <div className="tabular-nums" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-soft)' }}>
-            Session Return: {!hasVerifiedSnapshot ? '—' : overview?.daily_pnl_pct != null ? `${overview.daily_pnl_pct.toFixed(2)}%` : '0.00%'}
+            Session Return: {!hasVerifiedSnapshot ? '—' : overview?.daily_pnl_pct != null ? `${overview.daily_pnl_pct.toFixed(2)}%` : '—'}
           </div>
         </div>
 

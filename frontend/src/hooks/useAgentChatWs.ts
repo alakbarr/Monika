@@ -7,6 +7,11 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, getStoredToken } from '../lib/api';
 import type { ChatMessage, ChatToolEvent, ChatProposedAction } from '../types/ui';
 
+const newMessageId = (): string =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
 const DEFAULT_WELCOME: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
@@ -143,7 +148,7 @@ export function useAgentChatWs() {
                 return [
                   ...prev,
                   {
-                    id: String(Date.now()),
+                    id: newMessageId(),
                     role: 'assistant',
                     text: data.text,
                     timestamp: new Date().toISOString(),
@@ -166,7 +171,7 @@ export function useAgentChatWs() {
                 return [
                   ...prev,
                   {
-                    id: String(Date.now()),
+                    id: newMessageId(),
                     role: 'assistant',
                     text: '',
                     thought: data.text,
@@ -184,9 +189,9 @@ export function useAgentChatWs() {
             setMessages((prev) => [
               ...prev,
               {
-                id: String(Date.now()),
+                id: newMessageId(),
                 role: 'assistant',
-                text: data.caption || '📊 Visualisasi Grafik Pasar',
+                text: data.caption || '📊 Market Chart Visualization',
                 chart_image: chartSrc,
                 timestamp: new Date().toISOString(),
               },
@@ -203,7 +208,7 @@ export function useAgentChatWs() {
             } else if (rawUrl) {
               try {
                 const parsed = new URL(rawUrl, window.location.origin);
-                if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'blob:') {
+                if (parsed.protocol === 'https:') {
                   safeFileUrl = parsed.href;
                 }
               } catch {
@@ -214,9 +219,9 @@ export function useAgentChatWs() {
             setMessages((prev) => [
               ...prev,
               {
-                id: String(Date.now()),
+                id: newMessageId(),
                 role: 'assistant',
-                text: data.text || `📥 Berkas siap diunduh: ${safeFilename}`,
+                text: data.text || `📥 File ready to download: ${safeFilename}`,
                 file_download: {
                   url: safeFileUrl,
                   filename: safeFilename,
@@ -245,7 +250,7 @@ export function useAgentChatWs() {
                 return [
                   ...prev,
                   {
-                    id: String(Date.now()),
+                    id: newMessageId(),
                     role: 'assistant',
                     text: data.text,
                     timestamp: new Date().toISOString(),
@@ -261,7 +266,7 @@ export function useAgentChatWs() {
             setMessages((prev) => [
               ...prev,
               {
-                id: String(Date.now()),
+                id: newMessageId(),
                 role: 'assistant',
                 text: `📋 Proposed Trade Action: ${data.action.description || 'Order approval required'}`,
                 timestamp: new Date().toISOString(),
@@ -275,7 +280,7 @@ export function useAgentChatWs() {
             setMessages((prev) => [
               ...prev,
               {
-                id: String(Date.now()),
+                id: newMessageId(),
                 role: 'system',
                 text: '⚠️ Turn was interrupted by user.',
                 timestamp: new Date().toISOString(),
@@ -288,7 +293,7 @@ export function useAgentChatWs() {
             setMessages((prev) => [
               ...prev,
               {
-                id: String(Date.now()),
+                id: newMessageId(),
                 role: 'system',
                 text: `❌ ${data.message || 'An error occurred during chat turn.'}`,
                 timestamp: new Date().toISOString(),
@@ -312,13 +317,19 @@ export function useAgentChatWs() {
       setIsProcessing(false);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (pingTimerRef.current) clearInterval(pingTimerRef.current);
       if (!isMountedRef.current) return;
       setWsConnected(false);
       setIsProcessing(false);
       reconnectAttemptsRef.current += 1;
-      const baseDelay = Math.min(30000, 1000 * Math.pow(1.5, Math.min(reconnectAttemptsRef.current, 8)));
+      if (ev.code === 1008 && reconnectAttemptsRef.current >= 5) {
+        return;
+      }
+      const baseDelay =
+        ev.code === 1008
+          ? 15000
+          : Math.min(30000, 1000 * Math.pow(1.5, Math.min(reconnectAttemptsRef.current, 8)));
       const jitter = Math.random() * 800;
       const delay = Math.round(baseDelay + jitter);
       clearTimeout(reconnectTimerRef.current);
@@ -352,7 +363,7 @@ export function useAgentChatWs() {
     if (!text.trim() || !socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) return;
 
     const userMsg: ChatMessage = {
-      id: String(Date.now()),
+      id: newMessageId(),
       role: 'user',
       text: text.trim(),
       timestamp: new Date().toISOString(),

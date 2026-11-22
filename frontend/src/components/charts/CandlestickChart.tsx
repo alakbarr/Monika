@@ -24,11 +24,12 @@ import { useDashboardStore } from '../../store/dashboardStore';
 import { getChartPalette } from '../../theme/tokens';
 import type { ChartStructurePayload, MarketStructureResponse } from '../../types/openapi';
 import {
-  computeClientIndicatorSeries,
   mergeRealtimeTickIntoCandles,
   countActiveIndicators,
+  type ChartPivotPoints,
   type ClientCandle,
-} from '../../lib/chartIndicatorsClientMath';
+  type ServerIndicatorPoint,
+} from '../../lib/chartWorkspaceHelpers';
 import { IndicatorStudioPopover } from './IndicatorStudioPopover';
 import {
   computeVisibleVolumeProfile,
@@ -89,8 +90,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const [structureData, setStructureData] = useState<ChartStructurePayload | MarketStructureResponse | null>(null);
   const [activePositions, setActivePositions] = useState<ActivePositionOverlay[]>([]);
   const [latestAiProposal, setLatestAiProposal] = useState<AiProposalOverlay | null>(null);
-  const [_serverIndicatorSummary, setServerIndicatorSummary] = useState<IndicatorSummaryItem[]>([]);
-  const [source, setSource] = useState<string>('mt5');
+  const [serverSeries, setServerSeries] = useState<Record<string, ServerIndicatorPoint[]>>({});
+  const [serverPivots, setServerPivots] = useState<ChartPivotPoints | null>(null);
+  const [serverIndicatorSummary, setServerIndicatorSummary] = useState<IndicatorSummaryItem[]>([]);
+  const [source, setSource] = useState<string>('unavailable');
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [hoveredHud, setHoveredHud] = useState<HudData | null>(null);
 
   // WebSocket tick feed
@@ -131,11 +135,6 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const isSymbolPinned = isSymbolOverride;
   const timeframe = activeConfig.timeframe || initialTimeframe || 'H4';
   const activeIndicatorsCount = useMemo(() => countActiveIndicators(activeConfig), [activeConfig]);
-
-  // 2. Client-Side Indicator Mathematics (<16ms instant update)
-  const clientIndicators = useMemo(() => {
-    return computeClientIndicatorSeries(candles, activeConfig);
-  }, [candles, activeConfig]);
 
   // Active Oscillators List (determines sub-panes 1..K)
   const activeOscillatorList = useMemo(() => {
@@ -180,17 +179,51 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   // Fetch workspace or fallback candles
   const loadData = useCallback(async () => {
     setLoading(true);
+    setFetchError(null);
     try {
       let fetchedCandles: ClientCandle[] = [];
+      let fetchedSeries: Record<string, ServerIndicatorPoint[]> = {};
+      let fetchedPivots: ChartPivotPoints | null = null;
       let fetchedStructure: typeof structureData = null;
       let fetchedPositions: ActivePositionOverlay[] = [];
       let fetchedAiProposal: AiProposalOverlay | null = null;
       let fetchedSummary: IndicatorSummaryItem[] = [];
-      let detectedSource = 'mt5';
+      let detectedSource = 'unavailable';
 
+      const mapSummaryObj = (rawSummary: Record<string, unknown> | undefined | null): IndicatorSummaryItem[] => {
+        if (!rawSummary || typeof rawSummary !== 'object') return [];
+        const items: IndicatorSummaryItem[] = [];
+        for (const [k, v] of Object.entries(rawSummary)) {
+          if (k === '_overall' || !v || typeof v !== 'object') continue;
+          const obj = v as Record<string, unknown>;
+          const latestVal = obj.latest;
+          const displayVal =
+            typeof latestVal === 'number' || typeof latestVal === 'string'
+              ? latestVal
+              : latestVal && typeof latestVal === 'object'
+              ? Object.values(latestVal as Record<string, unknown>)
+                  .map((n) => (typeof n === 'number' ? n.toFixed(2) : String(n ?? '')))
+                  .join('/')
+              : '—';
+          items.push({
+            id: k,
+            name: typeof obj.name === 'string' ? obj.name : k,
+            label: typeof obj.name === 'string' ? obj.name : k,
+            value: displayVal,
+            signal:
+              obj.signal === 'bullish' || obj.signal === 'bearish' || obj.signal === 'neutral'
+                ? obj.signal
+                : undefined,
+          });
+        }
+        return items;
+      };
+
+      let wsSucceeded = false;
       try {
         const wsRes = await api.marketChartWorkspace(symbol, timeframe, 250);
         if (wsRes && Array.isArray(wsRes.candles) && wsRes.candles.length > 0) {
+          wsSucceeded = true;
           fetchedCandles = wsRes.candles.map((c) => ({
             time: c.time,
             open: c.open,
@@ -199,19 +232,31 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             close: c.close,
             volume: c.volume ?? 0,
           }));
+          fetchedSeries = (wsRes.indicator_series || wsRes.indicators || {}) as Record<string, ServerIndicatorPoint[]>;
+          fetchedPivots = (wsRes.pivot_points as ChartPivotPoints | null | undefined) ?? null;
           fetchedStructure = wsRes.structure || null;
           fetchedPositions = (wsRes.positions || wsRes.active_positions || []) as unknown as ActivePositionOverlay[];
           fetchedAiProposal = ((wsRes.ai_proposals?.[0] || wsRes.latest_ai_proposal) ?? null) as unknown as AiProposalOverlay | null;
-          fetchedSummary = (wsRes.summary || []) as unknown as IndicatorSummaryItem[];
+          if (Array.isArray(wsRes.summary) && wsRes.summary.length > 0) {
+            fetchedSummary = wsRes.summary as unknown as IndicatorSummaryItem[];
+          } else {
+            fetchedSummary = mapSummaryObj(wsRes.indicator_summary);
+          }
           detectedSource = wsRes.source || (wsRes.is_synthetic ? 'synthetic_preview' : 'mt5');
+          if (typeof wsRes.spread === 'number') {
+            setSpreadPips(wsRes.spread);
+          }
         }
       } catch {
-        // Fallback to marketCandles + marketStructure
+        // Fallback to marketCandles + marketStructure below
+      }
+
+      if (!wsSucceeded) {
         const [cRes, sRes] = await Promise.all([
           api.marketCandles(symbol, timeframe, 250),
           api.marketStructure(symbol, timeframe).catch(() => null),
         ]);
-        if (cRes && Array.isArray(cRes.candles)) {
+        if (cRes && Array.isArray(cRes.candles) && cRes.candles.length > 0) {
           fetchedCandles = cRes.candles.map((c) => ({
             time: c.time,
             open: c.open,
@@ -220,11 +265,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             close: c.close,
             volume: c.volume ?? 0,
           }));
-          detectedSource = cRes.is_synthetic ? 'synthetic_preview' : 'database';
+          detectedSource = cRes.source || (cRes.is_synthetic ? 'synthetic_preview' : 'database');
           const backendSpread = cRes.spread;
           if (typeof backendSpread === 'number') {
             setSpreadPips(backendSpread);
           }
+        } else {
+          setFetchError(`Market feed unavailable for ${symbol} (${timeframe}).`);
         }
         fetchedStructure = sRes;
       }
@@ -238,8 +285,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       } else {
         setCandles([]);
         candlesRef.current = [];
+        setLastPrice(null);
       }
 
+      setServerSeries(fetchedSeries);
+      setServerPivots(fetchedPivots);
       setStructureData(fetchedStructure);
       setActivePositions(fetchedPositions);
       setLatestAiProposal(fetchedAiProposal);
@@ -247,7 +297,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       setSource(detectedSource);
     } catch (err) {
       console.error('Failed to load chart data:', err);
-      setSource('demo');
+      setCandles([]);
+      candlesRef.current = [];
+      setServerSeries({});
+      setServerPivots(null);
+      setServerIndicatorSummary([]);
+      setLastPrice(null);
+      setSource('unavailable');
+      setFetchError(`Unable to load market workspace for ${symbol} (${timeframe}).`);
     } finally {
       setLoading(false);
     }
@@ -376,10 +433,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     // --- Pane 0: Overlays ---
     const overlays = activeConfig.overlays;
 
-    // EMA lines
+    // EMA lines (Backend Rust/Polars SSOT)
     if (overlays.ema?.enabled && Array.isArray(overlays.ema.periods)) {
       for (const p of overlays.ema.periods) {
-        const pts = clientIndicators.series[`ema_${p}`];
+        const pts = serverSeries[`ema_${p}`];
         if (pts && pts.length > 0) {
           const color =
             p <= 9
@@ -394,7 +451,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               ? palette.ema100
               : palette.ema200;
           const s = chart.addSeries(LineSeries, { color, lineWidth: 1 }, 0);
-          s.setData(pts.map((pt) => ({ time: pt.time as Time, value: pt.value as number })));
+          s.setData(pts.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         }
       }
     }
@@ -402,11 +459,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     // SMA lines
     if (overlays.sma?.enabled && Array.isArray(overlays.sma.periods)) {
       for (const p of overlays.sma.periods) {
-        const pts = clientIndicators.series[`sma_${p}`];
+        const pts = serverSeries[`sma_${p}`];
         if (pts && pts.length > 0) {
           const color = p <= 20 ? palette.sma20 : p <= 50 ? palette.sma50 : palette.sma200;
           const s = chart.addSeries(LineSeries, { color, lineWidth: 1 }, 0);
-          s.setData(pts.map((pt) => ({ time: pt.time as Time, value: pt.value as number })));
+          s.setData(pts.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         }
       }
     }
@@ -414,102 +471,120 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     // WMA lines
     if (overlays.wma?.enabled && Array.isArray(overlays.wma.periods)) {
       for (const p of overlays.wma.periods) {
-        const pts = clientIndicators.series[`wma_${p}`];
+        const pts = serverSeries[`wma_${p}`];
         if (pts && pts.length > 0) {
           const s = chart.addSeries(LineSeries, { color: palette.wma20, lineWidth: 1 }, 0);
-          s.setData(pts.map((pt) => ({ time: pt.time as Time, value: pt.value as number })));
+          s.setData(pts.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         }
       }
     }
 
     // Bollinger Bands
     if (overlays.bollinger?.enabled) {
-      if (clientIndicators.series['bb_upper']) {
+      if (serverSeries['bb_upper']) {
         const up = chart.addSeries(LineSeries, { color: palette.bbUpper, lineWidth: 1 }, 0);
-        up.setData(clientIndicators.series['bb_upper'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        up.setData(serverSeries['bb_upper'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['bb_mid']) {
+      if (serverSeries['bb_mid']) {
         const mid = chart.addSeries(LineSeries, { color: palette.bbMid, lineWidth: 1, lineStyle: 2 }, 0);
-        mid.setData(clientIndicators.series['bb_mid'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        mid.setData(serverSeries['bb_mid'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['bb_lower']) {
+      if (serverSeries['bb_lower']) {
         const low = chart.addSeries(LineSeries, { color: palette.bbLower, lineWidth: 1 }, 0);
-        low.setData(clientIndicators.series['bb_lower'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        low.setData(serverSeries['bb_lower'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
     }
 
     // Keltner Channels
     if (overlays.keltner?.enabled) {
-      if (clientIndicators.series['kc_upper']) {
+      if (serverSeries['kc_upper']) {
         const up = chart.addSeries(LineSeries, { color: palette.kcUpper, lineWidth: 1 }, 0);
-        up.setData(clientIndicators.series['kc_upper'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        up.setData(serverSeries['kc_upper'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['kc_mid']) {
+      if (serverSeries['kc_mid']) {
         const mid = chart.addSeries(LineSeries, { color: palette.kcMid, lineWidth: 1, lineStyle: 2 }, 0);
-        mid.setData(clientIndicators.series['kc_mid'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        mid.setData(serverSeries['kc_mid'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['kc_lower']) {
+      if (serverSeries['kc_lower']) {
         const low = chart.addSeries(LineSeries, { color: palette.kcLower, lineWidth: 1 }, 0);
-        low.setData(clientIndicators.series['kc_lower'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        low.setData(serverSeries['kc_lower'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
     }
 
     // Donchian Channels
     if (overlays.donchian?.enabled) {
-      if (clientIndicators.series['dc_upper']) {
+      if (serverSeries['dc_upper']) {
         const up = chart.addSeries(LineSeries, { color: palette.dcUpper, lineWidth: 1 }, 0);
-        up.setData(clientIndicators.series['dc_upper'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        up.setData(serverSeries['dc_upper'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['dc_mid']) {
+      if (serverSeries['dc_mid']) {
         const mid = chart.addSeries(LineSeries, { color: palette.dcMid, lineWidth: 1, lineStyle: 2 }, 0);
-        mid.setData(clientIndicators.series['dc_mid'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        mid.setData(serverSeries['dc_mid'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['dc_lower']) {
+      if (serverSeries['dc_lower']) {
         const low = chart.addSeries(LineSeries, { color: palette.dcLower, lineWidth: 1 }, 0);
-        low.setData(clientIndicators.series['dc_lower'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        low.setData(serverSeries['dc_lower'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
     }
 
     // VWAP
-    if (overlays.vwap?.enabled && clientIndicators.series['vwap']) {
+    if (overlays.vwap?.enabled && serverSeries['vwap']) {
       const vwapSeries = chart.addSeries(LineSeries, { color: palette.vwapColor, lineWidth: 2 }, 0);
-      vwapSeries.setData(clientIndicators.series['vwap'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+      vwapSeries.setData(serverSeries['vwap'].map((p) => ({ time: p.time as Time, value: p.value })));
     }
 
-    // Supertrend
-    if (overlays.supertrend?.enabled && clientIndicators.series['supertrend']) {
-      const stSeries = chart.addSeries(LineSeries, { color: palette.supertrendBull, lineWidth: 2 }, 0);
-      stSeries.setData(clientIndicators.series['supertrend'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+    // Supertrend (Split Bull green vs Bear red honestly using backend direction flag)
+    if (overlays.supertrend?.enabled && serverSeries['supertrend'] && serverSeries['supertrend'].length > 0) {
+      const bullData: Array<{ time: Time; value?: number }> = [];
+      const bearData: Array<{ time: Time; value?: number }> = [];
+      for (const pt of serverSeries['supertrend']) {
+        const isBull = (pt.direction ?? 1) >= 0;
+        if (isBull) {
+          bullData.push({ time: pt.time as Time, value: pt.value });
+          bearData.push({ time: pt.time as Time });
+        } else {
+          bullData.push({ time: pt.time as Time });
+          bearData.push({ time: pt.time as Time, value: pt.value });
+        }
+      }
+      if (bullData.some((d) => d.value !== undefined)) {
+        const stBull = chart.addSeries(LineSeries, { color: palette.supertrendBull, lineWidth: 2 }, 0);
+        stBull.setData(bullData);
+      }
+      if (bearData.some((d) => d.value !== undefined)) {
+        const stBear = chart.addSeries(LineSeries, { color: palette.supertrendBear, lineWidth: 2 }, 0);
+        stBear.setData(bearData);
+      }
     }
 
     // Ichimoku Cloud
     if (overlays.ichimoku?.enabled) {
-      if (clientIndicators.series['ichimoku_tenkan']) {
+      if (serverSeries['ichimoku_tenkan']) {
         const s = chart.addSeries(LineSeries, { color: palette.ichimokuTenkan, lineWidth: 1 }, 0);
-        s.setData(clientIndicators.series['ichimoku_tenkan'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        s.setData(serverSeries['ichimoku_tenkan'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['ichimoku_kijun']) {
+      if (serverSeries['ichimoku_kijun']) {
         const s = chart.addSeries(LineSeries, { color: palette.ichimokuKijun, lineWidth: 1 }, 0);
-        s.setData(clientIndicators.series['ichimoku_kijun'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        s.setData(serverSeries['ichimoku_kijun'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['ichimoku_senkou_a']) {
+      if (serverSeries['ichimoku_senkou_a']) {
         const s = chart.addSeries(LineSeries, { color: palette.ichimokuSenkouA, lineWidth: 1, lineStyle: 2 }, 0);
-        s.setData(clientIndicators.series['ichimoku_senkou_a'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        s.setData(serverSeries['ichimoku_senkou_a'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
-      if (clientIndicators.series['ichimoku_senkou_b']) {
+      if (serverSeries['ichimoku_senkou_b']) {
         const s = chart.addSeries(LineSeries, { color: palette.ichimokuSenkouB, lineWidth: 1, lineStyle: 2 }, 0);
-        s.setData(clientIndicators.series['ichimoku_senkou_b'].map((p) => ({ time: p.time as Time, value: p.value as number })));
+        s.setData(serverSeries['ichimoku_senkou_b'].map((p) => ({ time: p.time as Time, value: p.value })));
       }
     }
 
     // --- Pane 0: Price Lines & Markers ---
-    // Pivot Points
-    if (overlays.pivot_points?.enabled) {
-      const p = clientIndicators.series['pivot_p']?.[0]?.value as number | undefined;
-      const r1 = clientIndicators.series['pivot_r1']?.[0]?.value as number | undefined;
-      const s1 = clientIndicators.series['pivot_s1']?.[0]?.value as number | undefined;
-      const r2 = clientIndicators.series['pivot_r2']?.[0]?.value as number | undefined;
-      const s2 = clientIndicators.series['pivot_s2']?.[0]?.value as number | undefined;
+    // Pivot Points (Backend SSOT pivot_points)
+    if (overlays.pivot_points?.enabled && serverPivots) {
+      const p = serverPivots.pivot;
+      const r1 = serverPivots.r1;
+      const s1 = serverPivots.s1;
+      const r2 = serverPivots.r2;
+      const s2 = serverPivots.s2;
 
       if (typeof p === 'number') {
         priceLinesRef.current.push(
@@ -673,13 +748,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     }
 
     // TimesFM Forecast Cone
-    if (overlays.timesfm_cone && structureData?.timesfm_cone && lastPrice) {
+    const conePriceAnchor = candles.length > 0 ? candles[candles.length - 1].close : null;
+    if (overlays.timesfm_cone && structureData?.timesfm_cone && conePriceAnchor) {
       const cone = structureData.timesfm_cone;
       const q = cone.quantiles;
       const drift = cone.drift || 0.0;
-      const q10Val = q?.q10?.[q.q10.length - 1] ?? lastPrice * (1 + drift - 0.004);
-      const q50Val = q?.q50?.[q.q50.length - 1] ?? lastPrice * (1 + drift);
-      const q90Val = q?.q90?.[q.q90.length - 1] ?? lastPrice * (1 + drift + 0.004);
+      const q10Val = q?.q10?.[q.q10.length - 1] ?? conePriceAnchor * (1 + drift - 0.004);
+      const q50Val = q?.q50?.[q.q50.length - 1] ?? conePriceAnchor * (1 + drift);
+      const q90Val = q?.q90?.[q.q90.length - 1] ?? conePriceAnchor * (1 + drift + 0.004);
 
       priceLinesRef.current.push(
         candleSeries.createPriceLine({
@@ -801,16 +877,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['volume']) {
+        if (serverSeries['volume']) {
           volSeries.setData(
-            clientIndicators.series['volume'].map((p) => ({
+            serverSeries['volume'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
-              color: p.color || palette.volUp,
+              value: p.value,
+              color: p.bullish === false ? palette.volDown : (p.color || palette.volUp),
             }))
           );
         }
-        if (clientIndicators.series['volume_ma'] && clientIndicators.series['volume_ma'].length > 0) {
+        if (serverSeries['volume_ma'] && serverSeries['volume_ma'].length > 0) {
           const maSeries = chart.addSeries(
             LineSeries,
             {
@@ -821,9 +897,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             paneIdx
           );
           maSeries.setData(
-            clientIndicators.series['volume_ma'].map((p) => ({
+            serverSeries['volume_ma'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -837,11 +913,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['rsi']) {
+        if (serverSeries['rsi']) {
           rsiSeries.setData(
-            clientIndicators.series['rsi'].map((p) => ({
+            serverSeries['rsi'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -858,12 +934,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['macd_hist']) {
+        if (serverSeries['macd_hist']) {
           histSeries.setData(
-            clientIndicators.series['macd_hist'].map((p) => ({
+            serverSeries['macd_hist'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
-              color: (p.value as number) >= 0 ? palette.macdHistBull : palette.macdHistBear,
+              value: p.value,
+              color: p.value >= 0 ? palette.macdHistBull : palette.macdHistBear,
             }))
           );
         }
@@ -876,11 +952,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['macd_line']) {
+        if (serverSeries['macd_line']) {
           macdLine.setData(
-            clientIndicators.series['macd_line'].map((p) => ({
+            serverSeries['macd_line'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -893,11 +969,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['macd_signal']) {
+        if (serverSeries['macd_signal']) {
           sigLine.setData(
-            clientIndicators.series['macd_signal'].map((p) => ({
+            serverSeries['macd_signal'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -912,11 +988,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['stoch_k']) {
+        if (serverSeries['stoch_k']) {
           kSeries.setData(
-            clientIndicators.series['stoch_k'].map((p) => ({
+            serverSeries['stoch_k'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -929,11 +1005,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['stoch_d']) {
+        if (serverSeries['stoch_d']) {
           dSeries.setData(
-            clientIndicators.series['stoch_d'].map((p) => ({
+            serverSeries['stoch_d'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -949,11 +1025,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['adx']) {
+        if (serverSeries['adx']) {
           adxSeries.setData(
-            clientIndicators.series['adx'].map((p) => ({
+            serverSeries['adx'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -966,11 +1042,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['plus_di']) {
+        if (serverSeries['plus_di']) {
           pDi.setData(
-            clientIndicators.series['plus_di'].map((p) => ({
+            serverSeries['plus_di'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -983,11 +1059,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['minus_di']) {
+        if (serverSeries['minus_di']) {
           mDi.setData(
-            clientIndicators.series['minus_di'].map((p) => ({
+            serverSeries['minus_di'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -1002,11 +1078,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series['atr']) {
+        if (serverSeries['atr']) {
           atrSeries.setData(
-            clientIndicators.series['atr'].map((p) => ({
+            serverSeries['atr'].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -1022,11 +1098,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           },
           paneIdx
         );
-        if (clientIndicators.series[key]) {
+        if (serverSeries[key]) {
           cvdSeries.setData(
-            clientIndicators.series[key].map((p) => ({
+            serverSeries[key].map((p) => ({
               time: p.time as Time,
-              value: p.value as number,
+              value: p.value,
             }))
           );
         }
@@ -1074,13 +1150,18 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         const chg = candleVal.open > 0 ? ((candleVal.close - candleVal.open) / candleVal.open) * 100 : 0;
 
         const indVals: HudItem[] = [];
-        for (const [key, pts] of Object.entries(clientIndicators.series)) {
+        for (const [key, pts] of Object.entries(serverSeries)) {
           const pt = pts.find((p) => p.time === barTime);
           if (pt && typeof pt.value === 'number') {
             indVals.push({
               name: key.toUpperCase().replace(/_/g, ' '),
               value: pt.value,
-              color: pt.color,
+              color:
+                key === 'supertrend'
+                  ? (pt.direction ?? 1) >= 0
+                    ? palette.supertrendBull
+                    : palette.supertrendBear
+                  : pt.color,
             });
           }
         }
@@ -1129,13 +1210,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     };
   }, [
     candles,
-    clientIndicators,
+    serverSeries,
+    serverPivots,
     structureData,
     activePositions,
     latestAiProposal,
     activeOscillatorList,
     activeConfig,
-    lastPrice,
     isFullscreen,
     height,
     palette,
@@ -1163,7 +1244,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     close: latestCandle.close,
     volume: latestCandle.volume ?? 0,
     changePct: latestCandle.open > 0 ? ((latestCandle.close - latestCandle.open) / latestCandle.open) * 100 : 0,
-    indicators: clientIndicators.summary.map((s) => ({
+    indicators: serverIndicatorSummary.map((s) => ({
       name: s.name ?? s.label ?? s.id ?? 'IND',
       value: s.value,
       color: s.signal === 'bullish' ? palette.upColor : s.signal === 'bearish' ? palette.downColor : undefined,
@@ -1248,7 +1329,23 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           background: palette.background,
         }}
       >
-        {/* HUD Crosshair & Indicators Overlay */}
+        {!loading && (source === 'unavailable' || fetchError || candles.length === 0) && (
+          <div
+            role="alert"
+            style={{
+              padding: '10px 14px',
+              background: 'var(--color-loss-bg)',
+              borderBottom: '1px solid var(--color-loss-border)',
+              color: 'var(--color-loss)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '11px',
+              fontWeight: 700,
+              letterSpacing: '0.04em',
+            }}
+          >
+            UNAVAILABLE — {fetchError ?? `No verified market candles for ${symbol} (${timeframe}).`}
+          </div>
+        )}
         {/* HUD Crosshair & Indicators Overlay */}
         <ChartHud
           activeHud={activeHud}

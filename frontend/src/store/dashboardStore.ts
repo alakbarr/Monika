@@ -25,7 +25,7 @@ import {
   CHART_PRESETS,
   DEFAULT_CHART_WORKSPACE_CONFIG,
   normalizeChartWorkspaceConfig,
-} from '../lib/chartIndicatorsClientMath';
+} from '../lib/chartWorkspaceHelpers';
 
 const CHART_CONFIGS_STORAGE_KEY = 'monika_chart_configs_v1';
 
@@ -89,6 +89,20 @@ const resolveTab = (raw: string | null | undefined): string => {
   if (CHAPTER_DEFAULTS[raw]) return CHAPTER_DEFAULTS[raw];
   return raw;
 };
+
+/**
+ * Canonical execution mode derivation across Header, CockpitBar, and panels.
+ * Fails closed to 'PAPER' unless live telemetry explicitly confirms LIVE and non-paper.
+ */
+export function deriveExecutionMode(
+  overview?: OverviewResponse | null,
+  _riskState?: RiskStateResponse | null,
+): 'LIVE' | 'PAPER' {
+  if (overview?.is_live === true && overview?.is_paper === false) {
+    return 'LIVE';
+  }
+  return 'PAPER';
+}
 
 interface DashboardState {
   // Data
@@ -366,10 +380,13 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
           if (tickTicket !== undefined && p.mt5_ticket !== tickTicket && p.id !== tickTicket) {
             return p;
           }
+          const isSell = (p.direction || '').toUpperCase() === 'SELL';
+          const markPrice = isSell ? (ask > 0 ? ask : bid) : (bid > 0 ? bid : ask);
           const posPnl = tickTicket !== undefined && floatingPnl !== undefined ? floatingPnl : p.pnl;
           return {
             ...p,
-            current_price: bid,
+            price_current: markPrice > 0 ? markPrice : p.price_current,
+            current_price: markPrice > 0 ? markPrice : p.current_price,
             floating_pnl: posPnl !== null ? posPnl : undefined,
             pnl: posPnl,
           };
