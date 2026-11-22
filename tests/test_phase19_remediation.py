@@ -56,13 +56,19 @@ def test_acp_server_authenticate(monkeypatch):
 
     # 1. Wrong token -> authenticated: False
     server.handle_message(json.dumps({"id": "1", "method": "authenticate", "params": {"token": "wrong_key"}}))
-    server.send_response.assert_called_with("1", result={"authenticated": False})
+    assert server.is_authenticated is False
+    assert server._auth_failures == 1
+    assert server.send_response.call_args.args == ("1",)
+    assert server.send_response.call_args.kwargs == {"result": {"authenticated": False}}
 
     # 2. Correct token -> authenticated: True
     server.handle_message(
         json.dumps({"id": "2", "method": "authenticate", "params": {"token": "super_secret_acp_key"}})
     )
-    server.send_response.assert_called_with("2", result={"authenticated": True})
+    assert server.is_authenticated is True
+    assert server._auth_failures == 0
+    assert server.send_response.call_args.args == ("2",)
+    assert server.send_response.call_args.kwargs == {"result": {"authenticated": True}}
 
 
 @pytest.mark.asyncio
@@ -92,20 +98,22 @@ async def test_telegram_callback_admin_guards():
     mock_update.callback_query = mock_query
 
     await bot._handle_callback(mock_update, MagicMock())
-    mock_query.answer.assert_called_with(
-        "[AKSES DITOLAK] Likuidasi portofolio hanya diizinkan untuk Admin.", show_alert=True
-    )
+    assert mock_query.answer.await_args.args == ("[AKSES DITOLAK] Likuidasi portofolio hanya diizinkan untuk Admin.",)
+    assert mock_query.answer.await_args.kwargs == {"show_alert": True}
+    assert mock_query.edit_message_text.await_count == 0
 
     # Non-admin user tries killswitch
     mock_query.reset_mock()
     mock_query.data = "killswitch:confirm:nonce123"
     await bot._handle_callback(mock_update, MagicMock())
-    mock_query.answer.assert_called_with("[AKSES DITOLAK] Kill Switch only permitted for Admin.", show_alert=True)
+    assert mock_query.answer.await_args.args == ("[AKSES DITOLAK] Kill Switch only permitted for Admin.",)
+    assert mock_query.answer.await_args.kwargs == {"show_alert": True}
+    assert mock_query.edit_message_text.await_count == 0
 
     # Non-admin user tries model override
     mock_query.reset_mock()
     mock_query.data = "mdl:s:primary:gpt-5"
     await bot._handle_callback(mock_update, MagicMock())
-    mock_query.answer.assert_called_with(
-        "[AKSES DITOLAK] Penggantian model hanya diizinkan untuk Admin.", show_alert=True
-    )
+    assert mock_query.answer.await_args.args == ("[AKSES DITOLAK] Penggantian model hanya diizinkan untuk Admin.",)
+    assert mock_query.answer.await_args.kwargs == {"show_alert": True}
+    assert mock_query.edit_message_text.await_count == 0

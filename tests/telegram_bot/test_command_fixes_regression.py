@@ -313,7 +313,13 @@ async def test_tui_action_pause_and_resume_headers():
     ):
         session = MagicMock()
         mock_session_cls.return_value.__aenter__.return_value = session
-        session.post = AsyncMock()
+        post_resp = MagicMock()
+        post_resp.status = 200
+        post_resp.json = AsyncMock(return_value={"status": "ok"})
+        post_cm = MagicMock()
+        post_cm.__aenter__ = AsyncMock(return_value=post_resp)
+        post_cm.__aexit__ = AsyncMock(return_value=None)
+        session.post = MagicMock(return_value=post_cm)
 
         # Test pause action
         await app.action_pause()

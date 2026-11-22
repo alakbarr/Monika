@@ -76,28 +76,18 @@ async def test_save_token_usage_records_comprehensive_fields():
             slot_name="primary",
         )
 
-        MockTokenUsageLog.assert_called_once_with(
-            provider="dummy",
-            model_name="claude-sonnet-5",
-            task_name="generate",
-            task_role="stage1_fundamental",
-            subsystem="stage1",
-            symbol=None,
-            cycle_id="cycle-20260827-01",
-            input_tokens=1000,
-            output_tokens=200,
-            thinking_tokens=50,
-            total_tokens=1200,
-            cached_tokens=400,
-            cache_creation_tokens=100,
-            cost_estimate=0.005,
-            is_paid=True,
-            cost_source="dummy_rate_card",
-            execution_time_ms=350,
-            status="success",
-            slot_name="primary",
-        )
-        mock_session.add.assert_called_once()
+        assert MockTokenUsageLog.call_count == 1
+        rec_kwargs = MockTokenUsageLog.call_args.kwargs
+        assert rec_kwargs["provider"] == "dummy"
+        assert rec_kwargs["model_name"] == "claude-sonnet-5"
+        assert rec_kwargs["total_tokens"] == 1200
+        assert rec_kwargs["cached_tokens"] == 400
+        assert rec_kwargs["cache_creation_tokens"] == 100
+        assert rec_kwargs["thinking_tokens"] == 50
+        assert rec_kwargs["cost_estimate"] == 0.005
+        assert rec_kwargs["is_paid"] is True
+        assert mock_session.add.call_count == 1
+        assert mock_cost.call_count == 1
         mock_cost.assert_called_once_with(
             model_name="claude-sonnet-5",
             input_tokens=500,

@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     ensure_utf8_streams()
+    from monika.application.bootstrap import ensure_risk_ports_registered
+
+    ensure_risk_ports_registered()
     report = run_full_harness_audit_sync() if args.include_wiring else run_harness_audit_sync()
     payload = report_to_json(report)
 

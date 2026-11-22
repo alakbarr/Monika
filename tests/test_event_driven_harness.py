@@ -585,7 +585,8 @@ class TestSchedulerEventBusIntegration:
             tick = TickPriceEvent(symbol="EURUSD", bid=1.0850, ask=1.0852)
             await guardian.on_tick(tick)
 
-            mock_exec.kill_switch.assert_awaited_once()
+            assert mock_exec.kill_switch.await_count == 1
+            assert guardian._kill_switch_triggered is True
 
     @pytest.mark.asyncio
     async def test_position_guardian_on_tick_emergency_kill_debounced(self):

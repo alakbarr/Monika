@@ -383,12 +383,22 @@ def test_websocket_agent_chat_disconnect_during_handshake_clean(client):
     """Verify client disconnecting during /ws/agent-chat handshake exits gracefully without ASGI exception."""
     with client.websocket_connect("/ws/agent-chat") as ws:
         ws.close(1000)
+    health_res = client.get("/api/v1/health")
+    assert health_res.status_code == 200
 
 
 def test_websocket_live_feed_disconnect_during_handshake_clean(client):
     """Verify client disconnecting during /ws/live-feed handshake exits gracefully without ASGI exception."""
+    from monika.interfaces.dashboard.routes.common import _active_websockets, _client_queues
+
+    before_count = len(_active_websockets)
+    before_queues = len(_client_queues)
     with client.websocket_connect("/ws/live-feed") as ws:
         ws.close(1000)
+    assert len(_active_websockets) <= before_count
+    assert len(_client_queues) <= before_queues
+    health_res = client.get("/api/v1/health")
+    assert health_res.status_code == 200
 
 
 def test_websocket_ticket_query_param_instant_auth(client):

@@ -100,24 +100,31 @@ class TestActivityLogger:
     @pytest.mark.asyncio
     async def test_category_shortcuts(self):
         logger = ActivityLogger()
-        with patch.object(logger, "log", new_callable=AsyncMock) as mock_log:
-            await logger.trading("test")
-            mock_log.assert_called_with("trading", "test", None, "system", session=None)
+        with patch.object(logger, "log", new_callable=AsyncMock, return_value=101) as mock_log:
+            r1 = await logger.trading("test")
+            assert r1 == 101
+            assert mock_log.await_args.args == ("trading", "test", None, "system")
 
-            await logger.analysis("test")
-            mock_log.assert_called_with("analysis", "test", None, "ai_agent", session=None)
+            r2 = await logger.analysis("test")
+            assert r2 == 101
+            assert mock_log.await_args.args == ("analysis", "test", None, "ai_agent")
 
-            await logger.risk("test")
-            mock_log.assert_called_with("risk", "test", None, "risk_gate", session=None)
+            r3 = await logger.risk("test")
+            assert r3 == 101
+            assert mock_log.await_args.args == ("risk", "test", None, "risk_gate")
 
-            await logger.system("test")
-            mock_log.assert_called_with("system", "test", None, "system", session=None)
+            r4 = await logger.system("test")
+            assert r4 == 101
+            assert mock_log.await_args.args == ("system", "test", None, "system")
 
-            await logger.scraping("test")
-            mock_log.assert_called_with("scraping", "test", None, "scraper", session=None)
+            r5 = await logger.scraping("test")
+            assert r5 == 101
+            assert mock_log.await_args.args == ("scraping", "test", None, "scraper")
 
-            await logger.telegram("test")
-            mock_log.assert_called_with("telegram", "test", None, "telegram", session=None)
+            r6 = await logger.telegram("test")
+            assert r6 == 101
+            assert mock_log.await_args.args == ("telegram", "test", None, "telegram")
+            assert mock_log.await_count == 6
 
     @pytest.mark.asyncio
     @patch("monika.infrastructure.database.db.get_session")

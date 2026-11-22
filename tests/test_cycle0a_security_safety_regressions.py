@@ -92,13 +92,16 @@ async def test_telegram_admin_commands_enforce_authorized_then_admin() -> None:
         unauth_bot = _DummyAdminGuardBot(authorized=False, admin=False)
         update, ctx = _make_tg_update()
         await getattr(unauth_bot, method_name)(update, ctx)
-        unauth_bot._reject_unauthorized.assert_awaited_once_with(update)
+        assert unauth_bot._reject_unauthorized.await_count == 1
+        assert unauth_bot._reject_non_admin.await_count == 0
+        assert update.message.reply_text.await_count == 0
 
         non_admin_bot = _DummyAdminGuardBot(authorized=True, admin=False)
         update2, ctx2 = _make_tg_update()
         await getattr(non_admin_bot, method_name)(update2, ctx2)
-        non_admin_bot._reject_non_admin.assert_awaited_once_with(update2)
-        non_admin_bot._reject_unauthorized.assert_not_awaited()
+        assert non_admin_bot._reject_non_admin.await_count == 1
+        assert non_admin_bot._reject_unauthorized.await_count == 0
+        assert update2.message.reply_text.await_count == 0
 
 
 def test_voice_safety_gate_fails_closed_without_explicit_strict() -> None:
@@ -204,7 +207,11 @@ async def test_cmd_close_floors_percentage_volume_and_rejects_below_min() -> Non
         await bot._cmd_close(update, ctx)
 
     # 0.03 * 0.5 = 0.015 -> floored to step 0.01 MUST be 0.01, NOT rounded up to 0.02
-    kb_spy.assert_called_once_with(1234, volume=0.01)
+    assert kb_spy.call_count == 1
+    assert kb_spy.call_args.args == (1234,)
+    assert kb_spy.call_args.kwargs == {"volume": 0.01}
+    assert update.message.reply_text.await_count == 1
+    assert "0.01" in str(update.message.reply_text.await_args.args[0])
 
     # Below volume_min case: 0.01 * 50% = 0.005 < 0.01 -> must reject fail-closed
     pos.volume = 0.01
@@ -217,7 +224,10 @@ async def test_cmd_close_floors_percentage_volume_and_rejects_below_min() -> Non
     ):
         await bot._cmd_close(update2, ctx2)
 
-    kb_spy2.assert_not_called()
+    assert kb_spy2.call_count == 0
+    assert update2.message.reply_text.await_count == 1
+    reject_msg = str(update2.message.reply_text.await_args.args[0]).lower()
+    assert "minimum" in reject_msg or "lot" in reject_msg
 
 
 @pytest.mark.asyncio
@@ -240,7 +250,8 @@ async def test_cmd_orders_uses_to_thread_and_cmd_run_tracks_task() -> None:
     ):
         await bot._cmd_orders(update, ctx)
 
-    assert mock_get_orders in to_thread_calls
+    assert any(getattr(fn, "__name__", "") == "get_broker_pending_orders" for fn in to_thread_calls)
+    assert mock_get_orders.call_count == 1
 
     started = asyncio.Event()
     release = asyncio.Event()

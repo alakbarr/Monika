@@ -1868,22 +1868,33 @@ Monika/
 │       │   ├── cli/
 │       │   │   ├── chat/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── command_actions.py
+│       │   │   │   ├── command_queries.py
 │       │   │   │   ├── commands.py
 │       │   │   │   ├── completer.py
 │       │   │   │   ├── prompt.py
 │       │   │   │   ├── renderer.py
 │       │   │   │   ├── session.py
+│       │   │   │   ├── session_artifacts.py
+│       │   │   │   ├── session_local.py
+│       │   │   │   ├── session_ws.py
 │       │   │   │   └── theme.py
 │       │   │   ├── commands/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── analysis_ctrl.py
 │       │   │   │   ├── auth_ctrl.py
+│       │   │   │   ├── auth_providers.py
 │       │   │   │   ├── benchmark_ctrl.py
 │       │   │   │   ├── config_ctrl.py
+│       │   │   │   ├── config_editor.py
 │       │   │   │   ├── daemon_ctrl.py
+│       │   │   │   ├── daemon_positions.py
+│       │   │   │   ├── daemon_runner.py
 │       │   │   │   ├── eval_ctrl.py
 │       │   │   │   ├── inspect_ctrl.py
-│       │   │   │   └── parser.py
+│       │   │   │   ├── parser.py
+│       │   │   │   ├── parser_analytics.py
+│       │   │   │   └── parser_ops.py
 │       │   │   ├── overlays/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── approval_modal.py
@@ -1902,6 +1913,15 @@ Monika/
 │       │   │   │   ├── trading.py
 │       │   │   │   └── upgrade.py
 │       │   │   ├── tui_app/
+│       │   │   │   ├── controllers/
+│       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── actions.py
+│       │   │   │   │   ├── data_sync.py
+│       │   │   │   │   ├── navigation.py
+│       │   │   │   │   ├── plugins_benchmark.py
+│       │   │   │   │   ├── state_store.py
+│       │   │   │   │   ├── table_updaters.py
+│       │   │   │   │   └── ws_client.py
 │       │   │   │   ├── mixins/
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   ├── actions.py
@@ -1916,10 +1936,19 @@ Monika/
 │       │   │   │   ├── entrypoints.py
 │       │   │   │   ├── market_formatters.py
 │       │   │   │   └── widgets.py
+│       │   │   ├── wizard/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── probes.py
+│       │   │   │   ├── runner.py
+│       │   │   │   ├── steps_broker_db.py
+│       │   │   │   ├── steps_llm_risk.py
+│       │   │   │   └── steps_paper_telegram.py
 │       │   │   ├── __init__.py
 │       │   │   ├── analysis_tree.py
 │       │   │   ├── busy_input.py
+│       │   │   ├── completion.py
 │       │   │   ├── context.py
+│       │   │   ├── dispatch.py
 │       │   │   ├── doctor.py
 │       │   │   ├── formatters.py
 │       │   │   ├── generated_tokens.py
@@ -1932,8 +1961,10 @@ Monika/
 │       │   │   ├── setup_wizard.py
 │       │   │   ├── sparklines.py
 │       │   │   ├── theme.py
+│       │   │   ├── theme_css.py
 │       │   │   ├── tui.py
 │       │   │   ├── tui_chat.py
+│       │   │   ├── tui_chat_ws.py
 │       │   │   └── width_budget.py
 │       │   ├── dashboard/
 │       │   │   ├── routes/
@@ -1946,15 +1977,26 @@ Monika/
 │       │   │   │   │   ├── overview.py
 │       │   │   │   │   ├── positions.py
 │       │   │   │   │   └── risk.py
+│       │   │   │   ├── ws/
+│       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── agent_chat.py
+│       │   │   │   │   ├── agent_chat_turn.py
+│       │   │   │   │   ├── common.py
+│       │   │   │   │   ├── live_feed.py
+│       │   │   │   │   ├── logs.py
+│       │   │   │   │   └── terminal_pty.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── backtest.py
 │       │   │   │   ├── benchmark.py
 │       │   │   │   ├── common.py
 │       │   │   │   ├── config.py
+│       │   │   │   ├── config_profiles.py
+│       │   │   │   ├── config_redaction.py
 │       │   │   │   ├── intelligence.py
 │       │   │   │   ├── mcp_server.py
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── observability.py
+│       │   │   │   ├── observability_graph.py
 │       │   │   │   ├── plugins.py
 │       │   │   │   ├── system.py
 │       │   │   │   ├── tokens.py
@@ -1974,19 +2016,43 @@ Monika/
 │       │   │   │   └── trading.py
 │       │   │   ├── __init__.py
 │       │   │   ├── api.py
+│       │   │   ├── middleware.py
 │       │   │   ├── rbac.py
 │       │   │   └── ws_ticket.py
 │       │   ├── gateway/
 │       │   │   ├── __init__.py
 │       │   │   ├── acp_server.py
+│       │   │   ├── agent_runtime.py
 │       │   │   ├── api_server.py
 │       │   │   ├── omnichannel_streamer.py
 │       │   │   ├── pairing.py
 │       │   │   ├── schemas.py
-│       │   │   └── webhook_ingress.py
+│       │   │   ├── webhook_ingress.py
+│       │   │   └── webhook_normalizer.py
 │       │   ├── telegram/
+│       │   │   ├── controllers/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── admin_ops.py
+│       │   │   │   ├── admin_plugins.py
+│       │   │   │   ├── admin_strategies.py
+│       │   │   │   ├── callback_dispatch.py
+│       │   │   │   ├── callback_execution.py
+│       │   │   │   ├── callback_plugins_models.py
+│       │   │   │   ├── common.py
+│       │   │   │   ├── lifecycle.py
+│       │   │   │   ├── market_charts.py
+│       │   │   │   ├── market_intel.py
+│       │   │   │   ├── media.py
+│       │   │   │   ├── media_vision.py
+│       │   │   │   ├── outbound.py
+│       │   │   │   ├── system_analytics.py
+│       │   │   │   ├── system_ops.py
+│       │   │   │   ├── trading_control.py
+│       │   │   │   ├── trading_orders.py
+│       │   │   │   └── trading_overrides.py
 │       │   │   ├── formatters/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── report_builders.py
 │       │   │   │   └── text_builders.py
 │       │   │   ├── handlers/
 │       │   │   │   ├── __init__.py
@@ -2001,11 +2067,14 @@ Monika/
 │       │   │   ├── bot.py
 │       │   │   ├── chat_agent.py
 │       │   │   ├── command_router.py
+│       │   │   ├── command_specs.py
 │       │   │   ├── fuzzy_router.py
 │       │   │   ├── message_formatter.py
+│       │   │   ├── message_slips.py
 │       │   │   ├── topic_manager.py
 │       │   │   ├── voice_handler.py
-│       │   │   └── voice_safety_gate.py
+│       │   │   ├── voice_safety_gate.py
+│       │   │   └── voice_transcribe.py
 │       │   ├── __init__.py
 │       │   └── runtime_wiring.py
 │       └── __init__.py
@@ -2020,39 +2089,117 @@ Monika/
 │   │   │   │   │   ├── ChartControlsToolbar.tsx
 │   │   │   │   │   ├── ChartHud.tsx
 │   │   │   │   │   ├── ChartStatusBar.tsx
-│   │   │   │   │   └── chartUtils.ts
+│   │   │   │   │   ├── chartUtils.ts
+│   │   │   │   │   ├── renderOscillatorPanes.ts
+│   │   │   │   │   ├── renderOverlaySeries.ts
+│   │   │   │   │   ├── renderPriceLines.ts
+│   │   │   │   │   └── useChartWorkspaceData.ts
 │   │   │   │   ├── indicator_studio/
 │   │   │   │   │   └── tabs/
 │   │   │   │   │       ├── ExecutionTab.tsx
 │   │   │   │   │       ├── OscillatorsTab.tsx
+│   │   │   │   │       ├── OverlaysSecondaryRows.tsx
 │   │   │   │   │       ├── OverlaysTab.tsx
 │   │   │   │   │       └── SmcTab.tsx
 │   │   │   │   ├── CandlestickChart.tsx
 │   │   │   │   ├── DecisionDistribution.tsx
 │   │   │   │   ├── EquityChart.tsx
 │   │   │   │   ├── FactorHeatmap.tsx
+│   │   │   │   ├── IndicatorStudioHeader.tsx
 │   │   │   │   ├── IndicatorStudioPopover.tsx
 │   │   │   │   ├── VixSparkline.tsx
 │   │   │   │   └── WinRateGauge.tsx
 │   │   │   ├── layout/
+│   │   │   │   ├── header/
+│   │   │   │   │   └── HeaderTelemetryAndModals.tsx
 │   │   │   │   ├── BreadcrumbBar.tsx
 │   │   │   │   ├── GlobalStatusBar.tsx
 │   │   │   │   ├── Header.tsx
 │   │   │   │   ├── MobileNavDrawer.tsx
-│   │   │   │   └── navigation.ts
+│   │   │   │   ├── navigation.ts
+│   │   │   │   └── OverviewDeskView.tsx
 │   │   │   ├── panels/
+│   │   │   │   ├── backtest/
+│   │   │   │   │   ├── BacktestLaunchAndRunsRow.tsx
+│   │   │   │   │   └── BacktestMetricsAndTradesView.tsx
+│   │   │   │   ├── benchmark/
+│   │   │   │   │   ├── BenchmarkComparisonTable.tsx
+│   │   │   │   │   ├── BenchmarkLeaderboardAndRuns.tsx
+│   │   │   │   │   └── BenchmarkTaskWizard.tsx
+│   │   │   │   ├── chat/
+│   │   │   │   │   ├── ChatApprovalCard.tsx
+│   │   │   │   │   └── chatApprovalHelpers.ts
+│   │   │   │   ├── cockpit/
+│   │   │   │   │   ├── CockpitTelemetryRibbon.tsx
+│   │   │   │   │   └── useCockpitEquity.ts
 │   │   │   │   ├── config/
 │   │   │   │   │   ├── ConfigDiffModal.tsx
-│   │   │   │   │   └── ConfigSection.tsx
+│   │   │   │   │   ├── ConfigEditorMasthead.tsx
+│   │   │   │   │   ├── ConfigParamConstants.ts
+│   │   │   │   │   ├── ConfigSection.tsx
+│   │   │   │   │   ├── RiskAndSchedulerSections.tsx
+│   │   │   │   │   ├── StrategyProfileGovernanceCard.tsx
+│   │   │   │   │   └── SymbolsLlmPaperRawSections.tsx
+│   │   │   │   ├── debates/
+│   │   │   │   │   └── DebateOutcomeCard.tsx
+│   │   │   │   ├── dossier/
+│   │   │   │   │   ├── DossierStagesView.tsx
+│   │   │   │   │   └── dossierStyles.ts
 │   │   │   │   ├── graph/
+│   │   │   │   │   ├── GraphCanvasSvg.tsx
 │   │   │   │   │   ├── GraphControls.tsx
 │   │   │   │   │   ├── GraphEdge.tsx
+│   │   │   │   │   ├── GraphHeaderToolbar.tsx
 │   │   │   │   │   ├── GraphInspector.tsx
 │   │   │   │   │   ├── GraphNode.tsx
+│   │   │   │   │   ├── GraphSteerModal.tsx
 │   │   │   │   │   └── graphUtils.ts
+│   │   │   │   ├── market_data/
+│   │   │   │   │   ├── FedWatchCotRow.tsx
+│   │   │   │   │   ├── MacroCalendarBiasRow.tsx
+│   │   │   │   │   ├── SentimentYieldsRow.tsx
+│   │   │   │   │   ├── TechnicalSmcCard.tsx
+│   │   │   │   │   └── WatchlistVixRow.tsx
+│   │   │   │   ├── memory/
+│   │   │   │   │   ├── MemoryLessonsAndPlaybooksView.tsx
+│   │   │   │   │   ├── MemoryReflectionsView.tsx
+│   │   │   │   │   └── MemorySearchResultsView.tsx
+│   │   │   │   ├── observability/
+│   │   │   │   │   ├── LineageTab.tsx
+│   │   │   │   │   ├── OverviewMetricsTab.tsx
+│   │   │   │   │   ├── TraceInspectorTab.tsx
+│   │   │   │   │   ├── TraceWaterfallTimeline.tsx
+│   │   │   │   │   ├── TrajectoriesTab.tsx
+│   │   │   │   │   └── types.ts
+│   │   │   │   ├── performance/
+│   │   │   │   │   ├── PaperGraduationCard.tsx
+│   │   │   │   │   └── PerformanceBySymbolTable.tsx
+│   │   │   │   ├── plugins/
+│   │   │   │   │   ├── InstalledPluginsView.tsx
+│   │   │   │   │   └── MarketplaceAndPipViews.tsx
+│   │   │   │   ├── positions/
+│   │   │   │   │   ├── PositionModals.tsx
+│   │   │   │   │   └── PositionRow.tsx
+│   │   │   │   ├── risk/
+│   │   │   │   │   ├── RiskProtocolsAndGuardianRow.tsx
+│   │   │   │   │   └── RiskScorecardAndMatrixRow.tsx
+│   │   │   │   ├── sessions/
+│   │   │   │   │   └── SessionTranscriptPane.tsx
+│   │   │   │   ├── signals/
+│   │   │   │   │   ├── ConditionalTriggersCard.tsx
+│   │   │   │   │   ├── Mt5SignalsHistoryCard.tsx
+│   │   │   │   │   ├── OrderAuditTrailCard.tsx
+│   │   │   │   │   └── signalConditionParser.ts
+│   │   │   │   ├── skills/
+│   │   │   │   │   └── SkillCatalogAndModals.tsx
+│   │   │   │   ├── system/
+│   │   │   │   │   ├── LiveLogsViewerCard.tsx
+│   │   │   │   │   └── SystemQualityAndTelemetryCards.tsx
 │   │   │   │   ├── tokens/
 │   │   │   │   │   ├── TokenCharts.tsx
-│   │   │   │   │   └── TokenRoleTable.tsx
+│   │   │   │   │   ├── TokenRecentStreamCard.tsx
+│   │   │   │   │   ├── TokenRoleTable.tsx
+│   │   │   │   │   └── TokenSummaryCardsRow.tsx
 │   │   │   │   ├── ActivityFeed.tsx
 │   │   │   │   ├── AgentChatPanel.tsx
 │   │   │   │   ├── AnalysisGrid.tsx
@@ -2064,6 +2211,7 @@ Monika/
 │   │   │   │   ├── DecisionDossierModal.tsx
 │   │   │   │   ├── EdgeMetricsPanel.tsx
 │   │   │   │   ├── GraphVisualizerPanel.tsx
+│   │   │   │   ├── MacroBriefPanel.tsx
 │   │   │   │   ├── MarketDataPanel.tsx
 │   │   │   │   ├── MemoryBrowserPanel.tsx
 │   │   │   │   ├── ObservabilityPanel.tsx
@@ -2092,11 +2240,13 @@ Monika/
 │   │   │       ├── Icons.tsx
 │   │   │       ├── KeyboardShortcutsPanel.tsx
 │   │   │       ├── ManualOrderDrawer.tsx
+│   │   │       ├── ManualOrderRiskPreviewCard.tsx
 │   │   │       ├── MarkdownRenderer.tsx
 │   │   │       ├── MonikaInfiniteIcon.tsx
 │   │   │       ├── SegmentedProgressBar.tsx
 │   │   │       ├── Skeleton.tsx
 │   │   │       ├── StatusIndicator.tsx
+│   │   │       ├── StructuredThesisView.tsx
 │   │   │       ├── ThemeToggle.tsx
 │   │   │       ├── TypewriterButton.tsx
 │   │   │       ├── VuMeter.tsx
@@ -2110,11 +2260,14 @@ Monika/
 │   │   │   └── useWebSocket.ts
 │   │   ├── lib/
 │   │   │   ├── api.ts
+│   │   │   ├── apiClient.ts
+│   │   │   ├── apiCore.ts
 │   │   │   ├── chartWorkspaceHelpers.ts
 │   │   │   ├── editorialFormatters.ts
 │   │   │   ├── formatters.ts
 │   │   │   └── soundEffects.ts
 │   │   ├── store/
+│   │   │   ├── chartConfigStoreHelpers.ts
 │   │   │   └── dashboardStore.ts
 │   │   ├── theme/
 │   │   │   ├── generated-tokens.css
@@ -3428,4 +3581,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 317 | **Total Tracked Files**: 3081
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3212

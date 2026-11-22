@@ -130,8 +130,12 @@ async def test_cli_cmd_kill_non_interactive_guard():
         patch("monika.interfaces.cli.main.init_db") as mock_init_db,
     ):
         # Non-interactive without --yes must return without killing
-        await _cmd_kill(args)
-        mock_init_db.assert_not_called()
+        rc = await _cmd_kill(args)
+        assert rc != 0 or rc is None
+        assert mock_init_db.call_count == 0
+        from monika.application.agent.estop import is_estop_active
+
+        assert is_estop_active() is False
 
 
 # ==============================================================================

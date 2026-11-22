@@ -368,7 +368,10 @@ class TestVoiceMemoTranscription:
         update.message.voice = MagicMock()
 
         await vh.handle_voice(update, MagicMock())
-        mock_bot._reject_unauthorized.assert_called_once_with(update)
+        assert mock_bot._reject_unauthorized.await_count == 1
+        assert mock_bot._reject_unauthorized.await_args.args == (update,)
+        assert update.message.reply_text.call_count == 0
+        assert update.message.voice.get_file.call_count == 0
 
     @pytest.mark.asyncio
     async def test_voice_handler_download_transcribe_and_dispatch(self):

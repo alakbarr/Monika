@@ -359,29 +359,25 @@ async def test_cli_subcommand_sessions(capsys):
     from monika.interfaces.cli.main import _cmd_sessions
 
     args = parse_args(["sessions", "--source", "all"])
+    rows = [
+        {
+            "session_id": "dash:admin",
+            "source": "dashboard",
+            "message_count": 10,
+            "last_active": "2026-11-22T01:00:00",
+            "last_message": "Recent message test",
+        }
+    ]
 
-    mock_session = create_mock_async_session()
-    mock_row = MagicMock()
-    mock_row.telegram_user_id = "dash:admin"
-    mock_row.message_count = 10
-    mock_row.last_active = None
-
-    mock_res1 = MagicMock()
-    mock_res1.all.return_value = [mock_row]
-
-    mock_res2 = MagicMock()
-    mock_res2.first.return_value = ("Recent message test",)
-
-    mock_session.execute.side_effect = [mock_res1, mock_res2]
-
-    with (
-        patch("monika.interfaces.cli.main.init_db", AsyncMock()),
-        patch("monika.interfaces.cli.main.get_session") as mock_get_sess,
-    ):
-        mock_get_sess.return_value.__aenter__.return_value = mock_session
+    with patch(
+        "monika.application.services.cli_runtime_service.CliRuntimeService.get_cli_sessions",
+        AsyncMock(return_value=rows),
+    ) as mock_get_sessions:
         await _cmd_sessions(args)
 
     captured = capsys.readouterr().out
+    assert mock_get_sessions.await_args is not None
+    assert mock_get_sessions.await_args.kwargs["source"] == "all"
     assert "Conversation Sessions" in captured
     assert "dash:admin" in captured
 
@@ -392,27 +388,25 @@ async def test_cli_subcommand_logs(capsys):
     from monika.interfaces.cli.main import _cmd_logs
 
     args = parse_args(["logs", "-n", "5"])
+    items = [
+        {
+            "id": 1,
+            "timestamp": "2026-11-22T01:00:00",
+            "category": "trade",
+            "actor": "guardian",
+            "description": "Trailing stop modified for EURUSD",
+        }
+    ]
 
-    mock_log = MagicMock()
-    mock_log.id = 1
-    mock_log.timestamp = None
-    mock_log.category = "trade"
-    mock_log.actor = "guardian"
-    mock_log.description = "Trailing stop modified for EURUSD"
-
-    mock_session = create_mock_async_session()
-    mock_res = MagicMock()
-    mock_res.scalars.return_value.all.return_value = [mock_log]
-    mock_session.execute.return_value = mock_res
-
-    with (
-        patch("monika.interfaces.cli.main.init_db", AsyncMock()),
-        patch("monika.interfaces.cli.main.get_session") as mock_get_sess,
-    ):
-        mock_get_sess.return_value.__aenter__.return_value = mock_session
+    with patch(
+        "monika.application.services.cli_runtime_service.CliRuntimeService.get_cli_logs",
+        AsyncMock(return_value=items),
+    ) as mock_get_logs:
         await _cmd_logs(args)
 
     captured = capsys.readouterr().out
+    assert mock_get_logs.await_args is not None
+    assert mock_get_logs.await_args.kwargs["lines"] == 5
     assert "TRADE" in captured
     assert "guardian" in captured
     assert "Trailing stop" in captured
@@ -541,28 +535,25 @@ async def test_cli_subcommand_sessions_source_cli(capsys):
     from monika.interfaces.cli.main import _cmd_sessions
 
     args = parse_args(["sessions", "--source", "cli"])
+    rows = [
+        {
+            "session_id": "cli:tui_user",
+            "source": "cli",
+            "message_count": 5,
+            "last_active": "2026-11-22T01:00:00",
+            "last_message": "Hello from CLI",
+        }
+    ]
 
-    mock_session = create_mock_async_session()
-    mock_row = MagicMock()
-    mock_row.telegram_user_id = "cli:tui_user"
-    mock_row.message_count = 5
-    mock_row.last_active = None
-
-    mock_res1 = MagicMock()
-    mock_res1.all.return_value = [mock_row]
-    mock_res2 = MagicMock()
-    mock_res2.first.return_value = ("Hello from CLI",)
-
-    mock_session.execute.side_effect = [mock_res1, mock_res2]
-
-    with (
-        patch("monika.interfaces.cli.main.init_db", AsyncMock()),
-        patch("monika.interfaces.cli.main.get_session") as mock_get_sess,
-    ):
-        mock_get_sess.return_value.__aenter__.return_value = mock_session
+    with patch(
+        "monika.application.services.cli_runtime_service.CliRuntimeService.get_cli_sessions",
+        AsyncMock(return_value=rows),
+    ) as mock_get_sessions:
         await _cmd_sessions(args)
 
     captured = capsys.readouterr().out
+    assert mock_get_sessions.await_args is not None
+    assert mock_get_sessions.await_args.kwargs["source"] == "cli"
     assert "Conversation Sessions" in captured
     assert "cli:tui_user" in captured
     assert "CLI" in captured
@@ -574,28 +565,25 @@ async def test_cli_subcommand_sessions_source_telegram(capsys):
     from monika.interfaces.cli.main import _cmd_sessions
 
     args = parse_args(["sessions", "--source", "telegram"])
+    rows = [
+        {
+            "session_id": "123456789",
+            "source": "telegram",
+            "message_count": 12,
+            "last_active": "2026-11-22T01:00:00",
+            "last_message": "Telegram message",
+        }
+    ]
 
-    mock_session = create_mock_async_session()
-    mock_row = MagicMock()
-    mock_row.telegram_user_id = "123456789"
-    mock_row.message_count = 12
-    mock_row.last_active = None
-
-    mock_res1 = MagicMock()
-    mock_res1.all.return_value = [mock_row]
-    mock_res2 = MagicMock()
-    mock_res2.first.return_value = ("Telegram message",)
-
-    mock_session.execute.side_effect = [mock_res1, mock_res2]
-
-    with (
-        patch("monika.interfaces.cli.main.init_db", AsyncMock()),
-        patch("monika.interfaces.cli.main.get_session") as mock_get_sess,
-    ):
-        mock_get_sess.return_value.__aenter__.return_value = mock_session
+    with patch(
+        "monika.application.services.cli_runtime_service.CliRuntimeService.get_cli_sessions",
+        AsyncMock(return_value=rows),
+    ) as mock_get_sessions:
         await _cmd_sessions(args)
 
     captured = capsys.readouterr().out
+    assert mock_get_sessions.await_args is not None
+    assert mock_get_sessions.await_args.kwargs["source"] == "telegram"
     assert "Conversation Sessions" in captured
     assert "123456789" in captured
 
@@ -606,27 +594,26 @@ async def test_cli_subcommand_logs_with_severity(capsys):
     from monika.interfaces.cli.main import _cmd_logs
 
     args = parse_args(["logs", "-n", "10", "--level", "error"])
+    items = [
+        {
+            "id": 42,
+            "timestamp": "2026-11-22T01:00:00",
+            "category": "error",
+            "actor": "circuit_breaker",
+            "description": "Critical threshold exceeded",
+        }
+    ]
 
-    mock_log = MagicMock()
-    mock_log.id = 42
-    mock_log.timestamp = None
-    mock_log.category = "error"
-    mock_log.actor = "circuit_breaker"
-    mock_log.description = "Critical threshold exceeded"
-
-    mock_session = create_mock_async_session()
-    mock_res = MagicMock()
-    mock_res.scalars.return_value.all.return_value = [mock_log]
-    mock_session.execute.return_value = mock_res
-
-    with (
-        patch("monika.interfaces.cli.main.init_db", AsyncMock()),
-        patch("monika.interfaces.cli.main.get_session") as mock_get_sess,
-    ):
-        mock_get_sess.return_value.__aenter__.return_value = mock_session
+    with patch(
+        "monika.application.services.cli_runtime_service.CliRuntimeService.get_cli_logs",
+        AsyncMock(return_value=items),
+    ) as mock_get_logs:
         await _cmd_logs(args)
 
     captured = capsys.readouterr().out
+    assert mock_get_logs.await_args is not None
+    assert mock_get_logs.await_args.kwargs["severity"] == "error"
+    assert mock_get_logs.await_args.kwargs["lines"] == 10
     assert "ERROR" in captured
     assert "circuit_breaker" in captured
 
@@ -638,15 +625,18 @@ async def test_cli_subcommand_chat_invocation():
 
     args = parse_args(["chat", "--model", "fast", "--offline", "--session-id", "sess_abc"])
 
-    with patch("monika.interfaces.cli.tui_chat.run_cli_chat", AsyncMock()) as mock_run:
-        await _cmd_chat(args)
-        mock_run.assert_awaited_once_with(
-            api_url="http://127.0.0.1:8000",
-            api_key=None,
-            session_id="sess_abc",
-            offline=True,
-            model="fast",
-        )
+    with patch("monika.interfaces.cli.tui_chat.run_cli_chat", AsyncMock(return_value=None)) as mock_run:
+        res = await _cmd_chat(args)
+        assert res == 0
+        assert mock_run.await_count == 1
+        assert mock_run.await_args is not None
+        assert mock_run.await_args.kwargs == {
+            "api_url": "http://127.0.0.1:8000",
+            "api_key": None,
+            "session_id": "sess_abc",
+            "offline": True,
+            "model": "fast",
+        }
 
 
 @pytest.mark.asyncio
@@ -799,7 +789,11 @@ async def test_run_cli_chat_fallback_on_ws_disconnect(capsys):
         # Run with offline=True to trigger local engine directly
         await run_cli_chat(offline=True)
 
-    mock_agent.handle.assert_awaited_once_with("Test message")
+    captured = capsys.readouterr().out
+    assert mock_agent.handle.await_count == 1
+    assert mock_agent.handle.await_args is not None
+    assert mock_agent.handle.await_args.args == ("Test message",)
+    assert "Fallback response from local agent" in captured
 
 
 def test_is_ws_alive():
@@ -871,8 +865,12 @@ async def test_tui_chat_auto_reconnect_on_stale_ws():
 
         await chat_screen._run_ws_turn("Halo Monika")
 
-        mock_conn.assert_awaited_once()
-        fresh_ws.send_json.assert_awaited_once_with({"type": "message", "text": "Halo Monika"})
+        assert chat_screen._ws is fresh_ws
+        assert mock_conn.await_count == 1
+        assert fresh_ws.send_json.await_args is not None
+        assert fresh_ws.send_json.await_args.args == ({"type": "message", "text": "Halo Monika"},)
+        written_text = " ".join(str(c.args[0]) for c in mock_log.write.call_args_list if c.args)
+        assert "OK reply" in written_text
 
 
 @pytest.mark.asyncio
@@ -892,7 +890,10 @@ async def test_tui_chat_fallback_to_local_on_ws_error():
 
         await chat_screen._run_ws_turn("Test fallback")
 
-        mock_local.assert_awaited_once_with("Test fallback")
+        assert chat_screen._ws is None
+        assert mock_local.await_count == 1
+        assert mock_local.await_args is not None
+        assert mock_local.await_args.args == ("Test fallback",)
 
 
 @pytest.mark.asyncio
@@ -914,8 +915,10 @@ async def test_tui_chat_action_interrupt_via_ws():
         mock_query.return_value = mock_log
         await chat_screen.action_interrupt()
 
-        mock_ws.send_json.assert_awaited_once_with({"type": "interrupt"})
-        mock_log.write.assert_called()
+        assert mock_ws.send_json.await_args is not None
+        assert mock_ws.send_json.await_args.args == ({"type": "interrupt"},)
+        assert mock_log.write.call_count >= 1
+        assert "interrupt" in str(mock_log.write.call_args[0][0]).lower()
 
 
 @pytest.mark.asyncio
@@ -933,8 +936,10 @@ async def test_tui_chat_action_interrupt_local_fallback():
         mock_query.return_value = mock_log
         await chat_screen.action_interrupt()
 
-        mock_agent.interrupt.assert_called_once_with("Turn interrupted by user.")
-        mock_log.write.assert_called()
+        assert mock_agent.interrupt.call_args is not None
+        assert mock_agent.interrupt.call_args.args == ("Turn interrupted by user.",)
+        assert mock_log.write.call_count >= 1
+        assert "interrupt" in str(mock_log.write.call_args[0][0]).lower()
 
 
 @pytest.mark.asyncio
@@ -1113,8 +1118,10 @@ async def test_cmd_stop_when_no_daemon(monkeypatch):
 
     args = MagicMock()
     args.force = False
-    await _cmd_stop(args)
-    mock_console.print.assert_called()
+    rc = await _cmd_stop(args)
+    assert rc == 0
+    assert mock_console.print.call_count >= 1
+    assert "No active Monika daemon" in str(mock_console.print.call_args[0][0])
 
 
 @pytest.mark.asyncio

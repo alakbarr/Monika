@@ -82,7 +82,7 @@ def test_token_budget_records_prometheus_metrics():
 
 
 @pytest.mark.asyncio
-async def test_telegram_bot_error_handler_handles_conflict():
+async def test_telegram_bot_error_handler_handles_conflict(caplog):
     """Verify TelegramBot error handler handles Conflict error with backoff without raising."""
     from monika.interfaces.telegram.bot import TelegramBot
     from telegram.error import Conflict
@@ -91,6 +91,9 @@ async def test_telegram_bot_error_handler_handles_conflict():
     mock_context = MagicMock()
     mock_context.error = Conflict("Terminated by other getUpdates request")
 
-    with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+    with caplog.at_level("WARNING"), patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
         await bot._on_telegram_error(update=None, context=mock_context)
-        mock_sleep.assert_awaited_once_with(15.0)
+        assert mock_sleep.await_count == 1
+        assert mock_sleep.await_args is not None
+        assert mock_sleep.await_args.args == (15.0,)
+        assert "Conflict detected" in caplog.text

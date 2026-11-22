@@ -238,7 +238,9 @@ async def test_cost_tracker_nested_config_reading():
     with patch("monika.infrastructure.database.cost_tracker.get_default_notifier", return_value=mock_notifier):
         # 240 / 250 = 96% -> should trigger budget exceeded alert
         await CostTracker._check_budget(mock_session, history=[], latest_cost=1.0, settings=settings)
-        mock_notifier.send_critical.assert_awaited_once()
+        assert mock_notifier.send_critical.await_count == 1
+        alert_msg = str(mock_notifier.send_critical.await_args.args[0])
+        assert "240" in alert_msg or "96" in alert_msg or "budget" in alert_msg.lower()
 
 
 # ==============================================================================

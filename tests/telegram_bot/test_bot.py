@@ -72,8 +72,10 @@ class TestTelegramBot:
                 pass
 
         await run_and_cancel()
-        mock_app.start.assert_called_once()
-        mock_app.updater.start_polling.assert_called_once()
+        assert bot._app is mock_app
+        assert bot.is_running is False
+        assert mock_app.start.await_count == 1
+        assert mock_app.updater.start_polling.await_count == 1
 
     @pytest.mark.asyncio
     async def test_send_notification(self):
@@ -173,10 +175,14 @@ class TestTelegramBot:
         ctx.args = ["maintenance", "-y"]
 
         await bot._cmd_pause(update, ctx)
-        mock_risk_gate.pause_trading.assert_called_once()
+        assert mock_risk_gate.pause_trading.await_count == 1
+        pause_reply = str(update.message.reply_text.call_args_list[0].args[0])
+        assert "PAUSED" in pause_reply or "JEDA" in pause_reply or "maintenance" in pause_reply
 
         await bot._cmd_resume(update, ctx)
-        mock_risk_gate.resume_trading.assert_called_once()
+        assert mock_risk_gate.resume_trading.await_count == 1
+        resume_reply = str(update.message.reply_text.call_args_list[-1].args[0])
+        assert "RESUMED" in resume_reply
 
     @pytest.mark.asyncio
     async def test_cmd_kill_close_run_backtest(self):
@@ -245,7 +251,8 @@ class TestTelegramBot:
         # Test cancel
         update.callback_query.data = "cancel"
         await bot._handle_callback(update, MagicMock())
-        update.callback_query.edit_message_text.assert_called_with("[GAGAL] Dibatalkan.")
+        assert update.callback_query.edit_message_text.await_args is not None
+        assert update.callback_query.edit_message_text.await_args.args[0] == "[GAGAL] Dibatalkan."
 
         # Test confirm
         update.callback_query.data = "confirm:1"
@@ -256,13 +263,14 @@ class TestTelegramBot:
         mock_agent._pending_actions = {"1": MagicMock()}
         bot._chat_agents[123] = mock_agent
         await bot._handle_callback(update, MagicMock())
-        update.callback_query.edit_message_text.assert_called_with("Success")
+        assert update.callback_query.edit_message_text.await_args.args[0] == "Success"
 
         # Test allow_session
         update.callback_query.data = "allow_session:1"
         await bot._handle_callback(update, MagicMock())
-        mock_agent.approve_for_session.assert_called_once_with("1")
-        update.callback_query.edit_message_text.assert_called_with("Session approved")
+        assert mock_agent.approve_for_session.await_args.args == ("1",)
+        assert update.callback_query.edit_message_text.await_args.args[0] == "Session approved"
+        assert update.callback_query.answer.await_count == 3
 
     def test_chunk_text(self):
         bot = TelegramBot({})

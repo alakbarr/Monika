@@ -138,7 +138,12 @@ async def cmd_run(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
         return
     await update.message.reply_text("[SINKRONISASI] Menjalankan siklus analisis manual...")
     if bot.cycle_scheduler:
-        track_task(bot, asyncio.create_task(run_cycle_and_notify(bot, update)))
+        coro = (
+            bot._run_cycle_and_notify(update)
+            if hasattr(bot, "_run_cycle_and_notify")
+            else run_cycle_and_notify(bot, update)
+        )
+        track_task(bot, asyncio.create_task(coro))
     else:
         await update.message.reply_text("[PERINGATAN] Scheduler tidak terhubung.")
 

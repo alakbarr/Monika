@@ -308,6 +308,14 @@ class DashboardTradingService:
         from monika.application.services.trading_service import TradingService
         from monika.infrastructure.database.repositories import PositionRepository
 
+        norm_filter = (filter_type or "all").strip().lower()
+        norm_filter = {"profit": "profit_only", "loss": "loss_only"}.get(norm_filter, norm_filter)
+        if norm_filter not in ("all", "profit_only", "loss_only"):
+            return 422, {
+                "status": "validation_error",
+                "message": f"Invalid filter_type '{filter_type}'. Expected 'all', 'profit_only', or 'loss_only'.",
+            }
+
         factory = session_factory or _default_session_factory()
         target_tickets = list(tickets or [])
         if not target_tickets:
@@ -317,7 +325,7 @@ class DashboardTradingService:
                 )
                 live_quotes: Dict[str, dict] = {}
                 if (
-                    filter_type in ("profit_only", "loss_only")
+                    norm_filter in ("profit_only", "loss_only")
                     and mt5_client
                     and hasattr(mt5_client, "get_current_price")
                 ):
@@ -342,13 +350,13 @@ class DashboardTradingService:
                             return (float(px) - float(entry)) if is_buy else (float(entry) - float(px))
                     return None
 
-                if filter_type == "profit_only":
+                if norm_filter == "profit_only":
                     open_positions = [
                         p
                         for p in open_positions
                         if (_resolve_pos_pnl(p) or 0.0) > 0.0 and _resolve_pos_pnl(p) is not None
                     ]
-                elif filter_type == "loss_only":
+                elif norm_filter == "loss_only":
                     open_positions = [
                         p
                         for p in open_positions

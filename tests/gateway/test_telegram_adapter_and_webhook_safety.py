@@ -90,8 +90,12 @@ async def test_agent_notifier_send_routes_chat_id():
     notifier._get_delivery_ledger = lambda: fake_ledger
 
     await notifier._send("Trade alert test")
-    fake_bot.send_message.assert_awaited_once()
-    fake_ledger.mark_delivered.assert_awaited_once()
+    assert fake_bot.send_message.await_count == 1
+    sent_kwargs = fake_bot.send_message.await_args.kwargs
+    assert sent_kwargs["chat_id"] == "987654"
+    assert "Trade alert test" in sent_kwargs["text"]
+    assert fake_ledger.register_intent.await_count == 1
+    assert fake_ledger.mark_delivered.await_count == 1
 
 
 def test_command_registry_admin_permissions():
