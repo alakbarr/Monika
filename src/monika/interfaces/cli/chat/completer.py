@@ -26,7 +26,11 @@ SLASH_COMMANDS: List[Tuple[str, str, List[str]]] = [
     ("/research", "Ask with Tier 4 Macro Research model", []),
     ("/status", "Display live system status, flags, and MT5 indicators inline", []),
     ("/positions", "List all active open real & paper positions inline", []),
-    ("/theme", "Switch color palette theme", ["retro_vintage", "modern_dark", "high_contrast", "daylight"]),
+    (
+        "/theme",
+        "Switch color palette theme",
+        ["obsidian", "swiss_precision_v5", "alabaster", "high_contrast", "no_color", "light", "retro_vintage"],
+    ),
     ("/mode", "Inspect or switch trading execution mode", ["paper", "live"]),
     ("/close", "Close specific position ticket, all positions, or symbol", ["all"]),
     ("/be", "Move stop loss to breakeven for ticket or all positions", ["all"]),

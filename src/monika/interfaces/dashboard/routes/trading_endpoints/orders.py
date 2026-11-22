@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from datetime import datetime, timezone
@@ -65,7 +66,7 @@ async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Requ
         try:
             from monika.core.config.settings import load_settings
 
-            settings = load_settings()
+            settings = await asyncio.to_thread(load_settings)
         except Exception:
             settings = {}
 
@@ -126,7 +127,7 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
         try:
             from monika.core.config.settings import load_settings
 
-            settings = load_settings()
+            settings = await asyncio.to_thread(load_settings)
         except Exception:
             settings = {}
 

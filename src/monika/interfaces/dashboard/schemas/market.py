@@ -134,6 +134,7 @@ class MarketCandlesResponse(BaseSchema):
     timeframe: str
     count: int = 0
     candles: List[OhlcvCandleItem] = Field(default_factory=list)
+    status: Optional[str] = None
     source: Optional[str] = None
     is_synthetic: Optional[bool] = None
     spread: Optional[float] = None

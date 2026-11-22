@@ -5781,6 +5781,17 @@
             ],
             "title": "Spread"
           },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
           "symbol": {
             "title": "Symbol",
             "type": "string"
@@ -13608,7 +13619,7 @@
         ]
       },
       "post": {
-        "description": "Record operator feedback for a trading cycle and append it to the cryptographic cycle log.",
+        "description": "Record operator feedback for a trading cycle and append it to cryptographic cycle log.",
         "operationId": "submit_cycle_operator_feedback_api_v1_observability_cycles__cycle_id__feedback_post",
         "parameters": [
           {
@@ -13662,7 +13673,7 @@
     },
     "/api/v1/observability/cycles/{cycle_id}/lineage": {
       "get": {
-        "description": "Retrieve decision lineage and SHA-256 chain integrity for a trading cycle from TradingCycleEventLog.",
+        "description": "Retrieve decision lineage and SHA-256 chain integrity for a trading cycle.",
         "operationId": "get_cycle_decision_lineage_api_v1_observability_cycles__cycle_id__lineage_get",
         "parameters": [
           {
@@ -13783,7 +13794,7 @@
     },
     "/api/v1/observability/graph-state": {
       "get": {
-        "description": "Retrieve topology, execution status, latencies, tokens, and payloads\nfor the LangGraph multi-agent pipeline visualizer.",
+        "description": "Retrieve topology, execution status, latencies, tokens, and payloads for pipeline visualizer.",
         "operationId": "get_graph_state_api_v1_observability_graph_state_get",
         "parameters": [
           {
@@ -13854,7 +13865,7 @@
     },
     "/api/v1/observability/playbook-tree": {
       "get": {
-        "description": "Visualisasi grafik pohon turunan playbook dari MicroPlaybookCompiler.\nMenggabungkan playbook di database (PlaybookRuleAttribution) dan file sistem (skills/trading/playbooks/).",
+        "description": "Retrieve Playbook lineage tree combining DB rules and playbook markdown files.",
         "operationId": "get_playbook_tree_api_v1_observability_playbook_tree_get",
         "responses": {
           "200": {
@@ -13877,7 +13888,7 @@
     },
     "/api/v1/observability/prompt-cache-metrics": {
       "get": {
-        "description": "Grafik metrik prompt cache hit rate vs miss rate per siklus.\nMengambil data dari TokenUsageLog.",
+        "description": "Retrieve prompt cache hit vs miss rate per cycle.",
         "operationId": "get_prompt_cache_metrics_api_v1_observability_prompt_cache_metrics_get",
         "parameters": [
           {
@@ -13924,7 +13935,7 @@
     },
     "/api/v1/observability/tool-latencies": {
       "get": {
-        "description": "Histogram dan distribusi latensi eksekusi tool handler.\nMengambil data dari global_trace_store spans dengan kind='tool'.",
+        "description": "Retrieve latency distribution histograms for tool calls.",
         "operationId": "get_tool_latencies_api_v1_observability_tool_latencies_get",
         "responses": {
           "200": {
@@ -16203,7 +16214,7 @@
     },
     "/api/v1/webhooks/tradingview": {
       "post": {
-        "description": "Ingress point for TradingView Webhook Alerts.\nVerifies raw-body HMAC signature, timestamp, and durable SQLite nonce BEFORE normalization.",
+        "description": "TradingView webhook ingress with raw-body HMAC signature, timestamp & nonce checks.",
         "operationId": "tradingview_webhook_api_v1_webhooks_tradingview_post",
         "responses": {
           "200": {
@@ -16269,7 +16280,7 @@
     },
     "/v1/chat/completions": {
       "post": {
-        "description": "OpenAI-compatible Chat Completions endpoint.\nSupports both standard JSON and Server-Sent Events (SSE) streaming.",
+        "description": "OpenAI-compatible Chat Completions endpoint supporting JSON and SSE streaming.",
         "operationId": "chat_completions_v1_chat_completions_post",
         "requestBody": {
           "content": {
@@ -16377,7 +16388,7 @@
     },
     "/webhooks/tradingview": {
       "post": {
-        "description": "Ingress point for TradingView Webhook Alerts.\nVerifies raw-body HMAC signature, timestamp, and durable SQLite nonce BEFORE normalization.",
+        "description": "TradingView webhook ingress with raw-body HMAC signature, timestamp & nonce checks.",
         "operationId": "tradingview_webhook_webhooks_tradingview_post",
         "responses": {
           "200": {

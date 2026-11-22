@@ -14987,6 +14987,8 @@
 - **Classes**:
   - `class CliMainProxy`: Transparent proxy for CLI command modules to access runtime context.
 - **Top-Level Functions**:
+  - `load_all_config() -> Any`
+  - `load_settings() -> Any`
   - `async init_db() -> None`
   - `async close_db() -> None`
   - `get_session() -> Any`
@@ -15091,15 +15093,6 @@
 
 #### `setup_wizard.py` - *File: cli/setup_wizard.py*
 - **Path**: [`src/monika/interfaces/cli/setup_wizard.py`](src/monika/interfaces/cli/setup_wizard.py)
-- **Classes**:
-  - `class SetupWizard`: Guided terminal configuration wizard with live broker handshake and atomic persistence.
-    - `__init__(settings_path: Optional[str])`
-    - `detect_mt5_path() -> Optional[str]` - *Automatically find standard MetaTrader 5 terminal64.exe on host system.*
-    - `detect_9router_status() -> Dict[str, Any]` - *Check if Node.js/npx and 9router AI Gateway are available on the system.*
-    - `get_missing_setup_items() -> Dict[str, bool]` - *Detects missing environment or critical configuration items.*
-    - `run_wizard(section: str, quick: bool) -> bool`
-- **Top-Level Functions**:
-  - `clean_terminal_input(val: str) -> str`: Strip bracketed paste escape sequences and surrounding whitespace.
 
 #### `sparklines.py` - *Terminal charting utilities for Monika AI Trading Agent.*
 - **Path**: [`src/monika/interfaces/cli/sparklines.py`](src/monika/interfaces/cli/sparklines.py)
@@ -15124,10 +15117,8 @@
   - `stamp_warn(text: str) -> str`
   - `stamp_info(text: str) -> str`
   - `stamp_exec(text: str) -> str`
-  - `build_tui_css(theme: Optional[ThemePack]) -> str`: Generate theme-aware CSS for Textual TUI dashboard (Monika Swiss Precision).
   - `get_textual_css(theme_name: Optional[str]) -> str`: Return theme-aware Textual CSS for given theme name or active theme (UX-040, UX-075).
-  - `build_chat_css(theme: Optional[ThemePack]) -> str`: Generate theme-aware CSS for Textual chat screen.
-  - `persist_theme_to_settings(theme_name: str, config_path: Optional[str]) -> bool`: Persist the selected theme name into settings.yaml under ui.theme (Q3).
+  - `persist_theme_to_settings(theme_name: str, config_path: Optional[str]) -> bool`: Atomically persist the selected theme name into settings.yaml under ui.theme (comment-preserving).
 
 #### `tui.py` - *Rich Terminal Dashboard (TUI) for Monika AI Trading Agent built using Textual.*
 - **Path**: [`src/monika/interfaces/cli/tui.py`](src/monika/interfaces/cli/tui.py)
@@ -15260,7 +15251,7 @@
   - `handle_auth_command(args) -> int`: Entrypoint dispatcher for 'monika auth' subcommands.
   - `show_auth_status() -> int`: Display comprehensive status table for all supported subscription & OAuth providers.
   - `login_provider(provider: Optional[str], api_key: Optional[str], no_input: bool) -> int`: Authenticate with a specific subscription provider.
-  - `logout_provider(provider: Optional[str]) -> int`: Remove OAuth tokens or purge legacy Antigravity vault records for a provider.
+  - `logout_provider(provider: Optional[str]) -> int`
 
 #### `benchmark_ctrl.py` - *Benchmark Suite and Model Evaluation Commands for Monika.*
 - **Path**: [`src/monika/interfaces/cli/commands/benchmark_ctrl.py`](src/monika/interfaces/cli/commands/benchmark_ctrl.py)
@@ -15417,19 +15408,46 @@
 #### `dashboard.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/dashboard.py`](src/monika/interfaces/cli/tui_app/dashboard.py)
 - **Classes**:
-  - `class TradingDashboard(NavigationMixin, PluginsBenchmarkMixin, DataSyncMixin, WebSocketMixin, ActionsMixin, App)`: Rich terminal dashboard for Monika AI Trading Agent using Textual.
-    - `__init__(api_url: str, api_key: Optional[str], refresh_interval: int, ...)`
+  - `class TradingDashboard(App)`: Rich terminal dashboard composed of dedicated state, WS, sync, navigation, and action controllers.
+    - `__init__(api_url: str, api_key: Optional[str], refresh_interval: int, ...) -> None`
     - `compose() -> ComposeResult`
-    - `async on_mount() -> None` - *Initialize UI widgets, start WebSocket listener and polling timer.*
-    - `async on_unmount() -> None` - *Cleanup WebSocket task on exit.*
-    - `action_emergency_kill() -> None` - *Trigger emergency kill switch with operator confirmation (UX-032).*
-    - `action_emergency_kill_force() -> None` - *Trigger emergency kill switch via F9 regardless of input focus.*
-    - `async action_toggle_pause() -> None` - *Toggle pause system trading proposals (UX-032).*
-    - `async action_toggle_pause_force() -> None` - *Toggle pause system trading proposals via F8 regardless of input focus.*
-    - `async action_force_quit() -> None` - *Exit dashboard immediately via F10/Ctrl+C regardless of input focus.*
-    - `action_help() -> None` - *Open keyboard shortcuts and command palette help modal (TUI-10).*
-    - `action_command_palette() -> None` - *Open quick command palette modal (Ctrl+P).*
-    - `async on_input_submitted(event: Input.Submitted) -> None` - *Handle interactive command bar input, routing help commands to HelpModalScreen.*
+    - `async on_mount() -> None`
+    - `async on_unmount() -> None`
+    - `async refresh_data() -> None`
+    - `async refresh_plugins_table(force: bool) -> None`
+    - `async refresh_benchmark_table() -> None`
+    - `set_theme(theme_name: str, persist: bool) -> bool`
+    - `on_resize(event: events.Resize) -> None`
+    - `on_tabbed_content_tab_activated(event: TabbedContent.TabActivated) -> None`
+    - `action_switch_tab() -> None`
+    - `action_prev_tab() -> None`
+    - `action_tab_overview() -> None`
+    - `action_tab_analysis() -> None`
+    - `action_tab_signals() -> None`
+    - `action_tab_risk() -> None`
+    - `action_tab_performance() -> None`
+    - `action_tab_market() -> None`
+    - `action_tab_plugins() -> None`
+    - `action_tab_benchmark() -> None`
+    - `action_tab_chat() -> None`
+    - `async action_quit() -> None`
+    - `async action_force_quit() -> None`
+    - `async action_refresh() -> None`
+    - `async action_focus_input() -> None`
+    - `async action_blur_input() -> None`
+    - `action_dequeue() -> None`
+    - `async action_pause(force_hotkey: bool) -> None`
+    - `async action_toggle_pause() -> None`
+    - `async action_toggle_pause_force() -> None`
+    - `action_kill(force_hotkey: bool) -> None`
+    - `action_emergency_kill() -> None`
+    - `action_emergency_kill_force() -> None`
+    - `async action_chat() -> None`
+    - `async action_toggle_plugin() -> None`
+    - `action_install_plugin() -> None`
+    - `action_help() -> None`
+    - `action_command_palette() -> None`
+    - `async on_input_submitted(event: Input.Submitted) -> None`
 
 #### `entrypoints.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/entrypoints.py`](src/monika/interfaces/cli/tui_app/entrypoints.py)
@@ -15465,56 +15483,40 @@
 #### `actions.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/mixins/actions.py`](src/monika/interfaces/cli/tui_app/mixins/actions.py)
 - **Classes**:
-  - `class ActionsMixin(_TuiMixinBase)`: Mixin handling user actions, keybindings, and command bar execution.
-    - `async action_quit() -> None` - *Cleanly exit the dashboard.*
-    - `async action_pause(force_hotkey: bool) -> None` - *Pause system trading proposals.*
-    - `action_kill(force_hotkey: bool) -> None` - *Trigger emergency kill switch with operator confirmation.*
-    - `async action_chat() -> None` - *Push interactive REPL chat screen overlay.*
-    - `async action_refresh() -> None` - *Manually trigger data refresh.*
-    - `async action_focus_input() -> None` - *Focus the interactive command bar.*
-    - `async action_blur_input() -> None` - *Blur the interactive command bar.*
-    - `action_dequeue() -> None` - *Restore all queued messages from busy buffer back to editor (Alt+Up shortcut).*
-    - `async action_interrupt() -> None` - *Abort or interrupt active agent operations.*
-    - `async on_input_submitted(event: Input.Submitted) -> None` - *Handle interactive command bar input.*
+  - `class ActionsMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiActionDispatcher.
+    - `async action_pause(force_hotkey: bool) -> None`
+    - `action_kill(force_hotkey: bool) -> None`
+    - `async on_input_submitted(event: Any) -> None`
 
 #### `data_sync.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/mixins/data_sync.py`](src/monika/interfaces/cli/tui_app/mixins/data_sync.py)
 - **Classes**:
-  - `class DataSyncMixin(_TuiMixinBase)`: Mixin handling background polling, DB fallback queries, and UI widgets state sync.
-    - `async refresh_data() -> None` - *Fetch system data, positions, activity, and update all dashboard panels.*
+  - `class DataSyncMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiDataSyncController.
+    - `async refresh_data() -> None`
 
 #### `navigation.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/mixins/navigation.py`](src/monika/interfaces/cli/tui_app/mixins/navigation.py)
 - **Classes**:
-  - `class NavigationMixin(_TuiMixinBase)`: Mixin handling tab navigation, responsive resize, and theme switches.
-    - `on_resize(event: events.Resize) -> None` - *Handle dynamic terminal resize using progressive width budget.*
-    - `action_switch_tab() -> None` - *Switch to next tab.*
-    - `action_prev_tab() -> None` - *Switch to previous tab.*
-    - `action_tab_overview() -> None`
-    - `action_tab_analysis() -> None`
-    - `action_tab_signals() -> None`
-    - `action_tab_risk() -> None`
-    - `action_tab_performance() -> None`
-    - `action_tab_market() -> None`
-    - `action_tab_chat() -> None`
-    - `action_tab_plugins() -> None`
-    - `action_tab_benchmark() -> None`
-    - `on_tabbed_content_tab_activated(event: TabbedContent.TabActivated) -> None` - *Handle tab activation, trigger plugin table reload, and update status bar.*
-    - `set_theme(theme_name: str, persist: bool) -> bool` - *Switch current UI theme pack, dynamically reload styles, and optionally persist.*
+  - `class NavigationMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiNavigationController.
+    - `on_resize(event: events.Resize) -> None`
+    - `action_switch_tab() -> None`
+    - `action_prev_tab() -> None`
+    - `on_tabbed_content_tab_activated(event: TabbedContent.TabActivated) -> None`
+    - `set_theme(theme_name: str, persist: bool) -> bool`
 
 #### `plugins_benchmark.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/mixins/plugins_benchmark.py`](src/monika/interfaces/cli/tui_app/mixins/plugins_benchmark.py)
 - **Classes**:
-  - `class PluginsBenchmarkMixin(_TuiMixinBase)`: Mixin handling plugins registry management and benchmark leaderboard rendering.
-    - `async refresh_benchmark_table() -> None` - *Fetch and populate benchmark leaderboard DataTable with snapshot diffing & right-aligned metrics.*
-    - `async refresh_plugins_table(force: bool) -> None` - *Fetch unified plugin statuses and refresh DataTable with caching (UX-038).*
-    - `async action_toggle_plugin() -> None` - *Toggle active state of highlighted plugin in plugins table.*
-    - `action_install_plugin() -> None` - *Open plugin installation modal dialog.*
+  - `class PluginsBenchmarkMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiPluginsBenchmarkController.
+    - `async refresh_benchmark_table() -> None`
+    - `async refresh_plugins_table(force: bool) -> None`
+    - `async action_toggle_plugin() -> None`
+    - `action_install_plugin() -> None`
 
 #### `websocket.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/mixins/websocket.py`](src/monika/interfaces/cli/tui_app/mixins/websocket.py)
 - **Classes**:
-  - `class WebSocketMixin(_TuiMixinBase)`: Mixin handling live market WebSocket connection and event dispatching.
+  - `class WebSocketMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiWsClient.
 
 ### Folder: `src/monika/interfaces/dashboard` <a id="folder-srcmonikainterfacesdashboard"></a>
 
@@ -15526,8 +15528,8 @@
   - `async global_exception_handler(request: Request, exc: Exception)`
   - `async serve_setup_page()`: Serve standalone Web Setup Wizard page.
   - `async submit_setup_configuration(request: Request)`: Receive and persist configuration submitted from Web Onboarding Wizard.
-  - `run_dashboard(host: Optional[str], port: Optional[int], reload: bool)`: Start API server dari script main (sync mode).
-  - `async run_dashboard_async(host: Optional[str], port: Optional[int], shutdown_event: Optional[asyncio.Event])`: Start API server di event loop yang ada (async mode).
+  - `run_dashboard(host: Optional[str], port: Optional[int], reload: bool)`: Start API server from main script (sync mode).
+  - `async run_dashboard_async(host: Optional[str], port: Optional[int], shutdown_event: Optional[asyncio.Event])`: Start API server inside active event loop (async mode).
 
 #### `rbac.py` - *Role-Based Access Control (RBAC) middleware and utilities for Dashboard API.*
 - **Path**: [`src/monika/interfaces/dashboard/rbac.py`](src/monika/interfaces/dashboard/rbac.py)
@@ -15591,8 +15593,6 @@
 - **Path**: [`src/monika/interfaces/dashboard/routes/config.py`](src/monika/interfaces/dashboard/routes/config.py)
 - **Classes**:
   - `class ConfigUpdateRequest(BaseModel)`
-  - `class StrategyProfileSelectRequest(BaseModel)`
-  - `class StrategyToggleRequest(BaseModel)`
 - **Top-Level Functions**:
   - `reload_runtime_components(merged_settings: Dict[str, Any]) -> bool`: Shared hot-reload helper syncing RiskGate, reloader, ConfigManager, and dashboard runtime settings.
   - `async get_config_settings(request: Request)`: Return full settings.yaml as structured JSON along with raw YAML text with secrets masked.
@@ -15660,13 +15660,13 @@
   - `async get_traces(cycle_id: Optional[str], trace_id: Optional[str], kind: Optional[str], ...)`: Retrieve distributed trace spans from the in-memory trace store.
   - `async get_trace_tree(trace_id: str)`: Retrieve hierarchical trace tree for a specific trace_id.
   - `async get_cycle_trace_summary(cycle_id: str, symbol: Optional[str])`: Retrieve aggregate telemetry and trace spans for a cycle.
-  - `async get_graph_state(cycle_id: Optional[str], symbol: Optional[str])`: Retrieve topology, execution status, latencies, tokens, and payloads
-  - `async get_playbook_tree()`: Visualisasi grafik pohon turunan playbook dari MicroPlaybookCompiler.
-  - `async get_prompt_cache_metrics(limit: int)`: Grafik metrik prompt cache hit rate vs miss rate per siklus.
-  - `async get_tool_latencies()`: Histogram dan distribusi latensi eksekusi tool handler.
+  - `async get_graph_state(cycle_id: Optional[str], symbol: Optional[str])`: Retrieve topology, execution status, latencies, tokens, and payloads for pipeline visualizer.
+  - `async get_playbook_tree()`: Retrieve Playbook lineage tree combining DB rules and playbook markdown files.
+  - `async get_prompt_cache_metrics(limit: int)`: Retrieve prompt cache hit vs miss rate per cycle.
+  - `async get_tool_latencies()`: Retrieve latency distribution histograms for tool calls.
   - `async get_trade_trajectories(limit: int)`: Retrieve logged trade decision trajectories from TradeTrajectoryLogger JSONL logs.
-  - `async get_cycle_decision_lineage(cycle_id: str, target_seq: Optional[int])`: Retrieve decision lineage and SHA-256 chain integrity for a trading cycle from TradingCycleEventLog.
-  - `async submit_cycle_operator_feedback(cycle_id: str, payload: OperatorFeedbackRequest, request: Request)`: Record operator feedback for a trading cycle and append it to the cryptographic cycle log.
+  - `async get_cycle_decision_lineage(cycle_id: str, target_seq: Optional[int])`: Retrieve decision lineage and SHA-256 chain integrity for a trading cycle.
+  - `async submit_cycle_operator_feedback(cycle_id: str, payload: OperatorFeedbackRequest, request: Request)`: Record operator feedback for a trading cycle and append it to cryptographic cycle log.
   - `async list_cycle_operator_feedback(cycle_id: str, request: Request)`: Retrieve recorded operator feedback items for a trading cycle.
   - `async get_decision_quality_and_behavioral_telemetry(request: Request, days_back: int, symbol: Optional[str])`: Return DecisionQuality (WAIT-regret & Brier score) and Behavioral Diagnostics telemetry.
 
@@ -15724,22 +15724,8 @@
 - **Top-Level Functions**:
   - `async upload_image(request: Request, file: Annotated[UploadFile, File(...)], session_id: Annotated[str, Form()]) -> UploadRefResponse`: Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB).
 
-#### `websocket.py`
+#### `websocket.py` - *WebSocket streaming & conversation session router facade.*
 - **Path**: [`src/monika/interfaces/dashboard/routes/websocket.py`](src/monika/interfaces/dashboard/routes/websocket.py)
-- **Classes**:
-  - `class TokenCoalescingBuffer`: High-performance 30 FPS (~33ms flush interval) token coalescing stream buffer.
-    - `__init__(websocket: WebSocket, flush_interval: float, max_buffer_chars: int, ...)`
-    - `async push(token: str)`
-    - `async flush(final: bool)`
-    - `async stream_text(text: str)` - *Streams text smoothly through the coalescing buffer at ~30 FPS.*
-- **Top-Level Functions**:
-  - `async create_ws_ticket(request: Request)`: Generate an ephemeral, single-use ticket for secure WebSocket connection.
-  - `async websocket_live_feed(websocket: WebSocket)`: Real-time WebSocket stream untuk push updates tick, posisi, dan activity logs with auth verification.
-  - `async websocket_agent_chat(websocket: WebSocket)`: Bidirectional streaming chat with Trading Agent for dashboard.
-  - `async list_sessions(request: Request, source: Optional[str], limit: int)`: List conversation sessions with message counts, activity times, and preview.
-  - `async get_session_messages(session_id: str, request: Request, limit: int)`: Retrieve conversation transcript for a given session.
-  - `async websocket_system_logs(websocket: WebSocket)`: Read-only redacted live log streamer (requires Role.OPERATOR + strict Origin + logs/ confinement).
-  - `async websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str])`: Interactive bidirectional PTY terminal console streaming via PtyBridgeManager (opt-in only).
 
 ### Folder: `src/monika/interfaces/dashboard/routes/trading_endpoints` <a id="folder-srcmonikainterfacesdashboardroutestradingendpoints"></a>
 
@@ -16007,26 +15993,18 @@
 #### `acp_server.py` - *Thin interface facade delegating to canonical application.services.acp_service.*
 - **Path**: [`src/monika/interfaces/gateway/acp_server.py`](src/monika/interfaces/gateway/acp_server.py)
 
-#### `api_server.py` - *OpenAI-Compatible Chat Completions API Server.*
+#### `api_server.py` - *OpenAI-Compatible Chat Completions & Webhook Ingress API Server.*
 - **Path**: [`src/monika/interfaces/gateway/api_server.py`](src/monika/interfaces/gateway/api_server.py)
 - **Classes**:
   - `class ChatMessage(BaseModel)`
   - `class ChatCompletionRequest(BaseModel)`
-  - `class GatewayAgentRuntime`: Manages injected runner and lazy singleton ChatAgent instance for the gateway API.
-    - `get_runner() -> Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]`
-    - `set_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None`
-    - `get_default_chat_agent(is_admin: bool) -> Any`
-    - `reset() -> None`
 - **Top-Level Functions**:
   - `async health_check()`: Health check endpoint.
   - `async list_models()`: List available models.
-  - `set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None`: Inject a custom agent execution pipeline or mock runner.
-  - `get_default_chat_agent(is_admin: bool)`: Lazily load and cache the default ChatAgent instance from monika.application.agent.chat_agent.
-  - `async execute_query(session_id: str, user_text: str, metadata: Dict[str, Any]) -> str`: Dispatches query to registered runner or ChatAgent, with graceful fallback.
-  - `async chat_completions(req: ChatCompletionRequest, request: Request)`: OpenAI-compatible Chat Completions endpoint.
-  - `async tradingview_webhook(request: Request)`: Ingress point for TradingView Webhook Alerts.
+  - `async chat_completions(req: ChatCompletionRequest, request: Request)`: OpenAI-compatible Chat Completions endpoint supporting JSON and SSE streaming.
+  - `async tradingview_webhook(request: Request)`: TradingView webhook ingress with raw-body HMAC signature, timestamp & nonce checks.
   - `async general_webhook_ingress(request: Request)`: General purpose webhook ingress endpoint for external integrations.
-  - `create_gateway_app() -> FastAPI`: Create the standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal).
+  - `create_gateway_app() -> FastAPI`: Create standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal).
 
 #### `omnichannel_streamer.py` - *Backward-compatible re-export of canonical core.streaming.omnichannel_streamer.*
 - **Path**: [`src/monika/interfaces/gateway/omnichannel_streamer.py`](src/monika/interfaces/gateway/omnichannel_streamer.py)
@@ -16053,18 +16031,17 @@
   - `class WebhookIngressResult`
     - `is_success() -> bool`
   - `class WebhookSignatureVerifier`: Cryptographic HMAC-SHA256 signature verifier supporting secret rotation and replay bounds.
-    - `__init__(primary_secret: str, secondary_secret: Optional[str], max_drift_seconds: float)`
-    - `compute_signature(payload: bytes, secret: Optional[bytes]) -> str` - *Generates standard lowercase hex HMAC-SHA256 signature.*
-    - `verify_signature(payload: bytes, signature_header: str) -> bool` - *Constant-time verification of HMAC-SHA256 signature.*
-    - `verify_timestamp(timestamp_str: str, now: Optional[float]) -> Tuple[bool, str]` - *Validates timestamp against allowed drift window to prevent replay attacks.*
+    - `__init__(primary_secret: str, secondary_secret: Optional[str], max_drift_seconds: float) -> None`
+    - `compute_signature(payload: bytes, secret: Optional[bytes]) -> str`
+    - `verify_signature(payload: bytes, signature_header: str) -> bool`
+    - `verify_timestamp(timestamp_str: str, now: Optional[float]) -> Tuple[bool, str]`
   - `class WebhookIngressRouter`: High-reliability webhook ingress processor with idempotency cache and async dispatch.
     - `get_instance(verifier: Optional[WebhookSignatureVerifier], enforce_signature: bool, enforce_timestamp: bool) -> 'WebhookIngressRouter'`
     - `reset() -> None`
-    - `__init__(verifier: Optional[WebhookSignatureVerifier], enforce_signature: bool, enforce_timestamp: bool, ...)`
-    - `register_handler(event_type: str, handler: WebhookHandler) -> None` - *Registers an asynchronous event handler for a given event type.*
-    - `async process_event(raw_body: bytes, headers: Dict[str, str], now: Optional[float], ...) -> WebhookIngressResult` - *Processes an incoming webhook HTTP request:*
+    - `__init__(verifier: Optional[WebhookSignatureVerifier], enforce_signature: bool, enforce_timestamp: bool, ...) -> None`
+    - `register_handler(event_type: str, handler: WebhookHandler) -> None`
+    - `async process_event(raw_body: bytes, headers: Dict[str, str], now: Optional[float], ...) -> WebhookIngressResult`
 - **Top-Level Functions**:
-  - `normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict`: Normalizes a TradingView Pine Script webhook alert payload into Monika's standard trade_signal structure.
   - `get_webhook_router() -> WebhookIngressRouter`: Singleton getter for the global WebhookIngressRouter (fail-closed, dynamic secret rotation).
 
 ### Folder: `src/monika/interfaces/telegram` <a id="folder-srcmonikainterfacestelegram"></a>
@@ -16075,15 +16052,13 @@
 #### `bot.py` - *Telegram Bot Interface for Monika.*
 - **Path**: [`src/monika/interfaces/telegram/bot.py`](src/monika/interfaces/telegram/bot.py)
 - **Classes**:
-  - `class IgnoreNetworkErrorFilter(logging.Filter)`
-    - `filter(record)`
-  - `class TelegramBot(TelegramFormatterMixin, TelegramCallbackHandlerMixin, TelegramMediaHandlerMixin, TelegramTradingCommandsMixin, TelegramMarketCommandsMixin, TelegramSystemCommandsMixin, TelegramAdminCommandsMixin)`: Main Telegram Bot Controller.
-    - `__init__(settings: dict, execution_service, cycle_scheduler)`
-    - `is_running() -> bool` - *Returns True if TelegramBot polling loop is active.*
-    - `async start() -> None` - *Memulai polling Telegram dengan connection retry loop yang tangguh (blocking).*
-    - `async stop() -> None` - *Stop the telegram bot application cleanly.*
-    - `async send_notification(text: str, parse_mode: str, message_thread_id: Optional[int], ...) -> None` - *Mengirim pesan notifikasi ke admin atau chat spesifik melalui outbound queue.*
-    - `async request_fallback_consent(prompt_text: str, tg_event: asyncio.Event, tg_result: dict) -> None` - *Mengirim notifikasi inline keyboard untuk fallback consent ke admin.*
+  - `class TelegramBot`: Main Telegram Bot Coordinator using modular composition controllers.
+    - `__init__(settings: dict, execution_service: Any, cycle_scheduler: Any) -> None`
+    - `is_running() -> bool`
+    - `async start() -> None`
+    - `async stop() -> None`
+    - `async send_notification(text: str, parse_mode: str, message_thread_id: Optional[int], ...) -> None`
+    - `async request_fallback_consent(prompt_text: str, tg_event: asyncio.Event, tg_result: dict) -> None`
 
 #### `chat_agent.py` - *Telegram Chat Agent Adapter — Presentation & Streaming Interface via Telegram.*
 - **Path**: [`src/monika/interfaces/telegram/chat_agent.py`](src/monika/interfaces/telegram/chat_agent.py)
@@ -16093,8 +16068,6 @@
 #### `command_router.py` - *Single Source of Truth for Telegram commands, authorization guards, /help text, and keyboards.*
 - **Path**: [`src/monika/interfaces/telegram/command_router.py`](src/monika/interfaces/telegram/command_router.py)
 - **Classes**:
-  - `class CommandType(Enum)`
-  - `class CommandSpec`: Single Source of Truth metadata for one Telegram slash command.
   - `class CommandRegistry`: Central SSOT registry producing PTB handlers, /help docs, BotCommand menus, and auth wrappers.
     - `__init__(specs: tuple[CommandSpec, ...]) -> None`
     - `specs() -> tuple[CommandSpec, ...]`
@@ -16128,34 +16101,20 @@
   - `convert_usd_to_idr(usd_amount: float, exchange_rate: Optional[float]) -> Optional[float]`: Convert USD amount to Indonesian Rupiah (IDR) when a valid live exchange rate is provided.
   - `format_idr_currency(idr_amount: float) -> str`: Format numeric IDR value with Indonesian thousand separators (e.g. 'Rp 2.450.000').
   - `format_currency_dual(usd_amount: float, exchange_rate: Optional[float]) -> str`: Format USD amount with dual IDR representation when a live exchange rate is provided.
-  - `make_header(title: str, width: int) -> str`: Create a telegraph dispatch slip header.
-  - `make_footer(width: int) -> str`
   - `format_status_slip(status_text: str, pos_count: int, daily_pnl: str, ...) -> str`: Format agent status as teletype slip.
   - `format_positions_slip(positions: Sequence[Any], width: int) -> str`: Format open positions as fixed-width ledger.
   - `format_risk_slip(status_text: str, mode: str, streak_policy: str, ...) -> str`: Format risk state as teletype slip.
   - `format_stats_slip(stats: Dict[str, Any], equity_curve: Optional[Dict[str, Any]], width: int) -> str`: Format paper trading performance as telegraph slip.
   - `format_alert_slip(title: str, detail: str, severity: str, ...) -> str`: Format system dispatch alert.
   - `format_help_slip(commands: Dict[str, str], width: int) -> str`: Format bot command index with logical section grouping.
-  - `format_risk_deep_slip(scorecard: Any, edge_summary: Optional[Dict[str, Any]], token_budget: Optional[Dict[str, Any]], ...) -> str`: Format 22-point deterministic risk scorecard as teletype slip.
-  - `format_approvals_slip(open_requests: Sequence[Any], width: int) -> str`: Format open approval requests as teletype slip.
-  - `format_trailing_slip(positions: List[Dict[str, Any]], width: int) -> str`: Format trailing stop positions as teletype slip.
-  - `format_reconcile_slip(stats: Dict[str, Any], width: int) -> str`: Format MT5 vs DB reconciliation report as teletype slip.
-  - `format_fedwatch_slip(data: Dict[str, Any], width: int) -> str`: Format CME FedWatch outlook as teletype slip.
-  - `format_yields_slip(data: Dict[str, Any], width: int) -> str`: Format US Treasury Yield Curve and 2s10s spread as teletype slip.
-  - `format_fear_greed_slip(data: Dict[str, Any], width: int) -> str`: Format Fear & Greed sentiment index as teletype slip.
-  - `format_cot_slip(data: List[Dict[str, Any]], width: int) -> str`: Format CFTC COT institutional positioning as teletype slip.
-  - `format_playbooks_slip(playbooks: List[Dict[str, Any]], width: int) -> str`: Format trading playbooks and FSM lifecycle status as teletype slip.
-  - `format_crystallized_slip(skills: List[Dict[str, Any]], width: int) -> str`: Format autonomously crystallized procedural skills as teletype slip.
-  - `format_rollback_slip(result: Dict[str, Any], width: int) -> str`: Format playbook rollback result as teletype slip.
-  - `format_pipeline_slip(data: Dict[str, Any], width: int) -> str`: Format LangGraph Analysis Pipeline DAG execution flow as teletype slip.
 
 #### `topic_manager.py` - *Thin interface facade re-exporting TopicManager from application.services.topic_binding_service.*
 - **Path**: [`src/monika/interfaces/telegram/topic_manager.py`](src/monika/interfaces/telegram/topic_manager.py)
 
-#### `voice_handler.py` - *Voice memo transcription pipeline.*
+#### `voice_handler.py` - *Voice memo transcription pipeline for Telegram.*
 - **Path**: [`src/monika/interfaces/telegram/voice_handler.py`](src/monika/interfaces/telegram/voice_handler.py)
 - **Classes**:
-  - `class VoiceHandler`: Handles Telegram voice notes and audio files with Gemini multimodal transcription.
+  - `class VoiceHandler`: Handles Telegram voice notes and audio files with multi-provider transcription.
     - `__init__(chat_agent: Optional[Any], bot: Optional[Any], settings: Optional[dict])`
     - `async handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None` - *Handle incoming voice note or audio clip.*
 
@@ -16171,48 +16130,49 @@
 #### `__init__.py` - *Telegram Bot formatters package.*
 - **Path**: [`src/monika/interfaces/telegram/formatters/__init__.py`](src/monika/interfaces/telegram/formatters/__init__.py)
 
-#### `text_builders.py` - *Text builders and message formatters mixin for Telegram bot.*
+#### `text_builders.py` - *Text builders and message chunking helpers for Telegram bot.*
 - **Path**: [`src/monika/interfaces/telegram/formatters/text_builders.py`](src/monika/interfaces/telegram/formatters/text_builders.py)
 - **Classes**:
-  - `class TelegramFormatterMixin(_TelegramBotMixinBase)`: Mixin providing text generation and chunking capabilities for TelegramBot.
+  - `class TelegramFormatterMixin(_TelegramBotMixinBase)`: Formatter helpers and backward-compatible mixin adapter for TelegramBot.
+    - `__init__(bot: Any) -> None`
 
 ### Folder: `src/monika/interfaces/telegram/handlers` <a id="folder-srcmonikainterfacestelegramhandlers"></a>
 
 #### `__init__.py` - *Telegram Bot Handlers Package.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/__init__.py`](src/monika/interfaces/telegram/handlers/__init__.py)
 
-#### `admin_commands.py` - *Plugin, Knowledge, Cron, and Operator Administration Commands Group for Telegram Bot.*
+#### `admin_commands.py` - *Plugin, Knowledge, Cron, and Operator Administration Forwarding Adapter.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/admin_commands.py`](src/monika/interfaces/telegram/handlers/admin_commands.py)
 - **Classes**:
-  - `class TelegramAdminCommandsMixin(_TelegramBotMixinBase)`: Mixin providing plugin management, model config, and admin state command handlers for TelegramBot.
+  - `class TelegramAdminCommandsMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to admin controllers.
 
-#### `callback_handler.py` - *Inline keyboard callback query handler mixin for Telegram bot.*
+#### `callback_handler.py` - *Inline keyboard callback query forwarding adapter for Telegram bot.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/callback_handler.py`](src/monika/interfaces/telegram/handlers/callback_handler.py)
 - **Classes**:
-  - `class TelegramCallbackHandlerMixin(_TelegramBotMixinBase)`: Mixin providing inline keyboard callback query dispatch for TelegramBot.
+  - `class TelegramCallbackHandlerMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to callback_dispatch.
 
-#### `market_commands.py` - *Market Intelligence & Quantitative Commands Group for Telegram Bot.*
+#### `market_commands.py` - *Market Intelligence & Quantitative Commands Group Descriptors & Forwarding Adapter.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/market_commands.py`](src/monika/interfaces/telegram/handlers/market_commands.py)
 - **Classes**:
   - `class MarketCommandDescriptor`
-  - `class TelegramMarketCommandsMixin(_TelegramBotMixinBase)`: Mixin providing market intelligence and quant command handlers for TelegramBot.
+  - `class TelegramMarketCommandsMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to market controllers.
 
-#### `media_handlers.py` - *Media, document, photo, and conversational chat handlers mixin for Telegram bot.*
+#### `media_handlers.py` - *Media, document, photo, and conversational chat forwarding adapter for Telegram bot.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/media_handlers.py`](src/monika/interfaces/telegram/handlers/media_handlers.py)
 - **Classes**:
-  - `class TelegramMediaHandlerMixin(_TelegramBotMixinBase)`: Mixin providing chat and media handling methods for TelegramBot.
+  - `class TelegramMediaHandlerMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to MediaController.
 
-#### `system_commands.py` - *System, Analytics, and Governance Commands Group for Telegram Bot.*
+#### `system_commands.py` - *System, Analytics, and Governance Commands Group Descriptors & Forwarding Adapter.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/system_commands.py`](src/monika/interfaces/telegram/handlers/system_commands.py)
 - **Classes**:
   - `class SystemCommandDescriptor`
-  - `class TelegramSystemCommandsMixin(_TelegramBotMixinBase)`: Mixin providing system diagnostics, stats, and governance command handlers for TelegramBot.
+  - `class TelegramSystemCommandsMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to system controllers.
 
-#### `trading_commands.py` - *Trading Operations Command Group for Telegram Bot.*
+#### `trading_commands.py` - *Trading Operations Command Group Descriptors & Forwarding Adapter for Telegram Bot.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/trading_commands.py`](src/monika/interfaces/telegram/handlers/trading_commands.py)
 - **Classes**:
   - `class CommandDescriptor`
-  - `class TelegramTradingCommandsMixin(_TelegramBotMixinBase)`: Mixin providing execution and trading operation command handlers for TelegramBot.
+  - `class TelegramTradingCommandsMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to trading controllers.
 - **Top-Level Functions**:
   - `async execute_trading_command(command: str, args: list[str], session: Any, ...) -> Dict[str, Any]`: Execute trading operational command through TradingService and PortfolioService.
 

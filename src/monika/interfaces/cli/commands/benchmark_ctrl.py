@@ -306,6 +306,12 @@ async def _cmd_benchmark_leaderboard(args: Any) -> None:
     console.print()
 
 
+def _print_empty_panel(console: Any, title: str, body: str) -> None:
+    console.print()
+    console.print(Panel(body, title=f"[{PHOSPHOR_AMBER}]{title}[/]", border_style=PHOSPHOR_AMBER, box=get_ledger_box()))
+    console.print()
+
+
 async def _cmd_benchmark_history(args: Any) -> None:
     """Show previous benchmark runs."""
     _ensure_benchmark_imported()
@@ -318,17 +324,12 @@ async def _cmd_benchmark_history(args: Any) -> None:
     runs = await CliRuntimeService.get_benchmark_runs(limit=limit)
 
     if not runs:
-        console.print()
-        console.print(
-            Panel(
-                f"[{MUTED}]No benchmark runs recorded in database ledger.[/]\n\n"
-                f"[bold {PAPER}]Next Step:[/] Run '[bold {PHOSPHOR_AMBER}]monika benchmark run[/]' to evaluate model families.",
-                title=f"[{PHOSPHOR_AMBER}]BENCHMARK RUN HISTORY[/]",
-                border_style=PHOSPHOR_AMBER,
-                box=get_ledger_box(),
-            )
+        _print_empty_panel(
+            console,
+            "BENCHMARK RUN HISTORY",
+            f"[{MUTED}]No benchmark runs recorded in database ledger.[/]\n\n"
+            f"[bold {PAPER}]Next Step:[/] Run '[bold {PHOSPHOR_AMBER}]monika benchmark run[/]' to evaluate model families.",
         )
-        console.print()
         return
 
     tbl = Table(
@@ -368,16 +369,7 @@ async def _cmd_benchmark_tasks(args: Any) -> None:
     from monika.application.benchmark.task_specs import TASKS
 
     if not TASKS:
-        console.print()
-        console.print(
-            Panel(
-                f"[{MUTED}]No benchmark evaluation tasks configured.[/]",
-                title=f"[{PHOSPHOR_AMBER}]BENCHMARK TASK CATALOG[/]",
-                border_style=PHOSPHOR_AMBER,
-                box=get_ledger_box(),
-            )
-        )
-        console.print()
+        _print_empty_panel(console, "BENCHMARK TASK CATALOG", f"[{MUTED}]No benchmark evaluation tasks configured.[/]")
         return
 
     tbl = Table(
@@ -408,17 +400,12 @@ async def _cmd_benchmark_models(args: Any) -> None:
     tiers = bench_cfg.get("tiers", {})
 
     if not tiers:
-        console.print()
-        console.print(
-            Panel(
-                f"[{MUTED}]No benchmark model tiers configured in settings.[/]\n\n"
-                f"[bold {PAPER}]Configuration:[/] Check '[bold {PHOSPHOR_AMBER}]config/settings.yaml[/]' benchmark section.",
-                title=f"[{PHOSPHOR_AMBER}]BENCHMARK MODEL REGISTRY[/]",
-                border_style=PHOSPHOR_AMBER,
-                box=get_ledger_box(),
-            )
+        _print_empty_panel(
+            console,
+            "BENCHMARK MODEL REGISTRY",
+            f"[{MUTED}]No benchmark model tiers configured in settings.[/]\n\n"
+            f"[bold {PAPER}]Configuration:[/] Check '[bold {PHOSPHOR_AMBER}]config/settings.yaml[/]' benchmark section.",
         )
-        console.print()
         return
 
     tbl = Table(

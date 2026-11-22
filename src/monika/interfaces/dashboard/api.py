@@ -4,35 +4,30 @@
 
 """
 Dashboard API: FastAPI Backend for Observability and Control Dashboard.
-
-Provides performance metrics, open positions, risk telemetry, and audit logs.
-Modular architecture with decomposed sub-routers under routes/.
+Modular architecture with decomposed sub-routers under routes/ and auth in middleware.py.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import logging
 import os
-import secrets
-import time
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+import secrets
+from typing import Optional
 
-import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+import uvicorn
 
-from monika.core.security.http_auth import (
-    LOCAL_SESSION_COOKIE_NAME,
-    LocalAdminTokenManager,
-    resolve_client_locality,
+from monika.interfaces.dashboard.middleware import (
+    mount_frontend_spa,
+    resolve_frontend_dist,
+    verify_api_key_request,
 )
-from monika.interfaces.dashboard.rbac import Role, require_role, resolve_role
-from monika.interfaces.dashboard.schemas import SetupSubmitResponse
+from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes import (
     ClosePositionRequest,
     OverrideRiskRequest,
@@ -115,6 +110,7 @@ from monika.interfaces.dashboard.routes.websocket import (
     websocket_agent_chat,
     websocket_live_feed,
 )
+from monika.interfaces.dashboard.schemas import SetupSubmitResponse
 
 logger = logging.getLogger("TradingAgent.DashboardAPI")
 
@@ -127,9 +123,6 @@ async def _run_dashboard_startup_recovery() -> None:
     from monika.application.services.onboarding_service import OnboardingService
 
     await OnboardingService.run_dashboard_startup_recovery()
-
-
-from contextlib import asynccontextmanager
 
 
 @asynccontextmanager
@@ -178,115 +171,7 @@ async def add_security_headers(request: Request, call_next):
 
 @app.middleware("http")
 async def verify_api_key(request: Request, call_next):
-    api_key = os.getenv("DASHBOARD_API_KEY", "").strip()
-    multi_keys = os.getenv("DASHBOARD_API_KEYS", "").strip()
-    allowed_ips_raw = os.getenv("DASHBOARD_ALLOWED_IPS", "")
-    allowed_ips = [ip.strip() for ip in allowed_ips_raw.split(",") if ip.strip()]
-
-    direct_ip = request.client.host if request.client else "unknown"
-    client_host, is_localhost = resolve_client_locality(direct_ip, request.headers)
-    path = request.url.path
-    norm_path = path.lower()
-
-    # Always allow CORS preflight and health pings without auth hurdles
-    is_static_asset = (
-        norm_path == "/"
-        or norm_path.startswith("/assets/")
-        or norm_path == "/favicon.ico"
-        or (
-            ".." not in norm_path
-            and not norm_path.startswith(("/api/", "/ws/", "/v1/", "/webhooks/"))
-            and norm_path.endswith((".js", ".css", ".png", ".jpg", ".svg", ".ico", ".woff", ".woff2"))
-        )
-    )
-    if (
-        request.method == "OPTIONS"
-        or path in ("/api/ping", "/api/v1/ping", "/ping")
-        or (path == "/api/v1/health" and is_localhost)
-        or is_static_asset
-    ):
-        return await call_next(request)
-
-    if request.query_params.get("token") or request.query_params.get("api_key"):
-        return JSONResponse(
-            status_code=401,
-            content={"detail": "Unauthorized: Query parameter authentication (?token= / ?api_key=) is disabled."},
-        )
-
-    if allowed_ips and not is_localhost:
-        import ipaddress
-
-        ip_matched = False
-        try:
-            client_ip_obj = ipaddress.ip_address(client_host)
-            for allowed in allowed_ips:
-                try:
-                    if "/" in allowed:
-                        net = ipaddress.ip_network(allowed, strict=False)
-                        if client_ip_obj in net:
-                            ip_matched = True
-                            break
-                    elif client_host == allowed:
-                        ip_matched = True
-                        break
-                except Exception:
-                    if client_host == allowed:
-                        ip_matched = True
-                        break
-        except Exception:
-            ip_matched = client_host in allowed_ips
-
-        if not ip_matched:
-            return JSONResponse(
-                status_code=403, content={"detail": f"Forbidden: IP address {client_host} is not authorized."}
-            )
-
-    auth_header = request.headers.get("Authorization", "")
-    bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-    header_key = (request.headers.get("X-API-Key") or bearer_key or "").strip()
-
-    if not api_key and not multi_keys:
-        if not is_localhost:
-            return JSONResponse(
-                status_code=403,
-                content={"detail": "Forbidden: DASHBOARD_API_KEY must be configured for remote network access."},
-            )
-        cookie_key = (request.cookies.get(LOCAL_SESSION_COOKIE_NAME) or "").strip()
-        candidate_key = header_key or cookie_key
-        if candidate_key:
-            # Anti-CSRF guard for cookie-authenticated state-changing requests
-            if not header_key and cookie_key and request.method in ("POST", "PUT", "DELETE", "PATCH"):
-                sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
-                if sec_fetch_site and sec_fetch_site not in ("same-origin", "same-site", "none"):
-                    return JSONResponse(status_code=403, content={"detail": "Forbidden: Cross-site request blocked."})
-                origin = (request.headers.get("Origin") or "").strip()
-                if origin and not any(origin.startswith(p) for p in ("http://localhost", "http://127.0.0.1")):
-                    return JSONResponse(status_code=403, content={"detail": "Forbidden: Untrusted origin."})
-            try:
-                role = resolve_role(candidate_key, is_localhost=True)
-                request.state.role = role
-                request.state.is_localhost = True
-                return await call_next(request)
-            except PermissionError:
-                if header_key:
-                    return JSONResponse(status_code=401, content={"detail": "Unauthorized: Invalid local admin token"})
-        request.state.role = Role.VIEWER
-        request.state.is_localhost = True
-        return await call_next(request)
-
-    try:
-        role = resolve_role(header_key, is_localhost=is_localhost)
-        request.state.role = role
-        request.state.is_localhost = is_localhost
-    except PermissionError:
-        return JSONResponse(status_code=401, content={"detail": "Unauthorized: Invalid or missing API key in headers"})
-
-    return await call_next(request)
-
-
-# ---------------------------------------------------------------------------
-# Global Exception Handlers (Sanitize Internal Stack Traces)
-# ---------------------------------------------------------------------------
+    return await verify_api_key_request(request, call_next)
 
 
 @app.exception_handler(Exception)
@@ -298,45 +183,23 @@ async def global_exception_handler(request: Request, exc: Exception):
             headers=getattr(exc, "headers", None),
         )
     if isinstance(exc, RequestValidationError):
-        return JSONResponse(
-            status_code=422,
-            content={"detail": exc.errors()},
-        )
+        return JSONResponse(status_code=422, content={"detail": exc.errors()})
     error_id = secrets.token_hex(8)
     logger.error(
         f"[DashboardAPI] Unhandled exception [ErrorID: {error_id}] on {request.method} {request.url.path}: {exc}",
         exc_info=True,
     )
-    return JSONResponse(
-        status_code=500,
-        content={
-            "detail": "Internal server error",
-            "error_id": error_id,
-        },
-    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error", "error_id": error_id})
 
-
-# ---------------------------------------------------------------------------
-# Mount Modular Routers
-# ---------------------------------------------------------------------------
 
 for router in all_routers:
     app.include_router(router)
-
-
-# ---------------------------------------------------------------------------
-# Backward Compatibility Helpers
-# ---------------------------------------------------------------------------
 
 
 def _get_settings_path() -> str:
     """Resolve path to settings.yaml (kept at top-level for test monkeypatching)."""
     return _default_get_settings_path()
 
-
-# ---------------------------------------------------------------------------
-# Setup & Onboarding Wizard Routes
-# ---------------------------------------------------------------------------
 
 _SETUP_HTML_PATH = Path(__file__).parent / "static_setup.html"
 
@@ -346,8 +209,6 @@ async def serve_setup_page():
     """Serve standalone Web Setup Wizard page."""
     if _SETUP_HTML_PATH.exists():
         return FileResponse(str(_SETUP_HTML_PATH))
-    from fastapi import HTTPException
-
     raise HTTPException(status_code=404, detail="Setup page template not found")
 
 
@@ -377,101 +238,31 @@ async def submit_setup_configuration(request: Request):
                     "win_rate_pct": grad_err.win_rate_pct,
                 },
             )
-
     except Exception as e:
         logger.error(f"Error saving setup configuration: {e}", exc_info=True)
         return JSONResponse(status_code=500, content={"status": "error", "message": str(e)})
 
 
-# ---------------------------------------------------------------------------
-# Static File Serving (React Frontend)
-# ---------------------------------------------------------------------------
-
-
-def _resolve_frontend_dist() -> Path:
-    """Resolve frontend dist path favoring root monorepo frontend/dist."""
-    curr = Path(__file__).resolve()
-    repo_root = next(
-        (p for p in curr.parents if (p / "pyproject.toml").exists()),
-        curr.parents[4] if len(curr.parents) > 4 else curr.parent,
-    )
-    candidates = [
-        repo_root / "frontend" / "dist",
-        Path(__file__).parent / "frontend" / "dist",
-    ]
-    for cand in candidates:
-        if cand.exists():
-            return cand
-    return candidates[0]
-
-
-_FRONTEND_DIST = _resolve_frontend_dist()
-
-
-def _mount_frontend():
-    """Mount statis React build jika ada (fallback index.html)."""
-    if _FRONTEND_DIST.exists():
-        app.mount("/assets", StaticFiles(directory=str(_FRONTEND_DIST / "assets")), name="assets")
-
-        @app.get("/", include_in_schema=False)
-        async def serve_index():
-            return FileResponse(str(_FRONTEND_DIST / "index.html"))
-
-        @app.get("/{full_path:path}", include_in_schema=False)
-        async def serve_spa(full_path: str):
-            if full_path.startswith("api/"):
-                from fastapi import HTTPException
-
-                raise HTTPException(status_code=404)
-            file_path = (_FRONTEND_DIST / full_path).resolve()
-            dist_resolved = _FRONTEND_DIST.resolve()
-            if file_path.is_file() and file_path.is_relative_to(dist_resolved):
-                return FileResponse(str(file_path))
-            return FileResponse(str(_FRONTEND_DIST / "index.html"))
-
-        logger.info(f"React frontend served from {_FRONTEND_DIST}")
-    else:
-        logger.info(
-            "Frontend dist not found — run `npm run build` in frontend/ to build. API still available at /api/*"
-        )
-
-
-_mount_frontend()
-
-
-# ---------------------------------------------------------------------------
-# Dashboard Run Entrypoints
-# ---------------------------------------------------------------------------
+_FRONTEND_DIST = resolve_frontend_dist(Path(__file__))
+mount_frontend_spa(app, _FRONTEND_DIST)
 
 
 def run_dashboard(host: Optional[str] = None, port: Optional[int] = None, reload: bool = False):
-    """Start API server dari script main (sync mode)."""
+    """Start API server from main script (sync mode)."""
     _host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
     _port = port or int(os.getenv("DASHBOARD_PORT", 8000))
     logger.info(f"Starting Dashboard API on http://{_host}:{_port}")
     target_app = "monika.interfaces.dashboard.api:app" if reload else app
-    uvicorn.run(
-        target_app,
-        host=_host,
-        port=_port,
-        reload=reload,
-        log_level="warning",
-    )
+    uvicorn.run(target_app, host=_host, port=_port, reload=reload, log_level="warning")
 
 
 async def run_dashboard_async(
     host: Optional[str] = None, port: Optional[int] = None, shutdown_event: Optional[asyncio.Event] = None
 ):
-    """Start API server di event loop yang ada (async mode)."""
+    """Start API server inside active event loop (async mode)."""
     _host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
     _port = port or int(os.getenv("DASHBOARD_PORT", 8000))
-    config = uvicorn.Config(
-        app=app,
-        host=_host,
-        port=_port,
-        log_level="warning",
-        loop="asyncio",
-    )
+    config = uvicorn.Config(app=app, host=_host, port=_port, log_level="warning", loop="asyncio")
     server = uvicorn.Server(config)
     setattr(server, "install_signal_handlers", lambda: None)
     app.state.server = server
@@ -480,7 +271,7 @@ async def run_dashboard_async(
     try:
         if shutdown_event is not None:
 
-            async def _sync_exit():
+            async def _sync_exit() -> None:
                 await shutdown_event.wait()
                 server.should_exit = True
 
@@ -490,6 +281,10 @@ async def run_dashboard_async(
             finally:
                 if not exit_task.done():
                     exit_task.cancel()
+                    try:
+                        await exit_task
+                    except asyncio.CancelledError:
+                        pass
         else:
             await server.serve()
     except (SystemExit, OSError, Exception) as e:

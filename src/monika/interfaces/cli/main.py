@@ -32,10 +32,6 @@ for _p in (_repo_root, os.path.join(_repo_root, "src")):
 
 _parent_dir = _repo_root
 
-from monika.application.bootstrap import install_bootstrap_hardening
-
-install_bootstrap_hardening()
-
 
 def _reset_terminal_modes() -> None:
     """Restore terminal mouse, screen buffer, bracketed paste, and cursor visibility on exit."""
@@ -63,28 +59,23 @@ def arm_exit_watchdog(timeout_s: float = 15.0) -> None:
     t.start()
 
 
-from monika.interfaces.cli.platform_compat import apply_platform_fixes
-
-apply_platform_fixes()
-
-from monika.interfaces.cli.theme import (
-    BEAR_LOSS,
-    BRASS,
-    BULL_PROFIT,
-    LEDGER_BOX,
-    MUTED,
-    PAPER,
-    PHOSPHOR_AMBER,
-    get_console,
-    get_ledger_box,
-    stamp_err,
-    stamp_exec,
-    stamp_info,
-    stamp_ok,
-    stamp_warn,
-)
-
 if TYPE_CHECKING:
+    from monika.interfaces.cli.theme import (
+        BEAR_LOSS,
+        BRASS,
+        BULL_PROFIT,
+        LEDGER_BOX,
+        MUTED,
+        PAPER,
+        PHOSPHOR_AMBER,
+        get_console,
+        get_ledger_box,
+        stamp_err,
+        stamp_exec,
+        stamp_info,
+        stamp_ok,
+        stamp_warn,
+    )
     from monika.application.main import (
         TradingAgent,
         acquire_single_instance_lock,
@@ -178,9 +169,9 @@ class RichMonikaArgumentParser(argparse.ArgumentParser):
 
         panel = Panel(
             f"{err_msg}\n\nRun 'python -m monika.interfaces.cli.main --help' to view all commands.",
-            title=f"[bold {BEAR_LOSS}]CLI ERROR[/]",
-            border_style=BEAR_LOSS,
-            box=get_ledger_box(),
+            title=f"[bold {getattr(sys.modules[__name__], 'BEAR_LOSS')}]CLI ERROR[/]",
+            border_style=getattr(sys.modules[__name__], "BEAR_LOSS"),
+            box=getattr(sys.modules[__name__], "get_ledger_box")(),
         )
         err_console.print(panel)
         self.exit(2)
@@ -194,7 +185,33 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
 MonikaArgumentParser = RichMonikaArgumentParser
 
 
+_THEME_ATTRS = frozenset(
+    {
+        "BEAR_LOSS",
+        "BRASS",
+        "BULL_PROFIT",
+        "LEDGER_BOX",
+        "MUTED",
+        "PAPER",
+        "PHOSPHOR_AMBER",
+        "get_console",
+        "get_ledger_box",
+        "stamp_err",
+        "stamp_exec",
+        "stamp_info",
+        "stamp_ok",
+        "stamp_warn",
+    }
+)
+
+
 def __getattr__(name: str) -> Any:
+    if name in _THEME_ATTRS:
+        from monika.interfaces.cli import theme as _theme
+
+        val = getattr(_theme, name)
+        globals()[name] = val
+        return val
     # 1. Database via Application OnboardingService
     if name in ("init_db", "close_db", "get_session"):
         from monika.application.services.onboarding_service import OnboardingService
@@ -306,186 +323,19 @@ def __getattr__(name: str) -> Any:
 
 
 async def _dispatch_cli(args: Any) -> None:
-    this_mod = sys.modules[__name__]
-    exit_code: int = 0
+    from monika.interfaces.cli.dispatch import dispatch_cli_command
 
-    try:
-        cmd = args.command
-        if cmd == "status":
-            res = await getattr(this_mod, "_cmd_status")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "ask":
-            res = await getattr(this_mod, "_cmd_ask")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "analyze":
-            res = await getattr(this_mod, "_cmd_analyze")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "backtest":
-            res = await getattr(this_mod, "_cmd_backtest")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "pause":
-            res = await getattr(this_mod, "_cmd_pause")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "resume":
-            res = await getattr(this_mod, "_cmd_resume")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "unsuspend":
-            res = await getattr(this_mod, "_cmd_unsuspend")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "kill":
-            res = await getattr(this_mod, "_cmd_kill")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "stop":
-            res = await getattr(this_mod, "_cmd_stop")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "positions":
-            res = await getattr(this_mod, "_cmd_positions")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "chat":
-            res = await getattr(this_mod, "_cmd_chat")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "config":
-            res = await getattr(this_mod, "_cmd_config")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "sessions":
-            res = await getattr(this_mod, "_cmd_sessions")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "logs":
-            res = await getattr(this_mod, "_cmd_logs")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "doctor":
-            res = await getattr(this_mod, "_cmd_doctor")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "setup":
-            res = await getattr(this_mod, "_cmd_setup")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "onboarding":
-            res = await getattr(this_mod, "_cmd_onboarding")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "profile":
-            res = await getattr(this_mod, "_cmd_profile")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "completion":
-            shell = getattr(args, "shell", "powershell")
-            _COMPLETION_SCRIPTS = {
-                "bash": 'complete -W "run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade harness-audit acp completion" monika\n',
-                "zsh": "#compdef monika\n_monika() { compadd run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade harness-audit acp completion }\ncompdef _monika monika\n",
-                "fish": 'complete -c monika -f -a "run status pause resume kill stop positions unsuspend tui chat config sessions logs doctor setup onboarding profile plugin benchmark stress-test backup auth daemon trading strategy simulation desks runcard mcp upgrade harness-audit acp completion"\n',
-                "powershell": 'Register-ArgumentCompleter -Native -CommandName monika -ScriptBlock { param($wordToComplete, $commandAst, $cursorPosition); @("run","status","pause","resume","kill","stop","positions","unsuspend","tui","chat","config","sessions","logs","doctor","setup","onboarding","profile","plugin","benchmark","stress-test","backup","auth","daemon","trading","strategy","simulation","desks","runcard","mcp","upgrade","harness-audit","acp","completion") | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, "ParameterValue", $_) } }\n',
-            }
-            sys.stdout.write(_COMPLETION_SCRIPTS.get(shell, ""))
-            exit_code = 0
-        elif cmd == "harness-audit":
-            from monika.interfaces.cli.harness_audit import main as harness_audit_main
-
-            ha_argv: list[str] = []
-            if getattr(args, "json", False):
-                ha_argv.append("--json")
-            if getattr(args, "strict", False):
-                ha_argv.append("--strict")
-            if getattr(args, "include_wiring", False):
-                ha_argv.append("--include-wiring")
-            if getattr(args, "output", None):
-                ha_argv.extend(["--output", str(args.output)])
-            exit_code = int(harness_audit_main(ha_argv))
-        elif cmd == "acp":
-            import asyncio
-            from monika.application.services.acp_service import run_acp_stdio
-
-            exit_code = int(
-                await asyncio.to_thread(
-                    run_acp_stdio,
-                    workspace_root=getattr(args, "workspace_root", None),
-                    require_auth=bool(getattr(args, "require_auth", False)),
-                )
-            )
-        elif cmd in ("mcp-serve", "mcp_serve"):
-            from monika.application.services.onboarding_service import OnboardingService
-
-            cfg_fn = getattr(this_mod, "load_settings")
-            cfg = cfg_fn(getattr(args, "config", None))
-            await OnboardingService.run_mcp_stdio(cfg)
-        elif cmd == "plugin":
-            from monika.interfaces.cli.plugins import handle_plugin_command
-
-            code = handle_plugin_command(args)
-            if code is not None and isinstance(code, int) and code != 0:
-                exit_code = code
-        elif cmd == "benchmark":
-            res = await getattr(this_mod, "_cmd_benchmark")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "eval":
-            res = await getattr(this_mod, "_cmd_eval")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd in ("stress-test", "stresstest"):
-            res = await getattr(this_mod, "_cmd_stress_test")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "backup":
-            res = await getattr(this_mod, "_cmd_backup")(args)
-            exit_code = int(res) if isinstance(res, int) else 0
-        elif cmd == "auth":
-            auth_fn = getattr(this_mod, "handle_auth_command")
-            code = auth_fn(args)
-            if code is not None and isinstance(code, int) and code != 0:
-                exit_code = code
-        elif cmd in ("daemon", "simulation", "trading", "mcp", "runcard", "upgrade", "desks", "strategy"):
-            from monika.interfaces.cli.subcommands import AVAILABLE_SUBCOMMANDS
-
-            for sc in AVAILABLE_SUBCOMMANDS:
-                if sc.name == cmd:
-                    code = await sc.execute(args)
-                    if code is not None and isinstance(code, int) and code != 0:
-                        exit_code = code
-                    break
-        elif cmd in ("run", None, ""):
-            # First-run interceptor for daemon execution
-            from monika.core.config.env_file_manager import EnvFileManager
-
-            if not EnvFileManager.is_configured():
-                if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
-                    from rich.prompt import Confirm
-
-                    console = get_console()
-                    console.print(
-                        f"\n{stamp_warn('NOT CONFIGURED')} Monika is not configured (minimum credentials: MT5, DB, or LLM not set)."
-                    )
-                    if Confirm.ask("Run Interactive Setup Wizard now?", default=True):
-                        await getattr(this_mod, "_cmd_setup")(args)
-                        if not EnvFileManager.is_configured():
-                            console.print(f"{stamp_warn('ABORT')} Configuration incomplete. Exiting process.\n")
-                            exit_code = 1
-                            return
-                    else:
-                        console.print("Run `monika setup` to configure credentials.\n")
-                        exit_code = 1
-                        return
-                else:
-                    logger.critical(
-                        "Monika is not configured (missing MT5_ACCOUNT, DATABASE_URL, or LLM keys). Run 'monika setup' first."
-                    )
-                    exit_code = 1
-                    return
-
-            print(f"Starting Monika (MT5 Trading Agent) in {getattr(args, 'mode', 'paper').upper()} mode...")
-            await getattr(this_mod, "_acli_run")(args)
-        else:
-            console = get_console()
-            console.print(f"\n{stamp_err('COMMAND')} Unrecognized command: '{args.command}'.")
-            console.print("Run 'monika --help' to see available commands.\n")
-            exit_code = 2
-    finally:
-        try:
-            close_db_fn = getattr(this_mod, "close_db", None)
-            if close_db_fn is not None:
-                await close_db_fn()
-        except Exception:
-            pass
-    if exit_code != 0:
-        sys.exit(exit_code)
+    await dispatch_cli_command(args, sys.modules[__name__])
 
 
 def run() -> None:
     args = parse_args()
+
+    from monika.application.bootstrap import install_bootstrap_hardening
+    from monika.interfaces.cli.platform_compat import apply_platform_fixes
+
+    install_bootstrap_hardening()
+    apply_platform_fixes()
 
     READONLY_COMMANDS = {
         "status",

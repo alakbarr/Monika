@@ -197,7 +197,9 @@ async def _cmd_logs(args: Any) -> None:
         else:
             cat_badge = f"[{MUTED}][ SYSTEM ][/]"
 
-        console.print(f"[{MUTED}]{ts}[/] {cat_badge} [bold {BRASS}]{actor}:[/] [{PAPER}]{desc_text}[/]")
+        console.print(
+            f"[{MUTED}]{escape(str(ts))}[/] {cat_badge} [bold {BRASS}]{escape(actor)}:[/] [{PAPER}]{escape(desc_text)}[/]"
+        )
 
     last_seen_id = 0
     initial_items = await CliRuntimeService.get_cli_logs(lines=lines, category=category, severity=severity)

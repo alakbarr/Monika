@@ -2110,6 +2110,7 @@ Monika/
 │   │   │   └── useWebSocket.ts
 │   │   ├── lib/
 │   │   │   ├── api.ts
+│   │   │   ├── chartWorkspaceHelpers.ts
 │   │   │   ├── editorialFormatters.ts
 │   │   │   ├── formatters.ts
 │   │   │   └── soundEffects.ts
@@ -3427,4 +3428,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 317 | **Total Tracked Files**: 3080
+**Total Tracked Directories**: 317 | **Total Tracked Files**: 3081

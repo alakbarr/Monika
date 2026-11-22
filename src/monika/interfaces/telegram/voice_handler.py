@@ -3,29 +3,31 @@
 # ==============================================================================
 
 """
-Voice memo transcription pipeline.
-
-Uses Gemini multimodal (already in stack) to transcribe voice notes and audio clips,
-then routes transcription to ChatAgent as text input.
-
-No new API keys needed — reuses existing GEMINI_API_KEY.
+Voice memo transcription pipeline for Telegram.
 """
 
+from __future__ import annotations
+
 import asyncio
-import base64
 import html
 import logging
-import os
+import uuid
 from typing import Any, Optional
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
+
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
+from monika.interfaces.telegram.command_router import CommandRouter
+from monika.interfaces.telegram.controllers.common import track_task
+from monika.interfaces.telegram.voice_transcribe import transcribe_audio_bytes
 
 logger = logging.getLogger("TradingAgent.VoiceHandler")
 
 
 class VoiceHandler:
-    """Handles Telegram voice notes and audio files with Gemini multimodal transcription."""
+    """Handles Telegram voice notes and audio files with multi-provider transcription."""
 
     def __init__(
         self,
@@ -42,7 +44,6 @@ class VoiceHandler:
         if not update.message:
             return
 
-        # Authorization check
         if self.bot and hasattr(self.bot, "_is_authorized"):
             if not self.bot._is_authorized(update):
                 if hasattr(self.bot, "_reject_unauthorized"):
@@ -60,20 +61,18 @@ class VoiceHandler:
             logger.debug(f"[VoiceHandler] Failed to send initial transcribing message: {e}")
 
         try:
-            tg_file = await voice.get_file()
-            audio_bytes = await tg_file.download_as_bytearray()
+            async with asyncio.timeout(25.0):
+                tg_file = await voice.get_file()
+                audio_bytes = await tg_file.download_as_bytearray()
             mime_type = getattr(voice, "mime_type", "audio/ogg") or "audio/ogg"
 
             transcript = await self._transcribe(bytes(audio_bytes), mime_type=mime_type)
-
             if not transcript or not transcript.strip():
                 if status_msg:
                     await status_msg.edit_text("[GAGAL] Tidak dapat mengenali suara dalam pesan audio.")
                 return
 
             transcript = transcript.strip()
-
-            # ── Deterministic Voice Safety Gate ──
             from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
 
             proposal = VoiceSafetyGate.extract_trade_intent(transcript, strict=True)
@@ -83,13 +82,11 @@ class VoiceHandler:
                         await status_msg.edit_text(f'[SUARA] "{transcript}"\n\n[PERINGATAN] {proposal.error}')
                     return
 
-                import uuid
-
                 from monika.domain.risk.approval_hub import ApprovalHub
 
                 req_id = f"voice_{uuid.uuid4().hex[:8]}"
                 hub = ApprovalHub.get_instance()
-                req = hub.create_request(
+                hub.create_request(
                     request_id=req_id,
                     symbol=proposal.symbol or "UNKNOWN",
                     action=proposal.action or "ORDER",
@@ -102,8 +99,6 @@ class VoiceHandler:
                     },
                     ttl_minutes=3,
                 )
-                from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-                from telegram.constants import ParseMode
 
                 escaped_transcript = html.escape(transcript)
                 sl_str = f" | SL: <code>{proposal.stop_loss}</code>" if proposal.stop_loss else ""
@@ -122,23 +117,20 @@ class VoiceHandler:
                 card_text = (
                     f"<b>Perintah Suara Terdeteksi</b>\n"
                     f'• <b>Transkrip</b>: <i>"{escaped_transcript}"</i>\n'
-                    f"• <b>Tindakan</b>: <code>{proposal.action}</code> <b>{proposal.symbol}</b>\n"
+                    f"• <b>Tindakan</b>: <code>{html.escape(str(proposal.action))}</code> <b>{html.escape(str(proposal.symbol))}</b>\n"
                     f"• <b>Volume</b>: <code>{proposal.lots} Lot</code>{sl_str}{tp_str}\n\n"
                     f"<b>Konfirmasi</b>: Tekan tombol di bawah untuk menyetujui atau membatalkan eksekusi order."
                 )
-                sent_card = None
-                if status_msg:
-                    sent_card = await status_msg.edit_text(card_text, parse_mode=ParseMode.HTML, reply_markup=kb)
-                else:
-                    sent_card = await update.message.reply_text(card_text, parse_mode=ParseMode.HTML, reply_markup=kb)
+                sent_card = (
+                    await status_msg.edit_text(card_text, parse_mode=ParseMode.HTML, reply_markup=kb)
+                    if status_msg
+                    else await update.message.reply_text(card_text, parse_mode=ParseMode.HTML, reply_markup=kb)
+                )
                 if self.bot and hasattr(self.bot, "_monitor_pending_expiry") and sent_card:
                     task = asyncio.create_task(self.bot._monitor_pending_expiry(sent_card, req_id, None, timeout=180.0))
-                    if hasattr(self.bot, "_background_tasks"):
-                        self.bot._background_tasks.add(task)
-                        task.add_done_callback(self.bot._background_tasks.discard)
+                    track_task(self.bot, task)
                 return
 
-            # Brief transcription acknowledgment for conversational text
             ack_text = f'[SUARA] "{transcript}"'
             if status_msg:
                 try:
@@ -146,7 +138,6 @@ class VoiceHandler:
                 except Exception as e:
                     logger.debug(f"[VoiceHandler] Failed to edit status msg: {e}")
 
-            # Route to ChatAgent
             agent = self.chat_agent
             session_id = None
             if self.bot:
@@ -175,66 +166,55 @@ class VoiceHandler:
                 elif hasattr(self.bot, "chat_agent"):
                     agent = self.bot.chat_agent
 
-            if agent:
-                if hasattr(agent, "handle"):
-                    is_streaming = False
-                    if self.bot and hasattr(self.bot, "settings"):
-                        is_streaming = bool(self.bot.settings.get("telegram", {}).get("streaming", False))
+            if agent and hasattr(agent, "handle"):
+                is_streaming = bool(
+                    self.bot
+                    and hasattr(self.bot, "settings")
+                    and self.bot.settings.get("telegram", {}).get("streaming", False)
+                )
+                reply, pending = await agent.handle(
+                    update,
+                    context,
+                    override_text=transcript,
+                    session_id=session_id,
+                    stream=is_streaming,
+                    update=update,
+                )
 
-                    reply, pending = await agent.handle(
-                        update,
-                        context,
-                        override_text=transcript,
-                        session_id=session_id,
-                        stream=is_streaming,
-                        update=update,
+                if not is_streaming and reply:
+                    chunks = self.bot._chunk_text(reply) if (self.bot and hasattr(self.bot, "_chunk_text")) else [reply]
+                    for chunk in chunks:
+                        try:
+                            formatted = sanitize_telegram_html(chunk)
+                            await update.message.reply_text(formatted, parse_mode=ParseMode.HTML)
+                        except Exception:
+                            await update.message.reply_text(chunk)
+
+                if hasattr(agent, "pop_pending_charts"):
+                    for chart_buf in agent.pop_pending_charts():
+                        try:
+                            await update.message.reply_photo(photo=chart_buf)
+                        except Exception as e:
+                            logger.warning(f"[VoiceHandler] Failed sending chart photo: {e}")
+
+                if pending:
+                    keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
+                    sent_msg = await update.message.reply_text(
+                        f"*AI Mengusulkan Tindakan:*\n\n{pending.description}\n\n_Berlaku selama 90 detik._",
+                        parse_mode=ParseMode.MARKDOWN,
+                        reply_markup=keyboard,
                     )
-
-                    if not is_streaming and reply:
-                        from telegram.constants import ParseMode
-
-                        from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
-
-                        chunks = [reply]
-                        if self.bot and hasattr(self.bot, "_chunk_text"):
-                            chunks = self.bot._chunk_text(reply)
-                        for chunk in chunks:
-                            try:
-                                formatted = sanitize_telegram_html(chunk)
-                                await update.message.reply_text(formatted, parse_mode=ParseMode.HTML)
-                            except Exception:
-                                await update.message.reply_text(chunk)
-
-                    if hasattr(agent, "pop_pending_charts"):
-                        charts = agent.pop_pending_charts()
-                        for chart_buf in charts:
-                            try:
-                                await update.message.reply_photo(photo=chart_buf)
-                            except Exception as e:
-                                logger.warning(f"[VoiceHandler] Failed sending chart photo: {e}")
-
-                    if pending:
-                        from telegram.constants import ParseMode
-
-                        from monika.interfaces.telegram.command_router import CommandRouter
-
-                        keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
-                        sent_msg = await update.message.reply_text(
-                            f"*AI Mengusulkan Tindakan:*\n\n{pending.description}\n\n_Berlaku selama 90 detik._",
-                            parse_mode=ParseMode.MARKDOWN,
-                            reply_markup=keyboard,
+                    if self.bot and hasattr(self.bot, "_monitor_pending_expiry") and sent_msg:
+                        task = asyncio.create_task(
+                            self.bot._monitor_pending_expiry(sent_msg, pending.action_id, agent, timeout=90.0)
                         )
-                        if self.bot and hasattr(self.bot, "_monitor_pending_expiry") and sent_msg:
-                            task = asyncio.create_task(
-                                self.bot._monitor_pending_expiry(sent_msg, pending.action_id, agent, timeout=90.0)
-                            )
-                            if hasattr(self.bot, "_background_tasks"):
-                                self.bot._background_tasks.add(task)
-                                task.add_done_callback(self.bot._background_tasks.discard)
+                        track_task(self.bot, task)
             elif self.bot and hasattr(self.bot, "_handle_chat"):
                 update.message.text = transcript
                 await self.bot._handle_chat(update, context)
 
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error(f"[VoiceHandler] Error handling voice memo: {e}", exc_info=True)
             if status_msg:
@@ -244,219 +224,4 @@ class VoiceHandler:
                     pass
 
     async def _transcribe(self, audio: bytes, mime_type: str = "audio/ogg") -> str:
-        """Transcribe audio bytes using Gemini multimodal or Whisper."""
-        prompt = (
-            "Transcribe this audio accurately. Financial trading domain: XAUUSD, EURUSD, GBPUSD, USDJPY, "
-            "BTCUSD, XTIUSD, NFP, CPI, FOMC, SL, TP, PnL, lot size, FVG, BOS. Return only the transcription text."
-        )
-
-        from monika.application.services.telegram_query_service import TelegramQueryService
-
-        # 1. Resolve LLM provider client & fallback keys via Application service
-        voice_ctx = TelegramQueryService.resolve_voice_client_and_keys(self.settings)
-        client = voice_ctx["client"]
-
-        if client:
-            client_any: Any = client
-            if hasattr(client, "transcribe_audio"):
-                try:
-                    res = await client_any.transcribe_audio(audio, mime_type=mime_type)
-                    if res:
-                        return str(res).strip()
-                except Exception as e:
-                    logger.debug(f"[VoiceHandler] transcribe_audio failed: {e}")
-
-            if hasattr(client, "generate_content"):
-                try:
-                    res = await client_any.generate_content(
-                        system_prompt="You are an expert audio transcription assistant. Output ONLY the transcription of the speech.",
-                        user_message=prompt,
-                        audio_data={"mime_type": mime_type, "data": audio},
-                    )
-                    if res:
-                        return getattr(res, "text", str(res)).strip()
-                except Exception as e:
-                    logger.debug(f"[VoiceHandler] client.generate_content failed: {e}")
-
-        # 2. Iterate through candidate models across OpenRouter, Groq, and Gemini
-        task_roles = (self.settings or {}).get("llm", {}).get("task_roles", {})
-        voice_role = task_roles.get("voice_transcription", {})
-        candidate_models: list[str] = []
-        custom_tg_model = (self.settings or {}).get("telegram", {}).get("voice_transcription_model")
-        if custom_tg_model:
-            candidate_models.append(custom_tg_model)
-
-        for k in ("primary", "model", "fallback_1", "fallback_2", "fallback_3", "fallback_4"):
-            m = voice_role.get(k)
-            if m and m not in candidate_models:
-                candidate_models.append(m)
-
-        if not candidate_models:
-            chat_role = task_roles.get("chat_telegram", {})
-            chat_m = chat_role.get("primary") or chat_role.get("model")
-            if chat_m:
-                candidate_models.append(chat_m)
-            for live_m in (
-                "openai/whisper-large-v3-turbo",
-                "gemini-3.8-flash",
-                "gemini-4-argon",
-            ):
-                if live_m not in candidate_models:
-                    candidate_models.append(live_m)
-
-        # Resolve API keys
-        openrouter_key = voice_ctx["openrouter_key"]
-        groq_key = voice_ctx["groq_key"]
-
-        gemini_key = self.settings.get("api_keys", {}).get("gemini") or os.getenv("GEMINI_API_KEY")
-        if not gemini_key:
-            keys = os.getenv("GEMINI_API_KEYS", "")
-            if keys:
-                gemini_key = keys.split(",")[0].strip()
-
-        try:
-            import aiohttp
-
-            async with aiohttp.ClientSession() as http_session:
-                for model_name in candidate_models:
-                    m_lower = model_name.lower()
-
-                    # A. OpenRouter Whisper endpoint (only explicit Whisper models via OpenRouter)
-                    if "whisper" in m_lower and "/" in m_lower and not m_lower.startswith("groq/"):
-                        if not openrouter_key:
-                            continue
-                        clean_model = model_name
-                        if clean_model.startswith("openrouter/"):
-                            clean_model = clean_model[len("openrouter/") :]
-                        try:
-                            form = aiohttp.FormData()
-                            form.add_field("file", audio, filename="audio.ogg", content_type=mime_type)
-                            form.add_field("model", clean_model)
-                            form.add_field(
-                                "prompt",
-                                "Trading symbols: XAUUSD, EURUSD, GBPUSD, USDJPY, AUDUSD, XTIUSD, BTCUSD, "
-                                "NFP, CPI, FOMC, FVG, Order Block, BOS, CHoCH, Breakeven, Take Profit, Stop Loss, Lot Size, PnL, Drawdown.",
-                            )
-                            headers = {"Authorization": f"Bearer {openrouter_key}"}
-                            url = "https://openrouter.ai/api/v1/audio/transcriptions"
-                            async with http_session.post(
-                                url, data=form, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
-                            ) as resp:
-                                if resp.status == 200:
-                                    data = await resp.json()
-                                    text = data.get("text", "")
-                                    if text and str(text).strip():
-                                        return str(text).strip()
-                                else:
-                                    err_body = await resp.text()
-                                    logger.warning(
-                                        f"[VoiceHandler] OpenRouter transcription ({clean_model}) status {resp.status}: {err_body}"
-                                    )
-                        except Exception as e:
-                            logger.warning(f"[VoiceHandler] OpenRouter transcription failed for {clean_model}: {e}")
-
-                    # B. Groq Whisper endpoint
-                    elif "whisper" in m_lower and ("/" not in m_lower or m_lower.startswith("groq/")):
-                        if not groq_key:
-                            continue
-                        groq_model = model_name[len("groq/") :] if m_lower.startswith("groq/") else model_name
-                        try:
-                            form = aiohttp.FormData()
-                            form.add_field("file", audio, filename="audio.ogg", content_type=mime_type)
-                            form.add_field("model", groq_model)
-                            form.add_field(
-                                "prompt",
-                                "Trading symbols: XAUUSD, EURUSD, GBPUSD, USDJPY, AUDUSD, XTIUSD, BTCUSD, "
-                                "NFP, CPI, FOMC, FVG, Order Block, BOS, CHoCH, Breakeven, Take Profit, Stop Loss, Lot Size, PnL, Drawdown.",
-                            )
-                            headers = {"Authorization": f"Bearer {groq_key}"}
-                            url = "https://api.groq.com/openai/v1/audio/transcriptions"
-                            async with http_session.post(
-                                url, data=form, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
-                            ) as resp:
-                                if resp.status == 200:
-                                    data = await resp.json()
-                                    text = data.get("text", "")
-                                    if text and str(text).strip():
-                                        return str(text).strip()
-                                else:
-                                    err_body = await resp.text()
-                                    logger.warning(
-                                        f"[VoiceHandler] Groq transcription ({model_name}) status {resp.status}: {err_body}"
-                                    )
-                        except Exception as e:
-                            logger.warning(f"[VoiceHandler] Groq transcription failed for {model_name}: {e}")
-
-                    # C. Direct Gemini multimodal endpoint (never send OpenRouter or non-Gemini models here)
-                    elif "gemini" in m_lower and not m_lower.startswith("openrouter/"):
-                        if not gemini_key:
-                            if openrouter_key:
-                                try:
-                                    form = aiohttp.FormData()
-                                    form.add_field("file", audio, filename="audio.ogg", content_type=mime_type)
-                                    form.add_field("model", "openai/whisper-large-v3-turbo")
-                                    headers = {"Authorization": f"Bearer {openrouter_key}"}
-                                    url = "https://openrouter.ai/api/v1/audio/transcriptions"
-                                    async with http_session.post(
-                                        url, data=form, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
-                                    ) as resp:
-                                        if resp.status == 200:
-                                            data = await resp.json()
-                                            text = data.get("text", "")
-                                            if text and str(text).strip():
-                                                return str(text).strip()
-                                except Exception as e:
-                                    logger.debug(f"[VoiceHandler] OpenRouter whisper fallback failed: {e}")
-                            continue
-                        clean_gemini_model = model_name
-                        if clean_gemini_model.startswith("google/"):
-                            clean_gemini_model = clean_gemini_model[len("google/") :]
-                        b64_audio = (
-                            base64.b64encode(audio).decode("utf-8") if isinstance(audio, (bytes, bytearray)) else audio
-                        )
-                        headers = {
-                            "x-goog-api-key": gemini_key,
-                            "Content-Type": "application/json",
-                        }
-                        payload = {
-                            "contents": [
-                                {
-                                    "role": "user",
-                                    "parts": [
-                                        {"text": prompt},
-                                        {
-                                            "inlineData": {
-                                                "mimeType": mime_type,
-                                                "data": b64_audio,
-                                            }
-                                        },
-                                    ],
-                                }
-                            ]
-                        }
-                        url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_gemini_model}:generateContent"
-                        try:
-                            async with http_session.post(
-                                url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
-                            ) as resp:
-                                if resp.status == 200:
-                                    data = await resp.json()
-                                    candidates = data.get("candidates", [])
-                                    if candidates:
-                                        parts = candidates[0].get("content", {}).get("parts", [])
-                                        text = "".join(p.get("text", "") for p in parts)
-                                        if text:
-                                            return text.strip()
-                                else:
-                                    err_body = await resp.text()
-                                    logger.warning(
-                                        f"[VoiceHandler] Direct Gemini transcription ({clean_gemini_model}) status {resp.status}: {err_body}"
-                                    )
-                        except Exception as e:
-                            logger.warning(
-                                f"[VoiceHandler] Direct Gemini transcription failed for {clean_gemini_model}: {e}"
-                            )
-        except Exception as e:
-            logger.warning(f"[VoiceHandler] Transcription execution failed: {e}")
-
-        return ""
+        return await transcribe_audio_bytes(self.settings, audio, mime_type=mime_type)

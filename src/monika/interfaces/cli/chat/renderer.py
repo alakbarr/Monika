@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from rich import box
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -217,10 +218,9 @@ class ChatRenderer:
             return
 
         self.console.print()
-        # Header indicator
         self.console.print(f"[bold {p.user}]{GLYPH_USER} User[/] [dim {p.muted}]›[/]")
         for line in lines:
-            self.console.print(f"  [{p.text}]{line}[/]")
+            self.console.print(f"  [{p.text}]{_rich_escape(line)}[/]")
         self.console.print()
 
     def render_thinking_card(self, thinking_text: str, elapsed_s: float = 0.0) -> None:
@@ -233,14 +233,13 @@ class ChatRenderer:
         timer_str = f"{elapsed_s:.1f}s" if elapsed_s > 0 else "<0.1s"
         title = f"[dim {p.thinking}]{GLYPH_THINK} Reasoning ({timer_str})[/]"
 
-        # Format lines with subtle dim indent
         lines = clean_text.splitlines()
         max_preview = 6
         if len(lines) > max_preview:
-            preview_content = "\n".join(lines[:max_preview])
+            preview_content = _rich_escape("\n".join(lines[:max_preview]))
             preview_content += f"\n[dim {p.muted}]... (+{len(lines) - max_preview} more reasoning lines)[/]"
         else:
-            preview_content = clean_text
+            preview_content = _rich_escape(clean_text)
 
         panel = Panel(
             f"[dim {p.muted}]{preview_content}[/]",
@@ -272,12 +271,12 @@ class ChatRenderer:
             val_str = str(v)
             if len(val_str) > 28:
                 val_str = val_str[:25] + "..."
-            formatted_args.append(f"{k}=[bold {p.text}]{val_str}[/]")
+            formatted_args.append(f"{_rich_escape(str(k))}=[bold {p.text}]{_rich_escape(val_str)}[/]")
         args_str = ", ".join(formatted_args) if formatted_args else ""
 
         self.console.print(
             f"  [dim {p.tool_dim}]{BOX_ROUND_TOP_LEFT}{BOX_HORIZONTAL}[/] "
-            f"[{p.tool}]{GLYPH_TOOL} {tool_name}[/]({args_str})"
+            f"[{p.tool}]{GLYPH_TOOL} {_rich_escape(str(tool_name))}[/]({args_str})"
         )
 
     def render_tool_result(
@@ -291,7 +290,7 @@ class ChatRenderer:
         p = self.palette
         badge = f"[bold {p.danger}]{GLYPH_ERROR} FAILED[/]" if is_error else f"[bold {p.success}]{GLYPH_SUCCESS} OK[/]"
         duration_str = f" [dim {p.muted}]({duration_ms:.0f}ms)[/]" if duration_ms > 0 else ""
-        desc = f": [dim {p.text}]{summary[:65]}[/]" if summary else ""
+        desc = f": [dim {p.text}]{_rich_escape(summary[:65])}[/]" if summary else ""
 
         self.console.print(
             f"  [dim {p.tool_dim}]{BOX_ROUND_BOTTOM_LEFT}{BOX_HORIZONTAL}[/] {badge}{duration_str}{desc}"
@@ -300,7 +299,7 @@ class ChatRenderer:
     def render_agent_header(self, model_name: Optional[str] = None) -> None:
         """Render header for agent response turn."""
         p = self.palette
-        model_badge = f" [dim {p.muted}]({model_name})[/]" if model_name else ""
+        model_badge = f" [dim {p.muted}]({_rich_escape(str(model_name))})[/]" if model_name else ""
         self.console.print(f"[bold {p.agent}]{GLYPH_AGENT} Monika[/]{model_badge}")
 
     def render_markdown(self, markdown_text: str) -> None:

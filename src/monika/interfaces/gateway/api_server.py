@@ -3,34 +3,38 @@
 # ==============================================================================
 
 """
-OpenAI-Compatible Chat Completions API Server.
+OpenAI-Compatible Chat Completions & Webhook Ingress API Server.
 Institutional-grade engine turn protection architecture.
-
-Exposes Monika as a standard OpenAI-compatible API endpoint (/v1/chat/completions)
-allowing external applications, IDE extensions (Continue, Cline, Cursor),
-and third-party agents to query Monika with streaming or non-streaming requests.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import secrets
 import time
-from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
+from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from monika.application.services.agent_runtime_service import AgentRuntimeFacade
 from monika.core.security.http_auth import ROLE_HIERARCHY, Role, resolve_client_locality, resolve_role
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
+from monika.interfaces.gateway.agent_runtime import (
+    AVAILABLE_MODELS,
+    GatewayAgentRuntime,
+    execute_gateway_unified_agent as _execute_gateway_unified_agent,
+    execute_query,
+    generate_live_sse_stream as _generate_live_sse_stream,
+    generate_stream_chunks as _generate_stream_chunks,
+    get_default_chat_agent,
+    set_agent_runner,
+)
 from monika.interfaces.gateway.schemas import (
     ChatCompletionResponse,
     GatewayHealthResponse,
@@ -53,15 +57,6 @@ _allowed_origins = [o.strip() for o in _allowed_origins_raw.split(",") if o.stri
     "http://127.0.0.1:4173",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:8000",
-]
-
-
-AVAILABLE_MODELS = [
-    {"id": "monika-trader", "object": "model", "owned_by": "monika-system"},
-    {"id": "claude-sonnet-5", "object": "model", "owned_by": "anthropic"},
-    {"id": "gemini-3.8-flash", "object": "model", "owned_by": "google"},
-    {"id": "gpt-6-astra", "object": "model", "owned_by": "openai"},
-    {"id": "deepseek-v4-pro", "object": "model", "owned_by": "deepseek"},
 ]
 
 
@@ -98,204 +93,12 @@ async def health_check():
 @gateway_router.get("/v1/models", response_model=GatewayModelsResponse)
 async def list_models():
     """List available models."""
-    return {
-        "object": "list",
-        "data": AVAILABLE_MODELS,
-    }
-
-
-async def _generate_live_sse_stream(
-    request_id: str,
-    model: str,
-    token_queue: asyncio.Queue[Optional[str]],
-) -> AsyncGenerator[str, None]:
-    """Emit Server-Sent Events (SSE) incrementally from live agent delta queue."""
-    now = int(time.time())
-    while True:
-        chunk = await token_queue.get()
-        if chunk is None:
-            break
-        if not chunk:
-            continue
-        payload = {
-            "id": request_id,
-            "object": "chat.completion.chunk",
-            "created": now,
-            "model": model,
-            "choices": [
-                {
-                    "index": 0,
-                    "delta": {"content": chunk},
-                    "finish_reason": None,
-                }
-            ],
-        }
-        yield f"data: {json.dumps(payload)}\n\n"
-
-    final_payload = {
-        "id": request_id,
-        "object": "chat.completion.chunk",
-        "created": now,
-        "model": model,
-        "choices": [
-            {
-                "index": 0,
-                "delta": {},
-                "finish_reason": "stop",
-            }
-        ],
-    }
-    yield f"data: {json.dumps(final_payload)}\n\n"
-    yield "data: [DONE]\n\n"
-
-
-async def _generate_stream_chunks(
-    request_id: str,
-    model: str,
-    text_chunks: List[str],
-) -> AsyncGenerator[str, None]:
-    """Emit Server-Sent Events (SSE) in OpenAI streaming format."""
-    now = int(time.time())
-
-    for chunk in text_chunks:
-        payload = {
-            "id": request_id,
-            "object": "chat.completion.chunk",
-            "created": now,
-            "model": model,
-            "choices": [
-                {
-                    "index": 0,
-                    "delta": {"content": chunk},
-                    "finish_reason": None,
-                }
-            ],
-        }
-        yield f"data: {json.dumps(payload)}\n\n"
-        await asyncio.sleep(0.01)
-
-    # Final completion chunk
-    final_payload = {
-        "id": request_id,
-        "object": "chat.completion.chunk",
-        "created": now,
-        "model": model,
-        "choices": [
-            {
-                "index": 0,
-                "delta": {},
-                "finish_reason": "stop",
-            }
-        ],
-    }
-    yield f"data: {json.dumps(final_payload)}\n\n"
-    yield "data: [DONE]\n\n"
-
-
-class GatewayAgentRuntime:
-    """Manages injected runner and lazy singleton ChatAgent instance for the gateway API."""
-
-    _runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]] = None
-    _agent_instances: Dict[bool, Any] = {}
-
-    @classmethod
-    def get_runner(cls) -> Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]:
-        return cls._runner
-
-    @classmethod
-    def set_runner(cls, runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None:
-        cls._runner = runner
-
-    @classmethod
-    def get_default_chat_agent(cls, is_admin: bool = False) -> Any:
-        if is_admin not in cls._agent_instances:
-            from monika.application.agent.chat_agent import ChatAgent
-            from monika.core.config.settings import load_settings
-
-            settings = load_settings()
-            cls._agent_instances[is_admin] = ChatAgent(settings=settings, user_id="api_client", is_admin=is_admin)
-        return cls._agent_instances[is_admin]
-
-    @classmethod
-    def reset(cls) -> None:
-        cls._runner = None
-        cls._agent_instances = {}
-
-
-def set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None:
-    """Inject a custom agent execution pipeline or mock runner."""
-    GatewayAgentRuntime.set_runner(runner)
-
-
-def get_default_chat_agent(is_admin: bool = False):
-    """Lazily load and cache the default ChatAgent instance from monika.application.agent.chat_agent."""
-    return GatewayAgentRuntime.get_default_chat_agent(is_admin=is_admin)
-
-
-async def _execute_gateway_unified_agent(
-    agent: Any,
-    session_id: str,
-    user_text: str,
-    metadata: Dict[str, Any],
-    on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
-) -> tuple[str, Dict[str, int]]:
-    """Run real ChatAgent gateway turn through AgentRuntimeFacade (zero infra imports in gateway)."""
-    return await AgentRuntimeFacade.run_gateway_unified_turn(
-        agent=agent,
-        session_id=session_id,
-        user_text=user_text,
-        metadata=metadata,
-        on_text_delta=on_text_delta,
-    )
-
-
-async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any]) -> str:
-    """Dispatches query to registered runner or ChatAgent, with graceful fallback."""
-    runner = GatewayAgentRuntime.get_runner()
-    if runner is not None:
-        return await runner(session_id, user_text, metadata)
-
-    try:
-        is_admin = bool((metadata or {}).get("is_admin", False))
-        agent = get_default_chat_agent(is_admin=is_admin)
-        is_mock_agent = "unittest.mock" in type(agent).__module__
-        has_unified_cap = (
-            not is_mock_agent
-            and hasattr(type(agent), "_resolve_domain_intent")
-            and hasattr(type(agent), "get_domain_client")
-        )
-        if has_unified_cap and (metadata.get("messages") or metadata.get("tools") or metadata.get("_delta_cb")):
-            reply, usage_stats = await _execute_gateway_unified_agent(
-                agent=agent,
-                session_id=session_id,
-                user_text=user_text,
-                metadata=metadata,
-                on_text_delta=metadata.get("_delta_cb"),
-            )
-            if isinstance(metadata, dict):
-                metadata["_usage_out"] = usage_stats
-            return reply
-
-        reply, pending = await agent.handle(user_message=user_text, session_id=session_id)
-        if pending:
-            action_desc = (
-                getattr(pending, "description", None)
-                or f"{getattr(pending, 'direction', '')} {getattr(pending, 'symbol', '')}"
-            )
-            reply += f"\n\n[Action Proposed]: {action_desc}"
-        return reply
-    except Exception as e:
-        err_id = secrets.token_hex(4)
-        logger.warning(f"[ApiServer] ChatAgent error [ErrorID: {err_id}]: {e}")
-        return f"Monika Trading Intelligence: Error processing query (error_id={err_id})."
+    return {"object": "list", "data": AVAILABLE_MODELS}
 
 
 @gateway_router.post("/v1/chat/completions", response_model=ChatCompletionResponse)
 async def chat_completions(req: ChatCompletionRequest, request: Request):
-    """
-    OpenAI-compatible Chat Completions endpoint.
-    Supports both standard JSON and Server-Sent Events (SSE) streaming.
-    """
+    """OpenAI-compatible Chat Completions endpoint supporting JSON and SSE streaming."""
     direct_ip = request.client.host if request.client else "127.0.0.1"
     client_ip, is_localhost = resolve_client_locality(direct_ip, request.headers)
 
@@ -320,19 +123,16 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
             status_code=403,
             detail=f"Forbidden: /v1/chat/completions requires Operator or Admin role, current role is '{role.value}'.",
         )
-
     if not req.messages:
         raise HTTPException(status_code=400, detail="Messages array cannot be empty.")
 
     req_id = f"chatcmpl-{secrets.token_hex(12)}"
     now = int(time.time())
-
     last_user_msg = ""
     for m in reversed(req.messages):
         if m.role == "user":
             last_user_msg = str(m.content)
             break
-
     if not last_user_msg.strip():
         raise HTTPException(status_code=400, detail="No user message found in messages array.")
 
@@ -343,19 +143,17 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
     guard_ok, guard_reason = _api_loop_guard.check_and_record("api", session_id, role.value, last_user_msg)
     if not guard_ok:
         raise HTTPException(status_code=429, detail=f"LoopGuard blocked repeated request: {guard_reason}")
-    raw_messages = [{"role": m.role, "content": m.content} for m in req.messages]
+
     metadata: Dict[str, Any] = {
         "model": req.model,
         "temperature": req.temperature,
         "max_tokens": req.max_tokens,
         "tools": req.tools,
         "tool_choice": req.tool_choice,
-        "messages": raw_messages,
+        "messages": [{"role": m.role, "content": m.content} for m in req.messages],
         "ip": client_ip,
         "is_admin": role == Role.ADMIN,
     }
-
-    # Forward safe client metadata and resolve model-hint tier without mutating user_text
     req_meta = req.metadata if isinstance(req.metadata, dict) else {}
     for safe_key in ("explicit_domain", "plan_mode", "requested_tier"):
         if safe_key in req_meta and req_meta[safe_key] is not None:
@@ -401,29 +199,24 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
                     async for sse_line in _generate_live_sse_stream(req_id, req.model, delta_queue):
                         yield sse_line
                 finally:
-                    await driver_task
+                    if not driver_task.done():
+                        driver_task.cancel()
+                    try:
+                        await driver_task
+                    except asyncio.CancelledError, Exception:
+                        pass
 
             return StreamingResponse(_stream_with_task(), media_type="text/event-stream")
 
         async with get_stream_lease_coordinator().acquire_lease(
-            session_id,
-            owner=f"gateway_api:{role.value}",
-            timeout_sec=10.0,
-            duration_sec=180.0,
+            session_id, owner=f"gateway_api:{role.value}", timeout_sec=10.0, duration_sec=180.0
         ):
             response_text = await execute_query(session_id, clean_user_msg, metadata)
-        words = response_text.split(" ")
-        chunks = [w + " " for w in words]
-        return StreamingResponse(
-            _generate_stream_chunks(req_id, req.model, chunks),
-            media_type="text/event-stream",
-        )
+        chunks = [w + " " for w in response_text.split(" ")]
+        return StreamingResponse(_generate_stream_chunks(req_id, req.model, chunks), media_type="text/event-stream")
 
     async with get_stream_lease_coordinator().acquire_lease(
-        session_id,
-        owner=f"gateway_api:{role.value}",
-        timeout_sec=10.0,
-        duration_sec=180.0,
+        session_id, owner=f"gateway_api:{role.value}", timeout_sec=10.0, duration_sec=180.0
     ):
         response_text = await execute_query(session_id, clean_user_msg, metadata)
     usage_out = metadata.get("_usage_out") if isinstance(metadata.get("_usage_out"), dict) else None
@@ -445,29 +238,16 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
             "total_tokens": prompt_est + comp_est,
         }
 
-    # Non-streaming JSON response
     return {
         "id": req_id,
         "object": "chat.completion",
         "created": now,
         "model": req.model,
-        "choices": [
-            {
-                "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": response_text,
-                },
-                "finish_reason": "stop",
-            }
-        ],
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": response_text}, "finish_reason": "stop"}],
         "usage": usage_payload,
     }
 
 
-# ---------------------------------------------------------------------------
-# Webhook Ingress Endpoints (TradingView & Omnichannel)
-# ---------------------------------------------------------------------------
 def _webhook_http_status(status: Any) -> int:
     """Map WebhookIngressStatus to fail-closed HTTP status code."""
     from monika.interfaces.gateway.webhook_ingress import WebhookIngressStatus
@@ -495,10 +275,7 @@ def _webhook_http_status(status: Any) -> int:
 @gateway_router.post("/api/v1/webhooks/tradingview", response_model=WebhookIngressResponse)
 @gateway_router.post("/webhooks/tradingview", response_model=WebhookIngressResponse)
 async def tradingview_webhook(request: Request):
-    """
-    Ingress point for TradingView Webhook Alerts.
-    Verifies raw-body HMAC signature, timestamp, and durable SQLite nonce BEFORE normalization.
-    """
+    """TradingView webhook ingress with raw-body HMAC signature, timestamp & nonce checks."""
     from monika.interfaces.gateway.webhook_ingress import (
         WebhookIngressStatus,
         get_webhook_router,
@@ -527,9 +304,7 @@ async def tradingview_webhook(request: Request):
 
     try:
         result = await router.process_event(
-            raw_body=raw_body,
-            headers=req_headers,
-            payload_transformer=_transform_and_check_passphrase,
+            raw_body=raw_body, headers=req_headers, payload_transformer=_transform_and_check_passphrase
         )
     except PermissionError as auth_err:
         logger.warning("[ApiServer] TradingView webhook rejected: invalid passphrase.")
@@ -581,8 +356,7 @@ async def general_webhook_ingress(request: Request):
     if router.enforce_signature and router.verifier is None:
         raise HTTPException(status_code=503, detail="Webhook signature verification enabled but secret not configured.")
 
-    req_headers = dict(request.headers)
-    result = await router.process_event(raw_body=raw_body, headers=req_headers)
+    result = await router.process_event(raw_body=raw_body, headers=dict(request.headers))
     if not result.is_success and result.status != WebhookIngressStatus.UNHANDLED_EVENT:
         return JSONResponse(
             status_code=_webhook_http_status(result.status),
@@ -593,7 +367,6 @@ async def general_webhook_ingress(request: Request):
                 "message": result.message,
             },
         )
-
     return JSONResponse(
         status_code=202,
         content={
@@ -606,7 +379,7 @@ async def general_webhook_ingress(request: Request):
 
 
 def create_gateway_app() -> FastAPI:
-    """Create the standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal)."""
+    """Create standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal)."""
     gateway_app = FastAPI(
         title="Monika AI Trading Agent API Server",
         description="OpenAI-compatible inference and quantitative trading API server.",
@@ -625,15 +398,16 @@ def create_gateway_app() -> FastAPI:
 
 app = create_gateway_app()
 
-
 __all__ = [
+    "AVAILABLE_MODELS",
+    "ChatCompletionRequest",
+    "ChatMessage",
+    "GatewayAgentRuntime",
+    "_execute_gateway_unified_agent",
     "app",
     "create_gateway_app",
-    "gateway_router",
-    "set_agent_runner",
-    "get_default_chat_agent",
     "execute_query",
-    "AVAILABLE_MODELS",
-    "ChatMessage",
-    "ChatCompletionRequest",
+    "gateway_router",
+    "get_default_chat_agent",
+    "set_agent_runner",
 ]

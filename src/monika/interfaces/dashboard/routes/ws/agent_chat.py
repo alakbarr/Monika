@@ -1,0 +1,387 @@
+"""
+Agent Chat WebSocket Endpoint (/ws/agent-chat).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import json
+import logging
+from typing import Any, Optional
+
+from fastapi import WebSocket, WebSocketDisconnect
+
+from monika.core.security.http_auth import (
+    LOCAL_SESSION_COOKIE_NAME,
+    get_ws_ticket_manager,
+    resolve_client_locality,
+)
+from monika.core.serialization import fast_json
+from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, resolve_role
+from monika.interfaces.dashboard.routes.common import (
+    _active_websockets,
+    get_buffered_events_since,
+    get_current_stream_seq,
+    get_dashboard_dependency,
+)
+from monika.interfaces.dashboard.routes.ws.agent_chat_turn import (
+    run_chat_turn_impl as _run_chat_turn_impl,
+)
+from monika.interfaces.dashboard.routes.ws.common import (
+    MAX_ACTIVE_WEBSOCKETS,
+    authorize_ws_chat_session,
+    is_origin_allowed,
+    router,
+)
+
+logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.AgentChat")
+
+
+@router.websocket("/ws/agent-chat")
+async def websocket_agent_chat(websocket: WebSocket) -> None:
+    """Bidirectional streaming chat with Trading Agent for dashboard."""
+    direct_host = websocket.client.host if websocket.client else "127.0.0.1"
+    client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)
+
+    if not is_origin_allowed(websocket, is_localhost):
+        await websocket.close(code=1008, reason="Forbidden: Origin not allowed")
+        return
+    if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
+        await websocket.close(
+            code=1008,
+            reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
+        )
+        return
+
+    ticket_mgr = get_ws_ticket_manager()
+    role: Optional[Role] = None
+    principal_uid: Optional[str] = None
+    authenticated = False
+
+    ticket_param = websocket.query_params.get("ticket")
+    if ticket_param:
+        ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
+        if ticket_payload:
+            role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+            principal_uid = ticket_payload.user_id
+            authenticated = True
+
+    if not authenticated:
+        auth_header = websocket.headers.get("authorization", "")
+        bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
+        cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
+        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
+        try:
+            role = resolve_role(str(client_key), is_localhost=is_localhost)
+            authenticated = True
+        except PermissionError:
+            if client_key:
+                await websocket.close(code=1008, reason="Unauthorized: Invalid API key")
+                return
+            authenticated = False
+
+    if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
+        await websocket.close(code=1013, reason="Server busy: WebSocket connection limit reached")
+        return
+
+    requested_sid_param = websocket.query_params.get("session_id")
+    session_id = ""
+    if authenticated:
+        ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, role, principal_uid)
+        if not ok_sid:
+            await websocket.close(code=1008, reason=sid_err)
+            return
+
+    await websocket.accept()
+
+    if not authenticated:
+        try:
+            raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
+            auth_msg = json.loads(raw_auth)
+            if auth_msg.get("type") == "authenticate":
+                if auth_msg.get("ticket"):
+                    ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
+                    if ticket_payload:
+                        role = (
+                            Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+                        )
+                        principal_uid = ticket_payload.user_id
+                        authenticated = True
+                    else:
+                        await websocket.close(code=1008, reason="Unauthorized: Expired or invalid ticket")
+                        return
+                else:
+                    token = auth_msg.get("token") or auth_msg.get("api_key") or ""
+                    role = resolve_role(str(token), is_localhost=is_localhost)
+                    authenticated = True
+            else:
+                await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
+                return
+        except WebSocketDisconnect:
+            return
+        except asyncio.TimeoutError, json.JSONDecodeError, PermissionError:
+            try:
+                await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
+            except Exception:
+                pass
+            return
+
+        ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, role, principal_uid)
+        if not ok_sid:
+            await websocket.close(code=1008, reason=sid_err)
+            return
+
+    from monika.core.config.settings import load_settings
+
+    raw_dep_settings = get_dashboard_dependency("settings")
+    loaded_cfg: dict[str, Any] = {}
+    try:
+        loaded_cfg = await asyncio.to_thread(load_settings)
+    except Exception as _cfg_err:
+        logger.debug(f"[AgentChat WS] Failed to load settings: {_cfg_err}")
+
+    _task_roles = loaded_cfg.get("llm", {}).get("task_roles") or loaded_cfg.get("llm", {}).get("roles", {})
+    tier_models = {
+        "fast": _task_roles.get("chat_interactive_fast", {}).get("primary")
+        or _task_roles.get("chat_telegram", {}).get("primary", "gemini-3.5-flash-lite"),
+        "medium": _task_roles.get("chat_interactive_balanced", {}).get("primary")
+        or _task_roles.get("chat_telegram_medium", {}).get("primary", "glm-5.3-flash"),
+        "complex": _task_roles.get("chat_interactive_reasoning", {}).get("primary")
+        or _task_roles.get("chat_telegram_complex", {}).get("primary", "deepseek-v4.1-flash-1017"),
+        "deep_research": _task_roles.get("chat_interactive_pro", {}).get("primary")
+        or _task_roles.get("deep_research", {}).get("primary", "gemini-4-argon"),
+    }
+
+    turn_task: Optional[asyncio.Task[Any]] = None
+    _active_websockets.add(websocket)
+
+    try:
+        await websocket.send_json(
+            {
+                "type": "connection_established",
+                "role": role.value if role else "viewer",
+                "session_id": session_id,
+                "current_seq": get_current_stream_seq(),
+                "tier_models": tier_models,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        since_raw = websocket.query_params.get("since_seq") or websocket.query_params.get("last_seq")
+        if since_raw is not None:
+            try:
+                since_seq = int(since_raw)
+                for ev in get_buffered_events_since(since_seq):
+                    if ev.get("session_id") is None or ev.get("session_id") == session_id:
+                        await websocket.send_text(fast_json.dumps(ev))
+            except ValueError, TypeError:
+                pass
+        try:
+            from monika.domain.risk.approval_hub import ApprovalHub
+
+            open_reqs = ApprovalHub.get_instance().get_open_requests()
+            if open_reqs:
+                await websocket.send_json({"type": "open_approvals", "requests": open_reqs})
+        except Exception:
+            pass
+
+        raw_settings = raw_dep_settings or loaded_cfg
+        settings: dict[str, Any] = dict(raw_settings) if isinstance(raw_settings, dict) else raw_settings.model_dump()
+        from monika.application.agent.chat_agent import ChatAgent
+
+        agent = ChatAgent(settings=settings, user_id=session_id, is_admin=(role == Role.ADMIN))
+        tools_used: list[str] = []
+
+        async def tool_event_hook(event_type: str, data: dict[str, Any]) -> None:
+            if event_type == "start":
+                tool_name = data.get("tool", "")
+                if tool_name not in tools_used:
+                    tools_used.append(tool_name)
+                await websocket.send_json(
+                    {
+                        "type": "tool_start",
+                        "tool": tool_name,
+                        "input": data.get("input", {}),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
+            elif event_type == "result":
+                await websocket.send_json(
+                    {
+                        "type": "tool_result",
+                        "tool": data.get("tool", ""),
+                        "summary": data.get("summary", ""),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
+
+        agent.set_tool_event_listener(tool_event_hook)
+
+        while True:
+            raw_data = await websocket.receive_text()
+            if raw_data == "ping":
+                await websocket.send_text("pong")
+                continue
+            try:
+                msg = json.loads(raw_data)
+            except Exception:
+                await websocket.send_json({"type": "error", "message": "Invalid JSON format"})
+                continue
+
+            event_type = msg.get("type", "message")
+            if event_type == "authenticate":
+                token = msg.get("token") or msg.get("api_key") or ""
+                try:
+                    role = resolve_role(str(token), is_localhost=is_localhost)
+                    agent.is_admin = role == Role.ADMIN
+                    await websocket.send_json({"type": "authenticated", "role": role.value})
+                except PermissionError:
+                    await websocket.send_json({"type": "error", "message": "Invalid authentication token"})
+                continue
+
+            if event_type == "interrupt":
+                if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Forbidden: Interrupting the agent requires Operator or Admin role.",
+                        }
+                    )
+                    continue
+                interrupted = agent.interrupt("Turn interrupted by dashboard user.")
+                if turn_task and not turn_task.done():
+                    turn_task.cancel()
+                await websocket.send_json(
+                    {"type": "interrupted", "success": interrupted, "timestamp": datetime.now(timezone.utc).isoformat()}
+                )
+                continue
+
+            if event_type in ("reset_session", "clear_session", "clear"):
+                if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Forbidden: Resetting chat session requires Operator or Admin role.",
+                        }
+                    )
+                    continue
+                if turn_task and not turn_task.done():
+                    turn_task.cancel()
+                deleted_count = await agent.reset(session_id=session_id)
+                await websocket.send_json(
+                    {
+                        "type": "session_reset",
+                        "session_id": session_id,
+                        "deleted_messages": deleted_count,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
+                continue
+
+            if event_type == "approval_response":
+                if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Forbidden: Approving or denying actions requires Operator or Admin role.",
+                        }
+                    )
+                    continue
+                action_id = msg.get("action_id", "")
+                decision = str(msg.get("decision", "")).lower()
+                operator_tag = f"ws:{role.value if role else 'client'}"
+                try:
+                    from monika.domain.risk.approval_hub import ApprovalHub
+
+                    if decision in ("allow_once", "allow_session"):
+                        await ApprovalHub.get_instance().approve(action_id, operator=operator_tag)
+                    elif decision in ("deny", "reject"):
+                        await ApprovalHub.get_instance().reject(
+                            action_id, operator=operator_tag, reason=str(msg.get("reason", ""))
+                        )
+                except Exception:
+                    pass
+
+                if decision == "allow_once":
+                    ok, res_text = await agent.confirm_action(action_id)
+                    await websocket.send_json(
+                        {
+                            "type": "complete",
+                            "text": res_text,
+                            "action_id": action_id,
+                            "status": "approved" if ok else "failed",
+                        }
+                    )
+                elif decision == "allow_session":
+                    ok, res_text = await agent.approve_for_session(action_id)
+                    await websocket.send_json(
+                        {
+                            "type": "complete",
+                            "text": res_text,
+                            "action_id": action_id,
+                            "status": "session_approved" if ok else "failed",
+                        }
+                    )
+                elif decision in ("deny", "reject"):
+                    res_text = await agent.reject_action(action_id)
+                    await websocket.send_json(
+                        {"type": "complete", "text": res_text, "action_id": action_id, "status": "denied"}
+                    )
+                else:
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": f"Unknown decision '{decision}'. Use allow_once, allow_session, or deny.",
+                        }
+                    )
+                continue
+
+            if event_type == "message":
+                if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Forbidden: Sending messages to the chat agent requires Operator or Admin role.",
+                        }
+                    )
+                    continue
+                if turn_task and not turn_task.done():
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Agent is currently busy processing another message. Please wait or interrupt.",
+                        }
+                    )
+                    continue
+                text = msg.get("text", "").strip()
+                if not text:
+                    continue
+                model_pref = msg.get("model", "auto")
+                processed_text = text
+                if not text.startswith("/"):
+                    if model_pref in ("fast", "tier_lite"):
+                        processed_text = f"/fast {text}"
+                    elif model_pref in ("deep_research", "research"):
+                        processed_text = f"/research {text}"
+                    elif model_pref in ("medium", "tier_medium"):
+                        processed_text = f"/medium {text}"
+                    elif model_pref in ("complex", "tier_deep"):
+                        processed_text = f"/analyze {text}"
+                tools_used.clear()
+                turn_task = asyncio.create_task(
+                    _run_chat_turn_impl(websocket, agent, session_id, processed_text, tools_used)
+                )
+    except WebSocketDisconnect:
+        logger.info(f"[AgentChat WS] Disconnected {session_id}")
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.debug(f"[AgentChat WS] Session error: {e}")
+    finally:
+        _active_websockets.discard(websocket)
+        if turn_task and not turn_task.done():
+            turn_task.cancel()
+            try:
+                await turn_task
+            except asyncio.CancelledError, Exception:
+                pass

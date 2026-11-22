@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, TypeGuard
 
 import aiohttp
 from rich.console import Console
-from rich.markdown import Markdown
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
@@ -32,21 +32,8 @@ from textual.widgets import Footer, Header, Input, RichLog, Static
 
 from monika.core.config.settings import load_settings
 from monika.interfaces.cli.formatters import rich_escape_brackets
-from monika.interfaces.cli.theme import (
-    BEAR_LOSS,
-    BRASS,
-    BULL_PROFIT,
-    MUTED,
-    PAPER,
-    PHOSPHOR_AMBER,
-    build_chat_css,
-    get_console,
-    stamp_err,
-    stamp_exec,
-    stamp_info,
-    stamp_ok,
-    stamp_warn,
-)
+from monika.interfaces.cli.theme import build_chat_css
+from monika.interfaces.cli.tui_chat_ws import get_prompt_session, run_ws_chat_turn, submit_cli_decision
 
 logger = logging.getLogger("TradingAgent.TUI.Chat")
 
@@ -106,6 +93,7 @@ class ChatScreen(Screen):
         self._pending_action_id: Optional[str] = None
         self._is_generating = False
         self._local_agent: Optional[Any] = None
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     def _theme(self):
         from monika.interfaces.cli.theme import get_theme
@@ -233,7 +221,7 @@ class ChatScreen(Screen):
             return
 
         transcript = self.query_one("#transcript", RichLog)
-        transcript.write(f"[bold green]You:[/] {text}")
+        transcript.write(f"[bold green]You:[/] {escape(text)}")
 
         # Check for approval shortcuts
         if self._pending_action_id:
@@ -256,13 +244,15 @@ class ChatScreen(Screen):
                 await self._run_local_turn(text)
         except Exception as e:
             logger.error(f"[TUI Chat] Error in turn execution: {e}", exc_info=True)
-            transcript.write(f"[bold red]\\[ERROR] Failed to process request:[/] {e}\n")
+            transcript.write(f"[bold red]\\[ERROR] Failed to process request:[/] {escape(str(e))}\n")
         finally:
             self._is_generating = False
 
     async def _handle_approval_decision(self, action_id: str, decision: str) -> None:
         transcript = self.query_one("#transcript", RichLog)
-        transcript.write(f"[dim]Submitting decision [bold white]{decision}[/] for action {action_id}...[/]")
+        transcript.write(
+            f"[dim]Submitting decision [bold white]{escape(decision)}[/] for action {escape(action_id)}...[/]"
+        )
 
         if (self._is_ws_healthy() or await self._ensure_ws()) and self._ws is not None:
             ws = self._ws
@@ -281,128 +271,18 @@ class ChatScreen(Screen):
 
         if self._local_agent:
             if decision == "allow_once":
-                ok, res = await self._local_agent.confirm_action(action_id)
+                _ok, res = await self._local_agent.confirm_action(action_id)
             elif decision == "allow_session":
-                ok, res = await self._local_agent.approve_for_session(action_id)
+                _ok, res = await self._local_agent.approve_for_session(action_id)
             else:
                 res = await self._local_agent.reject_action(action_id)
-            transcript.write(f"[bold cyan]Agent:[/] {res}\n")
+            transcript.write(f"[bold cyan]Agent:[/] {escape(str(res))}\n")
             self._pending_action_id = None
 
     async def _run_ws_turn(self, text: str) -> None:
         """Send message via WebSocket with auto-reconnect retry and local fallback."""
         transcript = self.query_one("#transcript", RichLog)
-
-        if not await self._ensure_ws() or self._ws is None:
-            transcript.write("[dim yellow]\\[INFO] WebSocket disconnected. Falling back to local engine...[/]\n")
-            await self._run_local_turn(text)
-            return
-
-        ws = self._ws
-        # Attempt send with auto-reconnect retry
-        try:
-            await ws.send_json({"type": "message", "text": text})
-        except (aiohttp.ClientError, ConnectionResetError, OSError) as send_err:
-            logger.warning(f"[TUI Chat] WebSocket send error ({send_err}), reconnecting...")
-            if await self._connect_ws() and self._ws is not None:
-                ws = self._ws
-                try:
-                    await ws.send_json({"type": "message", "text": text})
-                except Exception as retry_err:
-                    logger.error(f"[TUI Chat] WebSocket retry failed: {retry_err}")
-                    transcript.write(
-                        "[dim yellow]\\[INFO] WebSocket disconnected. Falling back to local engine...[/]\n"
-                    )
-                    await self._run_local_turn(text)
-                    return
-            else:
-                transcript.write(
-                    "[dim yellow]\\[INFO] WebSocket reconnection failed. Falling back to local engine...[/]\n"
-                )
-                await self._run_local_turn(text)
-                return
-
-        response_chunks: List[str] = []
-        while True:
-            try:
-                msg = await asyncio.wait_for(ws.receive(), timeout=60.0)
-            except asyncio.TimeoutError:
-                logger.warning("[TUI Chat] WebSocket stream receive timeout after 60s")
-                transcript.write("[bold red]\\[ERROR] WebSocket stream timed out after 60s.[/]\n")
-                break
-            except (aiohttp.ClientError, ConnectionResetError, OSError) as recv_err:
-                logger.warning(f"[TUI Chat] WebSocket stream receive error: {recv_err}")
-                transcript.write(
-                    "[bold red]\\[ERROR] WebSocket connection dropped while receiving response stream.[/]\n"
-                )
-                break
-
-            if msg.type != aiohttp.WSMsgType.TEXT:
-                break
-
-            try:
-                data = json.loads(msg.data)
-            except Exception:
-                continue
-
-            etype = data.get("type")
-            if etype == "connection_established":
-                continue
-            elif etype == "delta":
-                delta_text = data.get("text", "")
-                response_chunks.append(delta_text)
-                accum = "".join(response_chunks)
-                try:
-                    self.query_one("#streaming_output", Static).update(f"[bold cyan]Agent:[/] {accum}▌")
-                except Exception:
-                    pass
-            elif etype == "tool_start":
-                tool = data.get("tool", "")
-                transcript.write(f"[dim cyan]\\[TOOL] Invoking tool:[/] [white]{tool}[/]")
-            elif etype == "tool_result":
-                tool = data.get("tool", "")
-                summary = data.get("summary", "")
-                transcript.write(f"[dim green]\\[OK] Tool {tool}:[/] [dim]{summary}[/]")
-            elif etype == "approval_request":
-                action = data.get("action", {})
-                action_id = str(action.get("action_id") or action.get("id") or "")
-                self._pending_action_id = action_id or None
-                desc = action.get("description", "Proposed trade action")
-                transcript.write(
-                    f"\n[bold yellow]\\[WARNING] APPROVAL REQUIRED:[/] {rich_escape_brackets(desc)}\n"
-                    f"[dim]Modal prompt active or type [bold green]/allow[/], [bold cyan]/session[/], or [bold red]/deny[/].[/]\n"
-                )
-                try:
-                    from monika.interfaces.cli.overlays.approval_modal import ApprovalModalScreen
-
-                    def _on_modal_result(decision: Optional[str]) -> None:
-                        if decision:
-                            import asyncio
-
-                            asyncio.create_task(self._handle_approval_decision(action_id, decision))
-
-                    if hasattr(self, "app") and self.app:
-                        self.app.push_screen(ApprovalModalScreen(action), callback=_on_modal_result)
-                except Exception as modal_err:
-                    logger.debug(f"[TUI Chat] Could not push ApprovalModalScreen: {modal_err}")
-            elif etype == "complete":
-                try:
-                    self.query_one("#streaming_output", Static).update("")
-                except Exception:
-                    pass
-                full_reply = data.get("text") or "".join(response_chunks)
-                transcript.write(f"[bold cyan]Agent:[/] {full_reply}\n")
-                break
-            elif etype in ("error", "interrupted"):
-                try:
-                    self.query_one("#streaming_output", Static).update("")
-                except Exception:
-                    pass
-                if etype == "error":
-                    transcript.write(f"[bold red]\\[ERROR] Error:[/] {data.get('message', 'Unknown error')}\n")
-                else:
-                    transcript.write("[yellow]Turn was interrupted by operator.[/]\n")
-                break
+        await run_ws_chat_turn(self, text, transcript, Static)
 
     async def _run_local_turn(self, text: str) -> None:
         """Run message turn directly using local ChatAgent engine."""
@@ -417,23 +297,22 @@ class ChatScreen(Screen):
             transcript.write("[dim yellow]Thinking...[/]")
             reply_text, pending = await self._local_agent.handle(text)
 
-            # Live streaming display to widget
             try:
                 streaming_widget = self.query_one("#streaming_output", Static)
             except Exception:
                 streaming_widget = None
 
-            words = reply_text.split(" ")
+            words = str(reply_text).split(" ")
             accum = ""
             for w in words:
                 accum += w + " "
                 if streaming_widget is not None:
-                    streaming_widget.update(f"[bold cyan]Agent:[/] {accum}▌")
+                    streaming_widget.update(f"[bold cyan]Agent:[/] {escape(accum)}▌")
                 await asyncio.sleep(0.01)
 
             if streaming_widget is not None:
                 streaming_widget.update("")
-            transcript.write(f"[bold cyan]Agent:[/] {reply_text}\n")
+            transcript.write(f"[bold cyan]Agent:[/] {escape(str(reply_text))}\n")
 
             if pending:
                 action_id = getattr(pending, "action_id", None) or getattr(pending, "id", None)
@@ -445,33 +324,11 @@ class ChatScreen(Screen):
                 )
         except Exception as e:
             logger.error(f"[TUI Chat] Error in local agent turn: {e}", exc_info=True)
-            transcript.write(f"[bold red]\\[ERROR] Error processing request:[/] {e}\n")
-
-
-# -------------------------------------------------------------------------------
-# Standalone CLI REPL Chat (prompt_toolkit + Rich)
-# -------------------------------------------------------------------------------
+            transcript.write(f"[bold red]\\[ERROR] Error processing request:[/] {escape(str(e))}\n")
 
 
 def _get_prompt_session():
-    """Safely initialize prompt_toolkit PromptSession with fallback for Windows non-console."""
-    try:
-        from prompt_toolkit import PromptSession
-        from prompt_toolkit.history import InMemoryHistory
-
-        return PromptSession(history=InMemoryHistory())
-    except Exception as e:
-        logger.debug(f"Falling back from standard prompt_toolkit: {e}")
-        try:
-            from prompt_toolkit import PromptSession
-            from prompt_toolkit.data_structures import Size
-            from prompt_toolkit.history import InMemoryHistory
-            from prompt_toolkit.output.vt100 import Vt100_Output
-
-            out = Vt100_Output(sys.stdout, lambda: Size(rows=24, columns=80))
-            return PromptSession(output=out, history=InMemoryHistory())
-        except Exception:
-            return None
+    return get_prompt_session()
 
 
 async def run_cli_chat(
@@ -482,10 +339,7 @@ async def run_cli_chat(
     model: str = "auto",
     theme: str = "retro_vintage",
 ) -> None:
-    """
-    Interactive standalone REPL chat with AI Trading Agent.
-    Delegates to the redesigned institutional CLI Chat subsystem in cli.chat.
-    """
+    """Interactive standalone REPL chat with AI Trading Agent."""
     from monika.interfaces.cli.chat import run_cli_chat as _run_chat
 
     await _run_chat(
@@ -499,27 +353,4 @@ async def run_cli_chat(
 
 
 async def _submit_cli_decision(ws, local_agent, action_id: str, decision: str, console: Console) -> None:
-    """Submit approval decision in CLI REPL."""
-    if ws and not ws.closed:
-        await ws.send_json(
-            {
-                "type": "approval_response",
-                "action_id": action_id,
-                "decision": decision,
-            }
-        )
-        msg = await ws.receive_json()
-        console.print(f"[bold {PHOSPHOR_AMBER}]Monika:[/] {msg.get('text', 'Decision processed.')}\n")
-    else:
-        if local_agent is None:
-            from monika.application.agent.chat_agent import ChatAgent
-
-            settings = load_settings()
-            local_agent = ChatAgent(settings=settings, user_id="cli:repl_user")
-        if decision == "allow_once":
-            ok, res = await local_agent.confirm_action(action_id)
-        elif decision == "allow_session":
-            ok, res = await local_agent.approve_for_session(action_id)
-        else:
-            res = await local_agent.reject_action(action_id)
-        console.print(f"[bold {PHOSPHOR_AMBER}]Monika:[/] {res}\n")
+    await submit_cli_decision(ws, local_agent, action_id, decision, console)

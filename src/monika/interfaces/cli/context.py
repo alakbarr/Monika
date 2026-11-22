@@ -20,30 +20,61 @@ _repo_root = os.path.dirname(
 )
 _parent_dir = _repo_root
 
-from monika.application.services.onboarding_service import OnboardingService
-from monika.core.config.settings import load_all_config, load_settings
+
+def _onboarding_service() -> Any:
+    from monika.application.services.onboarding_service import OnboardingService
+
+    return OnboardingService
+
+
+def load_all_config(*args: Any, **kwargs: Any) -> Any:
+    from monika.core.config.settings import load_all_config as _load_all_config
+
+    return _load_all_config(*args, **kwargs)
+
+
+def load_settings(*args: Any, **kwargs: Any) -> Any:
+    from monika.core.config.settings import load_settings as _load_settings
+
+    return _load_settings(*args, **kwargs)
 
 
 async def init_db() -> None:
-    await OnboardingService.init_db()
+    await _onboarding_service().init_db()
 
 
 async def close_db() -> None:
-    await OnboardingService.close_db()
+    await _onboarding_service().close_db()
 
 
 def get_session() -> Any:
-    return OnboardingService.get_session()
+    return _onboarding_service().get_session()
 
 
-from monika.interfaces.cli.theme import (
-    MUTED,
-    get_console,
-    stamp_err,
-    stamp_info,
-    stamp_ok,
-    stamp_warn,
+_THEME_SYMBOLS = frozenset(
+    {
+        "BEAR_LOSS",
+        "BRASS",
+        "BULL_PROFIT",
+        "LEDGER_BOX",
+        "MUTED",
+        "PAPER",
+        "PHOSPHOR_AMBER",
+        "get_console",
+        "get_ledger_box",
+        "stamp_err",
+        "stamp_exec",
+        "stamp_info",
+        "stamp_ok",
+        "stamp_warn",
+    }
 )
+
+
+def _theme_attr(name: str) -> Any:
+    from monika.interfaces.cli import theme as _theme
+
+    return getattr(_theme, name)
 
 
 def silence_cli_console_logs() -> None:
@@ -103,6 +134,10 @@ def __getattr__(name: str) -> Any:
     ):
         rm = _get_root_main()
         val = getattr(rm, name, None) if name != "_root_main" else rm
+        globals()[name] = val
+        return val
+    if name in _THEME_SYMBOLS:
+        val = _theme_attr(name)
         globals()[name] = val
         return val
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
@@ -246,27 +281,29 @@ def ensure_daemon_running(args: Any, console: Any = None) -> bool:
         pass
 
     if console is None:
-        console = get_console()
+        console = _theme_attr("get_console")()
 
     mode = getattr(args, "mode", "paper")
     cfg_path = getattr(args, "config", None)
     if mode == "live":
-        console.print(f"{stamp_err('SAFETY')} Monika daemon cannot be auto-spawned in LIVE trading mode.")
         console.print(
-            f"[{MUTED}]Please run explicitly with confirmation: python -m monika.interfaces.cli.main run --mode live[/]\n"
+            f"{_theme_attr('stamp_err')('SAFETY')} Monika daemon cannot be auto-spawned in LIVE trading mode."
+        )
+        console.print(
+            f"[{_theme_attr('MUTED')}]Please run explicitly with confirmation: python -m monika.interfaces.cli.main run --mode live[/]\n"
         )
         return False
 
-    console.print(f"{stamp_info('DAEMON')} Monika trading daemon is not running.")
-    console.print(f"[{MUTED}]Starting Monika daemon in background (mode: {mode.upper()})...[/]")
+    console.print(f"{_theme_attr('stamp_info')('DAEMON')} Monika trading daemon is not running.")
+    console.print(f"[{_theme_attr('MUTED')}]Starting Monika daemon in background (mode: {mode.upper()})...[/]")
 
     try:
         pid = spawn_daemon_background(mode=mode, config_path=cfg_path)
     except Exception as e:
-        console.print(f"{stamp_err('DAEMON')} Failed to start background daemon: {e}")
+        console.print(f"{_theme_attr('stamp_err')('DAEMON')} Failed to start background daemon: {e}")
         return False
 
-    console.print(f"[{MUTED}]Waiting for daemon to initialize (PID: {pid})...[/]")
+    console.print(f"[{_theme_attr('MUTED')}]Waiting for daemon to initialize (PID: {pid})...[/]")
 
     start_t = time.time()
     ready = False
@@ -277,11 +314,11 @@ def ensure_daemon_running(args: Any, console: Any = None) -> bool:
             break
 
     if ready:
-        console.print(f"{stamp_ok('DAEMON')} Monika daemon aktif & siap (PID: {pid}).\n")
+        console.print(f"{_theme_attr('stamp_ok')('DAEMON')} Monika daemon aktif & siap (PID: {pid}).\n")
         return True
     else:
         console.print(
-            f"{stamp_warn('DAEMON')} Daemon telah di-spawn (PID {pid}), log: logs/daemon.log. Melanjutkan perintah...\n"
+            f"{_theme_attr('stamp_warn')('DAEMON')} Daemon telah di-spawn (PID {pid}), log: logs/daemon.log. Melanjutkan perintah...\n"
         )
         return True
 

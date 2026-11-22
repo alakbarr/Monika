@@ -1,0 +1,254 @@
+"""
+Async Strategy Profile & Strategy Toggle Implementation Helpers for Config Routes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+import yaml
+
+from monika.interfaces.dashboard.routes.common import broadcast_live_event, get_dashboard_dependency
+
+_SETTINGS_FILE_LOCK = asyncio.Lock()
+
+
+class StrategyProfileSelectRequest(BaseModel):
+    profile_id: str = Field(
+        description="Profile ID or alias (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)"
+    )
+    decision_mode: Optional[str] = Field(
+        default=None, description="Optional decision mode override (quant_profile, hybrid, ai_only)"
+    )
+    max_risk_amount_usd: Optional[float] = Field(
+        default=None, ge=0.0, le=50000.0, description="Optional USD risk cap (0 or clear_max_risk_usd_cap removes cap)"
+    )
+    clear_max_risk_usd_cap: bool = Field(
+        default=False, description="Remove fixed USD risk cap (max_risk_amount_usd=None)"
+    )
+    reason: Optional[str] = Field(default="Strategy profile switched via Dashboard", description="Audit log reason")
+
+
+class StrategyToggleRequest(BaseModel):
+    strategy_id: str = Field(
+        description="Strategy identifier (e.g. connors_rsi2_equity, asia_brk_metals, metals_donchian_trend)"
+    )
+    enabled: bool = Field(description="Whether the strategy is enabled")
+    reason: Optional[str] = Field(default="Strategy toggled via Dashboard", description="Audit log reason")
+
+
+def _read_text_sync(path: str) -> str:
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def _toggle_strategy_write_sync(settings_path: Path, sid: str, enabled: bool) -> Dict[str, Any]:
+    from monika.core.config.atomic_writer import AtomicConfigWriter
+    from monika.core.config.schemas import TradingAgentConfig
+    from monika.core.config.settings import load_settings
+
+    existing: Dict[str, Any] = {}
+    if settings_path.exists():
+        with open(settings_path, "r", encoding="utf-8") as fh:
+            loaded = yaml.safe_load(fh)
+            if isinstance(loaded, dict):
+                existing = loaded
+
+    merged = copy.deepcopy(existing)
+    trading = merged.setdefault("trading", {})
+    edge = trading.setdefault("edge_strategy", {})
+    strats = edge.setdefault("strategies", {})
+    cur = dict(strats.get(sid) or {})
+    cur["enabled"] = bool(enabled)
+    strats[sid] = cur
+
+    TradingAgentConfig.model_validate(merged)
+    written = AtomicConfigWriter.update_in_place(
+        settings_path,
+        {"trading": {"edge_strategy": {"strategies": {sid: {"enabled": bool(enabled)}}}}},
+    )
+    return load_settings(str(written))
+
+
+async def list_strategy_profiles_impl(settings_path: str) -> Dict[str, Any]:
+    from monika.core.config.settings import load_settings
+    from monika.core.config.strategy_profiles import StrategyProfileService
+
+    try:
+        settings = (
+            await asyncio.to_thread(load_settings, settings_path)
+            if os.path.exists(settings_path)
+            else (get_dashboard_dependency("settings") or {})
+        )
+    except Exception:
+        settings = get_dashboard_dependency("settings") or {}
+
+    trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
+    risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
+    strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
+    pt_cfg = (trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None) or (
+        settings.get("paper_trading") if isinstance(settings, dict) else {}
+    )
+    is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+
+    return {
+        "status": "success",
+        "active_profile": trading_cfg.get("strategy_profile", "ai_only"),
+        "decision_mode": trading_cfg.get("decision_mode", "ai_only"),
+        "paper_trading_enabled": is_paper,
+        "risk_percent_per_trade": risk_cfg.get("risk_percent_per_trade", 1.25),
+        "max_risk_amount_usd": risk_cfg.get("max_risk_amount_usd"),
+        "max_portfolio_heat_pct": risk_cfg.get("max_portfolio_heat_pct", 20.0),
+        "strategies": strats_cfg if isinstance(strats_cfg, dict) else {},
+        "profiles": [
+            {
+                "profile_id": p.profile_id,
+                "label": p.label,
+                "short_name": p.short_name,
+                "description": p.description,
+                "decision_mode": p.decision_mode,
+                "expected_trades_per_year": p.expected_trades_per_year,
+                "expected_win_rate_pct": p.expected_win_rate_pct,
+                "expected_cagr_pct": p.expected_cagr_pct,
+                "expected_max_dd_pct": p.expected_max_dd_pct,
+                "risk": p.risk,
+                "asset_universe": p.asset_universe,
+                "strategies": p.strategies,
+                "aliases": list(p.aliases),
+                "auto_execute_min_confluence": p.auto_execute_min_confluence,
+            }
+            for p in StrategyProfileService.list_profiles()
+        ],
+    }
+
+
+async def select_strategy_profile_impl(
+    payload: StrategyProfileSelectRequest,
+    settings_path: str,
+    reload_fn: Callable[[Dict[str, Any]], bool],
+) -> Any:
+    from monika.application.services.dashboard_query_service import DashboardQueryService
+    from monika.core.config.settings import load_settings
+    from monika.core.config.strategy_profiles import DecisionMode, StrategyProfileService
+
+    dm_override: DecisionMode | None = None
+    if payload.decision_mode is not None:
+        raw_dm = payload.decision_mode.strip().lower()
+        if raw_dm == "quant_profile":
+            dm_override = "quant_profile"
+        elif raw_dm == "hybrid":
+            dm_override = "hybrid"
+        elif raw_dm == "ai_only":
+            dm_override = "ai_only"
+        else:
+            return JSONResponse(
+                status_code=422,
+                content={"status": "validation_error", "message": f"Invalid decision_mode: {payload.decision_mode}"},
+            )
+
+    try:
+        spec = StrategyProfileService.get_profile(payload.profile_id)
+    except ValueError as err:
+        return JSONResponse(status_code=422, content={"status": "validation_error", "message": str(err)})
+
+    kwargs: Dict[str, Any] = {
+        "decision_mode_override": dm_override,
+        "preserve_paper_trading": True,
+        "target_path": Path(settings_path),
+        "publish_reload": True,
+    }
+    if payload.clear_max_risk_usd_cap or payload.max_risk_amount_usd == 0.0:
+        kwargs["max_risk_amount_usd_override"] = None
+    elif payload.max_risk_amount_usd is not None:
+        if payload.max_risk_amount_usd < 10.0:
+            return JSONResponse(
+                status_code=422,
+                content={"status": "validation_error", "message": "max_risk_amount_usd must be >= 10.0 or 0/clear cap"},
+            )
+        kwargs["max_risk_amount_usd_override"] = float(payload.max_risk_amount_usd)
+
+    def _apply_and_load_sync() -> Dict[str, Any]:
+        written = StrategyProfileService.apply_profile(spec.profile_id, **kwargs)
+        return load_settings(str(written))
+
+    try:
+        async with _SETTINGS_FILE_LOCK:
+            updated_settings = await asyncio.to_thread(_apply_and_load_sync)
+    except Exception as e:
+        return JSONResponse(status_code=422, content={"status": "error", "message": f"Failed applying profile: {e}"})
+
+    reloaded = reload_fn(updated_settings)
+    await DashboardQueryService.record_activity(
+        category="system",
+        description=f"Strategy profile switched to {spec.profile_id} ({payload.reason})",
+        actor="dashboard_admin",
+    )
+    await broadcast_live_event(
+        "config_updated",
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "strategy_profile": spec.profile_id,
+            "decision_mode": dm_override or spec.decision_mode,
+            "reason": payload.reason,
+            "reloaded": reloaded,
+        },
+    )
+    pt_cfg = updated_settings.get("trading", {}).get("paper_trading") or updated_settings.get("paper_trading") or {}
+    return {
+        "status": "success",
+        "strategy_profile": spec.profile_id,
+        "decision_mode": dm_override or spec.decision_mode,
+        "paper_trading_enabled": bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True,
+        "reloaded": reloaded,
+        "message": f"Profile '{spec.profile_id}' applied and hot-reloaded.",
+    }
+
+
+async def toggle_strategy_state_impl(
+    payload: StrategyToggleRequest,
+    settings_path: Path,
+    reload_fn: Callable[[Dict[str, Any]], bool],
+) -> Any:
+    from monika.application.services.dashboard_query_service import DashboardQueryService
+
+    sid = (payload.strategy_id or "").strip()
+    if not sid:
+        return JSONResponse(
+            status_code=422, content={"status": "validation_error", "message": "strategy_id is required"}
+        )
+
+    try:
+        async with _SETTINGS_FILE_LOCK:
+            updated_settings = await asyncio.to_thread(_toggle_strategy_write_sync, settings_path, sid, payload.enabled)
+    except Exception as e:
+        return JSONResponse(status_code=422, content={"status": "validation_error", "message": f"Toggle failed: {e}"})
+
+    reloaded = reload_fn(updated_settings)
+    await DashboardQueryService.record_activity(
+        category="system",
+        description=f"Strategy '{sid}' {'enabled' if payload.enabled else 'disabled'} ({payload.reason})",
+        actor="dashboard_admin",
+    )
+    await broadcast_live_event(
+        "config_updated",
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "strategy_id": sid,
+            "enabled": bool(payload.enabled),
+            "reloaded": reloaded,
+        },
+    )
+    return {
+        "status": "success",
+        "strategy_id": sid,
+        "enabled": bool(payload.enabled),
+        "reloaded": reloaded,
+        "message": f"Strategy '{sid}' {'enabled' if payload.enabled else 'disabled'}.",
+    }

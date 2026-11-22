@@ -1,0 +1,190 @@
+"""
+Gateway Agent Runtime & OpenAI SSE Stream Generators.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import secrets
+import sys
+import time
+from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
+
+from monika.application.services.agent_runtime_service import AgentRuntimeFacade
+
+logger = logging.getLogger("TradingAgent.Gateway.ApiServer")
+
+AVAILABLE_MODELS = [
+    {"id": "monika-trader", "object": "model", "owned_by": "monika-system"},
+    {"id": "claude-sonnet-5", "object": "model", "owned_by": "anthropic"},
+    {"id": "gemini-3.8-flash", "object": "model", "owned_by": "google"},
+    {"id": "gpt-6-astra", "object": "model", "owned_by": "openai"},
+    {"id": "deepseek-v4-pro", "object": "model", "owned_by": "deepseek"},
+]
+
+
+async def generate_live_sse_stream(
+    request_id: str,
+    model: str,
+    token_queue: asyncio.Queue[Optional[str]],
+) -> AsyncGenerator[str, None]:
+    """Emit Server-Sent Events (SSE) incrementally from live agent delta queue."""
+    now = int(time.time())
+    while True:
+        chunk = await token_queue.get()
+        if chunk is None:
+            break
+        if not chunk:
+            continue
+        payload = {
+            "id": request_id,
+            "object": "chat.completion.chunk",
+            "created": now,
+            "model": model,
+            "choices": [{"index": 0, "delta": {"content": chunk}, "finish_reason": None}],
+        }
+        yield f"data: {json.dumps(payload)}\n\n"
+
+    final_payload = {
+        "id": request_id,
+        "object": "chat.completion.chunk",
+        "created": now,
+        "model": model,
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+    }
+    yield f"data: {json.dumps(final_payload)}\n\n"
+    yield "data: [DONE]\n\n"
+
+
+async def generate_stream_chunks(
+    request_id: str,
+    model: str,
+    text_chunks: List[str],
+) -> AsyncGenerator[str, None]:
+    """Emit Server-Sent Events (SSE) in OpenAI streaming format."""
+    now = int(time.time())
+    for chunk in text_chunks:
+        payload = {
+            "id": request_id,
+            "object": "chat.completion.chunk",
+            "created": now,
+            "model": model,
+            "choices": [{"index": 0, "delta": {"content": chunk}, "finish_reason": None}],
+        }
+        yield f"data: {json.dumps(payload)}\n\n"
+        await asyncio.sleep(0.01)
+
+    final_payload = {
+        "id": request_id,
+        "object": "chat.completion.chunk",
+        "created": now,
+        "model": model,
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+    }
+    yield f"data: {json.dumps(final_payload)}\n\n"
+    yield "data: [DONE]\n\n"
+
+
+class GatewayAgentRuntime:
+    """Manages injected runner and lazy singleton ChatAgent instance for the gateway API."""
+
+    _runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]] = None
+    _agent_instances: Dict[bool, Any] = {}
+
+    @classmethod
+    def get_runner(cls) -> Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]:
+        return cls._runner
+
+    @classmethod
+    def set_runner(cls, runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None:
+        cls._runner = runner
+
+    @classmethod
+    def get_default_chat_agent(cls, is_admin: bool = False) -> Any:
+        if is_admin not in cls._agent_instances:
+            from monika.application.agent.chat_agent import ChatAgent
+            from monika.core.config.settings import load_settings
+
+            settings = load_settings()
+            cls._agent_instances[is_admin] = ChatAgent(settings=settings, user_id="api_client", is_admin=is_admin)
+        return cls._agent_instances[is_admin]
+
+    @classmethod
+    def reset(cls) -> None:
+        cls._runner = None
+        cls._agent_instances = {}
+
+
+def set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None:
+    """Inject a custom agent execution pipeline or mock runner."""
+    GatewayAgentRuntime.set_runner(runner)
+
+
+def get_default_chat_agent(is_admin: bool = False) -> Any:
+    """Lazily load and cache the default ChatAgent instance from monika.application.agent.chat_agent."""
+    return GatewayAgentRuntime.get_default_chat_agent(is_admin=is_admin)
+
+
+async def execute_gateway_unified_agent(
+    agent: Any,
+    session_id: str,
+    user_text: str,
+    metadata: Dict[str, Any],
+    on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+) -> tuple[str, Dict[str, int]]:
+    """Run real ChatAgent gateway turn through AgentRuntimeFacade (zero infra imports in gateway)."""
+    return await AgentRuntimeFacade.run_gateway_unified_turn(
+        agent=agent,
+        session_id=session_id,
+        user_text=user_text,
+        metadata=metadata,
+        on_text_delta=on_text_delta,
+    )
+
+
+async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any]) -> str:
+    """Dispatches query to registered runner or ChatAgent, with graceful fallback."""
+    runner = GatewayAgentRuntime.get_runner()
+    if runner is not None:
+        return await runner(session_id, user_text, metadata)
+
+    try:
+        is_admin = bool((metadata or {}).get("is_admin", False))
+        api_mod = sys.modules.get("monika.interfaces.gateway.api_server")
+        if api_mod is not None and callable(getattr(api_mod, "get_default_chat_agent", None)):
+            resolver_fn = getattr(api_mod, "get_default_chat_agent")
+            agent = resolver_fn(is_admin=is_admin)
+        else:
+            agent = get_default_chat_agent(is_admin=is_admin)
+        is_mock_agent = "unittest.mock" in type(agent).__module__
+        has_unified_cap = (
+            not is_mock_agent
+            and hasattr(type(agent), "_resolve_domain_intent")
+            and hasattr(type(agent), "get_domain_client")
+        )
+        if has_unified_cap and (metadata.get("messages") or metadata.get("tools") or metadata.get("_delta_cb")):
+            reply, usage_stats = await execute_gateway_unified_agent(
+                agent=agent,
+                session_id=session_id,
+                user_text=user_text,
+                metadata=metadata,
+                on_text_delta=metadata.get("_delta_cb"),
+            )
+            if isinstance(metadata, dict):
+                metadata["_usage_out"] = usage_stats
+            return reply
+
+        reply, pending = await agent.handle(user_message=user_text, session_id=session_id)
+        if pending:
+            action_desc = (
+                getattr(pending, "description", None)
+                or f"{getattr(pending, 'direction', '')} {getattr(pending, 'symbol', '')}"
+            )
+            reply += f"\n\n[Action Proposed]: {action_desc}"
+        return reply
+    except Exception as e:
+        err_id = secrets.token_hex(4)
+        logger.warning(f"[ApiServer] ChatAgent error [ErrorID: {err_id}]: {e}")
+        return f"Monika Trading Intelligence: Error processing query (error_id={err_id})."

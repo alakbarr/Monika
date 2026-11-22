@@ -166,7 +166,7 @@ async def _cmd_config_show(args: Any) -> int:
     return 0
 
 
-async def _cmd_config_set(args: Any) -> None:
+async def _cmd_config_set(args: Any) -> int:
     """Update configuration parameter via API or local settings.yaml with validation."""
     _ensure_config_imported()
     console = cli_main.get_console()
@@ -177,13 +177,13 @@ async def _cmd_config_set(args: Any) -> None:
 
     if not assignments:
         console.print(f"{stamp_warn('CONFIG')} No configuration parameter specified.")
-        return
+        return 2
 
     update_dict: Dict[str, Any] = {}
     for item in assignments:
         if "=" not in item:
             console.print(f"{stamp_err('CONFIG')} Invalid assignment '{item}'. Expected format 'path.to.key=value'.")
-            return
+            return 2
         key_path, raw_val = item.split("=", 1)
         key_path = key_path.strip()
         raw_val = raw_val.strip()
@@ -216,7 +216,7 @@ async def _cmd_config_set(args: Any) -> None:
         key_err = validate_config_key(key_path)
         if key_err:
             console.print(f"{stamp_err('KEY')} {key_err}")
-            return
+            return 2
 
         keys = key_path.split(".")
         cur = update_dict
@@ -243,22 +243,22 @@ async def _cmd_config_set(args: Any) -> None:
                 elif res.status == 422:
                     err = await res.json()
                     console.print(f"{stamp_err('VALIDATION')} {err.get('message', 'Invalid value')}")
-                    return
+                    return 1
                 elif res.status in (401, 403):
                     console.print(
                         f"{stamp_err('ACCESS')} Permission denied: Updating configuration via API requires Admin role. Check API token."
                     )
-                    return
+                    return 1
                 else:
                     err_text = await res.text()
                     console.print(f"{stamp_err('API')} Server returned error ({res.status}): {err_text[:200]}")
-                    return
+                    return 1
         except aiohttp.ClientConnectorError, asyncio.TimeoutError, aiohttp.ClientConnectionError:
             api_success = False
         except Exception as ex:
             if getattr(args, "url", None) and args.url != cli_main.DEFAULT_API_URL:
                 console.print(f"{stamp_err('CONNECTION')} Failed to connect to {url}: {ex}")
-                return
+                return 1
             api_success = False
 
     if not api_success:
@@ -284,7 +284,7 @@ async def _cmd_config_set(args: Any) -> None:
             validate_config(merged)
         except Exception as e:
             console.print(f"{stamp_err('VALIDATION')} {e}")
-            return
+            return 1
 
         from monika.core.config.atomic_writer import AtomicConfigWriter
 
@@ -292,7 +292,7 @@ async def _cmd_config_set(args: Any) -> None:
             AtomicConfigWriter.update_in_place(settings_path, update_dict, create_backup=True)
         except Exception as e:
             console.print(f"{stamp_err('CONFIG')} Failed to update configuration: {e}")
-            return
+            return 1
 
         try:
             await CliRuntimeService.log_activity(
@@ -304,6 +304,7 @@ async def _cmd_config_set(args: Any) -> None:
             pass
 
         console.print(f"{stamp_ok('CONFIG')} Configuration updated and verified in {settings_path}! (Backup created)")
+    return 0
 
 
 async def _cmd_config_get(args: Any) -> int:
@@ -407,96 +408,7 @@ async def _cmd_config_unset(args: Any) -> int:
         return 1
 
 
-async def _cmd_config_edit(args: Any) -> int:
-    """Open settings.yaml or plugin config in default editor and validate upon close."""
-    _ensure_config_imported()
-    import re
-    import shlex
-    import subprocess
-    from pathlib import Path
-    import yaml
-    from rich.markup import escape
-
-    from monika.core.config.atomic_writer import AtomicConfigWriter
-    from monika.core.config.settings import resolve_config_path
-
-    console = cli_main.get_console()
-    plugin_id = getattr(args, "plugin_id", None)
-
-    if plugin_id:
-        if not re.fullmatch(r"[a-zA-Z0-9_-]+", str(plugin_id)):
-            console.print(f"{stamp_err('SECURITY')} Invalid plugin_id '{escape(str(plugin_id))}'.")
-            return 2
-        target_dir = Path(_parent_dir) / "config" / "plugins"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        resolved_target = (target_dir / f"{plugin_id}.yaml").resolve()
-        if not resolved_target.is_relative_to(target_dir.resolve()):
-            console.print(f"{stamp_err('SECURITY')} Path traversal rejected for plugin_id.")
-            return 2
-        if not resolved_target.exists():
-            resolved_target.write_text(f"# Plugin configuration for {plugin_id}\nenabled: true\n", encoding="utf-8")
-        edit_target = str(resolved_target)
-        is_plugin = True
-    else:
-        edit_target = getattr(args, "config", None) or resolve_config_path()
-        is_plugin = False
-
-    editor = os.environ.get("EDITOR") or ("notepad" if sys.platform == "win32" else "nano")
-    if any(ch in editor for ch in (";", "&", "|", "`", "$", "<", ">", "\n", "\r")):
-        console.print(f"{stamp_err('SECURITY')} Rejected unsafe $EDITOR value containing shell metacharacters.")
-        return 2
-    editor_cmd = shlex.split(editor, posix=(sys.platform != "win32"))
-    if not editor_cmd:
-        console.print(f"{stamp_err('SECURITY')} Empty $EDITOR command.")
-        return 2
-    import shutil
-
-    resolved_exe = shutil.which(editor_cmd[0])
-    if resolved_exe is None and not Path(editor_cmd[0]).is_file():
-        console.print(f"{stamp_err('SECURITY')} $EDITOR executable '{escape(editor_cmd[0])}' not found on PATH.")
-        return 2
-    editor_cmd[0] = resolved_exe or str(Path(editor_cmd[0]).resolve())
-
-    console.print(f"{stamp_info('EDIT')} Opening {escape(edit_target)} with {escape(editor_cmd[0])}...")
-    backup_path: Optional[str] = None
-    if os.path.exists(edit_target):
-        try:
-            backup_path = str(AtomicConfigWriter.backup(edit_target))
-        except Exception:
-            backup_path = None
-    try:
-        res = await asyncio.to_thread(subprocess.run, [*editor_cmd, edit_target])
-        if res.returncode != 0:
-            console.print(f"{stamp_err('EDIT')} Editor exited with status {res.returncode}.")
-            return res.returncode
-        if is_plugin:
-            try:
-                with open(edit_target, "r", encoding="utf-8") as f:
-                    yaml.safe_load(f)
-                console.print(f"{stamp_ok('VALIDATED')} Plugin configuration '{escape(str(plugin_id))}' is valid YAML.")
-                return 0
-            except Exception as y_err:
-                console.print(f"{stamp_err('INVALID')} YAML syntax error in plugin config: {escape(str(y_err))}")
-                return 1
-        else:
-            from monika.core.config.settings import validate_config
-
-            try:
-                cfg = await asyncio.to_thread(cli_main.load_settings, edit_target)
-                validate_config(cfg)
-                console.print(f"{stamp_ok('VALIDATED')} Configuration file is valid and ready.")
-                return 0
-            except Exception as val_err:
-                console.print(f"{stamp_err('INVALID')} Configuration error detected: {escape(str(val_err))}")
-                if backup_path and os.path.exists(backup_path):
-                    import shutil
-
-                    shutil.copy2(backup_path, edit_target)
-                    console.print(f"{stamp_warn('RESTORED')} Restored previous valid configuration from backup.")
-                return 1
-    except Exception as e:
-        console.print(f"{stamp_err('EDIT')} Failed to launch editor: {escape(str(e))}")
-        return 1
+from monika.interfaces.cli.commands.config_editor import _cmd_config_edit
 
 
 async def _cmd_onboarding(args: Any) -> int:
@@ -514,8 +426,7 @@ async def _cmd_config(args: Any) -> int:
     if action == "show":
         return await _cmd_config_show(args)
     elif action == "set":
-        await _cmd_config_set(args)
-        return 0
+        return await _cmd_config_set(args)
     elif action == "get":
         return await _cmd_config_get(args)
     elif action == "unset":

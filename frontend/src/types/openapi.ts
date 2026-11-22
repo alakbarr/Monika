@@ -941,6 +941,7 @@ export interface MarketCandlesResponse {
   is_synthetic?: boolean | null;
   source?: string | null;
   spread?: number | null;
+  status?: string | null;
   symbol: string;
   timeframe: string;
   timestamp?: string | null;

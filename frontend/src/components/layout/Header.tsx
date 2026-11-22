@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useDashboardStore, deriveExecutionMode } from '../../store/dashboardStore';
 import { ThemeToggle } from '../ui/ThemeToggle';
-import { ConfirmModal } from '../ui/ConfirmModal';
 import { AudioToggleIcon } from '../ui/Icons';
 import { MonikaInfiniteIcon } from '../ui/MonikaInfiniteIcon';
 import { sounds } from '../../lib/soundEffects';
 import { api } from '../../lib/api';
 import { Menu, KeyRound, Plus, OctagonAlert, Play } from 'lucide-react';
+import { HeaderTelemetryStrip, HeaderActionModals } from './header/HeaderTelemetryAndModals';
 
 interface HeaderProps {
   onOpenMobileNav?: () => void;
@@ -19,8 +19,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAuthModal,
   onOpenManualOrder,
 }) => {
-  const { overview, health, wsConnected, riskState, paperStats, userRole, positions, fetchAll } =
-    useDashboardStore();
+  const { overview, health, wsConnected, riskState, paperStats, userRole, positions, fetchAll } = useDashboardStore();
   const [utcNow, setUtcNow] = useState<Date>(() => new Date());
   const [soundMuted, setSoundMuted] = useState<boolean>(() => sounds.getMuted());
   const [killModalOpen, setKillModalOpen] = useState(false);
@@ -39,34 +38,21 @@ export const Header: React.FC<HeaderProps> = ({
     if (!nextMuted) sounds.playClick('toggle');
   };
 
-  // UX-041 / D-05: Strict SSOT derivation of live execution mode. Fails closed to PAPER.
   const isLiveMode = deriveExecutionMode(overview, riskState) === 'LIVE';
   const isPaper = !isLiveMode;
   const totalPaperTrades = paperStats?.total_trades ?? 0;
 
-  // L0 Pause vs. Halt Separation (UX-041, egm-design)
   const isPaused = Boolean(overview?.trading_paused ?? riskState?.trading_paused ?? false);
   const pauseReason = overview?.pause_reason || riskState?.reason || '';
-  const isKilled = isPaused && (
-    pauseReason.toLowerCase().includes('kill') ||
-    pauseReason.toLowerCase().includes('halt') ||
-    pauseReason.toLowerCase().includes('emergency') ||
-    overview?.agent_status === 'error'
-  );
+  const isKilled =
+    isPaused &&
+    (pauseReason.toLowerCase().includes('kill') ||
+      pauseReason.toLowerCase().includes('halt') ||
+      pauseReason.toLowerCase().includes('emergency') ||
+      overview?.agent_status === 'error');
 
   const openPositionsCount =
-    positions?.filter((p) => p.status === 'open').length ??
-    positions?.length ??
-    overview?.open_positions_count ??
-    0;
-
-  const handleEmergencyHalt = () => {
-    setKillModalOpen(true);
-  };
-
-  const handleResume = () => {
-    setResumeModalOpen(true);
-  };
+    positions?.filter((p) => p.status === 'open').length ?? positions?.length ?? overview?.open_positions_count ?? 0;
 
   const confirmEmergencyKill = async () => {
     setKillModalOpen(false);
@@ -79,7 +65,8 @@ export const Header: React.FC<HeaderProps> = ({
       await fetchAll();
     } catch (err: unknown) {
       sounds.playAlert();
-      const msg = err instanceof Error ? err.message : 'Backend unreachable or unauthorized. Check API key / terminal immediately!';
+      const msg =
+        err instanceof Error ? err.message : 'Backend unreachable or unauthorized. Check API key / terminal immediately!';
       setActionError(`EMERGENCY HALT FAILED: ${msg}`);
     } finally {
       setActionBusy(false);
@@ -128,7 +115,6 @@ export const Header: React.FC<HeaderProps> = ({
           gap: '10px 16px',
         }}
       >
-        {/* Left: Brand Identity & L0 Mode Pill */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
           {onOpenMobileNav && (
             <button
@@ -169,13 +155,10 @@ export const Header: React.FC<HeaderProps> = ({
 
           <span style={{ color: 'var(--color-rule)', userSelect: 'none' }}>/</span>
 
-          {/* Unmistakable Paper vs Live Mode Badge + Graduation Gate Progress (UX-041, D-05) */}
           <div
             className={`monika-mode-pill ${isPaper ? 'monika-mode-pill--paper' : 'monika-mode-pill--live'}`}
             title={
-              isPaper
-                ? `Paper Trading Active — Graduation Gate: ${totalPaperTrades}/50 Trades`
-                : 'LIVE MARKET EXECUTION ACTIVE'
+              isPaper ? `Paper Trading Active — Graduation Gate: ${totalPaperTrades}/50 Trades` : 'LIVE MARKET EXECUTION ACTIVE'
             }
           >
             <span
@@ -242,66 +225,8 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Center: Whisper Telemetry Strip (UX-047, UX-048) */}
-        <div
-          className="header-metrics-center header-telemetry-strip"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '16px',
-            fontFamily: 'var(--font-mono)',
-            fontSize: '11px',
-            color: 'var(--color-ink-muted)',
-          }}
-        >
-          <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <span
-              style={{
-                color: health?.mt5_connected ? 'var(--color-gain)' : 'var(--color-loss)',
-                fontSize: '11px',
-                lineHeight: 1,
-              }}
-              aria-hidden="true"
-            >
-              {health?.mt5_connected ? '●' : '○'}
-            </span>
-            <span>MT5 {health?.mt5_connected ? 'SYNC' : 'OFFLINE'}</span>
-          </span>
+        <HeaderTelemetryStrip health={health} wsConnected={wsConnected} utcTimeStr={utcTimeStr} />
 
-          <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <span
-              style={{
-                color: health?.db_connected ? 'var(--color-gain)' : 'var(--color-loss)',
-                fontSize: '11px',
-                lineHeight: 1,
-              }}
-              aria-hidden="true"
-            >
-              {health?.db_connected ? '●' : '○'}
-            </span>
-            <span>PGSQL</span>
-          </span>
-
-          <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <span
-              style={{
-                color: wsConnected ? 'var(--color-gain)' : 'var(--color-warn)',
-                fontSize: '11px',
-                lineHeight: 1,
-              }}
-              aria-hidden="true"
-            >
-              {wsConnected ? '●' : '◐'}
-            </span>
-            <span>{wsConnected ? 'STREAM' : 'POLL'}</span>
-          </span>
-
-          <span className="tabular-nums header-clock" style={{ color: 'var(--color-ink-secondary)', fontSize: '11px' }}>
-            {utcTimeStr}
-          </span>
-        </div>
-
-        {/* Right: Utility Controls, Manual Order & Guarded Emergency Halt */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           <button
             type="button"
@@ -377,12 +302,11 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* L0 Pause vs. Halt Separation (UX-041, egm-design) */}
           {isPaused && !isKilled && (
             <button
               type="button"
               disabled={actionBusy}
-              onClick={handleResume}
+              onClick={() => setResumeModalOpen(true)}
               className="editorial-btn editorial-btn-primary"
               style={{
                 height: '28px',
@@ -407,7 +331,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               disabled={actionBusy}
-              onClick={handleResume}
+              onClick={() => setResumeModalOpen(true)}
               className="editorial-btn editorial-btn-primary"
               style={{
                 height: '28px',
@@ -428,12 +352,11 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Non-Negotiable L0 Safety Control: Emergency Halt Permanently Mounted (D-04) */}
           <button
             id="emergency-halt-btn"
             type="button"
             disabled={actionBusy}
-            onClick={handleEmergencyHalt}
+            onClick={() => setKillModalOpen(true)}
             className="editorial-btn editorial-btn-danger"
             style={{
               height: '28px',
@@ -455,63 +378,16 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </header>
 
-      {actionError && (
-        <div
-          role="alert"
-          style={{
-            background: 'var(--color-loss-bg)',
-            borderBottom: '2px solid var(--color-ledger-red)',
-            color: 'var(--color-ledger-red)',
-            padding: '10px 20px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '12px',
-            fontFamily: 'var(--font-mono)',
-            fontSize: '12px',
-            fontWeight: 700,
-          }}
-        >
-          <span>■ {actionError}</span>
-          <button
-            type="button"
-            onClick={() => setActionError(null)}
-            style={{
-              background: 'transparent',
-              border: '1px solid var(--color-ledger-red)',
-              color: 'var(--color-ledger-red)',
-              padding: '2px 8px',
-              cursor: 'pointer',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '11px',
-            }}
-          >
-            DISMISS
-          </button>
-        </div>
-      )}
-
-      <ConfirmModal
-        isOpen={killModalOpen}
-        title="Emergency Circuit Breaker"
-        actionSummary={`Execute immediate liquidation of ${openPositionsCount} open position(s) & halt autonomous trading?`}
-        details={`This dispatches an emergency kill command to the Mechanical Fortress (POST /api/v1/actions/emergency-kill), liquidating ${openPositionsCount} open position(s) and locking the RiskGate until manually resumed.`}
-        confirmLabel="Liquidate & Halt Now"
-        cancelLabel="Cancel"
-        danger
-        onConfirm={confirmEmergencyKill}
-        onCancel={() => setKillModalOpen(false)}
-      />
-
-      <ConfirmModal
-        isOpen={resumeModalOpen}
-        title="Resume Autonomous Trading"
-        actionSummary="Unlock RiskGate and resume automated trading?"
-        details="This dispatches a resume command (POST /api/v1/actions/resume-trading) to clear the pause flag and re-enable automated execution cycles."
-        confirmLabel="Resume Trading"
-        cancelLabel="Cancel"
-        onConfirm={confirmResumeTrading}
-        onCancel={() => setResumeModalOpen(false)}
+      <HeaderActionModals
+        actionError={actionError}
+        onDismissError={() => setActionError(null)}
+        killModalOpen={killModalOpen}
+        resumeModalOpen={resumeModalOpen}
+        openPositionsCount={openPositionsCount}
+        onConfirmKill={confirmEmergencyKill}
+        onCancelKill={() => setKillModalOpen(false)}
+        onConfirmResume={confirmResumeTrading}
+        onCancelResume={() => setResumeModalOpen(false)}
       />
     </>
   );

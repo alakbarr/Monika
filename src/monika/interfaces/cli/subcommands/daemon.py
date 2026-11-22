@@ -48,17 +48,18 @@ class DaemonSubcommand(Subcommand):
             _cmd_stop,
         )
 
+        res: Any = 0
         if action == "status":
-            await _cmd_status(args)
+            res = await _cmd_status(args)
         elif action == "pause":
-            await _cmd_pause(args)
+            res = await _cmd_pause(args)
         elif action == "resume":
-            await _cmd_resume(args)
+            res = await _cmd_resume(args)
         elif action == "kill":
-            await _cmd_kill(args)
+            res = await _cmd_kill(args)
         elif action == "stop":
-            await _cmd_stop(args)
+            res = await _cmd_stop(args)
         else:
             get_console().print(f"{stamp_err('ERROR')} Unknown daemon action: {action}")
             return 1
-        return 0
+        return int(res) if isinstance(res, int) else 0

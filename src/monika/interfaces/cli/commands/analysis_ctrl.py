@@ -175,7 +175,7 @@ async def _cmd_backtest(args: Any) -> None:
         console.print(f"{stamp_ok('BACKTEST')} Backtest completed successfully. Run ID: [bold]{run_record.id}[/]")
 
 
-async def _cmd_stress_test(args: Any) -> None:
+async def _cmd_stress_test(args: Any) -> int:
     """Run adversarial hostile market probe battery to test fail-closed risk invariants."""
     from monika.application.evals.hostile_market_probe import HostileMarketProbe
 
@@ -185,7 +185,7 @@ async def _cmd_stress_test(args: Any) -> None:
     ref = float(getattr(args, "price", 1.0850))
     if not math.isfinite(ref) or ref <= 0:
         cli_main.get_console().print(f"[{BEAR_LOSS}][FAIL] Invalid reference price: {ref}[/]")
-        sys.exit(2)
+        return 2
 
     probe = HostileMarketProbe(reference_price=ref, symbol=sym)
 
@@ -225,14 +225,14 @@ async def _cmd_stress_test(args: Any) -> None:
         console.print(
             f"\n[{BULL_PROFIT}][OK] 100% RESILIENT: All {res['total_tested']} hostile feed anomalies successfully rejected fail-closed.[/]\n"
         )
-    else:
-        console.print(
-            f"\n[{BEAR_LOSS}][FAIL] VULNERABILITY DETECTED: {res['total_tested'] - res['passed_count']} scenarios passed through filters![/]\n"
-        )
-        sys.exit(1)
+        return 0
+    console.print(
+        f"\n[{BEAR_LOSS}][FAIL] VULNERABILITY DETECTED: {res['total_tested'] - res['passed_count']} scenarios passed through filters![/]\n"
+    )
+    return 1
 
 
-async def _cmd_backup(args: Any) -> None:
+async def _cmd_backup(args: Any) -> int:
     """Create database backup snapshot."""
     from monika.application.services.cli_runtime_service import CliRuntimeService
 
@@ -246,5 +246,6 @@ async def _cmd_backup(args: Any) -> None:
         console.print(
             f"[{BULL_PROFIT}][OK] Backup created successfully: {res.get('backup_file')} ({res.get('size_mb', 0):.2f} MB)[/]"
         )
-    else:
-        console.print(f"[{BEAR_LOSS}][FAIL] Backup failed: {res.get('error') or res.get('reason')}[/]")
+        return 0
+    console.print(f"[{BEAR_LOSS}][FAIL] Backup failed: {res.get('error') or res.get('reason')}[/]")
+    return 1

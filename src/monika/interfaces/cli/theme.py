@@ -3,18 +3,7 @@
 # Description: Unified Monika Swiss Precision Theme Engine for CLI & Textual TUI
 # ==============================================================================
 
-"""Central theme definitions for Monika AI Trading Agent terminal interfaces.
-
-Powered by the single-source design token system (`design/tokens/monika-tokens.json`
--> `src/monika/interfaces/cli/generated_tokens.py`), ensuring 100% visual identity,
-color palette, and contrast parity with the React 19 Web Dashboard.
-
-Supports:
-- Truecolor hex palettes (`obsidian` dark default, `alabaster` light, `high_contrast`)
-- Legacy preset aliases (`retro_vintage` -> Obsidian, `modern_dark` -> Obsidian, `daylight` -> Alabaster)
-- Automatic CIELAB perceptual nearest-neighbor fallbacks for 256-color and 16-color terminals
-- Strict `NO_COLOR` compliance (https://no-color.org/)
-"""
+"""Central theme definitions for Monika AI Trading Agent terminal interfaces."""
 
 from __future__ import annotations
 
@@ -31,6 +20,7 @@ from monika.interfaces.cli.generated_tokens import (
     TOKEN_PALETTES,
     XTERM256_FALLBACKS,
 )
+from monika.interfaces.cli.theme_css import build_chat_css, build_tui_css
 
 _OBSIDIAN = TOKEN_PALETTES["obsidian"]
 _ALABASTER = TOKEN_PALETTES["alabaster"]
@@ -78,7 +68,6 @@ def get_ledger_box() -> box.Box:
     return box.ROUNDED
 
 
-# Clean single-line architectural border replacing legacy double brass box
 LEDGER_BOX: box.Box = (
     box.ASCII if os.environ.get("MONIKA_ASCII_ONLY", "").strip().lower() in ("1", "true", "yes") else box.ROUNDED
 )
@@ -89,7 +78,6 @@ class ThemePack:
     """Semantic color token palette for CLI and Textual UI."""
 
     name: str = "retro_vintage"
-    # Core brand & state colors
     primary: str = _OBSIDIAN["text/primary"]
     accent: str = _OBSIDIAN["accent/primary"]
     profit: str = _OBSIDIAN["status/profit"]
@@ -99,7 +87,6 @@ class ThemePack:
     muted: str = _OBSIDIAN["text/secondary"]
     dim: str = _OBSIDIAN["text/muted"]
     text: str = _OBSIDIAN["text/primary"]
-    # Layered surfaces & structure
     background: str = _OBSIDIAN["surface/0"]
     surface: str = _OBSIDIAN["surface/1"]
     surface_raised: str = _OBSIDIAN["surface/2"]
@@ -107,22 +94,18 @@ class ThemePack:
     border_subtle: str = _OBSIDIAN["border/subtle"]
     border: str = _OBSIDIAN["border/default"]
     border_strong: str = _OBSIDIAN["border/strong"]
-    # Status fills
     profit_bg: str = _OBSIDIAN["status/profit_bg"]
     loss_bg: str = _OBSIDIAN["status/loss_bg"]
     warn_bg: str = _OBSIDIAN["status/warn_bg"]
     info_bg: str = _OBSIDIAN["status/info_bg"]
-    # Badges / Stamps
     stamp_ok_color: str = _OBSIDIAN["status/profit"]
     stamp_err_color: str = _OBSIDIAN["status/loss"]
     stamp_warn_color: str = _OBSIDIAN["status/warn"]
     stamp_exec_color: str = _OBSIDIAN["accent/primary"]
-    # Analysis Tree steps
     step_running: str = _OBSIDIAN["status/info"]
     step_completed: str = _OBSIDIAN["status/profit"]
     step_failed: str = _OBSIDIAN["status/loss"]
     step_waiting: str = _OBSIDIAN["text/muted"]
-    # Context / Bar gauges
     gauge_ok: str = _OBSIDIAN["status/profit"]
     gauge_warn: str = _OBSIDIAN["status/warn"]
     gauge_critical: str = _OBSIDIAN["status/loss"]
@@ -335,408 +318,16 @@ def stamp_exec(text: str = "EXECUTE") -> str:
     return f"[bold {BRASS}]\\[{text}][/]"
 
 
-def build_tui_css(theme: Optional[ThemePack] = None) -> str:
-    """Generate theme-aware CSS for Textual TUI dashboard (Monika Swiss Precision)."""
-    t = theme or get_theme()
-    return f"""
-Screen {{
-    background: {t.background};
-    color: {t.text};
-}}
-
-Header {{
-    background: {t.surface_raised};
-    color: {t.text};
-    text-style: bold;
-}}
-
-#ticker {{
-    height: 3;
-    background: {t.surface_raised};
-    color: {t.primary};
-    padding: 0 1;
-    border-bottom: solid {t.border};
-}}
-
-#main_tabs {{
-    height: 1fr;
-}}
-
-TabbedContent {{
-    background: {t.background};
-    color: {t.text};
-}}
-
-Tabs {{
-    background: {t.surface};
-    color: {t.muted};
-    border-bottom: solid {t.border};
-}}
-
-Tab {{
-    padding: 0 2;
-    color: {t.muted};
-}}
-
-Tabs > Tab.-active,
-Tab.-active {{
-    color: {t.background} !important;
-    background: {t.accent} !important;
-    text-style: bold;
-}}
-
-#tab_overview, #tab_analysis, #tab_signals, #tab_risk, #tab_performance, #tab_market, #tab_plugins, #tab_benchmark, #tab_chat {{
-    height: 1fr;
-    padding: 0;
-}}
-
-#main_panels {{
-    height: 1fr;
-    margin: 0;
-    padding: 0;
-}}
-
-#main_panels.stacked-panels {{
-    layout: vertical;
-}}
-
-#main_panels.stacked-panels #positions_container {{
-    width: 100%;
-    height: 50%;
-}}
-
-#main_panels.stacked-panels #activity_container {{
-    width: 100%;
-    height: 50%;
-}}
-
-#positions_container {{
-    width: 55%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-#activity_container {{
-    width: 45%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-.panel_title {{
-    background: {t.surface_raised};
-    color: {t.primary};
-    text-style: bold;
-    padding: 0 1;
-    height: 2;
-    border-bottom: solid {t.border};
-}}
-
-#positions_table {{
-    height: 1fr;
-    background: {t.background};
-}}
-
-DataTable {{
-    background: {t.background};
-    color: {t.text};
-}}
-
-DataTable > .datatable--header {{
-    background: {t.surface_raised};
-    color: {t.muted};
-    text-style: bold;
-}}
-
-DataTable > .datatable--cursor {{
-    background: {t.surface_overlay};
-    color: {t.accent};
-    text-style: bold;
-}}
-
-RichLog {{
-    background: {t.background};
-    color: {t.text};
-}}
-
-Toast {{
-    background: {t.surface_overlay};
-    color: {t.text};
-    border: solid {t.border_strong};
-}}
-
-.toast--title {{
-    text-style: bold;
-    color: {t.primary};
-}}
-
-Toast.-information {{
-    border-left: outer {t.accent};
-}}
-
-Toast.-warning {{
-    border-left: outer {t.stamp_warn_color};
-}}
-
-Toast.-error {{
-    border-left: outer {t.stamp_err_color};
-}}
-
-#activity_log {{
-    height: 1fr;
-    background: {t.background};
-    color: {t.text};
-}}
-
-#analysis_horizontal, #perf_horizontal, #market_horizontal, #benchmark_horizontal {{
-    height: 1fr;
-    margin: 0;
-    padding: 0;
-}}
-
-#signals_container, #risk_container, #plugins_container, #benchmark_left_container, #benchmark_right_container {{
-    width: 100%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-#benchmark_left_container {{
-    width: 55%;
-}}
-
-#benchmark_right_container {{
-    width: 45%;
-}}
-
-#market_macro_container {{
-    width: 55%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-#market_rates_container {{
-    width: 45%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-#signals_table, #risk_table, #market_table, #market_rates_table, #plugins_table, #perf_table, #benchmark_leaderboard_table, #benchmark_experiments_table {{
-    height: 1fr;
-    background: {t.background};
-}}
-
-#analysis_container {{
-    width: 50%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-#cycle_tree {{
-    height: 1fr;
-    background: {t.background};
-    color: {t.text};
-    padding: 1;
-}}
-
-#analysis_log_container {{
-    width: 50%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-#analysis_detail_log {{
-    height: 1fr;
-    background: {t.background};
-    color: {t.text};
-}}
-
-#perf_left_container {{
-    width: 45%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-#perf_right_container {{
-    width: 55%;
-    height: 100%;
-    border: solid {t.border};
-    background: {t.surface};
-    padding: 0;
-}}
-
-#perf_sparkline {{
-    padding: 1;
-    color: {t.accent};
-    background: {t.background};
-    height: auto;
-}}
-
-#performance_container {{
-    height: 1fr;
-    padding: 0;
-    background: {t.background};
-}}
-
-#cmd_input {{
-    dock: bottom;
-    height: 3;
-    background: {t.surface_raised};
-    color: {t.text};
-    border-top: solid {t.border};
-    border: solid {t.border_strong};
-}}
-
-#cmd_input:focus {{
-    border: heavy {t.accent};
-}}
-
-#status_bar {{
-    dock: bottom;
-    height: 1;
-    border: none;
-    background: {t.surface};
-    color: {t.text};
-    padding: 0 1;
-}}
-
-Footer {{
-    background: {t.surface_raised};
-    color: {t.muted};
-}}
-
-KillConfirmModalScreen, ApprovalModalScreen, PluginInstallModalScreen {{
-    align: center middle;
-    background: rgba(0, 0, 0, 0.75);
-}}
-
-#kill_dialog, #approval_dialog, #plugin_install_dialog {{
-    width: 68;
-    height: auto;
-    background: {t.surface_overlay};
-    border: heavy {t.stamp_err_color};
-    padding: 1 2;
-}}
-
-#approval_dialog {{
-    border: heavy {t.accent};
-}}
-
-#plugin_install_dialog {{
-    width: 72;
-    border: heavy {t.stamp_warn_color};
-}}
-
-#kill_title, #approval_title, #plugin_title {{
-    text-align: center;
-    width: 100%;
-    color: {t.stamp_err_color};
-    text-style: bold;
-    padding-bottom: 1;
-    border-bottom: solid {t.border};
-}}
-
-#approval_title {{
-    color: {t.accent};
-}}
-
-#plugin_title {{
-    color: {t.stamp_warn_color};
-}}
-
-#kill_msg, #approval_desc {{
-    text-align: center;
-    color: {t.text};
-    padding: 1 0;
-}}
-
-#kill_buttons, #approval_buttons, #plugin_buttons {{
-    align: center middle;
-    height: auto;
-    margin-top: 1;
-}}
-
-#kill_buttons Button, #approval_buttons Button, #plugin_buttons Button {{
-    margin: 0 1;
-}}
-"""
-
-
 def get_textual_css(theme_name: Optional[str] = None) -> str:
     """Return theme-aware Textual CSS for given theme name or active theme (UX-040, UX-075)."""
-    t = get_theme(theme_name)
-    return build_tui_css(t)
+    return build_tui_css(get_theme(theme_name))
 
 
 TUI_CSS: str = build_tui_css()
 
 
-def build_chat_css(theme: Optional[ThemePack] = None) -> str:
-    """Generate theme-aware CSS for Textual chat screen."""
-    t = theme or get_theme()
-    return f"""
-ChatScreen {{
-    background: {t.background};
-    color: {t.text};
-}}
-
-#chat_header {{
-    height: 2;
-    background: {t.surface_raised};
-    color: {t.primary};
-    padding: 0 1;
-    border-bottom: solid {t.border};
-}}
-
-#transcript {{
-    height: 1fr;
-    background: {t.background};
-    color: {t.text};
-    padding: 1 2;
-}}
-
-#streaming_output {{
-    height: auto;
-    max-height: 4;
-    background: {t.background};
-    color: {t.accent};
-    padding: 0 2;
-}}
-
-#chat_input {{
-    dock: bottom;
-    background: {t.surface_raised};
-    color: {t.text};
-    border: solid {t.border_strong};
-    height: 3;
-}}
-
-#chat_input:focus {{
-    border: heavy {t.accent};
-}}
-"""
-
-
 def persist_theme_to_settings(theme_name: str, config_path: Optional[str] = None) -> bool:
-    """Persist the selected theme name into settings.yaml under ui.theme (Q3)."""
-    import re
-
-    import yaml
-
+    """Atomically persist the selected theme name into settings.yaml under ui.theme (comment-preserving)."""
     norm_name = theme_name.strip().lower().replace("-", "_")
     if norm_name not in THEMES:
         return False
@@ -757,28 +348,6 @@ def persist_theme_to_settings(theme_name: str, config_path: Optional[str] = None
     if not target_path:
         return False
 
-    # 1. Try ruamel.yaml for comment-preserving round-trip
-    try:
-        from ruamel.yaml import YAML
-
-        ruamel_yaml = YAML()
-        ruamel_yaml.preserve_quotes = True
-        with open(target_path, "r", encoding="utf-8") as f:
-            doc = ruamel_yaml.load(f)
-        if doc is None:
-            doc = {}
-        if "ui" not in doc or not isinstance(doc["ui"], dict):
-            doc["ui"] = {}
-        doc["ui"]["theme"] = norm_name
-        with open(target_path, "w", encoding="utf-8") as f:
-            ruamel_yaml.dump(doc, f)
-        return True
-    except ImportError:
-        pass
-    except Exception:
-        pass
-
-    # 2. Fallback: AtomicConfigWriter update_in_place
     try:
         from monika.core.config.atomic_writer import AtomicConfigWriter
 
