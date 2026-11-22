@@ -9,6 +9,19 @@ Provides pure abstract domain protocols for persistence, Unit of Work, and
 external boundaries, upholding the Dependency Inversion Principle.
 """
 
+from monika.domain.ports.auth_mcp_port import (
+    AlphaCatalogPort,
+    AuthAndMcpPort,
+    get_alpha_catalog_loader,
+    get_auth_mcp_port,
+    register_alpha_catalog_loader,
+    register_auth_mcp_port,
+)
+from monika.domain.ports.broker_gateway_port import (
+    BrokerGatewayPort,
+    get_broker_gateway_port,
+    register_broker_gateway_port,
+)
 from monika.domain.ports.delivery_ledger_port import (
     DeliveryEntry,
     DeliveryLedgerPort,
@@ -18,6 +31,39 @@ from monika.domain.ports.delivery_ledger_port import (
 )
 from monika.domain.ports.execution import BrokerPort, ExecutionPort
 from monika.domain.ports.llm import LlmPort, ModelProviderPort
+from monika.domain.ports.llm_runtime_port import (
+    LlmRuntimePort,
+    get_llm_runtime_port,
+    register_llm_runtime_port,
+)
+from monika.domain.ports.market_data_feed_port import (
+    MarketDataFeedPort,
+    get_market_data_feed_port,
+    register_market_data_feed_port,
+)
+from monika.domain.ports.model_provider_port import (
+    ModelProviderGatewayPort,
+    get_model_provider_port,
+    register_model_provider_port,
+)
+from monika.domain.ports.notification_port import (
+    NotificationPort,
+    get_notification_port,
+    register_notification_port,
+)
+from monika.domain.ports.persistence_port import (
+    PersistencePort,
+    SqliteMaintenancePort,
+    get_persistence_port,
+    get_unit_of_work,
+    register_persistence_port,
+    register_unit_of_work_factory,
+)
+from monika.domain.ports.sandbox_storage_port import (
+    SandboxAndStoragePort,
+    get_sandbox_storage_port,
+    register_sandbox_storage_port,
+)
 from monika.domain.ports.llm_hooks import (
     get_context_fact_extractor,
     get_llm_plugin_hook_emitter,
@@ -200,4 +246,35 @@ __all__ = [
     "SandboxRuntimePort",
     "compute_idempotency_key",
     "extract_flood_wait",
+    # 8 Canonical Domain Ports (PR R3.1)
+    "AlphaCatalogPort",
+    "AuthAndMcpPort",
+    "BrokerGatewayPort",
+    "LlmRuntimePort",
+    "MarketDataFeedPort",
+    "ModelProviderGatewayPort",
+    "NotificationPort",
+    "PersistencePort",
+    "SandboxAndStoragePort",
+    "SqliteMaintenancePort",
+    "get_alpha_catalog_loader",
+    "get_auth_mcp_port",
+    "get_broker_gateway_port",
+    "get_llm_runtime_port",
+    "get_market_data_feed_port",
+    "get_model_provider_port",
+    "get_notification_port",
+    "get_persistence_port",
+    "get_sandbox_storage_port",
+    "get_unit_of_work",
+    "register_alpha_catalog_loader",
+    "register_auth_mcp_port",
+    "register_broker_gateway_port",
+    "register_llm_runtime_port",
+    "register_market_data_feed_port",
+    "register_model_provider_port",
+    "register_notification_port",
+    "register_persistence_port",
+    "register_sandbox_storage_port",
+    "register_unit_of_work_factory",
 ]

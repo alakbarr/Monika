@@ -12505,6 +12505,8 @@
   - `get_default_harness_db_path() -> Path`: Return canonical SQLite WAL database path for harness runtime state.
   - `open_wal_connection(db_path: Optional[Path]) -> sqlite3.Connection`: Open a SQLite connection configured with WAL journaling, NORMAL sync,
   - `ensure_harness_wal_schema(conn: sqlite3.Connection) -> None`: Create subagent_runs, task_board, and cron_deliveries tables idempotently.
+  - `shrink_memory_sync(db_path: Optional[Path]) -> bool`: Execute PRAGMA shrink_memory synchronously on target SQLite WAL database.
+  - `async shrink_memory(db_path: Optional[Path]) -> bool`: Execute PRAGMA shrink_memory off the asyncio event loop.
 
 #### `telemetry_sinks.py`
 - **Path**: [`src/monika/infrastructure/database/telemetry_sinks.py`](src/monika/infrastructure/database/telemetry_sinks.py)

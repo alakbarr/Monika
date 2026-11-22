@@ -770,6 +770,46 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
             clamp_thinking_fn=clamp_thinking_budget_to_answer_room,
             claude_rate_limiter_cls=ClaudeRateLimiter,
         )
+
+        # Wire all 8 Canonical Domain Ports (PR R3.1) from the single Composition Root
+        from monika.domain.ports import (
+            register_alpha_catalog_loader,
+            register_auth_mcp_port,
+            register_broker_gateway_port,
+            register_llm_runtime_port,
+            register_market_data_feed_port,
+            register_model_provider_port,
+            register_notification_port,
+            register_persistence_port,
+            register_sandbox_storage_port,
+            register_unit_of_work_factory,
+        )
+        from monika.infrastructure.adapters import (
+            InfrastructureAuthMcpAdapter,
+            InfrastructureBrokerGatewayAdapter,
+            InfrastructureLlmRuntimeAdapter,
+            InfrastructureMarketDataFeedAdapter,
+            InfrastructureModelProviderAdapter,
+            InfrastructureNotificationAdapter,
+            InfrastructureSandboxStorageAdapter,
+            SqlAlchemyPersistenceAdapter,
+        )
+        from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
+
+        persistence_adapter = SqlAlchemyPersistenceAdapter()
+        auth_mcp_adapter = InfrastructureAuthMcpAdapter()
+        register_persistence_port(persistence_adapter)
+        register_unit_of_work_factory(
+            lambda session=None, read_only=False: SqlAlchemyUnitOfWork(session=session, read_only=read_only)
+        )
+        register_broker_gateway_port(InfrastructureBrokerGatewayAdapter())
+        register_market_data_feed_port(InfrastructureMarketDataFeedAdapter())
+        register_notification_port(InfrastructureNotificationAdapter())
+        register_model_provider_port(InfrastructureModelProviderAdapter())
+        register_llm_runtime_port(InfrastructureLlmRuntimeAdapter())
+        register_sandbox_storage_port(InfrastructureSandboxStorageAdapter())
+        register_auth_mcp_port(auth_mcp_adapter)
+        register_alpha_catalog_loader(auth_mcp_adapter.get_alpha_catalog_loader())
     except Exception as e:
         logger.critical(f"Fatal error wiring domain infra/MCP ports at bootstrap (fail-closed): {e}")
         raise

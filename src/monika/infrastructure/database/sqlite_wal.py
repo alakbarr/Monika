@@ -151,6 +151,27 @@ def ensure_harness_wal_schema(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def shrink_memory_sync(db_path: Optional[Path] = None) -> bool:
+    """Execute PRAGMA shrink_memory synchronously on target SQLite WAL database."""
+    target = Path(db_path) if db_path is not None else get_default_harness_db_path()
+    if not target.exists():
+        return False
+    try:
+        with closing(sqlite3.connect(str(target), timeout=5.0)) as conn:
+            conn.execute("PRAGMA shrink_memory;")
+        return True
+    except sqlite3.Error as exc:
+        logger.debug("SQLite PRAGMA shrink_memory skipped for %s: %s", target, exc)
+        return False
+
+
+async def shrink_memory(db_path: Optional[Path] = None) -> bool:
+    """Execute PRAGMA shrink_memory off the asyncio event loop."""
+    import asyncio
+
+    return await asyncio.to_thread(shrink_memory_sync, db_path)
+
+
 __all__ = [
     "SQLITE_PRAGMA_STATEMENTS",
     "apply_sqlite_pragmas_sync",
@@ -159,4 +180,6 @@ __all__ = [
     "get_default_harness_db_path",
     "open_wal_connection",
     "ensure_harness_wal_schema",
+    "shrink_memory_sync",
+    "shrink_memory",
 ]
