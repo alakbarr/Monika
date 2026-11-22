@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from monika.application.analysis.grounding.market_grounding import MarketGroundingEngine
-from monika.application.graph.grounding import MarketGroundingEngine as FacadeEngine
+from monika.application.analysis.grounding.market_grounding import MarketGroundingEngine as FacadeEngine
 
 
 def test_format_grounding_from_df_valid():

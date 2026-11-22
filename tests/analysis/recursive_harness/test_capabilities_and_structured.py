@@ -8,7 +8,6 @@ from monika.infrastructure.providers.capabilities import (
     ModelCapabilities,
     get_model_capabilities as get_capabilities,
 )
-from monika.application.agent.harness.structured_output import invoke_structured_or_freetext
 
 
 class SampleDecision(BaseModel):
@@ -32,57 +31,3 @@ def test_model_capabilities_lookup():
     unknown_caps = get_capabilities("unknown-future-model")
     assert isinstance(unknown_caps, ModelCapabilities)
     assert unknown_caps.prompt_cache_strategy == "none"
-
-
-@pytest.mark.asyncio
-async def test_structured_output_success():
-    client = MagicMock()
-    mock_decision = SampleDecision(bias="BULLISH", confidence=0.85)
-    client.generate_structured = AsyncMock(return_value=mock_decision)
-
-    def render(d: SampleDecision) -> str:
-        return f"DECISION: {d.bias} ({d.confidence})"
-
-    rendered = await invoke_structured_or_freetext(
-        llm_client=client,
-        prompt="Analyze EURUSD",
-        schema=SampleDecision,
-        render_fn=render,
-    )
-    assert rendered == "DECISION: BULLISH (0.85)"
-    client.generate_structured.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_structured_output_fallback_to_freetext():
-    client = MagicMock()
-    client.generate_structured = AsyncMock(side_effect=RuntimeError("Structured output decode error"))
-    client.generate = AsyncMock(return_value=MagicMock(content="Free text fallback analysis: Neutral."))
-
-    def render(d: SampleDecision) -> str:
-        return f"DECISION: {d.bias} ({d.confidence})"
-
-    rendered = await invoke_structured_or_freetext(
-        llm_client=client,
-        prompt="Analyze GBPUSD",
-        schema=SampleDecision,
-        render_fn=render,
-    )
-    assert rendered == "Free text fallback analysis: Neutral."
-    client.generate.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_structured_output_fallback_dict_response():
-    """Verify structured output fallback extracts content cleanly when client returns a dict."""
-    client = MagicMock()
-    client.generate_structured = AsyncMock(side_effect=RuntimeError("Structured output decode error"))
-    client.generate = AsyncMock(return_value={"content": "Free text from dict payload"})
-
-    rendered = await invoke_structured_or_freetext(
-        llm_client=client,
-        prompt="Analyze USDJPY",
-        schema=SampleDecision,
-        render_fn=lambda d: str(d),
-    )
-    assert rendered == "Free text from dict payload"

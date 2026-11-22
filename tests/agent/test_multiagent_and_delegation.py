@@ -11,11 +11,6 @@ from monika.core.primitives.worktree import SubagentWorktree
 from monika.core.telemetry.delegation_live_log import LiveTranscriptWriter
 from monika.application.analysis.subagent_spawner import SubagentResult
 from monika.application.analysis.tools.domain.delegate_tool import handle_delegate_task, DelegateTaskInput
-from monika.application.agent.moa_loop import (
-    MoARuntime,
-    MoAChatCompletions,
-    trim_head_tail_context,
-)
 
 
 def test_subagent_worktree_lifecycle(tmp_path: Path):
@@ -100,43 +95,3 @@ async def test_delegate_tool_execution_reports_failure_truthfully(tmp_path: Path
     assert "failed under role" in result
     assert "addressed successfully" not in result
     assert "provider quota exhausted" in result
-
-
-def test_moa_context_trimming():
-    """Verify trim_head_tail_context truncates long tool outputs and limits message depth."""
-    long_tool_output = "X" * 2000
-    messages = [
-        {"role": "system", "content": "You are Monika"},
-        {"role": "user", "content": "Fetch market data"},
-        {"role": "tool", "content": long_tool_output},
-        {"role": "assistant", "content": "Received data"},
-    ]
-
-    pruned = trim_head_tail_context(messages, max_tool_chars=200, max_total_messages=10)
-    assert len(pruned) == 4
-    tool_msg = pruned[2]
-    assert len(tool_msg["content"]) < 300
-    assert "... [truncated" in tool_msg["content"]
-
-
-def test_moa_chat_completions_facade():
-    """Verify MoAChatCompletions produces OpenAI-compatible responses."""
-
-    def mock_llm_caller(slot, msgs):
-        label = slot.get("label", "Mock")
-        return f"Response from {label}"
-
-    runtime = MoARuntime(llm_caller=mock_llm_caller, default_preset="fast_scalp_moa")
-    facade = MoAChatCompletions(runtime=runtime)
-
-    messages = [
-        {"role": "system", "content": "You are Monika"},
-        {"role": "user", "content": "What is the scalping signal for BTC?"},
-    ]
-
-    res = facade.create(messages)
-    assert "choices" in res
-    assert len(res["choices"]) == 1
-    assert "message" in res["choices"][0]
-    assert "Response from" in res["choices"][0]["message"]["content"]
-    assert "usage" in res

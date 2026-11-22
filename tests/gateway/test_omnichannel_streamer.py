@@ -9,7 +9,7 @@ from monika.core.streaming.streaming_lease import (
     LeaseAcquisitionTimeoutError,
     StreamWriterLeaseCoordinator,
 )
-from monika.interfaces.gateway.omnichannel_streamer import (
+from monika.core.streaming.omnichannel_streamer import (
     OmnichannelStreamer,
     balance_code_fences,
     scrub_thinking_tokens,

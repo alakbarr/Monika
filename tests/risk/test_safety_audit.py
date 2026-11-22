@@ -16,7 +16,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from monika.application.analysis.debate.portfolio_manager import evaluate_portfolio_impact, make_portfolio_decision
 from monika.application.execution.service.risk_evaluator import RiskEvaluatorMixin
 from monika.application.graph.nodes.debate.debate_judge_node import debate_judge_node
-from monika.application.agent.turn_tool_round import TurnToolRoundCoordinator, ToolCallSpec
 from monika.application.skills.skills_guard import SkillsGuard
 from monika.application.skills.skills_hub import SkillsHub
 from monika.domain.risk.risk_gate import RiskGate
@@ -154,68 +153,3 @@ def test_skills_hub_evaluates_inline_shells_as_safe_noop():
     safe_result = hub._evaluate_inline_shells(unsafe_text, cwd=".")
     assert "[blocked_inline_shell_command]" in safe_result
     assert "echo pwned" not in safe_result
-
-
-def test_turn_tool_round_mutation_classification():
-    """Verify TurnToolRound correctly distinguishes read tools from mutation tools."""
-    calls = [
-        ToolCallSpec(id="1", name="get_order_history", arguments={}),
-        ToolCallSpec(id="2", name="fetch_trades", arguments={}),
-        ToolCallSpec(id="3", name="calculate_position_size", arguments={}),
-        ToolCallSpec(id="4", name="place_order", arguments={}),
-        ToolCallSpec(id="5", name="execute_trade", arguments={}),
-        ToolCallSpec(id="6", name="cancel_order", arguments={}),
-        ToolCallSpec(id="7", name="random_mutation", arguments={}),
-    ]
-
-    read_calls = []
-    mutation_calls = []
-    for c in calls:
-        lower = c.name.lower()
-        mutation_verbs = (
-            "execute",
-            "cancel",
-            "modify",
-            "close",
-            "kill",
-            "place",
-            "create",
-            "delete",
-            "remove",
-            "update",
-            "write",
-            "set_",
-            "submit",
-            "trigger",
-            "post_",
-            "proposal",
-        )
-        read_prefixes = (
-            "get_",
-            "fetch_",
-            "calc_",
-            "calculate_",
-            "read_",
-            "inspect_",
-            "check_",
-            "list_",
-            "scan_",
-            "search_",
-            "query_",
-            "load_",
-            "find_",
-        )
-        if any(k in lower for k in mutation_verbs):
-            mutation_calls.append(c.name)
-        elif any(lower.startswith(p) for p in read_prefixes):
-            read_calls.append(c.name)
-        else:
-            mutation_calls.append(c.name)
-
-    assert "get_order_history" in read_calls
-    assert "fetch_trades" in read_calls
-    assert "calculate_position_size" in read_calls
-    assert "place_order" in mutation_calls
-    assert "execute_trade" in mutation_calls
-    assert "cancel_order" in mutation_calls
-    assert "random_mutation" in mutation_calls

@@ -8,7 +8,6 @@ import pytest
 
 from monika.application.agent.harness.action_reviewer import build_filtered_review_history
 from monika.application.agent.harness.fs_observation_policy import ObservedStateGate
-from monika.application.agent.harness.goal_driver import GoalRef, GoalStateService
 from monika.application.agent.harness.repeat_tool_guard import (
     RepeatToolGuard,
     canonicalize_tool_key,
@@ -197,51 +196,6 @@ async def test_ordered_tool_scheduler_concurrency_and_hol_commit() -> None:
     assert prepared == ["call_1", "call_2", "call_3_barrier", "call_4"]
     # Even though call_2 finished before call_1, Head-of-Line commit order is strictly preserved!
     assert committed == ["call_1", "call_2", "call_3_barrier", "call_4"]
-
-
-def test_goal_driver_service_and_circuit_breaker() -> None:
-    service = GoalStateService(blocked_after_consecutive_rounds=3)
-    goal = service.create_goal("goal_1", "Optimize execution engine")
-
-    ref = GoalRef(id=goal.id, revision=goal.revision)
-
-    # Revision mismatch check
-    stale_ref = GoalRef(id=goal.id, revision=99)
-    with pytest.raises(ValueError, match="Revision mismatch"):
-        service.update_goal(stale_ref, action="noop")
-
-    # Premature transition to blocked (< 3 rounds) is rejected
-    with pytest.raises(ValueError, match="Cannot transition goal 'goal_1' to 'blocked' before 3 consecutive rounds"):
-        service.update_goal(ref, action="increment_round", new_status="blocked")
-
-    # Increment rounds up to 3
-    g2 = service.update_goal(ref, action="increment_round")
-    assert g2.consecutive_rounds == 1
-    ref2 = GoalRef(id=g2.id, revision=g2.revision)
-
-    g3 = service.update_goal(ref2, action="increment_round")
-    assert g3.consecutive_rounds == 2
-    ref3 = GoalRef(id=g3.id, revision=g3.revision)
-
-    # Now 3rd round allows transitioning to blocked
-    g4 = service.update_goal(
-        ref3,
-        action="increment_round",
-        new_status="blocked",
-        reason="External API down",
-    )
-    assert g4.status == "blocked"
-    assert g4.consecutive_rounds == 3
-
-    # Grounded wrap-up prompts
-    blocked_prompt = service.build_goal_blocked_prompt(g4, "Exhausted retries on broker disconnect")
-    assert "<goal_blocked>" in blocked_prompt
-    assert "<id>goal_1</id>" in blocked_prompt
-    assert "<rounds>3</rounds>" in blocked_prompt
-
-    complete_prompt = service.build_goal_complete_prompt(g4, "All tests green and latency < 1ms")
-    assert "<goal_complete>" in complete_prompt
-    assert "<evidence>" in complete_prompt
 
 
 def test_action_reviewer_filtered_history() -> None:

@@ -53,8 +53,13 @@ class TelegramBot:
 
     _formatter = TelegramFormatterMixin()
 
-    def __init__(self, settings: dict, execution_service: Any = None, cycle_scheduler: Any = None) -> None:
-        self.settings = settings
+    def __init__(
+        self,
+        settings: Optional[dict[str, Any]] = None,
+        execution_service: Any = None,
+        cycle_scheduler: Any = None,
+    ) -> None:
+        self.settings = settings if settings is not None else {}
         self.execution_service = execution_service
         self.cycle_scheduler = cycle_scheduler
         self._formatter = TelegramFormatterMixin(self)

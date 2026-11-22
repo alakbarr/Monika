@@ -1,3 +1,0 @@
-"""
-Discord Alert Plugin package.
-"""

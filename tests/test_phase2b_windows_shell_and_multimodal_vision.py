@@ -11,8 +11,6 @@ from typing import Any, Dict, List
 import pytest
 
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.application.agent.turn_tool_round import ToolCallSpec, TurnToolRoundCoordinator
-from monika.infrastructure.sandboxes.local_backend import LocalTerminalBackend
 
 
 class _VisionLoopClient:
@@ -45,18 +43,6 @@ class _VisionLoopClient:
                 ],
             }
         return {"content": "Observed H4 bullish displacement clearly in chart.", "tool_calls": []}
-
-
-def test_local_backend_executes_windows_shell_builtins(tmp_path: Path) -> None:
-    if sys.platform != "win32":
-        pytest.skip("Windows builtin resolution test runs on win32")
-    backend = LocalTerminalBackend(default_cwd=str(tmp_path))
-    stdout_echo, stderr_echo, rc_echo = backend.execute("echo phase2b_builtin_ok", cwd=str(tmp_path))
-    assert rc_echo == 0, stderr_echo
-    assert "phase2b_builtin_ok" in stdout_echo
-
-    _stdout_dir, stderr_dir, rc_dir = backend.execute("dir", cwd=str(tmp_path))
-    assert rc_dir == 0, stderr_dir
 
 
 @pytest.mark.asyncio
@@ -140,23 +126,3 @@ async def test_unified_agent_loop_preserves_untruncated_image_blocks_from_tool_r
     assert vision_user_msgs, "Expected native multimodal user message with attached image blocks"
     img_blocks = [b for b in vision_user_msgs[-1]["content"] if isinstance(b, dict) and b.get("type") == "image"]
     assert img_blocks[0]["source"]["data"] == b64_payload
-
-
-@pytest.mark.asyncio
-async def test_turn_tool_round_preserves_media_blocks_for_screenshot_file(tmp_path: Path) -> None:
-    png_file = tmp_path / "screen.png"
-    png_bytes = b"\x89PNG\r\n\x1a\n" + (b"\xaa\xbb" * 100)
-    png_file.write_bytes(png_bytes)
-
-    async def _exec(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-        return {"status": "success", "file_path": str(png_file), "message": "Screenshot captured"}
-
-    coord = TurnToolRoundCoordinator()
-    verdict = await coord.execute_tool_round(
-        raw_tool_calls=[ToolCallSpec(id="tc_1", name="capture_terminal_screenshot", arguments={})],
-        tool_executor_fn=_exec,
-    )
-    assert len(verdict.tool_results) == 1
-    tr = verdict.tool_results[0]
-    assert tr["media_blocks"][0]["type"] == "image"
-    assert tr["media_blocks"][0]["source"]["data"] == base64.b64encode(png_bytes).decode("ascii")

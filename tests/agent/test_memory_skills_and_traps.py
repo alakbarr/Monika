@@ -17,7 +17,6 @@ import time
 from pathlib import Path
 import pytest
 
-from monika.application.agent.trajectory_compressor import TrajectoryCompressor
 from monika.interfaces.cli.doctor import SystemDoctor
 from monika.infrastructure.database.repair_ledger import RepairLedger
 from monika.infrastructure.database.session_db_wal import FileLockGuard, SessionDbWal
@@ -86,66 +85,6 @@ def test_repair_ledger_scratchpad_fence_repair(temp_db_dir):
 # ==============================================================================
 # 2. TrajectoryCompressor Tests
 # ==============================================================================
-
-
-def test_trajectory_compressor_semantic_preserves_invariants():
-    compressor = TrajectoryCompressor(
-        default_mode="semantic",
-        threshold_tokens=50,
-        protect_first_n=1,
-        protect_last_n=2,
-    )
-
-    test_messages = [
-        {"role": "system", "content": "You are Monika, an institutional trading AI."},
-        {
-            "role": "user",
-            "content": "Analyze EURUSD.<mechanical-invariants>Max risk per trade 1.5%; Never trade without SL</mechanical-invariants>",
-        },
-        {
-            "role": "assistant",
-            "content": "Checking order flow and liquidity levels for EURUSD.",
-            "tool_calls": [{"id": "call_1", "name": "get_spread"}],
-        },
-        {"role": "tool", "tool_call_id": "call_1", "content": "Spread snapshot: 0.8 pips; Liquidity: High"},
-        {"role": "assistant", "content": "The spread is tight, confirming execution conditions."},
-        {"role": "user", "content": "Proceed with sizing calculation."},
-        {"role": "assistant", "content": "Calculated position size is 0.50 lots."},
-    ]
-
-    def mock_semantic_summarizer(corpus: str) -> str:
-        return f"Summarized intermediate analysis: spread confirmed tight at 0.8 pips."
-
-    compacted = compressor.compress(
-        test_messages,
-        mode="semantic",
-        summarizer_fn=mock_semantic_summarizer,
-        force=True,
-    )
-
-    # Invariants must be preserved
-    compacted_text = " ".join(str(m.get("content", "")) for m in compacted)
-    assert "<mechanical-invariants>" in compacted_text
-    assert "Max risk per trade 1.5%" in compacted_text
-
-    # Message count should be reduced
-    assert len(compacted) < len(test_messages)
-
-
-def test_trajectory_compressor_sanitizes_orphaned_tools():
-    compressor = TrajectoryCompressor()
-    malformed_messages = [
-        {"role": "system", "content": "System prompt."},
-        # Orphaned tool message with no preceding assistant tool call
-        {"role": "tool", "tool_call_id": "call_ghost", "content": "Orphaned output"},
-        {"role": "user", "content": "Hello Monika"},
-        {"role": "assistant", "content": "Hello! How can I assist you with your portfolio?"},
-    ]
-
-    sanitized = compressor._sanitize_tool_pairing(malformed_messages)
-    # The orphaned tool call should be evicted
-    assert not any(m.get("tool_call_id") == "call_ghost" for m in sanitized)
-    assert len(sanitized) == 3
 
 
 # ==============================================================================

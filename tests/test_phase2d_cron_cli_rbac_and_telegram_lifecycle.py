@@ -14,8 +14,8 @@ from monika.application.agent.chat.pending_actions import PendingAction
 from monika.interfaces.dashboard.rbac import ENDPOINT_ROLES, Role
 from monika.interfaces.telegram.bot import TelegramBot
 from monika.interfaces.telegram.chat_agent import ChatAgent
-from monika.interfaces.telegram.handlers.admin_commands import TelegramAdminCommandsMixin
-from monika.interfaces.telegram.handlers.media_handlers import TelegramMediaHandlerMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramAdminCommandsMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramMediaHandlerMixin
 
 
 class _FakeCronAdmin(TelegramAdminCommandsMixin):
@@ -112,8 +112,8 @@ def test_rbac_and_cli_tui_use_v1_api_paths() -> None:
         Path("src/monika/interfaces/cli/commands/daemon_ctrl.py"),
         Path("src/monika/interfaces/cli/commands/inspect_ctrl.py"),
         Path("src/monika/interfaces/cli/context.py"),
-        Path("src/monika/interfaces/cli/tui_app/mixins/data_sync.py"),
-        Path("src/monika/interfaces/cli/tui_app/mixins/plugins_benchmark.py"),
+        Path("src/monika/interfaces/cli/tui_app/controllers/data_sync.py"),
+        Path("src/monika/interfaces/cli/tui_app/controllers/plugins_benchmark.py"),
     ]
     unversioned_tokens = (
         "/api/overview",

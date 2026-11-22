@@ -31,15 +31,6 @@ from monika.application.agent.estop import (
     ESTOPActiveError,
     get_estop_details,
 )
-from monika.application.agent.turn_preflight_gate import (
-    WallClockBudgetManager,
-    TurnPreflightGate,
-    RUN_BUDGET_WRAPUP_NOTICE,
-)
-from monika.application.agent.turn_tool_round import (
-    TurnToolRoundCoordinator,
-    ToolCallSpec,
-)
 from monika.infrastructure.credentials.credential_pool import (
     CredentialPool,
     CredentialStatus,
@@ -243,93 +234,9 @@ def test_estop_lifecycle():
 # ==============================================================================
 
 
-def test_preflight_context_floor():
-    ok, _ = TurnPreflightGate.validate_context_floor(context_window=128000, estimated_required_tokens=4096)
-    assert ok is True
-
-    fail, msg = TurnPreflightGate.validate_context_floor(context_window=2048, estimated_required_tokens=4096)
-    assert fail is False
-    assert "Context floor violation" in msg
-
-
-def test_preflight_compression_progress():
-    # Meaningful 50% reduction
-    assert TurnPreflightGate.compression_warrants_another_pass(10000, 5000, min_reduction_ratio=0.05) is True
-
-    # Negligible 1% reduction -> blocked
-    assert TurnPreflightGate.compression_warrants_another_pass(10000, 9950, min_reduction_ratio=0.05) is False
-
-
-def test_wall_clock_budget_wrapup():
-    budget = WallClockBudgetManager(budget_seconds=1.0, wrapup_ratio=0.80)
-    assert not budget.should_inject_wrapup()
-
-    # Simulate time lapse by shifting start_time
-    budget.start_time = time.time() - 0.85
-    assert budget.should_inject_wrapup() is True
-
-    notice = budget.get_wrapup_notice()
-    assert RUN_BUDGET_WRAPUP_NOTICE == notice
-
-    budget.mark_wrapup_injected()
-    assert not budget.should_inject_wrapup()
-
-
 # ==============================================================================
 # 6. Turn Tool Round & Persist-Before-Execute Tests
 # ==============================================================================
-
-
-@pytest.mark.asyncio
-async def test_turn_tool_round_persist_before_execute_failure():
-    # If persistence fails, coordinator fails closed and tool executor is NEVER called
-    mock_persist = AsyncMock(return_value=False)
-    mock_executor = AsyncMock()
-
-    coordinator = TurnToolRoundCoordinator(persist_callback=mock_persist)
-    raw_calls = [{"id": "c1", "function": {"name": "place_order", "arguments": '{"symbol": "EURUSD"}'}}]
-
-    verdict = await coordinator.execute_tool_round(raw_calls, mock_executor)
-
-    assert verdict.action == "break"
-    assert verdict.persistence_failed is True
-    # The crucial invariant: tool was NEVER executed!
-    mock_executor.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_turn_tool_round_persist_before_execute_success():
-    mock_persist = AsyncMock(return_value=True)
-    mock_executor = AsyncMock(return_value={"status": "order_placed"})
-
-    coordinator = TurnToolRoundCoordinator(persist_callback=mock_persist)
-    raw_calls = [{"id": "c1", "function": {"name": "place_order", "arguments": '{"symbol": "EURUSD"}'}}]
-
-    verdict = await coordinator.execute_tool_round(raw_calls, mock_executor)
-
-    assert verdict.action == "continue"
-    assert verdict.persistence_failed is False
-    assert len(verdict.tool_results) == 1
-    assert "order_placed" in verdict.tool_results[0]["content"]
-    mock_executor.assert_called_once_with("place_order", {"symbol": "EURUSD"})
-
-
-@pytest.mark.asyncio
-async def test_turn_tool_round_estop_halts():
-    arm_estop("Test Halt", actor="pytest")
-    try:
-        mock_persist = AsyncMock(return_value=True)
-        mock_executor = AsyncMock()
-
-        coordinator = TurnToolRoundCoordinator(persist_callback=mock_persist)
-        raw_calls = [{"id": "c1", "function": {"name": "place_order", "arguments": "{}"}}]
-
-        verdict = await coordinator.execute_tool_round(raw_calls, mock_executor)
-        assert verdict.action == "break"
-        assert "Emergency Stop" in (verdict.halt_reason or "")
-        mock_executor.assert_not_called()
-    finally:
-        disarm_estop()
 
 
 # ==============================================================================
@@ -522,28 +429,6 @@ async def test_harness_readonly_replay_cache_integration():
     cached_val = cache.get(tool_name, tool_args)
     assert cached_val == mock_result
     assert cache.stats["hits"] >= 1
-
-
-@pytest.mark.asyncio
-async def test_harness_socket_lifecycle_guard_cleanup():
-    """Verify socket_lifecycle_guard graveyard drains cleanly on harness completion."""
-    import socket
-    from monika.application.agent.socket_lifecycle_guard import (
-        clear_socket_graveyard,
-        retire_socket_ownership_safe,
-        get_socket_guard_diagnostics,
-    )
-
-    # Create dummy socket and retire it
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    retire_socket_ownership_safe(s)
-
-    diag = get_socket_guard_diagnostics()
-    assert diag["graveyard_size"] >= 1
-
-    cleared = clear_socket_graveyard()
-    assert cleared >= 1
-    assert get_socket_guard_diagnostics()["graveyard_size"] == 0
 
 
 @pytest.mark.asyncio

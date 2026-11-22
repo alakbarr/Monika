@@ -1000,6 +1000,25 @@ async def preseed_market_state(container: Any) -> None:
             logger.info("[Bootstrap] Market data pre-seeding completed.")
 
 
+def resolve_execution_environment(settings: Optional[dict[str, Any]] = None) -> Any:
+    """Resolve the active sandboxed code execution environment (Tier 3 Docker or Tier 2 Kernel)."""
+    from monika.application.analysis.tools.environments.tier3_docker import get_execution_environment
+
+    eff_settings = settings
+    if eff_settings is None:
+        from monika.core.config.settings import load_settings
+        from monika.core.container import get_container
+
+        container = get_container()
+        eff_settings = container.get("settings") if container.has("settings") else load_settings()
+
+    sandbox_cfg = (eff_settings or {}).get("sandbox", {}) if isinstance(eff_settings, dict) else {}
+    prefer_docker = bool(sandbox_cfg.get("prefer_docker", False))
+    backend = "docker" if prefer_docker else str(sandbox_cfg.get("backend", "host"))
+    allow_fallback = bool(sandbox_cfg.get("allow_fallback", False))
+    return get_execution_environment(backend=backend, allow_fallback=allow_fallback)
+
+
 __all__ = [
     "BootstrapRuntime",
     "race_dual_stack_socket",
@@ -1007,6 +1026,7 @@ __all__ = [
     "install_bootstrap_hardening",
     "build_application_container",
     "resolve_shared_risk_gate",
+    "resolve_execution_environment",
     "bootstrap_application",
     "preseed_market_state",
 ]

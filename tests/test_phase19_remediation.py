@@ -74,7 +74,7 @@ def test_acp_server_authenticate(monkeypatch):
 @pytest.mark.asyncio
 async def test_telegram_callback_admin_guards():
     """Verify critical mutative callbacks are rejected for non-admin users."""
-    from monika.interfaces.telegram.handlers.callback_handler import TelegramCallbackHandlerMixin
+    from monika.interfaces.telegram.bot import TelegramBot as TelegramCallbackHandlerMixin
 
     class DummyBot(TelegramCallbackHandlerMixin):
         def __init__(self):

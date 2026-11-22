@@ -21,7 +21,6 @@ from monika.application.agent.harness.context_compressor import (
 )
 from monika.application.agent.harness.subagent_coordinator import SubagentCoordinator
 from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
-from monika.application.agent.trajectory_compressor import InvariantTrajectoryCompressor
 from monika.application.analysis.subagent.isolated_harness import (
     IsolatedSubagentRunner,
     _subagent_depth,
@@ -273,57 +272,6 @@ async def test_p4_2_context_compressor_general_coding_research_preserves_anchors
     recovered, stage = await compressor.recover_from_overflow_4stage(msgs, max_context_chars=1800)
     assert stage >= 1
     assert ContextCompressor.is_balanced_tool_boundary(recovered, len(recovered)) is True
-
-
-@pytest.mark.asyncio
-async def test_p4_2_trading_profile_and_consolidated_wrappers_preserve_contract() -> None:
-    """Trading profile, facade runtime, ThreePart, Trajectory, and CompactionEngine stay aligned."""
-    trading_msgs = [
-        {"role": "system", "content": "Trading analyst system prompt."},
-        {"role": "user", "content": "Analyze EURUSD M15."},
-        {
-            "role": "assistant",
-            "content": "EURUSD price: 1.0850 DXY: 104.2 ATR_14: 0.0045 Stop Loss: 1.0810 Take Profit: 1.0930 bias: bullish "
-            + ("data " * 600),
-        },
-        {"role": "user", "content": "Continue."},
-        {"role": "assistant", "content": "Checking confluence."},
-        {"role": "user", "content": "Finalize."},
-        {"role": "assistant", "content": "Ready."},
-    ]
-    ContextCompressorRuntime.reset()
-    facade = get_context_compressor(domain_profile="trading")
-    assert facade.domain_profile == "trading"
-    out_trading = await compress_context(trading_msgs, max_context_chars=900, tail_turns=1, domain_profile="trading")
-    trading_text = "\n".join(str(m.get("content", "")) for m in out_trading)
-    assert "<established_levels>" in trading_text or "1.0850" in trading_text
-
-    # ThreePart + Trajectory + CompactionEngine coding/research alignment
-    coding_msgs = _build_coding_research_messages(pad_chars=300)
-    three = ThreePartContextCompressor(
-        protect_first_n=1, protect_last_n=1, max_tool_output_chars=120, domain_profile="coding"
-    )
-    tp_out = three.compact(coding_msgs, force=True, domain_profile="coding")
-    tp_text = "\n".join(str(m.get("content", "")) for m in tp_out)
-    assert "src/monika/core/foo.py" in tp_text
-
-    traj = InvariantTrajectoryCompressor(domain_profile="research")
-    tr_out = traj.compress(
-        coding_msgs + [{"role": "user", "content": "<mechanical-invariants>RiskGate=STRICT</mechanical-invariants>"}],
-        mode="semantic",
-        summarizer_fn=lambda _: "Summarized session.",
-        force=True,
-    )
-    tr_text = "\n".join(str(m.get("content", "")) for m in tr_out)
-    assert "RiskGate=STRICT" in tr_text
-    assert "arXiv:2501.01234" in tr_text
-
-    engine = ContextCompactionEngine(settings={}, domain_profile="coding")
-    emerg = engine.emergency_compact(coding_msgs, target_reduction=0.6)
-    emerg_text = "\n".join(str(m.get("content", "")) for m in emerg)
-    assert "<compacted-summary>" in emerg_text
-    assert "src/monika/core/bar.py" in emerg_text
-    assert "task_goal_and_plan" in CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT
 
 
 # ---------------------------------------------------------------------------

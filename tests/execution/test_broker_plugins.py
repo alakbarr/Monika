@@ -11,59 +11,8 @@ from monika.domain.execution.broker_plugin import (
     PositionData,
     AccountInfo,
 )
-from monika.application.plugins.brokers.paper_trading.paper_plugin import PaperTradingBrokerPlugin
 from monika.application.plugins.brokers.mt5_local.mt5_plugin import MT5LocalBrokerPlugin
 from monika.application.plugins.engine.contract import PluginCategory
-
-
-@pytest.mark.asyncio
-async def test_paper_trading_broker_plugin():
-    broker = PaperTradingBrokerPlugin(config={"initial_balance": 25000.0, "leverage": 200.0})
-    assert broker.metadata.id == "paper_trading"
-    assert broker.metadata.category == PluginCategory.BROKER
-    assert broker.balance == 25000.0
-
-    connected = await broker.connect()
-    assert connected is True
-    assert await broker.is_connected() is True
-
-    # Test tick update & retrieval
-    broker.update_tick(TickData(symbol="EURUSD", bid=1.0950, ask=1.0952, last=1.0951, spread=0.0002))
-    tick = await broker.get_tick("EURUSD")
-    assert tick is not None
-    assert tick.bid == 1.0950
-
-    # Test order execution
-    order = MagicMock()
-    order.symbol = "EURUSD"
-    order.direction = "buy"
-    order.volume = 0.5
-    order.requested_volume = 0.5
-    order.lots = 0.5
-    order.entry_price = 1.0952
-    order.sl = 1.0900
-    order.tp = 1.1050
-
-    res = await broker.submit_order(order)
-    assert res["success"] is True
-    ticket = res["ticket"]
-
-    positions = await broker.get_open_positions()
-    assert len(positions) == 1
-    assert positions[0].ticket == ticket
-    assert positions[0].symbol == "EURUSD"
-    assert positions[0].volume == 0.5
-
-    # Modify SL/TP
-    mod_ok = await broker.modify_position(ticket, sl=1.0910, tp=1.1060)
-    assert mod_ok is True
-    pos = (await broker.get_open_positions())[0]
-    assert pos.sl == 1.0910
-
-    # Close position
-    close_res = await broker.close_position(ticket)
-    assert close_res["success"] is True
-    assert len(await broker.get_open_positions()) == 0
 
 
 @pytest.mark.asyncio

@@ -7,10 +7,6 @@ import pytest
 from typing import Any, Dict
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner, PromptInjectionThreatDetected
-from monika.application.agent.trajectory_compressor import (
-    InvariantTrajectoryCompressor,
-    TrajectoryCompressor as AgentCompressor,
-)
 from monika.infrastructure.llm.prompt_compressor import PromptBundleCompressor, ContextCompressor as BundleCompressor
 from monika.application.graph.team_compiler import TeamCompiler, DeskConfig, DeskRole
 import monika.application.analysis.tools as tools_pkg
@@ -33,21 +29,6 @@ def test_security_scanner_unified_shield():
     sanitized = PromptInjectionScanner.sanitize_or_block(attack_text, source="external_news")
     assert "[BLOCKED" in sanitized
     assert "instruction_override" in sanitized
-
-
-def test_compressor_disambiguation():
-    """Verify distinct compressor classes exist and backward-compatible aliases resolve properly."""
-    # Agent invariant trajectory compressor
-    inv_comp = InvariantTrajectoryCompressor()
-    alias_agent_comp = AgentCompressor()
-    assert isinstance(alias_agent_comp, InvariantTrajectoryCompressor)
-    assert hasattr(inv_comp, "extract_mechanical_invariants")
-
-    # Prompt bundle compressor
-    bundle_comp = PromptBundleCompressor()
-    alias_bundle_comp = BundleCompressor()
-    assert isinstance(alias_bundle_comp, PromptBundleCompressor)
-    assert hasattr(bundle_comp, "compress_stage2_bundle")
 
 
 @pytest.mark.asyncio

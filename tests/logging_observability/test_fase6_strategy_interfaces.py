@@ -192,13 +192,12 @@ def test_dashboard_setup_submit_syncs_both_paper_trading_keys(tmp_path):
 
 @pytest.mark.asyncio
 async def test_telegram_profile_command_lists_and_switches_with_nonce(tmp_path, db_session):
-    from monika.interfaces.telegram.handlers.admin_commands import TelegramAdminCommandsMixin
-    from monika.interfaces.telegram.handlers.callback_handler import TelegramCallbackHandlerMixin
+    from monika.interfaces.telegram.bot import TelegramBot
 
     cfg_file = tmp_path / "settings.yaml"
     _write_temp_settings(cfg_file, paper_enabled=True)
 
-    class _DummyBot(TelegramAdminCommandsMixin, TelegramCallbackHandlerMixin):
+    class _DummyBot(TelegramBot):
         def __init__(self):
             self.settings = yaml.safe_load(cfg_file.read_text(encoding="utf-8"))
             self._active_nonces = {}

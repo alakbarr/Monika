@@ -5,9 +5,6 @@
 import asyncio
 import pytest
 from monika.application.agent.error_classifier import FailoverReason, classify_api_error
-from monika.application.agent.deadline import SuspectableBackend, run_bounded_async, run_bounded_sync
-from monika.application.agent.bounded_response import truncate_text_middle
-from monika.application.agent.thinking_timeout_guidance import detect_thinking_timeout
 from monika.application.agent.turn_stop_gates import (
     StopGateContext,
     TradingRiskStopGate,
@@ -65,55 +62,6 @@ def test_error_classifier_trading_sub_taxonomy():
     err_rl = classify_api_error(DummyHTTPError("Rate limit exceeded"))
     assert err_rl.reason == FailoverReason.RATE_LIMIT
     assert err_rl.should_rotate_credential is True
-
-
-@pytest.mark.asyncio
-async def test_deadline_bounded_async_and_suspect():
-    backend = MockSuspectBackend()
-
-    async def slow_task():
-        await asyncio.sleep(0.5)
-        return "done"
-
-    with pytest.raises(TimeoutError):
-        await run_bounded_async(slow_task(), timeout_seconds=0.05, backend=backend)
-
-    assert backend.is_suspect() is True
-    assert backend.retired is True
-
-
-def test_deadline_bounded_sync():
-    def fast_fn(x, y):
-        return x + y
-
-    res = run_bounded_sync(fast_fn, args=(10, 20), timeout_seconds=2.0)
-    assert res == 30
-
-
-def test_truncate_text_middle():
-    short_text = "Hello world"
-    assert truncate_text_middle(short_text, max_chars=50) == short_text
-
-    long_text = "A" * 100 + "B" * 100
-    truncated = truncate_text_middle(long_text, max_chars=40)
-    assert len(truncated) <= 100
-    assert "omitted for brevity" in truncated
-    assert truncated.startswith("A" * 20)
-    assert truncated.endswith("B" * 20)
-
-
-def test_thinking_timeout_guidance():
-    is_timeout, guidance = detect_thinking_timeout(
-        error_message="Connection reset by peer: broken pipe",
-        model_name="deepseek-reasoner",
-        elapsed_seconds=45.0,
-    )
-    assert is_timeout is True
-    assert "Detected reverse-proxy idle timeout" in guidance
-
-    # Unrelated error
-    not_timeout, _ = detect_thinking_timeout("Invalid API key")
-    assert not_timeout is False
 
 
 def test_turn_stop_gates():

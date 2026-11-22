@@ -17,14 +17,14 @@ from monika.interfaces.telegram.command_router import (
     COMMAND_HELP,
     CommandType,
 )
-from monika.interfaces.telegram.handlers.system_commands import TelegramSystemCommandsMixin
-from monika.interfaces.telegram.handlers.admin_commands import TelegramAdminCommandsMixin
-from monika.interfaces.telegram.handlers.market_commands import TelegramMarketCommandsMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramSystemCommandsMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramAdminCommandsMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramMarketCommandsMixin
 from monika.interfaces.telegram.formatters.text_builders import TelegramFormatterMixin
 from monika.interfaces.cli.chat.commands import ChatCommandRouter
 from monika.interfaces.cli.chat.prompt import ChatPromptManager
 from monika.interfaces.cli.chat.renderer import ChatRenderer
-from monika.interfaces.cli.tui_app.mixins.actions import ActionsMixin
+from monika.interfaces.cli.tui_app.dashboard import TradingDashboard as ActionsMixin
 
 
 # ==============================================================================

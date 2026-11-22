@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 import pytest
 
-from monika.interfaces.dashboard.ws_ticket import (
+from monika.core.security.http_auth import (
     WsTicketManager,
     get_ws_ticket_manager,
 )

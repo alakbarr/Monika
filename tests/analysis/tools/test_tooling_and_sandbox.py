@@ -22,7 +22,6 @@ from monika.application.analysis.tools.domain.code_search_tool import (
 )
 from monika.application.analysis.tools.file_patch_engine import FilePatchEngine
 from monika.infrastructure.sandboxes.pty_query_responder import PtyQueryResponder
-from monika.infrastructure.sandboxes.worktree_manager import WorktreeManager
 
 
 # ==============================================================================
@@ -151,11 +150,3 @@ def test_pty_query_responder():
 # ==============================================================================
 # 4. Worktree Manager
 # ==============================================================================
-
-
-def test_worktree_manager_query():
-    wm = WorktreeManager()
-    assert wm.is_git_repo() is True
-    trees = wm.list_worktrees()
-    assert len(trees) >= 1
-    assert any("Monika" in t.get("path", "") for t in trees)

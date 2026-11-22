@@ -20,7 +20,6 @@ from monika.core.security.terminal_guard import (
     is_hardline_blocked_command,
 )
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
-from monika.infrastructure.sandboxes.worktree_manager import WorktreeManager
 
 
 # ---------------------------------------------------------------------------
@@ -178,13 +177,6 @@ def test_stream_scrubber_partial_tag_split():
 # ---------------------------------------------------------------------------
 # 6. WorktreeManager Repository Root Protection
 # ---------------------------------------------------------------------------
-
-
-def test_worktree_manager_refuses_repo_root_removal():
-    """Verify WorktreeManager raises ValueError when asked to delete the main repo root."""
-    wm = WorktreeManager()
-    with pytest.raises(ValueError, match="Refusing to"):
-        wm.remove_worktree(wm.repo_path)
 
 
 # ---------------------------------------------------------------------------

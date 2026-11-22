@@ -14,7 +14,7 @@ import tempfile
 import time
 import pytest
 
-from monika.interfaces.gateway.pairing import PairingManager, PairedUserRecord
+from monika.application.services.pairing_service import PairingManager, PairedUserRecord
 from monika.application.scheduler.unified_cron_engine import (
     UnifiedCronEngine,
     UnifiedCronJob,

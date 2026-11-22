@@ -7,14 +7,6 @@ import pytest
 from monika.application.analysis.tools.domain.computer_use_tool import ComputerUseInput, handle_computer_use
 from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor as PTCHandler
 from monika.infrastructure.data_ingestion.sources.web_reader import WebReader
-from monika.infrastructure.sandboxes.local_backend import LocalTerminalBackend
-
-
-def test_local_backend_timeout_kills_process_tree() -> None:
-    backend = LocalTerminalBackend()
-    stdout, stderr, rc = backend.execute('python -c "import time; time.sleep(10)"', timeout=0.3)
-    assert rc == -1
-    assert "timed out" in stderr.lower()
 
 
 @pytest.mark.asyncio

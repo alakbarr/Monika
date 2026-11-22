@@ -208,3 +208,14 @@ class OrderFlowEngine:
             vpin=vpin_val,
             timestamp=eff_ts,
         )
+
+
+def compute_symbol_microstructure(
+    symbol: str,
+    trades_df: Optional[pd.DataFrame] = None,
+    ohlcv_df: Optional[pd.DataFrame] = None,
+) -> Dict[str, float]:
+    """Delegate asset-class microstructure metrics (VPIN, Kyle's Lambda, Amihud, Roll Spread) to canonical engine."""
+    from monika.domain.indicators.microstructure import get_microstructure_metrics
+
+    return get_microstructure_metrics(symbol=symbol, trades_df=trades_df, ohlcv_df=ohlcv_df)

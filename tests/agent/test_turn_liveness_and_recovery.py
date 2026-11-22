@@ -7,7 +7,7 @@ import asyncio
 import pytest
 from unittest.mock import MagicMock, patch
 
-from monika.application.agent.turn_liveness import TurnLivenessWatchdog
+from monika.application.agent.harness.turn_liveness import TurnLivenessWatchdog
 from monika.application.agent.empty_response_guard import EmptyResponseGuard, EmptyRecoveryAction
 from monika.infrastructure.providers.streaming_think_scrubber import StreamingThinkScrubber
 from monika.interfaces.telegram.command_router import DIRECT_COMMANDS, CommandType

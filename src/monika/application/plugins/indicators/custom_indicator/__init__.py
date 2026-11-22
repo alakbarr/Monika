@@ -1,3 +1,0 @@
-"""
-Custom Indicator Plugin package.
-"""

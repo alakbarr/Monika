@@ -4,11 +4,6 @@
 
 import socket
 import pytest
-from monika.application.agent.socket_lifecycle_guard import (
-    retire_socket_ownership_safe,
-    clear_socket_graveyard,
-    drain_transports_after_abandonment,
-)
 from monika.application.agent.turn_phase_machine import (
     TurnPhaseMachine,
     TurnState,
@@ -27,20 +22,6 @@ from monika.infrastructure.providers.capabilities import (
     resolve_effective_max_tokens,
 )
 from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
-
-
-def test_socket_lifecycle_guard():
-    # Create real socket
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    ret = retire_socket_ownership_safe(s)
-    assert ret is True
-
-    # Test none socket
-    assert retire_socket_ownership_safe(None) is False
-
-    # Test graveyard cleanup
-    cleaned = clear_socket_graveyard()
-    assert cleaned >= 1
 
 
 def test_iteration_budget():

@@ -21,7 +21,7 @@ from monika.application.agent.harness.message_repair import (
     repair_message_history,
     transform_messages_for_target_model,
 )
-from monika.application.agent.turn_liveness import TurnLivenessWatchdog
+from monika.application.agent.harness.turn_liveness import TurnLivenessWatchdog
 from monika.infrastructure.llm.adaptive_thinking import (
     PerSymbolAdaptiveThinkingAllocator,
     QuantizedThinkingAllocator,

@@ -149,7 +149,7 @@ def test_dashboard_ws_terminal_security_and_gateway_isolation(monkeypatch: pytes
     from starlette.websockets import WebSocketDisconnect
 
     from monika.interfaces.dashboard.api import app as dashboard_app
-    from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
+    from monika.core.security.http_auth import get_ws_ticket_manager
 
     # Standalone gateway app must NOT expose fake /ws/terminal
     assert "/ws/terminal" not in {getattr(r, "path", "") for r in api_server_app.routes}

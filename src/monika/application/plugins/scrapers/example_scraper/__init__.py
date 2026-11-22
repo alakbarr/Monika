@@ -1,3 +1,0 @@
-"""
-Example Scraper Plugin package.
-"""

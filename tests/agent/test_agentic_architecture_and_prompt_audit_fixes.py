@@ -11,7 +11,6 @@ from monika.application.agent.harness.turn_tool_pipeline import (
     UNTRUSTED_EXTERNAL_TOOLS,
 )
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.application.agent.moa_loop import MoARuntime
 from monika.application.analysis.prompt.prompt_assembler import build_stage2_agentic_prompt
 from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
 from monika.application.analysis.stages.per_asset.context_builder import ContextBuilder
@@ -421,47 +420,3 @@ def test_subagent_spawner_multi_domain_decomposition() -> None:
     assert by_id["worker_macro"].domain_profile == "trading"
     assert by_id["worker_tech"].task_role == "specialist_technical"
     assert by_id["worker_sent"].task_role == "specialist_sentiment"
-
-
-def test_moa_runtime_dynamic_task_role_and_custom_preset_resolution() -> None:
-    """Verify MoARuntime._resolve_preset supports legacy defaults, task_roles, and custom presets."""
-    legacy_rt = MoARuntime(settings={})
-    legacy_preset = legacy_rt._resolve_preset("trading_quant_moa")
-    assert len(legacy_preset["proposers"]) >= 3
-    assert legacy_preset["aggregator"]["model"] == "claude-sonnet-5"
-
-    dynamic_settings = {
-        "llm": {
-            "task_roles": {
-                "moa_aggregator": {"primary": "gemini-4-hydrogen-xhigh", "provider": "antigravity", "label": "Agg-H4"},
-                "specialist_technical": {"primary": "model-tech-1", "provider": "gemini", "label": "Tech-1"},
-                "specialist_macro": {"primary": "model-macro-2", "provider": "gemini", "label": "Macro-2"},
-                "specialist_sentiment": {"primary": "model-sent-3", "provider": "gemini", "label": "Sent-3"},
-                "debate_bull": {"primary": "model-bull-4", "provider": "gemini", "label": "Bull-4"},
-            }
-        },
-        "moa": {
-            "presets": {
-                "custom_engineering_moa": {
-                    "description": "Engineering review council",
-                    "proposers": [
-                        {"label": "Explicit-Slot", "model": "pinned-model", "provider": "openai", "temperature": 0.1},
-                        {"role_focus": "Dynamic fallback slot", "temperature": 0.2},
-                    ],
-                }
-            }
-        },
-    }
-    dyn_rt = MoARuntime(settings=dynamic_settings)
-    resolved_default = dyn_rt._resolve_preset("trading_quant_moa")
-    assert resolved_default["aggregator"]["model"] == "gemini-4-hydrogen-xhigh"
-    assert resolved_default["aggregator"]["label"] == "Agg-H4"
-    assert resolved_default["proposers"][0]["model"] == "model-tech-1"
-    assert resolved_default["proposers"][1]["model"] == "model-macro-2"
-    assert resolved_default["proposers"][2]["model"] == "model-sent-3"
-
-    resolved_custom = dyn_rt._resolve_preset("custom_engineering_moa")
-    assert resolved_custom["description"] == "Engineering review council"
-    assert resolved_custom["proposers"][0]["model"] == "pinned-model"
-    assert resolved_custom["proposers"][1]["model"] == "model-macro-2"
-    assert resolved_custom["aggregator"]["model"] == "gemini-4-hydrogen-xhigh"

@@ -40,7 +40,27 @@ class MarketGroundingEngine:
         if not symbol and not session:
             return ""
 
-        # Seamlessly support both (symbol, session, ...) and (session, symbol, ...) signatures
+        # Seamlessly support both (symbol, session, ...) and (session, symbol, ...) signatures,
+        # including multi-symbol lists/tuples.
+        if isinstance(symbol, (list, tuple)):
+            tables = []
+            for s in symbol:
+                tbl = await cls.build_grounding_table(
+                    symbol=s, session=session, days_back=days_back, repository=repository, as_of=as_of
+                )
+                if tbl:
+                    tables.append(tbl)
+            return "\n".join(tables)
+        if isinstance(session, (list, tuple)):
+            tables = []
+            for s in session:
+                tbl = await cls.build_grounding_table(
+                    symbol=s, session=symbol, days_back=days_back, repository=repository, as_of=as_of
+                )
+                if tbl:
+                    tables.append(tbl)
+            return "\n".join(tables)
+
         if isinstance(symbol, str):
             sym = symbol
             sess = session

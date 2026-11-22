@@ -18,7 +18,7 @@ from monika.infrastructure.database.models import Base
 from monika.infrastructure.database.repositories.delivery_ledger_repo import (
     SqlAlchemyDeliveryLedgerRepository,
 )
-from monika.interfaces.gateway.omnichannel_streamer import (
+from monika.core.streaming.omnichannel_streamer import (
     balance_code_fences,
     scrub_thinking_tokens,
 )

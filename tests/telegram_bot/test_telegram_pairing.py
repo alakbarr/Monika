@@ -22,7 +22,7 @@ from telegram.ext import ContextTypes
 
 from monika.interfaces.telegram.command_router import CommandRouter, CommandType
 from monika.interfaces.telegram.bot import TelegramBot
-from monika.interfaces.gateway.pairing import PairingManager, get_pairing_manager, reset_pairing_manager
+from monika.application.services.pairing_service import PairingManager, get_pairing_manager, reset_pairing_manager
 
 
 @pytest.fixture

@@ -23,7 +23,6 @@ from monika.application.analysis.tools.domain.code_execution_tool import (
     ExecuteCodeInput,
     handle_execute_code,
 )
-from monika.infrastructure.sandboxes.local_backend import LocalTerminalBackend
 from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 from monika.application.analysis.tools.domain.clarify_tool import ClarifyInput, handle_clarify_with_user
 from monika.application.analysis.tools.domain.kanban_tools import KanbanBoardInput, handle_manage_kanban_board
@@ -146,21 +145,6 @@ async def test_handle_execute_code_domain_tool():
 # ==============================================================================
 # 4. LocalTerminalBackend Tests
 # ==============================================================================
-
-
-def test_local_terminal_backend():
-    backend = LocalTerminalBackend()
-    assert backend.is_alive()
-
-    stdout, stderr, code = backend.execute("echo HELLO_MONIKA", timeout=10.0)
-    assert code == 0
-    assert "HELLO_MONIKA" in stdout
-
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        test_file = Path(tmp_dir) / "test_io.txt"
-        assert backend.write_file(str(test_file), "Content Line 1\nContent Line 2\n")
-        read_content = backend.read_file(str(test_file))
-        assert "Content Line 1" in read_content
 
 
 # ==============================================================================

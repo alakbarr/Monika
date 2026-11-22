@@ -13,7 +13,7 @@ from monika.core.streaming.session_keys import (
     build_session_key,
 )
 from monika.interfaces.gateway.acp_server import AcpServer
-from monika.interfaces.gateway.omnichannel_streamer import balance_code_fences
+from monika.core.streaming.omnichannel_streamer import balance_code_fences
 
 
 def test_skills_hub():

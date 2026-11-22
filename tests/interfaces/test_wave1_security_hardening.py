@@ -16,7 +16,7 @@ from monika.interfaces.cli.context import validate_cli_export_path
 from monika.interfaces.dashboard.api import app as dashboard_app
 from monika.interfaces.dashboard.routes.config import _mask_sensitive_data, _mask_yaml_text
 from monika.interfaces.gateway.api_server import _webhook_http_status
-from monika.interfaces.gateway.pairing import PairingManager
+from monika.application.services.pairing_service import PairingManager
 from monika.interfaces.gateway.webhook_ingress import (
     WebhookIngressRouter,
     WebhookIngressStatus,

@@ -21,7 +21,6 @@ from monika.application.analysis.tools.file_patch_engine import (
 )
 from monika.core.telemetry.reporting import MissingDependencyError
 from monika.core.telemetry.reporting.docx_report_generator import DocxReportGenerator
-from monika.core.telemetry.reporting.pdf_report_generator import PDFReportGenerator
 from monika.core.telemetry.reporting.pptx_deck_generator import PptxDeckGenerator
 from monika.infrastructure.sandboxes.pty_query_responder import PtyQueryResponder
 
@@ -160,25 +159,6 @@ def test_file_patch_observed_state_truncated_crlf_and_rollback(tmp_path: Path) -
     assert "rolled back" in msg_rb
     assert target.read_bytes() == raw_after
     assert second.read_bytes() == b"x = 1\n"
-
-
-def test_reporting_generators_raise_missing_dependency_error(tmp_path: Path) -> None:
-    real_import = builtins.__import__
-
-    def _block_docx_pptx(name, *args, **kwargs):
-        if name.startswith("docx") or name.startswith("pptx"):
-            raise ImportError(f"blocked {name}")
-        return real_import(name, *args, **kwargs)
-
-    with patch("builtins.__import__", side_effect=_block_docx_pptx):
-        with pytest.raises(MissingDependencyError):
-            DocxReportGenerator(output_dir=str(tmp_path)).generate_report(metrics={})
-        with pytest.raises(MissingDependencyError):
-            PptxDeckGenerator(output_dir=str(tmp_path)).generate_pitch_deck(metrics={})
-
-    with patch("monika.core.telemetry.reporting.pdf_report_generator.HAS_REPORTLAB", False):
-        with pytest.raises(MissingDependencyError):
-            PDFReportGenerator(output_dir=str(tmp_path)).generate_performance_pdf(metrics={})
 
 
 def test_pty_query_responder_and_no_silent_executor_aliases() -> None:

@@ -256,7 +256,7 @@ def verify_module_4_swarm_desks() -> Dict[str, Any]:
     print("=" * 70)
 
     from monika.application.graph.team_compiler import TeamCompiler
-    from monika.application.graph.grounding import MarketGroundingEngine
+    from monika.application.analysis.grounding.market_grounding import MarketGroundingEngine
 
     # 4.1 Compile all available YAML desks
     available_desks = TeamCompiler.list_available_desks()

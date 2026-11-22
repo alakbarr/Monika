@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from monika.interfaces.gateway.omnichannel_streamer import (
+from monika.core.streaming.omnichannel_streamer import (
     OmnichannelStreamer,
     balance_code_fences,
 )

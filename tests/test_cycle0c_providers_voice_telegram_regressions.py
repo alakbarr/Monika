@@ -16,7 +16,7 @@ from monika.infrastructure.providers.nine_router_provider import normalize_9rout
 from monika.infrastructure.providers.openrouter_provider import OPENROUTER_MODEL_ALIASES
 from monika.infrastructure.providers.provider_registry import ProviderRegistry
 from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
-from monika.interfaces.telegram.handlers.callback_handler import TelegramCallbackHandlerMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramCallbackHandlerMixin
 from monika.interfaces.telegram.voice_handler import VoiceHandler
 
 

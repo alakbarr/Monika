@@ -29,7 +29,6 @@ from monika.application.analysis.tools.handlers.trade_intel import (
 from monika.application.analysis.tools.handlers.db_tools import handle_read_database_records
 from monika.domain.market.dynamic_correlation import compute_cross_asset_macro_correlation
 from monika.infrastructure.data_ingestion.sources.coinglass_funding import CoinglasFundingFetcher
-from monika.application.agent.socket_lifecycle_guard import get_socket_guard_diagnostics
 from monika.application.agent.task_registry import TaskRegistry, CORE_TRADING_TASKS
 
 
@@ -304,10 +303,3 @@ async def test_cross_asset_macro_correlation():
     assert "status" in res
     assert "us10y_xau_corr" in res
     assert "yield_curve_10y_2y" in res
-
-
-def test_socket_guard_diagnostics():
-    diag = get_socket_guard_diagnostics()
-    assert diag["status"] == "healthy"
-    assert "graveyard_size" in diag
-    assert "fd_leak_risk" in diag

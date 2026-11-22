@@ -16,16 +16,7 @@ from monika.domain.ports.delivery_ledger_port import (
     compute_idempotency_key,
     extract_flood_wait,
 )
-from monika.domain.ports.event_publisher import EventPublisherPort
 from monika.domain.ports.execution import BrokerPort, ExecutionPort
-from monika.domain.ports.harness_ports import (
-    ApprovalHubPort,
-    ConversationRepositoryPort,
-    RiskStateQueryPort,
-    TelemetryMetricsPort,
-    ToolDispatchPort,
-    TradingStateRepositoryPort,
-)
 from monika.domain.ports.llm import LlmPort, ModelProviderPort
 from monika.domain.ports.llm_hooks import (
     get_context_fact_extractor,
@@ -120,13 +111,10 @@ from monika.domain.ports.unit_of_work import UnitOfWorkPort
 __all__ = [
     "ActivityLogRepositoryPort",
     "AnalysisRepositoryPort",
-    "ApprovalHubPort",
     "ApprovalTransportProtocol",
     "AuditLedgerPort",
     "BrokerPort",
-    "ConversationRepositoryPort",
     "DefaultTimesFMAlphaCalculator",
-    "EventPublisherPort",
     "ExecutionPort",
     "InstrumentRegistryProtocol",
     "LlmPort",
@@ -145,12 +133,8 @@ __all__ = [
     "RiskDataProviderProtocol",
     "RiskPortRegistry",
     "RiskRepositoryPort",
-    "RiskStateQueryPort",
     "SystemConfigRepositoryPort",
-    "TelemetryMetricsPort",
-    "ToolDispatchPort",
     "TradeProposalRepositoryPort",
-    "TradingStateRepositoryPort",
     "UnitOfWorkPort",
     "UserPreferenceRepositoryPort",
     "emit_risk_hook",

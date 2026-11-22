@@ -24,7 +24,6 @@ from monika.domain.risk.risk_gate import RiskGate, RiskVerdict
 from monika.domain.risk.position_sizing import PositionSizer
 from monika.infrastructure.database.session_db_wal import SessionDbWal
 from monika.application.agent.state_rewind import StateRewindManager, CARRIER_SIDE_EFFECT_PERSISTED
-from monika.application.agent.moa_loop import MoARuntime, MoAResult
 from monika.application.skills.skills_guard import SkillsGuard
 from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
@@ -120,75 +119,6 @@ def test_fortress_carrier_side_effect_immutability():
         assert outcome.carrier_side_effect_persisted is True
         assert "Financial transactions executed" in outcome.status_message
         db.close()
-
-
-def test_fortress_end_to_end_moa_to_risk_pipeline(base_risk_settings):
-    """
-    Fortress Invariant 3:
-    MoA council consensus (Sonnet 5 + DeepSeek V4 + Gemini + GPT-6) must pass through
-    deterministic Sizing and Risk Gate validation.
-    """
-
-    def mock_council_llm(slot, messages):
-        model = slot.get("model", "")
-        if "deepseek-v4-pro" in model:
-            return "DeepSeek V4: High probability Long on GBPUSD; stop at 1.2980."
-        elif "gemini-3.8-flash" in model:
-            return "Gemini 3.8: Macro news backdrop supports GBP strength."
-        elif "gpt-6-astra" in model:
-            return "GPT-6 Astra: Liquidity pool below 1.3000 cleared."
-        elif "claude-sonnet-5" in model:
-            return "Claude Sonnet 5: Consensus: BUY GBPUSD, SL=1.2980, TP=1.3080, Risk=0.5%."
-        return f"Advice from {model}"
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        runtime = MoARuntime(
-            llm_caller=mock_council_llm,
-            default_preset="trading_quant_moa",
-            trace_dir=tmpdir,
-        )
-        result: MoAResult = runtime.run_moa("Analyze GBPUSD H1 structure.")
-
-        assert "Consensus: BUY GBPUSD" in result.synthesis
-    assert result.is_degraded is False
-
-    # Convert synthesized directive to candidate sizing via deterministic PositionSizer
-    sizer = PositionSizer(settings=base_risk_settings)
-    sizing = sizer.calculate(
-        symbol="GBPUSD",
-        direction="buy",
-        entry_price=1.3000,
-        stop_loss=1.2980,
-        take_profit=1.3080,
-        account_equity=10000.0,
-    )
-    assert sizing.is_valid is True
-
-    # Must pass RiskGate during open market hours (mock macro_regime when DB has no DXY rows)
-    gate = RiskGate(settings=base_risk_settings)
-    mock_session = create_mock_async_session()
-    market_open_time = datetime(2026, 9, 23, 14, 0, tzinfo=timezone.utc)
-
-    import asyncio
-    from unittest.mock import AsyncMock, patch
-
-    with patch.object(gate, "_check_macro_regime", new=AsyncMock(return_value=(True, "Macro aligned (mocked)"))):
-        verdict = asyncio.run(
-            gate.evaluate(
-                session=mock_session,
-                symbol="GBPUSD",
-                direction="buy",
-                sizing=sizing,
-                account_equity=10000.0,
-                as_of=market_open_time,
-                simulated_positions=[],
-                simulated_equity=10000.0,
-                simulated_daily_pnl=0.0,
-                is_backtest=True,
-            )
-        )
-
-    assert verdict.approved is True
 
 
 def test_fortress_supply_chain_and_ast_double_quarantine():

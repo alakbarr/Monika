@@ -16,8 +16,8 @@ from fastapi.testclient import TestClient
 
 from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy
 from monika.interfaces.dashboard.api import app
-from monika.interfaces.telegram.handlers.admin_commands import TelegramAdminCommandsMixin
-from monika.interfaces.telegram.handlers.callback_handler import TelegramCallbackHandlerMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramAdminCommandsMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramCallbackHandlerMixin
 from monika.interfaces.telegram.handlers.trading_commands import TelegramTradingCommandsMixin
 from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
 

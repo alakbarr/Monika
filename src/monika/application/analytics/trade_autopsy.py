@@ -456,3 +456,15 @@ def diagnose_behavioral_biases(trades: list[Any], initial_equity: float = 10000.
         primary_vulnerability=vulnerabilities[0] if vulnerabilities else "Minimal systemic cognitive bias detected.",
         actionable_remedies=remedies,
     )
+
+
+def extract_shadow_rules_from_trades(
+    trades: list[Any],
+    min_cluster_trades: int = 5,
+) -> list[Any]:
+    """Extract unsupervised operator ShadowRule specifications from historical BrokerTrade records."""
+    from monika.application.analysis.journal.journal_parser import BrokerTrade
+    from monika.application.analysis.journal.shadow_extractor import ShadowRuleExtractor
+
+    broker_trades = [t for t in (trades or []) if isinstance(t, BrokerTrade)]
+    return ShadowRuleExtractor.extract_rules(broker_trades, min_cluster_trades=min_cluster_trades)

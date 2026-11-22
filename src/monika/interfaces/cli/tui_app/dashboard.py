@@ -393,7 +393,8 @@ class TradingDashboard(App):
             self._refresh_status_bar()
 
     async def action_pause(self, force_hotkey: bool = False) -> None:
-        await self.action_ctrl.action_pause(force_hotkey=force_hotkey)
+        ctrl = getattr(self, "action_ctrl", None) or TuiActionDispatcher(self)
+        await ctrl.action_pause(force_hotkey=force_hotkey)
 
     async def action_toggle_pause(self) -> None:
         await self.action_pause()
@@ -402,7 +403,16 @@ class TradingDashboard(App):
         await self.action_pause(force_hotkey=True)
 
     def action_kill(self, force_hotkey: bool = False) -> None:
-        self.action_ctrl.action_kill(force_hotkey=force_hotkey)
+        ctrl = getattr(self, "action_ctrl", None) or TuiActionDispatcher(self)
+        ctrl.action_kill(force_hotkey=force_hotkey)
+
+    async def _execute_kill(self) -> None:
+        ctrl = getattr(self, "action_ctrl", None) or TuiActionDispatcher(self)
+        await ctrl.execute_kill()
+
+    async def _send_inline_chat(self, prompt: str) -> None:
+        ctrl = getattr(self, "action_ctrl", None) or TuiActionDispatcher(self)
+        await ctrl.send_inline_chat(prompt)
 
     def action_emergency_kill(self) -> None:
         self.action_kill()

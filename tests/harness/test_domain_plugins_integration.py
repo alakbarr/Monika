@@ -10,7 +10,6 @@ from monika.application.plugins.engine.engine import PluginEngine
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.domain.risk.risk_rule_plugin import IRiskRulePlugin, ModularRiskRegistry, RiskRuleVerdict
-from monika.application.analysis.tools.tool_plugin import ToolPlugin
 from monika.application.analysis.tools.registry import ToolRegistry
 from monika.application.plugins.analysis_pipelines.macro_to_asset.macro_to_asset_pipeline import MacroToAssetPipeline
 from monika.application.execution.broker_registry import BrokerAdapterRegistry
@@ -38,34 +37,6 @@ async def test_risk_rule_plugin_domain_bridge():
     risk_reg = ModularRiskRegistry.get_instance()
     rules = risk_reg.get_rules()
     assert any(r.metadata.id == "custom_max_spread_rule" for r in rules)
-
-
-@pytest.mark.asyncio
-async def test_tool_plugin_domain_bridge():
-    engine = PluginEngine()
-
-    class CustomMathToolPlugin(ToolPlugin):
-        metadata = PluginMetadata(
-            id="custom_math_tools",
-            name="Custom Math Tools",
-            version="1.0.0",
-            category=PluginCategory.TOOL,
-        )
-
-        def get_tool_definitions(self):
-            return []
-
-        def get_handlers(self):
-            async def _pivot_handler(args, **kwargs):
-                return {"pivot": 1.2345}
-
-            return {"calculate_pivot": _pivot_handler}
-
-    tool_plugin = CustomMathToolPlugin()
-    engine.register_plugin(tool_plugin)
-
-    tool_reg = ToolRegistry.get_instance()
-    assert tool_reg.has_tool("calculate_pivot")
 
 
 @pytest.mark.asyncio

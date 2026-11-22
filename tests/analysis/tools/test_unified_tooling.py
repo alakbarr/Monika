@@ -13,7 +13,6 @@ import pytest
 from pydantic import BaseModel, Field
 
 from monika.application.agent.harness.tool_repair import coerce_tool_arguments
-from monika.application.analysis.tools.environments.tier1_inprocess import Tier1InProcessEnvironment
 from monika.application.analysis.tools.environments.tier2_kernel import Tier2HostKernelEnvironment
 from monika.application.analysis.tools.environments.tier3_docker import Tier3DockerEnvironment
 from monika.application.analysis.tools.unified_registry import UnifiedToolRegistry
@@ -144,28 +143,6 @@ async def test_unified_registry_timeout():
 # ==============================================================================
 # 4. 3-Tier Execution Sandbox Tests
 # ==============================================================================
-
-
-@pytest.mark.asyncio
-async def test_tier1_inprocess_sandbox():
-    env = Tier1InProcessEnvironment()
-    assert env.is_available()
-
-    # Valid quant computation
-    code_valid = """
-x = math.sqrt(256)
-val = x * 2
-print(f"Calculated: {val}")
-"""
-    outcome = await env.run_python_code(code_valid)
-    assert outcome.exit_code == 0
-    assert "Calculated: 32.0" in outcome.stdout
-
-    # Security violation: explicit import
-    code_import = "import os; print(os.name)"
-    outcome_sec = await env.run_python_code(code_import)
-    assert outcome_sec.exit_code != 0
-    assert "Security Violation" in outcome_sec.stderr
 
 
 @pytest.mark.asyncio

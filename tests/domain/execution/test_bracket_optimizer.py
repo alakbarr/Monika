@@ -243,7 +243,7 @@ async def test_domain_execution_base_broker_plugin_sizing_creator_and_state_mach
     import monika.domain.execution.broker_plugin as bp_mod
     import monika.domain.market.instrument_identity as ii_mod
     from monika.domain.entities.order_status import InvalidOrderStateTransitionError, OrderStatus
-    from monika.domain.execution.base import _ExecutionServiceMixinBase
+    from monika.application.execution.service.base import _ExecutionServiceMixinBase
     from monika.domain.execution.broker_plugin import (
         AccountInfo,
         BrokerPlugin,

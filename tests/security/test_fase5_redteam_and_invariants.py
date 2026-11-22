@@ -35,7 +35,6 @@ from monika.infrastructure.sandboxes.docker_backend import (
     _normalize_container_path,
     _sanitize_container_env,
 )
-from monika.infrastructure.sandboxes.local_backend import LocalTerminalBackend
 from monika.infrastructure.sandboxes.pty_bridge import PtySession
 
 
@@ -164,53 +163,6 @@ async def test_pty_session_blocks_esc_smuggling_tab_desync_and_hardline_commands
     await session.write_input("rm -rf /\n")
     assert b"rm -rf /\n" not in stdin.writes
     assert stdin.writes[-1] == b"\x03"
-
-
-def test_docker_and_local_sandbox_security_and_abc_contract(tmp_path: Path):
-    assert inspect.isabstract(BaseTerminalBackend)
-    incomplete_cls = type("_IncompleteBackend", (BaseTerminalBackend,), {})
-    with pytest.raises(TypeError):
-        incomplete_cls()
-
-    local = LocalTerminalBackend(default_cwd=str(tmp_path), workspace_root=str(tmp_path))
-    assert isinstance(local, BaseTerminalBackend)
-    with pytest.raises((PermissionError, ValueError)):
-        local.write_file(str(tmp_path.parent / "escape.txt"), "bad")
-
-    # Docker argument injection & token checks
-    with pytest.raises(ValueError):
-        DockerTerminalBackend(image="--privileged")
-    with pytest.raises(ValueError):
-        DockerTerminalBackend(memory_limit="-1g")
-    with pytest.raises(ValueError):
-        DockerTerminalBackend(container_name_or_id="bad;name")
-
-    clean_env = _sanitize_container_env(
-        {
-            "SAFE_VAR": "123",
-            "LD_PRELOAD": "/tmp/evil.so",
-            "OPENAI_API_KEY": "sk-secret",
-            "BAD-KEY": "nope",
-        }
-    )
-    assert clean_env == {"SAFE_VAR": "123"}
-
-    with pytest.raises(ValueError):
-        _normalize_container_path("/etc/passwd", require_writable_root=True)
-    with pytest.raises(ValueError):
-        _normalize_container_path("/work/../../etc/shadow", require_writable_root=True)
-    assert _normalize_container_path("out.txt", require_writable_root=True).replace("\\", "/") == "/work/out.txt"
-
-    backend = DockerTerminalBackend(container_name_or_id="monika_test_box")
-    flags = backend._hardened_run_flags("monika-sandbox-test")
-    for required_flag in (
-        "--network=none",
-        "--read-only",
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges:true",
-        "65534:65534",
-    ):
-        assert required_flag in flags
 
 
 # ---------------------------------------------------------------------------

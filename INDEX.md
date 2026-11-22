@@ -77,7 +77,6 @@
 - [`src/monika/application/analysis/tools/handlers/trade_intel`](#folder-srcmonikaapplicationanalysistoolshandlerstradeintel)
 - [`src/monika/application/analysis/tools/kernel`](#folder-srcmonikaapplicationanalysistoolskernel)
 - [`src/monika/application/analysis/tools/mixins`](#folder-srcmonikaapplicationanalysistoolsmixins)
-- [`src/monika/application/analysis/tools/quant_sandbox`](#folder-srcmonikaapplicationanalysistoolsquantsandbox)
 - [`src/monika/application/analysis/validators`](#folder-srcmonikaapplicationanalysisvalidators)
 - [`src/monika/application/analytics`](#folder-srcmonikaapplicationanalytics)
 - [`src/monika/application/backtest`](#folder-srcmonikaapplicationbacktest)
@@ -98,15 +97,11 @@
 - [`src/monika/application/orchestrator`](#folder-srcmonikaapplicationorchestrator)
 - [`src/monika/application/planning`](#folder-srcmonikaapplicationplanning)
 - [`src/monika/application/plugins`](#folder-srcmonikaapplicationplugins)
-- [`src/monika/application/plugins/alerts/discord_alert`](#folder-srcmonikaapplicationpluginsalertsdiscordalert)
 - [`src/monika/application/plugins/analysis_pipelines/macro_to_asset`](#folder-srcmonikaapplicationpluginsanalysispipelinesmacrotoasset)
 - [`src/monika/application/plugins/analysis_pipelines/technical_scalping`](#folder-srcmonikaapplicationpluginsanalysispipelinestechnicalscalping)
 - [`src/monika/application/plugins/brokers/mt5_local`](#folder-srcmonikaapplicationpluginsbrokersmt5local)
 - [`src/monika/application/plugins/brokers/paper_trading`](#folder-srcmonikaapplicationpluginsbrokerspapertrading)
 - [`src/monika/application/plugins/engine`](#folder-srcmonikaapplicationpluginsengine)
-- [`src/monika/application/plugins/indicators/custom_indicator`](#folder-srcmonikaapplicationpluginsindicatorscustomindicator)
-- [`src/monika/application/plugins/manager`](#folder-srcmonikaapplicationpluginsmanager)
-- [`src/monika/application/plugins/scrapers/example_scraper`](#folder-srcmonikaapplicationpluginsscrapersexamplescraper)
 - [`src/monika/application/protocol`](#folder-srcmonikaapplicationprotocol)
 - [`src/monika/application/scheduler`](#folder-srcmonikaapplicationscheduler)
 - [`src/monika/application/services`](#folder-srcmonikaapplicationservices)
@@ -168,7 +163,6 @@
 - [`src/monika/interfaces/cli/subcommands`](#folder-srcmonikainterfacesclisubcommands)
 - [`src/monika/interfaces/cli/tui_app`](#folder-srcmonikainterfacesclituiapp)
 - [`src/monika/interfaces/cli/tui_app/controllers`](#folder-srcmonikainterfacesclituiappcontrollers)
-- [`src/monika/interfaces/cli/tui_app/mixins`](#folder-srcmonikainterfacesclituiappmixins)
 - [`src/monika/interfaces/cli/wizard`](#folder-srcmonikainterfacescliwizard)
 - [`src/monika/interfaces/dashboard`](#folder-srcmonikainterfacesdashboard)
 - [`src/monika/interfaces/dashboard/routes`](#folder-srcmonikainterfacesdashboardroutes)
@@ -1342,13 +1336,6 @@
 - **Classes**:
   - `class MissingDependencyError(ImportError)`: Raised when an optional document-rendering dependency is not installed.
 
-#### `pdf_report_generator.py` - *Automated Weekly & Monthly Executive PDF Performance Report Generator.*
-- **Path**: [`src/monika/core/telemetry/reporting/pdf_report_generator.py`](src/monika/core/telemetry/reporting/pdf_report_generator.py)
-- **Classes**:
-  - `class PDFReportGenerator`: Compiles automated trading desk performance tear-sheets into PDF documents.
-    - `__init__(output_dir: str | None)`
-    - `generate_performance_pdf(metrics: dict[str, Any], report_title: str, period_label: str | None, ...) -> dict[str, Any]` - *Builds institutional PDF tear-sheet.*
-
 #### `pptx_deck_generator.py` - *Institutional PowerPoint (.pptx) Pitch Deck & Performance Slide Generator for Monika.*
 - **Path**: [`src/monika/core/telemetry/reporting/pptx_deck_generator.py`](src/monika/core/telemetry/reporting/pptx_deck_generator.py)
 - **Classes**:
@@ -1508,9 +1495,6 @@
 
 #### `__init__.py` - *Monika Execution Domain Core.*
 - **Path**: [`src/monika/domain/execution/__init__.py`](src/monika/domain/execution/__init__.py)
-
-#### `base.py` - *Backward-compatibility facade for ExecutionService mixin base.*
-- **Path**: [`src/monika/domain/execution/base.py`](src/monika/domain/execution/base.py)
 
 #### `bracket_optimizer.py` - *Deterministic Bracket Optimizer and Alignment Engine.*
 - **Path**: [`src/monika/domain/execution/bracket_optimizer.py`](src/monika/domain/execution/bracket_optimizer.py)
@@ -1732,6 +1716,8 @@
   - `class OrderFlowEngine`: Pure quantitative computation for L2 DOM imbalance and Lee-Ready Tick Rule CVD.
     - `compute_dom_l2_snapshot(symbol: str, books: Sequence[Any], as_of: Optional[datetime]) -> OrderFlowSnapshot` - *Compute pure mathematical Order Book Imbalance from broker L2 book rows.*
     - `compute_tick_rule_cvd(symbol: str, df: Any, lookback: int, ...) -> OrderFlowSnapshot` - *Compute Lee-Ready Tick Rule CVD and VPIN directly from in-memory OHLCV data (fail closed on zero/missing volume).*
+- **Top-Level Functions**:
+  - `compute_symbol_microstructure(symbol: str, trades_df: Optional[pd.DataFrame], ohlcv_df: Optional[pd.DataFrame]) -> Dict[str, float]`: Delegate asset-class microstructure metrics (VPIN, Kyle's Lambda, Amihud, Roll Spread) to canonical engine.
 
 #### `polars_indicators.py` - *High-Performance Polars-Native Indicator Calculations (SSOT Numerical Fallbacks).*
 - **Path**: [`src/monika/domain/indicators/polars_indicators.py`](src/monika/domain/indicators/polars_indicators.py)
@@ -3682,12 +3668,6 @@
   - `extract_flood_wait(error_str: str, default: float) -> Optional[float]`: Extract wait duration in seconds from HTTP 429 / RetryAfter errors.
   - `compute_idempotency_key(platform: str, recipient_id: str, content: str) -> str`: Compute deterministic SHA-256 idempotency key for outbound notifications.
 
-#### `event_publisher.py` - *Domain Event Publisher Port.*
-- **Path**: [`src/monika/domain/ports/event_publisher.py`](src/monika/domain/ports/event_publisher.py)
-- **Classes**:
-  - `class EventPublisherPort(Protocol)`: Protocol for emitting audit, telemetry, and business events.
-    - `async emit(session: Any, event_type: str, payload: dict[str, Any], ...) -> Any` - *Emit a domain or system event.*
-
 #### `execution.py` - *Domain Broker & Execution Port.*
 - **Path**: [`src/monika/domain/ports/execution.py`](src/monika/domain/ports/execution.py)
 - **Classes**:
@@ -3701,36 +3681,6 @@
     - `async get_account_info() -> Dict[str, Any]` - *Return account financial status (balance, equity, margin, free_margin, leverage).*
     - `async close_position(ticket: int, lots: Optional[float]) -> Dict[str, Any]` - *Close an open position.*
     - `async close_all_positions(comment: str) -> Dict[str, Any]` - *Close all open positions on the broker.*
-
-#### `harness_ports.py` - *Domain-level Protocol ports for cross-layer dependency inversion.*
-- **Path**: [`src/monika/domain/ports/harness_ports.py`](src/monika/domain/ports/harness_ports.py)
-- **Classes**:
-  - `class RiskStateQueryPort(Protocol)`: Port for querying latest persisted portfolio risk state without importing ORM/DB layers.
-    - `async get_latest_risk_state(account_id: str | None) -> dict[str, Any] | None`
-  - `class ApprovalHubPort(Protocol)`: Port for requesting and awaiting human-in-the-loop approval.
-    - `request_approval(action_type: str, level: int, description: str, ...) -> Any`
-    - `async await_decision(token: str, timeout_seconds: float | None) -> tuple[bool, str]`
-  - `class ToolDispatchPort(Protocol)`: Port for dispatching tool calls from orchestrators or adapters.
-    - `async dispatch_tool(tool_name: str, arguments: dict[str, Any], context: dict[str, Any] | None) -> Any`
-  - `class TelemetryMetricsPort(Protocol)`: Port for recording P50/P90/P99 latency, token usage, cost, and execution metrics.
-    - `record_turn_latency(turn_id: str, duration_ms: float, stage_name: str) -> None`
-    - `record_token_usage(model: str, input_tokens: int, output_tokens: int, ...) -> None`
-    - `get_latency_percentiles(stage_name: str) -> dict[str, float]`
-  - `class ConversationRepositoryPort(Protocol)`: Port for session surface events and journal persistence.
-    - `async append_event(session_id: str, event_data: dict[str, Any]) -> int`
-    - `async get_events_since(session_id: str, since_seq: int) -> list[dict[str, Any]]`
-    - `async get_session_history(session_id: str, limit: int) -> list[dict[str, Any]]`
-  - `class TradingStateRepositoryPort(Protocol)`: Port for LangGraph TradingState persistence across workflow turns.
-    - `async save_state(session_id: str, state: dict[str, Any]) -> None`
-    - `async load_state(session_id: str) -> dict[str, Any] | None`
-
-#### `interface_ports.py` - *Domain/Application interface ports for presentation boundary inversion.*
-- **Path**: [`src/monika/domain/ports/interface_ports.py`](src/monika/domain/ports/interface_ports.py)
-- **Classes**:
-  - `class TelegramBotPort(Protocol)`: Port contract for Telegram bot interface injected into the orchestrator.
-    - `async start() -> None`
-    - `async stop() -> None`
-  - `class DashboardServerPort(Protocol)`: Port contract for Dashboard server runner injected into the orchestrator.
 
 #### `llm.py` - *Domain LLM Port.*
 - **Path**: [`src/monika/domain/ports/llm.py`](src/monika/domain/ports/llm.py)
@@ -4526,6 +4476,7 @@
   - `resolve_shared_risk_gate(settings: Optional[dict[str, Any]], mt5_client: Any) -> Any`: Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed.
   - `bootstrap_application(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Unified one-shot application composition root.
   - `async preseed_market_state(container: Any) -> None`: Pre-seeds OHLCV bars and technical indicators on startup for all universe symbols.
+  - `resolve_execution_environment(settings: Optional[dict[str, Any]]) -> Any`: Resolve the active sandboxed code execution environment (Tier 3 Docker or Tier 2 Kernel).
 
 #### `main.py` - *AI Trading Agent — Main Orchestrator Facade*
 - **Path**: [`src/monika/application/main.py`](src/monika/application/main.py)
@@ -4545,12 +4496,6 @@
     - `normalize_symbol(symbol: str) -> str` - *Normalisasi format simbol (kapital, tanpa garis miring).*
     - `async execute_ad_hoc_analysis(symbol: Union[str, Sequence[str]], progress_callback: Optional[Callable[[str], Awaitable[None]]], custom_context: Optional[str]) -> Dict[str, Any]` - *Mengeksekusi siklus analisis LangGraph ad-hoc terisolasi untuk satu atau beberapa simbol.*
 
-#### `bounded_response.py` - *Bounded Response Reader & Payload Clamping.*
-- **Path**: [`src/monika/application/agent/bounded_response.py`](src/monika/application/agent/bounded_response.py)
-- **Top-Level Functions**:
-  - `async read_bounded_response_body(response: Any, max_bytes: int, timeout_seconds: float) -> str`: Reads an HTTP response body with an absolute byte limit and strict deadline.
-  - `truncate_text_middle(text: str, max_chars: int) -> str`: Truncates a long text string preserving the head and tail.
-
 #### `chat_agent.py` - *Backward-compatible facade for Core Conversational Chat Agent.*
 - **Path**: [`src/monika/application/agent/chat_agent.py`](src/monika/application/agent/chat_agent.py)
 
@@ -4569,17 +4514,6 @@
     - `update_tools(tools: List[Dict[str, Any]]) -> None` - *Update or add new tools (e.g. dynamically loaded MCP tools) to the router.*
     - `find_missing_referenced_tools() -> List[str]` - *Audit static tool name lists on this router and return any unmapped names.*
     - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router with strict domain isolation and adaptive tool budget*
-
-#### `deadline.py` - *Unified Execution Deadlines & Suspectable Backend Lifecycle.*
-- **Path**: [`src/monika/application/agent/deadline.py`](src/monika/application/agent/deadline.py)
-- **Classes**:
-  - `class SuspectableBackend(Protocol)`: Protocol for backends that can be marked suspect and retired upon timeouts.
-    - `mark_suspect(reason: str) -> None`
-    - `is_suspect() -> bool`
-    - `retire_socket_safe() -> None`
-- **Top-Level Functions**:
-  - `async run_bounded_async(coro: Awaitable[T], timeout_seconds: float, backend: Optional[SuspectableBackend], ...) -> T`: Executes a coroutine within an asynchronous deadline.
-  - `run_bounded_sync(func: Callable[..., T], args: tuple, kwargs: Optional[dict], ...) -> T`: Executes a synchronous callable with an independent threading.Timer watchdog.
 
 #### `empty_response_guard.py` - *Empty Response Guard & Cost-Aware Retry Controller.*
 - **Path**: [`src/monika/application/agent/empty_response_guard.py`](src/monika/application/agent/empty_response_guard.py)
@@ -4604,24 +4538,6 @@
 
 #### `moa_alternation.py` - *Reactive same-role message alternation merger for MoA and multi-turn LLM requests.*
 - **Path**: [`src/monika/application/agent/moa_alternation.py`](src/monika/application/agent/moa_alternation.py)
-
-#### `moa_loop.py` - *Mixture-of-Agents (MoA) Runtime & Modern Reasoning Orchestrator.*
-- **Path**: [`src/monika/application/agent/moa_loop.py`](src/monika/application/agent/moa_loop.py)
-- **Classes**:
-  - `class MoAError(Exception)`: Base exception for Mixture of Agents errors.
-  - `class MoAConsensusFailureError(MoAError)`: Raised when insufficient reference advisors reach consensus.
-  - `class MoAAggregatorFailureError(MoAError)`: Raised when the aggregator model fails during master synthesis.
-  - `class MoAResult`: Final outcome of an MoA deliberation cycle.
-  - `class MoARuntime`: Orchestrates Mixture-of-Agents parallel generation, aggregation, and failovers.
-    - `__init__(llm_caller: Optional[Callable[[Dict[str, Any], List[Dict[str, Any]]], str]], default_preset: str, default_timeout: float, ...)` - *Args:*
-    - `run_moa(user_prompt: str, history: Optional[List[Dict[str, Any]]], preset_name: Optional[str], ...) -> MoAResult` - *Synchronous MoA turn execution. Fans out proposers in parallel, then synthesizes via aggregator.*
-    - `async run_moa_async(user_prompt: str, history: Optional[List[Dict[str, Any]]], preset_name: Optional[str], ...) -> MoAResult` - *Asynchronous wrapper executing the ThreadPool fan-out on the event loop.*
-  - `class MoAChatCompletions`: Standard OpenAI-compatible Chat Completions adapter for the MoA engine.
-    - `__init__(runtime: Optional[MoARuntime], preset: str)`
-    - `create(messages: List[Dict[str, Any]], model: Optional[str], temperature: Optional[float], ...) -> Dict[str, Any]` - *Synchronous chat completion.*
-    - `async create_async(messages: List[Dict[str, Any]], model: Optional[str], temperature: Optional[float], ...) -> Dict[str, Any]` - *Asynchronous chat completion.*
-- **Top-Level Functions**:
-  - `trim_head_tail_context(messages: List[Dict[str, Any]], max_tool_chars: int, max_total_messages: int) -> List[Dict[str, Any]]`: Applies zero-cost head-tail preview to historical tool responses and trims excessive
 
 #### `moa_trace.py` - *Full MoA Turn Trace Persistence and Observability.*
 - **Path**: [`src/monika/application/agent/moa_trace.py`](src/monika/application/agent/moa_trace.py)
@@ -4666,20 +4582,6 @@
   - `has_incomplete_scratchpad(content: Optional[str]) -> bool`: Checks if a reasoning tag was opened but never closed.
   - `extract_reasoning_and_content(content: str) -> Tuple[Optional[str], str, bool]`: Extracts reasoning thinking content and visible assistant content.
   - `close_dangling_scratchpad(content: str) -> str`: If a reasoning tag is unclosed, synthetically append the appropriate closing tag
-
-#### `socket_lifecycle_guard.py` - *Socket Lifecycle Guard & Ownership-Safe Transport Retirement.*
-- **Path**: [`src/monika/application/agent/socket_lifecycle_guard.py`](src/monika/application/agent/socket_lifecycle_guard.py)
-- **Classes**:
-  - `class SocketLifecycleGuard`: Object-oriented interface for socket lifecycle and retirement management.
-    - `retire_socket(sock: Optional[socket.socket]) -> bool`
-    - `drain_transport(transport: Any) -> None`
-    - `clear_graveyard() -> int`
-    - `get_diagnostics() -> dict`
-- **Top-Level Functions**:
-  - `retire_socket_ownership_safe(sock: Optional[socket.socket]) -> bool`: Safely retires a socket by invoking shutdown(SHUT_RDWR) without immediately
-  - `drain_transports_after_abandonment(transport: Any) -> None`: Drains and cleanly retires an asyncio / httpx / urllib3 transport after a task
-  - `clear_socket_graveyard() -> int`: Closes all deferred retired sockets during clean process shutdown.
-  - `get_socket_guard_diagnostics() -> dict`: Returns diagnostics on the socket graveyard and active socket hygiene state.
 
 #### `startup_checks.py` - *File: src/monika/application/agent/startup_checks.py*
 - **Path**: [`src/monika/application/agent/startup_checks.py`](src/monika/application/agent/startup_checks.py)
@@ -4727,9 +4629,6 @@
   - `set_emergency_exit_code(code: Optional[int]) -> None`
   - `mark_clean_shutdown()`: Write clean shutdown flag file to canonical data_dir so start scripts know to terminate cleanly.
 
-#### `thinking_timeout_guidance.py` - *Reasoning Model Timeout Diagnostic & Mitigation Guidance.*
-- **Path**: [`src/monika/application/agent/thinking_timeout_guidance.py`](src/monika/application/agent/thinking_timeout_guidance.py)
-
 #### `three_part_context_compressor.py` - *Three-Part Context Compressor & Dual-Tier Compaction Engine.*
 - **Path**: [`src/monika/application/agent/three_part_context_compressor.py`](src/monika/application/agent/three_part_context_compressor.py)
 - **Classes**:
@@ -4739,14 +4638,6 @@
     - `prune_tool_results_determinist(messages: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]` - *Replaces long tool output bodies in older messages with concise head/tail stubs.*
     - `micro_compact_exchange(messages: List[Dict[str, Any]], exchange_summarizer: Optional[Callable[[str], str]]) -> List[Dict[str, Any]]` - *Scans messages for completed historical assistant+tool exchanges and compacts*
     - `compact(messages: List[Dict[str, Any]], summarizer_fn: Optional[Callable[[str], str]], force: bool, ...) -> List[Dict[str, Any]]` - *Executes Three-Part Macro Compaction if token threshold is exceeded.*
-
-#### `trajectory_compressor.py` - *Trajectory Compressor & Context Compaction Engine for Monika.*
-- **Path**: [`src/monika/application/agent/trajectory_compressor.py`](src/monika/application/agent/trajectory_compressor.py)
-- **Classes**:
-  - `class InvariantTrajectoryCompressor`: Unified Trajectory Compression Engine.
-    - `__init__(default_mode: str, threshold_tokens: int, protect_first_n: int, ...)`
-    - `extract_mechanical_invariants(messages: List[Dict[str, Any]]) -> List[str]` - *Extracts any protected <mechanical-invariants> tags and critical trading epistemic anchors across messages.*
-    - `compress(messages: List[Dict[str, Any]], mode: Optional[str], summarizer_fn: Optional[Callable[[str], str]], ...) -> List[Dict[str, Any]]` - *Compresses conversation trajectory.*
 
 #### `turn_lease_manager.py` - *File: src/monika/application/agent/turn_lease_manager.py*
 - **Path**: [`src/monika/application/agent/turn_lease_manager.py`](src/monika/application/agent/turn_lease_manager.py)
@@ -4773,14 +4664,8 @@
 - **Top-Level Functions**:
   - `get_symbol_lease_manager() -> SymbolTurnLeaseManager`: Get or initialize global SymbolTurnLeaseManager singleton.
 
-#### `turn_liveness.py` - *Turn Liveness Sentinel & Activity Deadlock Watchdog (Compatibility Facade).*
-- **Path**: [`src/monika/application/agent/turn_liveness.py`](src/monika/application/agent/turn_liveness.py)
-
 #### `turn_phase_machine.py` - *Turn Phase State Machine & Iteration Budget Controller.*
 - **Path**: [`src/monika/application/agent/turn_phase_machine.py`](src/monika/application/agent/turn_phase_machine.py)
-
-#### `turn_preflight_gate.py` - *Turn Preflight Gate & Wall-Clock Budget Wrap-Up Controller.*
-- **Path**: [`src/monika/application/agent/turn_preflight_gate.py`](src/monika/application/agent/turn_preflight_gate.py)
 
 #### `turn_stop_gates.py` - *Turn Stop Verification Gates & Financial Risk Invariant Verification.*
 - **Path**: [`src/monika/application/agent/turn_stop_gates.py`](src/monika/application/agent/turn_stop_gates.py)
@@ -4792,9 +4677,6 @@
     - `evaluate(context: StopGateContext) -> Tuple[bool, Optional[str]]`
 - **Top-Level Functions**:
   - `apply_stop_gates(final_text: str, context: StopGateContext) -> Tuple[bool, Optional[str]]`: Runs all stop gates in priority sequence. Returns (can_proceed, nudge_message).
-
-#### `turn_tool_round.py` - *Turn Tool Round Coordinator & Persist-Before-Execute Invariant.*
-- **Path**: [`src/monika/application/agent/turn_tool_round.py`](src/monika/application/agent/turn_tool_round.py)
 
 ### Folder: `src/monika/application/agent/chat` <a id="folder-srcmonikaapplicationagentchat"></a>
 
@@ -4959,22 +4841,6 @@
     - `truncate_head(text: str, max_chars: int, max_lines: int, ...) -> str` - *Truncate file content keeping head lines (headers, imports, declarations).*
     - `truncate_tail(text: str, max_chars: int, max_lines: int, ...) -> str` - *Truncate shell/terminal/build logs keeping tail lines (exit code, stack trace, error message).*
     - `prune_by_tool_type(tool_name: str, content: Union[str, Dict[str, Any], List[Any]], max_chars: int) -> str` - *Routes tool result content to the optimal pruning strategy:*
-
-#### `goal_driver.py` - *Goal driver service managing goal lifecycle and grounded wrap-up prompts.*
-- **Path**: [`src/monika/application/agent/harness/goal_driver.py`](src/monika/application/agent/harness/goal_driver.py)
-- **Classes**:
-  - `class GoalRef`: Optimistic concurrency token for goal state transitions.
-  - `class GoalSnapshot`: Immutable state snapshot for a tracked goal.
-  - `class GoalStateService`: State service governing goal lifecycle with optimistic concurrency and premature block protection.
-    - `__init__(blocked_after_consecutive_rounds: int) -> None`
-    - `create_goal(goal_id: str, description: str, status: GoalStatus, ...) -> GoalSnapshot`
-    - `get_goal(goal_id: str) -> GoalSnapshot | None`
-    - `update_goal(ref: GoalRef, action: str, new_status: GoalStatus | None, ...) -> GoalSnapshot`
-    - `build_goal_complete_prompt(goal: GoalSnapshot, evidence_summary: str) -> str` - *Build grounded wrap-up prompt for completed goal.*
-    - `build_goal_blocked_prompt(goal: GoalSnapshot, block_reason: str) -> str` - *Build grounded wrap-up prompt for blocked goal.*
-  - `class GoalQuiescenceWatcher`: Monitors goal activity and evaluates reactive quiescence continuation.
-    - `__init__(quiescence_timeout_seconds: float) -> None`
-    - `evaluate_quiescence(goal: GoalSnapshot, active_subtasks: int, pending_orders: int) -> dict[str, Any]` - *Evaluate goal execution state to detect idle quiescence or continuation requirements.*
 
 #### `harness_state.py` - *Typed state machine and phase models for autonomous agent harness loop.*
 - **Path**: [`src/monika/application/agent/harness/harness_state.py`](src/monika/application/agent/harness/harness_state.py)
@@ -5158,11 +5024,6 @@
     - `record_call(tool_name: str, tool_result: Any, turn_idx: Optional[int], ...) -> None` - *Record execution of a tool and update stall counters per reasoning turn.*
     - `check_stall() -> Tuple[bool, bool, Optional[str]]` - *Evaluate current execution state for stall conditions.*
     - `reset() -> None` - *Reset stall counters upon state-advancing actions.*
-
-#### `structured_output.py` - *Structured output engine with graceful fallback to free text schemas.*
-- **Path**: [`src/monika/application/agent/harness/structured_output.py`](src/monika/application/agent/harness/structured_output.py)
-- **Top-Level Functions**:
-  - `async invoke_structured_or_freetext(llm_client: Any, prompt: str, schema: Type[BaseModel], ...) -> str`: Attempt structured output; fall back to free text on failure.
 
 #### `subagent_coordinator.py`
 - **Path**: [`src/monika/application/agent/harness/subagent_coordinator.py`](src/monika/application/agent/harness/subagent_coordinator.py)
@@ -5910,21 +5771,6 @@
 
 #### `__init__.py` - *Token Provenance & Anti-Hallucination Grounding Gate.*
 - **Path**: [`src/monika/application/analysis/grounding/__init__.py`](src/monika/application/analysis/grounding/__init__.py)
-
-#### `declared_figures.py` - *Declared Figures Block & Structural Shape Matcher.*
-- **Path**: [`src/monika/application/analysis/grounding/declared_figures.py`](src/monika/application/analysis/grounding/declared_figures.py)
-- **Classes**:
-  - `class FigureRole(str, Enum)`
-  - `class DeclaredFigure(BaseModel)`
-  - `class DeclaredFiguresBlock(BaseModel)`
-    - `from_text(text: str) -> Optional[DeclaredFiguresBlock]` - *Extracts declared figures block from LLM output.*
-  - `class StructuralShapeFilter`: Filters out noise numbers that should never be verified as market figures:
-    - `is_structural_noise(token: str, full_context: str) -> bool` - *Determines if a matched numeric token is structural noise rather than a market figure.*
-    - `clean_text_for_figures(text: str) -> str` - *Removes dates, times, versions, and markdown tables to leave pure verifiable prose.*
-  - `class FigureValidationResult(BaseModel)`
-  - `class GroundingReport(BaseModel)`
-- **Top-Level Functions**:
-  - `verify_declared_figures(block: DeclaredFiguresBlock, ledger: ProvenanceLedger, default_tolerances: Optional[Dict[FigureRole, float]]) -> GroundingReport`: Verifies a declared figures block against the empirical ProvenanceLedger.
 
 #### `market_grounding.py` - *Pre-Execution Market Grounding:*
 - **Path**: [`src/monika/application/analysis/grounding/market_grounding.py`](src/monika/application/analysis/grounding/market_grounding.py)
@@ -7301,16 +7147,6 @@
   - `check_file_observation(path: str, require_prior_read: bool) -> Tuple[bool, Optional[str]]`: Check whether a file was previously observed and whether its disk state has changed externally.
   - `apply_search_replace(original_text: str, search_block: str, replace_block: str, ...) -> Dict[str, Any]`: Applies exact or fuzzy search-replace to text and returns a unified diff snippet preview.
 
-#### `loop_guard.py` - *Tool Execution Loop Guard.*
-- **Path**: [`src/monika/application/analysis/tools/loop_guard.py`](src/monika/application/analysis/tools/loop_guard.py)
-- **Classes**:
-  - `class ToolLoopGuard`: Detects and escalates warnings when the agent invokes identical tool calls repeatedly.
-    - `__init__()`
-    - `check(tool_name: str, args: Any) -> Tuple[bool, Optional[str]]` - *Check tool invocation against repetition history.*
-    - `reset() -> None` - *Reset consecutive counter for fresh turns or new stages.*
-- **Top-Level Functions**:
-  - `canonical_tool_hash(tool_name: str, args: Any) -> str`: Generate SHA-256 hash from canonicalized tool name and JSON argument payload.
-
 #### `mcp_bridge.py` - *Application-layer MCP Bridge Handler.*
 - **Path**: [`src/monika/application/analysis/tools/mcp_bridge.py`](src/monika/application/analysis/tools/mcp_bridge.py)
 - **Classes**:
@@ -7439,15 +7275,6 @@
     - `reset_turn() -> None` - *Reset per-turn counters.*
     - `reset_all() -> None` - *Reset seluruh guard (misal: siklus baru dimulai).*
 
-#### `tool_plugin.py` - *Pluggable LLM Tool Plugin Interface (Phase 3e).*
-- **Path**: [`src/monika/application/analysis/tools/tool_plugin.py`](src/monika/application/analysis/tools/tool_plugin.py)
-- **Classes**:
-  - `class ToolPlugin(TradingPlugin, ABC)`: Contract for pluggable LLM tools in Monika.
-    - `__init__()`
-    - `get_tool_definitions() -> List[Any]` - *Return list of tool schema definitions (ToolDefinition instances or Anthropic/OpenAI schema dicts).*
-    - `get_handlers() -> Dict[str, Callable]` - *Return dictionary mapping tool_name -> executable callable (sync or async).*
-    - `async on_register(container: Any, event_bus: Any) -> None` - *Auto-register tool definitions and handlers into the centralized ToolRegistry.*
-
 #### `tool_presentation.py` - *Canonical Tool Output Schemas & Multi-Surface Presentation Cards.*
 - **Path**: [`src/monika/application/analysis/tools/tool_presentation.py`](src/monika/application/analysis/tools/tool_presentation.py)
 - **Classes**:
@@ -7503,17 +7330,6 @@
     - `materialize_tools_for_query(query: str, top_k: int) -> List[str]` - *Dynamically finds and mounts the top-K relevant tools for a user query or turn context*
     - `execute_progressive_tool(tool_name: str, arguments: Dict[str, Any], executor: Optional[Any]) -> Any` - *Executes a tool discovered progressively. If the tool is not active,*
     - `from_unified_registry(registry: Optional[Any]) -> 'ToolSearchEngine'` - *Instantiate and populate ToolSearchEngine from UnifiedToolRegistry.*
-
-#### `tool_spill.py` - *File: analysis/tools/tool_spill.py*
-- **Path**: [`src/monika/application/analysis/tools/tool_spill.py`](src/monika/application/analysis/tools/tool_spill.py)
-- **Classes**:
-  - `class ToolSpillStorage`: Manages offloading of large tool results to disk cache.
-    - `__init__(spill_dir: Optional[Path])`
-    - `maybe_spill(tool_name: str, tool_call_id: str, output_text: str, ...) -> Tuple[bool, str]` - *Saves output to disk if exceeding threshold and returns formatted <persisted-output>.*
-    - `cleanup_old_spills(max_age_seconds: float) -> int` - *Deletes spill files older than max_age_seconds (default: 24h).*
-- **Top-Level Functions**:
-  - `safe_unicode_slice(text: str, max_chars: int) -> str`: Slices string by Unicode code points without corrupting multi-byte characters
-  - `truncate_head_tail(text: str, max_chars: int, head_pct: float) -> str`: Standardized 40% Head / 60% Tail truncation with Unicode code-point safety to preserve setup and latest results.
 
 #### `tools_definitions.py` - *Backward-compatible facade for AI Trading Agent tool definitions.*
 - **Path**: [`src/monika/application/analysis/tools/tools_definitions.py`](src/monika/application/analysis/tools/tools_definitions.py)
@@ -7934,16 +7750,6 @@
     - `async run_command(command: str, cwd: Optional[str], timeout_seconds: float, ...) -> ExecutionOutcome` - *Runs a command inside the isolated environment.*
     - `async run_python_code(code: str, timeout_seconds: float) -> ExecutionOutcome` - *Runs arbitrary or sandboxed Python code.*
     - `cleanup() -> None` - *Release underlying resources or containers.*
-
-#### `tier1_inprocess.py` - *Tier 1: In-Process High-Throughput Quant Sandbox Environment.*
-- **Path**: [`src/monika/application/analysis/tools/environments/tier1_inprocess.py`](src/monika/application/analysis/tools/environments/tier1_inprocess.py)
-- **Classes**:
-  - `class Tier1InProcessEnvironment(BaseExecutionEnvironment)`: Executes safe Python code blocks in-process with minimal latency.
-    - `__init__()`
-    - `is_available() -> bool`
-    - `async run_command(command: str, cwd: Optional[str], timeout_seconds: float, ...) -> ExecutionOutcome`
-    - `async run_python_code(code: str, timeout_seconds: float) -> ExecutionOutcome`
-    - `cleanup() -> None`
 
 #### `tier2_kernel.py` - *Tier 2: Host Operating System Guarded Kernel Execution.*
 - **Path**: [`src/monika/application/analysis/tools/environments/tier2_kernel.py`](src/monika/application/analysis/tools/environments/tier2_kernel.py)
@@ -8785,25 +8591,6 @@
 - **Top-Level Functions**:
   - `async execute_delegate_specialist_analysis(inp: dict) -> dict`: Execute delegated specialist analysis in isolated subagent harness.
 
-### Folder: `src/monika/application/analysis/tools/quant_sandbox` <a id="folder-srcmonikaapplicationanalysistoolsquantsandbox"></a>
-
-#### `__init__.py` - *Quant Sandbox package.*
-- **Path**: [`src/monika/application/analysis/tools/quant_sandbox/__init__.py`](src/monika/application/analysis/tools/quant_sandbox/__init__.py)
-
-#### `rpc_server.py` - *Local Loopback Quant Sandbox RPC Server & Client.*
-- **Path**: [`src/monika/application/analysis/tools/quant_sandbox/rpc_server.py`](src/monika/application/analysis/tools/quant_sandbox/rpc_server.py)
-- **Classes**:
-  - `class QuantSandboxRpcServer`: Lightweight JSON-RPC loopback execution server for quantitative calculations.
-    - `__init__(host: str, port: int, auth_token: Optional[str])`
-    - `async handle_request(request_data: Dict[str, Any]) -> Dict[str, Any]` - *Dispatches JSON-RPC 2.0 requests to internal calculation handlers.*
-    - `async start() -> None` - *Starts loopback TCP server.*
-    - `async stop() -> None` - *Stops loopback server.*
-  - `class QuantSandboxClient`: Direct in-process or loopback client for executing quant computations.
-    - `__init__(server: Optional[QuantSandboxRpcServer], auth_token: Optional[str])`
-    - `async compute_stats(series: List[float]) -> Dict[str, Any]` - *Compute summary statistics for a price or tick series.*
-    - `async compute_correlation(series_a: List[float], series_b: List[float]) -> Dict[str, Any]` - *Compute correlation between two series.*
-    - `async execute_code(code: str, timeout_seconds: float) -> Dict[str, Any]` - *Execute sandboxed quantitative analysis code.*
-
 ### Folder: `src/monika/application/analysis/validators` <a id="folder-srcmonikaapplicationanalysisvalidators"></a>
 
 #### `adjudication_verifier.py`
@@ -9011,6 +8798,7 @@
   - `calculate_overtrading_drag(trades: list[Any], initial_equity: float) -> tuple[float, str]`: Compare daily % equity PnL on high-activity days (>= 75th percentile) vs calm days.
   - `calculate_price_anchoring(trades: list[Any]) -> tuple[float, str]`: Measure clustering around round psychological price levels using InstrumentIdentity pip_size.
   - `diagnose_behavioral_biases(trades: list[Any], initial_equity: float) -> BehavioralDiagnosis`: Diagnose cognitive biases directly from PaperTradeRecord, Position, or BrokerTrade records.
+  - `extract_shadow_rules_from_trades(trades: list[Any], min_cluster_trades: int) -> list[Any]`: Extract unsupervised operator ShadowRule specifications from historical BrokerTrade records.
 
 ### Folder: `src/monika/application/backtest` <a id="folder-srcmonikaapplicationbacktest"></a>
 
@@ -9868,13 +9656,6 @@
 #### `__init__.py` - *Application graph and cognitive workflow package.*
 - **Path**: [`src/monika/application/graph/__init__.py`](src/monika/application/graph/__init__.py)
 
-#### `grounding.py` - *Pre-Execution Market Grounding Facade:*
-- **Path**: [`src/monika/application/graph/grounding.py`](src/monika/application/graph/grounding.py)
-- **Classes**:
-  - `class MarketGroundingEngine`: Facade for canonical MarketGroundingEngine in analysis.grounding.
-    - `async build_grounding_table(session: Any, symbols: Union[str, List[str]], days_back: int) -> str` - *Constructs Markdown Ground Truth section for prompt injection.*
-    - `format_grounding_from_df(symbol: str, df: Optional[pd.DataFrame]) -> str` - *Constructs Markdown Ground Truth section directly from an OHLCV DataFrame.*
-
 #### `reactive_graph.py` - *Reactive Graph Workflow for AI Trading Agent (CRITICAL-01).*
 - **Path**: [`src/monika/application/graph/reactive_graph.py`](src/monika/application/graph/reactive_graph.py)
 - **Classes**:
@@ -10109,11 +9890,6 @@
     - `async publish_tick(symbol: str, bid: float, ask: float, ...) -> None` - *Publish a live TickPriceEvent to the centralized EventBus.*
     - `async request_fallback_consent(prompt_text: str) -> bool` - *Coordinate fallback consent request across CLI and Telegram channels.*
 
-#### `runtime_services.py` - *Typed RuntimeServices composition container for TradingAgent.*
-- **Path**: [`src/monika/application/orchestrator/runtime_services.py`](src/monika/application/orchestrator/runtime_services.py)
-- **Classes**:
-  - `class RuntimeServices`: Explicitly typed registry of orchestrator runtime subsystems (replaces untyped Mixin bags).
-
 ### Folder: `src/monika/application/planning` <a id="folder-srcmonikaapplicationplanning"></a>
 
 #### `session_plan.py` - *Session-scoped planning mechanism for trading analysis tasks.*
@@ -10144,24 +9920,6 @@
   - `class MissingDependencyError(PluginDependencyError)`: Raised when a required plugin dependency is missing.
 - **Top-Level Functions**:
   - `load_manifest_file(path: Any) -> PluginManifest`: Parse and validate a plugin.yaml manifest file.
-
-### Folder: `src/monika/application/plugins/alerts/discord_alert` <a id="folder-srcmonikaapplicationpluginsalertsdiscordalert"></a>
-
-#### `__init__.py` - *Discord Alert Plugin package.*
-- **Path**: [`src/monika/application/plugins/alerts/discord_alert/__init__.py`](src/monika/application/plugins/alerts/discord_alert/__init__.py)
-
-#### `discord_alert.py` - *Discord & Webhook Alert Channel Reference Plugin for Monika.*
-- **Path**: [`src/monika/application/plugins/alerts/discord_alert/discord_alert.py`](src/monika/application/plugins/alerts/discord_alert/discord_alert.py)
-- **Classes**:
-  - `class DiscordAlertPlugin(TradingPlugin)`: Notification plugin for dispatching trade execution alerts to Discord.
-    - `async on_order_state(event: OrderStateChangedEvent) -> None`
-    - `async on_risk_breach(event: RiskBreachEvent) -> None`
-- **Top-Level Functions**:
-  - `async async_dispatch_discord_alert(args: Dict[str, Any]) -> Dict[str, Any]`: Dispatches formatted message payload asynchronously to an allowlisted Discord webhook.
-  - `dispatch_discord_alert(args: Dict[str, Any]) -> Dict[str, Any]`: Synchronous tool wrapper around async_dispatch_discord_alert.
-  - `initialize(manager: Optional[Any], config: Optional[Dict[str, Any]]) -> None`: Plugin initialization.
-  - `post_order(order_info: Optional[Dict[str, Any]]) -> None`: Dispatches webhook notification upon order execution.
-  - `on_shutdown() -> None`: Clean up webhook connections on shutdown.
 
 ### Folder: `src/monika/application/plugins/analysis_pipelines/macro_to_asset` <a id="folder-srcmonikaapplicationpluginsanalysispipelinesmacrotoasset"></a>
 
@@ -10222,26 +9980,6 @@
 
 #### `__init__.py` - *Paper Trading Broker Plugin package.*
 - **Path**: [`src/monika/application/plugins/brokers/paper_trading/__init__.py`](src/monika/application/plugins/brokers/paper_trading/__init__.py)
-
-#### `paper_plugin.py` - *High-Fidelity Paper Trading Broker Plugin.*
-- **Path**: [`src/monika/application/plugins/brokers/paper_trading/paper_plugin.py`](src/monika/application/plugins/brokers/paper_trading/paper_plugin.py)
-- **Classes**:
-  - `class PaperTradingBrokerPlugin(BrokerPlugin)`
-    - `__init__()`
-    - `async connect() -> bool`
-    - `async disconnect() -> None`
-    - `async is_connected() -> bool`
-    - `async ensure_connected() -> bool`
-    - `async get_tick(symbol: str) -> Optional[TickData]`
-    - `update_tick(tick: TickData) -> None` - *Update live quote for a symbol.*
-    - `async get_symbol_spec(symbol: str) -> InstrumentSpec`
-    - `async get_open_positions(symbol: Optional[str]) -> List[PositionData]`
-    - `async get_account_info() -> AccountInfo`
-    - `async submit_order(order: Any) -> Dict[str, Any]`
-    - `async cancel_order(client_order_id: str, ticket: Optional[int]) -> bool`
-    - `async modify_position(ticket: int, sl: Optional[float], tp: Optional[float]) -> bool`
-    - `async close_position(ticket: int, lots: Optional[float]) -> Dict[str, Any]`
-    - `async close_all_positions(comment: str) -> Dict[str, Any]`
 
 ### Folder: `src/monika/application/plugins/engine` <a id="folder-srcmonikaapplicationpluginsengine"></a>
 
@@ -10383,44 +10121,6 @@
   - `async safe_dispatch_hook(callback: Callable) -> Any`: Invokes a plugin lifecycle hook with strict timeout bounding and exception containment.
   - `get_plugin_storage_dir(plugin_id: str, base_dir: Optional[Union[str, Path]]) -> Path`: Returns sandboxed storage directory for a plugin (data/plugin-data/<clean_id>/).
   - `get_replacement_coordinator() -> ReplacementCoordinator`: Returns the process-wide ReplacementCoordinator singleton.
-
-### Folder: `src/monika/application/plugins/indicators/custom_indicator` <a id="folder-srcmonikaapplicationpluginsindicatorscustomindicator"></a>
-
-#### `__init__.py` - *Custom Indicator Plugin package.*
-- **Path**: [`src/monika/application/plugins/indicators/custom_indicator/__init__.py`](src/monika/application/plugins/indicators/custom_indicator/__init__.py)
-
-#### `custom_indicator.py` - *Custom Indicator Reference Plugin for Monika.*
-- **Path**: [`src/monika/application/plugins/indicators/custom_indicator/custom_indicator.py`](src/monika/application/plugins/indicators/custom_indicator/custom_indicator.py)
-- **Classes**:
-  - `class CustomIndicatorPlugin(TradingPlugin)`: Custom technical indicator plugin for volume and price analysis.
-    - `calculate(symbol: str, current_price: float, vwap_reference: float) -> Dict[str, Any]`
-- **Top-Level Functions**:
-  - `calculate_vwap_deviation(args: Dict[str, Any]) -> Dict[str, Any]`: Calculates Volume-Weighted Average Price (VWAP) deviation for a symbol.
-  - `initialize(manager: Optional[Any], config: Optional[Dict[str, Any]]) -> None`: Plugin startup lifecycle initialization.
-  - `post_cycle(cycle_data: Optional[Dict[str, Any]]) -> None`: Invoked after trading cycle completion.
-
-### Folder: `src/monika/application/plugins/manager` <a id="folder-srcmonikaapplicationpluginsmanager"></a>
-
-#### `__init__.py`
-- **Path**: [`src/monika/application/plugins/manager/__init__.py`](src/monika/application/plugins/manager/__init__.py)
-
-#### `manager.py` - *Backward compatibility bridge for PluginManager.*
-- **Path**: [`src/monika/application/plugins/manager/manager.py`](src/monika/application/plugins/manager/manager.py)
-
-### Folder: `src/monika/application/plugins/scrapers/example_scraper` <a id="folder-srcmonikaapplicationpluginsscrapersexamplescraper"></a>
-
-#### `__init__.py` - *Example Scraper Plugin package.*
-- **Path**: [`src/monika/application/plugins/scrapers/example_scraper/__init__.py`](src/monika/application/plugins/scrapers/example_scraper/__init__.py)
-
-#### `example_scraper.py` - *Example News Scraper Reference Plugin for Monika.*
-- **Path**: [`src/monika/application/plugins/scrapers/example_scraper/example_scraper.py`](src/monika/application/plugins/scrapers/example_scraper/example_scraper.py)
-- **Classes**:
-  - `class ExampleScraperPlugin(TradingPlugin)`: External news scraper reference plugin for market data feeds.
-    - `async fetch_feed(topic: str) -> Dict[str, Any]`
-- **Top-Level Functions**:
-  - `fetch_external_wire_feed(args: Dict[str, Any]) -> Dict[str, Any]`: Fetches synthetic financial wire feed items.
-  - `initialize(manager: Optional[Any], config: Optional[Dict[str, Any]]) -> None`: Plugin initialization.
-  - `pre_tool_call(tool_name: str, args: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]`
 
 ### Folder: `src/monika/application/protocol` <a id="folder-srcmonikaapplicationprotocol"></a>
 
@@ -10776,21 +10476,6 @@
   - `repair_unclosed_delimiters(code_str: str) -> str`: Repairs unclosed parentheses '(', brackets '[', braces '{', and string literals
   - `reindent_unindented_methods(code_str: str) -> str`: Detects methods like 'async def evaluate' or 'def evaluate' (or common aliases)
   - `repair_unclosed_try_blocks(code_str: str) -> str`: Repairs unclosed try statements (e.g. expected 'except' or 'finally' block)
-
-#### `task_plugin.py` - *Task and Scheduler Plugin Interfaces for Monika Trading Harness.*
-- **Path**: [`src/monika/application/scheduler/task_plugin.py`](src/monika/application/scheduler/task_plugin.py)
-- **Classes**:
-  - `class TaskPlugin(TradingPlugin, ABC)`: Base contract for all background schedulers and asynchronous daemon tasks.
-    - `__init__(config: Optional[Dict[str, Any]])`
-    - `async run_step(container: ServiceContainerProtocol) -> None` - *Execute a single step/cycle of the scheduled task.*
-    - `async on_start(container: ServiceContainerProtocol, task_registry: Optional[TaskRegistryProtocol]) -> None` - *Register the background runner with TaskRegistry.*
-    - `async on_stop() -> None` - *Signal the task to stop cleanly.*
-    - `get_health() -> TaskHealth` - *Return the current health metrics of this task.*
-  - `class LegacySchedulerWrapper(TaskPlugin)`: Adapter enabling existing monolithic schedulers to operate as modular TaskPlugins
-    - `__init__(task_id: str, name: str, target_instance: Any, ...)`
-    - `async run_step(container: ServiceContainerProtocol) -> None` - *Delegate single execution step to wrapped scheduler instance.*
-    - `async on_start(container: ServiceContainerProtocol, task_registry: Optional[TaskRegistryProtocol]) -> None` - *If target has its own native .start() loop, delegate directly to task_registry.*
-    - `async on_stop() -> None` - *Stop wrapped legacy scheduler.*
 
 #### `trailing_stop_manager.py` - *Trailing Stop Manager: Manajemen trailing stop berbasis ATR.*
 - **Path**: [`src/monika/application/scheduler/trailing_stop_manager.py`](src/monika/application/scheduler/trailing_stop_manager.py)
@@ -14884,17 +14569,6 @@
     - `async aclose() -> None`
     - `close() -> None`
 
-#### `local_backend.py` - *Local Host Terminal Execution Backend.*
-- **Path**: [`src/monika/infrastructure/sandboxes/local_backend.py`](src/monika/infrastructure/sandboxes/local_backend.py)
-- **Classes**:
-  - `class LocalTerminalBackend(BaseTerminalBackend)`: Hardened local OS execution backend using shell=False + suspended Win32 Job confinement.
-    - `__init__(default_cwd: str | None)`
-    - `execute(cmd: str, cwd: str | None, timeout: float, ...) -> tuple[str, str, int]`
-    - `read_file(path: str, offset: int, limit: int) -> str`
-    - `write_file(path: str, content: str, append: bool) -> bool`
-    - `is_alive() -> bool`
-    - `close() -> None`
-
 #### `pty_bridge.py` - *PTY Console Bridge & Real-Time Terminal WebSocket Coordinator.*
 - **Path**: [`src/monika/infrastructure/sandboxes/pty_bridge.py`](src/monika/infrastructure/sandboxes/pty_bridge.py)
 - **Classes**:
@@ -14930,17 +14604,6 @@
 - **Path**: [`src/monika/infrastructure/sandboxes/win32_job.py`](src/monika/infrastructure/sandboxes/win32_job.py)
 - **Top-Level Functions**:
   - `spawn_in_confined_job(cmd: list[str]) -> Tuple[subprocess.Popen[Any], Optional[int]]`: Spawn a subprocess inside an isolated OS process group / suspended Win32 Job Object.
-
-#### `worktree_manager.py` - *Git Worktree Isolation & Sandboxed Branch Management.*
-- **Path**: [`src/monika/infrastructure/sandboxes/worktree_manager.py`](src/monika/infrastructure/sandboxes/worktree_manager.py)
-- **Classes**:
-  - `class WorktreeManager`: Manages isolated Git worktrees for agent task sandboxing.
-    - `__init__(repo_path: str | Path | None)`
-    - `is_git_repo() -> bool`
-    - `list_worktrees() -> list[dict[str, Any]]` - *Lists active git worktrees.*
-    - `create_worktree(branch_or_commit: str, worktree_path: str | Path | None, detach: bool) -> Path` - *Create a new git worktree inside temp or `.worktrees/` using a verified commit ref.*
-    - `remove_worktree(worktree_path: str | Path, force: bool) -> bool` - *Remove a registered sandboxed worktree using strict AND containment guards.*
-    - `prune() -> None` - *Prunes stale git worktree metadata.*
 
 ### Folder: `src/monika/infrastructure/storage` <a id="folder-srcmonikainfrastructurestorage"></a>
 
@@ -15580,9 +15243,6 @@
 #### `__init__.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/__init__.py`](src/monika/interfaces/cli/tui_app/__init__.py)
 
-#### `base.py` - *Base typing infrastructure for modular TUI dashboard mixins.*
-- **Path**: [`src/monika/interfaces/cli/tui_app/base.py`](src/monika/interfaces/cli/tui_app/base.py)
-
 #### `constants.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/constants.py`](src/monika/interfaces/cli/tui_app/constants.py)
 
@@ -15734,49 +15394,6 @@
     - `async run() -> None` - *Connect to /ws/live-feed with exponential backoff and single session reuse.*
     - `async handle_event(event: Dict[str, Any]) -> None` - *Dispatch inbound WebSocket event without crashing when modals are active.*
 
-### Folder: `src/monika/interfaces/cli/tui_app/mixins` <a id="folder-srcmonikainterfacesclituiappmixins"></a>
-
-#### `__init__.py`
-- **Path**: [`src/monika/interfaces/cli/tui_app/mixins/__init__.py`](src/monika/interfaces/cli/tui_app/mixins/__init__.py)
-
-#### `actions.py`
-- **Path**: [`src/monika/interfaces/cli/tui_app/mixins/actions.py`](src/monika/interfaces/cli/tui_app/mixins/actions.py)
-- **Classes**:
-  - `class ActionsMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiActionDispatcher.
-    - `async action_pause(force_hotkey: bool) -> None`
-    - `action_kill(force_hotkey: bool) -> None`
-    - `async on_input_submitted(event: Any) -> None`
-
-#### `data_sync.py`
-- **Path**: [`src/monika/interfaces/cli/tui_app/mixins/data_sync.py`](src/monika/interfaces/cli/tui_app/mixins/data_sync.py)
-- **Classes**:
-  - `class DataSyncMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiDataSyncController.
-    - `async refresh_data() -> None`
-
-#### `navigation.py`
-- **Path**: [`src/monika/interfaces/cli/tui_app/mixins/navigation.py`](src/monika/interfaces/cli/tui_app/mixins/navigation.py)
-- **Classes**:
-  - `class NavigationMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiNavigationController.
-    - `on_resize(event: events.Resize) -> None`
-    - `action_switch_tab() -> None`
-    - `action_prev_tab() -> None`
-    - `on_tabbed_content_tab_activated(event: TabbedContent.TabActivated) -> None`
-    - `set_theme(theme_name: str, persist: bool) -> bool`
-
-#### `plugins_benchmark.py`
-- **Path**: [`src/monika/interfaces/cli/tui_app/mixins/plugins_benchmark.py`](src/monika/interfaces/cli/tui_app/mixins/plugins_benchmark.py)
-- **Classes**:
-  - `class PluginsBenchmarkMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiPluginsBenchmarkController.
-    - `async refresh_benchmark_table() -> None`
-    - `async refresh_plugins_table(force: bool) -> None`
-    - `async action_toggle_plugin() -> None`
-    - `action_install_plugin() -> None`
-
-#### `websocket.py`
-- **Path**: [`src/monika/interfaces/cli/tui_app/mixins/websocket.py`](src/monika/interfaces/cli/tui_app/mixins/websocket.py)
-- **Classes**:
-  - `class WebSocketMixin(_TuiMixinBase)`: Backward-compatible adapter forwarding to TuiWsClient.
-
 ### Folder: `src/monika/interfaces/cli/wizard` <a id="folder-srcmonikainterfacescliwizard"></a>
 
 #### `__init__.py` - *Interactive Onboarding Setup Wizard Subpackage for Monika CLI.*
@@ -15847,9 +15464,6 @@
 - **Top-Level Functions**:
   - `require_role(minimum: Role)`: Decorator for FastAPI endpoint handlers.
   - `require_role_dep(minimum: Role) -> Callable[[Request], Awaitable[Role]]`: FastAPI router-level dependency enforcing minimum RBAC role.
-
-#### `ws_ticket.py` - *Compatibility re-export of single-use WebSocket ticket manager from core.security.*
-- **Path**: [`src/monika/interfaces/dashboard/ws_ticket.py`](src/monika/interfaces/dashboard/ws_ticket.py)
 
 ### Folder: `src/monika/interfaces/dashboard/routes` <a id="folder-srcmonikainterfacesdashboardroutes"></a>
 
@@ -16401,12 +16015,6 @@
   - `async general_webhook_ingress(request: Request)`: General purpose webhook ingress endpoint for external integrations.
   - `create_gateway_app() -> FastAPI`: Create standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal).
 
-#### `omnichannel_streamer.py` - *Backward-compatible re-export of canonical core.streaming.omnichannel_streamer.*
-- **Path**: [`src/monika/interfaces/gateway/omnichannel_streamer.py`](src/monika/interfaces/gateway/omnichannel_streamer.py)
-
-#### `pairing.py` - *Thin interface facade delegating to canonical application.services.pairing_service.*
-- **Path**: [`src/monika/interfaces/gateway/pairing.py`](src/monika/interfaces/gateway/pairing.py)
-
 #### `schemas.py`
 - **Path**: [`src/monika/interfaces/gateway/schemas.py`](src/monika/interfaces/gateway/schemas.py)
 - **Classes**:
@@ -16453,7 +16061,7 @@
 - **Path**: [`src/monika/interfaces/telegram/bot.py`](src/monika/interfaces/telegram/bot.py)
 - **Classes**:
   - `class TelegramBot`: Main Telegram Bot Coordinator using modular composition controllers.
-    - `__init__(settings: dict, execution_service: Any, cycle_scheduler: Any) -> None`
+    - `__init__(settings: Optional[dict[str, Any]], execution_service: Any, cycle_scheduler: Any) -> None`
     - `is_running() -> bool`
     - `async start() -> None`
     - `async stop() -> None`
@@ -16778,33 +16386,6 @@
 
 #### `__init__.py` - *Telegram Bot Handlers Package.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/__init__.py`](src/monika/interfaces/telegram/handlers/__init__.py)
-
-#### `admin_commands.py` - *Plugin, Knowledge, Cron, and Operator Administration Forwarding Adapter.*
-- **Path**: [`src/monika/interfaces/telegram/handlers/admin_commands.py`](src/monika/interfaces/telegram/handlers/admin_commands.py)
-- **Classes**:
-  - `class TelegramAdminCommandsMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to admin controllers.
-
-#### `callback_handler.py` - *Inline keyboard callback query forwarding adapter for Telegram bot.*
-- **Path**: [`src/monika/interfaces/telegram/handlers/callback_handler.py`](src/monika/interfaces/telegram/handlers/callback_handler.py)
-- **Classes**:
-  - `class TelegramCallbackHandlerMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to callback_dispatch.
-
-#### `market_commands.py` - *Market Intelligence & Quantitative Commands Group Descriptors & Forwarding Adapter.*
-- **Path**: [`src/monika/interfaces/telegram/handlers/market_commands.py`](src/monika/interfaces/telegram/handlers/market_commands.py)
-- **Classes**:
-  - `class MarketCommandDescriptor`
-  - `class TelegramMarketCommandsMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to market controllers.
-
-#### `media_handlers.py` - *Media, document, photo, and conversational chat forwarding adapter for Telegram bot.*
-- **Path**: [`src/monika/interfaces/telegram/handlers/media_handlers.py`](src/monika/interfaces/telegram/handlers/media_handlers.py)
-- **Classes**:
-  - `class TelegramMediaHandlerMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to MediaController.
-
-#### `system_commands.py` - *System, Analytics, and Governance Commands Group Descriptors & Forwarding Adapter.*
-- **Path**: [`src/monika/interfaces/telegram/handlers/system_commands.py`](src/monika/interfaces/telegram/handlers/system_commands.py)
-- **Classes**:
-  - `class SystemCommandDescriptor`
-  - `class TelegramSystemCommandsMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to system controllers.
 
 #### `trading_commands.py` - *Trading Operations Command Group Descriptors & Forwarding Adapter for Telegram Bot.*
 - **Path**: [`src/monika/interfaces/telegram/handlers/trading_commands.py`](src/monika/interfaces/telegram/handlers/trading_commands.py)

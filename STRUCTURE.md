@@ -28,7 +28,6 @@ Monika/
 │       │   │   │   ├── error_classifier.py
 │       │   │   │   ├── fs_observation_policy.py
 │       │   │   │   ├── general_tool_pruner.py
-│       │   │   │   ├── goal_driver.py
 │       │   │   │   ├── harness_state.py
 │       │   │   │   ├── interactive_todo.py
 │       │   │   │   ├── message_repair.py
@@ -42,7 +41,6 @@ Monika/
 │       │   │   │   ├── shared_task_board.py
 │       │   │   │   ├── spill_store.py
 │       │   │   │   ├── stall_guard.py
-│       │   │   │   ├── structured_output.py
 │       │   │   │   ├── subagent_coordinator.py
 │       │   │   │   ├── symbol_segment_planner.py
 │       │   │   │   ├── tool_batch_executor.py
@@ -77,33 +75,24 @@ Monika/
 │       │   │   │   └── team_messaging.py
 │       │   │   ├── __init__.py
 │       │   │   ├── agent_loop.py
-│       │   │   ├── bounded_response.py
 │       │   │   ├── chat_agent.py
 │       │   │   ├── chat_compaction.py
 │       │   │   ├── chat_tool_router.py
-│       │   │   ├── deadline.py
 │       │   │   ├── empty_response_guard.py
 │       │   │   ├── error_classifier.py
 │       │   │   ├── estop.py
 │       │   │   ├── moa_alternation.py
-│       │   │   ├── moa_loop.py
 │       │   │   ├── moa_trace.py
 │       │   │   ├── readonly_replay_cache.py
 │       │   │   ├── repetition_guard.py
 │       │   │   ├── scratchpad_guard.py
-│       │   │   ├── socket_lifecycle_guard.py
 │       │   │   ├── startup_checks.py
 │       │   │   ├── state_rewind.py
 │       │   │   ├── task_registry.py
-│       │   │   ├── thinking_timeout_guidance.py
 │       │   │   ├── three_part_context_compressor.py
-│       │   │   ├── trajectory_compressor.py
 │       │   │   ├── turn_lease_manager.py
-│       │   │   ├── turn_liveness.py
 │       │   │   ├── turn_phase_machine.py
-│       │   │   ├── turn_preflight_gate.py
-│       │   │   ├── turn_stop_gates.py
-│       │   │   └── turn_tool_round.py
+│       │   │   └── turn_stop_gates.py
 │       │   ├── analysis/
 │       │   │   ├── arbitration/
 │       │   │   │   ├── __init__.py
@@ -163,7 +152,6 @@ Monika/
 │       │   │   │   └── decision_quality.py
 │       │   │   ├── grounding/
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── declared_figures.py
 │       │   │   │   ├── market_grounding.py
 │       │   │   │   └── provenance_tagger.py
 │       │   │   ├── journal/
@@ -372,7 +360,6 @@ Monika/
 │       │   │   │   ├── environments/
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   ├── base_environment.py
-│       │   │   │   │   ├── tier1_inprocess.py
 │       │   │   │   │   ├── tier2_kernel.py
 │       │   │   │   │   └── tier3_docker.py
 │       │   │   │   ├── handlers/
@@ -447,27 +434,21 @@ Monika/
 │       │   │   │   │   ├── base.py
 │       │   │   │   │   ├── brief_submission.py
 │       │   │   │   │   └── system_tools.py
-│       │   │   │   ├── quant_sandbox/
-│       │   │   │   │   ├── __init__.py
-│       │   │   │   │   └── rpc_server.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── base_handler.py
 │       │   │   │   ├── composite_tools.py
 │       │   │   │   ├── executor.py
 │       │   │   │   ├── file_patch_engine.py
-│       │   │   │   ├── loop_guard.py
 │       │   │   │   ├── mcp_bridge.py
 │       │   │   │   ├── registry.py
 │       │   │   │   ├── session_scope.py
 │       │   │   │   ├── terminal_process_engine.py
 │       │   │   │   ├── tool_executor.py
 │       │   │   │   ├── tool_guardrails.py
-│       │   │   │   ├── tool_plugin.py
 │       │   │   │   ├── tool_presentation.py
 │       │   │   │   ├── tool_registry.py
 │       │   │   │   ├── tool_result_storage.py
 │       │   │   │   ├── tool_search_engine.py
-│       │   │   │   ├── tool_spill.py
 │       │   │   │   ├── tools_definitions.py
 │       │   │   │   └── unified_registry.py
 │       │   │   ├── validators/
@@ -730,7 +711,6 @@ Monika/
 │       │   │   │   ├── investment_committee.yaml
 │       │   │   │   └── macro_rates_fx_desk.yaml
 │       │   │   ├── __init__.py
-│       │   │   ├── grounding.py
 │       │   │   ├── reactive_graph.py
 │       │   │   ├── state.py
 │       │   │   ├── team_compiler.py
@@ -742,16 +722,10 @@ Monika/
 │       │   │   ├── entrypoints.py
 │       │   │   ├── lifecycle.py
 │       │   │   ├── monitors.py
-│       │   │   ├── recovery.py
-│       │   │   └── runtime_services.py
+│       │   │   └── recovery.py
 │       │   ├── planning/
 │       │   │   └── session_plan.py
 │       │   ├── plugins/
-│       │   │   ├── alerts/
-│       │   │   │   └── discord_alert/
-│       │   │   │       ├── __init__.py
-│       │   │   │       ├── discord_alert.py
-│       │   │   │       └── plugin.yaml
 │       │   │   ├── analysis_pipelines/
 │       │   │   │   ├── macro_to_asset/
 │       │   │   │   │   ├── __init__.py
@@ -768,7 +742,6 @@ Monika/
 │       │   │   │   │   └── plugin.yaml
 │       │   │   │   └── paper_trading/
 │       │   │   │       ├── __init__.py
-│       │   │   │       ├── paper_plugin.py
 │       │   │   │       └── plugin.yaml
 │       │   │   ├── engine/
 │       │   │   │   ├── __init__.py
@@ -778,19 +751,6 @@ Monika/
 │       │   │   │   ├── hooks.py
 │       │   │   │   ├── installer.py
 │       │   │   │   └── lifecycle.py
-│       │   │   ├── indicators/
-│       │   │   │   └── custom_indicator/
-│       │   │   │       ├── __init__.py
-│       │   │   │       ├── custom_indicator.py
-│       │   │   │       └── plugin.yaml
-│       │   │   ├── manager/
-│       │   │   │   ├── __init__.py
-│       │   │   │   └── manager.py
-│       │   │   ├── scrapers/
-│       │   │   │   └── example_scraper/
-│       │   │   │       ├── __init__.py
-│       │   │   │       ├── example_scraper.py
-│       │   │   │       └── plugin.yaml
 │       │   │   ├── __init__.py
 │       │   │   └── manifest.py
 │       │   ├── protocol/
@@ -826,7 +786,6 @@ Monika/
 │       │   │   ├── scraper_runner.py
 │       │   │   ├── strategy_synthesis_scheduler.py
 │       │   │   ├── synthesis_validator.py
-│       │   │   ├── task_plugin.py
 │       │   │   ├── trailing_stop_manager.py
 │       │   │   ├── trigger_checker.py
 │       │   │   ├── unified_cron_engine.py
@@ -1032,7 +991,6 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── docx_report_generator.py
 │       │   │   │   ├── exceptions.py
-│       │   │   │   ├── pdf_report_generator.py
 │       │   │   │   ├── pptx_deck_generator.py
 │       │   │   │   └── tearsheet_generator.py
 │       │   │   ├── tracing/
@@ -1072,7 +1030,6 @@ Monika/
 │       │   │   └── trade_trigger.py
 │       │   ├── execution/
 │       │   │   ├── __init__.py
-│       │   │   ├── base.py
 │       │   │   ├── bracket_optimizer.py
 │       │   │   ├── broker_plugin.py
 │       │   │   ├── market_friction.py
@@ -1427,10 +1384,7 @@ Monika/
 │       │   │   ├── backtest_port.py
 │       │   │   ├── benchmark_repository.py
 │       │   │   ├── delivery_ledger_port.py
-│       │   │   ├── event_publisher.py
 │       │   │   ├── execution.py
-│       │   │   ├── harness_ports.py
-│       │   │   ├── interface_ports.py
 │       │   │   ├── llm.py
 │       │   │   ├── llm_hooks.py
 │       │   │   ├── macro_data_port.py
@@ -1855,11 +1809,9 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── base.py
 │       │   │   ├── docker_backend.py
-│       │   │   ├── local_backend.py
 │       │   │   ├── pty_bridge.py
 │       │   │   ├── pty_query_responder.py
-│       │   │   ├── win32_job.py
-│       │   │   └── worktree_manager.py
+│       │   │   └── win32_job.py
 │       │   ├── storage/
 │       │   │   ├── __init__.py
 │       │   │   ├── crypto_audit_ledger.py
@@ -1926,15 +1878,7 @@ Monika/
 │       │   │   │   │   ├── state_store.py
 │       │   │   │   │   ├── table_updaters.py
 │       │   │   │   │   └── ws_client.py
-│       │   │   │   ├── mixins/
-│       │   │   │   │   ├── __init__.py
-│       │   │   │   │   ├── actions.py
-│       │   │   │   │   ├── data_sync.py
-│       │   │   │   │   ├── navigation.py
-│       │   │   │   │   ├── plugins_benchmark.py
-│       │   │   │   │   └── websocket.py
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── base.py
 │       │   │   │   ├── constants.py
 │       │   │   │   ├── dashboard.py
 │       │   │   │   ├── entrypoints.py
@@ -2021,15 +1965,12 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── api.py
 │       │   │   ├── middleware.py
-│       │   │   ├── rbac.py
-│       │   │   └── ws_ticket.py
+│       │   │   └── rbac.py
 │       │   ├── gateway/
 │       │   │   ├── __init__.py
 │       │   │   ├── acp_server.py
 │       │   │   ├── agent_runtime.py
 │       │   │   ├── api_server.py
-│       │   │   ├── omnichannel_streamer.py
-│       │   │   ├── pairing.py
 │       │   │   ├── schemas.py
 │       │   │   ├── webhook_ingress.py
 │       │   │   └── webhook_normalizer.py
@@ -2060,11 +2001,6 @@ Monika/
 │       │   │   │   └── text_builders.py
 │       │   │   ├── handlers/
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── admin_commands.py
-│       │   │   │   ├── callback_handler.py
-│       │   │   │   ├── market_commands.py
-│       │   │   │   ├── media_handlers.py
-│       │   │   │   ├── system_commands.py
 │       │   │   │   └── trading_commands.py
 │       │   │   ├── __init__.py
 │       │   │   ├── base.py
@@ -2441,7 +2377,6 @@ Monika/
 │   │   │   ├── test_file_tool_catalog_integration.py
 │   │   │   ├── test_handlers_regression.py
 │   │   │   ├── test_interactive_question_and_goal.py
-│   │   │   ├── test_loop_guard.py
 │   │   │   ├── test_market_quote_tool.py
 │   │   │   ├── test_news_tools.py
 │   │   │   ├── test_ptc_and_sandboxes.py
@@ -2945,8 +2880,7 @@ Monika/
 │   │   └── test_session_plan.py
 │   ├── plugins/
 │   │   ├── test_plugin_lifecycle.py
-│   │   ├── test_plugin_manifest_and_loader.py
-│   │   └── test_reference_plugins.py
+│   │   └── test_plugin_manifest_and_loader.py
 │   ├── prompt_eval/
 │   │   ├── fixtures/
 │   │   │   └── smc_ict_fixtures.json
@@ -3035,7 +2969,6 @@ Monika/
 │   │   ├── test_strategy_synthesis_historical_sandbox.py
 │   │   ├── test_strategy_synthesis_scheduler.py
 │   │   ├── test_synthesis_hypothesis_lineage.py
-│   │   ├── test_task_plugin_lifecycle.py
 │   │   ├── test_trailing_stop_manager.py
 │   │   ├── test_trigger_checker.py
 │   │   ├── test_unified_cron_and_security.py
@@ -3607,4 +3540,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 341 | **Total Tracked Files**: 3236
+**Total Tracked Directories**: 332 | **Total Tracked Files**: 3178

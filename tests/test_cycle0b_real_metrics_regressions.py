@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from monika.interfaces.dashboard.api import _dependencies, app
 from monika.interfaces.dashboard.routes.trading_endpoints.market_data import get_db_session
 from monika.interfaces.telegram.formatters.text_builders import TelegramFormatterMixin
-from monika.interfaces.telegram.handlers.market_commands import TelegramMarketCommandsMixin
+from monika.interfaces.telegram.bot import TelegramBot as TelegramMarketCommandsMixin
 from monika.interfaces.telegram.message_formatter import convert_usd_to_idr, format_currency_dual
 from tests.conftest import create_mock_async_session
 
@@ -55,9 +55,11 @@ def test_market_candles_and_workspace_fail_closed_when_empty() -> None:
 
 
 def test_tui_dashboard_has_no_hardcoded_macro_placeholders() -> None:
-    """TUI DashboardApp and DataSyncMixin must never embed hardcoded rates like 5.25%, +0.23%, or 14.5 VIX."""
+    """TUI DashboardApp and TuiDataSyncController must never embed hardcoded rates like 5.25%, +0.23%, or 14.5 VIX."""
     dashboard_src = Path("D:/monika/src/monika/interfaces/cli/tui_app/dashboard.py").read_text(encoding="utf-8")
-    data_sync_src = Path("D:/monika/src/monika/interfaces/cli/tui_app/mixins/data_sync.py").read_text(encoding="utf-8")
+    data_sync_src = Path("D:/monika/src/monika/interfaces/cli/tui_app/controllers/data_sync.py").read_text(
+        encoding="utf-8"
+    )
 
     for forbidden in ("5.25% - 5.50%", "+0.23%", "50 / 100", "1.25%", "else 14.5", "else 50", 'current_value", 50'):
         assert forbidden not in dashboard_src, f"Hardcoded placeholder '{forbidden}' remains in dashboard.py"
