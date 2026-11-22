@@ -63,7 +63,6 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         if not tfm_cfg.get("enabled", True) or not tfm_cfg.get("expectancy_gate", {}).get("enabled", True):
             return True, "TimesFM expectancy gate disabled"
 
-        # Exempt D1/H4 swing strategies whose holding window > 48h from 24h H1 cone slicing
         _raw_pmeta = getattr(proposal, "metadata", None)
         p_meta: dict[str, Any] = _raw_pmeta if isinstance(_raw_pmeta, dict) else {}
         _raw_ptmeta = getattr(proposal, "_trade_meta", None)
@@ -75,15 +74,12 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             or (proposal.get("source_strategy_id") if isinstance(proposal, dict) else "")
             or ""
         ).strip()
-        raw_hold_h = (
-            p_meta.get("max_hold_hours") or p_tmeta.get("max_hold_hours") or getattr(proposal, "max_hold_hours", None)
+        swing_exempt = tuple(
+            tfm_cfg.get("expectancy_gate", {}).get("swing_exempt_strategies")
+            or ("connors_rsi2_equity", "metals_donchian_trend")
         )
-        try:
-            hold_h_val = float(raw_hold_h) if raw_hold_h is not None else 0.0
-        except TypeError, ValueError:
-            hold_h_val = 0.0
-        if hold_h_val > 48.0 or p_strat in ("connors_rsi2_equity", "metals_donchian_trend"):
-            return True, f"TimesFM H1 24h cone bypassed for swing strategy ({p_strat or f'hold={hold_h_val:.0f}h'})"
+        if p_strat and p_strat in swing_exempt:
+            return True, f"TimesFM H1 24h cone bypassed for swing strategy ({p_strat})"
 
         try:
             q: dict[str, Any] | None = None

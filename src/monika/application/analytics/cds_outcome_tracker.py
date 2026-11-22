@@ -6,15 +6,30 @@ Per research: validates SSVP effectiveness empirically.
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import datetime, timedelta
+from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import monika.core.primitives.clock as clock
+
 logger = logging.getLogger("TradingAgent.CDSOutcomeTracker")
 
 
-async def compute_cds_outcome_correlation(session: AsyncSession, days_back: int = 60) -> dict:
+def is_cds_trade_win(trade: object) -> bool:
+    """Canonical win definition shared between CDS tracker and calibrator."""
+    raw_pnl = getattr(trade, "pnl_pct", None)
+    if raw_pnl is not None:
+        return float(raw_pnl) > 0.0
+    return str(getattr(trade, "exit_reason", "") or "").lower() in ("tp_hit", "take_profit")
+
+
+async def compute_cds_outcome_correlation(
+    session: AsyncSession,
+    days_back: int = 60,
+    as_of: Optional[datetime] = None,
+) -> dict:
     """
     Analyze whether high CDS at analysis time correlates with poor trade outcomes.
 
@@ -24,7 +39,8 @@ async def compute_cds_outcome_correlation(session: AsyncSession, days_back: int 
     from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
     from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord
 
-    since = datetime.now(UTC) - timedelta(days=days_back)
+    eff_now = clock.ensure_utc(as_of) or clock.now()
+    since = eff_now - timedelta(days=days_back)
 
     records = (
         await session.execute(
@@ -32,6 +48,7 @@ async def compute_cds_outcome_correlation(session: AsyncSession, days_back: int 
             .join(PaperTradeRecord, AssetAnalysis.id == PaperTradeRecord.analysis_id)
             .where(PaperTradeRecord.status == "closed")
             .where(PaperTradeRecord.closed_at >= since)
+            .where(PaperTradeRecord.closed_at <= eff_now)
             .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
             .where(AssetAnalysis.ssvp_cds_score_at_analysis.isnot(None))
         )
@@ -46,7 +63,7 @@ async def compute_cds_outcome_correlation(session: AsyncSession, days_back: int 
 
     for analysis, trade in records:
         cds = analysis.ssvp_cds_score_at_analysis
-        is_win = (trade.pnl_pct or 0) > 0 or trade.exit_reason in ("tp_hit", "trailing_sl", "take_profit")
+        is_win = is_cds_trade_win(trade)
         pnl = trade.pnl_pct or 0
 
         entry = {"cds": cds, "is_win": is_win, "pnl": pnl, "symbol": analysis.symbol}
@@ -86,7 +103,7 @@ async def compute_cds_outcome_correlation(session: AsyncSession, days_back: int 
             if is_predictive
             else "CDS not yet predictive — needs more data or threshold calibration"
         ),
-        "generated_at": datetime.now(UTC).isoformat(),
+        "generated_at": eff_now.isoformat(),
     }
 
     logger.info(
@@ -99,14 +116,17 @@ async def compute_cds_outcome_correlation(session: AsyncSession, days_back: int 
 
 
 async def auto_calibrate_cds_threshold(
-    session: AsyncSession, current_threshold: float = 0.30, min_trades: int = 30
+    session: AsyncSession,
+    current_threshold: float = 0.30,
+    min_trades: int = 30,
+    as_of: Optional[datetime] = None,
 ) -> tuple[float, str]:
     """
     Auto-calibrate CDS threshold based on empirical outcome correlation.
 
     Returns: (recommended_threshold, explanation)
     """
-    correlation = await compute_cds_outcome_correlation(session)
+    correlation = await compute_cds_outcome_correlation(session, as_of=as_of)
 
     if correlation.get("status") == "insufficient_data":
         return current_threshold, f"Insufficient data ({correlation.get('count', 0)}/{min_trades} trades)"

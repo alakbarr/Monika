@@ -40,17 +40,17 @@ class OrderFlowService:
         as_of: Optional[Any] = None,
     ) -> OrderFlowSnapshot:
         """Compute OrderFlowSnapshot from live DOM L2 if supported, else DB/in-memory Lee-Ready CVD."""
+        import monika.core.primitives.clock as clock
+
+        eff_as_of = clock.ensure_utc(as_of) or clock.now()
         if mt5_client is not None:
             adapter = Mt5OrderFlowAdapter(mt5_client=mt5_client)
             books = await adapter.fetch_dom_books(symbol)
             if books:
-                return OrderFlowEngine.compute_dom_l2_snapshot(symbol, books)
+                return OrderFlowEngine.compute_dom_l2_snapshot(symbol, books, as_of=eff_as_of)
 
         if df is None and session is not None:
             try:
-                import monika.core.primitives.clock as clock
-
-                eff_as_of = as_of or clock.now()
                 res = await session.execute(
                     select(PriceOHLCV)
                     .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
@@ -70,7 +70,7 @@ class OrderFlowService:
             except Exception as exc:
                 logger.debug("Failed querying PriceOHLCV fallback for %s order flow: %s", symbol, exc)
 
-        return OrderFlowEngine.compute_tick_rule_cvd(symbol=symbol, df=df, lookback=lookback)
+        return OrderFlowEngine.compute_tick_rule_cvd(symbol=symbol, df=df, lookback=lookback, as_of=eff_as_of)
 
     @staticmethod
     async def fetch_latest_order_flow(session: Any, symbol: str, as_of: Optional[Any] = None) -> OrderFlowSnapshot:

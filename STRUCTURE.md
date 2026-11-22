@@ -1477,6 +1477,7 @@ Monika/
 │       ├── infrastructure/
 │       │   ├── auth/
 │       │   │   ├── __init__.py
+│       │   │   ├── acp_server.py
 │       │   │   ├── antigravity_bridge.py
 │       │   │   ├── codex_device_flow.py
 │       │   │   └── oauth_store.py
@@ -1505,6 +1506,7 @@ Monika/
 │       │   │   ├── mt5_client.py
 │       │   │   ├── mt5_compat.py
 │       │   │   ├── mt5_order_flow_adapter.py
+│       │   │   ├── mt5_rpc_bridge.py
 │       │   │   └── rate_throttler.py
 │       │   ├── browser/
 │       │   │   ├── __init__.py
@@ -1750,6 +1752,7 @@ Monika/
 │       │   │   │   ├── in_process.py
 │       │   │   │   ├── quantiles.py
 │       │   │   │   ├── repository.py
+│       │   │   │   ├── server.py
 │       │   │   │   └── sidecar.py
 │       │   │   ├── __init__.py
 │       │   │   └── timesfm_engine.py
@@ -3600,4 +3603,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 341 | **Total Tracked Files**: 3229
+**Total Tracked Directories**: 341 | **Total Tracked Files**: 3232

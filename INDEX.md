@@ -537,6 +537,7 @@
   - `class PaperGraduationThresholds`: Single source of truth for FR-5.3 paper-to-live graduation requirements.
 - **Top-Level Functions**:
   - `resolve_config_path() -> str`: Resolve the active settings YAML path respecting ProfileManager before canonical config/.
+  - `save_lkg_good_backup(path: str, raw_content: str | None) -> None`: Atomically update `<path>.good` ONLY during explicit config writes after validation passes.
   - `get_paper_trading_config(settings: dict[str, Any] | None) -> dict[str, Any]`: Extract and normalize paper_trading configuration safely whether specified
   - `get_paper_graduation_thresholds(settings: dict[str, Any] | None) -> PaperGraduationThresholds`: Resolve canonical paper graduation thresholds (trades + win rate) from settings.
   - `validate_config(settings: dict[str, Any]) -> TradingAgentConfig`: Validate settings dict against TradingAgentConfig schema and return strongly-typed model.
@@ -1616,7 +1617,7 @@
 - **Classes**:
   - `class SizingCalculator`: Helper for sizing validations, pip values, and price drift checks.
     - `validate_price_drift(current_market_price: float, reference_price: float, max_drift_pct: float) -> Tuple[bool, float]` - *Validates if current market price has drifted beyond max_drift_pct*
-    - `compute_slippage_pips(expected_price: float, executed_price: float, pip_size: Optional[float], ...) -> float` - *Computes slippage in pips between expected entry and filled price.*
+    - `compute_slippage_pips(expected_price: float, executed_price: float, pip_size: Optional[float], ...) -> float` - *Computes slippage in pips between expected entry and filled price using Decimal ROUND_DOWN.*
 
 #### `state_machine.py` - *Order State Machine Transition Engine.*
 - **Path**: [`src/monika/domain/execution/state_machine.py`](src/monika/domain/execution/state_machine.py)
@@ -1665,7 +1666,7 @@
 #### `chart_patterns.py` - *Geometric and Classical Chart Pattern Detection Engine.*
 - **Path**: [`src/monika/domain/indicators/chart_patterns.py`](src/monika/domain/indicators/chart_patterns.py)
 - **Top-Level Functions**:
-  - `find_swing_pivots(highs: np.ndarray, lows: np.ndarray, order: int) -> List[Dict[str, Any]]`: Identifies alternating swing highs and swing lows using a local rolling window.
+  - `find_swing_pivots(highs: np.ndarray, lows: np.ndarray, order: int, ...) -> List[Dict[str, Any]]`: Identifies alternating swing highs and swing lows using a local rolling window.
   - `detect_double_tops_bottoms(pivots: List[Dict[str, Any]], tolerance: float) -> List[Dict[str, Any]]`: Detects Double Top and Double Bottom patterns.
   - `detect_head_and_shoulders(pivots: List[Dict[str, Any]], tolerance: float) -> List[Dict[str, Any]]`: Detects Head and Shoulders (Bearish) and Inverse H&S (Bullish) patterns.
   - `detect_harmonic_patterns(pivots: List[Dict[str, Any]], tolerance: float) -> List[Dict[str, Any]]`: Detects 5-point XABCD Harmonic Patterns (Gartley, Bat, Butterfly, Crab).
@@ -1729,8 +1730,8 @@
   - `class OrderFlowSnapshot`: Snapshot data representing order flow and liquidity metrics for a symbol.
     - `to_dict() -> Dict[str, Any]`
   - `class OrderFlowEngine`: Pure quantitative computation for L2 DOM imbalance and Lee-Ready Tick Rule CVD.
-    - `compute_dom_l2_snapshot(symbol: str, books: Sequence[Any]) -> OrderFlowSnapshot` - *Compute pure mathematical Order Book Imbalance from broker L2 book rows.*
-    - `compute_tick_rule_cvd(symbol: str, df: Any, lookback: int) -> OrderFlowSnapshot` - *Compute Lee-Ready Tick Rule CVD and VPIN directly from in-memory OHLCV data (fail closed on zero/missing volume).*
+    - `compute_dom_l2_snapshot(symbol: str, books: Sequence[Any], as_of: Optional[datetime]) -> OrderFlowSnapshot` - *Compute pure mathematical Order Book Imbalance from broker L2 book rows.*
+    - `compute_tick_rule_cvd(symbol: str, df: Any, lookback: int, ...) -> OrderFlowSnapshot` - *Compute Lee-Ready Tick Rule CVD and VPIN directly from in-memory OHLCV data (fail closed on zero/missing volume).*
 
 #### `polars_indicators.py` - *High-Performance Polars-Native Indicator Calculations (SSOT Numerical Fallbacks).*
 - **Path**: [`src/monika/domain/indicators/polars_indicators.py`](src/monika/domain/indicators/polars_indicators.py)
@@ -1754,7 +1755,7 @@
     - `state() -> RegimeState`
     - `last_density() -> float`
     - `last_updated_at() -> Optional[datetime]`
-    - `is_stale(now: Optional[datetime], max_age_seconds: float) -> bool` - *Return True when regime detector has no recent valid observation.*
+    - `is_stale(now: Optional[datetime], max_age_seconds: float) -> bool` - *Return True when regime detector has no recent valid observation or explicit `now` is absent.*
     - `compute_edge_density(returns_matrix: pd.DataFrame) -> float` - *Compute proportion of unique asset pairs with directional positive*
     - `update(returns_matrix: pd.DataFrame, as_of: Optional[datetime]) -> RegimeState` - *Update regime state from returns matrix via Schmitt trigger.*
     - `get_instance() -> 'SchmittRegimeDetector'`
@@ -4206,6 +4207,7 @@
     - `get_instance() -> ApprovalHub`
     - `reset_instance() -> None`
     - `__init__(default_ttl: float)`
+    - `bind_mandate_repository(repo: Any) -> None` - *Attach persistence repository so mandate issue/revoke survives restarts.*
     - `register_listener(listener: Callable[[str, dict[str, Any]], Awaitable[None]]) -> None` - *Registers a cross-surface listener callback.*
     - `create_request(request_id: str, symbol: str, action: str, ...) -> ApprovalRequest` - *Creates and registers a cross-surface trade confirmation or intervention request.*
     - `request_approval(action_type: str, level: int, description: str, ...) -> ApprovalRequest` - *Creates a new approval request. For Level 0 and 1, automatically approves.*
@@ -8905,8 +8907,9 @@
 #### `cds_outcome_tracker.py` - *CDS-Outcome Correlation Tracker*
 - **Path**: [`src/monika/application/analytics/cds_outcome_tracker.py`](src/monika/application/analytics/cds_outcome_tracker.py)
 - **Top-Level Functions**:
-  - `async compute_cds_outcome_correlation(session: AsyncSession, days_back: int) -> dict`: Analyze whether high CDS at analysis time correlates with poor trade outcomes.
-  - `async auto_calibrate_cds_threshold(session: AsyncSession, current_threshold: float, min_trades: int) -> tuple[float, str]`: Auto-calibrate CDS threshold based on empirical outcome correlation.
+  - `is_cds_trade_win(trade: object) -> bool`: Canonical win definition shared between CDS tracker and calibrator.
+  - `async compute_cds_outcome_correlation(session: AsyncSession, days_back: int, as_of: Optional[datetime]) -> dict`: Analyze whether high CDS at analysis time correlates with poor trade outcomes.
+  - `async auto_calibrate_cds_threshold(session: AsyncSession, current_threshold: float, min_trades: int, ...) -> tuple[float, str]`: Auto-calibrate CDS threshold based on empirical outcome correlation.
 
 #### `chart_generator.py` - *Generator Grafik Candlestick Headless (PNG) menggunakan mplfinance.*
 - **Path**: [`src/monika/application/analytics/chart_generator.py`](src/monika/application/analytics/chart_generator.py)
@@ -8934,9 +8937,9 @@
 #### `paper_suspension.py` - *Symbol Suspension & Streak Policy Engine for Paper Trading.*
 - **Path**: [`src/monika/application/analytics/paper_suspension.py`](src/monika/application/analytics/paper_suspension.py)
 - **Top-Level Functions**:
-  - `async get_suspended_symbols(session: AsyncSession) -> list[str]`: Return list of symbols currently suspended due to poor performance
+  - `async get_suspended_symbols(session: AsyncSession) -> list[str]`: Return list of symbols currently suspended due to poor performance (fail-closed on corruption).
   - `async check_and_suspend_poor_performers(session: AsyncSession, settings: dict) -> list[str]`: Auto-suspend symbols with consecutive losses.
-  - `async suspend_symbol(session: AsyncSession, symbol: str, duration_hours: float, ...) -> dict`: Suspend trading untuk simbol tertentu secara manual dengan durasi waktu.
+  - `async suspend_symbol(session: AsyncSession, symbol: str, duration_hours: float, ...) -> dict`: Suspend trading untuk simbol (dan optional strategy_id) dengan durasi waktu.
   - `async unsuspend_symbol(session: AsyncSession, symbol: str) -> bool`: Buka suspensi untuk simbol tertentu.
   - `async unsuspend_all(session: AsyncSession) -> list[str]`: Buka suspensi untuk semua simbol.
   - `async get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`: Mengambil status streak loss dan suspensi untuk simbol tertentu.
@@ -8960,7 +8963,7 @@
     - `async check_and_alert_winrate(session: AsyncSession, settings: dict, min_trades: int) -> None` - *Kirim alert jika win rate jatuh di bawah batas minimum (breakeven).*
     - `async should_regenerate_performance_notes(session: AsyncSession) -> tuple[bool, str]` - *Returns (should_regenerate: bool, reason: str).*
     - `async check_recent_streak(session: AsyncSession, lookback: int) -> dict` - *Deteksi losing streak mendadak.*
-    - `async simulate_equity_curve(session: AsyncSession, starting_equity: float) -> dict` - *Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth.*
+    - `async simulate_equity_curve(session: AsyncSession, starting_equity: float, as_of: datetime | None) -> dict` - *Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth.*
 
 #### `performance_reviewer.py` - *Performance Reviewer — Peninjau performa trading mingguan.*
 - **Path**: [`src/monika/application/analytics/performance_reviewer.py`](src/monika/application/analytics/performance_reviewer.py)
@@ -9429,7 +9432,7 @@
 #### `cds_threshold_calibrator.py` - *CDS Threshold Calibrator*
 - **Path**: [`src/monika/application/calibration/cds_threshold_calibrator.py`](src/monika/application/calibration/cds_threshold_calibrator.py)
 - **Top-Level Functions**:
-  - `async run_calibration_if_due(session: AsyncSession, settings: dict) -> dict`: Run CDS threshold calibration if enough data and time have passed.
+  - `async run_calibration_if_due(session: AsyncSession, settings: dict, as_of: Optional[datetime]) -> dict`: Run CDS threshold calibration if enough data and time have passed.
 
 #### `confidence_calibrator.py`
 - **Path**: [`src/monika/application/calibration/confidence_calibrator.py`](src/monika/application/calibration/confidence_calibrator.py)
@@ -11541,6 +11544,32 @@
 - **Top-Level Functions**:
   - `detect_subscription_provider_flags(env: dict[str, str] | None) -> dict[str, bool]`: Probe OAuth stores and CLI credential files for subscription-backed LLM providers.
 
+#### `acp_server.py` - *Hardened Local OpenAI-Compatible HTTP -> Official Antigravity ACP Bridge.*
+- **Path**: [`src/monika/infrastructure/auth/acp_server.py`](src/monika/infrastructure/auth/acp_server.py)
+- **Classes**:
+  - `class BridgeUpstreamError(Exception)`: Normalized bridge failure mapped directly to fail-closed HTTP codes.
+  - `class ACPTurnResult`: Completed ACP turn result.
+  - `class BridgeState`: Mutable coordinator state for bounded concurrency, pacing, cooldowns, and health latch.
+  - `class AntigravityACPWorker`: Persistent stdio JSON-RPC 2.0 ACP worker wrapping `agy acp --sandbox --stdio --process-per-session`.
+    - `__init__(state: BridgeState, max_requests: int) -> None`
+    - `ensure_ready(probe_auth: bool) -> dict[str, Any]` - *Start/initialize persistent worker if needed and probe zero-token auth metadata.*
+    - `active_turns_count() -> int`
+    - `probe_auth_session() -> dict[str, Any]` - *Execute a zero-inference `session/new -> session/close` to verify auth & tier.*
+    - `recycle_if_epoch(expected_epoch: int) -> None`
+    - `shutdown() -> None`
+    - `run_turn(model_id: str, prompt_blocks: list[dict[str, Any]], timeout_sec: float, ...) -> ACPTurnResult` - *Execute a strictly stateless concurrent-safe ACP turn:*
+  - `class AntigravityBridgeHandler(BaseHTTPRequestHandler)`: Thread-safe OpenAI-compatible HTTP handler backed by persistent `AntigravityACPWorker`.
+    - `log_message(format: str) -> None`
+    - `do_GET() -> None`
+    - `do_POST() -> None`
+- **Top-Level Functions**:
+  - `resolve_model_with_effort(model: str, body: dict[str, Any] | None) -> tuple[str, str]`: Resolve client model identifier + reasoning_effort into a valid `agy` ACP modelId.
+  - `build_clean_agy_env() -> dict[str, str]`: Construct a strict allowlist environment for `agy.exe` with zero Monika secrets.
+  - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
+  - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
+  - `write_bridge_token(sandbox_dir: Path) -> str`: Generate and persist a per-boot random bearer token in the isolated sandbox directory.
+  - `main() -> int`: Start the hardened Antigravity ACP HTTP bridge on loopback only.
+
 #### `antigravity_bridge.py` - *Antigravity Official ACP Bridge Management for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/auth/antigravity_bridge.py`](src/monika/infrastructure/auth/antigravity_bridge.py)
 - **Top-Level Functions**:
@@ -11792,6 +11821,22 @@
     - `__init__(mt5_client: Any, timeout_seconds: float) -> None`
     - `async check_dom_support(symbol: str) -> bool` - *Subscribe and check if broker exposes DOM Level-2 book for symbol.*
     - `async fetch_dom_books(symbol: str) -> Optional[Sequence[Any]]` - *Fetch current L2 DOM entries for symbol with strict timeout, returning None on unavailability.*
+
+#### `mt5_rpc_bridge.py` - *Dedicated authenticated MT5 RPC bridge replacing unauthenticated ``rpyc_classic``.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5_rpc_bridge.py`](src/monika/infrastructure/brokers/mt5_rpc_bridge.py)
+- **Classes**:
+  - `class MT5RpcAuthError(ConnectionError)`: Raised when MT5 RPC authentication/TLS configuration or verification fails.
+  - `class MT5AuthenticatedRpcServer(socketserver.ThreadingMixIn, socketserver.TCPServer)`: Thread-safe authenticated TCP/mTLS RPC server wrapping a MetaTrader5 module.
+    - `__init__(server_address: tuple[str, int], mt5_module: Any) -> None`
+    - `get_request() -> tuple[socket.socket, Any]`
+    - `shutdown() -> None`
+  - `class MT5AuthenticatedRpcClient`: Fail-closed RPC client proxy exposing only ALLOWED_MT5_METHODS.
+    - `__init__(host: str, port: int) -> None`
+    - `connect() -> None`
+    - `call(method: str) -> Any`
+    - `close() -> None`
+- **Top-Level Functions**:
+  - `main() -> int`
 
 #### `rate_throttler.py` - *Order Rate Throttler (Leaky-Bucket / Sliding-Window Limiter).*
 - **Path**: [`src/monika/infrastructure/brokers/rate_throttler.py`](src/monika/infrastructure/brokers/rate_throttler.py)
@@ -14065,6 +14110,18 @@
   - `async get_baseline_atr(session: AsyncSession, symbol: str, timeframe: str, ...) -> float`: Fetch latest ATR_14 indicator for volatility expansion normalization.
   - `async save_neural_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast`: Persist neural TimesFM quantile projection to database (fail closed against fallback data).
   - `async fetch_latest_neural_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]`: Retrieve latest non-stale neural TimesFM forecast respecting point-in-time as_of cutoff.
+
+#### `server.py` - *Isolated TimesFM 3.0 FastAPI sidecar keeping PyTorch/weights outside main daemon.*
+- **Path**: [`src/monika/infrastructure/ml/timesfm/server.py`](src/monika/infrastructure/ml/timesfm/server.py)
+- **Classes**:
+  - `class PredictRequest(BaseModel)`
+  - `class PredictResponse(BaseModel)`
+- **Top-Level Functions**:
+  - `init_timesfm_model(model_id: str, device: str) -> Any`
+  - `health() -> Dict[str, Any]`
+  - `predict(req: PredictRequest) -> PredictResponse`
+  - `parent_watchdog(parent_pid: int, stop_event: threading.Event, server: Optional[_StoppableServer], ...) -> None`: Signal graceful uvicorn server shutdown if parent process exits.
+  - `main() -> int`
 
 #### `sidecar.py` - *TimesFM 3.0 out-of-process sidecar lifecycle, token management, and HTTP client.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/sidecar.py`](src/monika/infrastructure/ml/timesfm/sidecar.py)

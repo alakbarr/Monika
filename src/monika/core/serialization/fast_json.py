@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 import json
+import math
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
 from uuid import UUID
@@ -17,6 +18,19 @@ except ImportError:
     orjson = None
 
 JSONDecodeError = json.JSONDecodeError
+
+
+def _normalize_json_value(val: Any) -> Any:
+    """Normalize non-finite floats to None for parity with orjson null serialization."""
+    if isinstance(val, float):
+        return val if math.isfinite(val) else None
+    if isinstance(val, dict):
+        return {k: _normalize_json_value(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_normalize_json_value(v) for v in val]
+    if isinstance(val, tuple):
+        return [_normalize_json_value(v) for v in val]
+    return val
 
 
 def is_orjson_available() -> bool:
@@ -40,8 +54,6 @@ def default_serializer(obj: Any) -> Any:
         return obj.to_dict()
     if hasattr(obj, "dict") and callable(obj.dict):
         return obj.dict()
-    if hasattr(obj, "__dict__"):
-        return obj.__dict__
     raise TypeError(f"Type {type(obj)} not serializable")
 
 
@@ -71,7 +83,8 @@ def dumps_bytes(
             # Fall back to stdlib json if edge case unsupported by orjson occurs
             pass
 
-    return json.dumps(obj, default=default, sort_keys=sort_keys, indent=indent, allow_nan=False).encode("utf-8")
+    sanitized = _normalize_json_value(obj)
+    return json.dumps(sanitized, default=default, sort_keys=sort_keys, indent=indent, allow_nan=False).encode("utf-8")
 
 
 def dumps(

@@ -8,11 +8,15 @@ If CDS is not predictive, a flag is raised for manual review.
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import datetime, timedelta
+from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import monika.core.primitives.clock as clock
+from monika.application.analytics.cds_outcome_tracker import is_cds_trade_win
+from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, SystemConfig
 
 logger = logging.getLogger("TradingAgent.CDSThresholdCalibrator")
@@ -22,31 +26,34 @@ CALIBRATION_INTERVAL_HOURS = 24
 CALIBRATION_KEY = "cds_threshold_calibration"
 
 
-async def run_calibration_if_due(session: AsyncSession, settings: dict) -> dict:
+async def run_calibration_if_due(
+    session: AsyncSession,
+    settings: dict,
+    as_of: Optional[datetime] = None,
+) -> dict:
     """
     Run CDS threshold calibration if enough data and time have passed.
     Returns calibration result dict.
     """
+    eff_now = clock.ensure_utc(as_of) or clock.now()
     # Check if calibration is due
     cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == CALIBRATION_KEY))).scalar_one_or_none()
 
     if cfg and cfg.value:
         try:
             data = json.loads(cfg.value)
-            last_run = datetime.fromisoformat(data.get("last_run", "2020-01-01"))
-            if last_run.tzinfo is None:
-                last_run = last_run.replace(tzinfo=UTC)
-            hours_since = (datetime.now(UTC) - last_run).total_seconds() / 3600
+            last_run = clock.ensure_utc(datetime.fromisoformat(data.get("last_run", "2020-01-01")))
+            hours_since = (eff_now - last_run).total_seconds() / 3600 if last_run else float("inf")
             if hours_since < CALIBRATION_INTERVAL_HOURS:
                 return {"status": "skipped", "reason": f"Last calibration {hours_since:.1f}h ago"}
         except Exception:
             pass
 
     # Run calibration
-    result = await _compute_cds_calibration(session, settings)
+    result = await _compute_cds_calibration(session, settings, as_of=eff_now)
 
     # Save result
-    save_data = {"last_run": datetime.now(UTC).isoformat(), "result": result}
+    save_data = {"last_run": eff_now.isoformat(), "result": result}
     if cfg:
         cfg.value = json.dumps(save_data)
     else:
@@ -66,14 +73,19 @@ async def run_calibration_if_due(session: AsyncSession, settings: dict) -> dict:
     return result
 
 
-async def _compute_cds_calibration(session: AsyncSession, settings: dict) -> dict:
+async def _compute_cds_calibration(
+    session: AsyncSession,
+    settings: dict,
+    as_of: Optional[datetime] = None,
+) -> dict:
     """
     Core calibration logic.
 
     Analyzes relationship between CDS at time of analysis and trade outcomes.
     Adjusts thresholds if CDS is strongly predictive.
     """
-    since = datetime.now(UTC) - timedelta(days=60)
+    eff_now = clock.ensure_utc(as_of) or clock.now()
+    since = eff_now - timedelta(days=60)
 
     records = (
         await session.execute(
@@ -81,7 +93,8 @@ async def _compute_cds_calibration(session: AsyncSession, settings: dict) -> dic
             .outerjoin(PaperTradeRecord, AssetAnalysis.id == PaperTradeRecord.analysis_id)
             .where(PaperTradeRecord.status == "closed")
             .where(PaperTradeRecord.closed_at >= since)
-            .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
+            .where(PaperTradeRecord.closed_at <= eff_now)
+            .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
             .where(AssetAnalysis.ssvp_cds_score_at_analysis.isnot(None))
         )
     ).all()
@@ -99,7 +112,7 @@ async def _compute_cds_calibration(session: AsyncSession, settings: dict) -> dic
 
     for analysis, trade in records:
         cds = analysis.ssvp_cds_score_at_analysis
-        is_win = trade.exit_reason == "tp_hit"
+        is_win = is_cds_trade_win(trade)
 
         for bucket_name, bucket in buckets.items():
             in_bucket = (
@@ -179,7 +192,7 @@ async def _compute_cds_calibration(session: AsyncSession, settings: dict) -> dic
         "current_thresholds": current_thresholds,
         "new_thresholds": new_thresholds,
         "recommendations": recommendations,
-        "computed_at": datetime.now(UTC).isoformat(),
+        "computed_at": eff_now.isoformat(),
     }
 
     if recommendations:

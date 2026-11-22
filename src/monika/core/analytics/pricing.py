@@ -327,8 +327,6 @@ FREE_TIER_MODELS = {
     "lfm-2.5-2.6b:free",
     "liquid/lfm-2.5-2.6b:free",
     # Groq Developer Free Tier
-    "groq-compound",
-    "groq-compound-mini",
     "groq-gpt-oss-120b",
     "groq-gpt-oss-20b",
     "qwen3.6-27b",

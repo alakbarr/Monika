@@ -8,6 +8,7 @@ Drawdown, portfolio heat, correlation exposure, and copula tail risk checks for 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from datetime import datetime, timedelta, timezone, UTC
@@ -67,10 +68,11 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             default_cap = family_defaults.get(factor_family, limit_val.get("default", 3))
             max_family_limit = int(limit_val.get(factor_family, default_cap))
         elif limit_val is not None:
+            scalar_cap = int(limit_val)
             if factor_family in family_defaults:
-                max_family_limit = int(family_defaults[factor_family])
+                max_family_limit = min(int(family_defaults[factor_family]), scalar_cap)
             else:
-                max_family_limit = int(limit_val)
+                max_family_limit = scalar_cap
         else:
             max_family_limit = int(family_defaults.get(factor_family, 3))
 
@@ -171,6 +173,8 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             total_live_profit = sum(float(v or 0.0) for v in live_pnls)
             weekly_pnl = (total_live_profit / eff_equity) * 100.0
 
+        if weekly_pnl is None or not math.isfinite(weekly_pnl):
+            return False, "Weekly drawdown unverifiable: non-finite PnL (fail-closed)"
         if weekly_pnl <= -max_weekly:
             return False, f"Weekly loss {weekly_pnl:.2f}% >= limit {max_weekly}%"
         return True, f"weekly_pnl={weekly_pnl:.2f}%/{-max_weekly}%"
@@ -242,7 +246,8 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 last_bar = paper.get("last_db_price")
                 if last_bar is None and self._mt5 is not None and hasattr(self._mt5, "get_current_price"):
                     try:
-                        q_px = await self._mt5.get_current_price(paper["symbol"])
+                        async with asyncio.timeout(5.0):
+                            q_px = await self._mt5.get_current_price(paper["symbol"])
                         if isinstance(q_px, dict):
                             px_val = float(q_px.get("bid") or q_px.get("last") or q_px.get("ask") or 0.0)
                             if px_val > 0:
@@ -296,13 +301,19 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             unrealized_pnl = 0.0
             if self._mt5 is not None:
                 try:
-                    positions = await self._mt5.get_open_positions()
+                    async with asyncio.timeout(5.0):
+                        positions = await self._mt5.get_open_positions()
                     if positions is None:
                         return (
                             False,
                             "Daily drawdown unverifiable: MT5 returned None for open positions (fail-closed)",
                         )
                     unrealized_pnl = sum(float(p.get("profit", 0.0)) for p in positions)
+                    if not math.isfinite(unrealized_pnl):
+                        return (
+                            False,
+                            "Daily drawdown unverifiable: MT5 open position profit is non-finite (fail-closed)",
+                        )
                 except Exception as e:
                     logger.error(f"Failed to fetch MT5 positions for unrealized PnL: {e}")
                     return (
@@ -317,8 +328,12 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         # We track Daily Drawdown as the net daily PnL (realized + unrealized).
         # A true daily loss limit is based on the starting equity of the day.
+        if not math.isfinite(realized_pnl) or not math.isfinite(unrealized_pnl):
+            return False, "Daily drawdown unverifiable: non-finite realized or unrealized PnL (fail-closed)"
         total_daily_pnl = realized_pnl + unrealized_pnl
         drawdown_pct = (abs(total_daily_pnl) / eff_equity * 100) if total_daily_pnl < 0 else 0.0
+        if not math.isfinite(drawdown_pct):
+            return False, "Daily drawdown unverifiable: non-finite drawdown percentage (fail-closed)"
 
         # We also enforce that unrealized loss on its own cannot exceed the limit.
         if unrealized_pnl < 0:
@@ -526,7 +541,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
                 normalized_exposure = pos_unit * volatility_multiplier
 
-                same_dir = direction == pos_dir
+                same_dir = direction.strip().lower() == pos_dir.strip().lower()
                 actual_direction_factor = 1 if (corr > 0 and same_dir) or (corr < 0 and not same_dir) else -0.5
                 correlated_exposure += abs(corr) * normalized_exposure * max(0, actual_direction_factor)
 
@@ -656,6 +671,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                     pos_vol = cand
                     break
             pos_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "buy")
+            pos_dir_norm = str(pos_dir).strip().lower()
 
             if pos_entry is None or pos_vol is None:
                 return False, (
@@ -675,17 +691,16 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             pos_sym_str = str(pos_sym)
 
             # Hitung risiko aktual posisi terbuka
-            if pos_sl and float(pos_sl) > 0:
+            if pos_sl and math.isfinite(float(pos_sl)) and float(pos_sl) > 0:
                 d_entry = Decimal(str(pos_entry))
                 d_sl = Decimal(str(pos_sl))
                 d_sl_distance = abs(d_entry - d_sl)
-                sl_distance = float(d_sl_distance)
 
                 # Check breakeven (SL past/at entry)
-                if pos_dir == "buy" and pos_sl >= pos_entry:
+                if pos_dir_norm == "buy" and float(pos_sl) >= pos_entry_f:
                     heat_this_position = 0.0
                     position_details.append(f"{pos_sym_str}: $0 (breakeven)")
-                elif pos_dir == "sell" and pos_sl <= pos_entry:
+                elif pos_dir_norm == "sell" and float(pos_sl) <= pos_entry_f:
                     heat_this_position = 0.0
                     position_details.append(f"{pos_sym_str}: $0 (breakeven)")
                 else:
@@ -721,8 +736,15 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             current_heat_usd += heat_this_position
 
         proposed_heat_usd = proposed_sizing.risk_amount_usd
-        total_heat_usd = current_heat_usd + proposed_heat_usd
+        if proposed_heat_usd is None or not math.isfinite(float(proposed_heat_usd)) or float(proposed_heat_usd) < 0:
+            return (
+                False,
+                f"Portfolio heat unverifiable: invalid proposed risk_amount_usd={proposed_heat_usd!r} (fail-closed)",
+            )
+        total_heat_usd = current_heat_usd + float(proposed_heat_usd)
         total_heat_pct = (total_heat_usd / eff_equity * 100) if eff_equity > 0 else 0.0
+        if not math.isfinite(total_heat_pct):
+            return False, "Portfolio heat unverifiable: non-finite total portfolio heat percentage (fail-closed)"
 
         if total_heat_pct > max_heat_pct:
             return False, (

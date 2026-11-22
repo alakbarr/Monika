@@ -191,6 +191,7 @@ class BoundedMandate:
             "max_leverage": float(self.max_leverage),
             "issued_at": round(float(self.issued_at), 3),
             "expires_at": round(float(self.expires_at), 3),
+            "status": str(self.status),
             "nonce": str(self.nonce),
             "key_id": str(self.key_id),
         }
@@ -292,6 +293,25 @@ class ApprovalHub:
         self._listeners: list[Callable[[str, dict[str, Any]], Awaitable[None]]] = []
         self._steer_history: deque[dict[str, Any]] = deque(maxlen=self.max_steer_history)
         self._state_lock = threading.RLock()
+        self._mandate_repo: Any | None = None
+        self._persist_tasks: set[asyncio.Task[Any]] = set()
+
+    def bind_mandate_repository(self, repo: Any) -> None:
+        """Attach persistence repository so mandate issue/revoke survives restarts."""
+        with self._state_lock:
+            self._mandate_repo = repo
+
+    def _schedule_mandate_persist(self) -> None:
+        repo = self._mandate_repo
+        if repo is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self.persist_mandate_state(repo))
+        self._persist_tasks.add(task)
+        task.add_done_callback(self._persist_tasks.discard)
 
     def _effective_secrets(self, secret_override: str | bytes | None = None) -> tuple[bytes, bytes | None, str]:
         if secret_override is not None:
@@ -908,6 +928,7 @@ class ApprovalHub:
             self._mandates[mandate_id] = mandate
             self._active_mandate_id = mandate_id
             self._store_load_failed = False
+        self._schedule_mandate_persist()
 
         logger.info(
             "[ApprovalHub] Issued Bounded Mandate '%s' by %s (symbols=%s, max_risk=%.2f%%, TTL=%.1fd, sig=%s).",
@@ -979,9 +1000,14 @@ class ApprovalHub:
             if not mandate.verify_integrity(secret if secret is not None else sec):
                 return False, f"Operator mandate '{target_id}' cryptographic integrity check failed."
 
+            if mandate.status != "active":
+                return False, f"Operator mandate '{target_id}' status is '{mandate.status}', not active."
+
             check_time = as_of if as_of is not None else time.time()
             if check_time >= mandate.expires_at:
                 mandate.status = "expired"
+                mandate.signature = mandate.compute_signature(sec)
+                self._schedule_mandate_persist()
                 return False, (
                     f"Operator mandate '{target_id}' expired (30-day TTL exceeded). Re-authorization required."
                 )
@@ -1032,6 +1058,7 @@ class ApprovalHub:
                 return False, f"Mandate '{mandate_id}' not found."
 
             mandate.status = "revoked"
+            mandate.signature = mandate.compute_signature(sec)
             self._revoked_mandate_ids.add(mandate_id)
             self._revoked_meta[mandate_id] = {
                 "revoked_by": operator,
@@ -1041,6 +1068,7 @@ class ApprovalHub:
             self._revocation_mac = self._compute_revocation_mac(self._revoked_mandate_ids, sec)
             if self._active_mandate_id == mandate_id:
                 self._active_mandate_id = None
+        self._schedule_mandate_persist()
 
         logger.warning("[ApprovalHub] Mandate '%s' revoked by %s: %s", mandate_id, operator, reason)
         return True, f"Mandate '{mandate_id}' successfully revoked."
@@ -1058,7 +1086,11 @@ class ApprovalHub:
             if mandate.status == "revoked":
                 return None
             if now >= mandate.expires_at:
-                mandate.status = "expired"
+                if mandate.status != "expired":
+                    mandate.status = "expired"
+                    sec, _, _ = self._effective_secrets()
+                    mandate.signature = mandate.compute_signature(sec)
+                    self._schedule_mandate_persist()
                 return None
             return mandate
 
@@ -1066,11 +1098,14 @@ class ApprovalHub:
         """Lists all registered mandates with dynamically evaluated expiry status."""
         now = time.time()
         with self._state_lock:
+            sec, _, _ = self._effective_secrets()
             for m in self._mandates.values():
-                if m.mandate_id in self._revoked_mandate_ids:
+                if m.mandate_id in self._revoked_mandate_ids and m.status != "revoked":
                     m.status = "revoked"
+                    m.signature = m.compute_signature(sec)
                 elif m.status == "active" and now >= m.expires_at:
                     m.status = "expired"
+                    m.signature = m.compute_signature(sec)
             return list(self._mandates.values())
 
     async def persist_mandate_state(self, repo: Any, session: Any | None = None) -> None:

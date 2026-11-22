@@ -1239,9 +1239,27 @@ class PaperTracker:
                             except Exception as e:
                                 logger.debug(f"Trade autopsy failed (non-fatal): {e}")
                             try:
-                                await self._record_decay_outcome(session, trade)
+                                async with _savepoint_ctx(session):
+                                    await self._record_decay_outcome(session, trade)
                             except Exception as e:
                                 logger.debug(f"Decay outcome recording failed (non-fatal): {e}")
+                            raw_ana_id = trade.analysis_id
+                            raw_trade_pnl = trade.pnl_pct
+                            if raw_ana_id and raw_trade_pnl is not None:
+                                trade_pnl_val = float(raw_trade_pnl)
+                                try:
+                                    from monika.application.analysis.memory.outcome_linker import OutcomeLinker
+
+                                    async with _savepoint_ctx(session):
+                                        await OutcomeLinker(self.settings).process_closed_position(
+                                            session,
+                                            analysis_id=raw_ana_id,
+                                            pnl=trade_pnl_val,
+                                            holding_hours=trade.holding_hours or 0.0,
+                                            exit_reason=trade.exit_reason or "unknown",
+                                        )
+                                except Exception as e:
+                                    logger.debug(f"OutcomeLinker failed (non-fatal): {e}")
                             continue
                 except Exception as e:
                     logger.error(f"[PAPER] Trade {trade.id} ({trade.symbol}) check failed, skipping this cycle: {e}")
@@ -1709,21 +1727,23 @@ class PaperTracker:
         """Deteksi losing streak mendadak."""
         return await paper_suspension.check_recent_streak(session, lookback)
 
-    async def simulate_equity_curve(self, session: AsyncSession, starting_equity: float = 10000.0) -> dict:
+    async def simulate_equity_curve(
+        self,
+        session: AsyncSession,
+        starting_equity: float = 10000.0,
+        as_of: datetime | None = None,
+    ) -> dict:
         """Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth."""
         from sqlalchemy import select
 
-        records = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.status == "closed")
-                    .order_by(PaperTradeRecord.opened_at.asc())
-                )
-            )
-            .scalars()
-            .all()
+        stmt = (
+            select(PaperTradeRecord)
+            .where(PaperTradeRecord.status == "closed")
+            .where(PaperTradeRecord.accounting_status == "ok")
         )
+        if as_of is not None:
+            stmt = stmt.where(PaperTradeRecord.closed_at <= as_of)
+        records = (await session.execute(stmt.order_by(PaperTradeRecord.opened_at.asc()))).scalars().all()
         return calculate_equity_curve(records, starting_equity)
 
 

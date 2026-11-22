@@ -349,9 +349,12 @@ def generate_smc_candlestick_chart(
 
     saved_path = None
     if save_to_disk:
-        out_dir = Path("results/charts")
+        from monika.core.paths import get_data_dir
+        import monika.core.primitives.clock as clock
+
+        out_dir = get_data_dir() / "charts"
         out_dir.mkdir(parents=True, exist_ok=True)
-        ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+        ts_str = clock.now().strftime("%Y%m%d_%H%M%S")
         saved_path = str(out_dir / f"{symbol}_{timeframe}_{ts_str}.png")
         with open(saved_path, "wb") as f:
             f.write(buf.getvalue())
@@ -425,9 +428,12 @@ def generate_equity_curve_chart(
 
     saved_path = None
     if save_to_disk:
-        out_dir = Path("results/charts")
+        from monika.core.paths import get_data_dir
+        import monika.core.primitives.clock as clock
+
+        out_dir = get_data_dir() / "charts"
         out_dir.mkdir(parents=True, exist_ok=True)
-        ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+        ts_str = clock.now().strftime("%Y%m%d_%H%M%S")
         saved_path = str(out_dir / f"equity_curve_{ts_str}.png")
         with open(saved_path, "wb") as f:
             f.write(buf.getvalue())

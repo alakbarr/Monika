@@ -119,8 +119,15 @@ _LKG_SETTINGS_CACHE: dict[str, Any] = {}
 _LKG_WRITE_LOCK = threading.RLock()
 
 
-def _write_lkg_good_backup(path: str, raw_content: str | None) -> None:
-    """Atomically update `<path>.good` ONLY after validation passes and content changed."""
+def save_lkg_good_backup(path: str, raw_content: str | None = None) -> None:
+    """Atomically update `<path>.good` ONLY during explicit config writes after validation passes."""
+    if raw_content is None and isinstance(path, str) and os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as rf:
+                raw_content = rf.read()
+        except OSError as exc:
+            logger.debug(f"Unable to read {path} for LKG backup: {exc}")
+            return
     if not raw_content or not isinstance(path, str):
         return
     if path.endswith(".example.yaml") or os.getenv("MONIKA_DISABLE_CONFIG_LKG_WRITE", "") == "1":
@@ -153,6 +160,9 @@ def _write_lkg_good_backup(path: str, raw_content: str | None) -> None:
                     os.remove(tmp_path)
                 except OSError:
                     pass
+
+
+_write_lkg_good_backup = save_lkg_good_backup
 
 
 def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
@@ -636,23 +646,10 @@ def load_settings(
                     if canonical_role not in task_roles_section:
                         task_roles_section[canonical_role] = generated_cfg
 
-    validated_for_lkg = False
     if validate or return_model:
         model = validate_config(settings)
-        validated_for_lkg = True
         if return_model:
-            if isinstance(path, str):
-                _write_lkg_good_backup(path, raw_yaml_text)
             return model
-    elif isinstance(path, str) and raw_yaml_text and os.path.isfile(path):
-        try:
-            validate_config(settings)
-            validated_for_lkg = True
-        except Exception as lkg_val_err:
-            logger.warning(f"Skipping .good LKG backup update for {path} due to schema validation error: {lkg_val_err}")
-
-    if isinstance(path, str) and validated_for_lkg:
-        _write_lkg_good_backup(path, raw_yaml_text)
 
     # Cache last-known-good configuration in memory
     if isinstance(settings, dict) and settings:

@@ -24,8 +24,19 @@ from monika.infrastructure.database.models import PaperTradeRecord, SystemConfig
 logger = logging.getLogger("TradingAgent.PaperTracker")
 
 
+def _normalize_symbol(symbol: str) -> str:
+    return str(symbol or "").strip().upper().replace("/", "")
+
+
+def _normalize_strategy_id(strategy_id: Optional[str]) -> Optional[str]:
+    if strategy_id is None:
+        return None
+    cleaned = str(strategy_id).strip().lower()
+    return cleaned or None
+
+
 async def get_suspended_symbols(session: AsyncSession) -> list[str]:
-    """Return list of symbols currently suspended due to poor performance"""
+    """Return list of symbols currently suspended due to poor performance (fail-closed on corruption)."""
     from sqlalchemy import select
 
     from monika.infrastructure.database.models import SystemConfig
@@ -41,22 +52,33 @@ async def get_suspended_symbols(session: AsyncSession) -> list[str]:
         import json
 
         data = json.loads(cfg.value)
+        if not isinstance(data, list):
+            logger.error("[PaperSuspension] suspended_symbols payload is not a list; failing closed")
+            return ["*"]
         now = ensure_utc(clock.now()) or clock.now()
         active_syms: list[str] = []
         for entry in data:
-            if not isinstance(entry, dict) or not entry.get("until") or not entry.get("symbol"):
+            if not isinstance(entry, dict) or not entry.get("symbol"):
+                continue
+            sym_norm = _normalize_symbol(str(entry["symbol"]))
+            if not entry.get("until"):
+                logger.warning(f"[PaperSuspension] Missing 'until' timestamp for {sym_norm}; keeping suspended")
+                active_syms.append(sym_norm)
                 continue
             try:
                 until_dt = ensure_utc(datetime.fromisoformat(str(entry["until"])))
             except (ValueError, TypeError) as dt_err:
-                logger.warning(f"[PaperSuspension] Malformed suspension timestamp for {entry.get('symbol')}: {dt_err}")
+                logger.warning(
+                    f"[PaperSuspension] Malformed suspension timestamp for {sym_norm}; failing closed: {dt_err}"
+                )
+                active_syms.append(sym_norm)
                 continue
-            if until_dt is not None and until_dt > now:
-                active_syms.append(str(entry["symbol"]))
+            if until_dt is None or until_dt > now:
+                active_syms.append(sym_norm)
         return active_syms
     except Exception as exc:
-        logger.warning(f"[PaperSuspension] Failed to parse suspended_symbols config: {exc}")
-        return []
+        logger.error(f"[PaperSuspension] Failed to parse suspended_symbols config; failing closed: {exc}")
+        return ["*"]
 
 
 async def check_and_suspend_poor_performers(session: AsyncSession, settings: dict) -> list[str]:
@@ -216,9 +238,13 @@ async def check_and_suspend_poor_performers(session: AsyncSession, settings: dic
 
 
 async def suspend_symbol(
-    session: AsyncSession, symbol: str, duration_hours: float = 24.0, reason: str = "manual_command"
+    session: AsyncSession,
+    symbol: str,
+    duration_hours: float = 24.0,
+    reason: str = "manual_command",
+    strategy_id: Optional[str] = None,
 ) -> dict:
-    """Suspend trading untuk simbol tertentu secara manual dengan durasi waktu."""
+    """Suspend trading untuk simbol (dan optional strategy_id) dengan durasi waktu."""
     import json
     from datetime import timedelta
 
@@ -226,15 +252,18 @@ async def suspend_symbol(
 
     from monika.infrastructure.database.models import SystemConfig
 
-    sym_norm = symbol.strip().upper().replace("/", "")
+    sym_norm = _normalize_symbol(symbol)
+    strat_norm = _normalize_strategy_id(strategy_id)
     cfg = (
         await session.execute(select(SystemConfig).where(SystemConfig.key == "suspended_symbols"))
     ).scalar_one_or_none()
 
-    current = []
+    current: list[dict[str, Any]] = []
     if cfg and cfg.value:
         try:
-            current = json.loads(cfg.value)
+            loaded = json.loads(cfg.value)
+            if isinstance(loaded, list):
+                current = loaded
         except Exception:
             current = []
 
@@ -242,12 +271,21 @@ async def suspend_symbol(
     until = now + timedelta(hours=duration_hours)
     until_iso = until.isoformat()
 
-    entry = {"symbol": sym_norm, "until": until_iso, "reason": reason}
+    entry: dict[str, Any] = {"symbol": sym_norm, "until": until_iso, "reason": reason}
+    if strat_norm is not None:
+        entry["strategy_id"] = strat_norm
     updated = False
     for s in current:
-        if s.get("symbol", "").upper() == sym_norm:
+        if (
+            isinstance(s, dict)
+            and _normalize_symbol(str(s.get("symbol", ""))) == sym_norm
+            and _normalize_strategy_id(s.get("strategy_id")) == strat_norm
+        ):
+            s["symbol"] = sym_norm
             s["until"] = until_iso
             s["reason"] = reason
+            if strat_norm is not None:
+                s["strategy_id"] = strat_norm
             updated = True
             break
     if not updated:
@@ -317,18 +355,22 @@ async def get_streak_status(
     session: AsyncSession, symbol: str, settings: Optional[dict] = None, strategy_id: Optional[str] = None
 ) -> dict:
     """Mengambil status streak loss dan suspensi untuk simbol tertentu."""
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     from monika.infrastructure.database.models import PaperTradeRecord
 
+    sym_norm = _normalize_symbol(symbol)
+    strat_norm = _normalize_strategy_id(strategy_id)
+    sym_candidates = list(dict.fromkeys([s for s in (symbol, symbol.strip().upper(), sym_norm) if s]))
+
     stmt = (
         select(PaperTradeRecord)
-        .where(PaperTradeRecord.symbol == symbol)
+        .where(PaperTradeRecord.symbol.in_(sym_candidates))
         .where(PaperTradeRecord.status == "closed")
         .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
     )
-    if strategy_id:
-        stmt = stmt.where(PaperTradeRecord.source_strategy_id == strategy_id)
+    if strat_norm is not None:
+        stmt = stmt.where(func.lower(func.trim(PaperTradeRecord.source_strategy_id)) == strat_norm)
 
     recent = (await session.execute(stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(5))).scalars().all()
 
@@ -340,13 +382,14 @@ async def get_streak_status(
             break
 
     suspended_list = await get_suspended_symbols(session)
-    is_suspended = symbol in suspended_list
+    norm_suspended = {_normalize_symbol(s) for s in suspended_list}
+    is_suspended = sym_norm in norm_suspended or "*" in suspended_list
 
     paper_cfg = (settings or {}).get("trading", {}).get("paper_trading", {})
     streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
 
     return {
-        "symbol": symbol,
+        "symbol": sym_norm,
         "consecutive_losses": consecutive_losses,
         "is_suspended": is_suspended,
         "streak_policy": streak_policy,

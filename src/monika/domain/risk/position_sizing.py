@@ -14,6 +14,7 @@ Semua perhitungan bersifat deterministik (tanpa AI) dan disimpan di orders_log.
 Menggunakan fallback tabel instrumen jika MT5 tidak aktif.
 """
 
+import asyncio
 import inspect
 import logging
 import math
@@ -370,7 +371,8 @@ class PositionSizer:
         live_used_margin: float = 0.0
         if self._mt5 is not None:
             try:
-                info = await self._mt5.get_account_info()
+                async with asyncio.timeout(5.0):
+                    info = await self._mt5.get_account_info()
                 if info:
                     if info.get("is_cent_account"):
                         is_cent = True
@@ -642,7 +644,8 @@ class PositionSizer:
             )
             if prelim.is_valid and prelim.recommended_lots > 0:
                 try:
-                    m_info = await self._mt5.calc_margin(symbol, prelim.recommended_lots, direction, entry_price)
+                    async with asyncio.timeout(5.0):
+                        m_info = await self._mt5.calc_margin(symbol, prelim.recommended_lots, direction, entry_price)
                     if isinstance(m_info, dict) and m_info.get("required_margin_usd") is not None:
                         m_val = float(m_info["required_margin_usd"])
                         if math.isfinite(m_val) and m_val >= 0:
@@ -1137,7 +1140,8 @@ class PositionSizer:
         # Try MT5 live data
         if self._mt5 is not None:
             try:
-                info = await self._mt5.get_symbol_info(symbol)
+                async with asyncio.timeout(5.0):
+                    info = await self._mt5.get_symbol_info(symbol)
                 if info is not None:
                     digits = info.get("digits", 5)
                     point = info.get("point", 0.00001)

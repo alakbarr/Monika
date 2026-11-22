@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
@@ -37,9 +37,14 @@ class OrderFlowSnapshot:
     cvd_divergence: str  # "BEARISH_ABSORPTION" | "BULLISH_ABSORPTION" | "NONE"
     top_of_book_depth: Dict[str, Any] = field(default_factory=dict)
     vpin: Optional[float] = None
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: Optional[datetime] = None
 
     def to_dict(self) -> Dict[str, Any]:
+        ts_val = (
+            self.timestamp.isoformat()
+            if self.timestamp is not None and hasattr(self.timestamp, "isoformat")
+            else (str(self.timestamp) if self.timestamp is not None else None)
+        )
         return {
             "symbol": self.symbol,
             "mode": self.mode,
@@ -48,7 +53,7 @@ class OrderFlowSnapshot:
             "cvd_divergence": self.cvd_divergence,
             "top_of_book_depth": self.top_of_book_depth,
             "vpin": round(self.vpin, 4) if (self.vpin is not None and math.isfinite(self.vpin)) else None,
-            "timestamp": self.timestamp.isoformat() if hasattr(self.timestamp, "isoformat") else str(self.timestamp),
+            "timestamp": ts_val,
         }
 
 
@@ -56,7 +61,11 @@ class OrderFlowEngine:
     """Pure quantitative computation for L2 DOM imbalance and Lee-Ready Tick Rule CVD."""
 
     @staticmethod
-    def compute_dom_l2_snapshot(symbol: str, books: Sequence[Any]) -> OrderFlowSnapshot:
+    def compute_dom_l2_snapshot(
+        symbol: str,
+        books: Sequence[Any],
+        as_of: Optional[datetime] = None,
+    ) -> OrderFlowSnapshot:
         """Compute pure mathematical Order Book Imbalance from broker L2 book rows."""
         if not books:
             return OrderFlowSnapshot(
@@ -66,6 +75,7 @@ class OrderFlowEngine:
                 cvd_session_delta=0.0,
                 cvd_divergence="NONE",
                 top_of_book_depth={"bid_depth": 0.0, "ask_depth": 0.0, "spread": 0.0},
+                timestamp=as_of,
             )
 
         def _val(item: Any, key: str, default: Any = 0.0) -> Any:
@@ -91,10 +101,16 @@ class OrderFlowEngine:
             cvd_session_delta=round(bid_vol - ask_vol, 2),
             cvd_divergence="NONE",
             top_of_book_depth={"bid_depth": bid_vol, "ask_depth": ask_vol, "spread": spread},
+            timestamp=as_of,
         )
 
     @staticmethod
-    def compute_tick_rule_cvd(symbol: str, df: Any = None, lookback: int = 200) -> OrderFlowSnapshot:
+    def compute_tick_rule_cvd(
+        symbol: str,
+        df: Any = None,
+        lookback: int = 200,
+        as_of: Optional[datetime] = None,
+    ) -> OrderFlowSnapshot:
         """Compute Lee-Ready Tick Rule CVD and VPIN directly from in-memory OHLCV data (fail closed on zero/missing volume)."""
         prices: List[float] = []
         volumes: List[float] = []
@@ -114,6 +130,19 @@ class OrderFlowEngine:
                 logger.debug("Error parsing in-memory df for CVD: %s", df_err)
 
         tot_vol = float(sum(volumes)) if volumes else 0.0
+        eff_ts = as_of
+        if eff_ts is None and df is not None and len(df) > 0:
+            try:
+                if "timestamp" in df:
+                    raw_t = df["timestamp"].iloc[-1]
+                    eff_ts = raw_t.to_pydatetime() if hasattr(raw_t, "to_pydatetime") else raw_t
+                elif "time" in df:
+                    raw_t = df["time"].iloc[-1]
+                    eff_ts = raw_t.to_pydatetime() if hasattr(raw_t, "to_pydatetime") else raw_t
+                elif isinstance(getattr(df, "index", None), pd.DatetimeIndex):
+                    eff_ts = df.index[-1].to_pydatetime()
+            except Exception:
+                eff_ts = None
         if len(prices) < 2 or tot_vol <= 0.0:
             return OrderFlowSnapshot(
                 symbol=symbol,
@@ -123,6 +152,7 @@ class OrderFlowEngine:
                 cvd_divergence="NONE",
                 top_of_book_depth={"bid_depth": 0.0, "ask_depth": 0.0, "spread": 0.0},
                 vpin=None,
+                timestamp=eff_ts,
             )
 
         prices_arr = np.asarray(prices, dtype=np.float64)
@@ -176,4 +206,5 @@ class OrderFlowEngine:
             cvd_divergence=divergence,
             top_of_book_depth={"bid_depth": max(0.0, cvd), "ask_depth": max(0.0, -cvd), "spread": 0.0},
             vpin=vpin_val,
+            timestamp=eff_ts,
         )

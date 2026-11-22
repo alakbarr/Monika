@@ -1027,16 +1027,22 @@ def cscv_pbo_from_chunks_f64(
         return None
     if chunk_sums.ndim != 2 or chunk_sq_sums.ndim != 2 or selected_combos.ndim != 2:
         return None
+    if chunk_sq_sums.shape != chunk_sums.shape:
+        return None
 
     n_partitions, n_strats = chunk_sums.shape
+    if chunk_counts.ndim != 1 or chunk_counts.shape[0] != n_partitions:
+        return None
     n_combos, half_s = selected_combos.shape
-    if n_partitions < 2 or n_strats == 0 or n_combos == 0:
+    if n_partitions < 2 or n_strats == 0 or n_combos == 0 or half_s == 0 or half_s >= n_partitions:
         return None
 
     sums_arr = np.ascontiguousarray(chunk_sums, dtype=np.float64)
     sq_sums_arr = np.ascontiguousarray(chunk_sq_sums, dtype=np.float64)
     counts_arr = np.ascontiguousarray(chunk_counts, dtype=np.uintp)
     combos_arr = np.ascontiguousarray(selected_combos, dtype=np.uintp)
+    if np.any(combos_arr >= n_partitions):
+        return None
 
     if not np.all(np.isfinite(sums_arr)) or not np.all(np.isfinite(sq_sums_arr)):
         return None

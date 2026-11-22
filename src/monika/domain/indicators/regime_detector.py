@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
 from typing import Optional
 
@@ -64,11 +64,10 @@ class SchmittRegimeDetector:
         return self._last_updated_at
 
     def is_stale(self, now: Optional[datetime] = None, max_age_seconds: float = 14400.0) -> bool:
-        """Return True when regime detector has no recent valid observation."""
-        if self._last_updated_at is None:
+        """Return True when regime detector has no recent valid observation or explicit `now` is absent."""
+        if self._last_updated_at is None or now is None:
             return True
-        ref_now = now or datetime.now(timezone.utc)
-        age = (ref_now - self._last_updated_at).total_seconds()
+        age = (now - self._last_updated_at).total_seconds()
         return age > max_age_seconds
 
     def compute_edge_density(self, returns_matrix: pd.DataFrame) -> float:
@@ -145,7 +144,8 @@ class SchmittRegimeDetector:
             return self._state
 
         self._last_density = density
-        self._last_updated_at = as_of or datetime.now(timezone.utc)
+        if as_of is not None:
+            self._last_updated_at = as_of
 
         if self._state == RegimeState.DIVERSIFIED and density >= self.enter_fused:
             self._state = RegimeState.FUSED

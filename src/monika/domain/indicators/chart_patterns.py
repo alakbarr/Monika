@@ -23,10 +23,24 @@ import pandas as pd
 logger = logging.getLogger("TradingAgent.Indicators.ChartPatterns")
 
 
-def find_swing_pivots(highs: np.ndarray, lows: np.ndarray, order: int = 5) -> List[Dict[str, Any]]:
+def _format_confirmed_at(timestamps: Any, confirmed_idx: int) -> Any:
+    if timestamps is None or confirmed_idx < 0 or confirmed_idx >= len(timestamps):
+        return None
+    val = timestamps.iloc[confirmed_idx] if hasattr(timestamps, "iloc") else timestamps[confirmed_idx]
+    return val.isoformat() if hasattr(val, "isoformat") else val
+
+
+def find_swing_pivots(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    order: int = 5,
+    timestamps: Any = None,
+) -> List[Dict[str, Any]]:
     """
     Identifies alternating swing highs and swing lows using a local rolling window.
     order: number of bars on either side that must be lower (for peak) or higher (for trough).
+    Emits causal `confirmed_index` and optional `confirmed_at` timestamp (order bars after pivot)
+    to prevent lookahead bias.
     """
     # Fast path: Native Rust C-ABI accelerator
     from monika.core.native.rust_bridge import find_swing_pivots_f64
@@ -34,8 +48,12 @@ def find_swing_pivots(highs: np.ndarray, lows: np.ndarray, order: int = 5) -> Li
     fast_pivots = find_swing_pivots_f64(highs, lows, order)
     if fast_pivots is not None:
         for p in fast_pivots:
-            p.setdefault("confirmed_index", int(p["index"]) + order)
+            c_idx = int(p.setdefault("confirmed_index", int(p["index"]) + order))
             p.setdefault("confirmation_lag_bars", order)
+            if timestamps is not None:
+                c_at = _format_confirmed_at(timestamps, c_idx)
+                if c_at is not None:
+                    p["confirmed_at"] = c_at
         return fast_pivots
 
     n = len(highs)
@@ -45,28 +63,34 @@ def find_swing_pivots(highs: np.ndarray, lows: np.ndarray, order: int = 5) -> Li
         if all(highs[i] >= highs[i - k] for k in range(1, order + 1)) and all(
             highs[i] >= highs[i + k] for k in range(1, order + 1)
         ):
-            pivots.append(
-                {
-                    "index": i,
-                    "type": "high",
-                    "price": float(highs[i]),
-                    "confirmed_index": i + order,
-                    "confirmation_lag_bars": order,
-                }
-            )
+            c_idx = i + order
+            entry: Dict[str, Any] = {
+                "index": i,
+                "type": "high",
+                "price": float(highs[i]),
+                "confirmed_index": c_idx,
+                "confirmation_lag_bars": order,
+            }
+            c_at = _format_confirmed_at(timestamps, c_idx)
+            if c_at is not None:
+                entry["confirmed_at"] = c_at
+            pivots.append(entry)
         # Trough
         elif all(lows[i] <= lows[i - k] for k in range(1, order + 1)) and all(
             lows[i] <= lows[i + k] for k in range(1, order + 1)
         ):
-            pivots.append(
-                {
-                    "index": i,
-                    "type": "low",
-                    "price": float(lows[i]),
-                    "confirmed_index": i + order,
-                    "confirmation_lag_bars": order,
-                }
-            )
+            c_idx = i + order
+            entry = {
+                "index": i,
+                "type": "low",
+                "price": float(lows[i]),
+                "confirmed_index": c_idx,
+                "confirmation_lag_bars": order,
+            }
+            c_at = _format_confirmed_at(timestamps, c_idx)
+            if c_at is not None:
+                entry["confirmed_at"] = c_at
+            pivots.append(entry)
 
     # Deduplicate consecutive same-type pivots
     if not pivots:
@@ -276,13 +300,32 @@ def scan_all_chart_patterns(df: pd.DataFrame, order: int = 5) -> Dict[str, Any]:
 
     highs = np.asarray(df["high"], dtype=np.float64)
     lows = np.asarray(df["low"], dtype=np.float64)
-    pivots = find_swing_pivots(highs, lows, order=order)
+    timestamps = (
+        df["timestamp"]
+        if "timestamp" in df.columns
+        else (df["time"] if "time" in df.columns else (df.index if isinstance(df.index, pd.DatetimeIndex) else None))
+    )
+    pivots = find_swing_pivots(highs, lows, order=order, timestamps=timestamps)
 
     double_patterns = detect_double_tops_bottoms(pivots)
     hs_patterns = detect_head_and_shoulders(pivots)
     harmonic_patterns = detect_harmonic_patterns(pivots)
 
     all_patterns = double_patterns + hs_patterns + harmonic_patterns
+    if timestamps is not None and pivots:
+        pivot_by_idx = {p["index"]: p for p in pivots}
+        for pat in all_patterns:
+            c_idx = pat.get("confirmed_index")
+            if isinstance(c_idx, int) and c_idx >= 0:
+                c_at = _format_confirmed_at(timestamps, c_idx)
+                if c_at is not None:
+                    pat.setdefault("confirmed_at", c_at)
+            elif "end_index" in pat and isinstance(pat["end_index"], int):
+                end_p = pivot_by_idx.get(pat["end_index"])
+                if end_p is not None:
+                    pat.setdefault("confirmed_index", end_p.get("confirmed_index"))
+                    if "confirmed_at" in end_p:
+                        pat.setdefault("confirmed_at", end_p["confirmed_at"])
     return {
         "patterns": all_patterns,
         "patterns_found": all_patterns,

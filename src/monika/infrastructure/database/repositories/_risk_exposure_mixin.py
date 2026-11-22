@@ -265,7 +265,7 @@ class _RiskExposureMixin(_RiskRepositoryBase):
         pending_rows = [tuple(r) for r in (await session.execute(pending_stmt)).all()]
 
         paper_rows: List[Tuple[Any, ...]] = []
-        if is_paper and not pair_group_id:
+        if is_paper:
             p_res = await session.execute(
                 select(
                     PaperTradeRecord.id,

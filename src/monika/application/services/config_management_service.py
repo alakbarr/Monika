@@ -164,7 +164,10 @@ def _read_yaml_sync(settings_path: Path) -> Dict[str, Any]:
 
 
 def _write_settings_sync(settings_path: Path, merged_settings: Dict[str, Any]) -> None:
+    from monika.core.config.settings import save_lkg_good_backup
+
     AtomicConfigWriter.write(settings_path, merged_settings, create_backup=False)
+    save_lkg_good_backup(str(settings_path))
 
 
 class ConfigManagementService:

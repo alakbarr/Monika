@@ -131,7 +131,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 return (False, f"Fail-Closed: Unable to verify suspension status for {symbol} due to tracker error")
         else:
             return (False, f"Fail-Closed: Suspended symbols provider not configured for {symbol}")
-        if symbol in suspended:
+        if symbol in suspended or "*" in suspended:
             return (False, f"{symbol} is suspended due to consecutive losses")
 
         if consecutive_losses >= max_consecutive:
@@ -389,12 +389,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 return False, f"Invalid or non-finite spread points for {symbol} (fail-closed)"
 
             spread_pts = float(raw_pts)
-            spread_cost = float(spread_info.get("spread_cost", 0.0) or 0.0)
-            bid = float(spread_info.get("bid", 0.0) or 0.0)
-            ask = float(spread_info.get("ask", 0.0) or 0.0)
-            current_price = (bid + ask) / 2.0 if (bid > 0 and ask > 0) else 0.0
-
-            from monika.domain.market.instrument_identity import canonical_symbol, is_equity_cfd_symbol
+            from monika.domain.market.instrument_identity import canonical_symbol
 
             sym_canon = canonical_symbol(symbol)
             max_spread_cfg = self.settings.get("trading", {}).get("risk", {}).get("max_spread_points") or {}
@@ -402,13 +397,6 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 sym_canon, DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(symbol, max_spread_cfg.get("default", 100.0))
             )
             max_spread = float(max_spread_cfg.get(symbol, max_spread_cfg.get(sym_canon, default_spread)))
-
-            # Relative spread check: <= 0.05% for FX/Crypto/Metals; <= 0.15% for curated US Equity CFDs
-            if current_price > 0 and spread_cost > 0 and math.isfinite(spread_cost):
-                spread_pct = spread_cost / current_price
-                rel_limit = 0.0015 if is_equity_cfd_symbol(symbol) else 0.0005
-                if spread_pct <= rel_limit:
-                    return True, "ok"
 
             if spread_pts > max_spread:
                 return False, f"Current spread {spread_pts} pts exceeds maximum allowed {max_spread} pts"
@@ -518,15 +506,15 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if pending_order is not None and not pair_group_id:
             return False, f"Already have an active pending/in-flight order for {symbol} (id={pending_order})"
 
-        # Phase 0: in paper mode the PaperTradeRecord IS the exposure (scoped by canonical slot).
-        if is_paper and not pair_group_id:
+        existing_paper = None
+        if is_paper:
             existing_paper = find_conflicting_exposure_row(
                 snap.get("paper_rows") or [],
                 req_slot=req_slot,
                 req_direction=req_dir,
                 allow_hedging=allow_hedging,
             )
-            if existing_paper is not None:
+            if not pair_group_id and existing_paper is not None:
                 return False, f"Already have an open paper trade for {symbol} (id={existing_paper})"
 
         if pair_group_id:
@@ -537,6 +525,17 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                     f"Already have an open position for {symbol} outside pair group {pair_group_id} (id={conflict})",
                 )
             group_count = int(snap.get("pair_group_count") or 0)
+            if group_count == 0:
+                if pending_order is not None:
+                    return (
+                        False,
+                        f"Already have an active pending/in-flight order for {symbol} outside pair group {pair_group_id} (id={pending_order})",
+                    )
+                if existing_paper is not None:
+                    return (
+                        False,
+                        f"Already have an open paper trade for {symbol} outside pair group {pair_group_id} (id={existing_paper})",
+                    )
             if group_count >= 2:
                 return False, f"Pair group {pair_group_id} already has max legs ({group_count}) for {symbol}"
             return True, "no duplicate (pair group leg allowed)"

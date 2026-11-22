@@ -108,14 +108,24 @@ class ToolResponseValidator:
         bars = result.get("bars", [])
         if not bars:
             return False, "Price history returned empty bars list"
-        # Check for obviously anomalous prices
+        # Check for obviously anomalous prices (fail closed on missing, non-finite, or invalid OHLC)
         for bar in bars[-5:]:  # Check last 5 bars
+            if not isinstance(bar, dict):
+                return False, f"Price bar is not a dict: {type(bar).__name__}"
+            parsed_ohlc: dict[str, float] = {}
             for field in ["open", "high", "low", "close"]:
-                val = bar.get(field, 0)
-                if val <= 0:
+                raw_val = bar.get(field)
+                if raw_val is None or isinstance(raw_val, bool):
+                    return False, f"Price bar missing or invalid {field}={raw_val!r}"
+                try:
+                    val = float(raw_val)
+                except TypeError, ValueError:
+                    return False, f"Price bar non-numeric {field}={raw_val!r}"
+                if not math.isfinite(val) or val <= 0:
                     return False, f"Price bar has invalid {field}={val}"
-                if bar.get("high", 0) < bar.get("low", 0):
-                    return False, f"Price bar has high < low: {bar}"
+                parsed_ohlc[field] = val
+            if parsed_ohlc["high"] < parsed_ohlc["low"]:
+                return False, f"Price bar has high < low: {bar}"
         return True, ""
 
     @classmethod

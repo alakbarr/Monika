@@ -356,6 +356,10 @@ def is_secret_credential_file(filename: str) -> bool:
         ".pgpass",
         "vault.enc",
         "vault.key",
+        "settings.yaml",
+        "settings.yml",
+        "settings.yaml.good",
+        "settings.yml.good",
     }:
         return True
     return False

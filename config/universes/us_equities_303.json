@@ -474,7 +474,7 @@
       "symbol": "#LIN",
       "canonical": "LIN",
       "region": "USA2",
-      "med_sp_pct": 0.0,
+      "med_sp_pct": 0.042,
       "contract_size": 100.0
     },
     {
@@ -810,7 +810,7 @@
       "symbol": "#HON",
       "canonical": "HON",
       "region": "USA2",
-      "med_sp_pct": 0.0,
+      "med_sp_pct": 0.041,
       "contract_size": 100.0
     },
     {

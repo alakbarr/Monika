@@ -8,6 +8,7 @@ Data freshness, VIX volatility, news window, rollover, and microstructure checks
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -112,9 +113,10 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             if is_weekend_or_monday and vix_age_days <= 4.5:
                 vix_str_info += " (weekend/Monday expected delay)"
             else:
-                # Fail-safe: if VIX is too stale, assume defensive risk
-                vix_close = defensive_threshold
-                vix_str_info += f" (stale -> defaulting to {defensive_threshold})"
+                return (
+                    False,
+                    f"VIX volatility data is stale ({vix_str_info}) — failing closed instead of assuming safe threshold",
+                )
 
         if vix_close >= pause_threshold:
             return False, (
@@ -358,21 +360,28 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 or (proposal.get("source_strategy_id") if isinstance(proposal, dict) else "")
                 or ""
             ).strip()
-            macro_gate_exempt = bool(
-                getattr(proposal, "macro_gate_exempt", False)
-                or p_meta.get("macro_gate_exempt")
-                or p_tmeta.get("macro_gate_exempt")
-                or (proposal.get("macro_gate_exempt") if isinstance(proposal, dict) else False)
-                or p_strat
-                in (
-                    "connors_rsi2_equity",
-                    "asia_brk_metals",
-                    "metals_donchian_trend",
-                    "london_gold_breakout",
-                )
+            trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+            edge_cfg = trading_cfg.get("edge_strategy", {}) if isinstance(trading_cfg, dict) else {}
+            risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
+            raw_exempt = (
+                edge_cfg.get("macro_gate_exempt_strategies")
+                if isinstance(edge_cfg, dict) and edge_cfg.get("macro_gate_exempt_strategies") is not None
+                else (risk_cfg.get("macro_gate_exempt_strategies") if isinstance(risk_cfg, dict) else None)
             )
-            if macro_gate_exempt:
-                return True, f"Macro gate exempt for strategy {p_strat or 'exempt'}"
+            default_exempt = (
+                "gap_fade",
+                "connors_rsi2_equity",
+                "asia_brk_metals",
+                "metals_donchian_trend",
+                "london_gold_breakout",
+            )
+            exempt_strategies = (
+                {str(s).strip() for s in raw_exempt if str(s).strip()}
+                if raw_exempt is not None
+                else set(default_exempt)
+            )
+            if p_strat and p_strat in exempt_strategies:
+                return True, f"Macro gate exempt for strategy {p_strat}"
 
             repo = self._resolve_risk_provider(session)
             if repo is None:
@@ -484,22 +493,28 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 if not is_backtest:
                     return False, "ADV liquidity check failed: RiskDataProvider unavailable (fail-closed)"
                 return True, "ADV liquidity skipped (backtest)"
-            rows = await repo.get_daily_ohlcv_volumes(
-                symbol=symbol, since=cutoff, limit=20, as_of=as_of, session=session
-            )
+            rows = await repo.get_daily_ohlcv_volumes(symbol=symbol, since=cutoff, limit=20, as_of=now, session=session)
+            effective_is_paper = self._resolve_is_paper(None)
+            if not rows or len(rows) < 5:
+                if not is_backtest and not effective_is_paper:
+                    return (
+                        False,
+                        f"Insufficient D1 ADV history ({len(rows) if rows else 0} < 5 bars) for {symbol} live trade (fail-closed)",
+                    )
             if rows and len(rows) >= 5:
                 valid_vols = [float(v) for v in rows if v is not None and math.isfinite(float(v)) and float(v) >= 0]
                 if len(valid_vols) < 5:
                     return False, f"Insufficient finite ADV volume rows for {symbol} (fail-closed)"
                 adv = float(sum(valid_vols)) / len(valid_vols)
-                if not math.isfinite(adv) or adv <= 0:
-                    from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
+                from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 
+                if not math.isfinite(adv) or adv <= 0:
                     is_cfd_equity_or_idx = is_equity_cfd_symbol(symbol) or strip_broker_affixes(symbol) == "US500"
                     if adv == 0 and is_cfd_equity_or_idx:
                         mt5_c = getattr(self, "_mt5", None)
                         if mt5_c is not None and hasattr(mt5_c, "get_spread"):
-                            sp_info = await mt5_c.get_spread(symbol)
+                            async with asyncio.timeout(5.0):
+                                sp_info = await mt5_c.get_spread(symbol)
                             if isinstance(sp_info, dict):
                                 bid = float(sp_info.get("bid", 0.0) or 0.0)
                                 ask = float(sp_info.get("ask", 0.0) or 0.0)
@@ -511,10 +526,22 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                                     return False, f"Equity/Index CFD spread {cost / mid:.4%} > 0.15% liquidity ceiling"
                         return True, f"ADV CFD zero-volume accepted for {symbol}"
                     return False, f"Non-finite or invalid ADV volume calculated for {symbol}: {adv}"
-                if sizing.recommended_lots > (adv * 0.01):
+                # Equities/Index CFDs store share/contract volume per D1 bar while recommended_lots is in lots
+                proposed_volume = sizing.recommended_lots
+                unit_label = "lots"
+                if is_equity_cfd_symbol(symbol):
+                    from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+                    spec = get_instrument_spec(symbol)
+                    contract_sz = float(getattr(spec, "contract_size", 100.0) or 100.0) if spec else 100.0
+                    proposed_volume = sizing.recommended_lots * contract_sz
+                    unit_label = "shares"
+                if not math.isfinite(proposed_volume) or proposed_volume <= 0:
+                    return False, f"Non-finite or invalid proposed ADV volume for {symbol}: {proposed_volume}"
+                if proposed_volume > (adv * 0.01):
                     return (
                         False,
-                        f"Proposed volume {sizing.recommended_lots} lots exceeds 1.0% of 20-day ADV ({adv:.0f} units)",
+                        f"Proposed volume {proposed_volume:.2f} {unit_label} ({sizing.recommended_lots} lots) exceeds 1.0% of 20-day ADV ({adv:.0f} units)",
                     )
         except Exception as e:
             logger.error(f"[{symbol}] ADV calculation failed: {e}")
