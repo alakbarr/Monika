@@ -313,7 +313,7 @@ async def _seed_aapl_spx_series(db_session) -> list[datetime]:
                 high=max(bar_open, px) + 2.0,
                 low=min(bar_open, px) - 2.0,
                 close=px,
-                volume=5000.0,
+                volume=50000.0,
             )
         )
 
