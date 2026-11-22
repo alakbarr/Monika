@@ -17,10 +17,14 @@ class SynthesizedStrategy_alpha_usdjpy_7c9264(EdgeStrategy):
         self.confidence_base = 0.5
         self.confidence_max = 0.95
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             # Fetch candle history
-            candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=100)
+            candles = await self.get_historical_candles(
+                session=session, symbol=symbol, timeframe="H1", limit=100, as_of=as_of
+            )
 
             if not candles or len(candles) < self.lookback_period + self.volume_lookback:
                 return EdgeSignal(

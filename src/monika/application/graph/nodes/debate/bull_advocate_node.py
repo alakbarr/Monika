@@ -80,16 +80,20 @@ async def bull_advocate_node(state: TradingState, config: Optional[RunnableConfi
 
                     fact_sheet = await build_fact_sheet(session, analysis_id)
 
-                    # Dynamic Swarm Desk Swarm Execution (Asset-Class Specialized Microstructure)
-                    desk_verdict: Dict[str, Any] = {}
-                    try:
-                        from monika.application.graph.team_compiler import TeamCompiler, resolve_desk_for_symbol
+                    # Dynamic Swarm Desk Swarm Execution (only if not pre-populated by upstream desk node)
+                    desk_verdict: Dict[str, Any] = dict(
+                        fact_sheet.get("desk_specialist_verdict") or (state.get("desk_verdicts") or {}).get(sym) or {}
+                    )
+                    if not desk_verdict and settings.get("trading", {}).get("inline_bull_desk_swarm", True):
+                        try:
+                            from monika.application.graph.team_compiler import TeamCompiler, resolve_desk_for_symbol
 
-                        desk_id = resolve_desk_for_symbol(sym)
-                        desk_verdict = await TeamCompiler.execute_desk_swarm(desk_id, sym, fact_sheet, settings)
+                            desk_id = resolve_desk_for_symbol(sym)
+                            desk_verdict = await TeamCompiler.execute_desk_swarm(desk_id, sym, fact_sheet, settings)
+                        except Exception as desk_err:
+                            logger.debug(f"[{sym}] Desk swarm execution note: {desk_err}")
+                    if desk_verdict:
                         fact_sheet["desk_specialist_verdict"] = desk_verdict
-                    except Exception as desk_err:
-                        logger.debug(f"[{sym}] Desk swarm execution note: {desk_err}")
 
                     entry_zone_data = json.loads(ana.entry_zone) if ana.entry_zone else {}
                     market_regime = (
@@ -171,10 +175,11 @@ async def bull_advocate_node(state: TradingState, config: Optional[RunnableConfi
     tasks = [_process_single(sym, r) for sym, r in actionable]
     results = await asyncio.gather(*tasks)
 
+    updated_debate_states = dict(debate_states)
     for sym, res in results:
         if res:
-            existing = debate_states.get(sym, {})
+            existing = dict(updated_debate_states.get(sym, {}))
             existing.update(res)
-            debate_states[sym] = existing
+            updated_debate_states[sym] = existing
 
-    return {"debate_states": debate_states}
+    return {"debate_states": updated_debate_states}

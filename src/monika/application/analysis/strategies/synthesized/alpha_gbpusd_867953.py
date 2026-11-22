@@ -18,7 +18,9 @@ class SynthesizedStrategy_alpha_gbpusd_867953(EdgeStrategy):
         self.rsi_os: float = float(self.param("rsi_os", 30.0))
         self.min_wick_ratio: float = float(self.param("min_wick_ratio", 0.25))
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             if symbol not in self.applicable_symbols:
                 return EdgeSignal(
@@ -31,7 +33,9 @@ class SynthesizedStrategy_alpha_gbpusd_867953(EdgeStrategy):
                     tags=["unsupported_symbol"],
                 )
 
-            candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=120)
+            candles = await self.get_historical_candles(
+                session=session, symbol=symbol, timeframe="H1", limit=120, as_of=as_of
+            )
 
             if not candles or len(candles) < max(self.ema_period, self.atr_period, self.rsi_period) + 10:
                 return EdgeSignal(

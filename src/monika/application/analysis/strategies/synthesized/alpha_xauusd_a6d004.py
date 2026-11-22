@@ -16,7 +16,9 @@ class SynthesizedStrategy_alpha_xauusd_a6d004(EdgeStrategy):
         self.ema_trend_period: int = int(self.param("ema_trend_period", 50))
         self.min_rvol: float = float(self.param("min_rvol", 1.25))
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             if symbol not in self.applicable_symbols:
                 return EdgeSignal(
@@ -29,7 +31,9 @@ class SynthesizedStrategy_alpha_xauusd_a6d004(EdgeStrategy):
                     tags=["inapplicable_symbol"],
                 )
 
-            candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=100)
+            candles = await self.get_historical_candles(
+                session=session, symbol=symbol, timeframe="H1", limit=100, as_of=as_of
+            )
 
             if not candles or len(candles) < max(self.donchian_period, self.ema_trend_period) + 10:
                 return EdgeSignal(

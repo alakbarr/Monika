@@ -199,10 +199,10 @@ async def resolve_and_repair_levels(
                     pass
 
             if atr_val <= 0.0:
-                allow_synthetic = True
+                allow_synthetic = False
                 if hasattr(scheduler, "settings") and isinstance(getattr(scheduler, "settings", None), dict):
-                    allow_synthetic = (
-                        scheduler.settings.get("trading", {}).get("risk", {}).get("allow_synthetic_atr_fallback", True)
+                    allow_synthetic = bool(
+                        scheduler.settings.get("trading", {}).get("risk", {}).get("allow_synthetic_atr_fallback", False)
                     )
 
                 if allow_synthetic and entry_p > 0.0:

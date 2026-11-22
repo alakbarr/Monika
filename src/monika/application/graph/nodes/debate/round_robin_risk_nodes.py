@@ -170,16 +170,17 @@ async def conservative_risk_node(state: TradingState, config: Optional[RunnableC
                 return sym, None
 
     results = await asyncio.gather(*[_process_single(sym, r) for sym, r in actionable])
+    updated_states = dict(risk_debate_states)
     for sym, batch_res in results:
         if batch_res:
-            existing = risk_debate_states.get(sym, {})
+            existing = dict(updated_states.get(sym, {}))
             if isinstance(batch_res, dict):
                 existing.update(batch_res)
             else:
                 existing["conservative"] = batch_res
-            risk_debate_states[sym] = existing
+            updated_states[sym] = existing
 
-    return {"risk_debate_states": risk_debate_states}
+    return {"risk_debate_states": updated_states}
 
 
 async def aggressive_risk_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:

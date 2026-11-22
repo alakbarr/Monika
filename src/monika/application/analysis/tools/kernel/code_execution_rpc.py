@@ -836,15 +836,37 @@ class PTCExecutor:
             env["PYTHONPATH"] = str(Path(__file__).resolve().parents[4])
 
             def _run() -> subprocess.CompletedProcess[str]:
+                import signal
+
                 flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-                return subprocess.run(
-                    [sys.executable, "-I", "-B", tmp_path],
-                    capture_output=True,
-                    text=True,
-                    timeout=30.0,
-                    env=env,
-                    creationflags=flags,
-                )
+                popen_kwargs: Dict[str, Any] = {
+                    "stdout": subprocess.PIPE,
+                    "stderr": subprocess.PIPE,
+                    "text": True,
+                    "env": env,
+                    "creationflags": flags,
+                }
+                if sys.platform != "win32":
+                    popen_kwargs["start_new_session"] = True
+                child = subprocess.Popen([sys.executable, "-I", "-B", tmp_path], **popen_kwargs)
+                try:
+                    out, err = child.communicate(timeout=30.0)
+                    return subprocess.CompletedProcess(child.args, child.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    if sys.platform == "win32":
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(child.pid)],
+                            capture_output=True,
+                            creationflags=flags,
+                            check=False,
+                        )
+                    else:
+                        try:
+                            os.killpg(os.getpgid(child.pid), signal.SIGKILL)
+                        except OSError:
+                            child.kill()
+                    out, err = child.communicate()
+                    raise subprocess.TimeoutExpired(child.args, 30.0, output=out, stderr=err)
 
             try:
                 proc = await asyncio.to_thread(_run)

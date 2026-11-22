@@ -22,15 +22,17 @@ class SynthesizedStrategy_alpha_xbrusd_e55dbf(EdgeStrategy):
         self.htf_limit = int(s.get("htf_limit", 200))
         self.ltf_limit = int(s.get("ltf_limit", 200))
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             # Fetch higher timeframe (HTF) candles for liquidity level identification
             htf_candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe=self.htf_timeframe, limit=self.htf_limit
+                session=session, symbol=symbol, timeframe=self.htf_timeframe, limit=self.htf_limit, as_of=as_of
             )
             # Fetch lower timeframe (LTF) candles for displacement confirmation
             ltf_candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe=self.ltf_timeframe, limit=self.ltf_limit
+                session=session, symbol=symbol, timeframe=self.ltf_timeframe, limit=self.ltf_limit, as_of=as_of
             )
 
             min_required = max(self.swing_window * 2 + 5, self.atr_period + 5)

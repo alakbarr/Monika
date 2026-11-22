@@ -6296,8 +6296,8 @@
 - **Path**: [`src/monika/application/analysis/memory/working_scratchpad.py`](src/monika/application/analysis/memory/working_scratchpad.py)
 - **Classes**:
   - `class WorkingScratchpad`: Manages active task-scoped scratchpad entries for trading analysis sessions.
-    - `__init__(symbol: Optional[str])`
-    - `get_or_create(symbol: str) -> Dict[str, Any]` - *Retrieves or initializes scratchpad state for a given symbol.*
+    - `__init__(symbol: Optional[str], session_id: Optional[str])`
+    - `get_or_create(symbol: str, session_id: Optional[str]) -> Dict[str, Any]` - *Retrieves or initializes scratchpad state for a given symbol.*
     - `update_scratchpad(symbol: str, updates: Dict[str, Any]) -> Dict[str, Any]` - *Updates the scratchpad for a symbol with validated data points.*
     - `read_scratchpad(symbol: str) -> Dict[str, Any]` - *Returns the current scratchpad contents for a symbol.*
     - `clear(symbol: Optional[str]) -> None` - *Clears scratchpad for a symbol or all symbols.*
@@ -8282,8 +8282,6 @@
 #### `sentiment_data.py`
 - **Path**: [`src/monika/application/analysis/tools/handlers/sentiment_data.py`](src/monika/application/analysis/tools/handlers/sentiment_data.py)
 - **Classes**:
-  - `class GetMarketCorrelationsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
   - `class WebSearchHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
   - `class GetRetailSentimentHandler(ToolHandler)`

@@ -18,7 +18,9 @@ class SynthesizedStrategy_alpha_btcusd_b22661(EdgeStrategy):
         self.rvol_threshold: float = self.param("rvol_threshold", 1.35)
         self.expansion_threshold: float = self.param("expansion_threshold", 1.15)
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         if symbol not in self.applicable_symbols:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -32,7 +34,7 @@ class SynthesizedStrategy_alpha_btcusd_b22661(EdgeStrategy):
 
         lookback_fetch = max(self.max_lookback + self.volume_ma_period + 10, 100)
         candles = await self.get_historical_candles(
-            session=session, symbol=symbol, timeframe="H1", limit=lookback_fetch
+            session=session, symbol=symbol, timeframe="H1", limit=lookback_fetch, as_of=as_of
         )
 
         if not candles or len(candles) < lookback_fetch * 0.8:

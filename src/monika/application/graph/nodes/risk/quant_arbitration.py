@@ -54,6 +54,7 @@ async def run_quant_arbitration(
 
     filtered_actionable: List[Tuple[str, Dict[str, Any]]] = []
     rejected_candidates: List[Dict[str, Any]] = []
+    actionable = list(actionable)
 
     candidate_map: Dict[str, Tuple[Dict[str, Any], bool]] = {}
     for sym, r in actionable:

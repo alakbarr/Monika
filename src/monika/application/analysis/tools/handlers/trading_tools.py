@@ -99,11 +99,54 @@ async def handle_calculate_confluence(args: dict, **ctx) -> dict:
 
 
 async def handle_get_slippage_summary(args: dict, **ctx) -> dict:
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    import monika.core.primitives.clock as clock
+    from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
+    from monika.infrastructure.database.models import Order
+
     symbol = str(args.get("symbol") or "EURUSD").upper()
     days_back = int(args.get("days_back", 30))
-    from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
-
     profile = ASSET_FRICTION_PROFILE.get(symbol, {"spread_pips": 1.5, "slippage_pips": 0.5})
+
+    session = ctx.get("session") or getattr(ctx.get("executor"), "session", None)
+    samples: list[float] = []
+    if session is not None and hasattr(session, "execute"):
+        try:
+            cutoff = clock.now() - timedelta(days=max(1, days_back))
+            stmt = select(Order.slippage_pips).where(
+                Order.symbol == symbol,
+                Order.slippage_pips.is_not(None),
+                Order.created_at >= cutoff,
+            )
+            res = await session.execute(stmt)
+            if hasattr(res, "scalars"):
+                for val in res.scalars().all():
+                    if isinstance(val, (int, float)):
+                        samples.append(float(val))
+        except Exception as exc:
+            logger.debug(f"[get_slippage_summary] DB query fallback for {symbol}: {exc}")
+
+    if samples:
+        avg_slip = round(sum(samples) / len(samples), 4)
+        max_slip = round(max(samples), 4)
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "days_back": days_back,
+            "sample_count": len(samples),
+            "data_source": "historical_execution_records",
+            "average_slippage_pips": avg_slip,
+            "max_slippage_pips": max_slip,
+            "typical_spread_pips": profile.get("spread_pips", 1.2),
+            "slippage_drag_status": "ELEVATED"
+            if avg_slip > float(profile.get("slippage_pips", 0.5)) * 2.0
+            else "NORMAL",
+            "fill_quality": "EMPIRICAL",
+        }
+
     return {
         "status": "success",
         "symbol": symbol,

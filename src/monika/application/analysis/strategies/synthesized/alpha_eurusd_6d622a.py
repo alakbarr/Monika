@@ -16,14 +16,16 @@ class SynthesizedStrategy_alpha_eurusd_6d622a(EdgeStrategy):
         self.k = self.param("k", 0.5)
         self.vol_threshold = self.param("vol_threshold", 1.2)
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         current_settings = {**self.settings, **settings}
         timeframe = current_settings.get("timeframe", self.timeframe)
         limit = current_settings.get("limit", self.limit)
 
         try:
             candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe=timeframe, limit=limit
+                session=session, symbol=symbol, timeframe=timeframe, limit=limit, as_of=as_of
             )
         except Exception as e:
             logging.error(f"Error fetching candles for {symbol}: {e}")

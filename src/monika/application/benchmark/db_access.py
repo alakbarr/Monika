@@ -1,6 +1,7 @@
 import json
 import threading
 from contextlib import contextmanager
+from contextvars import ContextVar
 from types import SimpleNamespace
 from typing import Any
 
@@ -603,6 +604,7 @@ class BenchmarkFixtureDispatcher:
 
 
 _GUARDED_EXECUTOR_LOCK = threading.RLock()
+_GUARDED_EXECUTOR_ACTIVE: ContextVar[bool] = ContextVar("_GUARDED_EXECUTOR_ACTIVE", default=False)
 
 
 @contextmanager
@@ -615,6 +617,7 @@ def guarded_tool_executor():
     Selalu dipulihkan (finally), termasuk saat exception. Kembalikan dict box --
     box['result'] berisi payload yang ditangkap (kalau model memanggil tool tsb)."""
     _GUARDED_EXECUTOR_LOCK.acquire()
+    ctx_token = _GUARDED_EXECUTOR_ACTIVE.set(True)
     _capture_box.clear()
     orig = (
         ToolExecutor._tool_submit_asset_analysis,
@@ -628,6 +631,8 @@ def guarded_tool_executor():
     ToolExecutor._tool_propose_action = _capturing_propose_action
 
     async def _guarded_execute(self: ToolExecutor, tool_name: str, tool_input: dict) -> dict:
+        if not _GUARDED_EXECUTOR_ACTIVE.get():
+            return await orig_execute(self, tool_name, tool_input)
         normalized = getattr(self, "TOOL_ALIASES", {}).get(tool_name, tool_name)
         if hasattr(self, "called_tools"):
             self.called_tools.add(normalized)
@@ -646,6 +651,7 @@ def guarded_tool_executor():
         yield _capture_box
     finally:
         try:
+            _GUARDED_EXECUTOR_ACTIVE.reset(ctx_token)
             (
                 ToolExecutor._tool_submit_asset_analysis,
                 ToolExecutor._tool_submit_fundamental_brief,

@@ -8,6 +8,7 @@ Direct execution without circular trampolines.
 """
 
 import logging
+import math
 from typing import Any, Dict, Optional
 
 from sqlalchemy import select
@@ -274,6 +275,43 @@ async def handle_set_trailing_stop(
 
     override_data = {}
     warning_msg = None
+    for param_name, raw_val in (
+        ("trailing_pips", trailing_pips),
+        ("trailing_pct", trailing_pct),
+        ("trail_atr_multiple", trail_atr_multiple),
+        ("breakeven_pips", breakeven_pips),
+    ):
+        if raw_val is not None:
+            try:
+                f_val = float(raw_val)
+            except TypeError, ValueError:
+                return {"success": False, "error": f"Invalid non-numeric {param_name}: {raw_val!r}"}
+            if not math.isfinite(f_val) or f_val <= 0.0:
+                return {
+                    "success": False,
+                    "error": f"Parameter '{param_name}' must be finite and > 0 (got {raw_val!r}).",
+                }
+
+    try:
+        import inspect
+
+        from monika.domain.risk.risk_gate import RiskGate
+
+        rg = RiskGate(settings=settings or {})
+        pause_fn = getattr(rg, "_check_system_paused", None)
+        if callable(pause_fn):
+            maybe_coro = pause_fn(effective_session)
+            pause_res = await maybe_coro if inspect.isawaitable(maybe_coro) else maybe_coro
+            if isinstance(pause_res, tuple) and len(pause_res) == 2:
+                is_paused, pause_reason = pause_res
+                if is_paused and args.get("disabled"):
+                    return {
+                        "success": False,
+                        "error": f"RiskGate blocked disabling trailing stop while system is paused: {pause_reason}",
+                    }
+    except Exception as rg_err:
+        logger.debug(f"[TrailingStop] RiskGate pause check note: {rg_err}")
+
     if trailing_pips is not None:
         pips_val = float(trailing_pips)
         override_data["trailing_pips"] = pips_val

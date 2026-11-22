@@ -19,7 +19,9 @@ class SynthesizedStrategy_alpha_xtiusd_fd5506(EdgeStrategy):
         self.rsi_oversold: float = float(self.param("rsi_oversold", 30.0))
         self.history_limit: int = int(self.param("history_limit", 120))
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             if symbol not in self.applicable_symbols:
                 return EdgeSignal(
@@ -33,7 +35,7 @@ class SynthesizedStrategy_alpha_xtiusd_fd5506(EdgeStrategy):
                 )
 
             candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe=self.timeframe, limit=self.history_limit
+                session=session, symbol=symbol, timeframe=self.timeframe, limit=self.history_limit, as_of=as_of
             )
 
             min_required = max(self.atr_period, self.ema_period, self.rsi_period) + 10

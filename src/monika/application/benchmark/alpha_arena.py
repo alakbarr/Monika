@@ -3,10 +3,14 @@ Alpha Arena: Head-to-Head Tournament Engine for LLM Models & Strategies.
 Evaluates competitors on identical historical tick/candle windows using Elo ratings.
 """
 
+import asyncio
+import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -181,11 +185,14 @@ async def persist_tournament_leaderboard(tournament: AlphaArenaTournament, sessi
     try:
         from monika.core.paths import get_data_dir
 
-        data_dir = get_data_dir()
-        data_dir.mkdir(parents=True, exist_ok=True)
-        (data_dir / "arena_leaderboard.json").write_text(payload, encoding="utf-8")
-    except Exception:
-        pass
+        def _write_leaderboard_file() -> None:
+            data_dir = get_data_dir()
+            data_dir.mkdir(parents=True, exist_ok=True)
+            (data_dir / "arena_leaderboard.json").write_text(payload, encoding="utf-8")
+
+        await asyncio.to_thread(_write_leaderboard_file)
+    except Exception as exc:
+        logger.debug(f"[AlphaArena] Failed writing arena_leaderboard.json: {exc}")
 
 
 async def load_arena_leaderboard(session) -> List[Dict[str, Any]]:

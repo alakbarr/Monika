@@ -240,11 +240,17 @@ def resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDi
         c_low = min(c.low for c in chunk)
         c_close = chunk[-1].close
         c_vol = sum(getattr(c, "volume", 0.0) or 0.0 for c in chunk)
+        c_time = chunk[-1].get("time")
+        c0_time = chunk[0].get("time")
+        if calendar_grouped and len(chunk) < factor and isinstance(c0_time, datetime):
+            min_close_bar_time = c0_time + timedelta(hours=max(1, factor - 1))
+            if not isinstance(c_time, datetime) or c_time < min_close_bar_time:
+                c_time = min_close_bar_time
         res.append(
             CandleDict(
                 {
                     "timestamp": chunk[-1].timestamp,
-                    "time": chunk[-1].get("time"),
+                    "time": c_time,
                     "open": float(c_open),
                     "high": float(c_high),
                     "low": float(c_low),

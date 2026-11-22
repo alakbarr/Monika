@@ -10,22 +10,6 @@ from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
 
-@register_tool(
-    "get_market_correlations", aliases=["correlations", "asset_correlations"], category="SENTIMENT", parallel_safe=True
-)
-class GetMarketCorrelationsHandler(ToolHandler):
-    name = "get_market_correlations"
-    category = "SENTIMENT"
-    parallel_safe = True
-
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
-        if executor and hasattr(executor, "_tool_get_market_correlations"):
-            return await executor._tool_get_market_correlations(args)
-        return {"error": "Market correlations tool requires executor context"}
-
-
 @register_tool("web_search", aliases=["search_web", "google_search"], category="SENTIMENT", parallel_safe=True)
 class WebSearchHandler(ToolHandler):
     name = "web_search"

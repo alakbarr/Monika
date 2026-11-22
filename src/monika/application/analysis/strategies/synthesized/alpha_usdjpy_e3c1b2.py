@@ -17,7 +17,9 @@ class SynthesizedStrategy_alpha_usdjpy_e3c1b2(EdgeStrategy):
         self.rsi_ob: float = float(self.param("rsi_ob", 68.0))
         self.rsi_os: float = float(self.param("rsi_os", 32.0))
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             if symbol not in self.applicable_symbols:
                 return EdgeSignal(
@@ -30,7 +32,9 @@ class SynthesizedStrategy_alpha_usdjpy_e3c1b2(EdgeStrategy):
                     tags=["unsupported_symbol"],
                 )
 
-            candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=120)
+            candles = await self.get_historical_candles(
+                session=session, symbol=symbol, timeframe="H1", limit=120, as_of=as_of
+            )
             if not candles or len(candles) < max(self.baseline_period, self.atr_period, self.rsi_period) + 15:
                 return EdgeSignal(
                     strategy_id=self.strategy_id,

@@ -21,7 +21,9 @@ class SynthesizedStrategy_alpha_xtiusd_f30ff5(EdgeStrategy):
         self.settings.setdefault("timeframe", "H1")
         self.settings.setdefault("limit", 100)
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         if symbol not in self.applicable_symbols:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -46,7 +48,7 @@ class SynthesizedStrategy_alpha_xtiusd_f30ff5(EdgeStrategy):
 
             # Fetch historical candles
             candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe=timeframe, limit=limit
+                session=session, symbol=symbol, timeframe=timeframe, limit=limit, as_of=as_of
             )
             if not candles or len(candles) < max(atr_period, ema_period, rsi_period) + 5:
                 return EdgeSignal(

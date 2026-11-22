@@ -151,14 +151,16 @@ async def _pit_replay_runner__run_replay_mode(self: "PointInTimeBacktestEngine")
                     self.trades.append(trade)
             else:
                 self.trades.append(trade)
-            replay_active_positions[analysis.symbol] = {
-                "symbol": analysis.symbol,
-                "direction": analysis.decision,
-                "volume": float(sizing.recommended_lots or 0.1),
-                "entry_price": float(entry_p),
-                "sl": float(analysis.stop_loss),
-                "expiry": expiry_dt,
-            }
+            rec_lots = float(sizing.recommended_lots or 0.0)
+            if rec_lots > 0.0:
+                replay_active_positions[analysis.symbol] = {
+                    "symbol": analysis.symbol,
+                    "direction": analysis.decision,
+                    "volume": rec_lots,
+                    "entry_price": float(entry_p),
+                    "sl": float(analysis.stop_loss),
+                    "expiry": expiry_dt,
+                }
     logger.debug(f"Replay Mode collected {len(self.trades)} recorded trade analyses.")
 
 

@@ -99,8 +99,9 @@ class ChatMicroCompactor:
         if assistant_contents:
             combined = "\n".join(assistant_contents)
             summary = self._summarize_assistant(combined)
+            summary_role = "system" if (result and result[-1].get("role") == "assistant") else "assistant"
             summary_msg = {
-                "role": "assistant",
+                "role": summary_role,
                 "content": f"[Ringkasan respons sebelumnya: {summary}]",
                 "_compacted": True,
                 "_summary_boundary": True,

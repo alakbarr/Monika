@@ -267,9 +267,9 @@ async def run_one_model_for_case(
 
                 judge_scores, judge_overall = ({}, None)
                 if mock_llm:
-                    judge_scores = {"overall": 9.0, "mock_evaluation": True}
-                    judge_overall = 9.0
-                    det_pass = 1.0
+                    judge_scores = {"overall": None, "mock_evaluation": True}
+                    judge_overall = None
+                    det_pass = None
                 elif mode == "system_one" and inv.error is None and case.expected_answers:
                     # System One deterministic evaluation (Zero LLM judge call)
                     s1_res = score_system_one(

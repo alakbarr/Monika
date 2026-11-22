@@ -17,10 +17,14 @@ class SynthesizedStrategy_alpha_xauusd_78210e(EdgeStrategy):
         self.price_deviation_threshold = 0.5  # Price deviation from rolling mean (in ATR units)
         self.min_confidence = 0.6  # Minimum confidence to generate a signal
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             # Fetch candle history
-            candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=100)
+            candles = await self.get_historical_candles(
+                session=session, symbol=symbol, timeframe="H1", limit=100, as_of=as_of
+            )
 
             if not candles or len(candles) < self.rolling_window + self.atr_period:
                 return EdgeSignal(

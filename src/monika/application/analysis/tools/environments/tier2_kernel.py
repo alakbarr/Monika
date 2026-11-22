@@ -92,25 +92,56 @@ class Tier2HostKernelEnvironment(BaseExecutionEnvironment):
         sanitized_env = self._prepare_sanitized_env(env_vars)
 
         def _sync_exec() -> Tuple[int, str, str, bool]:
+            import signal
             import subprocess
+            import sys
 
+            if sys.platform == "win32":
+                argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command]
+                creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                new_session = False
+            else:
+                argv = ["/bin/sh", "-c", command]
+                creation_flags = 0
+                new_session = True
+
+            child: Optional[subprocess.Popen[bytes]] = None
             try:
-                completed = subprocess.run(
-                    command,
-                    shell=True,
+                proc = subprocess.Popen(
+                    argv,
+                    shell=False,
                     cwd=str(sanitized_cwd),
                     env=sanitized_env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    timeout=timeout_seconds,
+                    creationflags=creation_flags,
+                    start_new_session=new_session,
                 )
+                child = proc
+                out_b, err_b = proc.communicate(timeout=timeout_seconds)
                 return (
-                    completed.returncode,
-                    completed.stdout.decode("utf-8", errors="replace"),
-                    completed.stderr.decode("utf-8", errors="replace"),
+                    int(proc.returncode or 0),
+                    out_b.decode("utf-8", errors="replace"),
+                    err_b.decode("utf-8", errors="replace"),
                     False,
                 )
             except subprocess.TimeoutExpired as te:
+                if child is not None:
+                    if sys.platform == "win32":
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(child.pid)],
+                            capture_output=True,
+                            check=False,
+                        )
+                    else:
+                        try:
+                            os.killpg(os.getpgid(child.pid), signal.SIGKILL)
+                        except OSError:
+                            child.kill()
+                    try:
+                        child.communicate(timeout=2.0)
+                    except Exception:
+                        pass
                 stdout_str = te.stdout.decode("utf-8", errors="replace") if te.stdout else ""
                 stderr_str = (
                     te.stderr.decode("utf-8", errors="replace")

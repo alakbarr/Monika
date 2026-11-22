@@ -37,22 +37,15 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
     summary = state.get("summary", {})
     approved_trades = state.get("approved_trades")
     if approved_trades is None:
-        if "actionable_trades" in state and state["actionable_trades"]:
-            logger.warning("[ExecutionNode] 'approved_trades' missing from state; using 'actionable_trades' fallback.")
-            actionable = list(state["actionable_trades"])
-        else:
-            logger.error(
-                "[ExecutionNode] Fail-closed: 'approved_trades' missing from state (RiskGate clearance required)."
-            )
-            return {
-                "summary": {
-                    **dict(summary),
-                    "execution": {"status": "blocked_missing_risk_gate", "executed": 0},
-                }
+        logger.error("[ExecutionNode] Fail-closed: 'approved_trades' missing from state (RiskGate clearance required).")
+        return {
+            "summary": {
+                **dict(summary),
+                "execution": {"status": "blocked_missing_risk_gate", "executed": 0},
             }
-    else:
-        # RiskGate clearance strictly respected: if approved_trades is empty, zero trades executed!
-        actionable = list(approved_trades)
+        }
+    # RiskGate clearance strictly respected: if approved_trades is empty, zero trades executed!
+    actionable = list(approved_trades)
 
     if scheduler is None:
         logger.error("Scheduler not found in config")

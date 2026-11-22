@@ -67,7 +67,9 @@ class SynthesizedStrategy_alpha_audusd_5f9ce8(EdgeStrategy):
         atr = pd.Series(tr).rolling(window=period, min_periods=period).mean().ffill()
         return np.asarray(atr, dtype=float)
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         if symbol not in self.applicable_symbols:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -80,10 +82,10 @@ class SynthesizedStrategy_alpha_audusd_5f9ce8(EdgeStrategy):
             )
 
         htf_candles = await self.get_historical_candles(
-            session=session, symbol=symbol, timeframe=self.htf_timeframe, limit=self.htf_lookback
+            session=session, symbol=symbol, timeframe=self.htf_timeframe, limit=self.htf_lookback, as_of=as_of
         )
         ltf_candles = await self.get_historical_candles(
-            session=session, symbol=symbol, timeframe=self.ltf_timeframe, limit=self.ltf_lookback
+            session=session, symbol=symbol, timeframe=self.ltf_timeframe, limit=self.ltf_lookback, as_of=as_of
         )
 
         if not htf_candles or len(htf_candles) < self.htf_lookback * 0.5:

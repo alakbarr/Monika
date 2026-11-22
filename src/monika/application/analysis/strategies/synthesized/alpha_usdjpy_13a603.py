@@ -52,17 +52,19 @@ class SynthesizedStrategy_alpha_usdjpy_13a603(EdgeStrategy):
                 )
         return pd.DataFrame(rows)
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             # Fetch HTF, MTF, LTF candle history
             htf_candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe="H1", limit=self.htf_limit
+                session=session, symbol=symbol, timeframe="H1", limit=self.htf_limit, as_of=as_of
             )
             mtf_candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe="M15", limit=self.mtf_limit
+                session=session, symbol=symbol, timeframe="M15", limit=self.mtf_limit, as_of=as_of
             )
             ltf_candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe="M5", limit=self.ltf_limit
+                session=session, symbol=symbol, timeframe="M5", limit=self.ltf_limit, as_of=as_of
             )
 
             if not htf_candles or not mtf_candles or not ltf_candles:

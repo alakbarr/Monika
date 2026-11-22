@@ -50,7 +50,9 @@ class SynthesizedStrategy_alpha_btcusd_96feb9(EdgeStrategy):
         atr = tr.rolling(window=period, min_periods=1).mean()
         return pd.Series(atr.replace([np.inf, -np.inf], np.nan).ffill())
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         try:
             if symbol not in self.applicable_symbols:
                 return EdgeSignal(
@@ -67,10 +69,10 @@ class SynthesizedStrategy_alpha_btcusd_96feb9(EdgeStrategy):
             ltf_frame = settings.get("ltf", "M15") if settings else "M15"
 
             candles_htf = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe=htf_frame, limit=100
+                session=session, symbol=symbol, timeframe=htf_frame, limit=100, as_of=as_of
             )
             candles_ltf = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe=ltf_frame, limit=100
+                session=session, symbol=symbol, timeframe=ltf_frame, limit=100, as_of=as_of
             )
 
             df_htf = self._candles_to_df(candles_htf)

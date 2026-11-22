@@ -17,7 +17,9 @@ class SynthesizedStrategy_alpha_xauusd_96d26b(EdgeStrategy):
         self.timeframe: str = str(self.param("timeframe", "H1"))
         self.min_history_required: int = max(self.atr_period, self.ma_period, self.rsi_period) + 10
 
-    async def evaluate(self, session: Any, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    async def evaluate(
+        self, session: Any, symbol: str, settings: Dict[str, Any], as_of: Optional[Any] = None
+    ) -> EdgeSignal:
         if symbol not in self.applicable_symbols:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -29,7 +31,9 @@ class SynthesizedStrategy_alpha_xauusd_96d26b(EdgeStrategy):
                 tags=["unsupported_symbol"],
             )
 
-        candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe=self.timeframe, limit=100)
+        candles = await self.get_historical_candles(
+            session=session, symbol=symbol, timeframe=self.timeframe, limit=100, as_of=as_of
+        )
 
         if not candles or len(candles) < self.min_history_required:
             return EdgeSignal(

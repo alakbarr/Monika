@@ -119,6 +119,22 @@ class TodoTracker:
 
 
 _tracker = TodoTracker()
+_session_trackers: Dict[str, TodoTracker] = {}
+
+
+def _resolve_todo_tracker(context: Optional[Any] = None) -> TodoTracker:
+    if context is None:
+        return _tracker
+    sid = context.get("session_id") if isinstance(context, dict) else getattr(context, "session_id", None)
+    if not sid or not str(sid).strip():
+        return _tracker
+    clean_sid = "".join(c if (c.isalnum() or c in "-_") else "_" for c in str(sid).strip())[:64]
+    if clean_sid not in _session_trackers:
+        from monika.core.paths import get_data_dir
+
+        file_path = str(get_data_dir() / f"todos_{clean_sid}.json")
+        _session_trackers[clean_sid] = TodoTracker(file_path=file_path)
+    return _session_trackers[clean_sid]
 
 
 @unified_tool_registry.register(
@@ -132,11 +148,12 @@ async def handle_manage_todo(
 ) -> Dict[str, Any]:
     """Manages the agent's active plan checklist and task statuses."""
     act = params.action.lower().strip()
+    active_tracker = _resolve_todo_tracker(context)
 
     if act == "add":
         if not params.title:
             return {"success": False, "error": "Title is required to add a todo item."}
-        item = _tracker.add(params.title, priority=params.priority or "medium")
+        item = active_tracker.add(params.title, priority=params.priority or "medium")
         return {
             "success": True,
             "message": f"Added task #{item.id}: '{item.title}'",
@@ -144,7 +161,7 @@ async def handle_manage_todo(
         }
 
     elif act == "list":
-        items = _tracker.list_items(status=params.status)
+        items = active_tracker.list_items(status=params.status)
         return {
             "success": True,
             "total": len(items),
@@ -157,7 +174,7 @@ async def handle_manage_todo(
         if not params.status:
             return {"success": False, "error": "status is required to update a task."}
 
-        item = _tracker.update(params.task_id, params.status)
+        item = active_tracker.update(params.task_id, params.status)
         if not item:
             return {"success": False, "error": f"Task #{params.task_id} not found."}
         return {
@@ -167,7 +184,7 @@ async def handle_manage_todo(
         }
 
     elif act == "clear":
-        cleared_count = _tracker.clear_completed()
+        cleared_count = active_tracker.clear_completed()
         return {
             "success": True,
             "message": f"Cleared {cleared_count} completed/cancelled tasks.",

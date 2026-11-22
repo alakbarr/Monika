@@ -11,10 +11,13 @@ Key Features:
 
 import json
 import logging
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("TradingAgent.WorkingScratchpad")
+
+_ACTIVE_SCRATCHPAD_SCOPE: ContextVar[str] = ContextVar("_ACTIVE_SCRATCHPAD_SCOPE", default="default")
 
 
 class WorkingScratchpad:
@@ -24,15 +27,24 @@ class WorkingScratchpad:
 
     _global_store: Dict[str, Dict[str, Any]] = {}
 
-    def __init__(self, symbol: Optional[str] = None):
+    def __init__(self, symbol: Optional[str] = None, session_id: Optional[str] = None):
         self.symbol = (symbol or "").strip().upper().replace("/", "") if symbol else None
+        self.session_id = session_id
 
     @classmethod
-    def get_or_create(cls, symbol: str) -> Dict[str, Any]:
-        """Retrieves or initializes scratchpad state for a given symbol."""
+    def _resolve_key(cls, symbol: str, session_id: Optional[str] = None) -> tuple[str, str]:
         sym_clean = (symbol or "").strip().upper().replace("/", "")
-        if sym_clean not in cls._global_store:
-            cls._global_store[sym_clean] = {
+        scope = (session_id or _ACTIVE_SCRATCHPAD_SCOPE.get() or "default").strip()
+        if scope == "default":
+            return sym_clean, sym_clean
+        return f"{scope}::{sym_clean}", sym_clean
+
+    @classmethod
+    def get_or_create(cls, symbol: str, session_id: Optional[str] = None) -> Dict[str, Any]:
+        """Retrieves or initializes scratchpad state for a given symbol."""
+        store_key, sym_clean = cls._resolve_key(symbol, session_id=session_id)
+        if store_key not in cls._global_store:
+            cls._global_store[store_key] = {
                 "symbol": sym_clean,
                 "bias": "NEUTRAL",
                 "h4_atr": None,
@@ -47,7 +59,7 @@ class WorkingScratchpad:
                 "notes": [],
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
-        return cls._global_store[sym_clean]
+        return cls._global_store[store_key]
 
     @classmethod
     def update_scratchpad(cls, symbol: str, updates: Dict[str, Any]) -> Dict[str, Any]:

@@ -4,6 +4,7 @@ Includes realistic asset-specific dynamic spreads, slippage, and lot-sized swap 
 """
 
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
@@ -129,7 +130,10 @@ class OutcomeEvaluator:
                 from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
                 from monika.domain.risk.position_sizing import SizingResult
 
-                lots = float(getattr(trade, "executed_lots", getattr(trade, "lots", 0.1)) or 0.1)
+                raw_lots = getattr(trade, "executed_lots", getattr(trade, "lots", None))
+                lots = float(raw_lots) if raw_lots is not None else 0.0
+                if not math.isfinite(lots) or lots <= 0.0:
+                    return False, f"Invalid or non-positive lot size for RiskGate evaluation: {raw_lots!r}"
                 risk_usd = float(getattr(trade, "risk_usd", 100.0) or 100.0)
                 entry_p = float(trade.entry_price or 0.0)
                 sl_p = float(trade.stop_loss or 0.0)
@@ -587,6 +591,8 @@ class OutcomeEvaluator:
                 outcome["swap_cost_usd"] = round(swap, 2)
                 outcome["pnl_usd"] = round(outcome["pnl_usd"] + swap, 2)
                 entry_equity = getattr(trade, "entry_equity", None)
+                if entry_equity is not None and (not math.isfinite(float(entry_equity)) or float(entry_equity) <= 0.0):
+                    raise ValueError(f"OutcomeEvaluator fail-closed: invalid entry_equity={entry_equity!r}")
                 breakdown = MarketFrictionModel.compute_pnl_breakdown(
                     net_usd=outcome["pnl_usd"],
                     entry_price=float(trade.entry_price or 0.0),
@@ -700,6 +706,8 @@ class OutcomeEvaluator:
         friction_usd = (lots * friction_pips * pip_val) + commission_usd
 
         entry_equity = getattr(trade, "entry_equity", None)
+        if entry_equity is not None and (not math.isfinite(float(entry_equity)) or float(entry_equity) <= 0.0):
+            raise ValueError(f"OutcomeEvaluator fail-closed: invalid entry_equity={entry_equity!r}")
         breakdown = MarketFrictionModel.compute_pnl_breakdown(
             net_usd=net_usd,
             entry_price=float(trade.entry_price or 0.0),

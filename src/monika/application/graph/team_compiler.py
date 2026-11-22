@@ -600,12 +600,8 @@ class TeamCompiler:
                 logger.error(f"[TeamCompiler] Role {r_def.name} exception: {r_res}")
 
         avg_conviction = sum(convictions) / max(len(convictions), 1) if convictions else 0.0
-        veto_flag = (
-            bool(veto_reasons)
-            if cfg.consensus_protocol == "veto_based"
-            else (len(veto_reasons) >= 2 or hard_risk_violation)
-        )
-        caution_flag = len(veto_reasons) == 1 and not veto_flag
+        veto_flag = bool(veto_reasons) or hard_risk_violation
+        caution_flag = False
         consensus_decision, consensus_passed = cls._evaluate_consensus(
             cfg=cfg,
             valid_roles=valid_roles,
