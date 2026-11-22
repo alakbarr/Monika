@@ -90,13 +90,17 @@ The installer performs the following operations automatically:
    - **Existing Database**: If you supply an external PostgreSQL connection string (`DATABASE_URL`), Monika binds directly to it and avoids launching an unnecessary local database container.
    - **Local Database**: If you do not have an external database, Monika automatically provisions a local PostgreSQL container with secure, randomly generated credentials.
 5. Connects optional **Telegram Notifications** and sends a live verification test message to your Telegram account.
-6. Generates a secure **DASHBOARD_API_KEY** and binds the dashboard listener to `0.0.0.0:8000`.
+6. Generates a secure **DASHBOARD_API_KEY** and binds the dashboard listener safely to `127.0.0.1:8000` (localhost only).
 7. Builds and launches all containerized services in the background using `docker compose`.
 
 ### Step 4: Access the Observability Dashboard
-Once deployment completes, open your browser and navigate to:
+Do **not** expose HTTP port 8000 directly on the public internet. Instead, access the dashboard securely through an **SSH port-forward tunnel** from your local machine or terminate **HTTPS/TLS** on a reverse proxy (Caddy/Nginx) forwarding to `127.0.0.1:8000`:
+```bash
+ssh -L 8000:127.0.0.1:8000 <user>@YOUR_VPS_IP
 ```
-http://YOUR_VPS_IP:8000
+Then open your browser and navigate to:
+```
+http://127.0.0.1:8000
 ```
 - The built-in authentication modal will prompt for your **DASHBOARD_API_KEY** (displayed upon installer completion and stored in `.env`).
 - Enter the key to access real-time cockpit metrics, risk boundaries, positions, and telemetry.
@@ -125,14 +129,14 @@ powershell -ExecutionPolicy Bypass -File deploy\install_vps.ps1
 ```
 The automated Windows installer will:
 1. Verify Python 3.14. If absent, it downloads and installs Python 3.14 silently via PowerShell.
-2. Configure Windows Defender Firewall to allow inbound TCP traffic on port 8000 for remote dashboard access.
-3. Detect your Windows VPS public IP address and configure `DASHBOARD_BIND_IP=0.0.0.0` with a secure access key.
+2. Bind the dashboard listener safely to `127.0.0.1:8000` without opening public Windows Defender Firewall ports.
+3. Generate a high-entropy `DASHBOARD_API_KEY` and detect your VPS IP purely for SSH tunnel guidance.
 4. Initialize an isolated virtual environment (`venv`) and install all required dependencies.
 5. Guide configuration of Trading Mode (Paper Trading vs Live MT5), Gemini API keys, Database (Cloud PostgreSQL vs SQLite), and Telegram alerts with an automated test ping.
-6. Optionally register Monika as a 24/7 background Windows Scheduled Task so it stays running even when your Remote Desktop session is disconnected.
+6. Optionally register Monika as a background Windows Scheduled Task under a dedicated non-`SYSTEM` user account (`--non-interactive`) so it stays running cleanly.
 
 ### Step 4: Daily Operation via `start_monika.bat`
-For ongoing daily operations, simply double-click `start_monika.bat` in the root folder, or access the remote dashboard at `http://YOUR_WINDOWS_VPS_IP:8000`.
+For ongoing daily operations, simply double-click `start_monika.bat` in the root folder, and access the dashboard locally at `http://127.0.0.1:8000` (or remotely over an SSH tunnel `ssh -L 8000:127.0.0.1:8000 <user>@YOUR_WINDOWS_VPS_IP`).
 
 ---
 
@@ -190,12 +194,14 @@ curl -X POST http://localhost:8000/api/v1/kill -H "X-API-Key: YOUR_DASHBOARD_API
 
 ## 7. Security Best Practices & Hardening
 
-1. **Firewall Rules (UFW)**: Expose only necessary ingress ports (SSH and Dashboard):
+1. **Firewall Rules (UFW)**: Never expose plain HTTP port `8000` or internal MT5 port `18812` to the public internet. Allow SSH only (and HTTPS `443/tcp` only if fronted by a TLS reverse proxy like Caddy or Nginx):
    ```bash
    sudo ufw default deny incoming
    sudo ufw default allow outgoing
    sudo ufw allow 22/tcp
-   sudo ufw allow 8000/tcp
+   # Access Dashboard via SSH tunnel: ssh -L 8000:127.0.0.1:8000 <user>@YOUR_VPS_IP
+   # Or enable HTTPS reverse proxy (Caddy/Nginx -> 127.0.0.1:8000) and run:
+   # sudo ufw allow 443/tcp
    sudo ufw enable
    ```
 2. **Environment Variable Protection**: Keep `.env` strictly confidential with restricted permissions (`chmod 600 .env`). Never commit `.env` to public repositories.

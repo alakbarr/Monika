@@ -65,6 +65,12 @@ exit /b 1
 :python_found
 
 for /f "tokens=2 delims= " %%v in ('!SYS_PYTHON! --version 2^>^&1') do set "PY_VER=%%v"
+!SYS_PYTHON! -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)" >nul 2>&1
+if %ERRORLEVEL% neq 0 (
+    echo [ERROR] Python 3.14+ is required, but detected: !PY_VER!
+    if /i not "%~1"=="--non-interactive" if /i not "%~1"=="run" pause
+    exit /b 1
+)
 echo [OK] System Python detected: !SYS_PYTHON! (!PY_VER!)
 
 :: ── 2. Setup Virtual Environment & Install Dependencies ──────
@@ -176,7 +182,7 @@ if /i "!CURRENT_TIER!"=="full" goto :tier_menu_full
 echo   1. [1] Continue with Trial Package [Active Default]
 echo          - Paper Trading + SQLite + CLI / Telegram
 echo   2. [2] Switch to Full Package
-echo          - PostgreSQL + React Web Dashboard + 9Router AI Gateway
+echo          - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider
 set "DEFAULT_CHOICE=1"
 goto :tier_menu_prompt
 
@@ -184,7 +190,7 @@ goto :tier_menu_prompt
 echo   1. [1] Switch to Trial Package
 echo          - Paper Trading + SQLite + CLI / Telegram
 echo   2. [2] Continue with Full Package [Active Default]
-echo          - PostgreSQL + React Web Dashboard + 9Router AI Gateway
+echo          - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider
 set "DEFAULT_CHOICE=2"
 goto :tier_menu_prompt
 
@@ -225,7 +231,7 @@ if /i "!CURRENT_TIER!"=="trial" (
     echo [*] Note: Upgrade anytime to Full Package via: python -m monika.interfaces.cli.main upgrade
 ) else (
     echo [*] Active Package Tier: Full Package
-    echo [*] Engine: Enterprise PostgreSQL + 9Router AI Gateway + Web Dashboard.
+    echo [*] Engine: Enterprise PostgreSQL + Antigravity ACP / Multi-Provider + Web Dashboard.
     if "!NON_INTERACTIVE!"=="0" (
         start "" cmd /c "%SystemRoot%\System32\timeout.exe /t 3 >nul 2>&1 && start http://localhost:8000"
     )
@@ -240,12 +246,16 @@ set "PYTHONPATH=%ROOT_DIR%\src"
 "%PYTHON_EXE%" -m monika.interfaces.cli.main run %*
 set "EXIT_CODE=%ERRORLEVEL%"
 
-if exist "%ROOT_DIR%\data\clean_shutdown.flag" (
-    del "%ROOT_DIR%\data\clean_shutdown.flag" 2>nul
+set "DATA_DIR=%ROOT_DIR%\data"
+if defined MONIKA_HOME set "DATA_DIR=%MONIKA_HOME%\data"
+if defined MONIKA_DATA_DIR set "DATA_DIR=%MONIKA_DATA_DIR%"
+
+if exist "%DATA_DIR%\clean_shutdown.flag" (
+    del "%DATA_DIR%\clean_shutdown.flag" 2>nul
     echo.
     echo [*] Monika agent has shut down gracefully.
     popd
-    pause
+    if "!NON_INTERACTIVE!"=="0" pause
     exit /b 0
 )
 
@@ -253,7 +263,7 @@ if %EXIT_CODE% equ 0 (
     echo.
     echo [*] Monika agent execution ended successfully.
     popd
-    pause
+    if "!NON_INTERACTIVE!"=="0" pause
     exit /b 0
 )
 
@@ -275,6 +285,13 @@ if "%MONIKA_AUTO_RESTART%"=="1" (
     echo ============================================================
     %SystemRoot%\System32\timeout.exe /t 5 >nul 2>&1 || ping 127.0.0.1 -n 6 >nul 2>&1
     goto :run_loop
+)
+
+if "!NON_INTERACTIVE!"=="1" (
+    echo.
+    echo [!] Monika agent exited with code %EXIT_CODE% in non-interactive mode. Exiting.
+    popd
+    exit /b %EXIT_CODE%
 )
 
 echo.

@@ -1,23 +1,50 @@
-.env
-.env.*
+# Git & local caches
 .git
-__pycache__
-*.pyc
-*.pyo
+.gitignore
+__pycache__/
+*.py[cod]
 *.pyd
-.pytest_cache
-.ruff_cache
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .cache/
-data/
-logs/
+
+# Virtual environments & Node dependencies
 venv/
 .venv/
 env/
+node_modules/
 frontend/node_modules/
 frontend/dist/
-node_modules/
+
+# Secrets & local state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+.monika_tier
+
+# Runtime artifacts, logs, databases & host Rust build artifacts
+data/
+logs/
 backups/
-moa-traces/
 audit_log/
-scratch/
 temp_test_dir/
+scratch/
+results/
+moa-traces/
+archive/
+*.db
+*.db-wal
+*.db-shm
+*.log
+src/monika/core/native/monika_core_rs/target/
+
+# Non-runtime audit/test files
+tests/
+docs/
+.audit_*
+.prompt_audit_*

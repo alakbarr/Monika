@@ -43,14 +43,19 @@ echo -e "\n${BLUE}[1/5] Checking system prerequisites and Docker engine...${NC}"
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     echo -e "${GREEN}[OK] Docker and Docker Compose plugin are already installed.${NC}"
 else
-    echo -e "${YELLOW}[*] Installing essential packages, Docker, and Docker Compose...${NC}"
+    echo -e "${YELLOW}[*] Installing essential packages, Docker, and Docker Compose via signed apt repo...${NC}"
     $SUDO apt-get update -y
     $SUDO apt-get install -y curl wget git jq ca-certificates gnupg openssl
-
-    echo -e "${YELLOW}[*] Fetching official Docker install script...${NC}"
-    curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
-    $SUDO sh /tmp/get-docker.sh
-    rm -f /tmp/get-docker.sh
+    $SUDO install -m 0755 -d /etc/apt/keyrings
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    DOCKER_DISTRO="${ID:-ubuntu}"
+    DOCKER_CODENAME="${VERSION_CODENAME:-bookworm}"
+    curl -fsSL "https://download.docker.com/linux/${DOCKER_DISTRO}/gpg" | $SUDO gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
+    $SUDO chmod a+r /etc/apt/keyrings/docker.gpg
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/${DOCKER_DISTRO} ${DOCKER_CODENAME} stable" | $SUDO tee /etc/apt/sources.list.d/docker.list >/dev/null
+    $SUDO apt-get update -y
+    $SUDO apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
     if [[ -n "$SUDO" ]] && [[ -n "${USER:-}" ]]; then
         $SUDO usermod -aG docker "$USER" || true
@@ -82,16 +87,28 @@ else
     fi
 fi
 
-# Helper function to set or replace env var
+# Helper function to set or replace env var safely (literal key=value, no sed/regex delimiters)
 set_env_var() {
     local key="$1"
     local value="$2"
-    if grep -q "^${key}=" "$ENV_FILE"; then
-        # Replace existing key safely
-        sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
-    else
-        echo "${key}=${value}" >> "$ENV_FILE"
+    local tmp_file
+    tmp_file=$(mktemp)
+    local updated=0
+    if [[ -f "$ENV_FILE" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            if [[ "$line" == "${key}="* ]]; then
+                printf '%s=%s\n' "$key" "$value" >> "$tmp_file"
+                updated=1
+            else
+                printf '%s\n' "$line" >> "$tmp_file"
+            fi
+        done < "$ENV_FILE"
     fi
+    if [[ "$updated" -eq 0 ]]; then
+        printf '%s=%s\n' "$key" "$value" >> "$tmp_file"
+    fi
+    mv "$tmp_file" "$ENV_FILE"
+    chmod 600 "$ENV_FILE" 2>/dev/null || true
 }
 
 # Prompt: Trading Mode
@@ -104,10 +121,10 @@ TRADING_MODE_CHOICE=${TRADING_MODE_CHOICE:-1}
 
 if [[ "$TRADING_MODE_CHOICE" == "2" ]]; then
     echo -e "${YELLOW}[!] Live mode selected. Risk limits will be enforced strictly.${NC}"
-    set_env_var "PAPER_TRADING_ENABLED" "false"
+    set_env_var "PAPER_TRADING_MODE" "false"
 else
     echo -e "${GREEN}[i] Paper trading selected.${NC}"
-    set_env_var "PAPER_TRADING_ENABLED" "true"
+    set_env_var "PAPER_TRADING_MODE" "true"
 fi
 
 # Prompt: Gemini API Key
@@ -174,7 +191,7 @@ if [[ "$ENABLE_TG" =~ ^[Yy]$ ]]; then
     read -rp "Enter Telegram Chat ID: " TG_CHAT_ID
     if [[ -n "$TG_TOKEN" && -n "$TG_CHAT_ID" ]]; then
         set_env_var "TELEGRAM_BOT_TOKEN" "$TG_TOKEN"
-        set_env_var "TELEGRAM_CHAT_ID" "$TG_CHAT_ID"
+        set_env_var "TELEGRAM_ADMIN_CHAT_ID" "$TG_CHAT_ID"
         echo -e "${GREEN}[OK] Telegram credentials saved.${NC}"
         # Test Ping
         echo -e "${CYAN}[*] Sending welcome verification test message to Telegram...${NC}"
@@ -195,8 +212,8 @@ if [[ -z "$EXISTING_DASH_KEY" || "$EXISTING_DASH_KEY" == "change_me_to_a_random_
     set_env_var "DASHBOARD_API_KEY" "$NEW_DASH_KEY"
     EXISTING_DASH_KEY="$NEW_DASH_KEY"
 fi
-set_env_var "DASHBOARD_BIND_IP" "0.0.0.0"
-echo -e "${GREEN}[OK] Dashboard secured with access token: ${BOLD}${EXISTING_DASH_KEY}${NC}"
+set_env_var "DASHBOARD_BIND_IP" "127.0.0.1"
+echo -e "${GREEN}[OK] Dashboard bound safely to 127.0.0.1:8000 with access token: ${BOLD}${EXISTING_DASH_KEY}${NC}"
 
 # 5. Build and Launch
 echo -e "\n${BLUE}[3/5] Starting Monika Services via Docker Compose...${NC}"
@@ -215,7 +232,8 @@ echo "======================================================================"
 echo "          MONIKA IS NOW RUNNING ON YOUR LINUX VPS!                    "
 echo "======================================================================"
 echo -e "${NC}"
-echo -e "Web Dashboard URL:    ${CYAN}${BOLD}http://${DETECTED_IP}:8000${NC}"
+echo -e "Web Dashboard URL:    ${CYAN}${BOLD}http://127.0.0.1:8000${NC}"
+echo -e "Remote SSH Tunnel:    ${CYAN}ssh -L 8000:127.0.0.1:8000 <user>@${DETECTED_IP}${NC}"
 echo -e "Dashboard API Key:    ${YELLOW}${BOLD}${EXISTING_DASH_KEY}${NC}"
 echo ""
 echo -e "${BOLD}Management Cheat Sheet:${NC}"

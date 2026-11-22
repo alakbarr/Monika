@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Monika Algorithmic Trading System - Automated Windows VPS Installer
 # Designed for clean Windows Server 2022 / 2025 and Windows 10/11 VPS instances.
 # ==============================================================================
@@ -101,24 +101,9 @@ Write-Host "[*] Upgrading pip and installing required packages..." -ForegroundCo
 & $VenvPython -m pip install -e . --no-deps --quiet
 Write-Host "[OK] Virtual environment and dependencies are ready." -ForegroundColor Green
 
-# 5. Windows Defender Firewall Configuration (Port 8000)
-Write-Host "`n[3/5] Configuring Windows Defender Firewall ingress rules..." -ForegroundColor Blue
-try {
-    $ExistingRule = Get-NetFirewallRule -DisplayName "Monika Trading Dashboard" -ErrorAction SilentlyContinue
-    if (-not $ExistingRule) {
-        New-NetFirewallRule -DisplayName "Monika Trading Dashboard" `
-                            -Description "Inbound access to Monika Web Dashboard and Observability REST API" `
-                            -Direction Inbound `
-                            -LocalPort 8000 `
-                            -Protocol TCP `
-                            -Action Allow | Out-Null
-        Write-Host "[OK] Inbound firewall rule created for TCP port 8000." -ForegroundColor Green
-    } else {
-        Write-Host "[OK] Firewall rule for Monika Dashboard (Port 8000) already active." -ForegroundColor Green
-    }
-} catch {
-    Write-Host "[WARN] Could not automatically configure firewall rule: $($_.Exception.Message)" -ForegroundColor Yellow
-}
+# 5. Loopback Security Notice (Dashboard bound to 127.0.0.1:8000 by default)
+Write-Host "`n[3/5] Security posture check (no public firewall port opened)..." -ForegroundColor Blue
+Write-Host "[OK] Dashboard binds to 127.0.0.1:8000 by default. Use an SSH tunnel or local TLS reverse proxy for remote access." -ForegroundColor Green
 
 # 6. Interactive Configuration & Secrets Setup
 Write-Host "`n[4/5] Configuring Environment Secrets & Parameters..." -ForegroundColor Blue
@@ -134,18 +119,39 @@ if (-not (Test-Path $EnvFile)) {
     }
 }
 
+function Write-Utf8NoBom($path, $text) {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($path, $text, $utf8NoBom)
+}
+
 function Set-EnvVar($key, $val) {
-    $content = Get-Content -Path $EnvFile -Raw -Encoding UTF8
-    if ($content -match "(?m)^$key=") {
-        $content = $content -replace "(?m)^$key=.*", "$key=$val"
-    } else {
-        $content = $content.TrimEnd() + "`r`n$key=$val`r`n"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $lines = @()
+    if (Test-Path $EnvFile) {
+        $lines = [System.IO.File]::ReadAllLines($EnvFile, $utf8NoBom)
     }
-    Set-Content -Path $EnvFile -Value $content -Encoding UTF8
+    $prefix = "$key="
+    $newLine = "$key=$val"
+    $updated = $false
+    $outLines = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $lines) {
+        if ($line.StartsWith($prefix, [System.StringComparison]::Ordinal)) {
+            if (-not $updated) {
+                $outLines.Add($newLine)
+                $updated = $true
+            }
+        } else {
+            $outLines.Add($line)
+        }
+    }
+    if (-not $updated) {
+        $outLines.Add($newLine)
+    }
+    Write-Utf8NoBom $EnvFile (($outLines -join "`r`n") + "`r`n")
 }
 
 function Get-EnvVar($key) {
-    $line = (Get-Content -Path $EnvFile -Encoding UTF8 | Where-Object { $_ -match "^$key=" }) | Select-Object -First 1
+    $line = (Get-Content -Path $EnvFile -Encoding UTF8 | Where-Object { $_ -match "^$([regex]::Escape($key))=" }) | Select-Object -First 1
     if ($line) { return $line.Substring($key.Length + 1).Trim() }
     return ""
 }
@@ -157,11 +163,9 @@ Write-Host "  1) Paper Trading Sandbox (Safe, simulated funds - Recommended for 
 Write-Host "  2) Live MT5 Broker Execution (Connects directly to live/demo MT5 terminal)"
 $modeChoice = Read-Host "Enter choice [1 or 2, default: 1]"
 if ($modeChoice -eq "2") {
-    Set-EnvVar "PAPER_TRADING_ENABLED" "false"
     Set-EnvVar "PAPER_TRADING_MODE" "false"
     Write-Host "[!] Live broker execution selected." -ForegroundColor Yellow
 } else {
-    Set-EnvVar "PAPER_TRADING_ENABLED" "true"
     Set-EnvVar "PAPER_TRADING_MODE" "true"
     Write-Host "[i] Paper trading simulation selected." -ForegroundColor Green
 }
@@ -211,13 +215,13 @@ if ($useExtDb -match "^[Yy]") {
     if ($dbUrl) {
         Set-EnvVar "DATABASE_URL" $dbUrl.Trim()
         Set-EnvVar "MONIKA_TIER" "full"
-        Set-Content -Path (Join-Path $RootDir ".monika_tier") -Value "full" -Encoding UTF8
+        Write-Utf8NoBom (Join-Path $RootDir ".monika_tier") "full"
         Write-Host "[OK] External PostgreSQL DATABASE_URL configured (Full Package)." -ForegroundColor Green
     }
 } else {
     Set-EnvVar "DATABASE_URL" "sqlite+aiosqlite:///data/monika.db"
     Set-EnvVar "MONIKA_TIER" "trial"
-    Set-Content -Path (Join-Path $RootDir ".monika_tier") -Value "trial" -Encoding UTF8
+    Write-Utf8NoBom (Join-Path $RootDir ".monika_tier") "trial"
     Write-Host "[OK] Zero-configuration SQLite database selected for standalone Windows VPS (Trial Package)." -ForegroundColor Green
 }
 
@@ -257,31 +261,30 @@ if (-not $existingDashKey -or $existingDashKey -eq "change_me_to_a_random_token"
     Set-EnvVar "DASHBOARD_SECRET" $newDashKey
     $existingDashKey = $newDashKey
 }
-Set-EnvVar "DASHBOARD_BIND_IP" "0.0.0.0"
-Set-EnvVar "DASHBOARD_HOST" "0.0.0.0"
-Write-Host "[OK] Dashboard configured on 0.0.0.0:8000 with access token: $existingDashKey" -ForegroundColor Green
+Set-EnvVar "DASHBOARD_BIND_IP" "127.0.0.1"
+Set-EnvVar "DASHBOARD_HOST" "127.0.0.1"
+Write-Host "[OK] Dashboard configured on 127.0.0.1:8000 with access token: $existingDashKey" -ForegroundColor Green
 
 # 7. Autostart & Keep-Alive Task (Optional)
 Write-Host "`n[5/5] Background Autostart & Keep-Alive Setup..." -ForegroundColor Blue
-$autostart = Read-Host "Create a Windows Scheduled Task to run Monika automatically 24/7 on boot? (Y/n)"
+$autostart = Read-Host "Create a Windows Scheduled Task to run Monika automatically in a dedicated user session? (Y/n)"
 if (-not $autostart -or $autostart -match "^[Yy]") {
     $TaskName = "MonikaTradingAgent"
     $BatchLauncher = Join-Path $RootDir "start_monika.bat"
+    $DefaultSvcUser = "$env:USERDOMAIN\$env:USERNAME"
+    $SvcUser = Read-Host "Dedicated non-SYSTEM service account [default: $DefaultSvcUser]"
+    if (-not $SvcUser -or $SvcUser.Trim().ToUpperInvariant() -in @("SYSTEM", "NT AUTHORITY\SYSTEM")) {
+        $SvcUser = $DefaultSvcUser
+    }
     try {
-        $action = New-ScheduledTaskAction -Execute $BatchLauncher -Argument "run" -WorkingDirectory $RootDir
-        $trigger = New-ScheduledTaskTrigger -AtStartup
+        $action = New-ScheduledTaskAction -Execute $BatchLauncher -Argument "--non-interactive" -WorkingDirectory $RootDir
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $SvcUser
+        $principal = New-ScheduledTaskPrincipal -UserId $SvcUser -LogonType InteractiveToken -RunLevel Limited
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
-        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -User "SYSTEM" -Force | Out-Null
-        Write-Host "[OK] Windows Scheduled Task '$TaskName' registered for 24/7 operation." -ForegroundColor Green
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+        Write-Host "[OK] Windows Scheduled Task '$TaskName' registered for '$SvcUser' (--non-interactive)." -ForegroundColor Green
     } catch {
-        # Fallback to current user task if SYSTEM elevation fails
-        try {
-            $userTrigger = New-ScheduledTaskTrigger -AtLogOn
-            Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $userTrigger -Settings $settings -Force | Out-Null
-            Write-Host "[OK] Windows Scheduled Task '$TaskName' registered for current user logon." -ForegroundColor Green
-        } catch {
-            Write-Host "[WARN] Task Scheduler registration skipped: $($_.Exception.Message)" -ForegroundColor Yellow
-        }
+        Write-Host "[WARN] Task Scheduler registration skipped: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 
@@ -290,7 +293,9 @@ Write-Host "`n==================================================================
 Write-Host "         MONIKA IS READY FOR OPERATION ON WINDOWS VPS!                " -ForegroundColor Green
 Write-Host "======================================================================" -ForegroundColor Green
 Write-Host "Web Dashboard URL:    " -NoNewline
-Write-Host "http://${PublicIP}:8000" -ForegroundColor Cyan
+Write-Host "http://127.0.0.1:8000" -ForegroundColor Cyan
+Write-Host "Remote SSH Tunnel:    " -NoNewline
+Write-Host "ssh -L 8000:127.0.0.1:8000 <user>@${PublicIP}" -ForegroundColor Cyan
 Write-Host "Dashboard API Key:    " -NoNewline
 Write-Host "$existingDashKey" -ForegroundColor Yellow
 Write-Host ""

@@ -3458,7 +3458,6 @@ Monika/
 │   ├── install_vps.ps1
 │   ├── install_vps.sh
 │   ├── monika.service
-│   ├── tradeagent.service
 │   └── vps_deployment_guide.md
 │   ├── adr/
 │   │   ├── ADR-001-clean-architecture-layer-boundaries.md
@@ -3601,4 +3600,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 341 | **Total Tracked Files**: 3230
+**Total Tracked Directories**: 341 | **Total Tracked Files**: 3229

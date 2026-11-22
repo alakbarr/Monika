@@ -11,6 +11,7 @@ Group=monika
 WorkingDirectory=/opt/monika
 Environment="PYTHONPATH=/opt/monika/src"
 Environment="PYTHONUNBUFFERED=1"
+Environment="MONIKA_HOME=/opt/monika"
 Environment="DASHBOARD_HOST=127.0.0.1"
 Environment="DASHBOARD_PORT=8000"
 EnvironmentFile=-/opt/monika/.env
@@ -27,7 +28,7 @@ LimitNPROC=4096
 # Security hardening directives
 ProtectSystem=full
 ProtectHome=read-only
-ReadWritePaths=/opt/monika/logs /opt/monika/data
+ReadWritePaths=/opt/monika/logs /opt/monika/data /opt/monika/config -%h/.monika
 PrivateTmp=true
 NoNewPrivileges=true
 

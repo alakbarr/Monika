@@ -28,14 +28,24 @@ _LIB_LOAD_LOCK = threading.RLock()
 
 def _get_shared_lib_path() -> Optional[Path]:
     """Locate the platform-specific compiled monika_core_rs shared library, building offline if needed."""
+    if sys.platform.startswith("win"):
+        lib_filename = "monika_core_rs.dll"
+    elif sys.platform.startswith("darwin"):
+        lib_filename = "libmonika_core_rs.dylib"
+    else:
+        lib_filename = "libmonika_core_rs.so"
+
+    env_override = os.environ.get("MONIKA_RUST_LIB_PATH", "").strip()
+    if env_override:
+        override_path = Path(env_override)
+        if override_path.is_file():
+            return override_path
+        if override_path.is_dir() and (override_path / lib_filename).is_file():
+            return override_path / lib_filename
+
     crate_dir = Path(__file__).resolve().parent / "monika_core_rs"
     base_dir = crate_dir / "target" / "release"
-    if sys.platform.startswith("win"):
-        candidates = [base_dir / "monika_core_rs.dll"]
-    elif sys.platform.startswith("darwin"):
-        candidates = [base_dir / "libmonika_core_rs.dylib"]
-    else:
-        candidates = [base_dir / "libmonika_core_rs.so"]
+    candidates = [base_dir / lib_filename]
 
     for candidate in candidates:
         if candidate.is_file():

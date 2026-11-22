@@ -39,12 +39,33 @@ def test_vps_docker_compose_valid_and_complete(repo_root):
     assert "db" in services["agent"]["depends_on"]
     assert services["agent"]["depends_on"]["db"]["required"] is False
 
-    # Dashboard port binding supports remote VPS IP
+    # Dashboard port binding defaults securely to loopback (127.0.0.1)
     assert "ports" in services["agent"]
-    assert any("8000:8000" in p for p in services["agent"]["ports"])
+    assert any("127.0.0.1" in p and "8000:8000" in p for p in services["agent"]["ports"])
 
-    # MT5 Wine service exists with shared volume bridge
+    # Database password must fail-closed if unset (no hardcoded default secret)
+    assert "monika_postgres_secret" not in compose_path.read_text(encoding="utf-8")
+
+    # MT5 Wine service must remain internal-only (no host port publish)
+    assert "ports" not in services["mt5-wine"]
     assert "volumes" in services["mt5-wine"]
+
+
+def test_dockerfile_and_dockerignore_production_hardening(repo_root):
+    dockerfile = (repo_root / "Dockerfile").read_text(encoding="utf-8")
+    assert "node:24-alpine" in dockerfile
+    assert "MONIKA_RUST_LIB_PATH" in dockerfile
+    assert "COPY src/ ./src/" in dockerfile
+    assert "pip install --no-cache-dir --no-deps ." in dockerfile
+    assert dockerfile.index("COPY src/ ./src/") < dockerfile.index("pip install --no-cache-dir --no-deps .")
+    assert (repo_root / ".dockerignore").exists()
+
+
+def test_systemd_unit_single_ssot_and_writable_monika_home(repo_root):
+    assert not (repo_root / "deploy" / "tradeagent.service").exists()
+    service_text = (repo_root / "deploy" / "monika.service").read_text(encoding="utf-8")
+    assert "MONIKA_HOME" in service_text
+    assert "%h/.monika" in service_text
 
 
 def test_mt5_wine_dockerfile_directives(repo_root):
@@ -78,18 +99,29 @@ def test_vps_installer_script_exists_and_valid(repo_root):
     assert "docker compose" in content
     assert "DASHBOARD_API_KEY" in content
     assert ".monika_tier" in content
+    assert "PAPER_TRADING_MODE" in content
+    assert "TELEGRAM_ADMIN_CHAT_ID" in content
+    assert "PAPER_TRADING_ENABLED" not in content
+    assert "TELEGRAM_CHAT_ID" not in content
+    assert "get.docker.com" not in content
+    assert 'set_env_var "DASHBOARD_BIND_IP" "127.0.0.1"' in content
 
 
 def test_vps_windows_installer_scripts_exist_and_valid(repo_root):
     ps1_path = repo_root / "deploy" / "install_vps.ps1"
     assert ps1_path.exists()
     ps1_content = ps1_path.read_text(encoding="utf-8")
-    assert "New-NetFirewallRule" in ps1_content
+    assert "New-NetFirewallRule" not in ps1_content
+    assert '-User "SYSTEM"' not in ps1_content
+    assert "PAPER_TRADING_ENABLED" not in ps1_content
+    assert "PAPER_TRADING_MODE" in ps1_content
+    assert "UTF8Encoding($false)" in ps1_content
     assert "DASHBOARD_BIND_IP" in ps1_content
+    assert 'Set-EnvVar "DASHBOARD_BIND_IP" "127.0.0.1"' in ps1_content
     assert "api.ipify.org" in ps1_content
     assert "GEMINI_API_KEY" in ps1_content
     assert ".monika_tier" in ps1_content
-    assert '-Argument "run"' in ps1_content
+    assert '-Argument "--non-interactive"' in ps1_content
 
     bat_path = repo_root / "deploy" / "install_vps.bat"
     assert bat_path.exists()
@@ -105,8 +137,11 @@ def test_start_monika_linux_launcher(repo_root):
     assert content.startswith("#!/usr/bin/env bash")
     assert "monika.interfaces.cli.main setup" in content
     assert "doctor --fix" in content
-    assert "monika-agent" in content
+    assert "monika-vps-agent" in content
+    assert "monika-core" in content
     assert "NON_INTERACTIVE" in content
+    assert "9Router" not in content
+    assert "MONIKA_HOME" in content
 
 
 def test_start_monika_windows_launcher(repo_root):
@@ -117,3 +152,5 @@ def test_start_monika_windows_launcher(repo_root):
     assert "NON_INTERACTIVE" in content
     assert ":apply_tier" in content
     assert "doctor --fix" in content
+    assert "9Router" not in content
+    assert "MONIKA_HOME" in content

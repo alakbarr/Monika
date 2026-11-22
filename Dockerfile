@@ -1,5 +1,5 @@
 # Stage 1: Build React 19 Frontend
-FROM node:22-alpine AS frontend-builder
+FROM node:24-alpine AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci
@@ -18,21 +18,32 @@ FROM python:3.14-slim
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        postgresql-client \
+        curl \
+        libcairo2 \
+        libpango-1.0-0 \
+        libpangocairo-1.0-0 \
+        libgdk-pixbuf-2.0-0 \
+        shared-mime-info && \
+    rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt pyproject.toml alembic.ini ./
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt && \
-    pip install --no-cache-dir --no-deps -e .
+    pip install --no-cache-dir -r requirements.txt
 
 COPY src/ ./src/
+COPY --from=rust-builder /build/monika_core_rs/target/release/libmonika_core_rs.so /app/native/libmonika_core_rs.so
 COPY --from=rust-builder /build/monika_core_rs/target/release/libmonika_core_rs.so /app/src/monika/core/native/monika_core_rs/target/release/libmonika_core_rs.so
+RUN pip install --no-cache-dir --no-deps .
+
 COPY config/ ./config/
 COPY skills/ ./skills/
 COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
 
 ENV PYTHONPATH=/app/src
 ENV PYTHONUNBUFFERED=1
+ENV MONIKA_RUST_LIB_PATH=/app/native/libmonika_core_rs.so
 
 RUN useradd -m -u 1000 appuser && \
     mkdir -p /app/logs /app/data && \

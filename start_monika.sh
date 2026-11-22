@@ -24,8 +24,8 @@ echo "============================================================"
 echo ""
 
 # ── 0. Anti-Collision Pre-Flight Check (Docker vs Host) ───────
-if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -q "monika-agent"; then
-    echo "[!] Monika is currently running inside Docker container 'monika-agent'."
+if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq '^(monika-vps-agent|monika-core)$'; then
+    echo "[!] Monika is currently running inside Docker container ('monika-vps-agent' / 'monika-core')."
     echo "    Running standalone on host simultaneously would cause port 8000 collisions."
     echo ""
     echo "    Management options:"
@@ -43,21 +43,27 @@ if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/n
     fi
 fi
 
-# ── 1. Verify System Python ───────────────────────────────────
+# ── 1. Verify System Python (>= 3.14 required) ────────────────
 SYS_PYTHON=""
-if command -v python3 &>/dev/null; then
+if command -v python3.14 &>/dev/null; then
+    SYS_PYTHON="python3.14"
+elif command -v python3 &>/dev/null; then
     SYS_PYTHON="python3"
 elif command -v python &>/dev/null; then
     SYS_PYTHON="python"
 fi
 
 if [ -z "${SYS_PYTHON}" ]; then
-    echo "[ERROR] Python 3 is not found in system PATH."
-    echo "Please install Python 3.12+ or 3.14+ (e.g. sudo apt install python3 python3-venv python3-pip)"
+    echo "[ERROR] Python 3.14+ is not found in system PATH."
+    echo "Please install Python 3.14+ before running Monika."
     exit 1
 fi
 
 PY_VER=$(${SYS_PYTHON} -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')
+if ! "${SYS_PYTHON}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)'; then
+    echo "[ERROR] Python 3.14+ is required, but detected: ${PY_VER}"
+    exit 1
+fi
 echo "[OK] System Python detected: ${SYS_PYTHON} (v${PY_VER})"
 
 # ── 2. Virtual Environment & Dependencies ─────────────────────
@@ -136,13 +142,13 @@ if [ "$NON_INTERACTIVE" = false ]; then
         echo "  1. [1] Switch to Trial Package"
         echo "         - Paper Trading + SQLite + CLI / Telegram"
         echo "  2. [2] Continue with Full Package [Active Default]"
-        echo "         - PostgreSQL + React Web Dashboard + 9Router AI Gateway"
+        echo "         - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider"
         DEFAULT_CHOICE="2"
     else
         echo "  1. [1] Continue with Trial Package [Active Default]"
         echo "         - Paper Trading + SQLite + CLI / Telegram"
         echo "  2. [2] Switch to Full Package"
-        echo "         - PostgreSQL + React Web Dashboard + 9Router AI Gateway"
+        echo "         - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider"
         DEFAULT_CHOICE="1"
     fi
     echo "  3. [S] Re-run Guided Setup Wizard"
@@ -181,8 +187,8 @@ if [ "$CURRENT_TIER" = "trial" ]; then
     echo "[*] Note: Upgrade anytime to Full Package via: python -m monika.interfaces.cli.main upgrade"
 else
     echo "[*] Active Package Tier: Full Package"
-    echo "[*] Engine: Enterprise PostgreSQL + 9Router AI Gateway + Web Dashboard."
-    echo "[*] Web Dashboard accessible at: http://localhost:8000"
+    echo "[*] Engine: Enterprise PostgreSQL + Antigravity ACP / Multi-Provider + Web Dashboard."
+    echo "[*] Web Dashboard accessible at: http://127.0.0.1:8000"
 fi
 echo ""
 
@@ -193,8 +199,17 @@ while true; do
     EXIT_CODE=$?
     set -e
 
-    if [ -f "${SCRIPT_DIR}/data/clean_shutdown.flag" ]; then
-        rm -f "${SCRIPT_DIR}/data/clean_shutdown.flag"
+    DATA_DIR="${MONIKA_DATA_DIR:-}"
+    if [ -z "${DATA_DIR}" ]; then
+        if [ -n "${MONIKA_HOME:-}" ]; then
+            DATA_DIR="${MONIKA_HOME}/data"
+        else
+            DATA_DIR="${SCRIPT_DIR}/data"
+        fi
+    fi
+
+    if [ -f "${DATA_DIR}/clean_shutdown.flag" ]; then
+        rm -f "${DATA_DIR}/clean_shutdown.flag"
         echo ""
         echo "[*] Monika agent has shut down gracefully."
         exit 0

@@ -127,7 +127,7 @@ Pada sistem berbasis Unix, seluruh alur dikelola melalui script `start_monika.sh
 Untuk menjalankan Monika sebagai background service yang otomatis restart saat server reboot:
 1. Salin template service ke systemd:
    ```bash
-   sudo cp deploy/tradeagent.service /etc/systemd/system/
+   sudo cp deploy/monika.service /etc/systemd/system/
    sudo nano /etc/systemd/system/monika.service
    ```
 2. Sesuaikan direktori kerja dan user, lalu aktifkan:
@@ -405,7 +405,7 @@ On Unix-based operating systems, execution is driven by `start_monika.sh`.
 For persistent background operation across server restarts:
 1. Copy the systemd unit file:
    ```bash
-   sudo cp deploy/tradeagent.service /etc/systemd/system/
+   sudo cp deploy/monika.service /etc/systemd/system/
    sudo nano /etc/systemd/system/monika.service
    ```
 2. Configure active user and directory paths, then register the service:

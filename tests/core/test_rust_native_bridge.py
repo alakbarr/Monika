@@ -796,3 +796,22 @@ class TestNativeCandleRingBufferBridge:
         assert list(arrays["close"]) == [11.0, 12.5]
         empty_arrays = handle.get_latest_arrays(0)
         assert empty_arrays is not None and len(empty_arrays["timestamp"]) == 0
+
+
+def test_rust_bridge_respects_monika_rust_lib_path_override(tmp_path, monkeypatch):
+    """Verify MONIKA_RUST_LIB_PATH resolves explicit shared library file and directory overrides."""
+    lib_name = (
+        "monika_core_rs.dll"
+        if rb.sys.platform.startswith("win")
+        else ("libmonika_core_rs.dylib" if rb.sys.platform.startswith("darwin") else "libmonika_core_rs.so")
+    )
+    custom_dir = tmp_path / "native"
+    custom_dir.mkdir(parents=True)
+    custom_lib = custom_dir / lib_name
+    custom_lib.write_bytes(b"placeholder")
+
+    monkeypatch.setenv("MONIKA_RUST_LIB_PATH", str(custom_lib))
+    assert rb._get_shared_lib_path() == custom_lib
+
+    monkeypatch.setenv("MONIKA_RUST_LIB_PATH", str(custom_dir))
+    assert rb._get_shared_lib_path() == custom_lib
