@@ -183,6 +183,7 @@ class DashboardTradingService:
                     reason=reason or "Closed via dashboard",
                     actor="operator:dashboard",
                     broker_adapter=mt5_client,
+                    volume=target_volume,
                 )
                 if not ok:
                     return 404, {"status": "error", "message": f"Ticket {target_ticket} not found."}

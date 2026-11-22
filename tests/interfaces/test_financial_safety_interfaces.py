@@ -305,7 +305,19 @@ async def test_modify_sl_blocks_widening_and_close_batch_filters_by_real_pnl(tmp
             )
             assert res_tight.status_code == 200
 
-            # 3. close-batch filter_type="profit" selects only ticket 1001 (pnl=+120.0), not 1002 (pnl=-45.0)
+            # 3. Partial close (50% on ticket 1002: 0.10 -> 0.05 remaining, still open)
+            res_partial = client.post(
+                "/api/v1/actions/close-position",
+                headers={"X-API-Key": "ops_k"},
+                json={"ticket": 1002, "percentage": 50.0, "reason": "Partial trim"},
+            )
+            assert res_partial.status_code == 200
+            async with session_factory() as check_sess:
+                pos_1002 = (await check_sess.execute(select(Position).where(Position.mt5_ticket == 1002))).scalar_one()
+                assert pos_1002.status == "open"
+                assert pos_1002.volume == pytest.approx(0.05, abs=1e-6)
+
+            # 4. close-batch filter_type="profit" selects only ticket 1001 (pnl=+120.0), not 1002 (pnl=-45.0)
             res_profit = client.post(
                 "/api/v1/actions/close-batch",
                 headers={"X-API-Key": "ops_k"},
@@ -314,7 +326,7 @@ async def test_modify_sl_blocks_widening_and_close_batch_filters_by_real_pnl(tmp
             assert res_profit.status_code == 200
             assert res_profit.json()["closed_count"] == 1
 
-            # 4. close-batch with 0 matching positions returns 400
+            # 5. close-batch with 0 matching positions returns 400
             res_empty = client.post(
                 "/api/v1/actions/close-batch",
                 headers={"X-API-Key": "ops_k"},
@@ -322,7 +334,7 @@ async def test_modify_sl_blocks_widening_and_close_batch_filters_by_real_pnl(tmp
             )
             assert res_empty.status_code == 400
 
-            # 5. close-batch with unknown filter_type fails closed (422) rather than closing all
+            # 6. close-batch with unknown filter_type fails closed (422) rather than closing all
             res_bad_filter = client.post(
                 "/api/v1/actions/close-batch",
                 headers={"X-API-Key": "ops_k"},

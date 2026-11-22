@@ -242,7 +242,7 @@ def test_webhooks_tradingview_and_ingress_return_401_and_409_on_replay_even_with
     good_sig = "sha256=" + hmac.new(secret.encode(), payload_bytes, hashlib.sha256).hexdigest()
 
     with (
-        patch.dict(os.environ, {"WEBHOOK_SECRET": secret}),
+        patch.dict(os.environ, {"WEBHOOK_SECRET": secret, "DASHBOARD_API_KEYS": "admin:adm_k"}),
         patch("monika.interfaces.gateway.webhook_ingress.get_webhook_router", return_value=router),
     ):
         for ep in ("/api/v1/webhooks/tradingview", "/webhooks/ingress"):

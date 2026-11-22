@@ -164,6 +164,25 @@ class TradingService:
         expected_extended = hmac.new(key, ":".join(components).encode(), hashlib.sha256).hexdigest()
         return hmac.compare_digest(token, expected_extended)
 
+    @staticmethod
+    async def _resolve_latest_analysis(session: Any, symbol: str) -> Any:
+        if session is None or not hasattr(session, "execute"):
+            return None
+        try:
+            from sqlalchemy import select
+            from monika.infrastructure.database.models import AssetAnalysis
+
+            res = await session.execute(
+                select(AssetAnalysis)
+                .where(AssetAnalysis.symbol == symbol)
+                .order_by(AssetAnalysis.generated_at.desc())
+                .limit(1)
+            )
+            row = res.scalar_one_or_none()
+            return row if isinstance(row, AssetAnalysis) else None
+        except Exception:
+            return None
+
     @classmethod
     async def preview_manual_order(
         cls,
@@ -270,10 +289,12 @@ class TradingService:
                         if raw_eq is not None and float(raw_eq) > 0.0:
                             resolved_eq = float(raw_eq)
 
+                    latest_analysis = await cls._resolve_latest_analysis(session, sym)
                     verdict = await risk_gate.evaluate_proposal(
                         session,
                         proposal,
                         account_equity=resolved_eq,
+                        analysis=latest_analysis,
                         is_paper=is_paper,
                     )
                     if verdict.approved:
@@ -523,10 +544,12 @@ class TradingService:
                     except Exception as eq_err:
                         logger.warning(f"[TradingService] Failed to fetch broker equity (fail-closed): {eq_err}")
 
+                latest_analysis = await cls._resolve_latest_analysis(session, sym)
                 verdict = await rg.evaluate_proposal(
                     session,
                     proposal,
                     account_equity=resolved_equity,
+                    analysis=latest_analysis,
                     is_paper=is_paper,
                 )
                 if not verdict.approved:
@@ -715,8 +738,9 @@ class TradingService:
         actor: str = "operator",
         broker_adapter: Any = None,
         pnl: Optional[float] = None,
+        volume: Optional[float] = None,
     ) -> bool:
-        """Close open position and record realization in repository."""
+        """Close (full or partial) open position and record realization in repository."""
         if isinstance(session, UnitOfWorkPort):
             pos_repo = session.positions
             activity_repo = session.activity_logs
@@ -724,15 +748,37 @@ class TradingService:
             pos_repo = PositionRepository(session)
             activity_repo = ActivityLogRepository(session)
 
-        pos = await pos_repo.get_by_ticket(ticket)
+        pos = await pos_repo.get_by_ticket(ticket, open_only=True)
         if not pos:
             logger.warning(f"[TradingService] Position with ticket {ticket} not found.")
             return False
 
+        cur_vol = float(pos.volume or 0.0)
+        is_partial = False
+        close_vol: Optional[float] = None
+        remaining_vol = 0.0
+        if volume is not None and math.isfinite(float(volume)) and float(volume) > 0.0 and cur_vol > 0.0:
+            spec = get_instrument_spec(pos.symbol) if getattr(pos, "symbol", None) else None
+            step = spec.lot_step if (spec and spec.lot_step > 0) else 0.01
+            min_vol = spec.min_lot if (spec and spec.min_lot > 0) else 0.01
+            max_vol = spec.max_lot if (spec and spec.max_lot > 0) else 100.0
+            try:
+                q_vol = quantize_volume_down(min(float(volume), cur_vol), step=step, min_vol=min_vol, max_vol=max_vol)
+            except ValueError:
+                return False
+            rem_dec = Decimal(str(cur_vol)) - Decimal(str(q_vol))
+            if rem_dec > Decimal("0"):
+                is_partial = True
+                close_vol = q_vol
+                remaining_vol = float(rem_dec)
+
         realized_pnl = pnl
         if not pos.is_paper and broker_adapter is not None:
             try:
-                res = await broker_adapter.close_position(ticket=ticket)
+                if is_partial and close_vol is not None:
+                    res = await broker_adapter.close_position(ticket=ticket, volume=close_vol)
+                else:
+                    res = await broker_adapter.close_position(ticket=ticket)
                 if isinstance(res, dict):
                     if not res.get("success", False):
                         err = res.get("error") or "Broker rejection"
@@ -750,17 +796,27 @@ class TradingService:
                 logger.error(f"[TradingService] Failed to close live position {ticket}: {e}", exc_info=True)
                 return False
 
-        await pos_repo.close_position(
-            ticket=ticket,
-            pnl=realized_pnl,
-        )
-
-        pnl_desc = f", Realized PnL: {realized_pnl}" if realized_pnl is not None else ""
-        await activity_repo.log_activity(
-            category="EXECUTION",
-            description=f"Closed position {ticket} ({pos.symbol}): {reason}{pnl_desc}",
-            actor=actor,
-        )
+        if is_partial and close_vol is not None:
+            await pos_repo.update_volume(ticket=ticket, volume=remaining_vol)
+            await activity_repo.log_activity(
+                category="EXECUTION",
+                description=(
+                    f"Partial closed position {ticket} ({pos.symbol}): "
+                    f"closed={close_vol}, remaining={remaining_vol}, reason={reason}"
+                ),
+                actor=actor,
+            )
+        else:
+            await pos_repo.close_position(
+                ticket=ticket,
+                pnl=realized_pnl,
+            )
+            pnl_desc = f", Realized PnL: {realized_pnl}" if realized_pnl is not None else ""
+            await activity_repo.log_activity(
+                category="EXECUTION",
+                description=f"Closed position {ticket} ({pos.symbol}): {reason}{pnl_desc}",
+                actor=actor,
+            )
         await session.commit()
         return True
 

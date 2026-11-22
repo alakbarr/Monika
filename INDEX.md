@@ -11297,7 +11297,7 @@
     - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool` - *Verify validity, non-expiration, and full 7-tuple integrity of confirmation token.*
     - `async preview_manual_order(session: AsyncSession, symbol: str, action: str, ...) -> OrderPreviewResult` - *Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and*
     - `async submit_order(session: AsyncSession, symbol: str, action: str, ...) -> TradeExecutionResult` - *Execute an order after verifying pre-trade confirmation token, Decimal ROUND_DOWN*
-    - `async close_position(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool` - *Close open position and record realization in repository.*
+    - `async close_position(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool` - *Close (full or partial) open position and record realization in repository.*
     - `async modify_position(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, sl: Optional[float], ...) -> bool` - *Modify stop loss and/or take profit of an open position with monotonic SL guard & tick rounding.*
     - `async close_positions_batch(session: Union[AsyncSession, UnitOfWorkPort], tickets: Sequence[int], reason: str, ...) -> Dict[str, Any]` - *Close multiple positions selectively in a single batch request.*
     - `async bulk_breakeven(session: Union[AsyncSession, UnitOfWorkPort], symbol: Optional[str], actor: str, ...) -> Dict[str, Any]` - *Move Stop Loss to Entry Price across open positions and synchronize with broker.*

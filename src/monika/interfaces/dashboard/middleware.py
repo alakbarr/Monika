@@ -41,11 +41,18 @@ async def verify_api_key_request(request: Request, call_next: Callable[[Request]
             and norm_path.endswith((".js", ".css", ".png", ".jpg", ".svg", ".ico", ".woff", ".woff2"))
         )
     )
+    is_hmac_webhook = request.method == "POST" and norm_path in (
+        "/api/v1/webhooks/tradingview",
+        "/webhooks/tradingview",
+        "/api/v1/webhooks/ingress",
+        "/webhooks/ingress",
+    )
     if (
         request.method == "OPTIONS"
         or path in ("/api/ping", "/api/v1/ping", "/ping")
         or (path == "/api/v1/health" and is_localhost)
         or is_static_asset
+        or is_hmac_webhook
     ):
         return await call_next(request)
 
