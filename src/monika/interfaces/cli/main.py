@@ -11,15 +11,8 @@ from __future__ import annotations
 
 import argparse
 import atexit
-import difflib
-import importlib
-import importlib.util
-import logging
 import os
-import re
 import sys
-import threading
-import time
 from typing import TYPE_CHECKING, Any, List, NoReturn, Optional
 
 # Ensure repo root and src directories are on path
@@ -49,6 +42,8 @@ atexit.register(_reset_terminal_modes)
 
 def arm_exit_watchdog(timeout_s: float = 15.0) -> None:
     """Escort thread ensuring clean process termination if async loops hang during shutdown."""
+    import threading
+    import time
 
     def _force_exit():
         time.sleep(timeout_s)
@@ -129,28 +124,27 @@ if TYPE_CHECKING:
         spawn_daemon_background,
     )
 
-logger = logging.getLogger("TradingAgent.CLI")
+
+def _get_logger() -> Any:
+    import logging
+
+    return logging.getLogger("TradingAgent.CLI")
 
 
 def _load_parser_module():
     if "monika.interfaces.cli.commands.parser" in sys.modules:
         return sys.modules["monika.interfaces.cli.commands.parser"]
-    parser_path = os.path.join(os.path.dirname(__file__), "commands", "parser.py")
-    spec = importlib.util.spec_from_file_location("monika.interfaces.cli.commands.parser", parser_path)
-    if spec and spec.loader:
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["monika.interfaces.cli.commands.parser"] = mod
-        spec.loader.exec_module(mod)
-        return mod
-    from monika.interfaces.cli.commands import parser
+    import importlib
 
-    return parser
+    return importlib.import_module("monika.interfaces.cli.commands.parser")
 
 
 class RichMonikaArgumentParser(argparse.ArgumentParser):
     """Custom argument parser providing fuzzy suggestions and styled Rich error panels."""
 
     def error(self, message: str) -> NoReturn:
+        import difflib
+        import re
         from rich.console import Console
         from rich.panel import Panel
 
@@ -206,6 +200,10 @@ _THEME_ATTRS = frozenset(
 
 
 def __getattr__(name: str) -> Any:
+    if name == "logger":
+        val = _get_logger()
+        globals()[name] = val
+        return val
     if name in _THEME_ATTRS:
         from monika.interfaces.cli import theme as _theme
 
@@ -313,6 +311,8 @@ def __getattr__(name: str) -> Any:
         "handle_auth_command": ("auth_ctrl", "handle_auth_command"),
     }
     if name in _command_handlers:
+        import importlib
+
         mod_name, func_name = _command_handlers[name]
         mod = importlib.import_module(f"monika.interfaces.cli.commands.{mod_name}")
         val = getattr(mod, func_name)
@@ -329,7 +329,15 @@ async def _dispatch_cli(args: Any) -> None:
 
 
 def run() -> None:
+    if len(sys.argv) == 2 and sys.argv[1] in ("-V", "--version"):
+        from monika.interfaces.cli.commands.parser import _get_cli_version
+
+        sys.stdout.write(f"monika {_get_cli_version()}\n")
+        return
+
     args = parse_args()
+
+    import logging
 
     from monika.application.bootstrap import install_bootstrap_hardening
     from monika.interfaces.cli.platform_compat import apply_platform_fixes
@@ -394,12 +402,12 @@ def run() -> None:
     try:
         run_async(_dispatch_cli(args))
     except KeyboardInterrupt:
-        logger.info("CLI execution terminated by user.")
+        _get_logger().info("CLI execution terminated by user.")
         sys.exit(130)
     except SystemExit:
         raise
     except Exception as e:
-        logger.critical(f"CLI encountered fatal exception: {e}", exc_info=True)
+        _get_logger().critical(f"CLI encountered fatal exception: {e}", exc_info=True)
         sys.exit(1)
 
 

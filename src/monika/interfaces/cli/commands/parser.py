@@ -9,7 +9,7 @@ CLI Argument Parser and Subcommand Registration for Monika.
 from __future__ import annotations
 
 import argparse
-import importlib.util
+import importlib
 import os
 import sys
 from typing import List, NoReturn, Optional
@@ -19,17 +19,17 @@ def _load_sibling(mod_short: str):
     full_name = f"monika.interfaces.cli.commands.{mod_short}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    path = os.path.join(os.path.dirname(__file__), f"{mod_short}.py")
-    spec = importlib.util.spec_from_file_location(full_name, path)
-    if spec and spec.loader:
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[full_name] = mod
-        spec.loader.exec_module(mod)
-        return mod
     return importlib.import_module(full_name)
 
 
 def _get_cli_version() -> str:
+    try:
+        from monika import __version__
+
+        if __version__:
+            return __version__
+    except Exception:
+        pass
     try:
         from importlib.metadata import version
 
@@ -48,8 +48,21 @@ class _LazyVersionAction(argparse.Action):
         parser.exit(message=f"{parser.prog} {_get_cli_version()}\n")
 
 
+def _make_help_formatter(prog: str) -> argparse.HelpFormatter:
+    """Create HelpFormatter using os.get_terminal_size without importing shutil (bz2/lzma/zstd)."""
+    try:
+        cols = os.get_terminal_size().columns
+    except OSError:
+        cols = int(os.environ.get("COLUMNS", "100") or "100")
+    return argparse.HelpFormatter(prog, width=max(40, min(cols, 120) - 2))
+
+
 class MonikaArgumentParser(argparse.ArgumentParser):
     """Custom argument parser providing fuzzy suggestions and styled Rich error panels."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("formatter_class", _make_help_formatter)
+        super().__init__(*args, **kwargs)
 
     def error(self, message: str) -> NoReturn:
         import difflib
@@ -93,7 +106,10 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
         or os.environ.get("DASHBOARD_URL")
         or "http://127.0.0.1:8000"
     )
-    parser = MonikaArgumentParser(prog="monika", description="AI Trading Agent CLI Interface")
+    parser = MonikaArgumentParser(
+        prog="monika",
+        description="AI Trading Agent CLI Interface",
+    )
     parser.add_argument("-V", "--version", action=_LazyVersionAction, help="Show program's version number and exit")
     parser.add_argument(
         "-p",

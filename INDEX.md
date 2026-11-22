@@ -15357,6 +15357,7 @@
 - **Path**: [`src/monika/interfaces/cli/commands/parser.py`](src/monika/interfaces/cli/commands/parser.py)
 - **Classes**:
   - `class MonikaArgumentParser(argparse.ArgumentParser)`: Custom argument parser providing fuzzy suggestions and styled Rich error panels.
+    - `__init__()`
     - `error(message: str) -> NoReturn`
 - **Top-Level Functions**:
   - `parse_args(args_list: Optional[List[str]]) -> argparse.Namespace`
