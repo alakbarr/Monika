@@ -13,15 +13,13 @@ import sys
 import os
 from pathlib import Path
 
-# Add project root to sys.path
+# Add project src to sys.path
 BASE_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(BASE_DIR))
+sys.path.insert(0, str(BASE_DIR / "src"))
 
-if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+from monika.interfaces.cli.platform_compat import ensure_utf8_streams
+
+ensure_utf8_streams()
 
 import asyncio
 

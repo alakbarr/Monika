@@ -26,7 +26,7 @@ import pandas as pd
 # Add repo root to path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "src"))
-sys.path.insert(0, str(ROOT_DIR))
+sys.path.insert(0, str(Path(ROOT_DIR) / "src"))
 
 import MetaTrader5 as mt5
 

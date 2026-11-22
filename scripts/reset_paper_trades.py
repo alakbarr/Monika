@@ -31,6 +31,9 @@ if SRC_DIR not in sys.path:
 
 
 async def main():
+    from monika.interfaces.cli.platform_compat import ensure_utf8_streams
+
+    ensure_utf8_streams()
     parser = argparse.ArgumentParser(
         description="Reset paper trading history, reset loss streaks to 0, and clear all suspensions."
     )

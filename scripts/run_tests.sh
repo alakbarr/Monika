@@ -6,7 +6,6 @@
 set -euo pipefail
 
 export ENVIRONMENT=testing
-export PYTEST_CURRENT_TEST=1
 export DATABASE_URL="sqlite+aiosqlite:///:memory:"
 export MT5_ACCOUNT=""
 export MT5_PASSWORD=""
@@ -16,4 +15,4 @@ export TELEGRAM_ADMIN_CHAT_ID=""
 export PYTHONPATH="src:${PYTHONPATH:-}"
 
 echo "[TestRunner] Running test suite in isolated hermetic environment..."
-python -m pytest tests "$@"
+python -m pytest tests -m "not live and not network" "$@"

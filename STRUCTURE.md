@@ -3364,7 +3364,6 @@ Monika/
 │   ├── check_env_keys.py
 │   ├── cleanup_fvg_duplicates.py
 │   ├── compile_alphas_to_catalog.py
-│   ├── consolidate_sqlite_dbs.py
 │   ├── convert_tui_svg_to_png.js
 │   ├── download_timesfm_weights.py
 │   ├── evaluate_gate_filter_pnl.py
@@ -3387,7 +3386,6 @@ Monika/
 │   ├── test_strict_edge.py
 │   ├── timesfm_sidecar.py
 │   ├── update_economic_calendar.py
-│   ├── update_index_toc.py
 │   ├── ux_audit_baseline_scan.py
 │   └── weekly_evaluation.py
 │   ├── docker-compose.vps.yml
@@ -3539,4 +3537,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 332 | **Total Tracked Files**: 3177
+**Total Tracked Directories**: 332 | **Total Tracked Files**: 3175

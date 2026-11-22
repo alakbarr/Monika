@@ -24,6 +24,12 @@ from typing import Any, Dict, List, Tuple
 
 from sqlalchemy import func, select, text
 
+import sys
+from pathlib import Path
+
+_SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 from monika.core.config.settings import load_settings
 from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
 from monika.infrastructure.database.db import get_session

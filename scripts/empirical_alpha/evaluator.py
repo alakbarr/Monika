@@ -4,108 +4,79 @@
 # ==============================================================================
 
 import math
-from typing import Dict, List, Any, Optional, Tuple
+from pathlib import Path
+import sys
+from typing import Any, Dict, List, Optional, Tuple
+
 import numpy as np
 import pandas as pd
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_SRC_DIR = _REPO_ROOT / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
 from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
+from monika.domain.indicators.classic import (
+    compute_atr as _canonical_atr,
+    compute_bollinger_bands as _canonical_bb,
+    compute_macd as _canonical_macd,
+    compute_moving_averages as _canonical_mas,
+    compute_rsi as _canonical_rsi,
+    compute_stochastic as _canonical_stoch,
+)
+from monika.domain.risk.instruments import get_pip_size as _canonical_get_pip_size
 
 
 def get_pip_size(symbol: str) -> float:
-    sym = symbol.upper()
-    if any(c in sym for c in ("JPY", "XAU", "XTI", "XBR")):
-        return 0.01
-    elif any(c in sym for c in ("BTC", "ETH", "SOL")):
-        return 1.0
-    else:
-        return 0.0001
+    return float(_canonical_get_pip_size(symbol))
 
 
 def calculate_atr(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int = 14) -> np.ndarray:
-    n = len(closes)
-    atr = np.zeros(n)
-    if n < 2:
-        return atr
-    tr = np.zeros(n)
-    tr[0] = highs[0] - lows[0]
-    for i in range(1, n):
-        tr[i] = max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
-    if n < period:
-        atr[:] = np.mean(tr)
-        return atr
-    atr[period - 1] = np.mean(tr[:period])
-    alpha = 1.0 / period
-    for i in range(period, n):
-        atr[i] = alpha * tr[i] + (1.0 - alpha) * atr[i - 1]
-    return atr
+    if len(closes) == 0:
+        return np.zeros(0, dtype=float)
+    s = _canonical_atr(
+        pd.Series(highs, dtype=float), pd.Series(lows, dtype=float), pd.Series(closes, dtype=float), period=period
+    )
+    return s.bfill().fillna(0.0).to_numpy(dtype=float)
 
 
 def calculate_ema(data: np.ndarray, period: int) -> np.ndarray:
-    n = len(data)
-    ema = np.zeros(n)
-    if n < period:
-        ema[:] = data
-        return ema
-    ema[period - 1] = np.mean(data[:period])
-    alpha = 2.0 / (period + 1.0)
-    for i in range(period, n):
-        ema[i] = alpha * data[i] + (1.0 - alpha) * ema[i - 1]
-    return ema
+    if len(data) == 0:
+        return np.zeros(0, dtype=float)
+    mas = _canonical_mas(pd.Series(data, dtype=float), sma_periods=(), ema_periods=(period,))
+    s = mas.get(f"EMA_{period}", pd.Series(data, dtype=float))
+    return s.bfill().fillna(pd.Series(data, dtype=float)).to_numpy(dtype=float)
 
 
 def calculate_sma(data: np.ndarray, period: int) -> np.ndarray:
-    n = len(data)
-    sma = np.zeros(n)
-    if n < period:
-        sma[:] = data
-        return sma
-    csum = np.cumsum(np.insert(data, 0, 0))
-    sma[period - 1 :] = (csum[period:] - csum[:-period]) / float(period)
-    sma[: period - 1] = data[: period - 1]
-    return sma
+    if len(data) == 0:
+        return np.zeros(0, dtype=float)
+    mas = _canonical_mas(pd.Series(data, dtype=float), sma_periods=(period,), ema_periods=())
+    s = mas.get(f"SMA_{period}", pd.Series(data, dtype=float))
+    return s.bfill().fillna(pd.Series(data, dtype=float)).to_numpy(dtype=float)
 
 
 def calculate_rsi(closes: np.ndarray, period: int = 14) -> np.ndarray:
-    n = len(closes)
-    rsi = np.full(n, 50.0)
-    if n <= period:
-        return rsi
-    deltas = np.diff(closes)
-    gains = np.where(deltas > 0, deltas, 0.0)
-    losses = np.where(deltas < 0, -deltas, 0.0)
-    avg_gain = np.mean(gains[:period])
-    avg_loss = np.mean(losses[:period])
-    if avg_loss == 0:
-        rsi[period] = 100.0
-    else:
-        rs = avg_gain / avg_loss
-        rsi[period] = 100.0 - (100.0 / (1.0 + rs))
-    for i in range(period + 1, n):
-        d_idx = i - 1
-        avg_gain = (avg_gain * (period - 1) + gains[d_idx]) / period
-        avg_loss = (avg_loss * (period - 1) + losses[d_idx]) / period
-        if avg_loss == 0:
-            rsi[i] = 100.0
-        else:
-            rs = avg_gain / avg_loss
-            rsi[i] = 100.0 - (100.0 / (1.0 + rs))
-    return rsi
+    if len(closes) == 0:
+        return np.zeros(0, dtype=float)
+    s = _canonical_rsi(pd.Series(closes, dtype=float), period=period)
+    return s.fillna(50.0).to_numpy(dtype=float)
 
 
 def calculate_bollinger_bands(
     closes: np.ndarray, period: int = 20, num_std: float = 2.0
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    mid = calculate_sma(closes, period)
-    upper = np.zeros(len(closes))
-    lower = np.zeros(len(closes))
-    for i in range(period - 1, len(closes)):
-        window = closes[i - period + 1 : i + 1]
-        std = float(np.std(window))
-        upper[i] = mid[i] + num_std * std
-        lower[i] = mid[i] - num_std * std
-    upper[: period - 1] = closes[: period - 1]
-    lower[: period - 1] = closes[: period - 1]
-    return upper, mid, lower
+    if len(closes) == 0:
+        empty = np.zeros(0, dtype=float)
+        return empty, empty, empty
+    s_close = pd.Series(closes, dtype=float)
+    up, mid, low, _, _ = _canonical_bb(s_close, period=period, std_dev=num_std)
+    return (
+        up.fillna(s_close).to_numpy(dtype=float),
+        mid.fillna(s_close).to_numpy(dtype=float),
+        low.fillna(s_close).to_numpy(dtype=float),
+    )
 
 
 def calculate_keltner_channels(
@@ -127,7 +98,7 @@ def calculate_vwap(
 ) -> np.ndarray:
     n = len(closes)
     typical_price = (highs + lows + closes) / 3.0
-    vwap = np.zeros(n)
+    vwap = np.zeros(n, dtype=float)
     cum_pv = 0.0
     cum_vol = 0.0
     current_day = -1
@@ -137,39 +108,41 @@ def calculate_vwap(
             cum_pv = 0.0
             cum_vol = 0.0
             current_day = day
-        vol = max(1.0, volumes[i])
+        vol = float(volumes[i]) if volumes[i] > 0 else 0.0
         cum_pv += typical_price[i] * vol
         cum_vol += vol
-        vwap[i] = cum_pv / cum_vol if cum_vol > 0 else closes[i]
+        vwap[i] = cum_pv / cum_vol if cum_vol > 0 else float(typical_price[i])
     return vwap
 
 
 def calculate_macd(
     closes: np.ndarray, fast: int = 12, slow: int = 26, signal: int = 9
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    ema_fast = calculate_ema(closes, fast)
-    ema_slow = calculate_ema(closes, slow)
-    macd_line = ema_fast - ema_slow
-    signal_line = calculate_ema(macd_line, signal)
-    hist = macd_line - signal_line
-    return macd_line, signal_line, hist
+    if len(closes) == 0:
+        empty = np.zeros(0, dtype=float)
+        return empty, empty, empty
+    m_line, s_line, hist = _canonical_macd(pd.Series(closes, dtype=float), fast=fast, slow=slow, signal=signal)
+    return (
+        m_line.fillna(0.0).to_numpy(dtype=float),
+        s_line.fillna(0.0).to_numpy(dtype=float),
+        hist.fillna(0.0).to_numpy(dtype=float),
+    )
 
 
 def calculate_stochastic(
     highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, k_period: int = 14, d_period: int = 3
 ) -> Tuple[np.ndarray, np.ndarray]:
-    n = len(closes)
-    k_line = np.full(n, 50.0)
-    for i in range(k_period - 1, n):
-        highest_high = np.max(highs[i - k_period + 1 : i + 1])
-        lowest_low = np.min(lows[i - k_period + 1 : i + 1])
-        rng = highest_high - lowest_low
-        if rng > 1e-7:
-            k_line[i] = ((closes[i] - lowest_low) / rng) * 100.0
-        else:
-            k_line[i] = 50.0
-    d_line = calculate_sma(k_line, d_period)
-    return k_line, d_line
+    if len(closes) == 0:
+        empty = np.zeros(0, dtype=float)
+        return empty, empty
+    k_s, d_s = _canonical_stoch(
+        pd.Series(highs, dtype=float),
+        pd.Series(lows, dtype=float),
+        pd.Series(closes, dtype=float),
+        k_period=k_period,
+        d_period=d_period,
+    )
+    return k_s.fillna(50.0).to_numpy(dtype=float), d_s.fillna(50.0).to_numpy(dtype=float)
 
 
 class EmpiricalEvaluator:

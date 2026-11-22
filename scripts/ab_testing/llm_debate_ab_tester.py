@@ -24,6 +24,11 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_SRC_DIR = _REPO_ROOT / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
 from monika.core.config.settings import load_settings
 from monika.interfaces.cli.platform_compat import ensure_utf8_streams
 
@@ -63,17 +68,10 @@ class DebateOutcome:
     is_non_loss_24h: bool
 
 
-def _load_or_create_benchmark_fixtures() -> List[DebateTestCase]:
-    """Load canonical test cases from disk or provide standard historical fixtures."""
+def _load_or_create_benchmark_fixtures(fixtures_path: Optional[str] = None) -> List[DebateTestCase]:
+    """Load canonical test cases from tests/fixtures/ or provide standard historical fixtures."""
     repo_root = Path(__file__).resolve().parent.parent.parent
-    bench_file = repo_root / "scratch" / "debate_test_cases.json"
-
-    if not bench_file.exists():
-        # Fallback search in brain scratch
-        app_data = Path(os.environ.get("USERPROFILE", "")) / ".gemini" / "antigravity-cli" / "brain"
-        candidate_files = list(app_data.glob("*/scratch/debate_test_cases.json"))
-        if candidate_files:
-            bench_file = candidate_files[-1]
+    bench_file = Path(fixtures_path) if fixtures_path else (repo_root / "tests" / "fixtures" / "debate_test_cases.json")
 
     if bench_file.exists():
         with open(bench_file, "r", encoding="utf-8") as f:
@@ -403,10 +401,16 @@ async def main():
     parser.add_argument("--dry-run", action="store_true", help="Run in offline deterministic simulation mode")
     parser.add_argument("--model", type=str, default="gemini-3.5-flash-lite", help="Gemini model name")
     parser.add_argument("--limit", type=int, default=10, help="Maximum number of cases to evaluate")
+    parser.add_argument(
+        "--fixtures",
+        type=str,
+        default=None,
+        help="Path to JSON fixtures file (defaults to tests/fixtures/debate_test_cases.json)",
+    )
     args = parser.parse_args()
 
     settings = load_settings()
-    cases = _load_or_create_benchmark_fixtures()[: args.limit]
+    cases = _load_or_create_benchmark_fixtures(args.fixtures)[: args.limit]
     logger.info(f"Loaded {len(cases)} historical debate conflict cases.")
 
     evaluator = EmpiricalDebateEvaluator(model_name=args.model, settings=settings, dry_run=args.dry_run)

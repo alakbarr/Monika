@@ -4,6 +4,12 @@ Audit queried settings keys in codebase against config/settings.yaml.
 """
 
 from __future__ import annotations
+import sys
+from pathlib import Path
+
+_SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 
 import os
 import re
@@ -57,8 +63,8 @@ def audit_keys() -> None:
                             key = m1 or m2
                             if key:
                                 code_keys.add(key)
-                except Exception:
-                    pass
+                except OSError as exc:
+                    print(f"[Notice] Skipped unreadable file {filepath}: {exc}")
 
     missing_root = [k for k in sorted(code_keys) if k not in root_keys]
     print(f"Found {len(code_keys)} unique root keys queried in python files.")

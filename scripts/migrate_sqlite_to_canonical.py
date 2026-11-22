@@ -2,28 +2,32 @@
 One-Time & Idempotent Migration Tool: Fragmented SQLite -> Canonical Monika Database
 Migrates operational records (cron, session, deliveries) and backfills numeric fields.
 Safe to execute multiple times (idempotent, conflict-ignoring).
+Defaults to --dry-run preview; pass --confirm to execute writes.
 """
 
+import argparse
 import asyncio
-import os
 import sqlite3
-from decimal import Decimal
+import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = REPO_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.database.db import get_engine, get_session
 from monika.infrastructure.database.models import (
     CronJob,
     DeliveryRecord,
-    JobDelivery,
     OutboxDelivery,
-    RepairLedger,
     ScheduledJob,
     SessionToolRecord,
 )
+from monika.interfaces.cli.platform_compat import ensure_utf8_streams
 
 
 def _read_sqlite_rows(db_path: Path, table_name: str) -> List[Dict[str, Any]]:
@@ -33,7 +37,6 @@ def _read_sqlite_rows(db_path: Path, table_name: str) -> List[Dict[str, Any]]:
     conn.row_factory = sqlite3.Row
     try:
         cur = conn.cursor()
-        # Verify table exists in sqlite file
         exists = cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table_name,)).fetchone()
         if not exists:
             return []
@@ -43,12 +46,28 @@ def _read_sqlite_rows(db_path: Path, table_name: str) -> List[Dict[str, Any]]:
         conn.close()
 
 
-async def migrate_operational_data(data_dir: Path) -> Dict[str, int]:
+async def migrate_operational_data(data_dir: Path, *, confirm: bool = False) -> Dict[str, int]:
     counts: Dict[str, int] = {}
+    cron_db = data_dir / "universal_cron.db"
+    cron_rows = _read_sqlite_rows(cron_db, "cron_jobs")
+    outbox_rows = _read_sqlite_rows(cron_db, "outbox_deliveries")
+    gw_db = data_dir / "gateway_delivery_ledger.db"
+    gw_rows = _read_sqlite_rows(gw_db, "delivery_records")
+    sess_db = data_dir / "session_db.sqlite"
+    tool_rows = _read_sqlite_rows(sess_db, "tool_records")
+    deliv_db = data_dir / "deliveries.db"
+    sched_rows = _read_sqlite_rows(deliv_db, "scheduled_jobs")
+
+    counts["cron_jobs"] = len(cron_rows)
+    counts["outbox_deliveries"] = len(outbox_rows)
+    counts["delivery_records"] = len(gw_rows)
+    counts["tool_records"] = len(tool_rows)
+    counts["scheduled_jobs"] = len(sched_rows)
+
+    if not confirm:
+        return counts
+
     async with get_session() as session:
-        # 1. universal_cron.db -> cron_jobs, outbox_deliveries
-        cron_db = data_dir / "universal_cron.db"
-        cron_rows = _read_sqlite_rows(cron_db, "cron_jobs")
         for r in cron_rows:
             job_id = str(r["job_id"])
             existing = await session.get(CronJob, job_id)
@@ -75,9 +94,7 @@ async def migrate_operational_data(data_dir: Path) -> Dict[str, int]:
                         metadata_json=r.get("metadata_json"),
                     )
                 )
-        counts["cron_jobs"] = len(cron_rows)
 
-        outbox_rows = _read_sqlite_rows(cron_db, "outbox_deliveries")
         for r in outbox_rows:
             deliv_id = str(r["delivery_id"])
             existing = await session.get(OutboxDelivery, deliv_id)
@@ -97,11 +114,7 @@ async def migrate_operational_data(data_dir: Path) -> Dict[str, int]:
                         error_message=r.get("error_message"),
                     )
                 )
-        counts["outbox_deliveries"] = len(outbox_rows)
 
-        # 2. gateway_delivery_ledger.db -> delivery_records
-        gw_db = data_dir / "gateway_delivery_ledger.db"
-        gw_rows = _read_sqlite_rows(gw_db, "delivery_records")
         for r in gw_rows:
             key = str(r["idempotency_key"])
             existing = await session.get(DeliveryRecord, key)
@@ -123,29 +136,37 @@ async def migrate_operational_data(data_dir: Path) -> Dict[str, int]:
                         flood_not_before=float(r.get("flood_not_before", 0.0)),
                     )
                 )
-        counts["delivery_records"] = len(gw_rows)
 
-        # 3. session_db.sqlite -> tool_records
-        sess_db = data_dir / "session_db.sqlite"
-        tool_rows = _read_sqlite_rows(sess_db, "tool_records")
         for r in tool_rows:
-            session.add(
-                SessionToolRecord(
-                    session_id=str(r.get("session_id", "")),
-                    turn_ordinal=int(r.get("turn_ordinal", 0)),
-                    tool_name=str(r.get("tool_name", "")),
-                    arguments_json=r.get("arguments_json"),
-                    output_text=r.get("output_text"),
-                    is_error=int(r.get("is_error", 0)),
-                    has_side_effects=int(r.get("has_side_effects", 0)),
-                    created_at=float(r.get("created_at", 0.0)),
+            sid = str(r.get("session_id", ""))
+            t_ord = int(r.get("turn_ordinal", 0))
+            t_name = str(r.get("tool_name", ""))
+            c_at = float(r.get("created_at", 0.0))
+            dup_stmt = (
+                select(SessionToolRecord.id)
+                .where(
+                    SessionToolRecord.session_id == sid,
+                    SessionToolRecord.turn_ordinal == t_ord,
+                    SessionToolRecord.tool_name == t_name,
+                    SessionToolRecord.created_at == c_at,
                 )
+                .limit(1)
             )
-        counts["tool_records"] = len(tool_rows)
+            existing_tool = (await session.execute(dup_stmt)).scalar_one_or_none()
+            if existing_tool is None:
+                session.add(
+                    SessionToolRecord(
+                        session_id=sid,
+                        turn_ordinal=t_ord,
+                        tool_name=t_name,
+                        arguments_json=r.get("arguments_json"),
+                        output_text=r.get("output_text"),
+                        is_error=int(r.get("is_error", 0)),
+                        has_side_effects=int(r.get("has_side_effects", 0)),
+                        created_at=c_at,
+                    )
+                )
 
-        # 4. deliveries.db -> scheduled_jobs, job_deliveries
-        deliv_db = data_dir / "deliveries.db"
-        sched_rows = _read_sqlite_rows(deliv_db, "scheduled_jobs")
         for r in sched_rows:
             jid = str(r["job_id"])
             existing = await session.get(ScheduledJob, jid)
@@ -166,7 +187,6 @@ async def migrate_operational_data(data_dir: Path) -> Dict[str, int]:
                         created_at=float(r.get("created_at", 0.0)),
                     )
                 )
-        counts["scheduled_jobs"] = len(sched_rows)
 
         await session.commit()
     return counts
@@ -176,8 +196,7 @@ async def backfill_numeric_fields() -> None:
     """Synchronously backfills *_num columns from legacy float columns."""
     eng = get_engine()
     async with eng.begin() as conn:
-        dialect = eng.dialect.name
-        cast_kw = "NUMERIC" if dialect == "postgresql" else "NUMERIC"
+        cast_kw = "NUMERIC"
         tables_to_sync = [
             ("trades", ["entry_price", "take_profit", "stop_loss", "volume", "pnl"]),
             ("positions", ["volume", "initial_volume", "entry_price", "sl", "tp", "pnl", "slippage_pips"]),
@@ -195,9 +214,7 @@ async def backfill_numeric_fields() -> None:
             ("price_ohlcv", ["open", "high", "low", "close", "volume"]),
         ]
         for tbl, cols in tables_to_sync:
-            updates = []
-            for col in cols:
-                updates.append(f"{col}_num = CAST({col} AS {cast_kw})")
+            updates = [f"{col}_num = CAST({col} AS {cast_kw})" for col in cols]
             clause = ", ".join(updates)
             first_col = cols[0]
             stmt = f"UPDATE {tbl} SET {clause} WHERE {first_col}_num IS NULL AND {first_col} IS NOT NULL;"
@@ -208,18 +225,28 @@ async def backfill_numeric_fields() -> None:
 
 
 async def main() -> None:
-    data_dir = Path("data").resolve()
+    ensure_utf8_streams()
+    parser = argparse.ArgumentParser(description="Migrate fragmented SQLite operational stores to canonical DB.")
+    parser.add_argument("--dry-run", action="store_true", default=True, help="Preview records without writing to DB.")
+    parser.add_argument("--confirm", action="store_true", default=False, help="Execute database writes and backfill.")
+    args = parser.parse_args()
+
+    from monika.core.paths import get_data_dir
+
+    data_dir = get_data_dir()
     print("=== Monika Canonical Database Migration ===")
     print(f"Scanning SQLite stores in: {data_dir}")
-    counts = await migrate_operational_data(data_dir)
-    print("Operational records migrated:")
+    counts = await migrate_operational_data(data_dir, confirm=args.confirm)
+    mode_label = "MIGRATED" if args.confirm else "DRY-RUN PREVIEW (pass --confirm to apply)"
+    print(f"Operational records [{mode_label}]:")
     for tbl, cnt in counts.items():
         print(f"  - {tbl}: {cnt} items")
-    print("Running numeric backfill synchronization...")
-    await backfill_numeric_fields()
-    eng = get_engine()
-    await eng.dispose()
-    print("Migration completed successfully!")
+    if args.confirm:
+        print("Running numeric backfill synchronization...")
+        await backfill_numeric_fields()
+        eng = get_engine()
+        await eng.dispose()
+        print("Migration completed successfully!")
 
 
 if __name__ == "__main__":

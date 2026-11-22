@@ -20,9 +20,11 @@ from monika.application.benchmark.report import (
     generate_leaderboard_data,
     generate_leaderboard_markdown,
 )
+from monika.interfaces.cli.platform_compat import ensure_utf8_streams
 
 
 def main():
+    ensure_utf8_streams()
     results_dir = REPO_ROOT / "data" / "benchmark_results"
     s1_path = results_dir / "benchmark_stage1_results.json"
     s2_path = results_dir / "benchmark_stage2_results.json"

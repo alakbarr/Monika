@@ -24,6 +24,12 @@ import sys
 import time
 from typing import Any, Dict
 
+import sys
+from pathlib import Path
+
+_SRC_DIR = str(Path(__file__).resolve().parent.parent.parent / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 from monika.interfaces.cli.platform_compat import ensure_utf8_streams
 
 ensure_utf8_streams()

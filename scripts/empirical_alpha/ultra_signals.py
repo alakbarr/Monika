@@ -6,7 +6,7 @@ import MetaTrader5 as mt5
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR / "src"))
-sys.path.insert(0, str(ROOT_DIR))
+sys.path.insert(0, str(Path(ROOT_DIR) / "src"))
 
 
 from scripts.empirical_alpha.baseline_signals import get_all_signal_generators
