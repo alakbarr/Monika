@@ -37,7 +37,7 @@ except ImportError:
     _HAS_SCIPY = False
     minimize = None
 
-logger = logging.getLogger("TradingAgent.Risk.PortfolioOptimizer")
+logger = logging.getLogger(__name__)
 
 from monika.domain.risk.instruments.instruments import (  # noqa: F401
     DEFAULT_GROUP_CAPS,

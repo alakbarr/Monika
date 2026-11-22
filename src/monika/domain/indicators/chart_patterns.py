@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-logger = logging.getLogger("TradingAgent.Indicators.ChartPatterns")
+logger = logging.getLogger(__name__)
 
 
 def _format_confirmed_at(timestamps: Any, confirmed_idx: int) -> Any:

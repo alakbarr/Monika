@@ -26,7 +26,7 @@ from monika.domain.indicators.smc.models import (
 from monika.domain.indicators.smc.order_blocks import find_order_blocks
 from monika.domain.indicators.smc.swings import find_sr_zones, find_swings
 
-logger = logging.getLogger("TradingAgent.Structure")
+logger = logging.getLogger(__name__)
 
 
 def find_liquidity_zones(

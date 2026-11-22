@@ -13,7 +13,7 @@ import logging
 import math
 from typing import Optional, Tuple
 
-logger = logging.getLogger("TradingAgent.RegimeClassifier")
+logger = logging.getLogger(__name__)
 
 
 class MacroRegime(str, Enum):

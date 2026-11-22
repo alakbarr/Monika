@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from monika.core.config.risk_defaults import DEFAULT_MIN_RR_RATIO
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 
-logger = logging.getLogger("TradingAgent.BracketOptimizer")
+logger = logging.getLogger(__name__)
 
 
 def get_symbol_decimals(symbol: str) -> int:

@@ -28,7 +28,7 @@ from typing import Any, Union
 
 from monika.domain.risk.approval_transport import ApprovalTransport, canonical_json
 
-logger = logging.getLogger("TradingAgent.Risk.ApprovalHub")
+logger = logging.getLogger(__name__)
 
 DEFAULT_APPROVAL_TTL = 300.0  # 5 minutes
 DEFAULT_MAX_REQUESTS = 500

@@ -9,7 +9,7 @@ import math
 
 import pandas as pd
 
-logger = logging.getLogger("TradingAgent.DynamicCorrelation")
+logger = logging.getLogger(__name__)
 
 STATIC_CORRELATION_FALLBACK = {
     ("EURUSD", "GBPUSD"): 0.85,

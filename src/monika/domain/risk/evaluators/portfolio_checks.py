@@ -25,7 +25,7 @@ from monika.domain.risk.evaluators.base import (
 from monika.domain.risk.position_math import validated_stop_distance
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
 
-logger = logging.getLogger("TradingAgent.RiskGate")
+logger = logging.getLogger(__name__)
 
 
 class RiskPortfolioChecksMixin(_RiskGateMixinBase):

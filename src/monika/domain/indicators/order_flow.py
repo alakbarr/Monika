@@ -23,7 +23,7 @@ import pandas as pd
 
 from monika.domain.indicators.microstructure import compute_vpin
 
-logger = logging.getLogger("TradingAgent.OrderFlow")
+logger = logging.getLogger(__name__)
 
 
 @dataclass

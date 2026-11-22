@@ -42,7 +42,7 @@ from monika.domain.risk.evaluators import (
 )
 
 
-logger = logging.getLogger("TradingAgent.RiskGate")
+logger = logging.getLogger(__name__)
 
 
 # Simpler: track per base-currency exposure

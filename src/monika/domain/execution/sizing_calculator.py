@@ -11,7 +11,7 @@ import math
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from typing import Optional, Tuple
 
-logger = logging.getLogger("TradingAgent.ExecutionService.SizingCalculator")
+logger = logging.getLogger(__name__)
 
 
 class SizingCalculator:

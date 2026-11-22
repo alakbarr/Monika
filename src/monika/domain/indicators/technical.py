@@ -45,7 +45,7 @@ from monika.domain.indicators.classic import (
     detect_rsi_divergence,
 )
 
-logger = logging.getLogger("TradingAgent.Indicators")
+logger = logging.getLogger(__name__)
 
 
 def _append_scalar_series(

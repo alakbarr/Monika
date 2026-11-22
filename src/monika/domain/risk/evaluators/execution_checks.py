@@ -24,7 +24,7 @@ from monika.domain.entities.order_status import OrderStatus
 from monika.domain.risk.evaluators.base import _RiskGateMixinBase, get_trading_day_start
 from monika.domain.risk.position_sizing import SizingResult
 
-logger = logging.getLogger("TradingAgent.RiskGate")
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_SYMBOL_MAX_SPREAD_POINTS: dict[str, float] = {

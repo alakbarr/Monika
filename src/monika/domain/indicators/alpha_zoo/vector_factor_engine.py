@@ -28,7 +28,7 @@ import pandas as pd
 from monika.domain.indicators.alpha_zoo.meta import AlphaCategory, AlphaMeta
 from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 
-logger = logging.getLogger("TradingAgent.Indicators.VectorFactorEngine")
+logger = logging.getLogger(__name__)
 
 
 @dataclass

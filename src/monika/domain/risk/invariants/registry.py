@@ -16,7 +16,7 @@ class InvariantViolationError(RuntimeError):
     pass
 
 
-logger = logging.getLogger("TradingAgent.RiskInvariants.Registry")
+logger = logging.getLogger(__name__)
 
 
 class InvariantStatus(str, Enum):

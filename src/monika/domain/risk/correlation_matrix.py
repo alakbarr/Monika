@@ -14,7 +14,7 @@ from monika.domain.risk.portfolio_correlation_gate import (
     filter_correlated_proposals,
 )
 
-logger = logging.getLogger("TradingAgent.Risk.CorrelationMatrix")
+logger = logging.getLogger(__name__)
 
 
 class DynamicCorrelationMatrix:

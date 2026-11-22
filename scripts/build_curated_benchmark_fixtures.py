@@ -1178,7 +1178,9 @@ TIMESTAMP 2026-10-01 15:30:00 GMT [CENTRAL BANK WATCH] CME FedWatch probability 
 TIMESTAMP 2026-10-01 16:30:00 GMT [EQUITY CLOSE] European equities close mixed: Euro Stoxx 50 -0.4%, DAX -0.3%, FTSE 100 +0.1%. US S&P 500 flat at 5,745, Nasdaq -0.2%.
 TIMESTAMP 2026-10-01 18:00:00 GMT [CFTC REPORT DIGEST] Leveraged funds in EUR futures increase gross short exposure by 8,200 contracts. Asset managers in Gold maintain net long exposure at 218,000 contracts, unchanged from prior week.
 """
-    with open(FIXTURES_DIR / "macro" / "raw_unfiltered_transcript_12p.txt", "w", encoding="utf-8") as f:
+    test_macro_dir = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "macro"
+    test_macro_dir.mkdir(parents=True, exist_ok=True)
+    with open(test_macro_dir / "raw_unfiltered_transcript_12p.txt", "w", encoding="utf-8") as f:
         f.write(transcript_compaction * 5)  # Replicate into full 20k chars transcript
 
     # 5. FOMC press conference transcript (~12k chars)
@@ -1206,7 +1208,7 @@ Mr. Chairman, some market participants currently assign only an 18% chance to a 
 CHAIR POWELL:
 Nick, we deliberately do not comment on day-to-day market pricing. What I will say is that Committee members look at the totality of the data between now and the next meeting. We have another employment report and consumer price index release before we convene. We make our decisions meeting by meeting based on the incoming evidence. We are navigating between two symmetric risks: cutting policy restraint too prematurely could reignite inflationary momentum, while keeping rates restrictive for too long could unnecessarily jeopardize maximum employment. We will steer between those two risks prudently.
 """
-    with open(FIXTURES_DIR / "macro" / "fomc_press_conference_transcript.txt", "w", encoding="utf-8") as f:
+    with open(test_macro_dir / "fomc_press_conference_transcript.txt", "w", encoding="utf-8") as f:
         f.write(fomc_transcript)
 
     # 6. Prescreen multi-asset matrix (~1.8k chars)

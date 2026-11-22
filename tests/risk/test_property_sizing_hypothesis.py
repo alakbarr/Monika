@@ -27,12 +27,16 @@ _BUY_PROPERTY_SIZER = PositionSizer(
 def _quiet_position_sizing_logger():
     """Suppress per-example warning spam while preserving TradingAgent propagation."""
     pos_logger = logging.getLogger("TradingAgent.PositionSizing")
+    dom_logger = logging.getLogger("monika.domain")
     prev_level = pos_logger.level
+    prev_dom_level = dom_logger.level
     pos_logger.setLevel(logging.ERROR)
+    dom_logger.setLevel(logging.ERROR)
     try:
         yield
     finally:
         pos_logger.setLevel(prev_level)
+        dom_logger.setLevel(prev_dom_level)
 
 
 @given(

@@ -17,7 +17,7 @@ import pandas as pd
 
 from monika.domain.indicators.polars_indicators import compute_atr_polars
 
-logger = logging.getLogger("TradingAgent.Structure")
+logger = logging.getLogger(__name__)
 
 
 def _to_utc_datetime(val: Any) -> Optional[datetime]:

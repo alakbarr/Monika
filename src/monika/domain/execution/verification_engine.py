@@ -22,7 +22,7 @@ from monika.core.risk.quant_scorecard import (
     is_quantitative_source,
 )
 
-logger = logging.getLogger("TradingAgent.EvidenceVerifier")
+logger = logging.getLogger(__name__)
 
 
 class EvidenceFirstVerifier:

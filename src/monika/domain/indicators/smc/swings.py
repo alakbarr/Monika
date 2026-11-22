@@ -15,7 +15,7 @@ import pandas as pd
 
 from monika.domain.indicators.smc.models import _resolve_reference_time
 
-logger = logging.getLogger("TradingAgent.Structure")
+logger = logging.getLogger(__name__)
 
 
 def find_swings(df: pd.DataFrame, swing_window: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:

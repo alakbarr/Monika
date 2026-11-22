@@ -34,7 +34,7 @@ from monika.core.native.rust_bridge import (
     yang_zhang_f64,
 )
 
-logger = logging.getLogger("TradingAgent.Indicators.Polars")
+logger = logging.getLogger(__name__)
 
 
 def _to_f64_numpy(series: Union[pl.Series, np.ndarray]) -> np.ndarray:

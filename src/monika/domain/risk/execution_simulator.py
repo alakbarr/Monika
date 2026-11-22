@@ -22,7 +22,7 @@ import numpy as np
 
 import monika.core.primitives.clock as clock
 
-logger = logging.getLogger("TradingAgent.Risk.ExecutionSimulator")
+logger = logging.getLogger(__name__)
 
 
 @dataclass

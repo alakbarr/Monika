@@ -561,13 +561,17 @@ def get_golden_reasoning_prompts() -> List[dict]:
 
 def get_synthetic_compaction_payload() -> str:
     """Rich multi-source raw context for context_compaction testing (~20,000 characters)."""
-    transcript_file = FIXTURES_DIR / "macro" / "raw_unfiltered_transcript_12p.txt"
-    if transcript_file.exists():
-        try:
-            with open(transcript_file, "r", encoding="utf-8") as f:
-                return f.read()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+    repo_root = Path(__file__).resolve().parents[4]
+    for candidate in (
+        repo_root / "tests" / "fixtures" / "macro" / "raw_unfiltered_transcript_12p.txt",
+        FIXTURES_DIR / "macro" / "raw_unfiltered_transcript_12p.txt",
+    ):
+        if candidate.exists():
+            try:
+                with open(candidate, "r", encoding="utf-8") as f:
+                    return f.read()
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     golden = get_golden_macro_stage1()
     news_items = get_golden_news_batch(20)
@@ -683,13 +687,17 @@ Approved: EURUSD, XAUUSD, USDJPY, XTIUSD | Total Risk: 3.2% NAV
 
 def get_synthetic_fomc_transcript_payload() -> str:
     """Realistic transcript of FOMC press conference (~12,000 characters)."""
-    transcript_file = FIXTURES_DIR / "macro" / "fomc_press_conference_transcript.txt"
-    if transcript_file.exists():
-        try:
-            with open(transcript_file, "r", encoding="utf-8") as f:
-                return f.read()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+    repo_root = Path(__file__).resolve().parents[4]
+    for candidate in (
+        repo_root / "tests" / "fixtures" / "macro" / "fomc_press_conference_transcript.txt",
+        FIXTURES_DIR / "macro" / "fomc_press_conference_transcript.txt",
+    ):
+        if candidate.exists():
+            try:
+                with open(candidate, "r", encoding="utf-8") as f:
+                    return f.read()
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     return """FEDERAL OPEN MARKET COMMITTEE (FOMC) PRESS CONFERENCE TRANSCRIPT
 Washington, D.C. | Chair Policy Remarks & Q&A Session

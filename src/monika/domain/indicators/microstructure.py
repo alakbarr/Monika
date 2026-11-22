@@ -29,7 +29,7 @@ from typing import Dict, Optional
 import numpy as np
 import pandas as pd
 
-logger = logging.getLogger("TradingAgent.Microstructure")
+logger = logging.getLogger(__name__)
 
 VPIN_SYMBOLS = {"BTCUSD", "XAUUSD"}
 KYLE_SYMBOLS = {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD"}

@@ -25,7 +25,7 @@ from monika.domain.market.session_info import assess_ny_weekend_gap_window
 from monika.domain.risk.evaluators.base import _RiskGateMixinBase
 from monika.domain.risk.position_sizing import SizingResult
 
-logger = logging.getLogger("TradingAgent.RiskGate")
+logger = logging.getLogger(__name__)
 
 
 class RiskMarketChecksMixin(_RiskGateMixinBase):

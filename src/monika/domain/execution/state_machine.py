@@ -21,7 +21,7 @@ from monika.domain.entities.order_status import (
     OrderStatus,
 )
 
-logger = logging.getLogger("Monika.Domain.Execution.OrderStateMachine")
+logger = logging.getLogger(__name__)
 
 
 class OrderStateMachine:

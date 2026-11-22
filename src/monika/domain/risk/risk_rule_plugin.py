@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from monika.core.contracts.plugin import PluginCategory, PluginMetadata, PluginOrigin, TradingPlugin
 from monika.domain.risk.position_sizing import SizingResult
 
-logger = logging.getLogger("TradingAgent.Risk.Plugin")
+logger = logging.getLogger(__name__)
 
 
 @dataclass

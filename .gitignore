@@ -108,6 +108,8 @@ scripts/**/__pycache__/
 scripts/**/*.pyc
 contoh_pertanyaan.md
 prompt_benchmark.md
+benchmark_report.md
+model_quadrant_analysis.html
 
 # AI Assistant Rules & Instructions
 GEMINI.md

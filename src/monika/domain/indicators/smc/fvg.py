@@ -21,7 +21,7 @@ from monika.domain.indicators.smc.models import (
     _slice_after_timestamp,
 )
 
-logger = logging.getLogger("TradingAgent.Structure")
+logger = logging.getLogger(__name__)
 
 
 def check_fvg_filled(

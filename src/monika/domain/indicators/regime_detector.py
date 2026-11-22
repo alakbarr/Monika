@@ -13,7 +13,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-logger = logging.getLogger("TradingAgent.SchmittRegimeDetector")
+logger = logging.getLogger(__name__)
 
 
 class RegimeState(str, Enum):

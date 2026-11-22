@@ -10,7 +10,7 @@ from typing import Any, Dict
 
 from .risk_gate_invariant import InvariantViolationError
 
-logger = logging.getLogger("TradingAgent.StateInvariants")
+logger = logging.getLogger(__name__)
 
 
 def compute_state_digest(state: dict[str, Any], protected_keys: tuple = ("symbol", "cycle_id", "macro_brief")) -> str:

@@ -518,10 +518,8 @@ Monika/
 │       │   │   │   │   ├── cot_institutional_report.json
 │       │   │   │   │   ├── economic_calendar_week.json
 │       │   │   │   │   ├── escalation_geopolitical_crisis.json
-│       │   │   │   │   ├── fomc_press_conference_transcript.txt
 │       │   │   │   │   ├── full_production_stage1_bundle.json
 │       │   │   │   │   ├── golden_macro_stage1_20261001.json
-│       │   │   │   │   ├── raw_unfiltered_transcript_12p.txt
 │       │   │   │   │   ├── session_reports_multi_asset.json
 │       │   │   │   │   └── shadow_check_audit_case.json
 │       │   │   │   ├── news/
@@ -2760,6 +2758,9 @@ Monika/
 │   ├── fixtures/
 │   │   ├── benchmark/
 │   │   │   └── model_all.csv
+│   │   ├── macro/
+│   │   │   ├── fomc_press_conference_transcript.txt
+│   │   │   └── raw_unfiltered_transcript_12p.txt
 │   │   └── format_cases.json
 │   ├── gateway/
 │   │   ├── test_gateway_and_api_server.py
@@ -3349,6 +3350,23 @@ Monika/
 │   │   ├── signals.py
 │   │   ├── targeted_signals.py
 │   │   └── ultra_signals.py
+│   ├── ops/
+│   │   └── sync_deep_history_mt5.py
+│   ├── research/
+│   │   ├── ab_testing_llm_pipeline.py
+│   │   ├── calibrate_deep_strategies.py
+│   │   ├── discover_all_8_assets.py
+│   │   ├── evaluate_h1_2year_deep_strategies.py
+│   │   ├── evaluate_institutional_mtf_strategies.py
+│   │   ├── find_robust_portfolio_alphas.py
+│   │   ├── generate_full_benchmark_dashboard.py
+│   │   ├── probe_frontier_models.py
+│   │   ├── scan_and_build_playbooks.py
+│   │   ├── simulate_ab_test_comparison.py
+│   │   ├── test_asset_native_alphas.py
+│   │   ├── test_institutional_alpha_2year.py
+│   │   ├── test_regime_conditioned_2year.py
+│   │   └── update_benchmark_table.py
 │   ├── antigravity_bridge_server.py
 │   ├── audit_settings_keys.py
 │   ├── audit_token_usage.py
@@ -3537,4 +3555,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 332 | **Total Tracked Files**: 3175
+**Total Tracked Directories**: 335 | **Total Tracked Files**: 3190

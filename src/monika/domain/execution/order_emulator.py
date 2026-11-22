@@ -26,7 +26,7 @@ import monika.core.primitives.clock as clock
 from monika.core.primitives.event_bus import EventBus, TickPriceEvent
 from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop, parse_trailing_override
 
-logger = logging.getLogger("TradingAgent.Execution.OrderEmulator")
+logger = logging.getLogger(__name__)
 
 
 @dataclass

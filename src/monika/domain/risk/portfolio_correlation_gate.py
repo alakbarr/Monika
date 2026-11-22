@@ -7,7 +7,7 @@ from monika.domain.market.dynamic_correlation import _static_fallback, get_rolli
 from monika.domain.market.instrument_identity import canonical_symbol
 from monika.domain.risk.instruments import get_asset_group
 
-logger = logging.getLogger("TradingAgent.PortfolioCorrelationGate")
+logger = logging.getLogger(__name__)
 
 
 async def compute_portfolio_correlation_matrix(

@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 
 from .registry import InvariantRegistry, InvariantResult, InvariantStatus, InvariantViolationError
 
-logger = logging.getLogger("TradingAgent.RiskInvariants")
+logger = logging.getLogger(__name__)
 
 
 def _first_not_none(*vals: Any) -> Any:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Mapping
 
-logger = logging.getLogger("TradingAgent.Domain.Risk.ModeResolver")
+logger = logging.getLogger(__name__)
 
 
 def _extract_enabled_flag(raw_value: Any, source_path: str) -> bool:

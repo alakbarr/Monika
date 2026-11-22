@@ -40,7 +40,7 @@ from monika.domain.indicators.polars_indicators import (
     compute_yang_zhang_polars,
 )
 
-logger = logging.getLogger("TradingAgent.Indicators")
+logger = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------

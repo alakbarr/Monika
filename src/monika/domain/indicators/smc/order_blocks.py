@@ -21,7 +21,7 @@ from monika.domain.indicators.smc.models import (
     _to_utc_datetime,
 )
 
-logger = logging.getLogger("TradingAgent.Structure")
+logger = logging.getLogger(__name__)
 
 
 def find_order_blocks(

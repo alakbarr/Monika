@@ -30,7 +30,7 @@ from monika.core.risk.quant_scorecard import (
     is_quantitative_source,
 )
 
-logger = logging.getLogger("TradingAgent.RiskGate")
+logger = logging.getLogger(__name__)
 
 
 def _fmt_quantile_price(val: float, ref_price: float) -> str:

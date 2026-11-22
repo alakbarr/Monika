@@ -15,7 +15,7 @@ from typing import Any, Optional, Tuple
 import monika.core.primitives.clock as clock
 from monika.domain.entities.order_status import OrderStatus
 
-logger = logging.getLogger("TradingAgent.ExecutionService.OrderCreator")
+logger = logging.getLogger(__name__)
 
 
 def get_order_class() -> Any:
