@@ -110,12 +110,7 @@ def test_schema_completeness_all_models(tmp_path):
         warnings.simplefilter("always", sa.exc.SAWarning)
         command.upgrade(cfg, "head")
 
-    sa_warnings = [
-        w
-        for w in recorded_warnings
-        if issubclass(w.category, sa.exc.SAWarning)
-        and "Skipped unsupported reflection of expression-based index" not in str(w.message)
-    ]
+    sa_warnings = [w for w in recorded_warnings if issubclass(w.category, sa.exc.SAWarning)]
     assert not sa_warnings, (
         f"Unexpected SQLAlchemy warnings during upgrade head: {[str(w.message) for w in sa_warnings]}"
     )
@@ -186,15 +181,22 @@ def test_schema_completeness_all_models(tmp_path):
         raw_conn.execute("UPDATE orders SET mt5_ticket = 12345 WHERE mt5_ticket = 5000000001")
         raw_conn.commit()
 
-    command.downgrade(cfg, "base")
-    sync_engine_base = sa.create_engine(f"sqlite:///{db_path.as_posix()}")
-    try:
-        remaining = set(sa.inspect(sync_engine_base).get_table_names()) - {"alembic_version"}
-        assert remaining == set(), f"Tables leaked after downgrade base: {remaining}"
-    finally:
-        sync_engine_base.dispose()
+    with warnings.catch_warnings(record=True) as cycle_warnings:
+        warnings.simplefilter("always", sa.exc.SAWarning)
+        command.downgrade(cfg, "base")
+        sync_engine_base = sa.create_engine(f"sqlite:///{db_path.as_posix()}")
+        try:
+            remaining = set(sa.inspect(sync_engine_base).get_table_names()) - {"alembic_version"}
+            assert remaining == set(), f"Tables leaked after downgrade base: {remaining}"
+        finally:
+            sync_engine_base.dispose()
 
-    command.upgrade(cfg, "head")
+        command.upgrade(cfg, "head")
+
+    cycle_sa_warnings = [w for w in cycle_warnings if issubclass(w.category, sa.exc.SAWarning)]
+    assert not cycle_sa_warnings, (
+        f"Unexpected SQLAlchemy warnings during downgrade base / re-upgrade head: {[str(w.message) for w in cycle_sa_warnings]}"
+    )
 
 
 @pytest.mark.asyncio

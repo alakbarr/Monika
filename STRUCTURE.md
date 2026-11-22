@@ -2655,6 +2655,7 @@ Monika/
 │   │   ├── test_busy_input.py
 │   │   ├── test_chat_suite.py
 │   │   ├── test_cli_hardening_and_modernization.py
+│   │   ├── test_cli_startup_budget.py
 │   │   ├── test_doctor_and_profile.py
 │   │   ├── test_platform_compat.py
 │   │   ├── test_plugin_cli.py
@@ -3586,4 +3587,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3217
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3218

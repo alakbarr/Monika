@@ -549,6 +549,7 @@ class TestPerAssetStage:
     @patch(
         "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
         new_callable=AsyncMock,
+        return_value={"chop_block": False},
     )
     async def test_run_one_volatility_regime_gate_flag_disabled(self, mock_chop, mock_run_agent, mock_threshold):
         settings = get_test_settings()

@@ -133,9 +133,9 @@ async def test_action_state_persisted_claim_race_safety():
 
     agent._claim_persisted_pending_action = mock_claim
 
-    mock_session = AsyncMock()
-    mock_session.add = MagicMock()
-    mock_session.commit = AsyncMock()
+    from tests.conftest import create_mock_async_session
+
+    mock_session = create_mock_async_session()
     mock_ctx = MagicMock()
     mock_ctx.__aenter__ = AsyncMock(return_value=mock_session)
     mock_ctx.__aexit__ = AsyncMock(return_value=None)

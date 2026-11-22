@@ -135,14 +135,27 @@ def upgrade() -> None:
                 f"Cannot rebuild uq_orders_symbol_active with PARTIALLY_FILLED: duplicate active slots found: {sample}"
             )
 
-    # 2. orders: drop indexes -> alter mt5_ticket (BigInteger) & slippage_pips_num (12,4) -> recreate indexes
+    # 2. Drop expression-based partial indexes BEFORE any batch_alter_table to avoid SQLite FK reflection SAWarnings
+    recreate_orders_indexes = False
+    recreate_positions_indexes = False
     if "orders" in existing_tables:
         order_idxs = _idx_names(insp, "orders")
         if "uq_orders_symbol_active" in order_idxs or dialect_name == "sqlite":
             op.drop_index("uq_orders_symbol_active", table_name="orders", if_exists=True)
         if "ix_orders_mt5_ticket" in order_idxs:
             op.drop_index("ix_orders_mt5_ticket", table_name="orders", if_exists=True)
+        recreate_orders_indexes = True
 
+    if "positions" in existing_tables:
+        pos_idxs = _idx_names(insp, "positions")
+        if "uq_position_symbol_open" in pos_idxs or dialect_name == "sqlite":
+            op.drop_index("uq_position_symbol_open", table_name="positions", if_exists=True)
+        if "uq_position_analysis_open" in pos_idxs or dialect_name == "sqlite":
+            op.drop_index("uq_position_analysis_open", table_name="positions", if_exists=True)
+        recreate_positions_indexes = True
+
+    # 2b. orders: alter mt5_ticket (BigInteger) & slippage_pips_num (12,4)
+    if "orders" in existing_tables:
         with op.batch_alter_table("orders") as batch_op:
             batch_op.alter_column(
                 "mt5_ticket",
@@ -157,17 +170,8 @@ def upgrade() -> None:
                 existing_nullable=True,
             )
 
-        op.create_index("ix_orders_mt5_ticket", "orders", ["mt5_ticket"], unique=False)
-        _create_orders_partial_index(_ORDER_ACTIVE_WHERE_UP)
-
-    # 3. positions: drop partial indexes -> alter mt5_ticket (BigInteger) & slippage_pips_num (12,4) -> recreate indexes
+    # 3. positions: alter mt5_ticket (BigInteger) & slippage_pips_num (12,4)
     if "positions" in existing_tables:
-        pos_idxs = _idx_names(insp, "positions")
-        if "uq_position_symbol_open" in pos_idxs or dialect_name == "sqlite":
-            op.drop_index("uq_position_symbol_open", table_name="positions", if_exists=True)
-        if "uq_position_analysis_open" in pos_idxs or dialect_name == "sqlite":
-            op.drop_index("uq_position_analysis_open", table_name="positions", if_exists=True)
-
         with op.batch_alter_table("positions") as batch_op:
             batch_op.alter_column(
                 "mt5_ticket",
@@ -181,8 +185,6 @@ def upgrade() -> None:
                 type_=sa.Numeric(12, 4),
                 existing_nullable=True,
             )
-
-        _create_positions_partial_indexes()
 
     # 4. Remaining 3 MT5 ticket columns -> BigInteger
     if "mt5_signals" in existing_tables:
@@ -260,6 +262,13 @@ def upgrade() -> None:
             batch_op.alter_column("latency_s", existing_type=sa.Float(), nullable=True)
             batch_op.alter_column("schema_valid", existing_type=sa.Boolean(), nullable=True)
 
+    # 6b. Recreate expression-based partial indexes AFTER all batch_alter_table operations
+    if recreate_orders_indexes:
+        op.create_index("ix_orders_mt5_ticket", "orders", ["mt5_ticket"], unique=False)
+        _create_orders_partial_index(_ORDER_ACTIVE_WHERE_UP)
+    if recreate_positions_indexes:
+        _create_positions_partial_indexes()
+
     # 7. Idempotent backfill for *_num mirrors on historical rows
     backfill_specs = [
         ("trades", "entry_price", "entry_price_num", 18, 8),
@@ -332,6 +341,24 @@ def downgrade() -> None:
                 raise RuntimeError(
                     f"Cannot downgrade {tbl}.{col} from BigInteger to Integer: value {max_val} exceeds 32-bit limit"
                 )
+
+    # Drop expression-based partial indexes BEFORE any batch_alter_table to avoid SQLite FK reflection SAWarnings
+    recreate_positions_indexes = False
+    recreate_orders_indexes = False
+    if "positions" in existing_tables:
+        pos_idxs = _idx_names(insp, "positions")
+        if "uq_position_symbol_open" in pos_idxs or dialect_name == "sqlite":
+            op.drop_index("uq_position_symbol_open", table_name="positions", if_exists=True)
+        if "uq_position_analysis_open" in pos_idxs or dialect_name == "sqlite":
+            op.drop_index("uq_position_analysis_open", table_name="positions", if_exists=True)
+        recreate_positions_indexes = True
+    if "orders" in existing_tables:
+        order_idxs = _idx_names(insp, "orders")
+        if "uq_orders_symbol_active" in order_idxs or dialect_name == "sqlite":
+            op.drop_index("uq_orders_symbol_active", table_name="orders", if_exists=True)
+        if "ix_orders_mt5_ticket" in order_idxs:
+            op.drop_index("ix_orders_mt5_ticket", table_name="orders", if_exists=True)
+        recreate_orders_indexes = True
 
     if "llm_benchmark_result" in existing_tables:
         op.execute(
@@ -433,12 +460,6 @@ def downgrade() -> None:
             )
 
     if "positions" in existing_tables:
-        pos_idxs = _idx_names(insp, "positions")
-        if "uq_position_symbol_open" in pos_idxs or dialect_name == "sqlite":
-            op.drop_index("uq_position_symbol_open", table_name="positions", if_exists=True)
-        if "uq_position_analysis_open" in pos_idxs or dialect_name == "sqlite":
-            op.drop_index("uq_position_analysis_open", table_name="positions", if_exists=True)
-
         op.execute(
             sa.text(
                 "UPDATE positions SET slippage_pips_num = NULL "
@@ -459,15 +480,7 @@ def downgrade() -> None:
                 existing_nullable=True,
             )
 
-        _create_positions_partial_indexes()
-
     if "orders" in existing_tables:
-        order_idxs = _idx_names(insp, "orders")
-        if "uq_orders_symbol_active" in order_idxs or dialect_name == "sqlite":
-            op.drop_index("uq_orders_symbol_active", table_name="orders", if_exists=True)
-        if "ix_orders_mt5_ticket" in order_idxs:
-            op.drop_index("ix_orders_mt5_ticket", table_name="orders", if_exists=True)
-
         op.execute(
             sa.text(
                 "UPDATE orders SET slippage_pips_num = NULL "
@@ -488,5 +501,8 @@ def downgrade() -> None:
                 existing_nullable=True,
             )
 
+    if recreate_positions_indexes:
+        _create_positions_partial_indexes()
+    if recreate_orders_indexes:
         op.create_index("ix_orders_mt5_ticket", "orders", ["mt5_ticket"], unique=False)
         _create_orders_partial_index(_ORDER_ACTIVE_WHERE_DOWN)

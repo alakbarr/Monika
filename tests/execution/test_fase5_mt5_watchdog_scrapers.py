@@ -149,8 +149,12 @@ async def test_emergency_manager_close_position_timeout_safety():
         mock_session.execute = AsyncMock(return_value=mock_res)
         mock_session_ctx.return_value.__aenter__.return_value = mock_session
 
-        # Patch timeout to small value (0.1s) for fast unit test
-        with patch("asyncio.wait_for", side_effect=asyncio.TimeoutError):
+        # Patch wait_for to close coroutine and raise TimeoutError immediately (mirrors real wait_for timeout cleanup)
+        async def _timeout_wait_for(coro, timeout=None):
+            coro.close()
+            raise asyncio.TimeoutError
+
+        with patch("asyncio.wait_for", side_effect=_timeout_wait_for):
             result = await service.close_position_by_ticket(ticket=777, requested_by="test")
 
             assert result["success"] is False

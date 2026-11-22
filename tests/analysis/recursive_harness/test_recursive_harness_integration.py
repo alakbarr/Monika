@@ -117,10 +117,9 @@ async def test_alpha_arena_persistence_and_loading(tmp_path, monkeypatch):
     monkeypatch.setattr("monika.core.paths.get_data_dir", lambda: tmp_path)
 
     # Mock DB session for persist
-    mock_session = AsyncMock()
-    mock_bind = MagicMock()
-    mock_bind.dialect.name = "postgresql"
-    mock_session.bind = mock_bind
+    from tests.conftest import create_mock_async_session
+
+    mock_session = create_mock_async_session()
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = None
     mock_res.scalar_one.return_value = None

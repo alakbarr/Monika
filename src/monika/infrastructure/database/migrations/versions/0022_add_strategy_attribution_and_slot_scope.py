@@ -23,6 +23,13 @@ def _col_names(insp: sa.Inspector, table_name: str) -> set[str]:
 
 
 def _idx_names(insp: sa.Inspector, table_name: str) -> set[str]:
+    bind = op.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", "") == "sqlite":
+        rows = bind.execute(
+            sa.text("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = :t"),
+            {"t": table_name},
+        ).fetchall()
+        return {row[0] for row in rows if isinstance(row[0], str)}
     return {name for idx in insp.get_indexes(table_name) if isinstance((name := idx.get("name")), str)}
 
 
@@ -106,8 +113,19 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Revert scoped unique indexes and drop strategy attribution columns."""
     bind = op.get_bind()
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
     insp = sa.inspect(bind)
     existing_tables = set(insp.get_table_names())
+
+    # Drop expression-based partial indexes BEFORE any batch_alter_table to prevent SQLite FK reflection SAWarnings
+    if "positions" in existing_tables:
+        pos_idxs = _idx_names(insp, "positions")
+        if "uq_position_symbol_open" in pos_idxs or dialect_name == "sqlite":
+            op.drop_index("uq_position_symbol_open", table_name="positions", if_exists=True)
+    if "orders" in existing_tables:
+        order_idxs = _idx_names(insp, "orders")
+        if "uq_orders_symbol_active" in order_idxs or dialect_name == "sqlite":
+            op.drop_index("uq_orders_symbol_active", table_name="orders", if_exists=True)
 
     if "backtest_trade" in existing_tables:
         cols = _col_names(insp, "backtest_trade")
@@ -132,9 +150,6 @@ def downgrade() -> None:
                 batch_op.drop_column("source_strategy_id")
 
     if "positions" in existing_tables:
-        idxs = _idx_names(insp, "positions")
-        if "uq_position_symbol_open" in idxs or getattr(bind.dialect, "name", "") == "sqlite":
-            op.drop_index("uq_position_symbol_open", table_name="positions", if_exists=True)
         cols = _col_names(insp, "positions")
         with op.batch_alter_table("positions") as batch_op:
             if "decision_source" in cols:
@@ -151,9 +166,6 @@ def downgrade() -> None:
         )
 
     if "orders" in existing_tables:
-        idxs = _idx_names(insp, "orders")
-        if "uq_orders_symbol_active" in idxs or getattr(bind.dialect, "name", "") == "sqlite":
-            op.drop_index("uq_orders_symbol_active", table_name="orders", if_exists=True)
         cols = _col_names(insp, "orders")
         with op.batch_alter_table("orders") as batch_op:
             if "decision_source" in cols:

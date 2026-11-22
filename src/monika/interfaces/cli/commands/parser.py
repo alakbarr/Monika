@@ -53,7 +53,7 @@ def _make_help_formatter(prog: str) -> argparse.HelpFormatter:
     try:
         cols = os.get_terminal_size().columns
     except OSError:
-        cols = int(os.environ.get("COLUMNS", "100") or "100")
+        cols = 100
     return argparse.HelpFormatter(prog, width=max(40, min(cols, 120) - 2))
 
 

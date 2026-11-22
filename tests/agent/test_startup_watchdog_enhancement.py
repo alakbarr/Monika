@@ -69,11 +69,16 @@ async def test_run_cold_start_preflight_success():
     mock_client.is_connected = AsyncMock(return_value=True)
     mock_client.get_account_info = AsyncMock(return_value={"equity": 10000.0})
     mock_client.get_current_price = AsyncMock(return_value={"ask": 1.085, "bid": 1.084, "fetched_at": time.time()})
+    mock_pam = MagicMock()
+    mock_pam.reconcile_at_boot = AsyncMock(return_value=[])
+    mock_pam.has_ambiguous_actions = MagicMock(return_value=False)
+    mock_client.pending_action_manager = mock_pam
     mock_agent.mt5_client = mock_client
 
-    mock_exec = AsyncMock()
+    mock_exec = MagicMock()
     mock_exec.sync_positions = AsyncMock()
     mock_exec.reconcile_inflight_orders = AsyncMock(return_value={"total": 0})
+    mock_exec.effect_gate = MagicMock()
     mock_agent.execution_service = mock_exec
 
     summary = await run_cold_start_preflight(mock_agent)

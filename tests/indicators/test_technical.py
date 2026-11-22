@@ -348,8 +348,7 @@ class TestTechnicalIndicatorCalculator:
         assert min(inds.keys()) == dates[-100].to_pydatetime()
 
         # _save harus membatasi ke maksimal 100 timestamp
-        calc.session.execute = AsyncMock()
-        calc.session.add = MagicMock()
+        calc.session.execute.reset_mock()
         saved = await calc._save("EURUSD", "H1", inds)
         assert saved > 0
         assert calc.session.execute.call_count >= 2
