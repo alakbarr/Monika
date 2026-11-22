@@ -38,14 +38,26 @@ def test_quarantine_blocks_fresh_release():
 
 
 def test_quarantine_passes_mature_release():
-    """Verify package released 25 days ago passes quarantine cleanly."""
+    """Verify package released 25 days ago with SHA-256 pin passes, and missing hash fails closed."""
     quarantine = SupplyChainQuarantine(quarantine_days=14)
     mature_date = datetime.now(timezone.utc) - timedelta(days=25)
+    payload = b"stable-lib-wheel"
+    digest = hashlib.sha256(payload).hexdigest()
+
+    verdict_no_hash = quarantine.evaluate_package(
+        package_name="stable-timeseries-lib",
+        version="2.1.0",
+        release_date=mature_date,
+    )
+    assert verdict_no_hash.allowed is False
+    assert verdict_no_hash.status == "HASH_MISSING"
 
     verdict = quarantine.evaluate_package(
         package_name="stable-timeseries-lib",
         version="2.1.0",
         release_date=mature_date,
+        package_bytes=payload,
+        expected_sha256=digest,
     )
 
     assert verdict.allowed is True
@@ -89,16 +101,28 @@ def test_quarantine_detects_typosquatting():
 
 
 def test_quarantine_hash_verification():
-    """Verify cryptographic digest mismatches are caught."""
+    """Verify cryptographic digest mismatches and missing release dates fail closed."""
     quarantine = SupplyChainQuarantine()
     content = b"print('Legitimate payload code')"
     legit_hash = hashlib.sha256(content).hexdigest()
     tampered_hash = hashlib.sha256(b"print('Altered payload')").hexdigest()
+    mature_date = datetime.now(timezone.utc) - timedelta(days=25)
 
-    # Legitimate
+    # Missing release_date fails closed under R1.5
+    verdict_no_date = quarantine.evaluate_package(
+        package_name="verified-pkg",
+        version="1.0.0",
+        package_bytes=content,
+        expected_sha256=legit_hash,
+    )
+    assert verdict_no_date.allowed is False
+    assert verdict_no_date.status == "QUARANTINED"
+
+    # Legitimate with both SHA-256 and mature release_date
     verdict_good = quarantine.evaluate_package(
         package_name="verified-pkg",
         version="1.0.0",
+        release_date=mature_date,
         package_bytes=content,
         expected_sha256=legit_hash,
     )
@@ -108,6 +132,7 @@ def test_quarantine_hash_verification():
     verdict_bad = quarantine.evaluate_package(
         package_name="verified-pkg",
         version="1.0.0",
+        release_date=mature_date,
         package_bytes=content,
         expected_sha256=tampered_hash,
     )

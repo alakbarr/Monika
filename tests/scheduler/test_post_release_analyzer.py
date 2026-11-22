@@ -9,7 +9,10 @@ from monika.application.scheduler.post_release_analyzer import PostReleaseAnalyz
 
 class TestCurrencyMapping:
     def test_usd_maps_all_pairs(self):
-        assert len(CURRENCY_TO_SYMBOLS["USD"]) == 8
+        from monika.domain.market.currency_utils import SYMBOL_CURRENCIES
+
+        expected_usd = [sym for sym, curs in SYMBOL_CURRENCIES.items() if "USD" in curs]
+        assert CURRENCY_TO_SYMBOLS["USD"] == expected_usd
         assert "XAUUSD" in CURRENCY_TO_SYMBOLS["USD"]
         assert "BTCUSD" in CURRENCY_TO_SYMBOLS["USD"]
         assert "EURUSD" in CURRENCY_TO_SYMBOLS["USD"]
@@ -23,8 +26,9 @@ class TestCurrencyMapping:
         assert CURRENCY_TO_SYMBOLS["EUR"] == ["EURUSD"]
 
     def test_cad_maps_oil(self):
-        assert "XTIUSD" in CURRENCY_TO_SYMBOLS["CAD"]
-        assert "XBRUSD" in CURRENCY_TO_SYMBOLS["CAD"]
+        assert "USDCAD" in CURRENCY_TO_SYMBOLS["CAD"]
+        assert "XTIUSD" in CURRENCY_TO_SYMBOLS["OIL"]
+        assert "XBRUSD" in CURRENCY_TO_SYMBOLS["OIL"]
 
     def test_jpy_maps_usdjpy(self):
         assert CURRENCY_TO_SYMBOLS["JPY"] == ["USDJPY"]

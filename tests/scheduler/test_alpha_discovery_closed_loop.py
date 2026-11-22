@@ -182,7 +182,7 @@ async def test_manual_promote_to_paper_active():
         overall_wfe=0.68,
         aggregate_is_sharpe=1.7,
         aggregate_oos_sharpe=1.3,
-        total_oos_trades=12,
+        total_oos_trades=25,
         oos_win_rate_pct=58.0,
         is_overfit=False,
         status="PROPOSED",

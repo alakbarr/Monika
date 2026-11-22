@@ -24,7 +24,12 @@ def test_validate_package_spec_valid():
         "monika_plugin_crypto>=2.1.0",
     ]
     for spec in valid_specs:
-        is_valid, err = validate_package_spec(spec)
+        # Default require_catalog=True fails closed on unlisted specs or entries missing sha256 pin
+        strict_ok, strict_err = validate_package_spec(spec)
+        assert strict_ok is False
+        assert "allowlist" in strict_err.lower() or "sha256" in strict_err.lower()
+        # Explicit opt-out checks syntax and security rules directly
+        is_valid, err = validate_package_spec(spec, require_catalog=False, require_integrity=False)
         assert is_valid is True, f"Expected '{spec}' to be valid, got error: {err}"
         assert err == ""
 
@@ -78,8 +83,10 @@ def test_kill_list_rejection():
     assert is_valid is False
     assert "Security Violation" in err
 
-    # Non-revoked package passes
-    is_valid, err = validate_package_spec("monika-plugin-telegram")
+    # Non-revoked package passes when catalog/integrity opt-out is explicit, fails closed by default
+    strict_ok, _ = validate_package_spec("monika-plugin-telegram")
+    assert strict_ok is False
+    is_valid, err = validate_package_spec("monika-plugin-telegram", require_catalog=False, require_integrity=False)
     assert is_valid is True
     assert err == ""
 

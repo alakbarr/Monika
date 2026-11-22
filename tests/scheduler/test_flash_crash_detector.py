@@ -55,7 +55,7 @@ async def test_flash_crash_detection_and_blocking(db_session):
         )
     )
 
-    # 3. Insert open buy position
+    # 3. Insert open buy position (paper mode matches default paper_trading=True)
     pos = Position(
         symbol="XAUUSD",
         direction="buy",
@@ -65,6 +65,7 @@ async def test_flash_crash_detection_and_blocking(db_session):
         tp=2050.0,
         volume=0.1,
         mt5_ticket=12345,
+        is_paper=True,
     )
     db_session.add(pos)
     await db_session.commit()
@@ -241,6 +242,7 @@ async def test_protect_open_positions_tightens_sl_for_profit_buy(db_session):
             tp=2050.0,
             volume=0.1,
             mt5_ticket=111,
+            is_paper=True,
         )
     )
     await db_session.commit()
@@ -333,6 +335,7 @@ async def test_protect_open_positions_sells_tighten_above_entry(db_session):
             tp=1990.0,
             volume=0.1,
             mt5_ticket=333,
+            is_paper=True,
         )
     )
     await db_session.commit()

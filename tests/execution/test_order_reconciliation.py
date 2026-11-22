@@ -353,6 +353,8 @@ class TestOrderReconcilerWorker:
         mock_adapter = MagicMock()
         mock_adapter.get_orders = AsyncMock(return_value=[])
         mock_adapter.get_positions = AsyncMock(return_value=[])
+        mock_adapter.get_deal_history = AsyncMock(return_value=[])
+        mock_adapter.get_order_history = AsyncMock(return_value=[])
 
         reconciler = OrderReconciler(
             settings={"trading": {"dry_run": False}},
@@ -454,6 +456,8 @@ class TestOrderReconcilerWorker:
         mock_adapter = MagicMock()
         mock_adapter.get_orders = AsyncMock(return_value=[])
         mock_adapter.get_positions = AsyncMock(return_value=[])
+        mock_adapter.get_deal_history = AsyncMock(return_value=[])
+        mock_adapter.get_order_history = AsyncMock(return_value=[])
         mock_adapter.get_account_info = AsyncMock(return_value={"equity": 10000.0})
 
         reconciler = OrderReconciler(
@@ -502,6 +506,8 @@ class TestOrderReconcilerWorker:
         mock_adapter = MagicMock()
         mock_adapter.get_orders = AsyncMock(return_value=[])
         mock_adapter.get_positions = AsyncMock(return_value=[])
+        mock_adapter.get_deal_history = AsyncMock(return_value=[])
+        mock_adapter.get_order_history = AsyncMock(return_value=[])
         mock_adapter.get_account_info = AsyncMock(return_value={"equity": 10000.0})
 
         reconciler = OrderReconciler(
@@ -614,6 +620,8 @@ class TestOrderReconcilerWorker:
         mock_adapter = MagicMock()
         mock_adapter.get_orders = AsyncMock(return_value=[])
         mock_adapter.get_positions = AsyncMock(return_value=[])
+        mock_adapter.get_deal_history = AsyncMock(return_value=[])
+        mock_adapter.get_order_history = AsyncMock(return_value=[])
 
         reconciler = OrderReconciler(
             settings={"trading": {"dry_run": False}},
@@ -767,6 +775,8 @@ class TestReconcilerHardenedEdgeCases:
         mock_adapter = MagicMock()
         mock_adapter.get_orders = AsyncMock(return_value=[])
         mock_adapter.get_positions = AsyncMock(return_value=[])
+        mock_adapter.get_deal_history = AsyncMock(return_value=[])
+        mock_adapter.get_order_history = AsyncMock(return_value=[])
 
         reconciler = OrderReconciler(
             settings={
@@ -869,7 +879,9 @@ class TestReconcilerHardenedEdgeCases:
 
         mock_adapter = MagicMock()
         mock_adapter.get_orders = AsyncMock(return_value=[])
-        mock_adapter.get_positions = AsyncMock(return_value=[])  # Position closed in terminal
+        mock_adapter.get_positions = AsyncMock(return_value=[])
+        mock_adapter.get_deal_history = AsyncMock(return_value=[])
+        mock_adapter.get_order_history = AsyncMock(return_value=[])  # Position closed in terminal
         mock_adapter.get_account_info = AsyncMock(return_value={"equity": 10000.0})
 
         reconciler = OrderReconciler(
