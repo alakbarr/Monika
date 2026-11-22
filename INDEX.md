@@ -11383,6 +11383,12 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/skills/__init__.py`](src/monika/application/skills/__init__.py)
 
+#### `crystallized_registry.py` - *Pure filesystem lookup helpers for crystallized skills and deprecation status.*
+- **Path**: [`src/monika/application/skills/crystallized_registry.py`](src/monika/application/skills/crystallized_registry.py)
+- **Top-Level Functions**:
+  - `is_skill_deprecated(skill_name: str, skills_dir: Optional[Path], default_dir: Optional[Path]) -> bool`: Return True if the specified skill is explicitly marked as deprecated.
+  - `get_crystallized_skills_for_symbol(symbol: str, skills_dir: Optional[Path], default_dir: Optional[Path]) -> List[str]`: Return stems of active, non-deprecated crystallized skills matching target symbol.
+
 #### `instruction_loader.py` - *Hierarchical Workspace Instruction Loader (`AGENTS.md` & `.monika/instructions.md`).*
 - **Path**: [`src/monika/application/skills/instruction_loader.py`](src/monika/application/skills/instruction_loader.py)
 - **Classes**:

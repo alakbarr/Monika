@@ -877,6 +877,7 @@ Monika/
 │       │   │   └── webhook_signal_service.py
 │       │   ├── skills/
 │       │   │   ├── __init__.py
+│       │   │   ├── crystallized_registry.py
 │       │   │   ├── instruction_loader.py
 │       │   │   ├── loader.py
 │       │   │   ├── skill_manager.py
@@ -2084,6 +2085,15 @@ Monika/
 │   │   └── mobius-master.svg
 │   ├── src/
 │   │   ├── components/
+│   │   │   ├── __tests__/
+│   │   │   │   ├── AuthAndTerminal.test.tsx
+│   │   │   │   ├── BacktestPanel.test.tsx
+│   │   │   │   ├── CandlestickChart.test.tsx
+│   │   │   │   ├── Header.test.tsx
+│   │   │   │   ├── ManualOrderDrawer.test.tsx
+│   │   │   │   ├── RiskPanel.test.tsx
+│   │   │   │   ├── SignalsTriggersPanel.test.tsx
+│   │   │   │   └── SystemPanel.test.tsx
 │   │   │   ├── charts/
 │   │   │   │   ├── candlestick/
 │   │   │   │   │   ├── ChartControlsToolbar.tsx
@@ -2269,6 +2279,8 @@ Monika/
 │   │   ├── store/
 │   │   │   ├── chartConfigStoreHelpers.ts
 │   │   │   └── dashboardStore.ts
+│   │   ├── test/
+│   │   │   └── setup.ts
 │   │   ├── theme/
 │   │   │   ├── generated-tokens.css
 │   │   │   ├── generated-tokens.ts
@@ -2290,7 +2302,8 @@ Monika/
 │   ├── tsconfig.app.json
 │   ├── tsconfig.json
 │   ├── tsconfig.node.json
-│   └── vite.config.ts
+│   ├── vite.config.ts
+│   └── vitest.config.ts
 │   ├── agent/
 │   │   ├── test_agent_loop.py
 │   │   ├── test_agentic_architecture_and_prompt_audit_fixes.py
@@ -3078,6 +3091,7 @@ Monika/
 │   ├── skills/
 │   │   ├── __init__.py
 │   │   ├── test_central_banks_framework.py
+│   │   ├── test_contract10_decoupling.py
 │   │   ├── test_event_probability_playbook.py
 │   │   ├── test_event_probability_stress.py
 │   │   ├── test_loader.py
@@ -3587,4 +3601,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3218
+**Total Tracked Directories**: 341 | **Total Tracked Files**: 3230
