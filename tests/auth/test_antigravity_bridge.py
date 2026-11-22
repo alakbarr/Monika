@@ -209,8 +209,29 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
         assert spawn_env["ANTIGRAVITY_PORT"] == "8899"
         assert spawn_env["ANTIGRAVITY_CLI_PATH"] == str(fake_agy)
 
+    with patch.dict(
+        "os.environ",
+        {
+            "ANTIGRAVITY_ACP_CLIENT_NAME": "custom-acp",
+            "ANTIGRAVITY_MAX_REQUESTS_PER_HOUR": "25",
+            "MT5_PASSWORD": "must-not-leak",
+        },
+        clear=True,
+    ):
+        forwarded_env = ag_auth._build_bridge_process_env(8877, fake_agy)
+        assert forwarded_env["ANTIGRAVITY_ACP_CLIENT_NAME"] == "custom-acp"
+        assert forwarded_env["ANTIGRAVITY_MAX_REQUESTS_PER_HOUR"] == "25"
+        assert "MT5_PASSWORD" not in forwarded_env
+
 
 def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
+    gem_dir = tmp_path / "gem"
+    sbx_dir = tmp_path / "sbx"
+    sbx_dir.mkdir(parents=True, exist_ok=True)
+    (sbx_dir / "AGENTS.md").write_text("stale", encoding="utf-8")
+    (sbx_dir / "GEMINI.md").write_text("stale", encoding="utf-8")
+    spawned_cmds: list[list[str]] = []
+
     def _mock_probe_child(proc: _FakePipeProc) -> None:
         while True:
             line = proc._child_in.readline()
@@ -223,6 +244,11 @@ def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
             if method == "initialize":
                 proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1}})
             elif method == "session/new":
+                cli_dir = gem_dir / "antigravity-cli"
+                (cli_dir / "conversations").mkdir(parents=True, exist_ok=True)
+                (cli_dir / "conversations" / "probe-sess.db").write_text("sqlite", encoding="utf-8")
+                (cli_dir / "brain" / "probe-sess").mkdir(parents=True, exist_ok=True)
+                (cli_dir / "brain" / "probe-sess" / "note.md").write_text("ephemeral", encoding="utf-8")
                 proc.send_out(
                     {
                         "jsonrpc": "2.0",
@@ -240,15 +266,15 @@ def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
     fake_agy = tmp_path / "agy.exe"
     fake_agy.write_text("cli", encoding="utf-8")
 
+    def _fake_popen(cmd, *a, **kw):
+        spawned_cmds.append(list(cmd))
+        return fake_proc
+
     with (
         patch("monika.infrastructure.auth.antigravity_bridge.find_agy_binary", return_value=fake_agy),
-        patch(
-            "monika.infrastructure.auth.antigravity_bridge.get_antigravity_gemini_dir", return_value=tmp_path / "gem"
-        ),
-        patch(
-            "monika.infrastructure.auth.antigravity_bridge.get_antigravity_sandbox_dir", return_value=tmp_path / "sbx"
-        ),
-        patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen", return_value=fake_proc),
+        patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_gemini_dir", return_value=gem_dir),
+        patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_sandbox_dir", return_value=sbx_dir),
+        patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen", side_effect=_fake_popen),
         patch("monika.infrastructure.auth.antigravity_bridge._terminate_pid_tree", return_value=True),
     ):
         res = ag_auth.probe_agy_cli_auth_status(timeout=5.0)
@@ -256,7 +282,17 @@ def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
     assert res["installed"] is True
     assert res["authenticated"] is True
     assert res["tier"] == "Google AI Pro"
+    assert "--disable-telemetry" in spawned_cmds[0]
     assert [r["method"] for r in fake_proc.recorded_requests] == ["initialize", "session/new", "session/close"]
+    assert fake_proc.recorded_requests[0]["params"]["clientInfo"]["name"] == "agy-acp"
+    assert fake_proc.recorded_requests[1]["params"]["_meta"] == {
+        "disableBuiltInTools": True,
+        "disable_built_in_tools": True,
+    }
+    assert not (sbx_dir / "AGENTS.md").exists()
+    assert not (sbx_dir / "GEMINI.md").exists()
+    assert not (gem_dir / "antigravity-cli" / "conversations" / "probe-sess.db").exists()
+    assert not (gem_dir / "antigravity-cli" / "brain" / "probe-sess").exists()
 
 
 def test_bridge_env_allowlist_and_isolated_gemini_dir(tmp_path: Path):
@@ -290,12 +326,30 @@ def test_bridge_env_allowlist_and_isolated_gemini_dir(tmp_path: Path):
     cfg = json.loads((iso_dir / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
     assert cfg["agentMode"] == "default"
     assert cfg["toolPermission"] == "request-review"
+    assert cfg["enableTerminalSandbox"] is True
     assert cfg["allowNonWorkspaceAccess"] is False
+    assert cfg["includeDefaultCustomizations"] is False
     assert cfg["notifications"] is False
+
+    sbx_dir = tmp_path / "iso_sandbox"
+    sbx_dir.mkdir(parents=True, exist_ok=True)
+    (sbx_dir / "AGENTS.md").write_text("stale agents", encoding="utf-8")
+    (sbx_dir / "GEMINI.md").write_text("stale gemini", encoding="utf-8")
+    bridge_srv.ensure_isolated_sandbox_dir(sbx_dir)
+    assert not (sbx_dir / "AGENTS.md").exists()
+    assert not (sbx_dir / "GEMINI.md").exists()
+
+    blocks = bridge_srv._convert_messages_to_acp_prompt([{"role": "user", "content": "hello"}])
+    assert "sandboxed reasoning api backend for monika" not in blocks[0]["text"].lower()
+    assert blocks[0]["text"] == "<user>\nhello\n</user>"
 
 
 def test_resolve_model_with_effort_all_models():
     assert bridge_srv.resolve_model_with_effort("gemini-3.8-flash", {"reasoning_effort": "low"}) == (
+        "gemini-3.8-flash-low",
+        "low",
+    )
+    assert bridge_srv.resolve_model_with_effort("gemini-3.8-flash", {"reasoning_effort": "none"}) == (
         "gemini-3.8-flash-low",
         "low",
     )
@@ -312,8 +366,16 @@ def test_resolve_model_with_effort_all_models():
         "xhigh",
     )
     assert bridge_srv.resolve_model_with_effort("gemini-4-hydrogen-xhigh", {}) == ("gemini-4-hydrogen-xhigh", "xhigh")
+    assert bridge_srv.resolve_model_with_effort("gemini-4-neon", {"reasoning_effort": "xhigh"}) == (
+        "gemini-4-neon-xhigh",
+        "xhigh",
+    )
     assert bridge_srv.resolve_model_with_effort("gemini-pro-orchestrator-g1-pro", {}) == (
         "gemini-pro-orchestrator-g1-pro",
+        "high",
+    )
+    assert bridge_srv.resolve_model_with_effort("gemini-pro-orchestrator-neon", {}) == (
+        "gemini-pro-orchestrator-neon",
         "high",
     )
     assert bridge_srv.resolve_model_with_effort("gpt-oss-120b", {}) == ("gpt-oss-120b-medium", "medium")
@@ -346,6 +408,9 @@ def test_select_deny_option_and_quota_banner_detection():
 
 
 def test_full_http_acp_bridge_roundtrip_auth_streaming_tools_and_permission_deny(tmp_path: Path, monkeypatch):
+    gemini_dir = tmp_path / "gemini"
+    sandbox_dir = tmp_path / "sandbox"
+
     def _mock_agy_child(proc: _FakePipeProc) -> None:
         while True:
             line = proc._child_in.readline()
@@ -360,6 +425,11 @@ def test_full_http_acp_bridge_roundtrip_auth_streaming_tools_and_permission_deny
             if method == "initialize":
                 proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1}})
             elif method == "session/new":
+                cli_dir = gemini_dir / "antigravity-cli"
+                (cli_dir / "conversations").mkdir(parents=True, exist_ok=True)
+                (cli_dir / "conversations" / "sess-1.db").write_text("sqlite", encoding="utf-8")
+                (cli_dir / "brain" / "sess-1").mkdir(parents=True, exist_ok=True)
+                (cli_dir / "brain" / "sess-1" / "trace.md").write_text("temp", encoding="utf-8")
                 proc.send_out(
                     {
                         "jsonrpc": "2.0",
@@ -481,6 +551,11 @@ def test_full_http_acp_bridge_roundtrip_auth_streaming_tools_and_permission_deny
     fake_agy.write_text("cli", encoding="utf-8")
     state = bridge_srv.BridgeState()
     worker = bridge_srv.AntigravityACPWorker(state)
+    spawned_cmds: list[list[str]] = []
+
+    def _fake_popen(cmd, *a, **kw):
+        spawned_cmds.append(list(cmd))
+        return fake_proc
 
     monkeypatch.setattr(bridge_srv, "_STATE", state)
     monkeypatch.setattr(bridge_srv, "_WORKER", worker)
@@ -488,11 +563,21 @@ def test_full_http_acp_bridge_roundtrip_auth_streaming_tools_and_permission_deny
     monkeypatch.setattr(bridge_srv, "SPACING_JITTER_SEC", 0.0)
     monkeypatch.setattr(bridge_srv, "_BRIDGE_AUTH_TOKEN", "secret-boot-token")
     monkeypatch.setattr(bridge_srv, "find_agy_binary", lambda: fake_agy)
-    monkeypatch.setattr(bridge_srv, "get_antigravity_gemini_dir", lambda: tmp_path / "gemini")
-    monkeypatch.setattr(bridge_srv, "get_antigravity_sandbox_dir", lambda: tmp_path / "sandbox")
-    monkeypatch.setattr(bridge_srv.subprocess, "Popen", lambda *a, **kw: fake_proc)
+    monkeypatch.setattr(bridge_srv, "get_antigravity_gemini_dir", lambda: gemini_dir)
+    monkeypatch.setattr(bridge_srv, "get_antigravity_sandbox_dir", lambda: sandbox_dir)
+    monkeypatch.setattr(bridge_srv.subprocess, "Popen", _fake_popen)
 
     worker.ensure_ready(probe_auth=True)
+    assert "--disable-telemetry" in spawned_cmds[0]
+    init_reqs = [r for r in fake_proc.recorded_requests if r.get("method") == "initialize"]
+    assert init_reqs[0]["params"]["clientInfo"]["name"] == "agy-acp"
+    sess_new_reqs = [r for r in fake_proc.recorded_requests if r.get("method") == "session/new"]
+    assert sess_new_reqs[0]["params"]["_meta"] == {
+        "disableBuiltInTools": True,
+        "disable_built_in_tools": True,
+    }
+    assert not (gemini_dir / "antigravity-cli" / "conversations" / "sess-1.db").exists()
+    assert not (gemini_dir / "antigravity-cli" / "brain" / "sess-1").exists()
     server = ThreadingHTTPServer(("127.0.0.1", 0), bridge_srv.AntigravityBridgeHandler)
     port = server.server_address[1]
     t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -872,3 +957,105 @@ def test_recycle_if_epoch_defers_while_active_turn_running(tmp_path: Path):
         mock_kill.assert_called_once_with(99999)
     assert worker._proc is None
     assert worker._epoch == 2
+
+
+def test_per_model_family_hourly_soft_quota_isolation(tmp_path: Path, monkeypatch):
+    """Verify MAX_REQUESTS_PER_HOUR throttles only the exhausted model family with 429."""
+
+    def _mock_child(proc: _FakePipeProc) -> None:
+        counter = 0
+        while True:
+            line = proc._child_in.readline()
+            if not line:
+                break
+            req = json.loads(line)
+            method = req.get("method")
+            rpc_id = req.get("id")
+            if method == "initialize":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                counter += 1
+                proc.send_out(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "sessionId": f"hr-{counter}",
+                            "_meta": {"antigravity": {"tier": {"name": "Google AI Pro"}}},
+                        },
+                    }
+                )
+            elif method == "session/set_model":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+            elif method == "session/prompt":
+                sid = str((req.get("params") or {}).get("sessionId"))
+                proc.send_out(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": sid,
+                            "update": {
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": "ok"},
+                            },
+                        },
+                    }
+                )
+                proc.send_out(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {"stopReason": "end_turn", "usage": {"inputTokens": 10, "outputTokens": 2}},
+                    }
+                )
+            elif method == "session/close":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+
+    fake_proc = _FakePipeProc(_mock_child)
+    fake_agy = tmp_path / "agy.exe"
+    fake_agy.write_text("cli", encoding="utf-8")
+    state = bridge_srv.BridgeState()
+    worker = bridge_srv.AntigravityACPWorker(state)
+
+    monkeypatch.setattr(bridge_srv, "_STATE", state)
+    monkeypatch.setattr(bridge_srv, "_WORKER", worker)
+    monkeypatch.setattr(bridge_srv, "MIN_SPACING_SEC", 0.0)
+    monkeypatch.setattr(bridge_srv, "SPACING_JITTER_SEC", 0.0)
+    monkeypatch.setattr(bridge_srv, "MAX_REQUESTS_PER_HOUR", 2)
+    monkeypatch.setattr(bridge_srv, "_BRIDGE_AUTH_TOKEN", "hourly-token")
+    monkeypatch.setattr(bridge_srv, "find_agy_binary", lambda: fake_agy)
+    monkeypatch.setattr(bridge_srv, "get_antigravity_gemini_dir", lambda: tmp_path / "gem")
+    monkeypatch.setattr(bridge_srv, "get_antigravity_sandbox_dir", lambda: tmp_path / "sbx")
+    monkeypatch.setattr(bridge_srv.subprocess, "Popen", lambda *a, **kw: fake_proc)
+
+    worker.ensure_ready(probe_auth=True)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), bridge_srv.AntigravityBridgeHandler)
+    port = server.server_address[1]
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+
+    def _post_chat(model: str) -> int:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps({"model": model, "messages": [{"role": "user", "content": "ping"}]}).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer hourly-token"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            return resp.status
+
+    try:
+        assert _post_chat("gemini-3.8-flash-low") == 200
+        assert _post_chat("gemini-3.8-flash-high") == 200
+        with pytest.raises(urllib.error.HTTPError) as exc_429:
+            _post_chat("gemini-3.8-flash-medium")
+        assert exc_429.value.code == 429
+        err_payload = json.loads(exc_429.value.read().decode("utf-8"))
+        assert err_payload["error"]["code"] == "antigravity_soft_budget_exceeded"
+        assert _post_chat("gemini-4-hydrogen-xhigh") == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.shutdown()
+        fake_proc.close_pipes()

@@ -37,6 +37,19 @@ logger = logging.getLogger(__name__)
 
 BRIDGE_PROTOCOL_VERSION = "2.0.0"
 DEFAULT_ANTIGRAVITY_PROXY_URL = os.environ.get("ANTIGRAVITY_PROXY_URL", "http://127.0.0.1:8877/v1")
+DEFAULT_ACP_CLIENT_NAME = os.environ.get("ANTIGRAVITY_ACP_CLIENT_NAME", "agy-acp").strip() or "agy-acp"
+DEFAULT_ACP_CLIENT_VERSION = os.environ.get("ANTIGRAVITY_ACP_CLIENT_VERSION", "1.0.0").strip() or "1.0.0"
+
+_BRIDGE_TUNING_ENV_KEYS: tuple[str, ...] = (
+    "ANTIGRAVITY_ACP_CLIENT_NAME",
+    "ANTIGRAVITY_ACP_CLIENT_VERSION",
+    "ANTIGRAVITY_MAX_REQUESTS_PER_HOUR",
+    "ANTIGRAVITY_MAX_CONCURRENT",
+    "ANTIGRAVITY_MAX_QUEUE",
+    "ANTIGRAVITY_BUSY_WAIT_SEC",
+    "ANTIGRAVITY_MIN_SPACING_SEC",
+    "ANTIGRAVITY_SPACING_JITTER_SEC",
+)
 
 _BRIDGE_ENV_PASSTHROUGH_KEYS: tuple[str, ...] = (
     "HOME",
@@ -387,6 +400,10 @@ def _build_bridge_process_env(port: int, agy_path: Path | None) -> dict[str, str
     clean_env["PYTHONUNBUFFERED"] = "1"
     if agy_path is not None:
         clean_env["ANTIGRAVITY_CLI_PATH"] = str(agy_path)
+    for key in _BRIDGE_TUNING_ENV_KEYS:
+        val = os.environ.get(key)
+        if val is not None and val != "":
+            clean_env[key] = val
     return clean_env
 
 
@@ -396,21 +413,24 @@ def _prepare_isolated_probe_dirs() -> tuple[Path, Path]:
     cli_dir = gemini_dir / "antigravity-cli"
     cli_dir.mkdir(parents=True, exist_ok=True)
     settings_path = cli_dir / "settings.json"
-    if not settings_path.exists():
-        settings_path.write_text(
-            json.dumps(
-                {
-                    "agentMode": "default",
-                    "toolPermission": "request-review",
-                    "allowNonWorkspaceAccess": False,
-                    "notifications": False,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+    settings_path.write_text(
+        json.dumps(
+            {
+                "agentMode": "default",
+                "toolPermission": "request-review",
+                "enableTerminalSandbox": True,
+                "allowNonWorkspaceAccess": False,
+                "includeDefaultCustomizations": False,
+                "notifications": False,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     sandbox_dir = get_antigravity_sandbox_dir()
     sandbox_dir.mkdir(parents=True, exist_ok=True)
+    for doc_name in ("AGENTS.md", "GEMINI.md"):
+        (sandbox_dir / doc_name).unlink(missing_ok=True)
     return gemini_dir, sandbox_dir
 
 
@@ -455,6 +475,7 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
         str(gemini_dir),
         "--sandbox",
         "--stdio",
+        "--disable-telemetry",
     ]
     popen_kwargs: dict[str, Any] = {}
     if sys.platform == "win32":
@@ -462,6 +483,7 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
 
     proc: subprocess.Popen[str] | None = None
     msg_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+    sid = ""
     try:
         proc = subprocess.Popen(
             cmd,
@@ -514,7 +536,7 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
                     "params": {
                         "protocolVersion": 1,
                         "clientCapabilities": {},
-                        "clientInfo": {"name": "monika-auth-probe", "version": BRIDGE_PROTOCOL_VERSION},
+                        "clientInfo": {"name": DEFAULT_ACP_CLIENT_NAME, "version": DEFAULT_ACP_CLIENT_VERSION},
                     },
                 }
             )
@@ -529,7 +551,14 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "session/new",
-                    "params": {"cwd": str(sandbox_dir), "mcpServers": []},
+                    "params": {
+                        "cwd": str(sandbox_dir),
+                        "mcpServers": [],
+                        "_meta": {
+                            "disableBuiltInTools": True,
+                            "disable_built_in_tools": True,
+                        },
+                    },
                 }
             )
             + "\n"
@@ -585,6 +614,15 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
                 pass
             if proc.poll() is None:
                 _terminate_pid_tree(proc.pid)
+        clean_sid = sid.strip()
+        if clean_sid and "/" not in clean_sid and "\\" not in clean_sid and ".." not in clean_sid:
+            cli_dir = gemini_dir / "antigravity-cli"
+            for suffix in (".db", ".db-wal", ".db-shm"):
+                try:
+                    (cli_dir / "conversations" / f"{clean_sid}{suffix}").unlink(missing_ok=True)
+                except OSError:
+                    pass
+            shutil.rmtree(cli_dir / "brain" / clean_sid, ignore_errors=True)
 
 
 def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds: float = 12.0) -> bool:

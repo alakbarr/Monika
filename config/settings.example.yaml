@@ -1974,6 +1974,13 @@ llm:
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
+    gemini-4-neon-antigravity:
+      provider: antigravity
+      model_name: gemini-4-neon
+      context_window: 1048576
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: free
     gemini-3.7-flash:
       provider: gemini
       context_window: 1000000

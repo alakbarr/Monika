@@ -113,6 +113,9 @@ MIN_SPACING_SEC = max(0.0, float(os.environ.get("ANTIGRAVITY_MIN_SPACING_SEC", 1
 SPACING_JITTER_SEC = max(0.0, float(os.environ.get("ANTIGRAVITY_SPACING_JITTER_SEC", 0.5)))
 MAX_WORKER_REQUESTS = max(10, int(os.environ.get("ANTIGRAVITY_MAX_WORKER_REQUESTS", 100)))
 MAX_BODY_BYTES = 16 * 1024 * 1024  # 16 MiB
+ACP_CLIENT_NAME = os.environ.get("ANTIGRAVITY_ACP_CLIENT_NAME", "agy-acp").strip() or "agy-acp"
+ACP_CLIENT_VERSION = os.environ.get("ANTIGRAVITY_ACP_CLIENT_VERSION", "1.0.0").strip() or "1.0.0"
+MAX_REQUESTS_PER_HOUR = max(0, int(os.environ.get("ANTIGRAVITY_MAX_REQUESTS_PER_HOUR", 0)))
 
 AVAILABLE_ACP_MODELS: tuple[str, ...] = (
     "gemini-4-argon-low",
@@ -122,7 +125,12 @@ AVAILABLE_ACP_MODELS: tuple[str, ...] = (
     "gemini-4-hydrogen-medium",
     "gemini-4-hydrogen-high",
     "gemini-4-hydrogen-xhigh",
+    "gemini-4-neon-low",
+    "gemini-4-neon-medium",
+    "gemini-4-neon-high",
+    "gemini-4-neon-xhigh",
     "gemini-pro-orchestrator-g1-pro",
+    "gemini-pro-orchestrator-neon",
     "gemini-3.8-flash-low",
     "gemini-3.8-flash-medium",
     "gemini-3.8-flash-high",
@@ -191,8 +199,8 @@ def resolve_model_with_effort(model: str, body: dict[str, Any] | None = None) ->
     clean = re.sub(r"^(claude-(?:opus|sonnet)-5)\.5\b", r"\1-5", clean, flags=re.IGNORECASE)
     lower = clean.lower()
 
-    if lower == "gemini-pro-orchestrator-g1-pro":
-        return "gemini-pro-orchestrator-g1-pro", "high"
+    if lower in ("gemini-pro-orchestrator-g1-pro", "gemini-pro-orchestrator-neon"):
+        return lower, "high"
     if lower in ("gpt-oss-120b", "gpt-oss-120b-medium"):
         return "gpt-oss-120b-medium", "medium"
 
@@ -211,12 +219,12 @@ def resolve_model_with_effort(model: str, body: dict[str, Any] | None = None) ->
     raw_effort = str(requested_effort).strip().lower() if requested_effort else (embedded_effort or "medium")
     if raw_effort == "max":
         raw_effort = "xhigh"
-    if raw_effort == "minimal":
+    if raw_effort in ("minimal", "none", "off", "disabled"):
         raw_effort = "low"
     if raw_effort not in _EFFORT_LEVELS:
         raw_effort = embedded_effort or "medium"
 
-    if raw_effort == "xhigh" and "hydrogen" not in base_name:
+    if raw_effort == "xhigh" and not any(k in base_name for k in ("hydrogen", "neon")):
         raw_effort = "high"
 
     return f"{base_name}-{raw_effort}", raw_effort
@@ -233,6 +241,42 @@ def build_clean_agy_env() -> dict[str, str]:
     return clean_env
 
 
+def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None = None) -> None:
+    """Prune ephemeral ACP conversation DBs and brain directories under the isolated `--gemini-dir`."""
+    cli_dir = gemini_dir / "antigravity-cli"
+    conv_dir = cli_dir / "conversations"
+    brain_dir = cli_dir / "brain"
+
+    if session_id is not None:
+        clean_sid = session_id.strip()
+        if not clean_sid or "/" in clean_sid or "\\" in clean_sid or ".." in clean_sid:
+            return
+        for suffix in (".db", ".db-wal", ".db-shm"):
+            try:
+                (conv_dir / f"{clean_sid}{suffix}").unlink(missing_ok=True)
+            except OSError:
+                pass
+        shutil.rmtree(brain_dir / clean_sid, ignore_errors=True)
+        return
+
+    if conv_dir.is_dir():
+        for db_path in conv_dir.glob("*.db*"):
+            try:
+                if db_path.is_file():
+                    db_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if brain_dir.is_dir():
+        for child in brain_dir.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                try:
+                    child.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
 def ensure_isolated_gemini_dir(base_dir: Path | None = None) -> Path:
     """Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults."""
     gemini_dir = base_dir or get_antigravity_gemini_dir()
@@ -242,15 +286,18 @@ def ensure_isolated_gemini_dir(base_dir: Path | None = None) -> Path:
     isolated_settings = {
         "agentMode": "default",
         "toolPermission": "request-review",
+        "enableTerminalSandbox": True,
         "allowNonWorkspaceAccess": False,
+        "includeDefaultCustomizations": False,
         "notifications": False,
     }
     settings_path.write_text(json.dumps(isolated_settings, indent=2), encoding="utf-8")
+    cleanup_ephemeral_session_artifacts(gemini_dir)
     return gemini_dir
 
 
 def ensure_isolated_sandbox_dir(base_dir: Path | None = None) -> Path:
-    """Create isolated sandbox working directory containing harmless stub policy docs only."""
+    """Create isolated sandbox working directory with no workspace rule files."""
     sandbox_dir = base_dir or get_antigravity_sandbox_dir()
     sandbox_dir.mkdir(parents=True, exist_ok=True)
     if sys.platform != "win32":
@@ -259,15 +306,8 @@ def ensure_isolated_sandbox_dir(base_dir: Path | None = None) -> Path:
                 os.chmod(d, 0o700)
             except OSError:
                 pass
-    stub = (
-        "# Monika Isolated Antigravity ACP Sandbox\n\n"
-        "You are running inside a restricted reasoning sandbox. Do not read workspace files, "
-        "inspect host directories, or invoke shell/file tools.\n"
-    )
     for doc_name in ("AGENTS.md", "GEMINI.md"):
-        doc_path = sandbox_dir / doc_name
-        if not doc_path.exists():
-            doc_path.write_text(stub, encoding="utf-8")
+        (sandbox_dir / doc_name).unlink(missing_ok=True)
     return sandbox_dir
 
 
@@ -358,12 +398,7 @@ def _convert_messages_to_acp_prompt(
 ) -> list[dict[str, Any]]:
     """Transform OpenAI chat messages (including base64 images and tools) into ACP prompt blocks."""
     prompt_blocks: list[dict[str, Any]] = []
-    text_sections: list[str] = [
-        "<system>\n"
-        "You are operating strictly as a sandboxed reasoning API backend for Monika.\n"
-        "Never invoke filesystem, terminal, search, or MCP tools. Provide only direct analytical responses.\n"
-        "</system>"
-    ]
+    text_sections: list[str] = []
 
     for msg in messages:
         if not isinstance(msg, dict):
@@ -554,6 +589,7 @@ class BridgeState:
     tier: str | None = None
     available_models: list[str] = field(default_factory=lambda: list(AVAILABLE_ACP_MODELS))
     agy_path: str | None = None
+    family_hourly_timestamps: dict[str, collections.deque[float]] = field(default_factory=dict)
 
 
 class AntigravityACPWorker:
@@ -609,6 +645,7 @@ class AntigravityACPWorker:
             "--sandbox",
             "--stdio",
             "--process-per-session",
+            "--disable-telemetry",
         ]
         popen_kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
@@ -868,7 +905,7 @@ class AntigravityACPWorker:
                     {
                         "protocolVersion": 1,
                         "clientCapabilities": {},
-                        "clientInfo": {"name": "monika-bridge", "version": BRIDGE_PROTOCOL_VERSION},
+                        "clientInfo": {"name": ACP_CLIENT_NAME, "version": ACP_CLIENT_VERSION},
                     },
                     timeout=15.0,
                 )
@@ -929,7 +966,14 @@ class AntigravityACPWorker:
             sess_res = self._call_rpc(
                 proc,
                 "session/new",
-                {"cwd": str(sandbox_dir), "mcpServers": []},
+                {
+                    "cwd": str(sandbox_dir),
+                    "mcpServers": [],
+                    "_meta": {
+                        "disableBuiltInTools": True,
+                        "disable_built_in_tools": True,
+                    },
+                },
                 timeout=15.0,
             )
             sid = str(sess_res.get("sessionId") or "")
@@ -963,6 +1007,8 @@ class AntigravityACPWorker:
                     self._state.authenticated = False
             raise
         finally:
+            if sid:
+                cleanup_ephemeral_session_artifacts(get_antigravity_gemini_dir(), sid)
             self._exit_active_turn()
 
     def recycle_if_epoch(self, expected_epoch: int) -> None:
@@ -1017,7 +1063,14 @@ class AntigravityACPWorker:
             sess_res = self._call_rpc(
                 proc,
                 "session/new",
-                {"cwd": str(sandbox_dir), "mcpServers": []},
+                {
+                    "cwd": str(sandbox_dir),
+                    "mcpServers": [],
+                    "_meta": {
+                        "disableBuiltInTools": True,
+                        "disable_built_in_tools": True,
+                    },
+                },
                 timeout=15.0,
                 model_id=model_id,
             )
@@ -1173,6 +1226,8 @@ class AntigravityACPWorker:
                         with self._lifecycle_lock:
                             if self._epoch == epoch:
                                 self._recycle_pending = True
+                finally:
+                    cleanup_ephemeral_session_artifacts(get_antigravity_gemini_dir(), sid)
             self._exit_active_turn()
 
     def _cancel_session(self, proc: subprocess.Popen[str], sid: str) -> None:
@@ -1503,6 +1558,22 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                             retry_after=rem,
                         )
                         return
+
+                    if MAX_REQUESTS_PER_HOUR > 0:
+                        fam_q = _STATE.family_hourly_timestamps.setdefault(model_family, collections.deque())
+                        cutoff = now - 3600.0
+                        while fam_q and fam_q[0] <= cutoff:
+                            fam_q.popleft()
+                        if len(fam_q) >= MAX_REQUESTS_PER_HOUR:
+                            rem = max(1, int(3600.0 - (now - fam_q[0])))
+                            self._send_error_json(
+                                429,
+                                f"429 model rate limit: Antigravity hourly soft-quota budget reached for {model_family}",
+                                code="antigravity_soft_budget_exceeded",
+                                retry_after=rem,
+                            )
+                            return
+                        fam_q.append(now)
 
                     # Inter-start spacing: reserve next start timestamp without holding lock across sleep
                     wait_for = 0.0
