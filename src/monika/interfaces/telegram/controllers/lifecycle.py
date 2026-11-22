@@ -101,7 +101,11 @@ def build_ptb_application(bot: Any) -> Any:
         setattr(updater, "bot", _PollingBotProxy(updater.bot, on_poll_success=bot._on_poll_success))
     if app:
         app.add_handler(TypeHandler(Update, bot._on_any_update), group=-1)
-        COMMAND_REGISTRY.register_ptb_handlers(app, bot)
+        bot._app = app
+        if hasattr(bot, "_register_handlers"):
+            bot._register_handlers()
+        else:
+            COMMAND_REGISTRY.register_ptb_handlers(app, bot)
         app.add_handler(CallbackQueryHandler(bot._handle_callback))
         app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, bot._handle_chat))
         app.add_handler(MessageHandler(filters.PHOTO, bot._handle_photo))

@@ -458,6 +458,9 @@ def test_decision_dossier_endpoint(client):
             "judge_reason": "Risk-reward asymmetry in favor of longs",
         }
         mock_analysis.created_at = None
+        mock_analysis.generated_at = None
+        mock_analysis.market_regime_at_analysis = "trending_bullish"
+        mock_analysis.invalidation = "2638.0"
 
         mock_session.get = AsyncMock(return_value=mock_analysis)
 
@@ -524,6 +527,9 @@ def test_get_decision_dossier_untruncated_summary_and_json_thesis(client):
         mock_analysis.was_debate_modified = False
         mock_analysis.brief_age_at_analysis_hours = 1.5
         mock_analysis.created_at = None
+        mock_analysis.generated_at = None
+        mock_analysis.market_regime_at_analysis = "trending_bullish"
+        mock_analysis.invalidation = "2638.0"
         mock_analysis.content_markdown = long_summary
         mock_analysis.brief_id = 10
 

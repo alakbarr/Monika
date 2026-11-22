@@ -37,6 +37,7 @@ IGNORED_SYSTEM_ENV_VARS = {
     "TERM",
     "TERM_PROGRAM",
     "TRADEAGENT_API_URL",
+    "USER",
     "USERNAME",
     "WT_SESSION",
     "XDG_DATA_HOME",

@@ -61,7 +61,7 @@ async def test_notifier_critical_priority_and_discord_without_telegram(tmp_path:
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_ADMIN_CHAT_ID", raising=False)
-    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/api/webhooks/123/abc")
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/123/abc")
 
     posted: list[tuple[str, dict]] = []
 

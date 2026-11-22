@@ -303,7 +303,7 @@ class AcpServer:
                         emitted_deltas.append(delta)
                         self.send_notification("text_delta", {"session_id": session_id, "delta": delta})
 
-                async def _acp_approval_cb(tool_name: str, tool_args: Dict[str, Any]) -> bool:
+                async def _acp_approval_cb(_call_id: str, tool_name: str, tool_args: Dict[str, Any]) -> bool:
                     if not self.enable_permission_prompts:
                         return False
                     return await asyncio.to_thread(

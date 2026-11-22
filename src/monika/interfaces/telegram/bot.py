@@ -23,7 +23,7 @@ from telegram.ext import ApplicationBuilder, ContextTypes
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.message_debouncer import MessageDebouncer
 from monika.core.streaming.streaming_lease import StreamWriterLeaseCoordinator
-from monika.interfaces.telegram.command_router import CommandRouter
+from monika.interfaces.telegram.command_router import COMMAND_REGISTRY, CommandRouter
 from monika.interfaces.telegram.controllers import (
     admin_ops,
     admin_plugins,
@@ -112,6 +112,10 @@ class TelegramBot:
     @property
     def is_running(self) -> bool:
         return self._is_running and self._app is not None
+
+    def _register_handlers(self) -> None:
+        if self._app is not None:
+            COMMAND_REGISTRY.register_ptb_handlers(self._app, self)
 
     def _on_poll_success(self) -> None:
         if self._consecutive_network_errors > 0:

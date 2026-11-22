@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -25,7 +24,7 @@ from monika.application.analysis.tools.domain.multimodal_tools import (
 )
 from monika.infrastructure.browser.playwright_controller import PlaywrightBrowserController
 from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy, resolve_and_validate_host
-from monika.interfaces.dashboard.routes.uploads import uploads_router
+from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
 
 
@@ -117,12 +116,22 @@ async def test_uploads_endpoint_strips_exif_and_enforces_limits(
     img.save(buf, format="JPEG", exif=exif)
     raw_jpg = buf.getvalue()
 
-    app = FastAPI()
-    app.include_router(uploads_router)
+    monkeypatch.setenv("DASHBOARD_API_KEYS", "operator:ops_upload_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "")
+
+    app = assemble_unified_dashboard_app()
     client = TestClient(app)
+
+    unauth_res = client.post(
+        "/api/v1/uploads",
+        data={"session_id": "sess-upload-1"},
+        files={"file": ("chart.jpg", raw_jpg, "image/jpeg")},
+    )
+    assert unauth_res.status_code == 401
 
     res = client.post(
         "/api/v1/uploads",
+        headers={"X-API-Key": "ops_upload_key"},
         data={"session_id": "sess-upload-1"},
         files={"file": ("chart.jpg", raw_jpg, "image/jpeg")},
     )
@@ -138,6 +147,7 @@ async def test_uploads_endpoint_strips_exif_and_enforces_limits(
 
     bad_res = client.post(
         "/api/v1/uploads",
+        headers={"X-API-Key": "ops_upload_key"},
         files={"file": ("bad.txt", b"not an image", "text/plain")},
     )
     assert bad_res.status_code == 400

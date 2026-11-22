@@ -7,16 +7,17 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from monika.application.agent.chat_tool_router import ChatToolRouter
-from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
 from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
-from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.config.settings import load_settings
 from monika.core.security.tool_classification import is_broker_write_tool
+
+if TYPE_CHECKING:
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 
 logger = logging.getLogger("TradingAgent.Application.AgentRuntimeFacade")
 
@@ -54,6 +55,8 @@ class AgentRuntimeFacade:
 
     @staticmethod
     def create_acp_default_loop(settings: Optional[Dict[str, Any]] = None) -> UnifiedAgentLoop:
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+
         loaded_settings = dict(settings) if isinstance(settings, dict) else load_settings()
         return UnifiedAgentLoop(
             llm_client=None,
@@ -75,9 +78,11 @@ class AgentRuntimeFacade:
         plan_mode: bool = False,
         enable_permission_prompts: bool = True,
         on_text_delta: Optional[Callable[[str], Any]] = None,
-        approval_callback: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
+        approval_callback: Optional[Callable[[str, str, Dict[str, Any]], Any]] = None,
         cancel_event: Any = None,
     ) -> str:
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+
         acp_role = "plan_architect" if plan_mode else "coding_agent"
         eff_settings = dict(settings or getattr(unified_loop, "settings", {}) or {})
 
@@ -173,6 +178,8 @@ class AgentRuntimeFacade:
         on_text_delta: Optional[Callable[[str], Any]] = None,
     ) -> tuple[str, Dict[str, int]]:
         """Execute a gateway OpenAI chat-completions turn cleanly inside application layer."""
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+        from monika.application.analysis.tools.tool_executor import ToolExecutor
         from monika.infrastructure.database.db import get_session
 
         settings = getattr(agent, "settings", {}) or {}
