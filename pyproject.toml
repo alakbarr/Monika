@@ -82,7 +82,7 @@ dev = [
     "hypothesis>=6.100.0",
     "import-linter>=2.1.0",
     "ruff",
-    "pyright==1.1.396",
+    "pyright==1.1.414",
     "pre-commit>=4.0.0",
 ]
 timesfm = [
@@ -167,3 +167,6 @@ select = [
     "B035",
     "B039",
 ]
+
+[tool.ruff.format]
+exclude = ["*.md"]

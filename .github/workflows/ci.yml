@@ -59,6 +59,12 @@ jobs:
         run: |
           python scripts/generate_ast_docs.py --check
 
+      - name: Verify OpenAPI 3.1 SSOT Contracts
+        env:
+          PYTHONPATH: src
+        run: |
+          python scripts/generate_openapi_types.py --check --check-coverage
+
   python-typecheck:
     name: Type Analysis (Pyright)
     runs-on: ubuntu-latest
@@ -85,6 +91,8 @@ jobs:
           node-version: 24
 
       - name: Run Pyright
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           ln -sfn "$(python -c 'import sys; print(sys.prefix)')" venv
           npx --yes pyright@1.1.414
