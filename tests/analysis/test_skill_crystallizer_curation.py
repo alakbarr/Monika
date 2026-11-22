@@ -189,3 +189,51 @@ async def test_skill_crystallizer_configurable_threshold(tmp_path):
     # With min_crystallization_wins = 6, 5 reflections should not trigger crystallization
     res = await crystallizer.evaluate_and_crystallize(mock_session, symbol="ETHUSD")
     assert len(res) == 0
+
+
+@pytest.mark.asyncio
+async def test_skill_crystallizer_falls_back_deterministically_on_narrative_llm_output(tmp_path):
+    """When LLM returns narrative post-mortem text, fallback to deterministic rules and pass PlaybookLinter + SkillsGuard."""
+    from types import SimpleNamespace
+    from monika.application.analysis.memory.playbook_linter import PlaybookLinter
+
+    fake_llm = MagicMock()
+    fake_llm.generate = AsyncMock(
+        return_value="- Yesterday we lost on this setup, unfortunately my trade hit stop loss on Monday."
+    )
+    crystallizer = SkillCrystallizer(
+        settings={"learning": {"min_crystallization_wins": 5}},
+        llm_client=fake_llm,
+    )
+    crystallizer.SKILLS_DIR = tmp_path
+
+    mock_session = create_mock_async_session()
+    rows = [
+        SimpleNamespace(
+            symbol="XAUUSD",
+            confidence=0.9,
+            outcome_pnl_usd=250.0 + i * 10,
+            market_regime_at_analysis="BREAKOUT",
+            reflection_text="BREAKOUT | New York open sweep",
+            alpha_lesson=f"Require H1 order block displacement and volume expansion before breakout entry ({i}).",
+            specific_lesson=None,
+            rationale_summary=None,
+        )
+        for i in range(5)
+    ]
+    mock_execute_res = MagicMock()
+    mock_execute_res.scalars.return_value.all.return_value = rows
+    mock_execute_res.all.return_value = [(r, "BREAKOUT") for r in rows]
+    mock_session.execute.return_value = mock_execute_res
+
+    res = await crystallizer.evaluate_and_crystallize(mock_session, symbol="XAUUSD")
+    assert len(res) == 1
+    skill_file = tmp_path / res[0]["file"]
+    content = skill_file.read_text(encoding="utf-8")
+    assert "Yesterday" not in content
+    assert "Require H1 order block displacement" in content
+
+    lint_result = PlaybookLinter().lint(content)
+    assert lint_result.is_valid is True
+    assert lint_result.errors == []
+    assert lint_result.warnings == []

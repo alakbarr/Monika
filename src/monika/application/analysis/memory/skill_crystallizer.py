@@ -27,12 +27,112 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Union
 
+from monika.application.analysis.memory.playbook_linter import PlaybookLinter
 from monika.application.skills.loader import invalidate_cache
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
 from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.SkillCrystallizer")
+
+_REGIME_ALIASES: Dict[str, str] = {
+    "TREND": "TRENDING",
+    "TRENDING": "TRENDING",
+    "UPTREND": "TRENDING_UP",
+    "BULL": "TRENDING_UP",
+    "BULLISH": "TRENDING_UP",
+    "TRENDING_UP": "TRENDING_UP",
+    "DOWNTREND": "TRENDING_DOWN",
+    "BEAR": "TRENDING_DOWN",
+    "BEARISH": "TRENDING_DOWN",
+    "TRENDING_DOWN": "TRENDING_DOWN",
+    "RANGE": "RANGING",
+    "RANGING": "RANGING",
+    "SIDEWAYS": "RANGING",
+    "CHOP": "RANGING",
+    "CHOPPY": "RANGING",
+    "CONSOLIDATION": "RANGING",
+    "VOLATILE": "HIGH_VOLATILITY",
+    "HIGH_VOLATILITY": "HIGH_VOLATILITY",
+    "HIGH_VOL": "HIGH_VOLATILITY",
+    "EXPANSION": "HIGH_VOLATILITY",
+    "QUIET": "LOW_VOLATILITY",
+    "COMPRESSION": "LOW_VOLATILITY",
+    "SQUEEZE": "LOW_VOLATILITY",
+    "LOW_VOLATILITY": "LOW_VOLATILITY",
+    "LOW_VOL": "LOW_VOLATILITY",
+    "BREAKOUT": "BREAKOUT",
+    "MEAN_REVERTING": "MEAN_REVERTING",
+    "ANY": "ANY",
+}
+
+
+def _normalize_playbook_regime(raw_regime: Optional[str]) -> str:
+    """Map raw regime labels to PlaybookLinter.VALID_REGIMES without altering cluster keys."""
+    if not raw_regime:
+        return "ANY"
+    token = str(raw_regime).strip().upper().replace(" ", "_").replace("-", "_")
+    if token in _REGIME_ALIASES:
+        return _REGIME_ALIASES[token]
+    if token.startswith("MEAN_REVER"):
+        return "MEAN_REVERTING"
+    return "ANY"
+
+
+def _extract_raw_lessons(reflections: List[Any]) -> List[str]:
+    """Collect distinct non-empty lesson strings from reflection records."""
+    raw_lessons: List[str] = []
+    for r in reflections:
+        text = (
+            getattr(r, "alpha_lesson", None)
+            or getattr(r, "specific_lesson", None)
+            or getattr(r, "rationale_summary", None)
+        )
+        if isinstance(text, str) and text.strip():
+            clean_text = text.strip()
+            if clean_text not in raw_lessons:
+                raw_lessons.append(clean_text)
+    return raw_lessons
+
+
+def _extract_deterministic_rules(raw_lessons: List[str]) -> str:
+    """Extract clean declarative bullet rules from raw lessons without naive slicing."""
+    default_rule = "- Wait for institutional liquidity sweep and fair value gap confirmation before execution."
+    if not raw_lessons:
+        return default_rule
+
+    narrative_res = [re.compile(pat, re.IGNORECASE) for pat in PlaybookLinter.NARRATIVE_PATTERNS]
+    cohesive_rules: List[str] = []
+    for lesson in raw_lessons:
+        clean = " ".join(lesson.split()).strip()
+        sentences = [s.strip() for s in clean.split(".") if s.strip()]
+        if not sentences:
+            continue
+        candidate = sentences[0]
+        if len(candidate) < 30 and len(sentences) > 1:
+            candidate = f"{candidate}. {sentences[1]}"
+        if any(pat.search(candidate) for pat in narrative_res):
+            continue
+        if not candidate.endswith("."):
+            candidate += "."
+        bullet = f"- {candidate}"
+        if bullet not in cohesive_rules:
+            cohesive_rules.append(bullet)
+
+    return "\n".join(cohesive_rules[:5]) or default_rule
+
+
+def _extract_llm_text(response: Any) -> str:
+    """Extract plain string text from an LLM response without stringifying arbitrary objects."""
+    if isinstance(response, str):
+        return response.strip()
+    content = getattr(response, "content", None)
+    if isinstance(content, str):
+        return content.strip()
+    text = getattr(response, "text", None)
+    if isinstance(text, str):
+        return text.strip()
+    return ""
 
 
 class ReadBeforeWriteGuard:
@@ -66,8 +166,9 @@ class SkillCrystallizer:
 
     SKILLS_DIR = get_runtime_skills_dir() / "crystallized"
 
-    def __init__(self, settings: Optional[dict] = None):
+    def __init__(self, settings: Optional[dict] = None, llm_client: Any = None):
         self.settings = settings or {}
+        self.llm_client = llm_client
         self.SKILLS_DIR.mkdir(parents=True, exist_ok=True)
         self.read_guard = ReadBeforeWriteGuard()
 
@@ -121,30 +222,32 @@ class SkillCrystallizer:
 
         return crystallized
 
-    async def _crystallize_cluster(
-        self, session: Any, cluster_key: str, reflections: List[Any]
-    ) -> Optional[Dict[str, Any]]:
-        """Compiles a cluster of winning reflections into a skill markdown file and registers in DB."""
-        first = reflections[0]
-        symbol = first.symbol
-        avg_conf = sum(float(r.confidence or 0.0) for r in reflections) / len(reflections)
-        total_pnl = sum(float(r.outcome_pnl_usd or 0.0) for r in reflections)
-        sample_size = len(reflections)
-        reliability_status = (
-            "High-Conviction Institutional Setup" if sample_size >= 10 else "Early-Stage Pattern (Low Sample Size)"
-        )
-
-        # Synthesize tactical rules via LLM reasoning synthesis or clean semantic extraction
-        rules_body = await self._synthesize_tactical_rules(reflections, symbol or "ASSET", cluster_key)
-
-        skill_filename = f"{cluster_key.lower()}.md"
-        skill_path = self.SKILLS_DIR / skill_filename
-
-        skill_content = f"""---
+    @staticmethod
+    def _render_skill_markdown(
+        *,
+        cluster_key: str,
+        symbol: str,
+        normalized_regime: str,
+        timeframe: str,
+        min_rr: float,
+        win_rate: float,
+        win_count: int,
+        sample_size: int,
+        avg_conf: float,
+        total_pnl: float,
+        reliability_status: str,
+        rules_body: str,
+    ) -> str:
+        return f"""---
 name: crystallized_{cluster_key.lower()}
 description: Playbook for {symbol} verified across {sample_size} winning cycles.
 symbol: {symbol}
-win_count: {sample_size}
+regime: {normalized_regime}
+timeframe: {timeframe}
+min_rr: {min_rr:.2f}
+win_rate: {win_rate:.4f}
+win_count: {win_count}
+sample_size: {sample_size}
 avg_confidence: {avg_conf:.2f}
 total_pnl_usd: {total_pnl:.2f}
 status: active
@@ -158,15 +261,24 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
 
 ## Empirical Track Record
 - Reliability Status: {reliability_status}
-- Sample Size: {sample_size} verified winning trades
+- Sample Size: {win_count}/{sample_size} winning trades (win rate {win_rate:.1%})
 - Baseline Conviction: {avg_conf:.0%} (n={sample_size})
+
+## Statistical Reliability
+- Sample Size: n={sample_size} resolved trades ({win_count} wins, win rate {win_rate:.1%})
+- Reliability Tier: {reliability_status}
+- Evaluation Window: Rolling resolved reflection cluster ({normalized_regime} / {timeframe})
+
+## Entry Trigger & Conditions
+- Confirm active market regime aligns with `{normalized_regime}` on `{timeframe}` before entry.
+- Execute only when confluence score >= 7.5 / 14.0 and projected R:R >= {min_rr:.2f}.
 
 ## Core Tactical Directives
 {rules_body}
 
 ## Execution Invariants
 - Minimum Confluence Score: 7.5 / 14.0
-- Minimum Reward-to-Risk: 1.50
+- Minimum Reward-to-Risk: {min_rr:.2f}
 - Mandatory Stop Loss Buffer: >= 1.0x verified H4 ATR 14
 
 ## Invalidation Scenarios
@@ -174,6 +286,90 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
 - Cancel setup if Tier-1 macroeconomic volatility event occurs within 30 minutes before or after entry window.
 - Invalidate if price fails to generate immediate displacement following the initial liquidity sweep.
 """
+
+    async def _crystallize_cluster(
+        self, session: Any, cluster_key: str, reflections: List[Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Compiles a cluster of winning reflections into a skill markdown file and registers in DB."""
+        first = reflections[0]
+        symbol = getattr(first, "symbol", None) or "UNKNOWN"
+        avg_conf = sum(float(getattr(r, "confidence", 0.0) or 0.0) for r in reflections) / len(reflections)
+        total_pnl = sum(float(getattr(r, "outcome_pnl_usd", 0.0) or 0.0) for r in reflections)
+        sample_size = len(reflections)
+        win_count = sum(1 for r in reflections if float(getattr(r, "outcome_pnl_usd", 0.0) or 0.0) > 0.0)
+        win_rate = (win_count / sample_size) if sample_size > 0 else 0.0
+        reliability_status = (
+            "High-Conviction Institutional Setup" if sample_size >= 10 else "Early-Stage Pattern (Low Sample Size)"
+        )
+
+        raw_regime = getattr(first, "market_regime_at_analysis", None)
+        if not isinstance(raw_regime, str) or not raw_regime.strip():
+            sym_prefix = f"{str(symbol).upper()}_"
+            if cluster_key.upper().startswith(sym_prefix):
+                raw_regime = cluster_key[len(sym_prefix) :]
+            elif "_" in cluster_key:
+                raw_regime = cluster_key.split("_", 1)[1]
+            else:
+                raw_regime = cluster_key
+        normalized_regime = _normalize_playbook_regime(raw_regime)
+
+        tf_raw = (
+            getattr(first, "timeframe", None)
+            or (self.settings.get("trading", {}).get("default_timeframe") if isinstance(self.settings, dict) else None)
+            or "H4"
+        )
+        timeframe = str(tf_raw).strip().upper() or "H4"
+        min_rr = max(
+            1.0,
+            float(
+                (self.settings.get("learning", {}) if isinstance(self.settings, dict) else {}).get(
+                    "min_crystallization_rr", 1.50
+                )
+            ),
+        )
+
+        # Synthesize tactical rules via LLM reasoning synthesis or clean semantic extraction
+        rules_body = await self._synthesize_tactical_rules(reflections, symbol or "ASSET", cluster_key)
+
+        skill_filename = f"{cluster_key.lower()}.md"
+        skill_path = self.SKILLS_DIR / skill_filename
+
+        skill_content = self._render_skill_markdown(
+            cluster_key=cluster_key,
+            symbol=symbol,
+            normalized_regime=normalized_regime,
+            timeframe=timeframe,
+            min_rr=min_rr,
+            win_rate=win_rate,
+            win_count=win_count,
+            sample_size=sample_size,
+            avg_conf=avg_conf,
+            total_pnl=total_pnl,
+            reliability_status=reliability_status,
+            rules_body=rules_body,
+        )
+
+        lint_res = PlaybookLinter().lint(skill_content)
+        if not lint_res.is_valid and any("Narrative anti-pattern" in err for err in lint_res.errors):
+            logger.warning(
+                f"[SkillCrystallizer] Synthesized rules for '{skill_filename}' triggered narrative anti-pattern; "
+                "falling back to deterministic rule extraction."
+            )
+            rules_body = _extract_deterministic_rules(_extract_raw_lessons(reflections))
+            skill_content = self._render_skill_markdown(
+                cluster_key=cluster_key,
+                symbol=symbol,
+                normalized_regime=normalized_regime,
+                timeframe=timeframe,
+                min_rr=min_rr,
+                win_rate=win_rate,
+                win_count=win_count,
+                sample_size=sample_size,
+                avg_conf=avg_conf,
+                total_pnl=total_pnl,
+                reliability_status=reliability_status,
+                rules_body=rules_body,
+            )
 
         # Security audit via SkillsGuard BEFORE writing skill to disk
         try:
@@ -290,57 +486,51 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         Synthesizes cohesive tactical rules using LLM reasoning synthesis with graceful offline fallback.
         Replaces naive raw string slicing with complete, imperative execution rules.
         """
-        raw_lessons = []
-        for r in reflections:
-            text = r.alpha_lesson or r.specific_lesson or r.rationale_summary
-            if text and text.strip():
-                clean_text = text.strip()
-                if clean_text not in raw_lessons:
-                    raw_lessons.append(clean_text)
-
+        raw_lessons = _extract_raw_lessons(reflections)
         if not raw_lessons:
-            return "- Wait for institutional liquidity sweep and fair value gap confirmation before execution."
+            return _extract_deterministic_rules(raw_lessons)
 
-        # 1. Attempt LLM reasoning synthesis via task role 'trade_reflection'
-        llm_rules = []
-        try:
-            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+        llm_cfg = self.settings.get("llm") if isinstance(self.settings, dict) else None
+        has_llm_config = isinstance(llm_cfg, dict) and bool(llm_cfg.get("task_roles") or llm_cfg.get("providers"))
 
-            client = get_client_for_task("trade_reflection", self.settings)
-            lessons_joined = "\n".join(f"- {l}" for l in raw_lessons)
-            prompt = (
-                f"You are a quant trading strategy engineer. Analyze these winning trade lessons for {symbol} "
-                f"under regime '{cluster_key}' and synthesize them into 3 to 5 concise, cohesive, "
-                f"actionable tactical rules (bullet points starting with '- '):\n\n"
-                f"{lessons_joined}\n\n"
-                f"Synthesized Tactical Rules:"
-            )
-            sys_prompt = PromptCompiler.compile_role_system_prompt(
-                "You are an expert trading strategy engineer. Synthesize winning reflections into concise tactical rules.",
-                task_role="trade_reflection",
-                client=client,
-                settings=self.settings,
-                domain_profile="trading",
-            )
-            response = None
-            if hasattr(client, "generate"):
-                response = await client.generate(
-                    prompt,
-                    system=sys_prompt,
-                    task_role="trade_reflection",
+        # 1. Attempt LLM reasoning synthesis only when LLM is configured or client is injected
+        llm_rules: List[str] = []
+        if self.llm_client is not None or has_llm_config:
+            try:
+                from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+                client = self.llm_client or get_client_for_task("trade_reflection", self.settings)
+                lessons_joined = "\n".join(f"- {lesson}" for lesson in raw_lessons)
+                prompt = (
+                    f"You are a quant trading strategy engineer. Analyze these winning trade lessons for {symbol} "
+                    f"under regime '{cluster_key}' and synthesize them into 3 to 5 concise, cohesive, "
+                    f"actionable tactical rules (bullet points starting with '- '):\n\n"
+                    f"{lessons_joined}\n\n"
+                    f"Synthesized Tactical Rules:"
                 )
-            elif hasattr(client, "generate_content"):
-                response = await client.generate_content(
-                    system_prompt=sys_prompt,
-                    user_message=prompt,
+                sys_prompt = PromptCompiler.compile_role_system_prompt(
+                    "You are an expert trading strategy engineer. Synthesize winning reflections into concise tactical rules.",
                     task_role="trade_reflection",
+                    client=client,
+                    settings=self.settings,
+                    domain_profile="trading",
                 )
+                response: Any = None
+                async with asyncio.timeout(10.0):
+                    if hasattr(client, "generate"):
+                        response = await client.generate(
+                            prompt,
+                            system=sys_prompt,
+                            task_role="trade_reflection",
+                        )
+                    elif hasattr(client, "generate_content"):
+                        response = await client.generate_content(
+                            system_prompt=sys_prompt,
+                            user_message=prompt,
+                            task_role="trade_reflection",
+                        )
 
-            if response:
-                content_str = str(response).strip()
-                if "MagicMock" in content_str or "<Mock" in content_str:
-                    logger.warning("[SkillCrystallizer] Detected Mock object in LLM response string; ignoring.")
-                    content_str = ""
+                content_str = _extract_llm_text(response)
                 for line in content_str.splitlines():
                     cleaned = line.strip()
                     if cleaned.startswith("- ") or cleaned.startswith("* "):
@@ -351,28 +541,14 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
                         bullet = f"- {cleaned}"
                         if bullet not in llm_rules:
                             llm_rules.append(bullet)
-        except Exception as e:
-            logger.debug(f"[SkillCrystallizer] LLM reasoning synthesis non-fatal: {e}")
+            except Exception as e:
+                logger.debug(f"[SkillCrystallizer] LLM reasoning synthesis non-fatal: {e}")
 
         if llm_rules:
             return "\n".join(llm_rules[:5])
 
         # 2. Offline / deterministic fallback: clean sentence extraction without naive slicing
-        cohesive_rules = []
-        for l in raw_lessons:
-            clean = " ".join(l.split()).strip()
-            sentences = [s.strip() for s in clean.split(".") if s.strip()]
-            if sentences:
-                candidate = sentences[0]
-                if len(candidate) < 30 and len(sentences) > 1:
-                    candidate = f"{candidate}. {sentences[1]}"
-                if not candidate.endswith("."):
-                    candidate += "."
-                bullet = f"- {candidate}"
-                if bullet not in cohesive_rules:
-                    cohesive_rules.append(bullet)
-
-        return "\n".join(cohesive_rules[:5]) or "- Wait for institutional liquidity sweep before execution."
+        return _extract_deterministic_rules(raw_lessons)
 
     @classmethod
     def get_crystallized_skills_for_symbol(cls, symbol: str, skills_dir: Optional[Path] = None) -> List[str]:

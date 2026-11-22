@@ -6260,7 +6260,7 @@
     - `can_write(path: Union[Path, str]) -> bool`
     - `inspect_and_read(path: Union[Path, str]) -> str` - *Inspects existing skill file, records read, and returns current content.*
   - `class SkillCrystallizer`: Crystallizes empirical trading successes into reusable skill definitions.
-    - `__init__(settings: Optional[dict])`
+    - `__init__(settings: Optional[dict], llm_client: Any)`
     - `async evaluate_and_crystallize(session: Any, symbol: Optional[str]) -> List[Dict[str, Any]]` - *Scans resolved trades and reflections for recurring high-win-rate setups.*
     - `get_crystallized_skills_for_symbol(symbol: str, skills_dir: Optional[Path]) -> List[str]` - *Returns filenames of active, non-deprecated crystallized skills matching target symbol.*
     - `is_skill_deprecated(skill_name: str, skills_dir: Optional[Path]) -> bool` - *Returns True if the specified skill is explicitly marked as deprecated.*
