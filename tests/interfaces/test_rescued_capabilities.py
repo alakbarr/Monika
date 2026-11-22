@@ -70,6 +70,17 @@ def test_harness_audit_cli_subcommand_and_module_compat(tmp_path: Path):
     assert "Harness audit" in proc.stdout
 
 
+def test_harness_audit_cli_main_entrypoint():
+    proc_cli = subprocess.run(
+        [sys.executable, "-m", "monika.interfaces.cli.main", "harness-audit", "--strict"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_cli.returncode == 0
+    assert "Harness audit" in proc_cli.stdout
+
+
 def test_acp_server_hardened_security_concurrency_and_lockout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ACP_AUTH_TOKEN", "acp_strong_token_xyz")
     ws_root = tmp_path / "workspace"

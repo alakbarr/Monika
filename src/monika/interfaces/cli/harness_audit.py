@@ -18,13 +18,13 @@ from pathlib import Path
 
 from monika.application.evals.harness_audit import (
     report_to_json,
-    run_full_harness_audit_sync,
-    run_harness_audit_sync,
+    run_full_harness_audit,
+    run_harness_audit,
 )
 from monika.interfaces.cli.platform_compat import ensure_utf8_streams
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Hermetic agent-harness invariant audit")
     parser.add_argument("--json", action="store_true", help="Print the full report as JSON")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero when any invariant fails")
@@ -34,13 +34,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Also run extended Wave 1-4 runtime wiring and capability probes",
     )
     parser.add_argument("--output", default=None, help="Write the JSON report to this path")
-    args = parser.parse_args(argv)
+    return parser
+
+
+async def async_main(argv: list[str] | None = None) -> int:
+    """Async entry point safe for invocation inside an active CLI event loop."""
+    args = _build_parser().parse_args(argv)
 
     ensure_utf8_streams()
     from monika.application.bootstrap import ensure_risk_ports_registered
 
     ensure_risk_ports_registered()
-    report = run_full_harness_audit_sync() if args.include_wiring else run_harness_audit_sync()
+    report = await (run_full_harness_audit() if args.include_wiring else run_harness_audit())
     payload = report_to_json(report)
 
     if args.output:
@@ -61,6 +66,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"       {check.detail}")
 
     return 1 if args.strict and not report.all_passed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Synchronous entry point for standalone invocation."""
+    import asyncio
+
+    return asyncio.run(async_main(argv))
 
 
 if __name__ == "__main__":

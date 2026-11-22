@@ -15043,7 +15043,8 @@
 #### `harness_audit.py` - *Standalone CLI entry point for the hermetic agent-harness audit suite.*
 - **Path**: [`src/monika/interfaces/cli/harness_audit.py`](src/monika/interfaces/cli/harness_audit.py)
 - **Top-Level Functions**:
-  - `main(argv: list[str] | None) -> int`
+  - `async async_main(argv: list[str] | None) -> int`: Async entry point safe for invocation inside an active CLI event loop.
+  - `main(argv: list[str] | None) -> int`: Synchronous entry point for standalone invocation.
 
 #### `main.py` - *Monika Algorithmic Trading Platform - Unified CLI Interface & Dispatcher.*
 - **Path**: [`src/monika/interfaces/cli/main.py`](src/monika/interfaces/cli/main.py)

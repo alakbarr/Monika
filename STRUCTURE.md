@@ -2867,7 +2867,10 @@ Monika/
 │   │   ├── test_timesfm_engine.py
 │   │   └── test_workspace_chart_service.py
 │   ├── interfaces/
+│   │   ├── test_dashboard_security_invariants.py
 │   │   ├── test_design_token_drift.py
+│   │   ├── test_financial_safety_interfaces.py
+│   │   ├── test_rescued_capabilities.py
 │   │   ├── test_wave0_safety_and_graduation_ssot.py
 │   │   ├── test_wave1_security_hardening.py
 │   │   └── test_wave2_wiring_and_extractions.py
@@ -3581,4 +3584,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3212
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3215

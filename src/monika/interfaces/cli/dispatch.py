@@ -77,7 +77,7 @@ async def dispatch_cli_command(args: Any, main_mod: Any) -> None:
 
             exit_code = emit_completion_script(getattr(args, "shell", "powershell"))
         elif cmd == "harness-audit":
-            from monika.interfaces.cli.harness_audit import main as harness_audit_main
+            from monika.interfaces.cli.harness_audit import async_main as harness_audit_async_main
 
             ha_argv: list[str] = []
             if getattr(args, "json", False):
@@ -88,7 +88,7 @@ async def dispatch_cli_command(args: Any, main_mod: Any) -> None:
                 ha_argv.append("--include-wiring")
             if getattr(args, "output", None):
                 ha_argv.extend(["--output", str(args.output)])
-            exit_code = int(harness_audit_main(ha_argv))
+            exit_code = int(await harness_audit_async_main(ha_argv))
         elif cmd == "acp":
             from monika.application.services.acp_service import run_acp_stdio
 
