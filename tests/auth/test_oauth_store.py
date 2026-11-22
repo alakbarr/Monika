@@ -100,6 +100,7 @@ def test_is_token_expiring_scenarios():
     fresh_data = {"access_token": "tok", "expires_at": now + 3600}
     assert is_token_expiring(fresh_data, skew_seconds=300) is False
 
-    # Case 4: No expiration info (fail-safe returns False)
+    # Case 4: No expiration info fails closed by default; opt-in fail_closed=False preserves lenient mode
     no_exp_data = {"access_token": "opaque_permanent_key"}
-    assert is_token_expiring(no_exp_data) is False
+    assert is_token_expiring(no_exp_data) is True
+    assert is_token_expiring(no_exp_data, fail_closed=False) is False

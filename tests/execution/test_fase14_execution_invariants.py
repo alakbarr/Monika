@@ -196,13 +196,28 @@ async def test_idempotency_guard_reconciliation_without_ticket():
     acquired, _ = await guard.acquire_lock(key, "EURUSD", "BUY", ttl_seconds=60)
     assert acquired is True
 
-    # Broker position without known ticket in record
+    # Nonce-less broker position must fail closed (no fuzzy symbol+direction+timestamp matching)
     now = time.time()
     broker_positions = [{"symbol": "EURUSD", "direction": "buy", "ticket": 789101, "time": now - 10}]
-    reconciled = await guard.reconcile_with_broker(broker_positions)
-    assert reconciled == 1
+    reconciled_fuzzy = await guard.reconcile_with_broker(broker_positions)
+    assert reconciled_fuzzy == 0
+    assert guard._records[key].state == IdempotencyState.IN_FLIGHT
 
-    rec = guard._records[key]
+    # Exact correlation nonce (>=8 chars) reconciles cleanly
+    key_nonce = "test_key_eurusd_nonce"
+    ok_nonce, _ = await guard.acquire_lock(
+        key_nonce,
+        "EURUSD",
+        "BUY",
+        ttl_seconds=60,
+        metadata={"nonce": "abcd1234ef56"},
+    )
+    assert ok_nonce is True
+    reconciled = await guard.reconcile_with_broker(
+        [{"symbol": "EURUSD", "direction": "buy", "ticket": 789101, "comment": "EA m:abcd1234ef56", "time": now - 10}]
+    )
+    assert reconciled == 1
+    rec = guard._records[key_nonce]
     assert rec.state == IdempotencyState.COMPLETED
     assert rec.ticket == 789101
 

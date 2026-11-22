@@ -70,7 +70,7 @@ class TestHTTPRetry:
 
         res = await fetch_with_retry("http://test.com", max_retries=2, base_delay=0)
         assert res is None
-        assert mock_sleep.call_count == 2
+        assert mock_sleep.call_count == 1  # Never sleep after the final exhausted attempt
 
     @pytest.mark.asyncio
     @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")

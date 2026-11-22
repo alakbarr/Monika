@@ -248,11 +248,11 @@ async def test_bond_yield_ecb_combined_multi_key_fetch(db_session):
 
 @pytest.mark.asyncio
 async def test_bond_yield_cache_skipping(db_session):
-    """Memastikan fetcher melewati remote call ke ECB jika data masih fresh dalam cache TTL."""
+    """Memastikan fetcher melewati remote call ke ECB jika data masih fresh dalam cache TTL per-instance."""
     import time
 
     fetcher = BondYieldFetcher(db_session)
-    BondYieldFetcher._last_ecb_fetch_ts = time.time()
+    fetcher._last_ecb_fetch_ts = time.monotonic()
 
     with patch.object(fetcher, "_fetch_ecb_yield", new_callable=AsyncMock) as mock_ecb:
         with patch(
@@ -261,9 +261,9 @@ async def test_bond_yield_cache_skipping(db_session):
             return_value={},
         ):
             results = await fetcher.fetch(cache_ttl_sec=3600.0)
-            # Remote ECB fetch dilewati
+            # Remote ECB fetch dilewati pada instance yang sama
             mock_ecb.assert_not_called()
             assert results.get("DE_10Y") == 1
             assert results.get("DE_2Y") == 1
 
-    BondYieldFetcher._last_ecb_fetch_ts = 0.0
+    fetcher._last_ecb_fetch_ts = 0.0

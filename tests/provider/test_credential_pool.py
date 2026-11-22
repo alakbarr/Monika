@@ -18,6 +18,7 @@ from monika.infrastructure.credentials.error_taxonomy import FailoverReason
 def test_credential_pool_exponential_backoff():
     pool = CredentialPool(base_cooldown_seconds=60.0, max_cooldown_seconds=14400.0, auto_init_env=False)
     pool.add_key("gemini", "mock_key_alpha")
+    pool.add_key("gemini", "mock_key_beta")  # Multi-key pool unlocks exponential backoff beyond 60s sole-key clamp
 
     # 1st rate limit: 60s
     cd1 = pool.report_rate_limit("gemini", "mock_key_alpha")
@@ -37,6 +38,12 @@ def test_credential_pool_exponential_backoff():
         if kh.key == "mock_key_alpha":
             assert kh.consecutive_rate_limits == 0
             assert kh.consecutive_errors == 0
+
+    # Single active credential clamps exponential backoff <= 60s
+    sole_pool = CredentialPool(base_cooldown_seconds=60.0, max_cooldown_seconds=14400.0, auto_init_env=False)
+    sole_pool.add_key("gemini", "mock_sole_key")
+    assert sole_pool.report_rate_limit("gemini", "mock_sole_key") == 60.0
+    assert sole_pool.report_rate_limit("gemini", "mock_sole_key") == 60.0
 
 
 def test_credential_pool_permanent_failure():
