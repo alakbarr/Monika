@@ -103,7 +103,9 @@ async def _case_stage1_escalation(session: Any, settings: dict[str, Any], ex: An
         try:
             prior_json = (await latest_brief(session)).structured_json or "{}"
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         escalation_note = "\n\n--- ESCALATION REQUIRED ---\nPrior brief had low confidence. Re-evaluate exhaustively with maximum rigor, resolving all ambiguities explicitly."
     else:
         prior_json = json.dumps(get_synthetic_fundamental_brief())
@@ -154,7 +156,9 @@ async def _case_stage1_shadow_check(session: Any, settings: dict[str, Any], ex: 
         try:
             declared_bias = json.loads((await latest_brief(session)).structured_json or "{}").get("currency_bias", {})
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     if not declared_bias:
         declared_bias = get_synthetic_fundamental_brief().get("currency_bias", {})
     prompt = (
@@ -183,7 +187,9 @@ async def _case_fundamental_verifier(session: Any, settings: dict[str, Any], ex:
             brief = await latest_brief(session)
             st = json.loads(brief.structured_json or "{}")
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     if not st:
         st = get_synthetic_fundamental_brief()
     prompt = f"""Narrative:

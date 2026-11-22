@@ -236,7 +236,7 @@ async def save_token_usage_record(
 
                 resolved_cycle_id = get_current_cycle_id()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         provider_name = getattr(client_obj, "provider_name", None)
         if not provider_name:
@@ -280,7 +280,7 @@ async def save_token_usage_record(
                     )
                     cost_estimate = float(dec_cost)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             from monika.infrastructure.llm.cache_miss_detector import global_cache_miss_detector
@@ -296,7 +296,7 @@ async def save_token_usage_record(
                 prefix_hash=eff_prefix_hash,
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             from monika.infrastructure.llm.cycle_budget_guard import get_cycle_budget_guard
@@ -310,7 +310,7 @@ async def save_token_usage_record(
                 cost_usd=cost_estimate or 0.0,
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             from monika.infrastructure.llm.context_tracker import get_context_tracker

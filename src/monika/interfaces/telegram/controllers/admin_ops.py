@@ -135,7 +135,7 @@ async def cmd_export_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
         try:
             limit = int(ctx.args[0])
         except ValueError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     msgs = await TelegramCommandService.export_user_chat(user_id, limit)
     if not msgs:
@@ -301,7 +301,7 @@ async def cmd_cron(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
                         )
                         seen_names.add(job_name)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if not jobs_data:
                 await update.message.reply_text(
                     "[WAKTU] *Universal Cron Schedules*\n\nTidak ada jadwal cron aktif.",

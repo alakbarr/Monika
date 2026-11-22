@@ -400,7 +400,7 @@ class FlashCrashDetector:
                         )
                         await session.commit()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
             except Exception as e:
                 logger.error(f"Error checking flash crash for {symbol}: {e}")
@@ -451,7 +451,7 @@ class FlashCrashDetector:
                             else:
                                 current_price = p_val
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     if current_price is None and mt5_cli and hasattr(mt5_cli, "get_current_price"):
                         try:
                             tick = await asyncio.wait_for(mt5_cli.get_current_price(pos.symbol), timeout=5.0)
@@ -460,7 +460,7 @@ class FlashCrashDetector:
                             else:
                                 current_price = tick
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     pos_curr_price = getattr(pos, "current_price", None)
                     if current_price is None and pos_curr_price is not None:
                         current_price = pos_curr_price

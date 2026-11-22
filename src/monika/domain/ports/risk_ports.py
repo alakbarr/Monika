@@ -645,7 +645,7 @@ def get_default_notifier() -> Any:
             try:
                 return notifier()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return notifier
     return None
 

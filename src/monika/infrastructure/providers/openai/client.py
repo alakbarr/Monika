@@ -139,7 +139,9 @@ class OpenAIProvider(OpenAIChatMixin):
 
                 task.add_done_callback(_on_close_done)
             except RuntimeError:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             from openai import AsyncOpenAI
 

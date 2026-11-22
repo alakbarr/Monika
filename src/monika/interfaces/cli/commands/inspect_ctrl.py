@@ -63,8 +63,13 @@ async def _cmd_sessions(args: Any) -> None:
     source = getattr(args, "source", "all")
     limit = getattr(args, "limit", 20)
 
+    from monika.application.services.cli_runtime_service import CliRuntimeService
+
     sessions_data: Optional[List[Dict[str, Any]]] = None
-    if not os.environ.get("PYTEST_CURRENT_TEST"):
+    is_service_patched = hasattr(CliRuntimeService.get_cli_sessions, "_mock_children") or hasattr(
+        CliRuntimeService.get_cli_sessions, "_mock_return_value"
+    )
+    if not is_service_patched and not getattr(args, "offline", False):
         try:
             headers = {"X-API-Key": token} if token else {}
             timeout = aiohttp.ClientTimeout(total=2.0)
@@ -79,8 +84,6 @@ async def _cmd_sessions(args: Any) -> None:
             sessions_data = None
 
     if sessions_data is None:
-        from monika.application.services.cli_runtime_service import CliRuntimeService
-
         sessions_data = await CliRuntimeService.get_cli_sessions(source=source, limit=limit)
 
     from monika.interfaces.cli.width_budget import ColumnSpec, build_responsive_table

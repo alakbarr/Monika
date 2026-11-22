@@ -91,7 +91,7 @@ class MemorySupervisor:
             hot_cache_freed = TechnicalIndicatorService.trim_hot_cache(max_items=max_items)
             registry_freed += hot_cache_freed
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 0c. SQLite connection page-cache release (Tier 2 & 3)
         if tier >= 2:
@@ -119,14 +119,14 @@ class MemorySupervisor:
                 if hasattr(torch, "cuda") and torch.cuda.is_available():
                     torch.cuda.empty_cache()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 3. EventBus task prune
         pruned_tasks = 0
         try:
             pruned_tasks = get_event_bus().clean_finished_tasks()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 4. OS Working Set trimming (Windows CRT heap compaction in Tier 3)
         os_trimmed = False
@@ -173,7 +173,7 @@ class MemorySupervisor:
                         await asyncio.wait_for(stop_event.wait(), timeout=self.interval_seconds)
                         break
                     except asyncio.TimeoutError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 else:
                     await asyncio.sleep(self.interval_seconds)
                 if not self._running:

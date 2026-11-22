@@ -368,7 +368,7 @@ class RiskGate(
                 eff_session.__dict__["_risk_eval_task"] = current_task
                 is_top_level_task = True
             except AttributeError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             self._pending_auto_unpause = None
@@ -703,9 +703,9 @@ class RiskGate(
                     try:
                         coro.close()
                     except RuntimeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
         if hasattr(self, "modular_risk_registry") and self.modular_risk_registry:
             try:
@@ -808,7 +808,7 @@ class RiskGate(
                 else:
                     metrics.inc_counter("risk_checks_rejected_total", 1.0, labels={"symbol": symbol})
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if is_backtest:
             log_fn = logger.debug
@@ -849,7 +849,7 @@ class RiskGate(
                 eff_session.__dict__["_risk_eval_task"] = current_task
                 is_top_level_task = True
             except AttributeError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             return await self._evaluate_proposal_internal(
@@ -1583,9 +1583,9 @@ async def get_current_risk_state(session: Any | None = None, settings: dict | No
                         if math.isfinite(val) and val > 0:
                             live_equity = val
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     equity_available = live_equity is not None
     if not equity_available and is_paper:

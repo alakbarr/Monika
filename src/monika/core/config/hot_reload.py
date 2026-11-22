@@ -58,7 +58,7 @@ class ConfigReloader:
                 try:
                     mtimes[path] = os.path.getmtime(path)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         return mtimes
 
     def subscribe(self, callback: Any) -> None:
@@ -165,14 +165,14 @@ class ConfigReloader:
             _schedule_on_loop()
             return
         except RuntimeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if self._loop is not None and self._loop.is_running():
             try:
                 self._loop.call_soon_threadsafe(_schedule_on_loop)
                 return
             except RuntimeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if not asyncio.iscoroutinefunction(send_info_fn):
             try:
@@ -180,7 +180,7 @@ class ConfigReloader:
                 if asyncio.iscoroutine(res):
                     res.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def watch_and_reload(self, shutdown_event: asyncio.Event | None = None) -> None:
         """Continuous background task watching config files."""

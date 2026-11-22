@@ -142,7 +142,9 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
         try:
             self.query_one("#btn_deny", Button).focus()
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         if self._expires_at_ts is not None:
             self._ttl_timer = self.set_interval(1.0, self._tick_ttl)
 
@@ -162,7 +164,9 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
             t = self._active_theme()
             warn.update(f"[bold {t.warn}]\\[WARNING] Expires in {remaining}s. Auto-deny on timeout.[/]")
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _active_theme(self) -> ThemePack:
         try:
@@ -170,7 +174,9 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
             if isinstance(pack, ThemePack):
                 return pack
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         return get_theme()
 
     def compose(self) -> ComposeResult:

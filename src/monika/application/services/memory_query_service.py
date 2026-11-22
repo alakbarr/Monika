@@ -181,7 +181,9 @@ class MemoryQueryService:
                     if hybrid_results:
                         reflections_out.extend(hybrid_results)
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
 
             if not reflections_out:
                 r_stmt = (

@@ -30,7 +30,9 @@ def _extract_unix_timestamps(df: pd.DataFrame) -> list[int]:
                 dt_series = pd.to_datetime(series, utc=True)
                 return [int(ts.timestamp()) for ts in dt_series]
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
     now_ts = int(datetime.now(timezone.utc).timestamp())
     step = 3600

@@ -348,7 +348,7 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
                                 if inspect.isawaitable(exp_res):
                                     await exp_res
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     results[key] = 0
 
         if hasattr(self.session, "expunge_all"):
@@ -357,7 +357,7 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
                 if inspect.isawaitable(exp_res):
                     await exp_res
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         total_rows = sum(results.values())
         logger.info(f"Technical indicators complete: {len(results)} pairs ({total_rows} indicator rows computed)")

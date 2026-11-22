@@ -99,7 +99,7 @@ class DashboardQueryService:
                 ts = int(ea_hb_file.read_text().strip())
                 mt5_connected = (int(time.time()) - ts) < 120
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         return {
             "status": "ok" if db_ok else "degraded",
@@ -140,7 +140,7 @@ class DashboardQueryService:
                 heartbeat_age = int(time.time()) - ts
                 mt5_connected = heartbeat_age < 120
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         last_scraper = None
         last_cycle = None
@@ -165,7 +165,7 @@ class DashboardQueryService:
                 if cost_val:
                     api_cost = json.loads(cost_val).get("total_usd_ytd", 0.0)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         data_freshness: Dict[str, Any] = {}
         try:
@@ -199,7 +199,7 @@ class DashboardQueryService:
                 gemini_quota["flash"] = await limiter.get_usage("flash")
                 gemini_quota["flash_lite"] = await limiter.get_usage("flash_lite")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         dead_letter_count = 0
         try:
@@ -289,7 +289,7 @@ class DashboardQueryService:
                 try:
                     structured = json.loads(brief.structured_json)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return {
                 "brief": {
                     "id": brief.id,
@@ -337,7 +337,7 @@ class DashboardQueryService:
                     if sb > 0:
                         balance = sb
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             live_equity: Optional[float] = None
             if mt5_client and hasattr(mt5_client, "get_account_info"):
@@ -351,7 +351,7 @@ class DashboardQueryService:
                         if bal_val > 0 and (balance is None or balance <= 0):
                             balance = round(bal_val, 2)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             daily_pnl = round(risk.daily_pnl, 2) if risk else 0.0
             current_drawdown = round(risk.current_drawdown, 2) if risk else 0.0
@@ -600,7 +600,7 @@ class DashboardQueryService:
                 try:
                     calib_data = fast_json.loads(cfg_calib.value)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             cfg_infl = (
                 (
                     await session.execute(
@@ -617,7 +617,7 @@ class DashboardQueryService:
                 try:
                     infl_data = fast_json.loads(cfg_infl.value)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return {
                 "calibration": calib_data,
                 "inflation": infl_data,

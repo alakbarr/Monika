@@ -51,10 +51,14 @@ class PendingAction:
             try:
                 obj.created_at = datetime.fromisoformat(d["created_at"])
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         if "expires_at" in d and d["expires_at"]:
             try:
                 obj.expires_at = datetime.fromisoformat(d["expires_at"])
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         return obj

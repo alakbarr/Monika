@@ -23,7 +23,9 @@ def get_cot_extreme_thresholds(symbol: str, history_percentiles: list | None = N
                     if math.isfinite(fx):
                         valid_hist.append(fx)
                 except ValueError, TypeError:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if len(valid_hist) >= 10:
         sorted_hist = sorted(valid_hist)

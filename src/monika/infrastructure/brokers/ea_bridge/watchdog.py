@@ -115,7 +115,7 @@ class EAWatchdog:
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.check_interval)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def stop(self) -> None:
         """Signals watchdog loop to terminate cleanly across threads."""

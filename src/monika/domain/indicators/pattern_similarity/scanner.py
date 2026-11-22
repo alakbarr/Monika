@@ -149,7 +149,9 @@ class SimilarityScanner:
             if rust_res is not None:
                 return rust_res
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
         n = len(series_a)
         m = len(series_b)

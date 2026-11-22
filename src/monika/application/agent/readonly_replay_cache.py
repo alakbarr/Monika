@@ -67,7 +67,7 @@ class ReadOnlyReplayCache:
 
                     get_compaction_registry().register(cls._instance)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return cls._instance
 
     @classmethod
@@ -80,7 +80,7 @@ class ReadOnlyReplayCache:
 
                     get_compaction_registry().unregister(cls._instance)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 cls._instance.clear()
             cls._instance = None
 

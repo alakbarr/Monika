@@ -149,7 +149,7 @@ def _build_node_payload_summary(node_name: str, res: Any, state: Any) -> Optiona
                 "count": sum_exec.get("count", 0),
             }
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     return None
 
 
@@ -259,7 +259,7 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
                 if inp or out:
                     get_context_tracker().record_usage(input_tokens=inp, output_tokens=out, step=node_name)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             emit_analysis_event(
                 "analysis_step_complete",
                 {
@@ -322,7 +322,7 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
                 if inp or out:
                     get_context_tracker().record_usage(input_tokens=inp, output_tokens=out, step=node_name)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             emit_analysis_event(
                 "analysis_step_complete",
                 {

@@ -56,7 +56,7 @@ async def compute_unified_confluence_threshold(
         if vix_row and float(vix_row["close"]) > 30:
             penalties.append((1, f"elevated_vix({float(vix_row['close']):.1f})"))
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 4. Consecutive SL: check if the last 3 closed trades strictly hit stop-loss (scoped to paper/live & slot)
     try:
@@ -93,7 +93,7 @@ async def compute_unified_confluence_threshold(
             if len(recent_outcomes) == 3 and all(o.get("exit_reason") == "sl_hit" for o in recent_outcomes):
                 penalties.append((1, f"3_consecutive_sl_hits({symbol})"))
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 5. Deterministic ADX/Regime penalty
     regime_modifier = 0
@@ -138,7 +138,7 @@ async def compute_unified_confluence_threshold(
                     final_threshold = inflation_floor
                     reasons.append(f"inflation_floor={inflation_floor}")
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     floor_limit = max(5, policy.base_min_confluence - 1)
     final_threshold = max(floor_limit, min(final_threshold, DEFAULT_MAX_CONFLUENCE_SCORE))

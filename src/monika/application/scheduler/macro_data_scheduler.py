@@ -363,7 +363,7 @@ class MacroDataScheduler:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=5)
                 return
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 return
 
@@ -378,7 +378,7 @@ class MacroDataScheduler:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=interval_secs)
                     break
                 except asyncio.TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 if not self._running:
                     break
                 await self.refresh_macro_data()
@@ -392,7 +392,7 @@ class MacroDataScheduler:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=30)
                     break
                 except asyncio.TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     def stop(self) -> None:
         """Menghentikan worker."""

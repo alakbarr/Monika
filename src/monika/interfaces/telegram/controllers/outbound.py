@@ -235,7 +235,7 @@ class OutboundDeliveryController:
                             }
                         )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             except Exception as flush_err:
                 logger.error(f"[TelegramOutbound] Error flushing offline queue: {flush_err}")
 

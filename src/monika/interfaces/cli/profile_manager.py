@@ -45,7 +45,7 @@ class ProfileManager:
                     if name:
                         return name
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return "default"
 
     @staticmethod

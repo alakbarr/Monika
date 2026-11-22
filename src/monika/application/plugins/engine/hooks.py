@@ -309,7 +309,7 @@ class HookDispatcher:
                     return await entry.handler(**kwargs)
                 return entry.handler(**kwargs)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             from monika.application.analysis.tools.registry import ToolRegistry
@@ -332,7 +332,7 @@ class HookDispatcher:
                     return await res
                 return res
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         raise KeyError(f"Tool '{tool_name}' not found in registry.")
 

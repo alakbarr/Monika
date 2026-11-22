@@ -111,4 +111,4 @@ async def broadcast_live_event(event_type: str, payload: dict[str, Any]) -> None
         try:
             await ws.close()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")

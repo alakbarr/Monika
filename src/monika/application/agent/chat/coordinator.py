@@ -548,7 +548,9 @@ class ChatAgent(
                             if asyncio.iscoroutine(res):
                                 await res
                         except Exception:
-                            pass
+                            import logging as _logging
+
+                            _logging.getLogger("monika.suppressed").debug("suppressed")
                     adhoc_res = await agent_loop.execute_ad_hoc_analysis(
                         valid_syms if len(valid_syms) > 1 else valid_syms[0],
                         progress_callback=status_callback,
@@ -612,9 +614,13 @@ class ChatAgent(
                             if asyncio.iscoroutine(res):
                                 await res
                         except Exception:
-                            pass
+                            import logging as _logging
+
+                            _logging.getLogger("monika.suppressed").debug("suppressed")
                 except asyncio.CancelledError:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
 
             heartbeat_task = asyncio.create_task(_heartbeat_loop())
 
@@ -706,7 +712,9 @@ class ChatAgent(
                 try:
                     await heartbeat_task
                 except asyncio.CancelledError:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
 
         active_interface = str(getattr(self, "interface", "telegram") or "telegram").lower()
         reply_text = response.get("reply", "Maaf, saya tidak dapat memproses permintaan ini.")

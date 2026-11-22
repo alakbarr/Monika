@@ -95,7 +95,9 @@ def generate_statistical_quantiles(
                                 is_usd_base = ident.base_currency == "USD"
                                 is_usd_quote = ident.quote_currency == "USD"
                             except Exception:
-                                pass
+                                import logging as _logging
+
+                                _logging.getLogger("monika.suppressed").debug("suppressed")
                         if is_usd_base:
                             macro_bias_drift += cov_trend * 0.3
                         elif is_usd_quote:

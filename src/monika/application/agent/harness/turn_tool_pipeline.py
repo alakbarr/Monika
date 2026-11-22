@@ -760,7 +760,7 @@ class TurnToolPipeline:
                             if raw_lot is not None:
                                 prop_lot = float(raw_lot)
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                         is_intact, integrity_err = harness.verification_ledger.verify_proposal_integrity(
                             target_sym,

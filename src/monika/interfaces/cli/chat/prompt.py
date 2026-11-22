@@ -44,7 +44,9 @@ def _install_key_sequence_patches():
         for seq, mapped in extended_keys.items():
             ANSI_SEQUENCES[seq] = mapped
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 _install_key_sequence_patches()
@@ -230,7 +232,9 @@ class ChatPromptManager:
             except EOFError, KeyboardInterrupt:
                 return None
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             import asyncio

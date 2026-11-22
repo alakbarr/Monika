@@ -11,7 +11,7 @@ and MT5 Algo Trading button visual status inspection.
 import asyncio
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -116,7 +116,7 @@ async def handle_get_mt5_broker_logs(
 ) -> Dict[str, Any]:
     """Read recent lines from the broker's daily text log file in the MetaTrader 5 data directory."""
     lines_to_read = int(args.get("lines", 20))
-    target_date = args.get("date") or datetime.now().strftime("%Y%m%d")
+    target_date = args.get("date") or datetime.now(timezone.utc).strftime("%Y%m%d")
 
     log_candidates = []
     appdata = os.getenv("APPDATA")

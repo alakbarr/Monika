@@ -274,7 +274,7 @@ class PaperTracker:
             try:
                 entry_cond = json.loads(analysis.entry_zone)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         entry_type = entry_cond.get("type", "market")
         stated_price = entry_cond.get("price")
@@ -425,7 +425,7 @@ class PaperTracker:
                     if parsed_utc is not None and (not opened_utc or parsed_utc >= opened_utc):
                         sl_time = parsed_utc
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         now_dt = clock.now()
         start_time = sl_time or trade.filled_at or trade.opened_at
@@ -1266,7 +1266,7 @@ class PaperTracker:
                     try:
                         await session.rollback()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     # If this trade had partially appended a result before failing, remove it
                     if current_closed_item and current_closed_item in closed:
                         closed.remove(current_closed_item)
@@ -1620,7 +1620,7 @@ class PaperTracker:
 
                 await AgentNotifier().send_critical(msg)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def should_regenerate_performance_notes(self, session: AsyncSession) -> tuple[bool, str]:
         """

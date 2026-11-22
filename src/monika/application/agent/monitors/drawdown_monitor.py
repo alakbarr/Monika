@@ -32,7 +32,7 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
         try:
             await asyncio.wait_for(agent._recovery_complete.wait(), timeout=180.0)
         except asyncio.TimeoutError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     while not agent.shutdown_event.is_set():
         try:
@@ -43,7 +43,7 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                         try:
                             account_info = await agent.execution_service.broker_adapter.get_account_info()
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     if not account_info and getattr(agent.execution_service, "mt5", None):
                         if await agent.execution_service.mt5.is_connected():
                             account_info = await agent.execution_service.mt5.get_account_info()
@@ -197,4 +197,4 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
             try:
                 await asyncio.wait_for(agent.shutdown_event.wait(), timeout=30)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")

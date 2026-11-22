@@ -81,7 +81,7 @@ class PredictionMarketClient:
                     try:
                         probs = json.loads(r.probabilities_json) if r.probabilities_json else {}
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     mkts = []
                     for outcome, p in probs.items():
                         prob_val = round(float(p) / 100.0, 4) if float(p) > 1.0 else round(float(p), 4)
@@ -170,14 +170,14 @@ class PredictionMarketClient:
                     yes_prob = round(float(prices[0]), 4)
                     no_prob = round(float(prices[1]), 4)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if yes_prob is None and market.get("lastTradePrice") is not None:
             try:
                 yes_prob = round(float(market["lastTradePrice"]), 4)
                 no_prob = round(1.0 - yes_prob, 4)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         clob_token_ids = market.get("clobTokenIds")
         token_id = ""
@@ -190,7 +190,7 @@ class PredictionMarketClient:
                 if parsed_tokens:
                     token_id = str(parsed_tokens[0])
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return {
             "id": market.get("id"),

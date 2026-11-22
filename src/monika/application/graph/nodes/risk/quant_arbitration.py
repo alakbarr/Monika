@@ -106,7 +106,7 @@ async def run_quant_arbitration(
             if vix_row and vix_row.close:
                 vix_val = float(vix_row.close)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         for sym, (r, is_actionable_originally) in candidate_map.items():
             if r.get("arbitrated_by"):

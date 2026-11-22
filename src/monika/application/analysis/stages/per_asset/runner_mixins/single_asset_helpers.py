@@ -224,23 +224,23 @@ def extract_entry_price_from_analysis(analysis: Optional[Any]) -> Optional[float
             if isinstance(ez, dict) and "price" in ez:
                 entry_price_val = float(ez["price"])
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     if entry_price_val is None and analysis:
         if getattr(analysis, "entry_price", None) is not None:
             try:
                 entry_price_val = float(analysis.entry_price)
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         elif getattr(analysis, "price_at_analysis", None) is not None:
             try:
                 entry_price_val = float(getattr(analysis, "price_at_analysis"))
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         elif getattr(analysis, "current_price", None) is not None:
             try:
                 entry_price_val = float(getattr(analysis, "current_price"))
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     return entry_price_val
 
 
@@ -296,7 +296,7 @@ async def evaluate_debate_candidate_and_levels(
                 raw_atr = json.loads(ti_row["value_json"])
                 latest_atr = float(raw_atr.get("atr", 0) if isinstance(raw_atr, dict) else raw_atr)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     b_opts: Optional[dict[str, Any]] = (
         dict(precomputed_brackets)
@@ -336,7 +336,7 @@ async def evaluate_debate_candidate_and_levels(
             try:
                 setattr(analysis, "bracket_options", b_opts)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     is_candidate_for_debate = False
     if analysis:
@@ -504,7 +504,7 @@ async def finalize_single_asset_result(
         if data_port is not None:
             await data_port.delete_system_config(_biases_key)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     entry_price_val = extract_entry_price_from_analysis(analysis)
 

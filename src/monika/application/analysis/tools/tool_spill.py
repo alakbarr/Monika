@@ -102,5 +102,5 @@ class ToolSpillStorage:
                     p.unlink()
                     deleted += 1
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return deleted

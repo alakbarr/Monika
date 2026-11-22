@@ -180,7 +180,7 @@ class OpenCodeProvider(BaseLLMClient):
                 try:
                     await cli.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 setattr(self, attr, None)
 
     def set_api_key(self, api_key: str) -> None:
@@ -197,7 +197,7 @@ class OpenCodeProvider(BaseLLMClient):
                     task.add_done_callback(self._bg_close_tasks.discard)
                     task.add_done_callback(_close_task_done_cb)
                 except RuntimeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _clamp_tool_choice(self, tool_choice: Any, has_tools: bool) -> Any:
         return clamp_tool_choice(self.model_spec, tool_choice, has_tools)
@@ -214,7 +214,7 @@ class OpenCodeProvider(BaseLLMClient):
             try:
                 watchdog.advance_generation(1)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _effective_max_tokens(self, max_tokens: Optional[int]) -> int:
         if isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0:

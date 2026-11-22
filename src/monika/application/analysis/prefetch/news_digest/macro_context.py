@@ -132,7 +132,9 @@ class MacroContextMixin(_NewsDigestMixinBase):
             self._last_known_brief_id = latest_brief_id
             self._last_known_breaking_id = latest_breaking_id
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Check in-memory TTL (up to 60 minutes)
         if self._macro_context_cache and self._macro_context_cache_time:

@@ -108,7 +108,9 @@ def _safe_backfill_numeric_pair(
             )
         bind.execute(stmt, {"limit": float(max_abs)})
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def upgrade() -> None:

@@ -32,7 +32,9 @@ def _resolve_widget_theme(widget: Static) -> ThemePack:
         if isinstance(pack, ThemePack):
             return pack
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return get_theme()
 
 
@@ -259,7 +261,9 @@ class KillConfirmModalScreen(ModalScreen[bool]):
         try:
             self.query_one("#btn_confirm", Button).focus()
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn_confirm":

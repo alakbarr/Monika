@@ -144,7 +144,7 @@ async def run_adversarial_check(session: Any, analysis: Any, settings: dict) -> 
                 if isinstance(ez, dict) and "price" in ez:
                     effective_entry = float(ez["price"])
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if effective_entry is None:
             effective_entry = analysis.price_at_analysis
 
@@ -180,7 +180,7 @@ async def run_adversarial_check(session: Any, analysis: Any, settings: dict) -> 
             if len(recent) == 3 and all(r.get("exit_reason") == "sl_hit" for r in recent):
                 deterministic_flags.append(f"{analysis.symbol}: 3 consecutive SL hits historically — re-entry risk")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # --- NEW: Fix truncation logic to preserve STRESS TEST block ---
         full_rationale = analysis.rationale or ""
@@ -347,7 +347,7 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
                 _ADVERSARIAL_BG_TASKS.add(task)
                 task.add_done_callback(_ADVERSARIAL_BG_TASKS.discard)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         fail_closed = bool(settings.get("adversarial_check", {}).get("fail_closed", True))
         if fail_closed:

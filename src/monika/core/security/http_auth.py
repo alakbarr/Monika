@@ -86,7 +86,7 @@ def _restrict_file_permissions(path: Path) -> None:
     try:
         os.chmod(path, 0o600)
     except OSError:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     if os.name == "nt":
         username = os.environ.get("USERNAME") or os.environ.get("USER") or ""
         if username:
@@ -105,7 +105,7 @@ def _restrict_file_permissions(path: Path) -> None:
                     check=False,
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 class LocalAdminTokenManager:
@@ -146,7 +146,7 @@ class LocalAdminTokenManager:
                     try:
                         tmp_path.unlink()
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             cls._boot_token = token
             cls._boot_path = token_path
             return token

@@ -483,11 +483,11 @@ async def _test():
     async with get_session() as session:
         fetcher = VIXFetcher(session)
         saved = await fetcher.fetch(period="10d")
-        print(f"Saved {saved} VIX records")
+        logger.info("Saved %s VIX records", saved)
 
         latest = await fetcher.get_latest()
         if latest:
-            print(f"Latest VIX: {latest['close']:.2f} on {latest['date'].date()}")
+            logger.info("Latest VIX: %.2f on %s", latest["close"], latest["date"].date())
 
 
 if __name__ == "__main__":

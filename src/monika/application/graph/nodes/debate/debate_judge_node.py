@@ -225,7 +225,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 actor="debate_judge",
                             )
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                         final_dec = str(verdict.get("final_decision", "")).strip().lower()
                         orig_decision = (

@@ -28,7 +28,7 @@ def _extract_retry_after(exc: Exception) -> float:
             try:
                 return float(retry_after)
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     return 30.0
 
 

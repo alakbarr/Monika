@@ -589,7 +589,7 @@ class ReadBeforeMutateGuard:
 
             record_file_observation(norm)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def evaluate(self, tool_name: str, args: Dict[str, Any]) -> GuardrailVerdict:
         if tool_name not in self.MUTATION_TOOLS:
@@ -909,7 +909,7 @@ class ToolGuardrailController:
                             if op.path:
                                 self.read_before_mutate.record_read(str(op.path))
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             else:
                 raw_path = (
                     args.get("path")

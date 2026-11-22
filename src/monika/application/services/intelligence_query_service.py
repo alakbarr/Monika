@@ -587,7 +587,7 @@ class IntelligenceQueryService:
                     try:
                         attr_map[c.key.replace("skill_attribution_", "")] = fast_json.loads(c.value)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             if skills_dir.exists():
                 for f in skills_dir.glob("*.md"):
                     try:
@@ -645,7 +645,7 @@ class IntelligenceQueryService:
                     if isinstance(loaded, dict):
                         return loaded
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return {
                 "skill_name": clean_name,
                 "times_triggered": 0,
@@ -699,7 +699,7 @@ class IntelligenceQueryService:
                     cfg.value = fast_json.dumps(data)
                     await session.commit()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         await broadcast_live_event(
             "skill_deprecated",
             {"skill_name": clean_name, "reason": reason, "timestamp": datetime.now(timezone.utc).isoformat()},

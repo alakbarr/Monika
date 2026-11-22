@@ -161,7 +161,9 @@ class _NewsDigestGenerationHelpersMixin(_NewsDigestMixinBase):
                 block = text.split("```digest_metadata")[1].split("```")[0]
                 return json.loads(block)
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         return {}
 
     def _build_structured_delta(self, curr_meta: dict, prev_meta: dict) -> str:

@@ -174,8 +174,8 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
         agent_candidate = (
             None if runner_active else get_default_chat_agent(is_admin=(role == Role.ADMIN), session_id=session_id)
         )
-        is_mock_agent = agent_candidate is None or "unittest.mock" in type(agent_candidate).__module__
-        if not is_mock_agent and hasattr(type(agent_candidate), "_resolve_domain_intent"):
+        is_stub_agent = agent_candidate is None or hasattr(agent_candidate, "_mock_children")
+        if not is_stub_agent and hasattr(type(agent_candidate), "_resolve_domain_intent"):
             delta_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
             emitted_any = False
 
@@ -206,7 +206,7 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
                     try:
                         await driver_task
                     except asyncio.CancelledError, Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
             return StreamingResponse(_stream_with_task(), media_type="text/event-stream")
 

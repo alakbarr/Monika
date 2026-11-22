@@ -61,7 +61,7 @@ def is_skill_deprecated(
                 if _is_marked_deprecated(content_str):
                     return True
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     return False
 
 
@@ -96,6 +96,6 @@ def get_crystallized_skills_for_symbol(
                         logger.debug(f"[CrystallizedRegistry] Skipping deprecated crystallized skill: {f.name}")
                         continue
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 matching.append(stem)
     return matching

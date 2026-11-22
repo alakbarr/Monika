@@ -200,7 +200,7 @@ def write_bridge_token(sandbox_dir: Path) -> str:
         try:
             os.chmod(token_path, 0o600)
         except OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return token
 
 
@@ -215,7 +215,7 @@ def _write_pid_file(sandbox_dir: Path) -> Path:
         try:
             os.chmod(pid_path, 0o600)
         except OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return pid_path
 
 
@@ -624,7 +624,7 @@ class AntigravityACPWorker:
                     self._stderr_lines.append(text)
                     logger.debug("[ACP stderr e%d] %s", epoch, text[:300])
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _handle_server_request(self, proc: subprocess.Popen[str], msg: dict[str, Any]) -> None:
         rpc_id = msg.get("id")
@@ -641,7 +641,7 @@ class AntigravityACPWorker:
             try:
                 self._write_jsonrpc(proc, {"jsonrpc": "2.0", "id": rpc_id, "result": result})
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return
 
         try:
@@ -654,7 +654,7 @@ class AntigravityACPWorker:
                 },
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _fail_waiters_for_epoch(self, epoch: int) -> None:
         with self._lifecycle_lock:
@@ -856,7 +856,7 @@ class AntigravityACPWorker:
                 try:
                     self._call_rpc(proc, "session/close", {"sessionId": sid}, timeout=5.0)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return {
                 "authenticated": bool(sid),
                 "tier": tier_name,
@@ -894,13 +894,13 @@ class AntigravityACPWorker:
                 if proc.stdin:
                     proc.stdin.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if proc.poll() is None:
                 _kill_process_tree(pid)
                 try:
                     proc.wait(timeout=3)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     def run_turn(
         self,
@@ -1098,7 +1098,7 @@ class AntigravityACPWorker:
                 {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}},
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 _STATE = BridgeState()
@@ -1144,7 +1144,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             self.wfile.write(encoded)
             self.wfile.flush()
         except BrokenPipeError, ConnectionResetError, OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _send_error_json(
         self,
@@ -1180,7 +1180,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 if 0 < length <= MAX_BODY_BYTES:
                     self.rfile.read(length)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _check_bearer_auth(self) -> bool:
         expected = _BRIDGE_AUTH_TOKEN
@@ -1362,7 +1362,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 if 0.5 <= parsed_wait <= BUSY_WAIT_SEC:
                     wait_budget = parsed_wait
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             acquired = False
@@ -1559,7 +1559,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 self._write_sse_event({"error": {"message": exc.message, "code": exc.http_status}})
                 self._write_sse_event("[DONE]")
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return
 
         if not headers_sent:
@@ -1583,7 +1583,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             )
             self._write_sse_event("[DONE]")
         except BrokenPipeError, ConnectionResetError, OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _execute_buffered_turn(
         self,
@@ -1648,7 +1648,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 )
                 self._write_sse_event("[DONE]")
             except BrokenPipeError, ConnectionResetError, OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return
 
         message: dict[str, Any] = {
@@ -1720,7 +1720,7 @@ def main() -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     finally:
         server.server_close()
         _cleanup()

@@ -148,7 +148,7 @@ async def evaluate_pretrade_gate(
                         f"spread_survival_floor_breached: round-trip cost ({rt_cost:.5f}) exceeds 20% of stop distance ({sl_dist:.5f})",
                     )
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         sig_meta = getattr(signal, "meta", None)
         pretrade_profile = sig_meta.get("pretrade_profile") if isinstance(sig_meta, dict) else None

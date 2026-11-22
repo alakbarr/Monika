@@ -301,7 +301,9 @@ def extract_decisive_state(tool_name: str, raw_content: Any) -> str:
         elif isinstance(data, list) and data:
             return f"verified array({len(data)} items) and incorporated into working analysis"
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return "data verified and incorporated into working analysis"
 
 

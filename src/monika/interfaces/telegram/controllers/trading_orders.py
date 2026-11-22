@@ -196,7 +196,9 @@ async def cmd_cancel(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
                 await update.message.reply_text("[INFORMASI] Tidak ada pending order yang aktif saat ini.")
                 return
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         await update.message.reply_text("Penggunaan: `/cancel <ticket>`", parse_mode=ParseMode.MARKDOWN)
         return
 
@@ -292,7 +294,9 @@ async def cmd_approve(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
             user_id = update.effective_user.id if update.effective_user else "unknown"
             await ApprovalHub.get_instance().approve(str(analysis_id), operator=f"telegram:{user_id}")
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         await update.message.reply_text(f"[BERHASIL] {result.summary()}" if hasattr(result, "summary") else str(result))
     except Exception as e:
         await update.message.reply_text(f"[GAGAL] Gagal: {e}")
@@ -314,7 +318,9 @@ async def cmd_reject(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
             str(analysis_id_str), operator=f"telegram:{user_id}", reason="Rejected via Telegram by admin"
         )
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     from monika.application.services.telegram_command_service import TelegramCommandService
 

@@ -186,7 +186,9 @@ async def _case_stage2_prescreen(session: Any, settings: dict[str, Any], ex: Any
             risk_state = await ex.execute("get_risk_state", {})
             trading_paused = risk_state.get("trading_paused", False)
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     prompt = (
         f"Quick trading opportunity check for {symbol}.\n"
         f"VIX: {vix_val}\nRisk paused: {trading_paused}\n"

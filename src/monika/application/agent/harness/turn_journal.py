@@ -391,7 +391,7 @@ class TurnJournal:
                 try:
                     self._conn.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 self._conn = None
 
 

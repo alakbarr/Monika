@@ -97,12 +97,12 @@ class MarketStressAuctionFetcher:
                                     try:
                                         h_yield = float(top["highYield"])
                                     except ValueError, TypeError:
-                                        pass
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
                                 if b_cover is None and top.get("bidToCoverRatio"):
                                     try:
                                         b_cover = float(top["bidToCoverRatio"])
                                     except ValueError, TypeError:
-                                        pass
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
                                 if ind_pct is None:
                                     total_acc = float(top.get("totalAccepted") or 0)
                                     ind_acc = float(top.get("indirectBidderAccepted") or 0)
@@ -114,7 +114,7 @@ class MarketStressAuctionFetcher:
                                             tzinfo=timezone.utc
                                         )
                                     except Exception:
-                                        pass
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
                                 logger.info(
                                     f"Live TreasuryDirect fetched for {tenor_clean} ({target_term}): Yield={h_yield}%, BTC={b_cover}, Indirect={ind_pct}%"
                                 )
@@ -226,7 +226,7 @@ class MarketStressAuctionFetcher:
                                     hy_oas = round(float(obs[0]["value"]) * 100.0, 1)  # percent to bps
                                     logger.info(f"Live FRED HY OAS fetched: {hy_oas} bps")
                                 except ValueError, TypeError:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if sofr is None:
                     url_sofr = f"https://api.stlouisfed.org/fred/series/observations?series_id=SOFR&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
@@ -241,7 +241,7 @@ class MarketStressAuctionFetcher:
                                     sofr = round(float(obs[0]["value"]), 2)
                                     logger.info(f"Live FRED SOFR fetched: {sofr}%")
                                 except ValueError, TypeError:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
             except Exception as e:
                 logger.warning(f"FRED live credit fetch failed: {e}")
 

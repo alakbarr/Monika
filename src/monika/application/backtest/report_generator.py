@@ -443,28 +443,41 @@ class ReportGenerator:
 
     def print_summary(self):
         """Prints the summary report to console."""
-        print(f"\n{'=' * 55}")
-        print(f"  INSTITUTIONAL BACKTEST REPORT ({self.run.mode.upper()} MODE)")
-        print(f"{'=' * 55}")
+        import sys
+
+        lines = [
+            "",
+            "=" * 55,
+            f"  INSTITUTIONAL BACKTEST REPORT ({self.run.mode.upper()} MODE)",
+            "=" * 55,
+        ]
         if self.run.start_date and self.run.end_date:
-            print(
+            lines.append(
                 f"Period:       {self.run.start_date.strftime('%Y-%m-%d')} to {self.run.end_date.strftime('%Y-%m-%d')}"
             )
-        print(f"Total Trades: {self.run.total_trades}")
-        print(
-            f"Win Rate:     {self.run.win_rate:.2f}% (95% CI: {self.wilson_lower * 100:.1f}% - {self.wilson_upper * 100:.1f}%)"
+        lines.extend(
+            [
+                f"Total Trades: {self.run.total_trades}",
+                f"Win Rate:     {self.run.win_rate:.2f}% (95% CI: {self.wilson_lower * 100:.1f}% - {self.wilson_upper * 100:.1f}%)",
+                f"Profit Factor:{self.run.profit_factor:.2f}",
+                f"Sharpe (Ann): {self.run.sharpe_ratio:.2f}",
+                f"Sortino:      {self.sortino_ratio:.2f}",
+                f"Calmar:       {self.calmar_ratio:.2f}",
+                f"Omega:        {self.omega_ratio:.2f}",
+                f"CVaR (95%):   {self.cvar_95:.2f}%",
+                f"Ulcer Index:  {self.ulcer_index:.2f}",
+                f"Expectancy:   {self.expectancy_r:.2f} R",
+                f"Max Drawdown: {self.run.max_drawdown_pct:.2f}%",
+            ]
         )
-        print(f"Profit Factor:{self.run.profit_factor:.2f}")
-        print(f"Sharpe (Ann): {self.run.sharpe_ratio:.2f}")
-        print(f"Sortino:      {self.sortino_ratio:.2f}")
-        print(f"Calmar:       {self.calmar_ratio:.2f}")
-        print(f"Omega:        {self.omega_ratio:.2f}")
-        print(f"CVaR (95%):   {self.cvar_95:.2f}%")
-        print(f"Ulcer Index:  {self.ulcer_index:.2f}")
-        print(f"Expectancy:   {self.expectancy_r:.2f} R")
-        print(f"Max Drawdown: {self.run.max_drawdown_pct:.2f}%")
         if hasattr(self, "monte_carlo_results") and self.monte_carlo_results:
-            print(f"MC 95% VaR DD:{self.monte_carlo_results.get('var_95_drawdown_pct', 0.0):.2f}%")
-        print(f"Initial Eq:   ${self.run.initial_equity:,.2f}")
-        print(f"Final Equity: ${self.run.final_equity:,.2f}")
-        print(f"{'=' * 55}\n")
+            lines.append(f"MC 95% VaR DD:{self.monte_carlo_results.get('var_95_drawdown_pct', 0.0):.2f}%")
+        lines.extend(
+            [
+                f"Initial Eq:   ${self.run.initial_equity:,.2f}",
+                f"Final Equity: ${self.run.final_equity:,.2f}",
+                "=" * 55,
+                "",
+            ]
+        )
+        sys.stdout.write("\n".join(lines) + "\n")

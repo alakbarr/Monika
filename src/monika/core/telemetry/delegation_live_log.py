@@ -78,7 +78,7 @@ class LiveTranscriptWriter:
                         try:
                             events.append(json.loads(line))
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.warning(f"[LiveTranscriptWriter] Failed reading events from {self.log_path}: {e}")
         return events
@@ -91,7 +91,7 @@ class LiveTranscriptWriter:
                     self._file.flush()
                     self._file.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     def __enter__(self) -> LiveTranscriptWriter:
         return self

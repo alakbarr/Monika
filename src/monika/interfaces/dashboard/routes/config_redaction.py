@@ -47,13 +47,17 @@ def redact_string_secrets(text: str) -> str:
 
         text = redact_sensitive_text(text)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     try:
         from monika.core.security.credential_vault import vault
 
         text = vault.redact(text)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return text
 
 

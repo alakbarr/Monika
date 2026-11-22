@@ -206,7 +206,7 @@ class FXSSISentimentFetcher:
                 try:
                     page_obj.wait(1.5)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 html = getattr(page_obj, "html", "") or ""
                 if html:
                     ratios = self._parse_html(html)

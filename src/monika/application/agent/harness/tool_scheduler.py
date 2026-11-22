@@ -199,7 +199,9 @@ def extract_media_blocks_from_tool_result(
                             if clamped_mime and clamped_mime != "application/octet-stream":
                                 mime = clamped_mime
                         except Exception:
-                            pass
+                            import logging as _logging
+
+                            _logging.getLogger("monika.suppressed").debug("suppressed")
                     media_blocks.append(
                         {
                             "type": "image",

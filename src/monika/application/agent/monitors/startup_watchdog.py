@@ -28,8 +28,7 @@ class StartupWatchdog:
         self._timeout = timeout_seconds
         self._deadline = time.time() + timeout_seconds
         self._on_deadlock = on_deadlock
-        is_test = ("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)
-        self._enforce_exit = enforce_exit if enforce_exit is not None else (not is_test)
+        self._enforce_exit = bool(enforce_exit) if enforce_exit is not None else False
         self._complete = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._started = False
@@ -61,7 +60,7 @@ class StartupWatchdog:
         try:
             faulthandler.enable()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         self._thread = threading.Thread(
             target=self._watch,
@@ -98,13 +97,13 @@ class StartupWatchdog:
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             if loop is None:
                 try:
                     loop = asyncio.get_event_loop()
                 except RuntimeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             if loop and loop.is_running():
                 tasks = [t for t in asyncio.all_tasks(loop) if not t.done()]
@@ -165,11 +164,10 @@ class StartupWatchdog:
             try:
                 faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._dump_asyncio_tasks_diagnostic()
 
-            is_test = ("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)
-            if self._enforce_exit and not is_test:
+            if self._enforce_exit:
                 # Escort thread ensuring process terminates within 10s even if callbacks hang
                 def _escort_kill():
                     time.sleep(10.0)
@@ -184,7 +182,7 @@ class StartupWatchdog:
                 except Exception as e:
                     sys.stderr.write(f"Error in deadlock handler: {e}\n")
 
-            if self._enforce_exit and not is_test:
+            if self._enforce_exit:
                 os._exit(75)  # EX_TEMPFAIL — signals transient failure to process supervisor
 
 
@@ -194,7 +192,7 @@ global_startup_watchdog = StartupWatchdog()
 
 def arm_startup_watchdog(timeout_s: float = 180.0):
     """Early bootstrap hook to arm watchdog before application imports."""
-    if ("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ):
+    if os.environ.get("MONIKA_ARM_STARTUP_WATCHDOG") != "1":
         return
     if multiprocessing.current_process().name != "MainProcess":
         return

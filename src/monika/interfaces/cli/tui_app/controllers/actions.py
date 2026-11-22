@@ -38,7 +38,7 @@ class TuiActionDispatcher:
             target_screen = screen_stack[0] if screen_stack else self.app
             target_screen.query_one(selector, RichLog).write(message)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def dispatch_steer(self, msg: str, mode: str = "steer") -> None:
         headers = {"X-API-Key": self.app.api_key} if self.app.api_key else {}
@@ -53,7 +53,7 @@ class TuiActionDispatcher:
                     if res.status == 200:
                         dispatched = True
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if not dispatched:
             try:
                 from monika.application.services.cli_runtime_service import CliRuntimeService
@@ -103,7 +103,7 @@ class TuiActionDispatcher:
             try:
                 self.app.notify("PAUSE FAILED across DB and API!", severity="error")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         await self.app.refresh_data()
 
     def action_kill(self, force_hotkey: bool = False) -> None:
@@ -152,7 +152,7 @@ class TuiActionDispatcher:
             try:
                 self.app.notify("EMERGENCY KILL FAILED! Check logs immediately.", severity="error")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         await self.app.refresh_data()
 
     async def execute_palette_command(self, cmd: Optional[str]) -> None:
@@ -182,7 +182,7 @@ class TuiActionDispatcher:
                 inp.value = "theme "
                 inp.focus()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _resume_trading(self) -> None:
         self.safe_write_log("[bold green]▶ Resuming system trading...[/]")
@@ -196,7 +196,7 @@ class TuiActionDispatcher:
                 async with aiohttp.ClientSession(headers=headers) as http_sess:
                     await http_sess.post(f"{base_url}/api/v1/actions/resume", timeout=aiohttp.ClientTimeout(total=1.0))
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         await self.app.refresh_data()
 
     async def send_inline_chat(self, prompt: str) -> None:
@@ -263,7 +263,7 @@ class TuiActionDispatcher:
                 self.app._track_task(asyncio.create_task(self.send_inline_chat(cmd_text)))
                 return
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if cmd in ("q", "quit", "exit"):
             self.app.exit()
@@ -287,7 +287,7 @@ class TuiActionDispatcher:
                 log.clear()
                 log.write("[dim]Activity log cleared.[/]")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         elif cmd in ("status", "s"):
             self.safe_write_log(
                 f"[bold white]Status:[/] PnL=${self.app.daily_pnl:.2f}, "

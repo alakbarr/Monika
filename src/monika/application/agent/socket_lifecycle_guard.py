@@ -70,7 +70,7 @@ def retire_socket_ownership_safe(sock: Optional[socket.socket]) -> bool:
                 try:
                     oldest.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         return True
     except Exception as exc:
@@ -117,7 +117,7 @@ def clear_socket_graveyard() -> int:
             try:
                 sock.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return count
 
 

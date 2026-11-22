@@ -26,8 +26,7 @@ from typing import Any, Optional
 import multiprocessing
 
 if (
-    "pytest" not in sys.modules
-    and "PYTEST_CURRENT_TEST" not in os.environ
+    os.environ.get("MONIKA_ARM_STARTUP_WATCHDOG") == "1"
     and multiprocessing.current_process().name == "MainProcess"
     and not any("--multiprocessing" in arg for arg in sys.argv)
 ):

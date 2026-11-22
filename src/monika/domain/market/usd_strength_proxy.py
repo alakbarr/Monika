@@ -36,7 +36,7 @@ async def _get_pct_change(
                 if old > 0:
                     return (recent - old) / old * 100
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     return None
 
 

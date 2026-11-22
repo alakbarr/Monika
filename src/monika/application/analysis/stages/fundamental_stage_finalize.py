@@ -78,7 +78,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
             _bd_sc = json.loads(brief.structured_json)
             _quality_flag = bool(_bd_sc.get("_data_quality_degraded"))
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # IMP-15: Non-polluting in-memory self-consistency check (0 DB write) when escalation did not run
     if brief and not escalated and self.settings.get("trading", {}).get("stage1_self_consistency_enabled", True):
@@ -294,7 +294,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
                 brief.structured_json = json.dumps(b_data)
                 await commit_session(session)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     msg = (
         f"Stage 1 complete: {result['tool_calls_made']} tool calls, "
@@ -339,6 +339,6 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
             },
         )
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return result

@@ -163,7 +163,7 @@ class TriggerChecker:
                                     if snap_close is not None:
                                         cur_px = float(snap_close)
                                 except Exception:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
                                 if cur_px is None:
                                     try:
                                         from monika.domain.market.candle_ring_buffer import RingBufferHub
@@ -175,7 +175,7 @@ class TriggerChecker:
                                         if candles and "close" in candles[-1]:
                                             cur_px = float(candles[-1]["close"])
                                     except Exception:
-                                        pass
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
                                 if cur_px is None:
                                     try:
                                         async with get_session() as s_px:
@@ -190,7 +190,7 @@ class TriggerChecker:
                                             if lb and getattr(lb, "close", None) is not None:
                                                 cur_px = float(lb.close)
                                     except Exception:
-                                        pass
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
                             macro_ctx = getattr(getattr(trigger, "analysis", None), "rationale", None) or ""
                             jev_val = await self.validate_trigger_with_jev(
                                 trigger, symbol=resolved_sym, current_price=cur_px, macro_context=macro_ctx
@@ -291,7 +291,7 @@ class TriggerChecker:
                                         actor="trigger_checker",
                                     )
                                 except Exception:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
                         except Exception as exec_err:
                             logger.error(f"Execution of preplanned order failed for {symbol}: {exec_err}")
                         reanalyzed.append(symbol)
@@ -527,7 +527,7 @@ class TriggerChecker:
                                 matched_price = level
                                 matched_dir = "below"
                         except ValueError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     # For SELL positions, invalidation is a rise ABOVE a resistance level
                     elif pos.direction == "sell" and above_match:
                         try:
@@ -536,7 +536,7 @@ class TriggerChecker:
                                 matched_price = level
                                 matched_dir = "above"
                         except ValueError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                     if matched_price and matched_dir:
                         if matched_dir == "above" and current_price > matched_price:
@@ -660,7 +660,7 @@ class TriggerChecker:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_duration)
                 break
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Backwards compatibility alias
     check_once = run_once
@@ -926,7 +926,7 @@ class TriggerChecker:
                 cond_dict = json.loads(trigger.condition_json) if trigger.condition_json else {}
                 symbol = cond_dict.get("symbol")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Log activity
         condition = {}
@@ -1036,7 +1036,7 @@ class TriggerChecker:
                         if row:
                             symbol = row.symbol
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         if (raw_price is None or not direction) and condition.get("detail"):
             import re
@@ -1049,13 +1049,13 @@ class TriggerChecker:
                     raw_price = float(above_m.group(1).replace(",", ""))
                     direction = "above"
                 except ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             elif below_m and raw_price is None:
                 try:
                     raw_price = float(below_m.group(1).replace(",", ""))
                     direction = "below"
                 except ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         if raw_price is None or not direction or not symbol:
             # Pastikan trigger tidak menyebabkan infinite loop jika malformed
@@ -1106,7 +1106,7 @@ class TriggerChecker:
                     if q and isinstance(q, dict) and q.get("ask"):
                         current_price = float(q["ask"])
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             is_met = False
             if direction == "above":
@@ -1124,7 +1124,7 @@ class TriggerChecker:
                     if vol < float(min_vol):
                         return False
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             return True
 
@@ -1147,7 +1147,7 @@ class TriggerChecker:
                         if row:
                             symbol = row.symbol
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         timeframe = condition.get("timeframe", "H4")
         raw_threshold = condition.get("threshold")
@@ -1238,7 +1238,7 @@ class TriggerChecker:
                 elif direction == "below":
                     return numeric <= float(threshold)
             except TypeError, ValueError, StopIteration:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return False
 

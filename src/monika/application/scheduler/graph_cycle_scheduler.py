@@ -80,7 +80,7 @@ class GraphCycleScheduler(CycleScheduler):
                         if loop.is_running():
                             loop.create_task(conn.close())
                     except RuntimeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.debug(f"Checkpointer pool close error (non-fatal): {e}")
 
@@ -146,7 +146,7 @@ class GraphCycleScheduler(CycleScheduler):
                         try:
                             await conn.close()
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                 if attempt < MAX_RETRIES:
                     backoff = 5 * attempt  # 5s, 10s, 15s
                     logger.info(f"Retrying in {backoff}s...")
@@ -161,7 +161,7 @@ class GraphCycleScheduler(CycleScheduler):
                         try:
                             await conn.close()
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                 if attempt < MAX_RETRIES:
                     backoff = 5 * attempt
                     logger.info(f"Retrying in {backoff}s...")
@@ -175,7 +175,7 @@ class GraphCycleScheduler(CycleScheduler):
                 try:
                     await conn.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         logger.warning(
             f"PostgreSQL checkpointer failed after {MAX_RETRIES} attempts. "
             f"Attempting fallback to local SqliteCheckpointSaver."
@@ -197,7 +197,7 @@ class GraphCycleScheduler(CycleScheduler):
 
                 self.graph.checkpointer = MemorySaver()
             except ImportError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         self._checkpointer_ready = True
 
         # Kirim alert Telegram agar operator tahu state persistence terdegradasi
@@ -210,8 +210,8 @@ class GraphCycleScheduler(CycleScheduler):
                 f"Aktif menggunakan checkpointer: {type(self.graph.checkpointer).__name__}.\n\n"
                 "Periksa koneksi DB dan variabel DATABASE_URL."
             )
-        except Exception:
-            pass  # Non-fatal
+        except Exception as exc:
+            logger.debug("Checkpointer warning notification skipped: %s", exc)
 
     async def _update_adaptive_thresholds_realtime(self, session, closed_trades: list) -> None:
         """
@@ -586,7 +586,7 @@ class GraphCycleScheduler(CycleScheduler):
                                 f"95% CI: [{edge_data['ci_lower']}% - {edge_data['ci_upper']}%]\n\n{edge_data['action']}"
                             )
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
             except Exception as e:
                 logger.debug(f"Edge tracking failed (non-fatal): {e}")
 
@@ -688,7 +688,7 @@ class GraphCycleScheduler(CycleScheduler):
                             actor="graph_cycle_scheduler",
                         )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 # Load prior cycle insights dari DB
                 prior_insights = {}
@@ -818,7 +818,7 @@ class GraphCycleScheduler(CycleScheduler):
                                 f"Consider running Stage 1 re-analysis if this persists."
                             )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 elapsed = (datetime.now(timezone.utc) - start).total_seconds()
                 final_state["summary"]["elapsed_total_s"] = elapsed
@@ -1079,7 +1079,7 @@ class GraphCycleScheduler(CycleScheduler):
                                 # Add to summary for monitoring dashboard
                                 summary["context_drift_events_today"] = len(drift_keys)
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                         perf_session.add(cycle_record)
                         try:
@@ -1099,7 +1099,7 @@ class GraphCycleScheduler(CycleScheduler):
                                 actor="graph_cycle_scheduler",
                             )
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                         await perf_session.commit()
 
                         skip_log = (
@@ -1324,7 +1324,7 @@ class GraphCycleScheduler(CycleScheduler):
                         "(2) Market in ranging regime, or (3) Data quality issues."
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def cleanup_user_market_intel(self, cycle_id: str) -> dict:
         """

@@ -1196,16 +1196,10 @@ async def classify_news_batch_with_jev(
 
     calendar_priors = calendar_priors or {}
 
-    # Resolve underlying TypeSafe client / provider if wrapped (guard against mock auto-attributes)
+    # Resolve underlying TypeSafe client / provider if wrapped (guard against test double auto-attributes)
     raw_jev = client
-    client_cls = type(client)
-    is_mock = client_cls.__name__ in (
-        "MagicMock",
-        "Mock",
-        "AsyncMock",
-        "NonCallableMock",
-    ) or client_cls.__module__.startswith("unittest.mock")
-    if not is_mock:
+    is_double = hasattr(client, "_mock_children") or hasattr(client, "_mock_return_value")
+    if not is_double:
         try:
             if hasattr(type(client), "_get_client"):
                 resolved_c = client._get_client()

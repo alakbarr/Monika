@@ -70,7 +70,7 @@ def rewrite_sudo_command(command: str) -> str:
             cleaned = re.sub(r"(^|[;&|]\s*)sudo(\s+-[A-Za-z0-9]+)*\s+", r"\1", command)
             return cleaned.strip()
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return command
 
@@ -317,7 +317,7 @@ class TerminalProcessEngine:
                     proc.kill()
                     proc.wait(timeout=2)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 with self._lock:
                     entry = self._processes.get(session_id)
                     output = entry.output_buffer if entry else ""
@@ -351,7 +351,7 @@ class TerminalProcessEngine:
                         try:
                             compiled_patterns.append(re.compile(p))
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             for line in iter(proc.stdout.readline, ""):
@@ -362,7 +362,7 @@ class TerminalProcessEngine:
                         proc.stdin.write(reply)
                         proc.stdin.flush()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 with self._lock:
                     entry = self._processes.get(session_id)
@@ -386,7 +386,7 @@ class TerminalProcessEngine:
                     try:
                         stream.close()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             proc.wait()
             with self._lock:
                 entry = self._processes.get(session_id)
@@ -459,7 +459,7 @@ class TerminalProcessEngine:
                     try:
                         stream.close()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
             if sys.platform == "win32":
                 subprocess.run(
@@ -477,7 +477,7 @@ class TerminalProcessEngine:
             try:
                 proc.wait(timeout=1)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             with self._lock:
                 entry.is_running = False

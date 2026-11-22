@@ -184,7 +184,7 @@ class McpServerProcess:
                 elif line.startswith("data:"):
                     current_data.append(line[5:].lstrip())
         except asyncio.CancelledError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.warning(f"[MCP SSE] Stream reader error for '{self.name}': {e}")
         finally:
@@ -474,7 +474,7 @@ class McpServerProcess:
                 except Exception as e:
                     logger.debug(f"MCP server '{self.name}' malformed response: {e}")
         except asyncio.CancelledError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.debug(f"MCP server '{self.name}' reader stopped: {e}")
         finally:
@@ -498,9 +498,9 @@ class McpServerProcess:
                 if line_str:
                     logger.debug(f"[MCP {self.name} stderr] {line_str}")
         except asyncio.CancelledError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def stop(self) -> None:
         """Cleanly terminates the server process or HTTP/SSE session."""
@@ -509,14 +509,14 @@ class McpServerProcess:
             try:
                 await self._listen_task
             except BaseException:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._listen_task = None
         if self._stderr_task and not self._stderr_task.done():
             self._stderr_task.cancel()
             try:
                 await self._stderr_task
             except BaseException:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._stderr_task = None
         if self._http_session and not self._http_session.closed:
             await self._http_session.close()
@@ -532,7 +532,7 @@ class McpServerProcess:
                 try:
                     self.process.kill()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             self.process = None
 
 
@@ -576,7 +576,7 @@ class McpClientManager:
                     try:
                         proc.kill()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     srv.process = None
             inst.servers.clear()
 

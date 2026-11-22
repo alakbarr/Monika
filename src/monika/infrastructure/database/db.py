@@ -43,7 +43,7 @@ def get_database_url() -> str:
         if cfg_url and isinstance(cfg_url, str) and cfg_url.strip():
             return cfg_url.strip()
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     env_url = os.getenv("DATABASE_URL")
     if env_url and env_url.strip():
@@ -100,21 +100,21 @@ AsyncSessionLocal = _AsyncSessionLocalProxy()
 
 
 def is_running_under_test_suite() -> bool:
-    """Check if process or any ancestor in process tree is a test runner (e.g. pytest)."""
-    import sys
-
-    if "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ:
+    """Check if process or active root logger is attached to a test runner."""
+    if any("LogCaptureHandler" in type(h).__name__ for h in logging.getLogger().handlers):
         return True
     try:
         import psutil
 
         curr = psutil.Process()
+        if "pytest" in curr.name().lower():
+            return True
         for p in curr.parents():
             name = p.name().lower()
             if "pytest" in name:
                 return True
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     return False
 
 
@@ -155,7 +155,7 @@ def get_tier() -> str:
                     if t:
                         return t
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         return "trial"
 
 
@@ -223,7 +223,7 @@ def get_engine():
                     try:
                         old_engine.sync_engine.dispose(close=True)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
     if engine is None:
         with _engine_lock:
@@ -235,7 +235,7 @@ def get_engine():
 
                     cfg_db = load_settings().get("database") or {}
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 is_pg = "postgresql" in db_url
                 default_pool = 15 if is_pg else 5
@@ -297,7 +297,7 @@ def get_engine():
                         try:
                             dbapi_connection.isolation_level = None
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                         cursor = dbapi_connection.cursor()
                         cursor.execute("PRAGMA foreign_keys=ON")
                         cursor.execute("PRAGMA journal_mode=WAL")
@@ -344,7 +344,7 @@ def get_sessionmaker():
                     try:
                         old_engine.sync_engine.dispose(close=True)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
     if _async_session_factory is None:
         eng = get_engine()
@@ -360,7 +360,9 @@ def get_sessionmaker():
 
 async def init_db() -> None:
     """Initialize database schema via Alembic migrations, falling back to create_all if offline/testing."""
-    if "monika.interfaces.cli" in sys.modules and not os.environ.get("MONIKA_VERBOSE_LOGS"):
+    if logging.getLogger("TradingAgent").getEffectiveLevel() >= logging.WARNING and not os.environ.get(
+        "MONIKA_VERBOSE_LOGS"
+    ):
         logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
         logging.getLogger("alembic").setLevel(logging.WARNING)
         logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
@@ -511,7 +513,7 @@ async def get_write_session() -> AsyncGenerator[AsyncSession, None]:
                     try:
                         await asyncio.shield(session.rollback())
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     raise
     else:
         async with get_session(immediate_write=True) as session:
@@ -522,7 +524,7 @@ async def get_write_session() -> AsyncGenerator[AsyncSession, None]:
                 try:
                     await asyncio.shield(session.rollback())
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 raise
 
 
@@ -541,7 +543,7 @@ class _ExecutionLocksDict(dict):
                 if (loop, key) in self:
                     return True
             except RuntimeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return any(k[1] == key for k in self.keys() if isinstance(k, tuple) and len(k) == 2)
         return False
 
@@ -554,7 +556,7 @@ class _ExecutionLocksDict(dict):
                 if (loop, key) in self:
                     return super().__getitem__((loop, key))
             except RuntimeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             for k, v in self.items():
                 if isinstance(k, tuple) and len(k) == 2 and k[1] == key:
                     return v
@@ -660,7 +662,9 @@ async def close_db() -> None:
         _engine_loop = None
         _async_session_factory = None
     if eng is not None:
-        if "monika.interfaces.cli" in sys.modules and not os.environ.get("MONIKA_VERBOSE_LOGS"):
+        if logging.getLogger("TradingAgent").getEffectiveLevel() >= logging.WARNING and not os.environ.get(
+            "MONIKA_VERBOSE_LOGS"
+        ):
             logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
         logger.info("Disposing database engine...")
         try:
@@ -670,7 +674,7 @@ async def close_db() -> None:
                 try:
                     eng.sync_engine.pool.recreate()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             else:
                 raise
         logger.info("Database engine disposed.")

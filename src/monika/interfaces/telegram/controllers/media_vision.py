@@ -64,7 +64,7 @@ async def handle_photo_message(bot: Any, update: Update, ctx: ContextTypes.DEFAU
             if asyncio.iscoroutine(res):
                 await res
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     is_admin_user = bot._is_admin(update)
     agent = media_ctrl.get_isolated_chat_agent(
@@ -122,7 +122,7 @@ async def handle_document_message(bot: Any, update: Update, ctx: ContextTypes.DE
                 if asyncio.iscoroutine(res):
                     await res
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         async with asyncio.timeout(25.0):
             doc_file = await doc.get_file()

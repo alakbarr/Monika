@@ -317,7 +317,7 @@ class MT5BridgeProxy:
             if ipaddress.ip_address(h).is_loopback:
                 return
         except ValueError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         if os.getenv("MT5_RPC_ALLOW_REMOTE", "").strip().lower() in ("1", "true", "yes"):
             return
         if os.getenv("MT5_RPYC_ALLOW_REMOTE", "").strip().lower() in ("1", "true", "yes"):
@@ -405,7 +405,7 @@ class MT5BridgeProxy:
                 if isinstance(err, (tuple, list)) and len(err) >= 2:
                     return (int(err[0]), str(err[1]))
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return self._last_error
 
     def account_info(self) -> Optional[Any]:
@@ -519,7 +519,7 @@ class MT5BridgeProxy:
             try:
                 return getattr(self._bridge_client, name)
             except AttributeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # If client not initialized yet, try initializing and getting attribute
         try:
@@ -622,24 +622,19 @@ class MT5ModuleRegistry:
 
     @classmethod
     def get(cls) -> Optional[Any]:
-        mod = sys.modules.get(__name__)
-        if mod and hasattr(mod, "_active_mt5_module"):
-            return getattr(mod, "_active_mt5_module")
+        if "_active_mt5_module" in globals():
+            return globals()["_active_mt5_module"]
         return cls._module
 
     @classmethod
     def set(cls, module_obj: Any) -> None:
         cls._module = module_obj
-        mod = sys.modules.get(__name__)
-        if mod:
-            setattr(mod, "_active_mt5_module", module_obj)
+        globals()["_active_mt5_module"] = module_obj
 
     @classmethod
     def reset(cls) -> None:
         cls._module = None
-        mod = sys.modules.get(__name__)
-        if mod:
-            setattr(mod, "_active_mt5_module", None)
+        globals()["_active_mt5_module"] = None
 
 
 def get_mt5_module(host: Optional[str] = None, port: Optional[int] = None) -> Any:

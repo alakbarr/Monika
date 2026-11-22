@@ -203,7 +203,7 @@ class FREDDataFetcher:
                     try:
                         await self.session.rollback()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
             self._active_http_session = None
             self._obs_cache.clear()
@@ -223,7 +223,7 @@ class FREDDataFetcher:
                 },
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return {"treasury": treasury_saved, "interest_rates": rate_saved, "macro_metrics": macro_saved}
 
     # ------------------------------------------------------------------
@@ -459,17 +459,17 @@ async def _test():
     async with get_session() as session:
         fetcher = FREDDataFetcher(session, fred_config)
         result = await fetcher.fetch_all()
-        print(f"Saved: {result}")
+        logger.info("Saved: %s", result)
 
         # Verify treasury
         rows = await session.execute(select(TreasuryYield).limit(5))
         for r in rows.scalars().all():
-            print(f"  Treasury {r.tenor}: {r.yield_percent}% ({r.date.date()})")
+            logger.info("  Treasury %s: %s%% (%s)", r.tenor, r.yield_percent, r.date.date())
 
         # Verify interest rates
         rows2 = await session.execute(select(InterestRate).limit(5))
         for r in rows2.scalars().all():
-            print(f"  Rate {r.bank}: {r.rate_percent}% ({r.effective_date.date()})")
+            logger.info("  Rate %s: %s%% (%s)", r.bank, r.rate_percent, r.effective_date.date())
 
 
 if __name__ == "__main__":

@@ -141,7 +141,7 @@ def _atomic_save_workbook(wb: Any, excel_path: Path) -> None:
             try:
                 tmp_path.unlink()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def record_trade_to_workspace(settings: Optional[Dict[str, Any]], trade_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -225,7 +225,7 @@ def record_trade_to_workspace(settings: Optional[Dict[str, Any]], trade_data: Di
                             try:
                                 tmp_path.unlink()
                             except OSError:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                 else:
                     import openpyxl
 

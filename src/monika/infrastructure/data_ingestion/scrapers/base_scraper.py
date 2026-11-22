@@ -177,7 +177,7 @@ def kill_process_tree(pid: Optional[int]) -> bool:
                 try:
                     child.kill()
                 except psutil.NoSuchProcess, psutil.AccessDenied:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             parent.kill()
             psutil.wait_procs(children + [parent], timeout=2)
             killed = True
@@ -186,7 +186,7 @@ def kill_process_tree(pid: Optional[int]) -> bool:
         except Exception as p_err:
             logger.debug(f"psutil process tree kill failed for PID {pid}: {p_err}")
     except ImportError:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     except Exception as e:
         logger.debug(f"psutil unexpected error for PID {pid}: {e}")
 
@@ -301,9 +301,9 @@ class BaseScraper:
                                     if major.isdigit():
                                         return major
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if browser_bin:
             try:
@@ -315,7 +315,7 @@ class BaseScraper:
                         if major.isdigit():
                             return major
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return "131"
 
@@ -342,7 +342,7 @@ class BaseScraper:
                             if proc.ppid() in active_pids:
                                 continue
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     cmdline = pinfo.get("cmdline")
                     if cmdline is None:
                         cmdline = proc.cmdline()
@@ -357,7 +357,7 @@ class BaseScraper:
                 except Exception:
                     continue
         except ImportError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.debug(f"Error checking stale profile processes: {e}")
 
@@ -376,7 +376,7 @@ class BaseScraper:
                         if p.exists():
                             p.unlink(missing_ok=True)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _initialize_browser(self, headless: bool, port: int = 0):
         if ChromiumOptions is None or ChromiumPage is None:
@@ -524,7 +524,7 @@ class BaseScraper:
             ):
                 return True
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return False
 
     def _handle_cloudflare_challenge(self, wait_selector: Optional[str] = None, timeout: int = 40) -> bool:
@@ -661,7 +661,7 @@ class BaseScraper:
                     if pid is None and hasattr(self.page, "_browser"):
                         pid = getattr(self.page._browser, "process_id", None)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             if isinstance(pid, int) and not isinstance(pid, bool):
                 with _PROFILE_LOCKS_GUARD:
@@ -696,5 +696,5 @@ class BaseScraper:
             try:
                 shutil.rmtree(temp_dir, ignore_errors=True)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._temp_profile_dir = None

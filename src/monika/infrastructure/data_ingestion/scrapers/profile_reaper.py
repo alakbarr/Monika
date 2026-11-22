@@ -83,7 +83,7 @@ class BrowserProfileReaper:
                             try:
                                 subdir_bytes += os.path.getsize(os.path.join(root, f))
                             except OSError, PermissionError:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                     paths_to_prune.append((target, subdir_bytes))
                     profile_cache_bytes += subdir_bytes
 

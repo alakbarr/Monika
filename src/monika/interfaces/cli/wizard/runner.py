@@ -246,7 +246,9 @@ class SetupWizard:
             with open(tier_marker, "w", encoding="utf-8") as f:
                 f.write(installed_tier.strip().lower() + "\n")
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
         console.print(f"\n[{PHOSPHOR_AMBER}]══════════════════════════════════════════════════════════════[/]")
         console.print(

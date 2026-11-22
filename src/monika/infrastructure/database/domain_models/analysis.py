@@ -178,7 +178,9 @@ class AssetAnalysis(Base):
                 p = float(data.get("price", 0.0))
                 return p if p > 0 else None
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     @entry_price.setter
@@ -201,7 +203,9 @@ class AssetAnalysis(Base):
             try:
                 ez["price"] = float(value)
             except ValueError, TypeError:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         self.entry_zone = json.dumps(ez)
 
     @property

@@ -238,7 +238,7 @@ HISTORICAL MATCH ATTRIBUTES:
             if rows:
                 return " | ".join(f"[{r['category']}] {r['headline']}" for r in rows)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return ""
 
     async def _search_and_cache_chronicle(self, session: Any, symbol: str, match_dt: datetime) -> str:

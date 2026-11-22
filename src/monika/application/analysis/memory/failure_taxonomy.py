@@ -149,7 +149,7 @@ class FailureClassifier:
         try:
             return FailureCategory(raw)
         except ValueError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         cleaned = raw.replace("_", " ")
         for category, keywords in cls.KEYWORD_MAPPING.items():

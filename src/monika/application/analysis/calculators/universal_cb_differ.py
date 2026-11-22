@@ -123,7 +123,7 @@ class UniversalCentralBankDiffer:
                     if isinstance(parsed, list):
                         return parsed
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             full_text = doc.get("full_text") or doc.get("raw_text") or ""
             if full_text:
                 return full_text.split("\n\n")

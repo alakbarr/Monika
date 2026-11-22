@@ -92,7 +92,7 @@ class PositionToolHandlers:
                                     else price_info.get("ask")
                                 )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if not cur_p and session:
                     try:
@@ -109,7 +109,7 @@ class PositionToolHandlers:
                         if last_bar:
                             cur_p = float(last_bar.close)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if cur_p:
                     cur_p = float(cur_p)

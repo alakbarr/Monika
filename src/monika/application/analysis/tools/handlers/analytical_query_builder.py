@@ -139,7 +139,7 @@ async def handle_run_analytical_query(args: dict, **ctx) -> dict:
                     dt_c = dt_c.replace(tzinfo=timezone.utc)
                 hour_val = f"{dt_c.astimezone(timezone(timedelta(hours=7))).hour:02d}:00 WIB"
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         trades.append(
             {
                 "id": o.id,
@@ -182,7 +182,7 @@ async def handle_run_analytical_query(args: dict, **ctx) -> dict:
                         dt_c = dt_c.replace(tzinfo=timezone.utc)
                     hour_val = f"{dt_c.astimezone(timezone(timedelta(hours=7))).hour:02d}:00 WIB"
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             trades.append(
                 {
                     "id": p.id,

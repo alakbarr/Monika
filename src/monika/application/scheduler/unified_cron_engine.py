@@ -402,7 +402,7 @@ class UnifiedCronEngine:
             if _subagent_depth.get() > 0:
                 raise PermissionError("Subagents are not permitted to register cron jobs.")
         except ImportError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Validate destructive patterns + TerminalGuard hardline blocklist
         from monika.core.security.terminal_guard import is_hardline_blocked_command
@@ -570,7 +570,7 @@ class UnifiedCronEngine:
                 try:
                     self._loop = asyncio.get_running_loop()
                 except RuntimeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             self._is_running = True
             if self._dispatch_executor is None or getattr(self._dispatch_executor, "_shutdown", False):
                 self._dispatch_executor = concurrent.futures.ThreadPoolExecutor(
@@ -607,7 +607,7 @@ class UnifiedCronEngine:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 conn.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def get_nearest_due_time(self) -> Optional[float]:
         """Query the earliest next_run_at timestamp among active, non-pending jobs."""

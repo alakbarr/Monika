@@ -128,7 +128,7 @@ async def run_ws_chat_turn(screen: Any, text: str, transcript: Any, StaticCls: A
             try:
                 screen.query_one("#streaming_output", StaticCls).update(f"[bold cyan]Agent:[/] {accum}▌")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         elif etype == "tool_start":
             tool = escape(str(data.get("tool", "")))
             transcript.write(f"[dim cyan]\\[TOOL] Invoking tool:[/] [white]{tool}[/]")
@@ -162,7 +162,7 @@ async def run_ws_chat_turn(screen: Any, text: str, transcript: Any, StaticCls: A
             try:
                 screen.query_one("#streaming_output", StaticCls).update("")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             full_reply = escape(str(data.get("text") or "".join(response_chunks)))
             transcript.write(f"[bold cyan]Agent:[/] {full_reply}\n")
             break
@@ -170,7 +170,7 @@ async def run_ws_chat_turn(screen: Any, text: str, transcript: Any, StaticCls: A
             try:
                 screen.query_one("#streaming_output", StaticCls).update("")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if etype == "error":
                 transcript.write(f"[bold red]\\[ERROR] Error:[/] {escape(str(data.get('message', 'Unknown error')))}\n")
             else:

@@ -54,7 +54,9 @@ def upgrade() -> None:
                     )
                 )
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 2. Inspect existing unique constraints
         existing_uqs: set[str] = set()
@@ -66,7 +68,9 @@ def upgrade() -> None:
                     if isinstance(uq, dict) and uq.get("name")
                 }
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         if "uq_technical_indicators_record" not in existing_uqs:
             with op.batch_alter_table("technical_indicators") as batch_op:
                 batch_op.create_unique_constraint(
@@ -91,7 +95,9 @@ def downgrade() -> None:
                     if isinstance(uq, dict) and uq.get("name")
                 }
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         if "uq_technical_indicators_record" in existing_uqs:
             with op.batch_alter_table("technical_indicators") as batch_op:
                 batch_op.drop_constraint("uq_technical_indicators_record", type_="unique")

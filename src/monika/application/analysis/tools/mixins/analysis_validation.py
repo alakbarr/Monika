@@ -427,7 +427,7 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                         if atr and 0 < atr < 1000:  # Sanity check
                             values.append(float(atr))
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if values:
                     # Gunakan median, bukan mean, untuk robustness terhadap outlier
@@ -1109,7 +1109,7 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                         elif isinstance(parsed_atr, (int, float)):
                             atr_raw_val = parsed_atr
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 atr_v = (
                     float(atr_raw_val)
                     if atr_raw_val is not None and float(atr_raw_val) > 0

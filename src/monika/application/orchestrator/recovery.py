@@ -84,10 +84,12 @@ class AgentRecoveryMixin:
                     time.sleep(1)
                 return
 
-            print(f"\n[FALLBACK REQUIRED] {prompt_text}")
-            print("1. Approve (Single Cycle)")
-            print("2. Approve (Always / Persistent)")
-            print("3. Reject")
+            sys.stdout.write(
+                f"\n[FALLBACK REQUIRED] {prompt_text}\n"
+                "1. Approve (Single Cycle)\n"
+                "2. Approve (Always / Persistent)\n"
+                "3. Reject\n"
+            )
             sys.stdout.flush()
             if sys.platform == "win32":
                 try:
@@ -112,7 +114,7 @@ class AgentRecoveryMixin:
                                     cli_result["approved"] = False
                                     return
                                 else:
-                                    print("\nPlease select 1, 2, or 3: ", end="")
+                                    sys.stdout.write("\nPlease select 1, 2, or 3: ")
                                     sys.stdout.flush()
                             else:
                                 chars.append(ch)
@@ -120,7 +122,7 @@ class AgentRecoveryMixin:
                             time.sleep(0.1)
                     return
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             import select
 
@@ -147,7 +149,7 @@ class AgentRecoveryMixin:
                         cli_result["approved"] = False
                         return
                     else:
-                        print("Please select 1, 2, or 3: ", end="")
+                        sys.stdout.write("Please select 1, 2, or 3: ")
                         sys.stdout.flush()
                 except Exception:
                     # Hold thread if stdin read fails
@@ -298,7 +300,7 @@ class AgentRecoveryMixin:
                         await asyncio.wait_for(shutdown_ev.wait(), timeout=wait_interval)
                         break
                     except asyncio.TimeoutError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 else:
                     await asyncio.sleep(min(wait_interval, 0.05))
                 elapsed += wait_interval
@@ -317,7 +319,7 @@ class AgentRecoveryMixin:
                             "Position monitoring tetap berjalan; eksekusi baru ditunda."
                         )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 # Unblock position monitors to operate in degraded mode immediately
                 self._recovery_complete.set()
                 logger.warning("[Recovery] Degraded mode active: _recovery_complete event set.")
@@ -583,7 +585,7 @@ class AgentRecoveryMixin:
                             positions = await self.execution_service.mt5.get_open_positions()
                             open_pos_count = len(positions) if positions else 0
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                     await self.telegram_bot.send_notification(
                         f"[SYNC] *Agent Restarted Successfully*\n\n"

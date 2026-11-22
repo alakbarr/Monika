@@ -185,7 +185,7 @@ async def handle_run_strategy_backtest(
             try:
                 end_date = datetime.fromisoformat(str(raw_end)).replace(tzinfo=timezone.utc)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if raw_start:
             try:
@@ -663,7 +663,7 @@ async def handle_trigger_market_scan(
         try:
             brief_data = json.loads(latest_brief.structured_json)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     recommendations = []
     for a in latest_analyses:

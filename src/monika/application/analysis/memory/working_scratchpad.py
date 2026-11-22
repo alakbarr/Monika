@@ -76,7 +76,7 @@ class WorkingScratchpad:
                 try:
                     state[num_field] = float(updates[num_field])
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Textual & structured fields
         if "bias" in updates and updates["bias"]:

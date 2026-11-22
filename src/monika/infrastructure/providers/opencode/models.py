@@ -406,12 +406,16 @@ def compute_cost_telemetry(
         try:
             return True, float(raw_cost), "opencode_zen_balance"
         except TypeError, ValueError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     if raw_cost is not None:
         try:
             return True, float(raw_cost), "opencode_zen_reported"
         except TypeError, ValueError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     est = float(
         cost_usd(model, input_tokens=in_tok, output_tokens=out_tok, cached_tokens=cache_read, provider="opencode")
     )

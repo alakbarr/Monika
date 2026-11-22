@@ -197,7 +197,7 @@ async def cmd_backtest(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             try:
                 equity = float(ctx.args[2])
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     await update.message.reply_text(
         f"[MEMPROSES] *Memulai Point-in-Time Backtest ({days} hari)...*\n\n"

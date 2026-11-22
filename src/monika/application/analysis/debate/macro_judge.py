@@ -87,7 +87,7 @@ async def run_macro_judge(
         if adj_skill:
             adj_skill_text = f"\n\n[AUTHORITATIVE ADJUDICATION SKILL]\n{adj_skill[:3500]}\n"
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     judge_directive = (
         f"{adj_skill_text}\n"

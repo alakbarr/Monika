@@ -150,7 +150,7 @@ class DynamicSubagentPool:
                     if asyncio.iscoroutine(cb):
                         await cb
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             worker = SubagentWorker(spec=effective_spec, client=client, settings=self.settings)
             res = await active_coord.wait_subagent(worker.run()) if active_coord is not None else await worker.run()
@@ -163,7 +163,7 @@ class DynamicSubagentPool:
                     if asyncio.iscoroutine(cb):
                         await cb
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             return res
 

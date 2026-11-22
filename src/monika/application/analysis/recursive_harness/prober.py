@@ -332,7 +332,7 @@ class ScenarioBasedProbeRunner:
                 if isinstance(data, list):
                     return data[:10]
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return []
 
 

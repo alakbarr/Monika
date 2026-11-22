@@ -310,7 +310,9 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
                     if asyncio.iscoroutine(cb):
                         await cb
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
 
         pool = DynamicSubagentPool(
             settings=self.settings,

@@ -47,7 +47,7 @@ class _PollingBotProxy:
             try:
                 self._on_poll_success()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return updates
 
     def __getattr__(self, name: str) -> Any:
@@ -222,7 +222,7 @@ async def run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None:
                 try:
                     await asyncio.wait_for(bot._stop_event.wait(), timeout=backoff)
                 except asyncio.TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 backoff = min(backoff * 1.5, 30.0)
     except asyncio.CancelledError:
         bot_logger.info("Stopping Telegram Bot...")
@@ -252,5 +252,5 @@ async def cleanup_runtime(bot: Any, bot_logger: logging.Logger) -> None:
         try:
             await bot._outbound_worker_task
         except asyncio.CancelledError, Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     await cleanup_app_resources(bot, bot_logger)

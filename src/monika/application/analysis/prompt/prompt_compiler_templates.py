@@ -237,7 +237,9 @@ def _safe_positive_float(value: Any, fallback: float) -> float:
         if parsed > 0.0:
             return parsed
     except TypeError, ValueError:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return fallback
 
 
@@ -247,7 +249,9 @@ def _safe_positive_int(value: Any, fallback: int) -> int:
         if parsed > 0:
             return parsed
     except TypeError, ValueError:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return fallback
 
 

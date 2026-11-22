@@ -56,7 +56,7 @@ def _parse_timestamp(ts: Union[datetime, str, int, float]) -> datetime:
                 return dt.replace(tzinfo=timezone.utc)
             return dt.astimezone(timezone.utc)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     raise ValueError(f"Cannot parse timestamp: {ts}")
 
 

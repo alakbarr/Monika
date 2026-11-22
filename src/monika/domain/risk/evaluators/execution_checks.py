@@ -167,7 +167,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                             clear_manual_cfg = True
                             continue
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 reason = val.split(":", 1)[1] if ":" in val else f"kill switch active ({key})"
                 return False, f"Trading is blocked by {key}: {reason}"
 

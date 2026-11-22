@@ -83,7 +83,7 @@ class BatchOrchestratorMixin(_RunnerMixinBase):
 
             emit_analysis_event("analysis_step_start", {"step": "prefetch_data", "symbols": targets})
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Ambil nilai confidence dari brief Tahap 1 untuk menyesuaikan agresivitas Tahap 2
         stage1_confidence = 0.50
@@ -184,7 +184,7 @@ class BatchOrchestratorMixin(_RunnerMixinBase):
                     },
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             return results
 

@@ -511,7 +511,7 @@ class Stage1DataBundler:
                                         if s_clean not in retail_sentiment_map and isinstance(r_info, dict):
                                             retail_sentiment_map[s_clean] = r_info
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
             except Exception as ret_cfg_err:
                 logger.debug(f"Prefetch retail sentiment query non-fatal: {ret_cfg_err}")
 
@@ -723,5 +723,5 @@ class Stage1DataBundler:
                     compressor = compressor_cls(self.settings)
                     return compressor.compress_stage1_bundle(compressed, max_tokens=6000)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return json.dumps(compressed, default=str)

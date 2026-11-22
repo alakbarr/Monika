@@ -70,7 +70,9 @@ class FileLockGuard:
                         os.lseek(self._fd, 0, os.SEEK_SET)
                         msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
                     except OSError:
-                        pass
+                        import logging as _logging
+
+                        _logging.getLogger("monika.suppressed").debug("suppressed")
                 else:
                     import fcntl
 
@@ -83,7 +85,9 @@ class FileLockGuard:
                         else:
                             fcntl.flock(self._fd, fcntl.LOCK_UN)
                     except OSError:
-                        pass
+                        import logging as _logging
+
+                        _logging.getLogger("monika.suppressed").debug("suppressed")
             finally:
                 try:
                     os.close(self._fd)

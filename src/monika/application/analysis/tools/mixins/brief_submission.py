@@ -220,7 +220,7 @@ def cap_empirical_priced_in_scores(
                     )
                 scores[sym] = capped
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     return scores
 
 
@@ -510,7 +510,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                         if cand > 0:
                             candidate_prices.append(cand)
                     except ValueError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 # Case 2: Extract prices anchored by explicit price triggers or dollar signs
                 if not candidate_prices:
@@ -727,7 +727,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                         f"output indicates trend_5d='{real_trend}'. Re-verify get_dxy() output before resubmission."
                     )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             real_vix = await self.execute("get_vix", {"force_refresh": True})
             if not real_vix.get("error"):
@@ -743,9 +743,9 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                                 f"close={real_close}. Re-verify reading from get_vix()."
                             )
                     except TypeError, ValueError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             if kdp.get("fedwatch_dominant_pct") is not None:
                 real_fw = await self.execute("get_fedwatch_probabilities", {"force_refresh": True})
@@ -779,7 +779,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                         if fed_dom is not None:
                             all_meeting_dominant_probs.append(float(fed_dom))
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                     if all_meeting_dominant_probs:
                         claimed = float(kdp.get("fedwatch_dominant_pct"))
@@ -791,7 +791,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                                 f"but nearest verified empirical probability terdekat={closest_prob}%. Re-verify get_fedwatch_probabilities() output."
                             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             if kdp.get("fedwatch_repricing_delta_pct") is not None:
                 real_fw_comp = await self.execute(
@@ -804,7 +804,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                         try:
                             all_deltas.append(float(d_val))
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     for k in ("deltas", "deltas_pct", "prior_1d", "prior_1w", "prior_1m"):
                         val_dict = c.get(k)
                         if isinstance(val_dict, dict):
@@ -812,7 +812,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                                 try:
                                     all_deltas.append(float(v))
                                 except Exception:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
                         elif isinstance(val_dict, (int, float)):
                             all_deltas.append(float(val_dict))
 
@@ -826,7 +826,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                                 try:
                                     all_deltas.append(float(v))
                                 except Exception:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
                         elif isinstance(val_dict, (int, float)):
                             all_deltas.append(float(val_dict))
 
@@ -838,7 +838,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                             f"DATA_MISMATCH: Claimed fedwatch_repricing_delta_pct={claimed_delta}%, but nearest empirical delta={min(all_deltas, key=lambda d: abs(claimed_delta - d))}%. Re-verify output from fedwatch.comparisons."
                         )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             tol_yield_bp = (
                 self.settings.get("data_quality", {}).get("key_data_tolerance", {}).get("treasury_10y_yield_bp", 15.0)
@@ -855,7 +855,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                             f"Re-verify reading from get_treasury_yields()."
                         )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             tol_cot_pct = self.settings.get("data_quality", {}).get("key_data_tolerance", {}).get("cot_leveraged_pct")
             if tol_cot_pct is not None and kdp.get("cot_leveraged_long_pct") is not None:
@@ -893,7 +893,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                                 f"but latest COT report for {target_code} shows {actual_long_pct:.1f}% (diff > tolerance {tol_cot_pct}%)."
                             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return errors
 
     async def _cross_check_all_currencies_priced_in(self, inp: dict) -> list[str]:
@@ -912,7 +912,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                     (v.get("probability", 0) for v in probs.values() if isinstance(v, dict)), default=None
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if fedwatch_res.get("comparisons"):
                 try:
                     c0 = fedwatch_res["comparisons"][0]
@@ -921,7 +921,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                         max_k = max(deltas.keys(), key=lambda k: abs(deltas[k]))
                         fedwatch_delta = deltas[max_k]
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         CURRENCY_COT_MAP = {"EUR": "099741", "GBP": "096742", "JPY": "097741", "AUD": "232741", "XAU": "088691"}
         CURRENCY_PROXY_SYMBOL = {"EUR": "EURUSD", "GBP": "GBPUSD", "JPY": "USDJPY", "AUD": "AUDUSD", "XAU": "XAUUSD"}
@@ -1417,7 +1417,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                         pb = _json.loads(prev.structured_json).get("currency_bias", {}).get(currency, "neutral")
                         history.append(pb)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 # FIX (P1): Flip-Flop Bias Detector
                 if len(history) >= 2:
@@ -1466,7 +1466,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
             try:
                 await self.session.rollback()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             logger.debug(f"Anti-anchoring streak check failed (non-fatal): {e}")
 
         return {

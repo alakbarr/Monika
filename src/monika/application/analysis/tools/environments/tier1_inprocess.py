@@ -87,7 +87,9 @@ class Tier1InProcessEnvironment(BaseExecutionEnvironment):
             self._safe_globals["np"] = np
             self._safe_globals["numpy"] = np
         except ImportError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             import pandas as pd
@@ -95,7 +97,9 @@ class Tier1InProcessEnvironment(BaseExecutionEnvironment):
             self._safe_globals["pd"] = pd
             self._safe_globals["pandas"] = pd
         except ImportError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     def is_available(self) -> bool:
         return True

@@ -64,7 +64,7 @@ async def resolve_and_repair_levels(
                 if isinstance(ez, dict):
                     entry_p = _safe_num(ez.get("price"))
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if entry_p <= 0.0:
             entry_p = _safe_num(getattr(ana, "price_at_analysis", None))
 
@@ -79,7 +79,7 @@ async def resolve_and_repair_levels(
             if isinstance(info, dict):
                 entry_p = _safe_num(info.get("ask" if dec_u == "BUY" else "bid") or info.get("price"))
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if entry_p <= 0.0:
         try:
@@ -96,7 +96,7 @@ async def resolve_and_repair_levels(
             if bar_close and float(bar_close) > 0.0:
                 entry_p = float(bar_close)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if entry_p > 0.0:
         r["entry_price"] = entry_p
@@ -174,7 +174,7 @@ async def resolve_and_repair_levels(
                     if isinstance(inds, dict):
                         atr_val = _safe_num(inds.get("atr_14") or inds.get("atr") or inds.get("ATR"))
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             if atr_val <= 0.0 and session is not None:
                 try:
                     bars = (
@@ -196,7 +196,7 @@ async def resolve_and_repair_levels(
                         if tr_list:
                             atr_val = sum(tr_list) / len(tr_list)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             if atr_val <= 0.0:
                 allow_synthetic = False

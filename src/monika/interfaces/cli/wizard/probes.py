@@ -65,7 +65,7 @@ def detect_mt5_path() -> Optional[str]:
                     if os.path.exists(cand):
                         return cand
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return None
 
 

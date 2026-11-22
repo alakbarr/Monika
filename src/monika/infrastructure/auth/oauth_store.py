@@ -48,7 +48,7 @@ def _get_lock_file_path(name: str) -> Path:
         try:
             os.chmod(lock_dir, 0o700)
         except OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return lock_dir / f"{safe_name}.lock"
 
 
@@ -84,7 +84,7 @@ def _release_file_lock(fh: Any) -> None:
 
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
     except OSError:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 @contextmanager

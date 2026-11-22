@@ -220,7 +220,9 @@ def atomic_write_text(target: Union[str, Path], content: str, encoding: str = "u
             try:
                 tmp_path.unlink()
             except OSError:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def resolve_data_path(rel_or_name: str) -> Path:

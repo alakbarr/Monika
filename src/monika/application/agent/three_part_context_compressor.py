@@ -273,7 +273,7 @@ class ThreePartContextCompressor:
 
                 compacted_messages = merge_same_role_messages(compacted_messages)
             except ImportError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             new_tokens = self.estimate_tokens(compacted_messages)
             logger.info(
                 f"[ThreePartContextCompressor] Compaction complete: {total_msgs} -> {len(compacted_messages)} messages, "

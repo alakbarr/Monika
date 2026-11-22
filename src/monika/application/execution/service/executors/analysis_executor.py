@@ -237,4 +237,4 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
             if result.elapsed_ms > 0:
                 metrics.record_histogram("execution_latency_ms", float(result.elapsed_ms))
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")

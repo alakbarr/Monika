@@ -92,7 +92,7 @@ class SystemAgentLoop:
                         f" Memulai analisis ad-hoc paralel untuk {len(cleaned_symbols)} instrumen: *{', '.join(cleaned_symbols)}*..."
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             results: Dict[str, Any] = {}
             summaries: List[str] = []
@@ -195,7 +195,7 @@ class SystemAgentLoop:
                         f"[LAPORAN] Menjalankan pipeline multi-agent (Teknikal, Makro, Sentimen & Debat) untuk *{sym_clean}*..."
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             async with asyncio.timeout(300.0):
                 final_state = await graph.ainvoke(initial_state, config=config)
@@ -261,7 +261,7 @@ class SystemAgentLoop:
                     if risk_dist > 0:
                         rr_ratio = round(reward_dist / risk_dist, 2)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             # Susun teks ringkasan eksekutif
             formatted_text = self._build_executive_summary(

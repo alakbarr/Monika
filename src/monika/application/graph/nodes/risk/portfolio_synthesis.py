@@ -86,7 +86,7 @@ async def ai_portfolio_synthesis(
                         f"{'MULTIPLYING RISK' if aligned else 'HEDGING'}"
                     )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     advisory_weights: Dict[str, float] = {}
     advisory_hrp_weights: Dict[str, float] = {}

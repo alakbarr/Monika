@@ -75,9 +75,9 @@ def acquire_cli_session_lock(session_id: str) -> Optional[int]:
                         if proc.is_running() and "python" in proc.name().lower():
                             return existing_pid
                     except psutil.NoSuchProcess, psutil.AccessDenied:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         lock_file.parent.mkdir(parents=True, exist_ok=True)
@@ -90,7 +90,7 @@ def acquire_cli_session_lock(session_id: str) -> Optional[int]:
                     if c == str(current_pid):
                         lock_file.unlink(missing_ok=True)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         atexit.register(_cleanup)
         return None
@@ -110,7 +110,7 @@ def release_cli_session_lock(session_id: str) -> None:
             if c == str(os.getpid()):
                 lock_file.unlink(missing_ok=True)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 class ChatReplSession:
@@ -173,13 +173,13 @@ class ChatReplSession:
                     self._background_tasks.add(task)
                     task.add_done_callback(self._background_tasks.discard)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if self.local_agent and hasattr(self.local_agent, "interrupt"):
             try:
                 self.local_agent.interrupt("Turn interrupted by CLI operator.")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Cancel active turn task
         if self.current_turn_task and not self.current_turn_task.done():
@@ -412,14 +412,14 @@ class ChatReplSession:
             try:
                 await self.ws.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         self.ws = None
 
         if self.http_session and not self.http_session.closed:
             try:
                 await self.http_session.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         self.http_session = None
 
         # Release session lockfile

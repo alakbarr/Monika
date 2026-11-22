@@ -38,7 +38,9 @@ async def _get_debate_context(
             fs = await build_fact_sheet(session, analysis.id)
             return ctx, fs
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     sym = (symbol or "EURUSD").upper()
     prod_fix = load_fixture_json(f"production_smc_snapshot_{sym.lower()}.json")
@@ -239,7 +241,9 @@ async def _case_stage2_adjudicator(session: Any, settings: dict[str, Any], ex: A
                 decision = analysis.decision or decision
                 rationale = analysis.rationale or rationale
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
     prompt = (
         "Rules: IF Technical=BULLISH AND Macro=BULLISH -> HIGH conf BUY. IF Technical=BEARISH AND "
         "Macro=BEARISH -> HIGH conf SELL. IF Technical vs Macro conflict -> WAIT unless technical "

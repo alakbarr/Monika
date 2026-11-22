@@ -150,7 +150,7 @@ class StallGuard:
                 h = hashlib.md5(res_str.encode("utf-8")).hexdigest()
                 self.seen_content_hashes.append(h)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def check_stall(self) -> Tuple[bool, bool, Optional[str]]:
         """

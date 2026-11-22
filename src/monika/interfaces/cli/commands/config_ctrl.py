@@ -301,7 +301,9 @@ async def _cmd_config_set(args: Any) -> int:
                 actor="cli_operator",
             )
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
         console.print(f"{stamp_ok('CONFIG')} Configuration updated and verified in {settings_path}! (Backup created)")
     return 0

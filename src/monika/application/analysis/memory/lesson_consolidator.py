@@ -399,7 +399,7 @@ async def promote_lesson_to_playbook(content: str) -> None:
 
         invalidate_cache()
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 async def auto_promote_high_confidence_rules(session, settings: Optional[Dict[str, Any]] = None) -> List[int]:

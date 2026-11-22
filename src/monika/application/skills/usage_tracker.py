@@ -60,7 +60,7 @@ def _usage_file_lock(usage_file: Path) -> Iterator[None]:
 
                             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 fh.close()
 
 

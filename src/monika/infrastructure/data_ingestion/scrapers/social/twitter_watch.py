@@ -43,7 +43,7 @@ class TwitterWatchScraper(BaseScraper):
                 with open(self.quarantined_file, "r", encoding="utf-8") as f:
                     return json.load(f)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return []
 
     def _mark_quarantined(self, session_file: str):
@@ -82,12 +82,12 @@ class TwitterWatchScraper(BaseScraper):
                             "Twitter-sourced news will be missing from analysis."
                         )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if running_loop and running_loop.is_running():
                     running_loop.create_task(_alert())
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return None
 
         rotation_state = {"available": active.copy(), "used": []}
@@ -99,7 +99,7 @@ class TwitterWatchScraper(BaseScraper):
                     rotation_state["available"] = [s for s in saved.get("available", []) if s in active]
                     rotation_state["used"] = [s for s in saved.get("used", []) if s in active]
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if not rotation_state["available"]:
             logger.info("Session pool rotation complete. Resetting pool.")
@@ -196,7 +196,7 @@ class TwitterWatchScraper(BaseScraper):
                 page_obj.set.cookies({"name": "lang", "value": "en", "domain": ".x.com", "path": "/"})
                 page_obj.set.cookies({"name": "lang", "value": "en", "domain": "x.com", "path": "/"})
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             logger.info(f"Navigating to {target_url}")
             page_obj.get(target_url)

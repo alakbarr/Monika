@@ -136,7 +136,7 @@ def repair_tool_name(raw_name: str) -> str:
             logger.info(f"Registry resolved tool alias: '{clean}' -> '{canonical}'")
             return canonical
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return clean
 
@@ -236,7 +236,7 @@ def repair_tool_arguments(args: Any) -> Dict[str, Any]:
             return parsed
         return parsed
     except json.JSONDecodeError:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Repair common LLM syntax defects:
     # 1. Trailing commas before closing braces/brackets
@@ -512,7 +512,7 @@ def coerce_tool_arguments(
                     if f.is_integer():
                         args[key] = _clamp_integer_score_field(key, int(f))
                 except ValueError, TypeError, OverflowError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             elif isinstance(val, str):
                 s = val.strip()
                 try:
@@ -520,7 +520,7 @@ def coerce_tool_arguments(
                     if f.is_integer():
                         args[key] = _clamp_integer_score_field(key, int(f))
                 except ValueError, TypeError, OverflowError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         elif "number" in expected_types:
             if isinstance(val, bool):
                 pass
@@ -529,7 +529,7 @@ def coerce_tool_arguments(
                 try:
                     args[key] = float(s)
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         elif "boolean" in expected_types:
             if isinstance(val, str):
                 s = val.strip().lower()
@@ -579,7 +579,7 @@ def coerce_tool_arguments(
                     try:
                         parsed_obj = json.loads(s)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if not parsed_obj:
                     if key == "reevaluation_trigger":

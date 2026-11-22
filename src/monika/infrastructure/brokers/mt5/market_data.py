@@ -544,7 +544,9 @@ class MT5MarketDataMixin(MT5MixinBase):
 
                         await _safe_expunge_all(session)
                     except Exception:
-                        pass
+                        import logging as _logging
+
+                        _logging.getLogger("monika.suppressed").debug("suppressed")
                     results[key] = 0
         total_bars = sum(results.values())
         logger.info(f"OHLCV data sync complete: {len(results)} pairs ({total_bars} bars saved/updated)")
@@ -828,7 +830,9 @@ class MT5MarketDataMixin(MT5MixinBase):
                                                 if not inspect.iscoroutinefunction(s.handler):
                                                     s.handler(evt)
                                         except Exception:
-                                            pass
+                                            import logging as _logging
+
+                                            _logging.getLogger("monika.suppressed").debug("suppressed")
                         except Exception as sym_err:
                             logger.debug(f"[MT5TickPoller] Error processing tick for {symbol}: {sym_err}")
             except Exception as loop_err:

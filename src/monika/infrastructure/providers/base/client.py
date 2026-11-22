@@ -81,7 +81,7 @@ class BaseLLMClient(LlmPort, ABC):
                     try:
                         setattr(underlying, attr, api_key)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
     @staticmethod
     def _infer_subsystem(task_role: Optional[str], task_name: Optional[str]) -> str:
@@ -308,7 +308,7 @@ class BaseLLMClient(LlmPort, ABC):
             if has_varkw or "task_role" in sig_params:
                 init_kwargs["task_role"] = task_role
         except TypeError, ValueError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return factory(**init_kwargs)
 
     async def run_agent(

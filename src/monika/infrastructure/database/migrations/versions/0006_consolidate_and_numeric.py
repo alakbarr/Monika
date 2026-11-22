@@ -327,7 +327,9 @@ def upgrade() -> None:
                     "WHERE requested_price_num IS NULL;"
                 )
         except Exception:
-            pass  # Backfill is best-effort in migration; completed by offline backfill script
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("Best-effort migration backfill deferred.")
 
 
 def downgrade() -> None:

@@ -70,7 +70,7 @@ class VerifiersMixin:
                         )
                     )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         MAX_BRIEF_AGE_FOR_STAGE2 = float(
             self.settings.get("data_quality", {}).get("max_stage2_brief_age_hours")

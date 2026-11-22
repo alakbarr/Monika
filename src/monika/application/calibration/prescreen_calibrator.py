@@ -102,7 +102,7 @@ async def compute_prescreen_skip_quality(session) -> dict:
                 if price_row and price_row > 0:
                     return (atr_val / price_row) * 100
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Fallback: compute empirical ATR from recent 14 H4 OHLCV bars
         try:
@@ -125,7 +125,7 @@ async def compute_prescreen_skip_quality(session) -> dict:
                 if ref_close > 0:
                     return (avg_range / ref_close) * 100
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         return 0.5
 

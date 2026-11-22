@@ -121,7 +121,7 @@ async def cmd_monte_carlo(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
         try:
             sims = int(args[1])
         except ValueError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     from monika.application.analysis.tools.handlers.trade_intel import handle_run_monte_carlo_simulation
 

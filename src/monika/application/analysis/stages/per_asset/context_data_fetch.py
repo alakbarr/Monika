@@ -195,7 +195,7 @@ async def _context_data_fetch__compute_final_threshold_note(
             if key.startswith(symbol + "_"):
                 note += f"\n\n[STOP] SYSTEMATIC BIAS DETECTED: {data['recommendation']} (Win rate: {data['win_rate']}% over {data['trades']} trades)."
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     note += (
         f"\n\n[PERINGATAN] MANDATORY THRESHOLD: "
@@ -325,7 +325,7 @@ async def _context_data_fetch__get_performance_context(self: "ContextBuilderMixi
                     )
                     scale_pct = int((1.0 - cfg_scale) * 100)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 lines.append("")
                 lines.append(f"[STOP] CONSECUTIVE LOSS ALERT: Last {consecutive_losses} {symbol} trades all hit SL.")
                 lines.append(f"• Automatic Risk Mitigation: Position sizing scaled down by -{scale_pct}%.")

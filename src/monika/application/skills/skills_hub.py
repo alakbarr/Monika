@@ -239,7 +239,7 @@ class SkillsHub:
             if isinstance(meta, dict):
                 return meta, body
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         meta = {}
         for line in raw_yaml.splitlines():

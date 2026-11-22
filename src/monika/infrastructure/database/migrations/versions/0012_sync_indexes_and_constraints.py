@@ -75,7 +75,9 @@ def upgrade() -> None:
                         try:
                             batch_op.drop_constraint(old_fk, type_="foreignkey")
                         except Exception:
-                            pass
+                            import logging as _logging
+
+                            _logging.getLogger("monika.suppressed").debug("suppressed")
                 batch_op.create_foreign_key(
                     "fk_asm_session_id",
                     "agent_sessions",
@@ -98,7 +100,9 @@ def upgrade() -> None:
                         try:
                             batch_op.drop_constraint(old_fk, type_="foreignkey")
                         except Exception:
-                            pass
+                            import logging as _logging
+
+                            _logging.getLogger("monika.suppressed").debug("suppressed")
                 batch_op.create_foreign_key(
                     "fk_dr_position_id",
                     "positions",

@@ -71,7 +71,7 @@ class TradeAuditLogger:
                         ov_dict["initial_sl"] = float(raw_sl)
                         eff_trailing_override = json.dumps(ov_dict)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             pos = Position(
                 order_id=order_id,
                 analysis_id=analysis.id,
@@ -144,7 +144,7 @@ class TradeAuditLogger:
             try:
                 await session.rollback()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if not auto_commit:
                 raise
             return None

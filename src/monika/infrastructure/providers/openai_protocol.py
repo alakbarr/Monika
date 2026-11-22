@@ -63,7 +63,7 @@ def _extract_message_text(choice) -> str:
                     if val is not None and str(val).strip():
                         return str(val)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     return ""
 

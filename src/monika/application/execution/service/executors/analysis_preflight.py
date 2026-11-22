@@ -1152,7 +1152,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                     )
                     eff_min_conf = int(u_thresh)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             scorecard_ok, scorecard_reason = evaluate_analysis_scorecard(
                 decision_source=decision_source,
                 quant_scorecard=extract_quant_scorecard(analysis),
@@ -1298,7 +1298,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                 try:
                     adv = json.loads(cached_adv.value)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             if not adv:
                 from monika.application.analysis.validators.adversarial_check import run_adversarial_check
 
@@ -1333,7 +1333,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                         f"[PERINGATAN] Adversarial Check Blocked Trade — {symbol}\n{adv.get('strongest_counter_argument', '')[:200]}"
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 elapsed = int((clock.now() - start).total_seconds() * 1000)
                 return ExecutionResult(
                     symbol=symbol,

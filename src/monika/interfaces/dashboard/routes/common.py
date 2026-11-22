@@ -140,7 +140,7 @@ try:
 
     register_event_listener(broadcast_live_event)
 except Exception:
-    pass
+    logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 class TriggerCycleRequest(BaseModel):
@@ -291,7 +291,7 @@ def _get_settings_path() -> str:
                     if os.path.exists(cand_cfg):
                         return os.path.abspath(cand_cfg)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     candidates = [
         os.getenv("SETTINGS_PATH"),

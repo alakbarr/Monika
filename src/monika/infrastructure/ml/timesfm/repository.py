@@ -105,7 +105,7 @@ async def get_baseline_atr(
             if isinstance(data, dict):
                 return float(data.get("atr", data.get("value", 0.0)))
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return 0.0
 
 

@@ -195,12 +195,12 @@ class _SpecialistPipelineHelpersMixin:
             try:
                 factors = json.loads(analysis.confluence_factors_json) if analysis.confluence_factors_json else []
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             entry_zone = {}
             try:
                 entry_zone = json.loads(analysis.entry_zone) if analysis.entry_zone else {}
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             entry_px = entry_zone.get("price") or analysis.price_at_analysis
             rr = None
             if entry_px and analysis.stop_loss and analysis.take_profit:

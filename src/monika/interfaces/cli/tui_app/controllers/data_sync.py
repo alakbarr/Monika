@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 import time
 from typing import Any, Dict
@@ -43,7 +43,7 @@ class TuiDataSyncController:
             if not loop.is_closed():
                 self.app._track_task(asyncio.create_task(self.refresh_data()))
         except RuntimeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def refresh_data(self) -> None:
         if self.app._refresh_lock.locked():
@@ -179,7 +179,11 @@ class TuiDataSyncController:
             if not self.app.state_store.record_activity_id(act_id):
                 continue
             ts_str = act.get("timestamp", "")
-            ts_fmt = ts_str.split("T")[1][:8] if (ts_str and "T" in ts_str) else datetime.now().strftime("%H:%M:%S")
+            ts_fmt = (
+                ts_str.split("T")[1][:8]
+                if (ts_str and "T" in ts_str)
+                else datetime.now(timezone.utc).strftime("%H:%M:%S")
+            )
             cat = str(act.get("category", "system")).lower()
             desc = rich_escape_brackets(str(act.get("description") or act.get("message") or ""))
             actor = rich_escape_brackets(str(act.get("actor", "agent")))
@@ -212,7 +216,7 @@ class TuiDataSyncController:
                 self.app._context_max = int(ctx_summary["max_context_window"])
                 self.app._cache_hit_rate = float(ctx_summary["cache_hit_rate"])
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         self.app._budget_tier = (
             "T3 (CRIT 20%)"
             if self.app._cost_usd > 5.0
@@ -270,4 +274,4 @@ class TuiDataSyncController:
                 terminal_width=getattr(self.app, "terminal_width", 100),
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")

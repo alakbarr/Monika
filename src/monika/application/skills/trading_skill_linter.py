@@ -235,7 +235,7 @@ if __name__ == "__main__":
         file_path = Path(args.file)
         issues = linter.lint_file(file_path)
         for issue in issues:
-            print(issue)
+            sys.stdout.write(f"{issue}\n")
             if issue.severity == "ERROR":
                 has_errors = True
     else:
@@ -243,12 +243,12 @@ if __name__ == "__main__":
         for key, issues in results.items():
             if "/" in key or not key.endswith(".md"):
                 for issue in issues:
-                    print(issue)
+                    sys.stdout.write(f"{issue}\n")
                     if issue.severity == "ERROR":
                         has_errors = True
 
     if has_errors:
         sys.exit(1)
     else:
-        print("[SUCCESS] All skills pass quality linting.")
+        sys.stdout.write("[SUCCESS] All skills pass quality linting.\n")
         sys.exit(0)

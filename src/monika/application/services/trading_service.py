@@ -319,7 +319,7 @@ class TradingService:
                         if math.isfinite(cfg_lev_f) and cfg_lev_f > 0:
                             leverage_val = Decimal(str(cfg_lev_f))
                     except TypeError, ValueError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         if leverage_val is None:
             spec_lev = getattr(spec, "leverage", None)
             if spec_lev is not None and float(spec_lev) > 0:
@@ -878,7 +878,7 @@ class TradingService:
                         try:
                             realized_pnl = float(res["pnl"])
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                 elif res is False:
                     logger.error(f"[TradingService] Failed to close live position {ticket}: broker returned False")
                     return False
@@ -1039,7 +1039,7 @@ class TradingService:
                             try:
                                 realized_pnl = float(res["pnl"])
                             except ValueError, TypeError:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                     elif res is False:
                         failed_count += 1
                         continue

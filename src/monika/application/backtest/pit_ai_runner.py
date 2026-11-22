@@ -155,7 +155,7 @@ async def _pit_ai_runner__run_ai_confluence_step(
             if regime_data.get("regime") == "VOLATILE_CHOP" or regime_data.get("volatility_chop", {}).get("chop_block"):
                 continue
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if confluence_score < req_threshold:
             continue

@@ -131,7 +131,7 @@ class GeneralToolPruner:
                     if len(ultra_compact) <= max_chars:
                         return ultra_compact
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Safe valid JSON envelope fallback
         fallback_payload = {
@@ -238,7 +238,7 @@ class GeneralToolPruner:
                 parsed = json.loads(text_str)
                 return cls.prune_json(parsed, max_chars=max_chars, tool_name=tool_name)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if any(k in t_lower for k in ("read", "view", "source", "inspect", "file")):
             return cls.truncate_head(text_str, max_chars=max_chars, tool_name=tool_name)

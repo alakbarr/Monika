@@ -403,7 +403,7 @@ class EventBus:
             try:
                 target_loop = asyncio.get_running_loop()
             except RuntimeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if target_loop and target_loop.is_running():
             return asyncio.run_coroutine_threadsafe(self.publish(event), target_loop)
         else:
@@ -540,7 +540,7 @@ class EventBus:
                         f"[EventBus] Queue '{queue_name}' full, dropped oldest event (backpressure=drop_oldest)."
                     )
                 except asyncio.QueueEmpty:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             try:
                 queue.put_nowait(event)
                 stats["queued_count"] += 1

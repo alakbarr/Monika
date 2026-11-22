@@ -42,7 +42,7 @@ def _get_git_info(repo_dir: str) -> dict[str, Any]:
         ).strip()
         info["commit_hash"] = commit
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         branch = subprocess.check_output(
@@ -54,7 +54,7 @@ def _get_git_info(repo_dir: str) -> dict[str, Any]:
         ).strip()
         info["branch"] = branch
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         status = subprocess.check_output(
@@ -66,7 +66,7 @@ def _get_git_info(repo_dir: str) -> dict[str, Any]:
         ).strip()
         info["is_dirty"] = len(status) > 0
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return info
 

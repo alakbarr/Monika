@@ -198,7 +198,7 @@ def _deserialize_value(obj: Any) -> Any:
                     np_dtype = [(str(name), str(fmt)) for name, fmt in dtype_spec]
                     return np.empty(0, dtype=np_dtype)
             except ImportError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return [SimpleNamespace(**rec) for rec in records]
         return {k: _deserialize_value(v) for k, v in obj.items()}
     return obj
@@ -359,7 +359,7 @@ class MT5AuthenticatedRpcClient:
             try:
                 sock.close()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             raise
 
     def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
@@ -387,7 +387,7 @@ class MT5AuthenticatedRpcClient:
                 try:
                     self._sock.close()
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 self._sock = None
 
     def __getattr__(self, name: str) -> Any:
@@ -413,7 +413,7 @@ def main() -> int:
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     finally:
         srv.server_close()
     return 0

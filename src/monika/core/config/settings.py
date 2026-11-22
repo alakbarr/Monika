@@ -34,7 +34,7 @@ def resolve_config_path() -> str:
                         active_profile_path = str(cand_cfg)
                         break
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     if active_profile_path and os.path.isfile(active_profile_path):
         return active_profile_path
@@ -159,7 +159,7 @@ def save_lkg_good_backup(path: str, raw_content: str | None = None) -> None:
                 try:
                     os.remove(tmp_path)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 _write_lkg_good_backup = save_lkg_good_backup
@@ -385,7 +385,7 @@ def load_settings(
                     shutil.copy2(path, corrupt_path)
                     logger.warning(f"Corrupt configuration archived to {corrupt_path}")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if os.path.exists(good_backup_path):
                 logger.warning(f"Recovering from last-known-good disk backup: {good_backup_path}")
                 with open(good_backup_path, encoding="utf-8") as gf:
@@ -718,7 +718,7 @@ def get_installation_tier(settings_or_path: Union[dict[str, Any], str, None] = N
             if val is not None and str(val).strip().lower() in ("trial", "full", "unconfigured"):
                 return str(val).strip().lower()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     env_tier = os.getenv("MONIKA_TIER")
     if env_tier and env_tier.strip().lower() in ("trial", "full", "unconfigured"):
@@ -741,7 +741,7 @@ def get_installation_tier(settings_or_path: Union[dict[str, Any], str, None] = N
                 if t in ("trial", "full", "unconfigured"):
                     return t
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         cfg = load_settings()
@@ -749,6 +749,6 @@ def get_installation_tier(settings_or_path: Union[dict[str, Any], str, None] = N
         if val is not None and str(val).strip().lower() in ("trial", "full", "unconfigured"):
             return str(val).strip().lower()
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return "trial"

@@ -98,7 +98,7 @@ class BriefContaminationGuard:
                         if isinstance(b_data, dict):
                             parsed_biases.append(b_data.get("currency_bias", {}))
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
             if len(parsed_biases) < min_consecutive_cycles:
                 return {}

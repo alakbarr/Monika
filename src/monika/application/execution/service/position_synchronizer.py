@@ -106,7 +106,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                 acct = await self.mt5.get_account_info()
                                 equity = acct.get("equity") if acct else None
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                             if hasattr(self, "gate") and self.gate:
                                 await self.gate.update_risk_state(session, pnl_delta=pos.pnl, equity=equity)
                         except Exception as e:
@@ -263,7 +263,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                 f"Manual verification required immediately!"
                             )
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                 except Exception as e:
                     logger.debug(f"EA heartbeat check in sync failed (non-fatal): {e}")
 
@@ -759,7 +759,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         pos_res = await session.execute(select(Position).where(Position.mt5_ticket == ticket))
                         existing_pos = pos_res.scalar_one_or_none() if hasattr(pos_res, "scalar_one_or_none") else None
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                     if not existing_pos:
                         order_sl = getattr(order, "stop_loss_price", None) or getattr(order, "sl", None)
@@ -774,7 +774,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                     order_sl = order_sl or params.get("sl") or params.get("stop_loss")
                                     order_tp = order_tp or params.get("tp") or params.get("take_profit")
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
 
                         pos = Position(
                             order_id=order.id,
@@ -796,7 +796,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         try:
                             await session.flush()
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                         logger.info(
                             f"[Recovery] Created and persisted Position record for ticket={ticket}, order={order.client_order_id}"
                         )
@@ -811,7 +811,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                             f"Status order disinkronkan ke FILLED."
                         )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 else:
                     # Check if found as pending order at broker (e.g. LIMIT/STOP order)
                     matched_pending = None
@@ -856,7 +856,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                 f"Tidak ditemukan di broker. Diberi status INTERRUPTED (tidak di-re-execute)."
                             )
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
             await session.commit()
 

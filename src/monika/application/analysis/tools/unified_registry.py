@@ -507,7 +507,7 @@ class UnifiedToolRegistry:
                     curr = def_resolved
                     continue
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             break
         return curr
 
@@ -678,7 +678,7 @@ class UnifiedToolRegistry:
                     try:
                         raw_handler = raw_handler()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 exec_attr = getattr(raw_handler, "execute", None)
                 is_async_handler = True
                 if callable(exec_attr):
@@ -711,7 +711,7 @@ class UnifiedToolRegistry:
                         self._aliases.setdefault(name, canonical)
                 return entry
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         # Fallback bridge to static ALL_TOOLS schema definitions
         try:
             from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
@@ -737,7 +737,7 @@ class UnifiedToolRegistry:
                             self._aliases.setdefault(name, sname)
                     return entry
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     def list_tools(self, category: Optional[str] = None, only_available: bool = True) -> List[ToolEntry]:

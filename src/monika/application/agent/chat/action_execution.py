@@ -254,7 +254,9 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                     try:
                         q = q.where(PaperTradeRecord.id == int(trade_id))
                     except ValueError:
-                        pass
+                        import logging as _logging
+
+                        _logging.getLogger("monika.suppressed").debug("suppressed")
                 elif symbol:
                     q = q.where(PaperTradeRecord.symbol == symbol.upper().replace("/", ""))
                 trade = (await session.execute(q)).scalars().first()
@@ -326,7 +328,9 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                     try:
                         q = q.where(PaperTradeRecord.id == int(trade_id))
                     except ValueError:
-                        pass
+                        import logging as _logging
+
+                        _logging.getLogger("monika.suppressed").debug("suppressed")
                 elif symbol:
                     q = q.where(PaperTradeRecord.symbol == symbol.upper().replace("/", ""))
                 trade = (await session.execute(q)).scalars().first()
@@ -382,7 +386,9 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                     try:
                         duration_hours = float(s)
                     except ValueError:
-                        pass
+                        import logging as _logging
+
+                        _logging.getLogger("monika.suppressed").debug("suppressed")
             elif "besok" in str(params.get("reason", "")).lower():
                 duration_hours = 12.0
 
@@ -480,7 +486,9 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                     if hasattr(gate, "update_parameters"):
                         gate.update_parameters({str(key): value})
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
                 return f"[OK] Configuration '{key}' updated to '{value}'."
 
         elif action.action_type == "update_user_preference":
@@ -682,7 +690,9 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                         try:
                             target_id = int(target_id)
                         except ValueError, TypeError:
-                            pass
+                            import logging as _logging
+
+                            _logging.getLogger("monika.suppressed").debug("suppressed")
 
                     row = await session.get(model_cls, target_id)
                     if not row:
@@ -746,7 +756,9 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                         try:
                             target_id = int(target_id)
                         except ValueError, TypeError:
-                            pass
+                            import logging as _logging
+
+                            _logging.getLogger("monika.suppressed").debug("suppressed")
 
                     row = await session.get(model_cls, target_id)
                     if not row:

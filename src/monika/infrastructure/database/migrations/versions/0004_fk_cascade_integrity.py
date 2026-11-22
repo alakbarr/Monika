@@ -67,7 +67,9 @@ def _drop_existing_fks_for_col(
             try:
                 batch_op.drop_constraint(fk_name, type_="foreignkey")
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def upgrade() -> None:

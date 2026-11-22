@@ -141,7 +141,7 @@ class TrailingStopManager:
                         try:
                             atr_map[p.symbol] = float(json.loads(atr_row.value_json))
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
             await self.order_emulator.sync_positions(open_positions, atr_lookup=atr_map)
 
             adjustments = []
@@ -375,7 +375,7 @@ class TrailingStopManager:
                     elif vr <= 0.75:
                         effective_trail_mult = round(effective_trail_mult * 0.80, 2)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         profit_distance = 0.0
         if not custom_handled and static_pips is not None and static_pips > 0:
@@ -572,7 +572,7 @@ class TrailingStopManager:
                 try:
                     tracked = self.order_emulator.get_tracked_position(pos.mt5_ticket)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             elif hasattr(self.order_emulator, "tracked_positions"):
                 tracked = getattr(self.order_emulator, "tracked_positions", {}).get(pos.mt5_ticket)
 
@@ -593,7 +593,7 @@ class TrailingStopManager:
                     elif asyncio.iscoroutine(raw_lock):
                         raw_lock.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             emulator_lock = getattr(self.order_emulator, "_lock", None)
             async with (
@@ -1000,7 +1000,7 @@ class TrailingStopManager:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=3600)
                     break
                 except asyncio.TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 except asyncio.CancelledError:
                     break
             return
@@ -1028,7 +1028,7 @@ class TrailingStopManager:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_duration)
                 break
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Backwards compatibility alias
     check_once = run_once
@@ -1171,7 +1171,7 @@ class TrailingStopManager:
                                 try:
                                     pos_atr = float(json.loads(atr_row.value_json))
                                 except Exception:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                             emu_meta: dict[str, Any] = {
                                 "initial_sl": float(pos.sl),
@@ -1193,6 +1193,6 @@ class TrailingStopManager:
                                 metadata=emu_meta,
                             )
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.debug(f"[TrailingStopManager] on_tick failed for {sym_clean}: {e}")

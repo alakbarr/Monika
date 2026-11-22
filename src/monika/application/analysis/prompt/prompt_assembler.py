@@ -142,7 +142,7 @@ class PromptAssembler:
 
                 discipline = get_model_discipline(model_name)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         tier2_sections = [
             PromptSection(name="TOOL_STUBS", content=TIER2_TOOL_STUBS),
         ]

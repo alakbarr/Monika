@@ -37,7 +37,9 @@ if custom_url:
 elif test_db_url:
     url = test_db_url
 else:
-    if "PYTEST_CURRENT_TEST" not in os.environ and "pytest" not in sys.modules:
+    from monika.infrastructure.database.db import is_running_under_test_suite, resolve_effective_database_url
+
+    if not is_running_under_test_suite():
         load_dotenv()
         load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
         load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))
@@ -45,8 +47,6 @@ else:
     if configured_url:
         url = configured_url
     else:
-        from monika.infrastructure.database.db import resolve_effective_database_url
-
         url = resolve_effective_database_url()
 
 if url.startswith("postgresql://") and "+asyncpg" not in url:

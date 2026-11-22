@@ -143,14 +143,18 @@ def extract_retry_after(error_or_headers: Any) -> Optional[float]:
                 try:
                     return float(val)
                 except ValueError, TypeError:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
         for key in ("retry-after-ms", "Retry-After-Ms", "x-retry-after-ms"):
             val = headers.get(key)
             if val is not None:
                 try:
                     return float(val) / 1000.0
                 except ValueError, TypeError:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if isinstance(error_or_headers, dict):
         resets_in = error_or_headers.get("resets_in_seconds")
@@ -166,28 +170,36 @@ def extract_retry_after(error_or_headers: Any) -> Optional[float]:
         try:
             return max(1.0, float(m_resets_in.group(1)))
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     m_resets_at = re.search(r"resets_at[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)", msg)
     if m_resets_at:
         try:
             return max(1.0, float(m_resets_at.group(1)) - time.time())
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     m_sec = re.search(r"retry\s*(?:after|in)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*s(?:ec|econds)?\b", msg)
     if m_sec:
         try:
             return float(m_sec.group(1))
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     m_ms = re.search(r"retry\s*(?:after|in)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*ms\b", msg)
     if m_ms:
         try:
             return float(m_ms.group(1)) / 1000.0
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     return None
 

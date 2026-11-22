@@ -48,7 +48,7 @@ class ConfigManager:
                 try:
                     self._last_mtimes[p] = os.path.getmtime(p)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     @classmethod
     def subscribe(cls, topic: str, callback: Callable[[dict[str, Any]], None]) -> None:
@@ -79,7 +79,7 @@ class ConfigManager:
                         self._last_mtimes[p] = current_mtime
                         changed = True
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         if not changed:
             return {}
@@ -143,9 +143,9 @@ class ConfigManager:
                 try:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=interval_seconds)
                 except TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         except asyncio.CancelledError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
             self._is_watching = False
 

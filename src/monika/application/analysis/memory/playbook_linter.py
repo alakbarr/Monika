@@ -79,7 +79,9 @@ class PlaybookLinter:
                     if isinstance(meta, dict):
                         return meta, body
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
         return {}, content
 
     def lint(self, content: str) -> PlaybookLintResult:

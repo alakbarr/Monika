@@ -140,7 +140,7 @@ class FundamentalStage:
 
             emit_analysis_event("analysis_step_start", {"step": "fundamental_brief", "stage": 1})
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Inject Anti-Anchoring / Flip-Flop streak if available as dynamic component
         dynamic_system_notes = ""

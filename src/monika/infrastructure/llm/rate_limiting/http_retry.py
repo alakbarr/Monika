@@ -61,7 +61,7 @@ def format_api_error_summary(status: int, body: str = "", url: str = "") -> str:
             if "message" in data:
                 return f"HTTP {status}: {str(data['message']).strip()}"
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Clean HTML or raw text to single line
     clean_body = re.sub(r"<[^>]+>", " ", str(body))

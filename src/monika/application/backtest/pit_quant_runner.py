@@ -372,7 +372,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                                 ):
                                     continue
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                     entry_price = float(sig.entry_price or 0.0)
                     if entry_price <= 0.0:

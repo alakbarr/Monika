@@ -151,7 +151,7 @@ class EdgeStrategyRunner:
                         break
                 self._consecutive_stops[key] = stops
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if self._consecutive_stops.get(key, 0) >= 2:
             eff_cooldown = max(eff_cooldown * 2.0, 7200.0)
@@ -781,7 +781,7 @@ class EdgeStrategyRunner:
             if vix_row and vix_row.close:
                 vix_val = float(vix_row.close)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 2. Ambil Regime Info terkini jika belum tersedia
         if regime_dict is None:
@@ -791,7 +791,7 @@ class EdgeStrategyRunner:
 
                 regime_dict = await classify_market_regime(session, sig.symbol, self.settings)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 3. Query sinyal LLM terkini
         recent_llm = None
@@ -830,7 +830,7 @@ class EdgeStrategyRunner:
                 try:
                     ez = json.loads(recent_llm.entry_zone) if recent_llm.entry_zone else {}
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 llm_dict = {
                     "decision": recent_llm.decision,
                     "confidence": recent_llm.confidence,
@@ -1010,7 +1010,7 @@ class EdgeStrategyRunner:
             try:
                 await session.commit()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return
 
         # LangGraph Reactive Entry Point (CRITICAL-01)

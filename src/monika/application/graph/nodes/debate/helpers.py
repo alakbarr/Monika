@@ -63,7 +63,7 @@ async def _get_correlated_exposure_summary(session, symbol: str) -> List[str]:
             if abs(corr) > 0.5:
                 summary.append(f"{pos.symbol} {pos.direction} (corr={corr:.2f}[{source}])")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return summary
 
 
@@ -170,7 +170,7 @@ def _extract_numbers_recursive(val: Any) -> List[float]:
             try:
                 res.append(float(match))
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     elif isinstance(val, dict):
         for k, v in val.items():
             if str(k).lower() not in (

@@ -116,7 +116,9 @@ async def handle_get_atr(args: dict, **ctx) -> dict:
                 val = json.loads(row.value_json) if isinstance(row.value_json, str) else row.value_json
                 return {"symbol": symbol, "timeframe": timeframe, "period": period, "atr": val, "atr_14": val}
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     return {"symbol": symbol, "timeframe": timeframe, "period": period, "status": "unavailable"}
 
@@ -382,7 +384,9 @@ async def handle_get_multi_timeframe_summary(args: dict, **ctx) -> dict:
                         else "ranging"
                     )
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
             # 3. Latest Swing High & Low
             recent_swings = []
@@ -411,7 +415,9 @@ async def handle_get_multi_timeframe_summary(args: dict, **ctx) -> dict:
                     for s in swings
                 ]
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
             # 4. Latest Structure Breaks (BOS / ChoCH)
             recent_breaks = []
@@ -441,7 +447,9 @@ async def handle_get_multi_timeframe_summary(args: dict, **ctx) -> dict:
                     for b in breaks
                 ]
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
             mtf_data[tf] = {
                 "regime": regime,

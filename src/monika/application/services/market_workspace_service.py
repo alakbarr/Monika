@@ -199,7 +199,7 @@ class MarketWorkspaceService:
                         "drift": fc.get("drift", 0.0),
                     }
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             return {
                 "symbol": sym,
@@ -589,7 +589,7 @@ class MarketWorkspaceService:
                         "drift": fc.get("drift", 0.0),
                     }
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             structure_breaks_list = [
                 {
@@ -712,7 +712,7 @@ class MarketWorkspaceService:
                         if b_val > 0:
                             ref_equity = b_val
                     except ValueError, TypeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 if ref_equity is None and risk_row and getattr(risk_row, "starting_balance", None):
                     sb_val = float(risk_row.starting_balance)
                     if sb_val > 0:
@@ -780,7 +780,7 @@ class MarketWorkspaceService:
                         if isinstance(ez, dict) and isinstance(ez.get("price"), (int, float)):
                             entry_val = float(ez["price"])
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 raw_paa = getattr(latest_row, "price_at_analysis", None)
                 if entry_val is None and isinstance(raw_paa, (int, float)):
                     entry_val = float(raw_paa)

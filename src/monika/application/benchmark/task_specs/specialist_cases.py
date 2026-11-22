@@ -49,7 +49,9 @@ async def _build_specialist_case(session: Any, settings: dict[str, Any], symbol:
             bundled = await Stage2DataBundler(session, settings).fetch_bundle(symbol, cot_code=cot_code or None)
             _text, raw = bundled if isinstance(bundled, tuple) else ("", {})
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     if not raw:
         _, raw = get_synthetic_stage2_bundle(symbol)
     keys = PerAssetStage._SPECIALIST_KEY_MAP.get(role, [])

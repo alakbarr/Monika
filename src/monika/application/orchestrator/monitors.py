@@ -75,7 +75,7 @@ class AgentMonitorsMixin:
                     try:
                         await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
                     except asyncio.TimeoutError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     continue
 
                 if self.mt5_client and await self.mt5_client.is_connected():
@@ -116,7 +116,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_flash_crash_detector(self) -> None:
         """Dedicated loop to monitor flash crashes and extreme volatility spikes."""
@@ -130,7 +130,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self._recovery_complete.wait(), timeout=180.0)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         while not self.shutdown_event.is_set():
             try:
                 async with get_session() as session:
@@ -141,7 +141,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_whatif_resolver(self) -> None:
         """Dedicated loop to resolve paper what-ifs."""
@@ -164,7 +164,7 @@ class AgentMonitorsMixin:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=check_interval_seconds)
                 break
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_paper_trade_monitor(self) -> None:
         """Dedicated loop to monitor and close paper trades based on price action."""
@@ -196,7 +196,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=check_interval_seconds)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_skill_curator_loop(self) -> None:
         """
@@ -213,7 +213,7 @@ class AgentMonitorsMixin:
         try:
             await asyncio.wait_for(self.shutdown_event.wait(), timeout=300)
         except asyncio.TimeoutError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         while not self.shutdown_event.is_set():
             try:
@@ -225,7 +225,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=check_interval_seconds)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_dashboard(self) -> None:
         """Run the FastAPI dashboard server via injected DashboardServerPort (no interface import)."""
@@ -258,7 +258,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=sync_interval)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_scraper_loop(self) -> None:
         from monika.application.agent.monitors import run_scraper_loop
@@ -334,7 +334,7 @@ class AgentMonitorsMixin:
                                 "[OK] <b>MT5 Reconnected</b> — Market data auto-healing sync dispatched."
                             )
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     consecutive_failures = 0  # Reset on successful connection
             except Exception as e:
                 logger.debug(f"MT5 health monitor error (non-fatal): {e}")
@@ -345,7 +345,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self._recovery_complete.wait(), timeout=180.0)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         while not self.shutdown_event.is_set():
             now = datetime.now(timezone.utc)
             if now.weekday() == 4 and 20 <= now.hour <= 21:
@@ -354,7 +354,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=1800)  # 30 menit
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_position_guardian_loop(self) -> None:
         """Independent position guardian loop (default 60s, configurable via trading.position_guardian_interval_seconds)."""
@@ -362,7 +362,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self._recovery_complete.wait(), timeout=180.0)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         guardian_cfg = self.settings.get("trading", {}).get("position_guardian", {})
         interval = int(
             guardian_cfg.get("check_interval_seconds")
@@ -377,7 +377,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_floating_drawdown_monitor(self) -> None:
         """Monitor floating drawdown."""
@@ -421,7 +421,7 @@ class AgentMonitorsMixin:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=60.0)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _run_memory_supervisor(self) -> None:
         """24/7 Process RSS Memory Supervisor & Progressive Compactor."""

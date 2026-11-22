@@ -88,7 +88,7 @@ def _get_window_dpi_scale(hwnd: Optional[int]) -> Tuple[float, float]:
                 scale = round(dpi / 96.0, 4)
                 return (scale, scale)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     return (1.0, 1.0)
 
 
@@ -235,7 +235,7 @@ def _get_virtual_screen_bounds(screen_w: int, screen_h: int) -> Tuple[int, int, 
                 if vw > 0 and vh > 0:
                     return (vx, vy, vx + vw, vy + vh)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return (0, 0, screen_w, screen_h)
 
 

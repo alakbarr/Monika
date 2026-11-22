@@ -100,7 +100,7 @@ async def _read_sentiment_cache(
                 if res is not None:
                     return res
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return None
 
 

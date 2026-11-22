@@ -38,4 +38,4 @@ async def run_db_health_check(agent: Any) -> None:
         try:
             await asyncio.wait_for(agent.shutdown_event.wait(), timeout=300)
         except asyncio.TimeoutError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")

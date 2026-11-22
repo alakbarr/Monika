@@ -207,7 +207,9 @@ class DashboardAnalysisService:
                 try:
                     deb_verdict_obj = json.loads(deb_verdict_obj)
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             deb_dict = deb_verdict_obj if isinstance(deb_verdict_obj, dict) else {}
             judge_v_str = (
                 deb_dict.get("verdict")

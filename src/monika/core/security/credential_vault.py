@@ -247,7 +247,7 @@ class _EncryptedFileVault:
                     timeout=5,
                 )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _init_backend(self) -> None:
         try:
@@ -257,7 +257,7 @@ class _EncryptedFileVault:
                 try:
                     os.chmod(self.vault_path.parent, 0o700)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             # Resolve key from env or keyfile
             env_key = os.environ.get("MONIKA_VAULT_KEY")
@@ -361,7 +361,7 @@ class _EncryptedFileVault:
             try:
                 return self._fernet.decrypt(ciphertext).decode("utf-8")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Legacy non-Fernet CTR-Mode Keystream Decrypt (backward compatibility)
         if len(ciphertext) < 48:
@@ -437,7 +437,7 @@ class _EncryptedFileVault:
                 try:
                     tmp_path.unlink()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             logger.error(f"Failed to save vault file: {e}")
             return False
 
@@ -702,7 +702,7 @@ class SensitiveMaskingFilter(logging.Filter):
                         self.vault.mask_sensitive(str(a)) if isinstance(a, str) else a for a in record.args
                     )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return True
 
 

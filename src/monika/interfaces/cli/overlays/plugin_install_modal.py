@@ -108,7 +108,9 @@ class PluginInstallModalScreen(ModalScreen[Optional[bool]]):
             if isinstance(pack, ThemePack):
                 return pack
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         return get_theme()
 
     def compose(self) -> ComposeResult:

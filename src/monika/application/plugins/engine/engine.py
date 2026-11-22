@@ -95,7 +95,7 @@ class FunctionalPluginAdapter(TradingPlugin):
                     loop = asyncio.get_running_loop()
                     loop.create_task(res)
                 except RuntimeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             elif inspect.isawaitable(res):
                 try:
                     loop = asyncio.get_running_loop()
@@ -105,7 +105,7 @@ class FunctionalPluginAdapter(TradingPlugin):
 
                     loop.create_task(_wrap(res))
                 except RuntimeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def on_register(self, container: Any, event_bus: Any) -> None:
         if not self.context and callable(self.register_fn):

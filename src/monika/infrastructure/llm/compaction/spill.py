@@ -70,7 +70,7 @@ def spill_tool_output(
                     try:
                         os.remove(tmp_path)
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 if not os.path.exists(filepath):
                     raise
 
@@ -80,7 +80,7 @@ def spill_tool_output(
             parsed_json = json.loads(tool_output)
             is_json = True
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if is_json:
             preview_data: Any = {}

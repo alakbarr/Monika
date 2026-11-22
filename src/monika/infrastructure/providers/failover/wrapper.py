@@ -226,14 +226,18 @@ class FallbackClientWrapper(BaseLLMClient):
                     f"Switching to next candidate in fallback chain."
                 )
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             task = asyncio.create_task(_notify_failover_post_facto(self.task_role, failed_model, err_reason))
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def drain_background_tasks(self, timeout: float = 5.0) -> None:
         pending = [t for t in self._background_tasks if not t.done()]

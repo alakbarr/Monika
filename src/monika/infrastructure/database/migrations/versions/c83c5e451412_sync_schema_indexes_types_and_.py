@@ -140,7 +140,9 @@ def downgrade() -> None:
         try:
             op.drop_index(op.f("ix_telegram_topic_bindings_session_id"), table_name="telegram_topic_bindings")
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         op.create_index(
             op.f("ix_telegram_topic_bindings_session_id"), "telegram_topic_bindings", ["session_id"], unique=False
         )

@@ -314,7 +314,9 @@ async def handle_get_funding_rate(args: dict, **ctx) -> dict:
                             data["funding_rate"] = data["average_funding_rate"]
                         return data
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 2. Live On-Demand Fallback via CoinglasFundingFetcher
     try:
@@ -394,7 +396,9 @@ async def handle_get_fear_greed_index(args: dict, **ctx) -> dict:
                         "status": "fallback_web_search",
                     }
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if not session:
         return {"error": "Database session required for fear greed index"}
@@ -407,7 +411,9 @@ async def handle_get_fear_greed_index(args: dict, **ctx) -> dict:
         try:
             return json.loads(cfg.value)
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     # On-demand fetch fallback
     try:

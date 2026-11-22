@@ -38,7 +38,9 @@ def is_trade_win(record: Any) -> bool:
             if not math.isnan(val) and val != 0:
                 return val > 0
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if isinstance(pnl_usd, (int, float, Decimal)):
         try:
@@ -46,7 +48,9 @@ def is_trade_win(record: Any) -> bool:
             if not math.isnan(val_usd) and val_usd != 0:
                 return val_usd > 0
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if isinstance(exit_reason, str):
         return exit_reason in ("tp_hit", "partial_tp")

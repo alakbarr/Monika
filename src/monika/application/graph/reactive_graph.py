@@ -192,7 +192,7 @@ async def confluence_filter_node(state: ReactiveState, config: Optional[Runnable
             if cfg and cfg.value:
                 min_confidence = float(cfg.value)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     surviving: List[Tuple[str, dict]] = []
     filtered: List[Tuple[str, dict]] = []
@@ -422,7 +422,7 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
             acc = await mt5_client.get_account_info()
             equity = acc.get("equity") if acc else None
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     event_data = state.get("event_data") or {}
     pair_group_id = str(event_data.get("pair_group_id") or "")

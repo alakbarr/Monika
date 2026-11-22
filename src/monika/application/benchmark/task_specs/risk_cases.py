@@ -61,7 +61,9 @@ async def _build_strict_risk_context(
             }
             return strict_context, analysis
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     strict_context = get_synthetic_risk_context(symbol)
     return strict_context, None
 
@@ -242,7 +244,9 @@ async def _case_adversarial_check(session: Any, settings: dict[str, Any], ex: An
                 tp = analysis.take_profit or tp
                 rationale = analysis.rationale or rationale
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
     prompt = (
         f"Symbol: {symbol}\nDirection: {decision}\n"
         f"Confluence Score: {confluence}/20\nPriced-In Score: {priced_in}/10\n"

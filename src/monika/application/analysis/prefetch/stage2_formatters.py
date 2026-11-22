@@ -109,7 +109,7 @@ class _Stage2FormattersMixin:
             if spec is not None and spec.digits is not None:
                 return int(spec.digits)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return 5 if "USD" in sym and sym not in ("XAUUSD", "BTCUSD") else (3 if "JPY" in sym else 4)
 
     def _compress_history(self, history: Any, symbol: Optional[str] = None) -> str:
@@ -362,7 +362,7 @@ class _Stage2FormattersMixin:
 
             is_forex_closed = is_forex_market_closed(now)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Monday morning D1 tolerance: Friday close bar is ~72-84h old
         d1_max_age = 84.0 if now.weekday() == 0 else 36.0
@@ -395,5 +395,5 @@ class _Stage2FormattersMixin:
                                 f"(limit={max_age_hours}h) — MT5 may be disconnected!"
                             )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         return warnings

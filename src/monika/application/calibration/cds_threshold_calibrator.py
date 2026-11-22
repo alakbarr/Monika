@@ -47,7 +47,7 @@ async def run_calibration_if_due(
             if hours_since < CALIBRATION_INTERVAL_HOURS:
                 return {"status": "skipped", "reason": f"Last calibration {hours_since:.1f}h ago"}
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Run calibration
     result = await _compute_cds_calibration(session, settings, as_of=eff_now)

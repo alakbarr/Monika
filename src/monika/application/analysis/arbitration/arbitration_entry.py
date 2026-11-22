@@ -91,7 +91,7 @@ async def _arbitration_entry_arbitrate(
                     is_borderline = True
                     borderline_reasons.append(f"WFE {wfe_val:.2f} in borderline band [0.55, 0.65]")
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if sharpe is not None:
             try:
                 sharpe_val = float(sharpe)
@@ -101,7 +101,7 @@ async def _arbitration_entry_arbitrate(
                     is_borderline = True
                     borderline_reasons.append(f"Sharpe {sharpe_val:.2f} in borderline band [1.40, 1.60]")
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if sub_baseline_reasons:
             old_mult = res.risk_multiplier
@@ -162,7 +162,7 @@ async def _arbitration_entry_arbitrate(
                 )
                 res.meta["alpha_factor_concordance"] = False
         except ValueError, TypeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Populate prices from kwargs into res if not already set on res
     if res.entry_price is None and kwargs.get("entry_price") is not None:

@@ -326,7 +326,7 @@ async def get_calibrated_confidence(session: AsyncSession, raw_conf: float, regi
             if platt and "a" in platt and "b" in platt:
                 return calibrate_probability(raw_conf, platt_params=(float(platt["a"]), float(platt["b"])))
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     # Fallback saat N < 60 atau calibration params belum ada:
     # Terapkan conservative discount untuk nilai tinggi agar overconfidence LLM tidak langsung meloloskan live trade
     if raw_conf >= 0.65:

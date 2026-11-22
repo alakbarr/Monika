@@ -224,7 +224,7 @@ class SpillStore:
                             p.unlink()
                             deleted += 1
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.warning("[SpillStore] Cleanup error: %s", e)
         return deleted

@@ -192,7 +192,7 @@ class OrderReconciler:
                 try:
                     term_orders_by_ticket[int(t)] = o
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             cid = o.get("client_order_id")
             if cid:
                 term_orders_by_cid[str(cid)] = o
@@ -207,13 +207,13 @@ class OrderReconciler:
                 try:
                     term_positions_by_ticket[int(t)] = p
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             ident = p.get("identifier")
             if ident is not None:
                 try:
                     term_positions_by_identifier[int(ident)] = p
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             comm = p.get("comment")
             if comm:
                 term_positions_by_comment[str(comm)] = p
@@ -650,7 +650,7 @@ class OrderReconciler:
                 try:
                     term_positions_by_ticket[int(t)] = p
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Query live DB positions with status == 'open' (paper positions are never on live MT5 terminal)
         stmt = select(Position).where(Position.status == "open", Position.is_paper.is_(False))
@@ -710,7 +710,7 @@ class OrderReconciler:
                         acct = await self.mt5_client.get_account_info()
                         equity = acct.get("equity") if acct else None
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 # Guard against double drawdown: skip if position is being closed by local execution service
                 closing_active = hasattr(self.execution_service, "_closing_tickets") and db_pos.mt5_ticket in getattr(
@@ -951,7 +951,7 @@ class OrderReconciler:
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def stop(self) -> None:
         """Signal the reconciliation background loop to terminate gracefully."""

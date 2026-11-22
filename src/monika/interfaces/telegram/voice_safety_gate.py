@@ -133,7 +133,7 @@ class VoiceSafetyGate:
                     if 0.01 <= parsed <= 100.0:
                         lots = parsed
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Check SL and TP if mentioned
         sl = None
@@ -143,14 +143,14 @@ class VoiceSafetyGate:
             try:
                 sl = float(sl_match.group(1).replace(",", "."))
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         tp_match = re.search(r"(?:tp|take profit|target)\s*(?:di|at|pada)?\s*(\d+(?:[.,]\d+)?)", text)
         if tp_match:
             try:
                 tp = float(tp_match.group(1).replace(",", "."))
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if not symbol:
             return VoiceTradeProposal(

@@ -330,12 +330,12 @@ class LspClientProcess:
             try:
                 await self._send_notification("exit", {})
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if self.process.stdin:
                 try:
                     self.process.stdin.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             try:
                 self.process.terminate()
                 await asyncio.wait_for(self.process.wait(), timeout=1.5)
@@ -343,7 +343,7 @@ class LspClientProcess:
                 try:
                     self.process.kill()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             self.process = None
 
         self._initialized = False

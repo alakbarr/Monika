@@ -89,7 +89,7 @@ async def generate_fundamental_performance_review(session: AsyncSession) -> str 
 
             invalidate_cache()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return content
     except Exception as e:
         logger.error(f"Failed to write fundamental performance notes: {e}")
@@ -523,7 +523,7 @@ async def should_regenerate_fundamental_notes(session: AsyncSession) -> tuple[bo
                 last_time = last_time.replace(tzinfo=UTC)
             hours_since = (datetime.now(UTC) - last_time).total_seconds() / 3600
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     if accuracy < 45 and hours_since >= 12:
         return (True, f"stage1_accuracy_{accuracy:.0f}pct_below_random")
     if brier > 0.3 and hours_since >= 24:

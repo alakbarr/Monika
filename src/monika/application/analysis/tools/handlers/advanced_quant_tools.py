@@ -78,7 +78,7 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
                     equity = float(acc.get("equity", 0.0))
                     margin_free = float(acc.get("margin_free", equity))
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     if equity <= 0 and settings:
         try:
@@ -94,7 +94,7 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
                 equity = float(rg_eq)
                 margin_free = equity
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if equity <= 0:
         return {
@@ -148,7 +148,7 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
                 if acc and acc.get("leverage"):
                     leverage = float(acc["leverage"])
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         margin_req = (entry * lots * contract_size) / leverage if entry > 0 else (lots * 1000.0)
 
         total_sl_loss_usd += loss_usd

@@ -67,7 +67,7 @@ def _write_cache_atomic(cache_path: Path, raw_items: List[dict]) -> None:
             try:
                 os.unlink(temp_name)
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def _fetch_faireconomy_feed_http(feed_url: str, timeout_sec: float = 6.0) -> Optional[List[dict]]:

@@ -343,7 +343,7 @@ class PersistentSessionKernel:
                     if not chunk:
                         break
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         threading.Thread(target=_drain_stderr, daemon=True).start()
         logger.debug(f"[PersistentSessionKernel] Spawned runner PID {self.proc.pid} for session {self.session_id}")
@@ -475,21 +475,21 @@ class PersistentSessionKernel:
                     try:
                         self.proc.stdin.close()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 if self.proc.stdout:
                     try:
                         self.proc.stdout.close()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 if self.proc.stderr:
                     try:
                         self.proc.stderr.close()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 self.proc.kill()
                 self.proc.wait(timeout=2.0)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self.proc = None
         if hasattr(self, "_h_job") and self._h_job is not None:
             try:
@@ -497,13 +497,13 @@ class PersistentSessionKernel:
 
                 terminate_and_close_job(self._h_job)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._h_job = None
         if hasattr(self, "_death_w_fd") and self._death_w_fd is not None:
             try:
                 os.close(self._death_w_fd)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._death_w_fd = None
         self._is_alive = False
 
@@ -511,5 +511,5 @@ class PersistentSessionKernel:
             try:
                 self._temp_dir.cleanup()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._temp_dir = None

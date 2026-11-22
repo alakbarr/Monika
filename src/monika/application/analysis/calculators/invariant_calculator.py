@@ -184,7 +184,7 @@ def compute_trade_invariants(
                 if q90_val > curr_px:
                     buy_tp_max = max(buy_tp_min, round(min(buy_tp_max, q90_val), prec))
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # --- SELL BOUNDS ---
     # SL must be at least 1.0x ATR above entry, max 35% of ADR or 2.5x ATR
@@ -206,7 +206,7 @@ def compute_trade_invariants(
                 if q10_val < curr_px:
                     sell_tp_min = min(sell_tp_max, round(max(sell_tp_min, q10_val), prec))
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # --- EXTRACT DISCRETE STRUCTURAL ANCHORS ---
     anchors: List[Dict[str, Any]] = []

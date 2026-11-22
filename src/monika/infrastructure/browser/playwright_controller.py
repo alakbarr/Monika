@@ -175,13 +175,13 @@ class PlaywrightBrowserController:
             try:
                 await self._browser.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._browser = None
         if self._playwright is not None:
             try:
                 await self._playwright.stop()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._playwright = None
 
     async def get_or_open_page(self, session_id: str, url: Optional[str] = None) -> Any:

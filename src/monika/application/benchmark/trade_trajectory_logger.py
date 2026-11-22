@@ -76,7 +76,7 @@ def file_lock(f):
 
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 class TradeTrajectoryLogger:

@@ -49,7 +49,9 @@ def prune_order_response(text: str) -> str:
                     )
             return json.dumps(compact_list)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return text
 
 
@@ -77,7 +79,9 @@ def prune_ohlcv_output(text: str) -> str:
         if condensed is not None:
             return condensed
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return text
 
 
@@ -89,7 +93,9 @@ def prune_indicator_output(text: str) -> str:
         if pruned is not None:
             return json.dumps(pruned)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return text
 
 
@@ -101,7 +107,9 @@ def prune_news_output(text: str) -> str:
         if condensed is not None:
             return condensed
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return text
 
 
@@ -147,7 +155,9 @@ def micro_prune_output(tool_output: str, tool_name: str = "") -> str:
                             compact_dict[k] = v
                     return spill_tool_output(json.dumps(compact_dict, default=str), tool_name=tool_name)
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
             res = truncate_to_budget(tool_output, max_tokens=1800)
         else:
             res = tool_output

@@ -217,7 +217,7 @@ async def execute_macro_sentiment(executor, symbols: Optional[List[str]] = None,
                 try:
                     spot_quotes[s] = float(px)
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
     if spot_quotes:
         res["spot_quotes"] = spot_quotes
 

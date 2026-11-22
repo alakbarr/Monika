@@ -66,7 +66,7 @@ def migrate_legacy_sqlite_file(target: Path, legacy_candidates: Sequence[Path]) 
                 try:
                     src.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 except sqlite3.OperationalError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 with closing(sqlite3.connect(str(tmp_path), timeout=15.0)) as dst:
                     src.backup(dst)
                     dst.commit()
@@ -79,7 +79,7 @@ def migrate_legacy_sqlite_file(target: Path, legacy_candidates: Sequence[Path]) 
                 try:
                     tmp_path.unlink()
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
     return target_path
 
 

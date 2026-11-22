@@ -108,7 +108,7 @@ def race_dual_stack_socket(
                             try:
                                 pending.close()
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                         return s
                     elif err in (errno.EINPROGRESS, errno.EWOULDBLOCK, 10035):  # 10035 = WSAEWOULDBLOCK on Windows
                         selector.register(s, selectors.EVENT_WRITE, data=sa)
@@ -152,18 +152,18 @@ def race_dual_stack_socket(
                         try:
                             selector.unregister(loser)
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                         try:
                             loser.close()
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     return sock
                 else:
                     last_err = OSError(err, os.strerror(err) if hasattr(os, "strerror") else f"Socket error {err}")
                     try:
                         sock.close()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
         if last_err:
             raise last_err
@@ -174,7 +174,7 @@ def race_dual_stack_socket(
             try:
                 remaining.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 _HAPPY_EYEBALLS_INSTALLED = False
@@ -232,14 +232,14 @@ def _install_console_guards() -> None:
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Stub platform._syscmd_ver on Windows to prevent console flashing on subprocess calls
     if hasattr(platform, "_syscmd_ver"):
         try:
             setattr(platform, "_syscmd_ver", lambda *a, **k: ("Windows", "10.0.0", "", ""))
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def bootstrap_runtime() -> None:
@@ -256,7 +256,7 @@ def bootstrap_runtime() -> None:
 
         ProfileApplicator.register_credential_probe(detect_subscription_provider_flags)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     BootstrapRuntime.set_initialized(True)
     logger.debug("Runtime bootstrap initialized: UTF-8 hardened, RFC 8305 Happy Eyeballs active.")

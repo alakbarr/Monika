@@ -34,7 +34,7 @@ def extract_verified_anchors(data_bundle: dict[str, Any]) -> dict[str, Any]:
                 anchors["current_price"] = float(data_bundle[p_key])
                 break
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 2. Volatility / ATR anchors
     for a_key in ("atr", "atr_14", "h4_atr"):
@@ -43,7 +43,7 @@ def extract_verified_anchors(data_bundle: dict[str, Any]) -> dict[str, Any]:
                 anchors["atr_14"] = float(data_bundle[a_key])
                 break
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 3. User Chart Workspace Declared Figures
     ws = data_bundle.get("user_chart_workspace")
@@ -77,7 +77,7 @@ class InHarnessGroundingValidator:
             try:
                 res.append(float(m))
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return res
 
     @classmethod
@@ -137,7 +137,7 @@ class InHarnessGroundingValidator:
                     current_price = float(data_bundle[p_key])
                     break
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         # If current price not at top level, search in namespaced price history keys
         if current_price is None:
@@ -158,13 +158,13 @@ class InHarnessGroundingValidator:
                             current_price = float(ph["close"][-1])
                             break
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     elif "candles" in ph and isinstance(ph["candles"], list) and ph["candles"]:
                         try:
                             current_price = float(ph["candles"][-1].get("close", 0))
                             break
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                 elif isinstance(ph, list) and ph:
                     last_bar = ph[-1]
                     if isinstance(last_bar, dict) and "close" in last_bar:
@@ -172,7 +172,7 @@ class InHarnessGroundingValidator:
                             current_price = float(last_bar["close"])
                             break
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
         atr_val = None
         for a_key in ("atr", "atr_14", "h4_atr"):
@@ -181,7 +181,7 @@ class InHarnessGroundingValidator:
                     atr_val = float(data_bundle[a_key])
                     break
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         # If ATR not at top level, search in namespaced technical indicator bundles
         if atr_val is None:
@@ -199,7 +199,7 @@ class InHarnessGroundingValidator:
                             atr_val = float(raw_atr)
                             break
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
             if atr_val is None:
                 for atr_key in ("get_atr_H4", "get_atr"):
                     atr_pkg = data_bundle.get(atr_key)
@@ -208,7 +208,7 @@ class InHarnessGroundingValidator:
                             atr_val = float(atr_pkg["atr"])
                             break
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 2. Verify Entry Price
         entry_price = decision_payload.get("entry_price", decision_payload.get("entry"))
@@ -242,14 +242,14 @@ class InHarnessGroundingValidator:
                         try:
                             adr_ceiling = float(adr_pkg["target_sl_max_distance"])
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     if adr_ceiling is None:
                         raw_adr = data_bundle.get("daily_adr") or data_bundle.get("adr")
                         if raw_adr is not None:
                             try:
                                 adr_ceiling = float(raw_adr) * 0.45
                             except ValueError, TypeError:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
 
                     if adr_ceiling is not None and min_sl_dist > adr_ceiling:
                         min_sl_dist = min(min_sl_dist, adr_ceiling * 0.90)
@@ -309,7 +309,7 @@ class InHarnessGroundingValidator:
                     else:
                         metadata["verified_anchors"] += 1
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 5. Key Evidence Grounding Check
         key_evidence = decision_payload.get("key_evidence", [])

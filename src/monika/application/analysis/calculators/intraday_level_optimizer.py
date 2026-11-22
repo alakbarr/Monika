@@ -175,7 +175,7 @@ async def compute_optimal_levels(
                 }
             )
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     risk_cfg = (settings or {}).get("trading", {}).get("risk") or (settings or {}).get("risk") or {}
     min_rr = float(risk_cfg.get("min_rr_ratio", min_rr))
     mult_map = risk_cfg.get("min_sl_atr_multiplier_by_symbol", {})
@@ -263,7 +263,7 @@ async def compute_optimal_levels(
                     }
                 )
         except ValueError, TypeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Priority candidate if caller provides prescribed TP
     if existing_tp is not None:
@@ -280,7 +280,7 @@ async def compute_optimal_levels(
                     }
                 )
         except ValueError, TypeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     for z in zones:
         # Conservative SMC target: take profit at zone boundary facing entry

@@ -141,7 +141,7 @@ class CostTracker:
             try:
                 history = json.loads(cfg.value)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         history.append(entry)
         history = history[-100:]  # Keep last 100 cycles
@@ -249,14 +249,14 @@ class CostTracker:
                         if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
                             return float(v)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 if hasattr(res, "scalar") and callable(res.scalar):
                     try:
                         v: Any = res.scalar()
                         if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
                             return float(v)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 return default
 
             general_roles = get_general_budget_roles()
@@ -314,7 +314,7 @@ class CostTracker:
                         try:
                             token_map[str(row[0])] = int(row[1])
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
             daily_anthropic = token_map.get("anthropic", 0)
             daily_gemini = token_map.get("gemini", 0)
 
@@ -391,7 +391,7 @@ class CostTracker:
                 if notifier is not None:
                     await notifier.send_critical(msg)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if is_monthly_budget_exceeded:
             msg = (
@@ -444,7 +444,7 @@ class CostTracker:
                             f"[STOP] <b>DAILY SPEND CIRCUIT BREAKER TRIPPED</b>\nDaily AI spend (${daily_cost_usd:.2f}) reached daily limit (${daily_budget_usd:.2f}). Pausing paid models; continuing with free models."
                         )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             elif is_weekly_budget_exceeded and not is_monthly_budget_exceeded:
                 try:
                     notifier = get_default_notifier()
@@ -453,7 +453,7 @@ class CostTracker:
                             f"[STOP] <b>WEEKLY SPEND CIRCUIT BREAKER TRIPPED</b>\nWeekly AI spend (${weekly_cost_usd:.2f}) reached weekly limit (${weekly_budget_usd:.2f}). Pausing paid models; continuing with free models."
                         )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             # Auto-clear lingering budget_pause when cost is safely within budget or enforce=False
             committed = False
@@ -694,7 +694,7 @@ class CostTracker:
                 try:
                     history = json.loads(cfg.value)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             recent = []
             for entry in history:

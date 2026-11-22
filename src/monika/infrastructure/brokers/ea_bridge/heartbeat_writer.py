@@ -71,7 +71,7 @@ class HeartbeatManager:
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=HEARTBEAT_INTERVAL_SECONDS)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _dispatch_to_loop(self, callback: Callable[[], Any]) -> None:
         loop = self._loop
@@ -106,7 +106,7 @@ class HeartbeatManager:
                 )
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _write_heartbeat(self) -> None:
         """Tulis timestamp Unix saat ini ke file heartbeat EA bridge."""
@@ -129,7 +129,7 @@ class HeartbeatManager:
 
                     arm_estop(f"Heartbeat writer failed {self._consecutive_write_failures}x: {err_msg}")
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 self._dispatch_to_loop(lambda msg=err_msg: self._publish_write_failure_event(msg))
                 self.stop()
 
@@ -188,7 +188,7 @@ class HeartbeatManager:
             try:
                 importlib.import_module("monika.infrastructure.brokers.ea_bridge.watchdog")
             except ImportError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if self._watchdog_factory is not None:
             return self._watchdog_factory(

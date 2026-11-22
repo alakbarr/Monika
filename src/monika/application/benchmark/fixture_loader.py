@@ -567,7 +567,7 @@ def get_synthetic_compaction_payload() -> str:
             with open(transcript_file, "r", encoding="utf-8") as f:
                 return f.read()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     golden = get_golden_macro_stage1()
     news_items = get_golden_news_batch(20)
@@ -689,7 +689,7 @@ def get_synthetic_fomc_transcript_payload() -> str:
             with open(transcript_file, "r", encoding="utf-8") as f:
                 return f.read()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     return """FEDERAL OPEN MARKET COMMITTEE (FOMC) PRESS CONFERENCE TRANSCRIPT
 Washington, D.C. | Chair Policy Remarks & Q&A Session

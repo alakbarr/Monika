@@ -45,7 +45,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
         try:
             await websocket.close(code=1008, reason="Forbidden: Origin not allowed")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return
 
     if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
@@ -56,7 +56,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return
 
     ticket_mgr = get_ws_ticket_manager()
@@ -84,7 +84,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 try:
                     await websocket.close(code=1008, reason="Unauthorized: Invalid API key")
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 return
             authenticated = False
 
@@ -93,7 +93,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
         try:
             await websocket.close(code=1013, reason="Server busy: WebSocket connection limit reached")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return
 
     await websocket.accept()
@@ -132,7 +132,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
             try:
                 await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return
 
     queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1000)
@@ -155,7 +155,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
         except asyncio.CancelledError:
             raise
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     sender_task = asyncio.create_task(_send_worker())
 
@@ -178,7 +178,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 for ev in get_buffered_events_since(since_seq):
                     await queue.put(ev)
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             from monika.domain.risk.approval_hub import ApprovalHub
@@ -194,7 +194,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                     }
                 )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         while True:
             data = await websocket.receive_text()
@@ -259,22 +259,22 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                             {"type": "approval_result", "request_id": req_id, "success": ok, "message": res_str}
                         )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
     except WebSocketDisconnect:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     except asyncio.CancelledError:
         raise
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     finally:
         _active_websockets.discard(websocket)
         _client_queues.pop(websocket, None)
         try:
             queue.put_nowait(None)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         sender_task.cancel()
         try:
             await sender_task
         except asyncio.CancelledError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")

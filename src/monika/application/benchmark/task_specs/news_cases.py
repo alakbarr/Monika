@@ -37,7 +37,9 @@ async def _get_news_items_list(session: Any, settings: dict[str, Any], limit: in
             if items and len(items) >= min(10, bench_limit):
                 return items
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     raw_fixtures = get_synthetic_news_items()
     NewsMock = namedtuple("NewsMock", ["title", "summary", "fetched_at", "impact"])
     items: list[Any] = []
@@ -226,7 +228,9 @@ async def _case_news_digest_verifier(session: Any, settings: dict[str, Any], ex:
             if digest and digest.digest_text:
                 digest_text = digest.digest_text
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     if not digest_text:
         digest_text = get_synthetic_news_digest()
     if not digest_text:

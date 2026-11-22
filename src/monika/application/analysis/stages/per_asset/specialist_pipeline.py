@@ -100,7 +100,7 @@ class SpecialistPipelineMixin(_SpecialistPipelineHelpersMixin):
                     if c_bullets:
                         raw_bundle_data["market_chronicle"] = c_bullets
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             data_port = get_analysis_data_port(session)
             if isinstance(raw_bundle_data, dict) and "user_market_intel" not in raw_bundle_data:
@@ -120,7 +120,7 @@ class SpecialistPipelineMixin(_SpecialistPipelineHelpersMixin):
                     if rel_bullets:
                         raw_bundle_data["user_market_intel"] = rel_bullets
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             tech_data_view = self._build_structured_specialist_view(raw_bundle_data, "technical")
             sent_data_view = self._build_structured_specialist_view(raw_bundle_data, "sentiment")

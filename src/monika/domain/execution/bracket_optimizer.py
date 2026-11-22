@@ -26,7 +26,7 @@ def get_symbol_decimals(symbol: str) -> int:
         if "." in pts:
             return len(pts.split(".")[1])
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     sym_upper = symbol.upper()
     if "JPY" in sym_upper:
         return 3
@@ -230,7 +230,7 @@ class BracketOptimizer:
                         target_tp_dist = eff_tp_max
                         adjustments.append(f"TP capped to ADR max target band {eff_tp_max:.{decimals}f}")
             except TypeError, ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         aligned_tp = (entry_price + target_tp_dist) if is_buy else (entry_price - target_tp_dist)
         aligned_tp = round(aligned_tp, decimals)

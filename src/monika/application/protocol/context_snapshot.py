@@ -38,7 +38,7 @@ async def compute_context_snapshot_id(session: AsyncSession) -> tuple[str, dict]
                 components["currency_bias"] = structured.get("currency_bias", {})
                 components["risk_sentiment"] = structured.get("risk_sentiment", "mixed")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # VIX regime (bukan exact value, tapi regime bucket)
     vix = (await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))).scalar_one_or_none()

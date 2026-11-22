@@ -141,7 +141,7 @@ class Tier2HostKernelEnvironment(BaseExecutionEnvironment):
                     try:
                         child.communicate(timeout=2.0)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 stdout_str = te.stdout.decode("utf-8", errors="replace") if te.stdout else ""
                 stderr_str = (
                     te.stderr.decode("utf-8", errors="replace")
@@ -190,7 +190,7 @@ class Tier2HostKernelEnvironment(BaseExecutionEnvironment):
                 if tmp_path.exists():
                     tmp_path.unlink()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def cleanup(self) -> None:
         pass

@@ -396,7 +396,7 @@ class SkillManager:
 
             invalidate_cache()
         except ImportError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         return {
             "status": "reloaded",

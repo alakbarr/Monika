@@ -106,7 +106,7 @@ class BackgroundReviewEngine:
             try:
                 await self._worker_task
             except asyncio.CancelledError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         logger.info("BackgroundReviewEngine worker task stopped.")
 
     async def schedule_review(self, trade_outcome: Dict[str, Any]) -> bool:

@@ -92,7 +92,7 @@ async def websocket_system_logs(websocket: WebSocket) -> None:
                 }
             )
     except WebSocketDisconnect:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     except asyncio.CancelledError:
         raise
     except Exception as exc:

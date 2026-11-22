@@ -328,7 +328,7 @@ class PendingActionManager:
                         p.unlink(missing_ok=True)
                         cleaned += 1
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return cleaned
 
     async def reconcile_at_boot(self, mt5_client: Any) -> list[dict[str, Any]]:

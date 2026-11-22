@@ -131,7 +131,7 @@ async def synthesize_specialist_reports(
                                     if cur_p > 0:
                                         break
                                 except ValueError, TypeError:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
                 if cur_p <= 0:
                     for hk in (
                         "get_price_history_H4",
@@ -161,7 +161,7 @@ async def synthesize_specialist_reports(
                         try:
                             cur_atr = float(atr_candidate)
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     for k in (
                         "get_technical_indicators_H4",
                         "get_technical_indicators_D1",
@@ -182,7 +182,7 @@ async def synthesize_specialist_reports(
                                             if p_atr > 0:
                                                 cur_atr = p_atr
                                         except ValueError, TypeError:
-                                            pass
+                                            logging.getLogger("monika.suppressed").debug("suppressed")
                                 if cur_rsi is None:
                                     raw_rsi = ind.get("RSI_14") or ind.get("RSI") or ind.get("rsi")
                                     if isinstance(raw_rsi, dict):
@@ -191,7 +191,7 @@ async def synthesize_specialist_reports(
                                         try:
                                             cur_rsi = float(raw_rsi)
                                         except ValueError, TypeError:
-                                            pass
+                                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                 confluence = 8
                 if isinstance(raw_bundle_data, dict):
@@ -202,7 +202,7 @@ async def synthesize_specialist_reports(
                         try:
                             confluence = int(raw_c)
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                 drift = 1.0
                 if isinstance(raw_bundle_data, dict):
@@ -211,7 +211,7 @@ async def synthesize_specialist_reports(
                         try:
                             drift = float(raw_d)
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                 tree = st_engine.create_deterministic_tree(
                     symbol=symbol,

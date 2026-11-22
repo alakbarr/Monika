@@ -679,7 +679,7 @@ async def handle_read_system_logs(
                 matched = [l.strip() for l in all_lines]
             logs = [{"line": l} for l in matched[-limit:]]
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     return {
         "status": "success",

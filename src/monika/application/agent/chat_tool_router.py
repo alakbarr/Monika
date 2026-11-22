@@ -700,7 +700,7 @@ class ChatToolRouter:
             if canonical and canonical in self.tool_map:
                 return self.tool_map[canonical]
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     def _get_tools_by_names(self, names: List[str]) -> List[Dict[str, Any]]:

@@ -71,7 +71,7 @@ class RunManifestGenerator:
             if res.returncode == 0:
                 return res.stdout.strip()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     @classmethod
@@ -91,10 +91,10 @@ class RunManifestGenerator:
             try:
                 deps[mod_name] = importlib.metadata.version(dist_name)
             except Exception:
-                mod = sys.modules.get(mod_name)
-                if mod is not None:
+                try:
+                    mod = importlib.import_module(mod_name)
                     deps[mod_name] = str(getattr(mod, "__version__", "unknown"))
-                else:
+                except Exception:
                     deps[mod_name] = "not_installed"
         return deps
 
@@ -123,7 +123,7 @@ class RunManifestGenerator:
                     if not p.name.startswith("__") and not p.name.startswith("."):
                         skills.append(p.stem)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return sorted(list(set(skills)))
 
     @classmethod

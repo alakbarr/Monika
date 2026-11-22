@@ -82,7 +82,7 @@ class FedLiquidityH41Fetcher:
                                 try:
                                     fetched_vals[key] = float(obs[0]["value"])
                                 except ValueError, TypeError:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if walcl is None and "WALCL" in fetched_vals:
                     walcl = round(fetched_vals["WALCL"] / 1000.0, 2)  # Millions to Billions

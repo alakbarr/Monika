@@ -65,14 +65,14 @@ class McpDeathSupervisor:
             if cls._previous_sigint is not signal.SIG_IGN:
                 signal.signal(signal.SIGINT, cls._signal_handler)
         except ValueError, AttributeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             cls._previous_sigterm = signal.getsignal(signal.SIGTERM)
             if cls._previous_sigterm is not signal.SIG_IGN:
                 signal.signal(signal.SIGTERM, cls._signal_handler)
         except ValueError, AttributeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     @classmethod
     def _terminate_pid_nosync(cls, pid: int) -> None:
@@ -89,7 +89,7 @@ class McpDeathSupervisor:
                 sig_kill = getattr(signal, "SIGKILL", signal.SIGTERM)
                 os.kill(pid, sig_kill)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     @classmethod
     def _signal_handler(cls, signum: int, frame: Any) -> None:
@@ -110,7 +110,7 @@ class McpDeathSupervisor:
             try:
                 signal.signal(signum, signal.SIG_DFL)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if sys.platform != "win32":
                 os.kill(os.getpid(), signum)
                 return

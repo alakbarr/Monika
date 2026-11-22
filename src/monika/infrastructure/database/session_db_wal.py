@@ -161,7 +161,7 @@ class SessionDbReadPool:
         try:
             conn.close()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         with _PROCESS_ACTIVE_READERS_LOCK:
             _PROCESS_ACTIVE_READERS = max(0, _PROCESS_ACTIVE_READERS - 1)
 
@@ -225,11 +225,11 @@ class SessionDbWal:
                 try:
                     conn.execute("PRAGMA fullfsync = ON;")
                 except sqlite3.OperationalError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             try:
                 conn.execute("PRAGMA mmap_size = 268435456;")  # 256MB mmap
             except sqlite3.OperationalError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._local.conn = conn
             with self._conns_lock:
                 self._all_conns.add(conn)
@@ -299,7 +299,7 @@ class SessionDbWal:
             try:
                 conn.execute("ALTER TABLE session_messages ADD COLUMN active INTEGER DEFAULT 1;")
             except sqlite3.OperationalError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def touch_session(self, session_id: str) -> None:
         """Update session updated_at timestamp without altering existing title or metadata_json."""
@@ -558,7 +558,7 @@ class SessionDbWal:
                     try:
                         tmp_dest.unlink()
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
     def close(self) -> None:
         """Close connection and connection pool."""
@@ -571,7 +571,7 @@ class SessionDbWal:
                 try:
                     conn.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             self._all_conns.clear()
 
         if hasattr(self._local, "conn"):

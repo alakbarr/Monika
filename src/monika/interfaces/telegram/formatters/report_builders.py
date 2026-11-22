@@ -95,7 +95,7 @@ async def build_pipeline_text(bot: Any) -> str:
             if gen_at:
                 last_run = gen_at.strftime("%Y-%m-%d %H:%M UTC")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         return format_pipeline_slip(
             {

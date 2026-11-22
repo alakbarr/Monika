@@ -138,7 +138,7 @@ class SSVPCoordinator:
                 daily_pct_used = (daily_tokens / daily_limit) * 100 if daily_limit else 0
                 budget_remaining_pct = 100.0 - daily_pct_used
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Decision: abort ALL only if majority of symbols have high CDS
         # This implements selective sync (not full-broadcast abort)

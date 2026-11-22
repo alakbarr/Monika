@@ -202,7 +202,7 @@ class PrescreenMixin(_RunnerMixinBase):
             if risk_state.get("trading_paused"):
                 return False, f"Risk state: trading paused ({risk_state.get('pause_reason', 'unknown')})"
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Get minimal context for AI decision
         now_utc = _get_clock().now()

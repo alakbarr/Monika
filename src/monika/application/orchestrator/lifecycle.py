@@ -199,7 +199,7 @@ class AgentLifecycleMixin:
             try:
                 reconfig(encoding="utf-8")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         logger.info("%s", BANNER)
         logger.info("=" * 62)
@@ -630,7 +630,7 @@ class AgentLifecycleMixin:
             if self.telegram_bot:
                 await self.telegram_bot.send_notification("[KRITIS] *Agent stopped.* Graceful shutdown complete.")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Stop Telegram bot if active
         try:
@@ -661,7 +661,7 @@ class AgentLifecycleMixin:
                 actor="main",
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Disconnect MT5 with bounded timeout
         try:
@@ -732,7 +732,7 @@ class AgentLifecycleMixin:
             try:
                 await asyncio.wait_for(self._tg_task, timeout=5.0)
             except asyncio.CancelledError, asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         logger.info("Shutdown complete. Goodbye.")
         logger.info("=" * 62)

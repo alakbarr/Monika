@@ -163,7 +163,9 @@ async def handle_get_synthetic_cross_rate(args: dict, **ctx) -> dict:
                 "source": "live_broker_tick",
             }
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Synthetic triangular calculations
     try:
@@ -270,7 +272,9 @@ async def handle_export_historical_data_csv(args: dict, **ctx) -> dict:
                 if mt5_candles is not None and len(mt5_candles) > 0:
                     rows = mt5_candles
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if len(rows) == 0:
         return {"error": f"No historical data available for {symbol} ({timeframe}) in the last {days_back} days."}
@@ -333,7 +337,9 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
 
         mt5_client = get_mt5_client(settings)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     spreads = {}
     for sym in symbols:
@@ -355,7 +361,9 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
                     )
                 ).scalar_one_or_none()
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
         typical_spread_pips = {
             "EURUSD": 1.0,

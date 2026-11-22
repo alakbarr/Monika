@@ -130,7 +130,7 @@ class CFTCCOTFetcher:
                     try:
                         await self.session.rollback()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     continue
         finally:
             self._active_http_session = None
@@ -324,13 +324,15 @@ async def _test():
     async with get_session() as session:
         fetcher = CFTCCOTFetcher(session, config)
         saved = await fetcher.fetch_all()
-        print(f"Saved {saved} COT records")
+        logger.info("Saved %s COT records", saved)
 
         # Verify
         result = await session.execute(select(COTReport).limit(5))
         rows = result.scalars().all()
         for r in rows:
-            print(f"  {r.market_code}: L={r.leveraged_long} / S={r.leveraged_short} ({r.report_date.date()})")
+            logger.info(
+                "  %s: L=%s / S=%s (%s)", r.market_code, r.leveraged_long, r.leveraged_short, r.report_date.date()
+            )
 
 
 if __name__ == "__main__":

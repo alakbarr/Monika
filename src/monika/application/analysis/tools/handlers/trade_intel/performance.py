@@ -60,7 +60,7 @@ async def handle_get_trade_history(
             cutoff = datetime.now(timezone.utc) - timedelta(days=float(days_back))
             query = query.where(PaperTradeRecord.opened_at >= cutoff)
         except ValueError, TypeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     query = query.order_by(desc(PaperTradeRecord.opened_at)).limit(limit)
 
     rows = (await effective_session.execute(query)).scalars().all()
@@ -100,7 +100,7 @@ async def handle_get_trade_history(
                 cutoff = datetime.now(timezone.utc) - timedelta(days=float(days_back))
                 pos_q = pos_q.where(Position.opened_at >= cutoff)
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         pos_q = pos_q.order_by(desc(Position.opened_at)).limit(limit)
         pos_rows = (await effective_session.execute(pos_q)).scalars().all()
         for p in pos_rows:
@@ -198,7 +198,7 @@ async def handle_get_trade_details(
                 "reflection_text": ref_row.reflection_text,
             }
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     debate_data = None
     try:
@@ -217,7 +217,7 @@ async def handle_get_trade_details(
                     "rationale": ana_row.rationale,
                 }
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     entry_price = getattr(record, "entry_price", None) or getattr(record, "open_price", None)
     stop_loss = getattr(record, "stop_loss", None) or getattr(record, "sl", None)

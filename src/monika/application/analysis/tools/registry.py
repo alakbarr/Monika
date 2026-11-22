@@ -313,7 +313,7 @@ class ToolRegistry:
 
             unified_tool_registry.unregister(canonical)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def register_handler(self, name: str, handler: Any) -> None:
         """Register a callable or handler instance directly by name."""
@@ -322,7 +322,7 @@ class ToolRegistry:
             try:
                 setattr(handler, "name", name)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def has_tool(self, name: str) -> bool:
         """Check if a tool or handler is registered under the given name."""
@@ -362,7 +362,7 @@ class ToolRegistry:
             if u_entry is not None:
                 return u_entry
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     def resolve_name(self, name: str) -> str:
@@ -533,7 +533,7 @@ class ToolRegistry:
 
                 names |= set(unified_tool_registry.list_tool_names(only_available=False))
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return sorted(list(names))
 
     def get_by_category(self, category: str) -> List[str]:

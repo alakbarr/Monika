@@ -160,11 +160,11 @@ if _IS_WINDOWS:
         try:
             _kernel32.TerminateJobObject(job_handle, 1)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             _kernel32.CloseHandle(job_handle)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
 else:
 
@@ -242,7 +242,7 @@ def spawn_in_confined_job(
             try:
                 proc.kill()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if h_job is not None:
                 terminate_and_close_job(h_job)
             raise RuntimeError("Failed to resume suspended confined child process.")

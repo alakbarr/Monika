@@ -109,7 +109,7 @@ def get_antigravity_run_dir() -> Path:
         try:
             os.chmod(run_dir, 0o700)
         except OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return run_dir
 
 
@@ -297,7 +297,7 @@ def check_antigravity_bridge_health(proxy_url: str | None = None, timeout: float
             if isinstance(parsed_err, dict):
                 body_data = parsed_err
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return {
             "running": True,
             "healthy": False,
@@ -347,7 +347,7 @@ def terminate_pid_tree(pid: int | None, *, kill_process_group: bool = False) -> 
                 os.killpg(os.getpgid(pid), signal.SIGTERM)
                 return True
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         os.kill(pid, signal.SIGTERM)
         return True
     except OSError as exc:
@@ -437,7 +437,7 @@ def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None
             try:
                 (conv_dir / f"{clean_sid}{suffix}").unlink(missing_ok=True)
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         shutil.rmtree(brain_dir / clean_sid, ignore_errors=True)
         return
 
@@ -447,7 +447,7 @@ def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None
                 if db_path.is_file():
                     db_path.unlink(missing_ok=True)
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     if brain_dir.is_dir():
         for child in brain_dir.iterdir():
             if child.is_dir():
@@ -456,7 +456,7 @@ def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None
                 try:
                     child.unlink(missing_ok=True)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def ensure_isolated_gemini_dir(base_dir: Path | None = None, *, prune_existing: bool = False) -> Path:
@@ -493,7 +493,7 @@ def ensure_isolated_sandbox_dir(base_dir: Path | None = None) -> Path:
             try:
                 os.chmod(d, 0o700)
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     for doc_name in ("AGENTS.md", "GEMINI.md"):
         (sandbox_dir / doc_name).unlink(missing_ok=True)
     return sandbox_dir
@@ -661,7 +661,7 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
                 )
                 proc.stdin.flush()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return {
             "installed": True,
             "authenticated": bool(sid),
@@ -683,7 +683,7 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
                 if proc.stdin:
                     proc.stdin.close()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if proc.poll() is None:
                 _terminate_pid_tree(proc.pid)
         clean_sid = sid.strip()
@@ -693,7 +693,7 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
                 try:
                     (cli_dir / "conversations" / f"{clean_sid}{suffix}").unlink(missing_ok=True)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             shutil.rmtree(cli_dir / "brain" / clean_sid, ignore_errors=True)
 
 

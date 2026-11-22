@@ -174,7 +174,7 @@ class GEPALiteEvolver:
 
                 return SYSTEM_PROMPT_TEMPLATE
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         role_category = GEPAFullEvolver.resolve_role_category(comp)
         if role_category != "trading" or "plan_architect" in comp:
@@ -197,7 +197,7 @@ class GEPALiteEvolver:
                 if compiled.system_prompt and len(compiled.system_prompt.strip()) >= 80:
                     return compiled.system_prompt
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             fallbacks = {
                 "coding_agent": (

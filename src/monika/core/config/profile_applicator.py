@@ -151,7 +151,7 @@ class ProfileApplicator:
 
                 has_vault_opencode = bool(vault.get_secret("OPENCODE_API_KEY"))
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             probe_fn = credential_probe or cls._CREDENTIAL_PROBE
             if probe_fn is not None:
                 try:
@@ -160,7 +160,7 @@ class ProfileApplicator:
                     has_codex = has_codex or bool(probed.get("codex", False))
                     has_claude_agent = has_claude_agent or bool(probed.get("claude_agent", False))
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         return {
             "gemini": bool(env.get("GEMINI_API_KEY") or env.get("GEMINI_API_KEYS")),
             "openrouter": bool(env.get("OPENROUTER_API_KEY") or env.get("OPENROUTER_API_KEYS")),

@@ -124,7 +124,7 @@ async def websocket_agent_chat(websocket: WebSocket) -> None:
             try:
                 await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return
 
         ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, role, principal_uid)
@@ -175,7 +175,7 @@ async def websocket_agent_chat(websocket: WebSocket) -> None:
                     if ev.get("session_id") is None or ev.get("session_id") == session_id:
                         await websocket.send_text(fast_json.dumps(ev))
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             from monika.domain.risk.approval_hub import ApprovalHub
 
@@ -183,7 +183,7 @@ async def websocket_agent_chat(websocket: WebSocket) -> None:
             if open_reqs:
                 await websocket.send_json({"type": "open_approvals", "requests": open_reqs})
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         raw_settings = raw_dep_settings or loaded_cfg
         settings: dict[str, Any] = dict(raw_settings) if isinstance(raw_settings, dict) else raw_settings.model_dump()
@@ -300,7 +300,7 @@ async def websocket_agent_chat(websocket: WebSocket) -> None:
                             action_id, operator=operator_tag, reason=str(msg.get("reason", ""))
                         )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if decision == "allow_once":
                     ok, res_text = await agent.confirm_action(action_id)
@@ -384,4 +384,4 @@ async def websocket_agent_chat(websocket: WebSocket) -> None:
             try:
                 await turn_task
             except asyncio.CancelledError, Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")

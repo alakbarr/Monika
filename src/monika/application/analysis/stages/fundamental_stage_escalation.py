@@ -146,7 +146,7 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
                     should_escalate = True
                     escalation_trigger_reason = f"too_many_neutral_biases_{neutral_count}"
             except json.JSONDecodeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Aggressively trigger escalation if high-impact event is within 4 hours
         upcoming_4h_list = (
@@ -191,7 +191,7 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
                     should_escalate = True
                     escalation_trigger_reason = "brief_force_accepted_with_validation_errors"
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if should_escalate:
             pass
@@ -205,7 +205,7 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
                         should_escalate = True
                         escalation_trigger_reason = f"low_currency_confidence_{low_conf_count}"
                 except json.JSONDecodeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             if not should_escalate:
                 try:

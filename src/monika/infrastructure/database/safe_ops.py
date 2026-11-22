@@ -33,7 +33,7 @@ async def _safe_expunge_all(session: AsyncSession) -> None:
             if inspect.isawaitable(res):
                 await res
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 async def safe_db_op(
@@ -75,7 +75,7 @@ async def safe_db_op(
                 await asyncio.shield(session.rollback())
                 await _safe_expunge_all(session)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             raise
         except Exception as e:
             logger.warning(f"safe_db_op [{label}] nested sub-op failed (rolled back to savepoint): {e}")
@@ -88,7 +88,7 @@ async def safe_db_op(
             await asyncio.shield(session.rollback())
             await _safe_expunge_all(session)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         raise
     except Exception as e:
         logger.warning(f"safe_db_op [{label}] failed: {e}")
@@ -166,7 +166,7 @@ async def safe_commit(session: AsyncSession, label: str = "commit") -> bool:
             await asyncio.shield(session.rollback())
             await _safe_expunge_all(session)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         raise
     except Exception as e:
         logger.warning(f"safe_commit [{label}] failed: {e}. Rolling back transaction cleanly.")

@@ -670,7 +670,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
             if isinstance(s_info, dict) and s_info.get("active_sessions"):
                 active_sess_str = "+".join(s_info["active_sessions"])
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         ref_px_str = f"{float(curr_px):.5f}" if curr_px is not None else "N/A"
         user_message += (

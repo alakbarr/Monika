@@ -198,12 +198,12 @@ class TelegramChatAgent(CoreChatAgent):
             try:
                 initial_msg = await update.message.reply_text("[PROSES] Thinking...")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         elif hasattr(update, "reply_text"):
             try:
                 initial_msg = await update.reply_text("[PROSES] Thinking...")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         async def _send_next_bubble(txt: str) -> Any:
             display = sanitize_telegram_html(txt)

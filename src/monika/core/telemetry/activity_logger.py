@@ -48,7 +48,7 @@ def _close_and_clear_handlers(logger: logging.Logger) -> None:
         try:
             h.close()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     logger.handlers[:] = retained
 
 
@@ -63,7 +63,7 @@ class LoggingRuntime:
             try:
                 cls.queue_listener.stop()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             cls.queue_listener = None
 
 
@@ -83,7 +83,7 @@ class _SafeRotatingFileHandler(logging.handlers.RotatingFileHandler):
         except PermissionError, OSError:
             # Another process holds an open file handle on Windows.
             # Continue writing to active file stream without crashing until handle is freed.
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def setup_logging(
@@ -96,10 +96,8 @@ def setup_logging(
     Setup root logger with non-blocking QueueHandler and RedactingFormatter.
     Dipanggil sekali saat aplikasi startup.
     """
-    import sys
-
-    is_pytest = "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
-    if is_pytest and log_dir == "logs":
+    has_capture_handler = any("LogCaptureHandler" in type(h).__name__ for h in logging.getLogger().handlers)
+    if has_capture_handler and log_dir == "logs":
         log_dir = os.path.join("logs", "test_runs")
 
     os.makedirs(log_dir, exist_ok=True)
@@ -110,7 +108,7 @@ def setup_logging(
     root = logging.getLogger("TradingAgent")
     root.setLevel(level)
 
-    root.propagate = bool(is_pytest)
+    root.propagate = bool(has_capture_handler)
     _close_and_clear_handlers(root)
 
     # Root logger setup so third-party loggers (httpx, telegram, httpcore, etc.)
@@ -150,7 +148,7 @@ def setup_logging(
     console.setFormatter(RedactingFormatter(LOG_FORMAT_CONSOLE, datefmt=DATE_FORMAT))
 
     # Non-blocking QueueHandler / QueueListener (I3 & H7)
-    if is_pytest:
+    if has_capture_handler:
         root.addHandler(file_handler)
         root.addHandler(error_handler)
         root.addHandler(console)
@@ -170,7 +168,7 @@ def setup_logging(
         LoggingRuntime.queue_listener.start()
 
     # Mute noisy third-party loggers to eliminate polling log spam
-    if not is_pytest:
+    if not has_capture_handler:
         for noisy_logger in ("httpx", "httpcore", "asyncpg", "apscheduler", "urllib3", "watchfiles"):
             logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 

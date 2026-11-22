@@ -420,9 +420,9 @@ class SystemDoctor:
                             f"Claude CLI ({ver.stdout.strip()}) found; run 'claude auth login' if using claude_agent.",
                         )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if active_count == 0:
             self._record(
@@ -521,7 +521,7 @@ class SystemDoctor:
                                 "Database", "PostgreSQL-Locks", "OK", "No deadlocks or blocked transactions detected."
                             )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                     # Check Alembic version table
                     try:

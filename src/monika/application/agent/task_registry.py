@@ -93,7 +93,7 @@ class EmergencyExitCoordinator:
                 try:
                     setattr(main_mod, "_EMERGENCY_EXIT_CODE", code)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     @classmethod
     def reset(cls) -> None:
@@ -227,8 +227,7 @@ async def _run_with_restart(
     """
     restarts = 0
     last_failure_time: Optional[float] = None
-    is_test = ("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)
-    auxiliary_cooldown = min(300.0, max_delay) if is_test else 300.0
+    auxiliary_cooldown = min(300.0, max_delay)
 
     while not shutdown_event.is_set():
         task_start_time = _time.monotonic()
@@ -288,7 +287,7 @@ async def _run_with_restart(
                     try:
                         await asyncio.wait_for(shutdown_event.wait(), timeout=auxiliary_cooldown)
                     except asyncio.TimeoutError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     continue
 
             delay = min(base_delay * (2 ** (restarts - 1)), max_delay)
@@ -296,7 +295,7 @@ async def _run_with_restart(
             try:
                 await asyncio.wait_for(shutdown_event.wait(), timeout=delay)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         except asyncio.CancelledError:
             logger.info(f"{name} task cancelled.")
             break
@@ -331,7 +330,7 @@ async def _run_with_restart(
                     try:
                         await asyncio.wait_for(shutdown_event.wait(), timeout=auxiliary_cooldown)
                     except asyncio.TimeoutError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     continue
 
             now_mono = _time.monotonic()
@@ -362,7 +361,7 @@ async def _run_with_restart(
                     try:
                         await asyncio.wait_for(shutdown_event.wait(), timeout=auxiliary_cooldown)
                     except asyncio.TimeoutError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     continue
 
             is_long_retry = any(lre in error_str for lre in LONG_RETRY_ERRORS)
@@ -375,7 +374,7 @@ async def _run_with_restart(
             try:
                 await asyncio.wait_for(shutdown_event.wait(), timeout=delay)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 @dataclass

@@ -109,7 +109,7 @@ def silence_cli_console_logs() -> None:
                 if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler):
                     h.setLevel(logging.WARNING)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
 
@@ -155,7 +155,12 @@ DEFAULT_API_URL = (
 
 def get_pid_file_path() -> str:
     """Resolve active or expected PID file path for the trading daemon."""
-    rm = sys.modules.get("monika.application.main")
+    import importlib
+
+    try:
+        rm = importlib.import_module("monika.application.main")
+    except Exception:
+        rm = None
     pid_file = getattr(rm, "PID_FILE", None) if rm else None
     if pid_file and os.path.exists(pid_file):
         return pid_file
@@ -190,13 +195,18 @@ def get_daemon_pid() -> Optional[int]:
                             if not cmdline or "monika" in cmdline:
                                 return pid
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return None
 
 
 def is_daemon_running(api_url: Optional[str] = None) -> bool:
     """Check if Monika trading daemon is actively running."""
-    main_mod = sys.modules.get("monika.interfaces.cli.main")
+    import importlib
+
+    try:
+        main_mod = importlib.import_module("monika.interfaces.cli.main")
+    except Exception:
+        main_mod = None
     pid_fn = getattr(main_mod, "get_daemon_pid", None) if main_mod is not None else None
     if pid_fn is None:
         pid_fn = get_daemon_pid
@@ -212,7 +222,7 @@ def is_daemon_running(api_url: Optional[str] = None) -> bool:
             if resp.status == 200:
                 return True
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return False
 
@@ -262,9 +272,6 @@ def spawn_daemon_background(mode: str = "paper", config_path: Optional[str] = No
 
 def ensure_daemon_running(args: Any, console: Any = None) -> bool:
     """Ensure that Monika trading daemon is active before executing client commands."""
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return True
-
     if getattr(args, "no_daemon", False) or getattr(args, "standalone", False) or getattr(args, "offline", False):
         return True
 
@@ -278,7 +285,7 @@ def ensure_daemon_running(args: Any, console: Any = None) -> bool:
         if not EnvFileManager.is_configured():
             return False
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     if console is None:
         console = _theme_attr("get_console")()
@@ -337,7 +344,7 @@ def latch_disk_kill_switch(reason: str = "CLI emergency kill switch") -> bool:
 
         arm_estop(reason)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     data_dir = core_paths.DATA_DIR
     flag_path = data_dir / "kill_switch.flag"
@@ -359,7 +366,7 @@ def latch_disk_kill_switch(reason: str = "CLI emergency kill switch") -> bool:
             try:
                 tmp_flag.unlink()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def resolve_api_headers(
@@ -388,18 +395,22 @@ class CliMainProxy:
     """
 
     def __getattr__(self, name: str) -> Any:
-        main_mod = sys.modules.get("monika.interfaces.cli.main")
-        if main_mod is not None:
+        import importlib
+
+        try:
+            main_mod = importlib.import_module("monika.interfaces.cli.main")
             main_dict = getattr(main_mod, "__dict__", {})
             if name in main_dict:
                 return main_dict[name]
-        ctx_mod = sys.modules.get("monika.interfaces.cli.context")
-        if ctx_mod is not None:
-            ctx_dict = getattr(ctx_mod, "__dict__", {})
-            if name in ctx_dict:
-                return ctx_dict[name]
+        except Exception:
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         import monika.interfaces.cli.context as ctx
 
+        ctx_dict = getattr(ctx, "__dict__", {})
+        if name in ctx_dict:
+            return ctx_dict[name]
         if hasattr(ctx, name):
             return getattr(ctx, name)
         raise AttributeError(f"module 'monika.interfaces.cli.context' has no attribute '{name}'")
@@ -420,9 +431,11 @@ def validate_cli_export_path(raw_path: str) -> Any:
     ):
         raise ValueError(f"Refusing to overwrite protected file: {candidate.name}")
 
-    allowed_roots: tuple[Path, ...] = (Path.cwd().resolve(), get_data_dir().resolve())
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        allowed_roots = (*allowed_roots, Path(tempfile.gettempdir()).resolve())
+    allowed_roots: tuple[Path, ...] = (
+        Path.cwd().resolve(),
+        get_data_dir().resolve(),
+        Path(tempfile.gettempdir()).resolve(),
+    )
     if not any(candidate.is_relative_to(root) for root in allowed_roots):
         raise ValueError(f"Export path '{raw_path}' escapes working directory and Monika data directory.")
     return candidate

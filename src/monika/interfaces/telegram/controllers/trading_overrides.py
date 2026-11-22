@@ -125,7 +125,7 @@ async def cmd_override(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             {"updated_fields": current_cfg, "timestamp": datetime.now(timezone.utc).isoformat()},
         )
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     await update.message.reply_text(
         f"[BERHASIL] *Risk Override Diterapkan:*\n`{json.dumps(current_cfg, indent=2)}`",
         parse_mode=ParseMode.MARKDOWN,

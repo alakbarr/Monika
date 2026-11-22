@@ -77,7 +77,7 @@ async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Requ
             if quote:
                 entry_price = quote.get("ask") if direction == "buy" else quote.get("bid")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if entry_price is None or not math.isfinite(float(entry_price)) or float(entry_price) <= 0.0:
         return JSONResponse(
@@ -167,7 +167,7 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
             if tick:
                 entry_price = tick.get("ask") if direction == "buy" else tick.get("bid")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     if not entry_price or not math.isfinite(float(entry_price)) or float(entry_price) <= 0.0:
         return JSONResponse(
             status_code=422,

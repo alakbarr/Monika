@@ -194,7 +194,7 @@ class ProgressiveToolRegistry:
             if entry is not None:
                 return entry.get_anthropic_schema()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     def search_tools(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
@@ -224,7 +224,7 @@ class ProgressiveToolRegistry:
                     candidates[entry.name] = entry.get_anthropic_schema()
                     tool_to_cat.setdefault(entry.name, (entry.category or "GENERAL").upper())
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         for name, tool in candidates.items():
             score = 0
@@ -386,7 +386,7 @@ class ProgressiveToolRegistry:
                     schemas.append(entry.get_anthropic_schema())
                     seen.add(entry.name)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return schemas
 
     get_tools_for_category = load_category

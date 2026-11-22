@@ -157,7 +157,7 @@ async def sleep_until_next(
             try:
                 await asyncio.wait_for(shutdown_event.wait(), timeout=wait_seconds)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             await asyncio.sleep(wait_seconds)
     return target

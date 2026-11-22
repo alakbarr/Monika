@@ -195,7 +195,9 @@ def _normalize_num_variants(n_str: str) -> set[float]:
             if 1.0 < val <= 100.0:
                 variants.add(round(val / 100.0, 6))
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     return variants
 
@@ -376,7 +378,9 @@ def _is_zero_based_series(results: list, batch_len: int) -> bool:
                 c_str = str(r["index"]).strip().rstrip(".:)")
                 parsed_indices.append(int(c_str))
             except ValueError, TypeError:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
     return 0 in parsed_indices and batch_len not in parsed_indices
 
 
@@ -402,7 +406,9 @@ def _resolve_item_index(item_result: dict, batch: list, is_zero_based: bool = Fa
                 if getattr(b_item, "id", None) == target_id:
                     return i
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 2. Extract raw index
     raw_idx = item_result.get("index")

@@ -390,7 +390,7 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
             if self.executor and hasattr(self.executor, "session") and self.executor.session:
                 await self.executor.session.rollback()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Inject alpha lessons
     try:
@@ -423,7 +423,7 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
             if self.executor and hasattr(self.executor, "session") and self.executor.session:
                 await self.executor.session.rollback()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Quantitative Playbook Signal Screener (Pillar 1: Institutional Screener)
     try:
@@ -608,6 +608,6 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
             compressor = compressor_cls(self.executor.settings if hasattr(self, "executor") else self.settings)
             bundle = compressor.compress_stage2_bundle(bundle, symbol=symbol, max_tokens=16000)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     logger.info(f"[{symbol}] Stage2 bundle ready: {len(data)} datasets, {len(bundle)} chars")
     return bundle, data

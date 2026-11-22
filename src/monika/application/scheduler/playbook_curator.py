@@ -342,9 +342,9 @@ class PlaybookCurator:
                 try:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=interval_hours * 3600)
                 except asyncio.TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         except asyncio.CancelledError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
             self._running = False
             logger.info("PlaybookCurator stopped.")

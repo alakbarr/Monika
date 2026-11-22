@@ -236,7 +236,7 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
                     bid_px = float(bid_raw) if float(bid_raw or 0.0) > 0 else snap_px
                     tick_info = {"ask": ask_px, "bid": bid_px}
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if isinstance(tick_info, dict) and float(tick_info.get("ask", 0.0) or 0.0) > 0:
             open_quote = float(tick_info["ask"])
             bid_px = float(tick_info.get("bid", open_quote) or open_quote)

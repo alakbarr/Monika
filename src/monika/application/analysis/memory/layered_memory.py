@@ -165,7 +165,7 @@ class LayeredMemoryManager:
             try:
                 regime = await self._detect_regime(session)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 1. Historical precedents from PostgreSQL (Phase 2: Hybrid RRF)
         try:
@@ -201,7 +201,7 @@ class LayeredMemoryManager:
                         f"- {p['timestamp'][:10]} {stage_prefix}{p['decision']} (conf={p['confidence']:.2f}{pnl_str}): {p['content'][:85]}"
                     )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if not session:
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
@@ -210,7 +210,7 @@ class LayeredMemoryManager:
                 if pb_mem:
                     parts.append(pb_mem)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
@@ -254,7 +254,7 @@ class LayeredMemoryManager:
                     wr = wins / len(trades) * 100
                     parts.append(f"- Win rate: {wr:.0f}% ({len(trades)} trades)")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             # 3b. Domain Experience Library lessons
             try:
@@ -294,7 +294,7 @@ class LayeredMemoryManager:
                         f"({str(p_entry['confidence']).upper()} confidence)"
                     )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
             try:
@@ -302,7 +302,7 @@ class LayeredMemoryManager:
                 if pb_mem:
                     parts.append(pb_mem)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
@@ -314,7 +314,7 @@ class LayeredMemoryManager:
                 if pb_mem:
                     parts.append(pb_mem)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
@@ -413,7 +413,7 @@ class LayeredMemoryManager:
 
                 geo_tag = await ChronicleWriter(self.settings).get_macro_state_summary(session)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             regime_parts = [f"{macro_regime}", f"RISK_{risk_sent}", f"{dxy_trend}", f"{vix_str}"]
             if geo_tag:
@@ -500,5 +500,5 @@ class LayeredMemoryManager:
                 if "Accuracy" in line:
                     return line.strip()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return "Baseline active"

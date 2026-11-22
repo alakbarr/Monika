@@ -86,7 +86,7 @@ class TuiNavigationController:
             else:
                 panels.remove_class("stacked-panels")
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if getattr(self.app, "_positions_narrow_mode", None) != new_narrow:
             self.app._positions_narrow_mode = new_narrow
@@ -103,7 +103,7 @@ class TuiNavigationController:
                 if self.app.is_running:
                     self.app._track_task(asyncio.create_task(self.app.refresh_data()))
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def cycle_tab(self, step: int) -> None:
         if self.is_input_focused():
@@ -123,7 +123,7 @@ class TuiNavigationController:
             elif tab_id == "tab_benchmark" and self.app.is_running:
                 self.app._track_task(asyncio.create_task(self.app.refresh_benchmark_table()))
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def handle_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         if not getattr(self.app, "_tabs_mounted", False):
@@ -138,7 +138,7 @@ class TuiNavigationController:
             try:
                 self.app.notify(f"Switched to \\[{label.upper()}] workspace", title="MONIKA TUI", timeout=1.5)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def set_theme(self, theme_name: str, persist: bool = True) -> bool:
         norm_name = theme_name.strip().lower().replace("-", "_")
@@ -159,14 +159,14 @@ class TuiNavigationController:
 
             self.app.query_one("#cycle_tree", AnalysisCycleTree).set_theme(self.app.theme_pack)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             self.app._refresh_status_bar()
             if self.app.is_running:
                 self.app._track_task(asyncio.create_task(self.app.refresh_data()))
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if persist:
             try:

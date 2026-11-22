@@ -380,7 +380,7 @@ class QuantTearsheetGenerator:
                 try:
                     dt_closed = datetime.fromisoformat(closed_at)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             if dt_closed is not None and dt_closed.tzinfo is None:
                 dt_closed = dt_closed.replace(tzinfo=UTC)

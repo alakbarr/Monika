@@ -44,7 +44,7 @@ class EnvFileManager:
                         if profile_env.exists() or (marker.parent / profile_name).is_dir():
                             return str(profile_env)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         return cls.get_default_env_path()
 
     @staticmethod
@@ -136,7 +136,7 @@ class EnvFileManager:
 
                         _EncryptedFileVault._restrict_file_permissions(Path(tmp_path))
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 import time
 
                 for attempt in range(5):
@@ -155,7 +155,7 @@ class EnvFileManager:
                     try:
                         os.remove(tmp_path)
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 return False
 
     @classmethod

@@ -253,7 +253,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                             if px_val > 0:
                                 last_bar = px_val
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 if last_bar is None:
                     return False, (
                         f"Daily drawdown unverifiable: no price for open paper trade "

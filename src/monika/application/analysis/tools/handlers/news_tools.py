@@ -203,7 +203,7 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
                 try:
                     currency_impacts = json.loads(slice_row.currency_sections)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             if slice_row.metadata_json:
                 try:
                     meta = json.loads(slice_row.metadata_json)
@@ -211,7 +211,7 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
                     if not key_themes and "theme_counts" in meta:
                         key_themes = list(meta.get("theme_counts", {}).keys())
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
     except Exception as e:
         logger.debug(f"[NewsTools] Failed extracting slice metadata: {e}")
 
@@ -223,7 +223,7 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
             meta_block = json.loads(raw_text[start:end].strip())
             key_themes = meta_block.get("market_snapshot", {}).get("dominant_themes", [])
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if not macro_narrative and raw_text:
         macro_narrative = raw_text[:500].strip()
@@ -403,7 +403,7 @@ async def handle_search_social_sentiment(args: dict, **ctx) -> dict:
             try:
                 scraper.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         from monika.infrastructure.data_ingestion.sources.web_search import WebSearch

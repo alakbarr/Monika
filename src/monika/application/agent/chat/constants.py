@@ -39,7 +39,9 @@ def _sanitize_telegram_format_impl(text: str, *, interface: str = "telegram") ->
         scrubber = StatefulStreamScrubber()
         text = scrubber.process_delta(text) + scrubber.flush()
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 1. Hapus emoji Unicode dan text emoticons secara mutlak
     try:
@@ -49,7 +51,9 @@ def _sanitize_telegram_format_impl(text: str, *, interface: str = "telegram") ->
         text = strip_emojis_and_emoticons(text)
         text = AntiSlopQualityGate.sanitize_surface_slop(text)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 2. Konversi heading markdown (#, ##, ###) menjadi *Judul* (Bold) hanya untuk Telegram
     if interface == "telegram":

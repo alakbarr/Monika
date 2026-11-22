@@ -35,7 +35,9 @@ def round_lots_down(raw: float, step: float) -> float:
 
         return risk_round_lot_down_f64(float(raw), float(step))
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     d_raw = Decimal(str(raw))
     d_step = Decimal(str(step))

@@ -121,7 +121,7 @@ class PositionExitReviewer:
                         "reason": f"mechanical_exit_mode:{ov.get('mode') or 'exempt'}",
                     }
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if getattr(position, "source_strategy_id", None) in (
             "connors_rsi2_equity",
             "asia_brk_metals",
@@ -353,7 +353,7 @@ class PositionExitReviewer:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=poll_seconds)
                 break
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 break
 

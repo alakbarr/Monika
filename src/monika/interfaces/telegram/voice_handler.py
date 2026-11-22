@@ -221,7 +221,7 @@ class VoiceHandler:
                 try:
                     await status_msg.edit_text(f"[GAGAL] Transkripsi gagal: {e}")
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _transcribe(self, audio: bytes, mime_type: str = "audio/ogg") -> str:
         return await transcribe_audio_bytes(self.settings, audio, mime_type=mime_type)

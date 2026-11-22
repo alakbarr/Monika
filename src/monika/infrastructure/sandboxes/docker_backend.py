@@ -186,7 +186,7 @@ class DockerTerminalBackend(BaseTerminalBackend):
                 try:
                     proc.kill()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return False
 
     def _hardened_run_flags(
@@ -407,7 +407,7 @@ class DockerTerminalBackend(BaseTerminalBackend):
                 try:
                     proc.kill()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             # Destroy container unconditionally on timeout so orphan loop/fork bombs cannot survive
             if container_name:
                 await self._force_remove_container(container_name)
@@ -424,7 +424,7 @@ class DockerTerminalBackend(BaseTerminalBackend):
                 try:
                     proc.kill()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return DockerExecResult(
                 stdout="",
                 stderr=f"Docker execution error: {exc}",
@@ -521,5 +521,5 @@ class DockerTerminalBackend(BaseTerminalBackend):
                     check=False,
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._active_containers.pop(sid, None)

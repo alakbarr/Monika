@@ -328,7 +328,7 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
             try:
                 cond = _j.loads(trigger.condition_json) if trigger.condition_json else {}
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             price_distance = None
             target_level = cond.get("price") or cond.get("price_level") or analysis.invalidation_price
@@ -336,7 +336,7 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
                 try:
                     price_distance = round(abs(current_price - float(target_level)), 5)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             triggers.append(
                 {
@@ -612,7 +612,7 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
                 try:
                     return _json.loads(fxssi_cfg.value)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return {"error": "Forex sentiment data not available. Ensure cycle scheduler has run."}
         try:
             return _json.loads(cfg.value)

@@ -48,7 +48,7 @@ class DebateBlackboard:
                 try:
                     levels.append(float(x))
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Invalidation price / level
         inv_price = claim.get("invalidation_price") or claim.get("invalidation_level")
@@ -58,7 +58,7 @@ class DebateBlackboard:
                 if f_inv not in levels:
                     levels.append(f_inv)
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Regex extract numbers from catalysts / risk factors / evidence if key_levels is empty
         if not levels:
@@ -86,7 +86,7 @@ class DebateBlackboard:
                         if f not in levels:
                             levels.append(f)
                     except ValueError, TypeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
         triggers: List[str] = []
         raw_trigs = (
@@ -193,14 +193,14 @@ class DebateBlackboard:
             try:
                 bull_levels.append(float(lvl))
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         bear_levels = []
         for lvl in raw_bear_lvls:
             try:
                 bear_levels.append(float(lvl))
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         pip_size = 0.0001
         sym = self.symbol.upper()

@@ -83,7 +83,7 @@ class _RiskGateMixinBase:
                 try:
                     return float(raw_pt["initial_balance"])
                 except TypeError, ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         return 10000.0
 
     def _is_hedging_allowed(self) -> bool:

@@ -58,7 +58,7 @@ class DashboardTradingService:
                         if quote:
                             current_quotes[sym] = quote
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
             results = []
             for p in positions:
@@ -336,7 +336,7 @@ class DashboardTradingService:
                             if q:
                                 live_quotes[sym] = q
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                 def _resolve_pos_pnl(pos_obj: Any) -> Optional[float]:
                     raw_pnl = getattr(pos_obj, "pnl", None)
@@ -580,7 +580,7 @@ class DashboardTradingService:
             try:
                 account_info = await mt5_client.get_account_info()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         factory = session_factory or _default_session_factory()
         async with factory() as session:

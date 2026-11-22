@@ -188,7 +188,7 @@ class MarketDataScheduler:
 
                         await _safe_expunge_all(sess)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     indicator_timeframes = list(self.timeframes)
                     calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
                     ind_results = await calc.compute_all_symbols(target_symbols, indicator_timeframes)
@@ -200,7 +200,7 @@ class MarketDataScheduler:
 
                         await _safe_expunge_all(sess)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     analyzer = MarketStructureAnalyzer(sess, self.settings)
                     analyzer._last_analyzed_candle = self._structure_candle_cache
                     analyzer._last_analysis_counts = self._structure_counts_cache
@@ -211,7 +211,7 @@ class MarketDataScheduler:
 
                         await _safe_expunge_all(sess)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                     # 3b. Refresh cross-asset contagion regime detector for RiskGate
                     regime_info = await self._refresh_schmitt_regime(sess, self.asset_universe, now_utc)
@@ -477,7 +477,7 @@ class MarketDataScheduler:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
                 break
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 break
 

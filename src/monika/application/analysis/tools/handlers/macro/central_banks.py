@@ -246,7 +246,9 @@ async def handle_get_central_bank_expectations(args: dict, **ctx) -> dict:
         try:
             ref_time = clock.now() - timedelta(hours=float(compare_hours_ago))
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     elif event_time_arg:
         ref_time = _parse_iso_or_str_dt(event_time_arg)
 
@@ -430,7 +432,9 @@ async def handle_get_fedwatch_probabilities(args: dict, **ctx) -> dict:
         try:
             ref_time = clock.now() - timedelta(hours=float(compare_hours_ago))
         except ValueError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     elif event_time_arg:
         ref_time = _parse_iso_or_str_dt(event_time_arg)
     else:

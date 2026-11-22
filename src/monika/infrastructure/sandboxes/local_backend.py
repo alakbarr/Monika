@@ -162,7 +162,7 @@ class LocalTerminalBackend(BaseTerminalBackend):
             try:
                 proc.kill()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def read_file(self, path: str, offset: int = 0, limit: int = -1) -> str:
         safe_path = assert_safe_read_path(path, safe_root=self.workspace_root)

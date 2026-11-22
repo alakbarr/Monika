@@ -84,7 +84,9 @@ class SqlAlchemyAnalysisDataRepository:
             try:
                 val_json = json.loads(val_json)
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         return {
             "symbol": getattr(row, "symbol", ""),
             "timeframe": getattr(row, "timeframe", ""),

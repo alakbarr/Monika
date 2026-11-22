@@ -213,7 +213,7 @@ class PositionGuardian:
                         ):
                             continue
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 try:
                     cur_px = None
                     if prefetched_positions:
@@ -235,7 +235,7 @@ class PositionGuardian:
                                 if tick and isinstance(tick, dict):
                                     cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                         elif hasattr(self.execution_service, "mt5") and hasattr(
                             self.execution_service.mt5, "get_current_price"
                         ):
@@ -244,7 +244,7 @@ class PositionGuardian:
                                 if tick and isinstance(tick, dict):
                                     cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                     if cur_px is None:
                         try:
                             from monika.application.services.market_snapshot_service import MarketSnapshotService
@@ -253,7 +253,7 @@ class PositionGuardian:
                             if snap is not None:
                                 cur_px = snap.close
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                     threat = await self.evaluate_position_threat_with_jev(pos, current_price=cur_px)
                     if threat and (threat.get("sl_threat_level", 0) >= 3 or threat.get("adverse_momentum") is True):
@@ -387,7 +387,7 @@ class PositionGuardian:
                     elif asyncio.iscoroutine(raw_lock):
                         raw_lock.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             async with ticket_lock if ticket_lock is not None else asyncio.Lock():
                 try:
@@ -523,7 +523,7 @@ class PositionGuardian:
                 actor="position_guardian",
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         await session.commit()
 
         return {
@@ -598,7 +598,7 @@ class PositionGuardian:
                             if isinstance(cutoff, str) and cutoff and hhmm_now < cutoff:
                                 continue
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 at_risk.append(p)
 
             if not at_risk:

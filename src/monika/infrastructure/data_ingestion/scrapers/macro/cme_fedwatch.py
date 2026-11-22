@@ -54,7 +54,7 @@ class FedWatchScraper(BaseScraper):
                 if accept_btn:
                     accept_btn.click()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             js = """
             let existing = document.querySelector('iframe[src*="quikstrike"]');
@@ -99,7 +99,7 @@ class FedWatchScraper(BaseScraper):
                 else:
                     self._ensure_quikstrike_iframe()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             time.sleep(2)
 
         # Fallback ke headed HANYA jika eksplisit diizinkan via environment SCRAPER_ALLOW_GUI_FALLBACK
@@ -132,7 +132,7 @@ class FedWatchScraper(BaseScraper):
                                 )
                                 return iframe
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     time.sleep(2)
             except Exception as fallback_err:
                 logger.warning(f"Headed fallback for CME FedWatch encountered error: {fallback_err}")
@@ -276,7 +276,7 @@ class FedWatchScraper(BaseScraper):
                     rate = float(cfg_rate)
                     return rate / 100.0 if rate > 1.0 else rate
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 3. Try Environment variable
         env_rate = os.getenv("DEFAULT_FED_FUNDS_RATE") or os.getenv("FED_FUNDS_RATE") or os.getenv("POLICY_RATE_FED")
@@ -285,7 +285,7 @@ class FedWatchScraper(BaseScraper):
                 rate = float(env_rate)
                 return rate / 100.0 if rate > 1.0 else rate
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 4. Fail closed: never fabricate a hardcoded 5.25% rate when upstream is unavailable
         return None
@@ -357,7 +357,7 @@ class FedWatchScraper(BaseScraper):
                                         try:
                                             current_rate = _normalize_rate_pct(float(parts[1]))
                                         except ValueError:
-                                            pass
+                                            logging.getLogger("monika.suppressed").debug("suppressed")
                                     break
 
                             if current_rate is None:
@@ -399,7 +399,7 @@ class FedWatchScraper(BaseScraper):
                                                 }
                                             )
                                     except ValueError:
-                                        pass
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                             # Hitung probabilitas tindakan Fed
                             final_probs = []
@@ -473,7 +473,7 @@ class FedWatchScraper(BaseScraper):
                             if fresh_iframe:
                                 iframe = fresh_iframe
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     except Exception as tab_err:
                         logger.warning(f"[FedWatch] Tab {i} error (attempt {attempt + 1}/{max_tab_retries}): {tab_err}")
                         time.sleep(0.5 * (attempt + 1))
@@ -484,7 +484,7 @@ class FedWatchScraper(BaseScraper):
                             if fresh_iframe:
                                 iframe = fresh_iframe
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if not meeting_parsed and not tab_found:
                     logger.info(f"Meeting tab {i} not found, stopping pagination.")

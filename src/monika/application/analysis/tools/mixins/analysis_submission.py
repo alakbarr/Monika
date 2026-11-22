@@ -658,7 +658,7 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                     try:
                         entry_price = float(raw_ep)
                     except ValueError, TypeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
             if sl_price is not None and sl_price <= 0:
                 errors.append("stop_loss MUST be greater than 0.")
@@ -957,7 +957,7 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                                     f"Note: Current D1/H4 S/R zones must have a price within 3% of current market."
                                 )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             # === TECHNICAL INDICATOR STALENESS CHECK ===
             try:
                 latest_indicator_ts = (

@@ -132,7 +132,9 @@ def validate_workspace_file(
             if not candidate_resolved.is_relative_to(resolved_root) and candidate_resolved.is_relative_to(temp_root):
                 safe_root_str = str(temp_root)
         except OSError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     safe_str = assert_safe_read_path(str(candidate), safe_root=safe_root_str)
     resolved = Path(safe_str).resolve()

@@ -55,7 +55,7 @@ class TuiWsClient:
             while buf:
                 log_widget.write(buf.popleft())
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:
@@ -93,7 +93,7 @@ class TuiWsClient:
                                     event = json.loads(msg.data)
                                     await self.handle_event(event)
                                 except Exception:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
                             elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                                 break
                 except asyncio.CancelledError:
@@ -135,7 +135,7 @@ class TuiWsClient:
                         equity=self.app.equity,
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         elif etype in (
             "order_state_change",
             "position_closed",
@@ -160,14 +160,14 @@ class TuiWsClient:
                     selector="#analysis_detail_log",
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         elif etype == "analysis_step_start":
             step = str(payload.get("step", ""))
             try:
                 self.app.query_one("#cycle_tree", AnalysisCycleTree).update_step(step, status="running")
                 self.safe_write_log(f"[cyan]▶ Executing Stage:[/] {step}...", selector="#analysis_detail_log")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if self.app.busy_buffer.steer_queue:
                 next_steer = self.app.busy_buffer.pop_steer()
                 if next_steer:
@@ -194,7 +194,7 @@ class TuiWsClient:
                     selector="#analysis_detail_log",
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             if self.app.busy_buffer.steer_queue:
                 next_steer = self.app.busy_buffer.pop_steer()
                 if next_steer:
@@ -212,7 +212,7 @@ class TuiWsClient:
                     selector="#analysis_detail_log",
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             while self.app.busy_buffer.followup_queue:
                 followup = self.app.busy_buffer.pop_followup()
                 if followup:

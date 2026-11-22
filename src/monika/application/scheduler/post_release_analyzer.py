@@ -117,7 +117,7 @@ class PostReleaseAnalyzer:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self._poll_seconds)
                 break
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 break
 
@@ -148,7 +148,7 @@ class PostReleaseAnalyzer:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=remaining_wait)
                 return
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 return
 
@@ -355,7 +355,7 @@ class PostReleaseAnalyzer:
                     magnitude = abs(diff)
                     line += f" → [{direction} forecast by {magnitude:.2f}]"
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             lines.append(line)
 
         if cb_diff_summary:
@@ -530,7 +530,7 @@ class PostReleaseAnalyzer:
                         timeout=10.0,
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         except Exception as e:
             logger.error(f"[PostReleaseAnalyzer] Re-analysis failed: {e}")

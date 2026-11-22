@@ -81,7 +81,7 @@ async def handle_get_system_health(
                 upd = upd.replace(tzinfo=timezone.utc)
             mt5_connected = (clock.now() - upd).total_seconds() < 180
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Live MT5 terminal ping & telemetry if module is initialized
     mt5_ping_ms = None
@@ -107,7 +107,7 @@ async def handle_get_system_health(
             if raw_ping is not None:
                 mt5_ping_ms = round(raw_ping / 1000.0, 2) if raw_ping > 1000 else float(raw_ping)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     ea_heartbeat = "active" if mt5_connected else ("terminal_online" if mt5_terminal_connected else "offline")
 
@@ -432,7 +432,7 @@ async def handle_update_config_parameter(
                         "floor": min_v,
                     }
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         from monika.core.config.atomic_writer import AtomicConfigWriter
@@ -634,7 +634,7 @@ async def handle_get_server_telemetry(
                     }
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return {
             "status": "success",
@@ -803,7 +803,7 @@ async def handle_get_latency_breakdown(
                 mt5_ping = round(raw_ping / 1000.0, 2) if raw_ping > 1000 else raw_ping
                 stage_latencies["mt5_broker_network_ping"] = {"current_ms": mt5_ping}
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if not stage_latencies:
             return {

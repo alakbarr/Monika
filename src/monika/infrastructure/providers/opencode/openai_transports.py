@@ -85,7 +85,9 @@ async def _close_stream_handle(stream: Any) -> None:
                     await res
                 return
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 async def dispatch_chat_completions(

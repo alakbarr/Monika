@@ -143,7 +143,7 @@ class TurnDeliverablesTracker:
                             ins = len(new_lines)
                             diff_text = "\n".join(f"+{ln}" for ln in new_lines)
                         except OSError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                 else:
                     diff_cmd = ["git", "diff", "--", file_path]
                     diff_res = subprocess.run(

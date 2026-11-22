@@ -81,7 +81,7 @@ async def _cmd_pause(args: Any) -> int:
                 elif resp.status >= 400:
                     console.print(f"{stamp_warn('API')} Dashboard API returned HTTP {resp.status} on pause.")
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     console.print(f"{stamp_ok('PAUSE')} System trading paused successfully.")
     return 0
 
@@ -140,7 +140,7 @@ async def _cmd_resume(args: Any) -> int:
                 elif resp.status >= 400:
                     console.print(f"{stamp_warn('API')} Dashboard API returned HTTP {resp.status} on resume.")
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     console.print(
         f"{stamp_ok('RESUME')} System trading resumed (all pause, kill-switch, and suspension flags cleared)."
     )
@@ -192,7 +192,7 @@ async def _cmd_unsuspend(args: Any) -> int:
                 if resp.status in (200, 201):
                     console.print(f"{stamp_ok('FORWARD')} Signal forwarded to running Dashboard daemon API.")
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     if is_all:
         if cleared:
@@ -303,7 +303,7 @@ async def _cmd_stop(args: Any) -> int:
 
         mark_clean_shutdown()
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     if not force:
         try:
@@ -316,7 +316,7 @@ async def _cmd_stop(args: Any) -> int:
                 async with session.post(f"{url}/api/v1/actions/shutdown"):
                     pass
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     stopped = False
     try:
@@ -328,14 +328,14 @@ async def _cmd_stop(args: Any) -> int:
                     await asyncio.to_thread(proc.wait, timeout=5.0)
                     stopped = True
                 except psutil.TimeoutExpired:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             if not stopped and psutil.pid_exists(pid):
                 proc.kill()
                 try:
                     await asyncio.to_thread(proc.wait, timeout=3.0)
                     stopped = True
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             stopped = True
     except psutil.NoSuchProcess:
@@ -348,7 +348,7 @@ async def _cmd_stop(args: Any) -> int:
         try:
             os.remove(pid_file)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if stopped:
         console.print(f"{stamp_ok('STOP')} Monika daemon (PID {pid}) stopped successfully.")

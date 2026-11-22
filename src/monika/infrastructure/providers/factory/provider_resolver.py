@@ -338,7 +338,7 @@ def is_model_paid(
                 if has_paid and not has_free:
                     is_direct_free_tier = False
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     return is_paid_model(
         model_name,

@@ -94,7 +94,7 @@ class RetrieveSpilledContextInput(BaseModel):
                     elif lim > 500 and data.get("max_chars") is None:
                         data["max_chars"] = min(15000, lim)
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         return data
 
 
@@ -130,7 +130,7 @@ async def handle_retrieve_spilled_context(
             else:
                 max_chars = min(15000, max(100, lim))
         except ValueError, TypeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     content: Optional[str] = None
     source = "unknown"

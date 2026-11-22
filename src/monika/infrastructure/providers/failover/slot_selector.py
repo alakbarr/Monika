@@ -181,7 +181,9 @@ def resolve_slot_provider_if_usable(
                 )
                 return None, None
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     identity = wrapper._identity_for_slot(provider, model)
     should_skip_ident, skip_reason = wrapper._candidate_skipper.should_skip(identity)
@@ -313,7 +315,9 @@ def record_slot_success(
         wrapper._background_tasks.add(task)
         task.add_done_callback(wrapper._background_tasks.discard)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 __all__ = [

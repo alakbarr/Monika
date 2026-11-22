@@ -28,7 +28,9 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
         try:
             await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         return
 
     if data == "plg:cat":
@@ -47,7 +49,9 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
                 "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(kb)
             )
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         return
 
     if data.startswith("plg:t:"):
@@ -72,7 +76,9 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
                     reply_markup=bot._build_plugins_keyboard(new_plugins),
                 )
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             await query.answer(f"Plugin {plugin_id} tidak ditemukan.")
         return

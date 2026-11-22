@@ -129,7 +129,7 @@ def extract_completion_ceiling(error: Exception | str) -> int | None:
         try:
             return int(m.group(1))
         except ValueError, IndexError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     m = re.search(
         r"(?:less than or equal to|cannot exceed|maximum allowed is|limit is|must be <=)\s*[`'\"]?(\d+)",
         msg,
@@ -139,7 +139,7 @@ def extract_completion_ceiling(error: Exception | str) -> int | None:
         try:
             return int(m.group(1))
         except ValueError, IndexError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return None
 
 

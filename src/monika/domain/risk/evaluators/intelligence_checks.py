@@ -155,7 +155,7 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                             if isinstance(reval_dict, dict) and "bars" in reval_dict:
                                 horizon_hours = float(reval_dict["bars"])
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if horizon_hours is None:
                     adr_tp = getattr(proposal, "adr_tp_pct_used", None)

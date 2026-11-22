@@ -85,7 +85,7 @@ class TaskPlugin(TradingPlugin, ABC):
                 try:
                     await asyncio.wait_for(self._task_stop_event.wait(), timeout=self.interval_seconds)
                 except asyncio.TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             else:
                 # For reactive or manual triggers, wait for explicit signal
                 await self._task_stop_event.wait()

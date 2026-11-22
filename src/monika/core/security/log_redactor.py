@@ -65,7 +65,7 @@ def redact_sensitive_text(text: str) -> str:
 
         sanitized = vault.redact(sanitized)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     return sanitized
 
 

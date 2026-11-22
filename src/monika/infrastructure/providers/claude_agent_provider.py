@@ -138,7 +138,7 @@ def _build_isolated_env(oauth_token: Optional[str] = None) -> dict[str, str]:
             if isinstance(vtok, str) and vtok.strip():
                 token = vtok.strip()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     if token:
         env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     return env
@@ -176,7 +176,7 @@ async def _kill_process_tree(pid: int) -> None:
                 except ProcessLookupError:
                     return
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             await asyncio.sleep(0.1)
 
 
@@ -190,7 +190,7 @@ def _extract_transport_pid(client: Any, transport: Any) -> Optional[int]:
                 try:
                     return int(proc.pid)
                 except TypeError, ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
     return None
 
 
@@ -292,7 +292,7 @@ class ClaudeAgentProvider(BaseLLMClient):
             try:
                 watchdog.advance_generation(1)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _build_mcp_bridge(
         self,

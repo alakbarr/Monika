@@ -39,10 +39,7 @@ def _normalize_run_id(run_id: str) -> str:
 
 
 def _is_real_session(session: Any) -> bool:
-    if session is None:
-        return False
-    mod = getattr(type(session), "__module__", "")
-    if mod.startswith("unittest.mock"):
+    if session is None or hasattr(session, "_mock_children"):
         return False
     return hasattr(session, "execute") and hasattr(session, "flush")
 

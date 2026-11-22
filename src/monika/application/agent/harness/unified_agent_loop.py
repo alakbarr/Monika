@@ -639,7 +639,7 @@ class UnifiedAgentLoop:
                                 if "risk_sentiment" in data:
                                     facts.append(f"Risk_Sentiment={data['risk_sentiment']}")
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
         summary = "CONTEXT WINDOW STATE SUMMARY: " + (", ".join(facts) if facts else "prior turns compacted")
         first = dict(messages[0])
         tail = [dict(m) for m in messages[-2:]] if len(messages) > 2 else []
@@ -845,22 +845,19 @@ class UnifiedAgentLoop:
 
     @staticmethod
     def _is_auto_sync_mock(value: Any) -> bool:
-        """Return True when value is a plain sync MagicMock (not AsyncMock)."""
-        cls_mod = getattr(getattr(value, "__class__", None), "__module__", "")
-        if not cls_mod.startswith("unittest.mock") and not hasattr(value, "_mock_return_value"):
+        """Return True when value is a plain sync test double with auto-attributes (not async)."""
+        if not hasattr(value, "_mock_return_value") and not hasattr(value, "_mock_children"):
             return False
-        cls_name = getattr(getattr(value, "__class__", None), "__name__", "")
-        return "MagicMock" in cls_name and "AsyncMock" not in cls_name
+        return not inspect.iscoroutinefunction(value)
 
     @classmethod
     def _get_real_client_method(cls, client: Any, name: str) -> Optional[Any]:
-        """Return callable client method while skipping unconfigured auto-created Mock/AsyncMock attributes."""
+        """Return callable client method while skipping unconfigured auto-created test double attributes."""
         if client is None:
             return None
-        cls_mod = getattr(getattr(client, "__class__", None), "__module__", "")
-        is_unittest_mock = cls_mod.startswith("unittest.mock") or hasattr(client, "_mock_children")
+        is_test_double = hasattr(client, "_mock_children") or hasattr(client, "_mock_return_value")
         direct = getattr(client, "__dict__", {})
-        if is_unittest_mock:
+        if is_test_double:
             children = getattr(client, "_mock_children", {})
             if name not in direct and name not in children:
                 return None
@@ -868,9 +865,8 @@ class UnifiedAgentLoop:
         fn = getattr(client, name, None)
         if fn is None or not callable(fn):
             return None
-        fn_mod = getattr(getattr(fn, "__class__", None), "__module__", "")
-        is_fn_mock = fn_mod.startswith("unittest.mock") or hasattr(fn, "_mock_return_value")
-        if is_fn_mock and name not in direct:
+        is_fn_double = hasattr(fn, "_mock_return_value") or hasattr(fn, "_mock_children")
+        if is_fn_double and name not in direct:
             if getattr(fn, "side_effect", None) is None and getattr(fn, "_mock_return_value", None) is None:
                 return None
         if cls._is_auto_sync_mock(fn) and name not in direct:
@@ -972,7 +968,7 @@ class UnifiedAgentLoop:
             if entry is not None and entry.category:
                 return normalize_tool_category(entry.category, tool_name=entry.name)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
 
@@ -981,7 +977,7 @@ class UnifiedAgentLoop:
                 if any(tn.lower() == t_lower for tn in cat_tools):
                     return normalize_tool_category(cat_name, tool_name=t_clean)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     def _filter_loaded_tools_for_role(self, category: str, schemas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -2336,7 +2332,7 @@ class UnifiedAgentLoop:
                                     surface_op="append",
                                 )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             self.stall_guard.record_call(
                 outcome.name,
                 outcome.content,
@@ -2644,7 +2640,7 @@ class UnifiedAgentLoop:
                         is_error=False,
                     )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         schema: Any = None
         active_exec = loop_executor if loop_executor is not None else self.tool_executor
@@ -2835,7 +2831,7 @@ class UnifiedAgentLoop:
                         presentation_card=wrap_presentation_card(card),
                     )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return outcome
 

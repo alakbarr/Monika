@@ -622,7 +622,9 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
                 lines.append("\n---\n")
                 lines.append(persona)
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
         if self.settings.get("trading", {}).get("caveman_mode", False):
             lines.append("\n---\n")

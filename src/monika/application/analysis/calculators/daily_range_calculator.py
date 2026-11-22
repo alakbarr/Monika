@@ -341,7 +341,7 @@ async def _auto_fetch_h4_atr(
                 if isinstance(val, (int, float)) and not isinstance(val, bool) and float(val) > 0:
                     return float(val)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         h4_scalars = await repo.get_ohlcv_bars_window(symbol, "H4", as_of=effective_as_of, limit=15, ascending=False)
@@ -377,7 +377,7 @@ async def _auto_fetch_h4_atr(
                 if trs:
                     return sum(trs) / len(trs)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     return None
 
 

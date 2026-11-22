@@ -180,7 +180,7 @@ def build_trading_research_specs(
         ca_skill_text = loaded_sections["ca"]
         news_skill_text = loaded_sections["news"]
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     # --- Base Specialist 1: Macro & Rates ---
     specs.append(

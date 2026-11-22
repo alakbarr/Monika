@@ -201,7 +201,7 @@ class VerificationEvidenceLedger:
                 if raw_lots is not None:
                     lot_size = float(raw_lots)
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         ev_hash = None
         if symbol and entry is not None and sl is not None:

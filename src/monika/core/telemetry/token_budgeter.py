@@ -137,7 +137,7 @@ class TokenBudgetManager:
                     labels={"subsystem": norm, "model": model or "unknown"},
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             quota = self.get_quota(norm)
             pct = (sub_dict["total"] / max(1, quota)) * 100.0

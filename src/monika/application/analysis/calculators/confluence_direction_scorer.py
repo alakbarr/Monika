@@ -462,7 +462,7 @@ def build_direction_confluence_scorer(
                         elif net_diff <= -1:
                             score += 2
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # DXY confirms
         is_usd_base = symbol.startswith("USD")

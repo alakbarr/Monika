@@ -463,7 +463,7 @@ class MacroPreprocessor:
                 try:
                     existing_data = json.loads(existing_val)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             cot = existing_data.get("cot_signals", {})
             logger.info("COT signals reused (no COT data change since last precompute)")
 
@@ -490,7 +490,7 @@ class MacroPreprocessor:
                 try:
                     existing_data = json.loads(existing_val)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             surprises = existing_data.get("surprise_summary", {})
             logger.info("Surprise summary reused (no new surprise scores)")
 

@@ -140,7 +140,9 @@ def _append_jsonl_sync(path: Path, lines: list[str]) -> list[int]:
             try:
                 os.chmod(path, 0o600)
             except OSError:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         for line in lines:
             offset = os.lseek(fd, 0, os.SEEK_END)
             offsets.append(offset)
@@ -419,7 +421,9 @@ class SessionSurface:
                         )
                     await db_sess.commit()
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         return pairs
 
     def get_event(self, seq: int) -> SurfaceEvent | None:

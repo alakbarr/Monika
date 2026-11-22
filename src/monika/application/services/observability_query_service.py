@@ -112,7 +112,7 @@ class ObservabilityQueryService:
                     content = f.read_text(encoding="utf-8")
                     is_stale = "[STATUS: STALE]" in content
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 symbols_map[sym]["children"].append(
                     {
                         "name": name,

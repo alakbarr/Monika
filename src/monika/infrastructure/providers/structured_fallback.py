@@ -133,7 +133,7 @@ def parse_structured_output(
                     extracted_fields=list(raw_dict.keys()),
                 )
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     # --- Pass 2: Repaired JSON extraction ---
     repaired_dict = extract_and_parse_json(clean_text)
@@ -151,7 +151,7 @@ def parse_structured_output(
                 )
             except ValidationError:
                 # Merge with defaults or attempt regex completion
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             return StructuredOutputResult(
                 data=repaired_dict,

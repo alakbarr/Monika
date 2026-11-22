@@ -18,7 +18,9 @@ from monika.interfaces.cli.theme import BRASS, MUTED, stamp_err, stamp_info, sta
 
 
 def _ctrl() -> Any:
-    return sys.modules["monika.interfaces.cli.commands.auth_ctrl"]
+    import importlib
+
+    return importlib.import_module("monika.interfaces.cli.commands.auth_ctrl")
 
 
 def login_claude_agent() -> int:

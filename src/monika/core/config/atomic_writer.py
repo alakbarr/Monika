@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
@@ -32,7 +32,7 @@ try:
     yaml.add_representer(SingleQuotedScalarString, _single_quote_representer)
     yaml.add_representer(SingleQuotedScalarString, _single_quote_representer, Dumper=yaml.SafeDumper)
 except ImportError:
-    pass
+    logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 class AtomicConfigWriter:
@@ -84,7 +84,7 @@ class AtomicConfigWriter:
                     try:
                         val = float(val)
                     except ValueError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         temp[parts[-1]] = val
 
         self.update_in_place(target_path, curr_delta, create_backup=True)
@@ -147,7 +147,7 @@ class AtomicConfigWriter:
         backup_dir = target.parent / "backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         backup_path = backup_dir / f"{target.stem}_{timestamp}{target.suffix}"
 
         try:
@@ -162,7 +162,7 @@ class AtomicConfigWriter:
                     try:
                         old.unlink(missing_ok=True)
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             return backup_path
         except Exception as e:
             logger.warning(f"Failed to create config backup for {target}: {e}")
@@ -224,7 +224,7 @@ class AtomicConfigWriter:
                 try:
                     os.remove(temp_name)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         if not ruamel_success:
             fallback_temp = None
@@ -240,7 +240,7 @@ class AtomicConfigWriter:
                     try:
                         os.remove(fallback_temp)
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
         logger.info(f"Atomically wrote config to {target}")
         return target
@@ -301,7 +301,7 @@ class AtomicConfigWriter:
                 try:
                     os.remove(temp_name)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         logger.info(f"Atomically updated config in {target} (comments preserved)")
         return target

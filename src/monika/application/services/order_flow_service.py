@@ -104,7 +104,7 @@ class OrderFlowService:
                     vpin=float(data["vpin"]) if data.get("vpin") is not None else None,
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return await OrderFlowService.analyze_order_flow(session=session, symbol=symbol, as_of=as_of)
 

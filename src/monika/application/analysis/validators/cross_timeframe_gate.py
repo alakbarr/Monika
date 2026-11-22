@@ -45,12 +45,12 @@ class CrossTimeframeConfirmationGate:
                 try:
                     dealing_range_pos = float(inv["dealing_range_pos"])
                 except TypeError, ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             if dealing_range_pos is None and "dealing_range_pos" in data_bundle:
                 try:
                     dealing_range_pos = float(data_bundle["dealing_range_pos"])
                 except TypeError, ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         if regime_classification is None and isinstance(data_bundle, dict):
             inv = data_bundle.get("precomputed_invariants")

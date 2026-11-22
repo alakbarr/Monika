@@ -267,7 +267,7 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
                     )
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Store failed analyses untuk potential retry next cycle
     if error_symbols:
@@ -291,7 +291,7 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
                     cfg_session.add(SystemConfig(key=failed_key, value=failed_data))
                 await cfg_session.commit()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     summary["per_asset"] = {
         sym: {
@@ -351,7 +351,7 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
                         f"Recommend manual review before execution."
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
     except Exception as e:
         logger.debug(f"Context split detection failed (non-fatal): {e}")
 

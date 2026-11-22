@@ -33,7 +33,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         try:
             entry_zone = json.loads(analysis.entry_zone)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     entry_price = entry_zone.get("price") or analysis.price_at_analysis or 0
     sl = analysis.stop_loss or 0
@@ -54,7 +54,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             raw = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
             atr = float((raw.get("atr", 0) if isinstance(raw, dict) else raw) or 0)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Check FVG & OB proximity
     smc_zones = (
@@ -89,7 +89,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             b_data = json.loads(brief["structured_json"])
             currency_bias_str = b_data.get("currency_bias") or "N/A"
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     macro = get_macro_data_port(session)
     dxy_rows = await macro.get_latest_dxy(limit=5, as_of=eod_cutoff) if macro is not None else []
@@ -102,7 +102,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         try:
             confluence_factors = json.loads(analysis.confluence_factors_json)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Fetch historical win rate for this symbol
     historical_positions = (
@@ -130,7 +130,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                 )
                 win_rate = winning_trades / total_trades
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     core_mem_str = None
     try:
@@ -139,7 +139,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         mem_mgr = LayeredMemoryManager({})
         core_mem_str = await mem_mgr.get_core_memory(session)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     vix_val = None
     try:
@@ -147,7 +147,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         if vix_row and vix_row.get("close") is not None:
             vix_val = round(float(vix_row["close"]), 1)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     chronicle_str = None
     sys_cfg: Dict[str, Any] = {}
@@ -225,7 +225,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                         if k in ("technical", "sentiment", "macro") and isinstance(v, str)
                     }
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     from monika.application.analysis.stages.per_asset.specialist_council import (
         compute_specialist_consensus_summary,
@@ -309,7 +309,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         if val is not None:
             spread_pips = float(val)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     fact_sheet = {
         "symbol": analysis.symbol,

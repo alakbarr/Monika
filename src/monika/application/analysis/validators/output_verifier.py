@@ -536,7 +536,7 @@ class OutputVerifier:
                     if val > 0:
                         levels.append(val)
                 except TypeError, ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             elif isinstance(item, dict):
                 for pk in price_keys:
                     if pk in item and item[pk] is not None:
@@ -545,7 +545,7 @@ class OutputVerifier:
                             if val > 0:
                                 levels.append(val)
                         except TypeError, ValueError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
         # FIX 6.4: Only snap to genuine structural levels (exclude noisy raw price_history bars)
         target_prefixes = [
@@ -606,7 +606,7 @@ class OutputVerifier:
                 if f_h4 > 0:
                     return f_h4
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         for atr_key in ("get_atr_H4", "get_atr", "get_atr_H1", "atr", "atr_14", "ATR_14"):
             atr_data = context_data.get(atr_key)
             if isinstance(atr_data, (int, float)) and not isinstance(atr_data, bool):
@@ -623,7 +623,7 @@ class OutputVerifier:
                         if f_val > 0:
                             return f_val
                     except ValueError, TypeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         for nested_k in ("bundle_data", "raw_bundle_data"):
             nested_d = context_data.get(nested_k)
             if isinstance(nested_d, dict) and nested_d is not context_data:
@@ -640,7 +640,7 @@ class OutputVerifier:
                         if f_val > 0:
                             return f_val
                     except ValueError, TypeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         for k in ("get_technical_indicators_H4", "get_technical_indicators", "get_technical_indicators_H1"):
             ti = context_data.get(k)
             if isinstance(ti, dict):
@@ -656,7 +656,7 @@ class OutputVerifier:
                             if f_val > 0:
                                 return f_val
                         except ValueError, TypeError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     def _near_any_level(

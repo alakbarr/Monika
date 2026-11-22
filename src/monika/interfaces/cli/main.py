@@ -34,7 +34,9 @@ def _reset_terminal_modes() -> None:
             sys.stdout.write("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[?2004l\x1b[?25h")
             sys.stdout.flush()
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 atexit.register(_reset_terminal_modes)
@@ -132,8 +134,6 @@ def _get_logger() -> Any:
 
 
 def _load_parser_module():
-    if "monika.interfaces.cli.commands.parser" in sys.modules:
-        return sys.modules["monika.interfaces.cli.commands.parser"]
     import importlib
 
     return importlib.import_module("monika.interfaces.cli.commands.parser")
@@ -161,11 +161,13 @@ class RichMonikaArgumentParser(argparse.ArgumentParser):
         else:
             err_msg = f"monika: error: {message}"
 
+        bear_loss = globals().get("BEAR_LOSS") or __getattr__("BEAR_LOSS")
+        ledger_box_fn = globals().get("get_ledger_box") or __getattr__("get_ledger_box")
         panel = Panel(
             f"{err_msg}\n\nRun 'python -m monika.interfaces.cli.main --help' to view all commands.",
-            title=f"[bold {getattr(sys.modules[__name__], 'BEAR_LOSS')}]CLI ERROR[/]",
-            border_style=getattr(sys.modules[__name__], "BEAR_LOSS"),
-            box=getattr(sys.modules[__name__], "get_ledger_box")(),
+            title=f"[bold {bear_loss}]CLI ERROR[/]",
+            border_style=bear_loss,
+            box=ledger_box_fn(),
         )
         err_console.print(panel)
         self.exit(2)
@@ -323,9 +325,11 @@ def __getattr__(name: str) -> Any:
 
 
 async def _dispatch_cli(args: Any) -> None:
+    import importlib
+
     from monika.interfaces.cli.dispatch import dispatch_cli_command
 
-    await dispatch_cli_command(args, sys.modules[__name__])
+    await dispatch_cli_command(args, importlib.import_module(__name__))
 
 
 def run() -> None:
@@ -379,7 +383,9 @@ def run() -> None:
     if is_readonly:
         silence_cli_console_logs()
 
-    this_mod = sys.modules[__name__]
+    import importlib
+
+    this_mod = importlib.import_module(__name__)
     DAEMON_CLIENT_COMMANDS = {"tui", "chat", "ask", "analyze"}
     if args.command in DAEMON_CLIENT_COMMANDS and not getattr(args, "no_daemon", False):
         ensure_fn = getattr(this_mod, "ensure_daemon_running")

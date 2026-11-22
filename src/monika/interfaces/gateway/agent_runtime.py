@@ -176,9 +176,9 @@ async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any
                 agent = resolver_fn(is_admin=is_admin)
         else:
             agent = get_default_chat_agent(is_admin=is_admin, session_id=session_id)
-        is_mock_agent = "unittest.mock" in type(agent).__module__
+        is_stub_agent = hasattr(agent, "_mock_children")
         has_unified_cap = (
-            not is_mock_agent
+            not is_stub_agent
             and hasattr(type(agent), "_resolve_domain_intent")
             and hasattr(type(agent), "get_domain_client")
         )

@@ -26,7 +26,7 @@ async def verify_confluence(session: Any, analysis: Any, settings: dict) -> dict
         try:
             entry_zone = json.loads(analysis.entry_zone)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     entry_price = entry_zone.get("price") or analysis.price_at_analysis
     sl = analysis.stop_loss

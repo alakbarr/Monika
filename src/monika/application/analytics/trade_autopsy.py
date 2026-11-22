@@ -125,7 +125,7 @@ async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord, *, c
             # Track which factors were present in trades with win/loss attribution
             await _update_factor_failure_stats(session, factors, trade.symbol, was_loss=was_loss)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if patterns:
         # Save patterns to SystemConfig with bounded max-200 retention
@@ -163,7 +163,7 @@ async def _update_factor_failure_stats(session: AsyncSession, factors: list, sym
         try:
             stats = json.loads(cfg.value)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     for factor in factors:
         composite_key = f"{symbol}_{factor}"

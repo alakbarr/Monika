@@ -501,7 +501,7 @@ class MT5ExecutionMixin(MT5MixinBase):
         if not filepath:
             out_dir = Path("results/charts/mt5_screenshots")
             out_dir.mkdir(parents=True, exist_ok=True)
-            ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+            ts_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             filepath = str(out_dir / f"{symbol}_{timeframe}_{ts_str}.png")
 
         tf_val = self._timeframe_to_mt5(timeframe)

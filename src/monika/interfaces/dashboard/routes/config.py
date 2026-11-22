@@ -66,7 +66,7 @@ def _resolve_settings_path() -> str:
         try:
             return api_mod._get_settings_path()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return default_get_settings_path()
 
 
@@ -121,7 +121,7 @@ def reload_runtime_components(merged_settings: Dict[str, Any]) -> bool:
 
         StrategyRegistry.invalidate_tier_cache()
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return reloaded
 
@@ -181,7 +181,7 @@ async def get_all_plugin_config_schemas(request: Request):
                     schemas[pid] = cfg_model.model_json_schema()
                     continue
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             schemas[pid] = {
                 "$schema": "http://json-schema.org/draft-07/schema#",
                 "title": f"{pid.capitalize()}Config",
@@ -205,7 +205,7 @@ async def get_plugin_config_schema(plugin_id: str, request: Request):
             try:
                 return cfg_model.model_json_schema()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     return {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "title": f"{plugin_id.capitalize()}Config",

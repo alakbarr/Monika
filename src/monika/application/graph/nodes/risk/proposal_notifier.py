@@ -137,7 +137,7 @@ def _build_reasoning_section(ana: Any) -> str:
                         if isinstance(d_dict, dict) and "bear_dissent" in d_dict:
                             clean_dissent = str(d_dict["bear_dissent"])
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 d_parts.append(f"• <b>Dissenting Argument:</b> {clean_dissent}")
             debate_block = "\n" + "\n".join(d_parts)
 
@@ -160,7 +160,7 @@ def _build_reasoning_section(ana: Any) -> str:
                 if doc:
                     strat_desc = f" ({doc.splitlines()[0].strip()})"
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         parts = clean_rationale.split(" | [Arbitrator:")
         primary_signal = parts[0].strip()
@@ -173,7 +173,7 @@ def _build_reasoning_section(ana: Any) -> str:
                 if isinstance(factors, list) and factors:
                     conf_factors_str = f"\n• <b>Indicator Confluence:</b> {', '.join(str(f) for f in factors)}"
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         inval_str = ""
         inval = getattr(ana, "invalidation", None)
@@ -211,7 +211,7 @@ def _format_proposal_card(
         try:
             entry_val = float(price_at_ana)
         except ValueError, TypeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if entry_val is None and isinstance(entry_raw, str) and "price" in entry_raw:
         try:
@@ -219,7 +219,7 @@ def _format_proposal_card(
             if isinstance(ez_dict, dict) and "price" in ez_dict:
                 entry_val = float(ez_dict["price"])
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     sl_raw = getattr(ana, "stop_loss", None)
     tp_raw = getattr(ana, "take_profit", None)
@@ -294,7 +294,7 @@ def _format_execution_card(
             try:
                 entry_val = float(price_at_ana)
             except ValueError, TypeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     sl_raw = getattr(ana, "stop_loss", None)
     tp_raw = getattr(ana, "take_profit", None)

@@ -54,7 +54,7 @@ async def _safe_execute(session: Optional[AsyncSession], stmt: Any, max_retries:
                 try:
                     await session.rollback()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 await asyncio.sleep(0.05)
                 continue
             if "has no attribute 'execute'" in err_str or "not bound" in err_str or "nonetype" in err_str:

@@ -331,7 +331,7 @@ class PhysicalDeliverableGate:
                     if rel in git_changes or any(rel.endswith(gc) for gc in git_changes):
                         git_confirmed.append(p)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             verdict.git_confirmed_paths = git_confirmed
             if ledger is not None and hasattr(ledger, "record_general_evidence"):
                 for p in verdict.verified_paths:

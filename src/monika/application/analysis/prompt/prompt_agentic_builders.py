@@ -149,7 +149,7 @@ def build_stage1_agentic_prompt(
         if soul_id:
             soul_prefix = soul_id.strip()
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     user_task_prompt = (
         "Please perform a complete fundamental macro analysis for the current market session using your sequential 5-phase investigation workflow and full trading skills.\n"
@@ -347,7 +347,7 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
         if soul_id:
             soul_prefix = soul_id.strip()
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     from monika.application.analysis.prompt.prompt_compiler import (
         compile_four_block_prompt,

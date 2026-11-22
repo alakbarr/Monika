@@ -78,7 +78,7 @@ class TradingViewNewsScraper(BaseScraper):
                             ]
                         )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     self._cookies_injected = True
                     logger.info("TradingView cookies injected successfully (en enforced).")
                 except Exception as e:
@@ -217,7 +217,7 @@ class TradingViewNewsScraper(BaseScraper):
                                 "https://www.tradingview.com/news-flow/", wait_sel, timeout=12, disable_fallback=True
                             )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 count = 0
                 articles = page_obj.eles(

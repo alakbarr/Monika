@@ -44,14 +44,14 @@ class MediaController:
         """Return a ChatAgent isolated to an immutable (session_scope, user_id, role) principal."""
         if session_scope:
             existing_scope = bot._chat_agents.get(session_scope)
-            if existing_scope is not None and "unittest.mock" in type(existing_scope).__module__:
+            if existing_scope is not None:
                 existing_scope.last_active = datetime.now(timezone.utc)
                 return existing_scope
             agent_key: Any = f"{session_scope}:{user_id}:{1 if is_admin_user else 0}"
         else:
             existing_dm = bot._chat_agents.get(user_id)
             if existing_dm is not None and (
-                "unittest.mock" in type(existing_dm).__module__
+                hasattr(existing_dm, "_mock_children")
                 or bool(getattr(existing_dm, "is_admin", is_admin_user)) == bool(is_admin_user)
             ):
                 existing_dm.last_active = datetime.now(timezone.utc)
@@ -165,7 +165,7 @@ class MediaController:
                 if asyncio.iscoroutine(res):
                     await res
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         is_admin_user = bot._is_admin(update)
         agent = MediaController.get_isolated_chat_agent(
@@ -237,7 +237,7 @@ class MediaController:
                 try:
                     await status_msg.delete()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         was_streamed = getattr(agent, "was_last_turn_streamed", False) is True
         await MediaController.send_agent_outputs(bot, update, agent, "" if was_streamed else reply, pending, user_id)

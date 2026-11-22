@@ -250,7 +250,7 @@ class CentralBankDocScraper:
                 try:
                     doc_date = datetime.strptime(date_match.group(1), "%Y%m%d").replace(tzinfo=timezone.utc)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         return await self._persist_document_record(
             bank="FED",
@@ -349,7 +349,7 @@ class CentralBankDocScraper:
                     ds = date_match.group(1).replace("-", "")
                     ecb_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         return await self._persist_document_record(
             bank="ECB",
@@ -438,7 +438,7 @@ class CentralBankDocScraper:
                                         elif len(ds) == 6:
                                             boj_date = datetime.strptime(ds, "%y%m%d").replace(tzinfo=timezone.utc)
                                     except Exception:
-                                        pass
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                             return await self._persist_document_record(
                                 bank="BOJ",

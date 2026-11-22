@@ -225,7 +225,7 @@ async def check_and_suspend_poor_performers(session: AsyncSession, settings: dic
                         f"Review recent analyses to identify systematic issue."
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     if newly_suspended:
         if cfg:
@@ -442,6 +442,6 @@ async def check_recent_streak(session: AsyncSession, lookback: int = 5) -> dict:
 
             await AgentNotifier().send_critical(msg)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     return result

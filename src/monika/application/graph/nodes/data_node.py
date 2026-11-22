@@ -73,7 +73,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                         dt = dt.replace(tzinfo=timezone.utc)
                     latest_cal = dt
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             if latest_cal is None:
                 max_fetched = (
                     await session.execute(
@@ -555,7 +555,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                 f"Errors: {', '.join(validation['errors'][:3])}\nCheck MT5 connection and data fetching."
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         summary["per_asset"] = {"skipped": True, "reason": reason}
         should_pause = True
     elif critical_stale_assets:
@@ -608,7 +608,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                             f"Will retry next scheduled cycle."
                         )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     return {"summary": summary, "should_pause": True, "stale_assets": list(scheduler.asset_universe)}
     except Exception as e:
         logger.error(f"VIX halt check failed (non-fatal, continuing): {e}")
@@ -744,7 +744,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                 actor="data_node",
             )
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return {
         "summary": summary,

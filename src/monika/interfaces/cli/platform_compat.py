@@ -43,7 +43,9 @@ def ensure_utf8_streams() -> None:
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         elif hasattr(stream, "buffer"):
             try:
                 wrapper = io.TextIOWrapper(
@@ -54,7 +56,9 @@ def ensure_utf8_streams() -> None:
                 )
                 setattr(sys, stream_name, wrapper)
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
     # For stdin, only call reconfigure if supported (do not wrap buffer to avoid pytest capture teardown issue)
     stdin_stream = getattr(sys, "stdin", None)
@@ -62,7 +66,9 @@ def ensure_utf8_streams() -> None:
         try:
             stdin_stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def detect_color_depth() -> ColorDepth:

@@ -2401,7 +2401,7 @@ class NativeRingBufferHandle:
             try:
                 self._lib.monika_ring_buffer_free(self._ptr)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._ptr = None
 
     def clear(self) -> None:

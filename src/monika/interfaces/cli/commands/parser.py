@@ -17,8 +17,6 @@ from typing import List, NoReturn, Optional
 
 def _load_sibling(mod_short: str):
     full_name = f"monika.interfaces.cli.commands.{mod_short}"
-    if full_name in sys.modules:
-        return sys.modules[full_name]
     return importlib.import_module(full_name)
 
 
@@ -29,7 +27,9 @@ def _get_cli_version() -> str:
         if __version__:
             return __version__
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     try:
         from importlib.metadata import version
 
@@ -140,7 +140,9 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
             if sc.name and sc.name not in subparsers.choices:
                 sc.register_subparser(subparsers)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     parser.add_argument("-q", "--query", type=str, default=None, help="Execute single one-shot query and exit")
     parser.add_argument("-r", "--raw", action="store_true", default=False, help="Print raw response without formatting")

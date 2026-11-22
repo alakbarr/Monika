@@ -105,7 +105,7 @@ class VerifiedMarketSnapshot:
                     if name_key not in snapshot:
                         snapshot[name_key] = val
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # On-the-fly fallback: compute basic indicators if missing in DB and OHLCV exists
         has_rsi = any(k.startswith("rsi") for k in snapshot)

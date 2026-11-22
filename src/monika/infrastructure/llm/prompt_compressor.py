@@ -213,7 +213,7 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
                 curr_budget = int(curr_budget * 0.7)
             return res_str
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 2. Embedded JSON inside text / prompt wrapper (e.g. "Prompt:\n{...}")
     import re
@@ -233,7 +233,7 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
                 if len(assembled) <= max_chars:
                     return assembled
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # 3. Non-JSON text fallback: clean boundary cut at newline or sentence
     # SOTA Section Protection: Preserve critical tail blocks like [STRESS TEST], [INVALIDATION], and [ACTIVE MACRO CHRONICLE]
@@ -433,7 +433,7 @@ class PromptBundleCompressor:
             if isinstance(parsed, dict):
                 return self.compress_stage1_dict(parsed, max_tokens=max_tokens)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         current_tokens = estimate_tokens(bundle)
         if current_tokens <= max_tokens:
@@ -575,7 +575,7 @@ class PromptBundleCompressor:
                     if isinstance(parsed, dict):
                         return self.compress_stage2_dict(parsed, max_tokens=max_tokens)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return self._prune_text_bundle_safely(bundle, max_tokens=max_tokens)
 
         return str(bundle)

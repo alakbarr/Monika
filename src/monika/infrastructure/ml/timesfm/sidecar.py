@@ -92,7 +92,9 @@ def ensure_timesfm_sidecar_running(
         logger.warning(f"[TimesFMEngine] Non-loopback sidecar URL rejected: {exc}")
         return False
 
-    if not force_in_test and (("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)):
+    from monika.infrastructure.database.db import is_running_under_test_suite
+
+    if not force_in_test and is_running_under_test_suite():
         return False
 
     health_fn = _facade_attr("check_timesfm_sidecar_health", check_timesfm_sidecar_health)

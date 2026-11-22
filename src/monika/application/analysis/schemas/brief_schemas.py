@@ -223,7 +223,7 @@ class SubmitFundamentalBriefSchema(BaseModel):
                 try:
                     data["priced_in_assessment"] = json.loads(data["priced_in_assessment"])
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             # Auto-heal checklist if missing or stringified
             if not data.get("checklist"):

@@ -328,6 +328,71 @@ def test_application_layer_architecture_guards():
 test_application_fase6_architecture_guards = test_application_layer_architecture_guards
 
 
+def test_runtime_hygiene_ast_ratchet_guards():
+    """Enforce PR R1.7 runtime hygiene across all of src/monika/:
+    - 0 unittest.mock imports or literals
+    - 0 PYTEST_CURRENT_TEST literals
+    - 0 naive datetime.now() calls (without tz argument)
+    - 0 non-CLI print() calls outside interfaces/cli/
+    - 0 bare except: or except ...: pass handlers
+    - sys.modules usage ratcheted <= 45 and zero cross-layer CLI/pytest sniffing
+    """
+    violations: list[str] = []
+    sys_modules_count = 0
+
+    for py_file in sorted(_SRC_ROOT.rglob("*.py")):
+        rel = py_file.relative_to(_SRC_ROOT).as_posix()
+        src_text = py_file.read_text(encoding="utf-8", errors="replace")
+        tree = ast.parse(src_text, filename=str(py_file))
+        is_cli_file = rel.startswith("interfaces/cli/")
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "unittest.mock" or alias.name.startswith("unittest.mock."):
+                        violations.append(f"{rel}:{node.lineno} forbidden import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module == "unittest.mock" or node.module.startswith("unittest.mock."):
+                    violations.append(f"{rel}:{node.lineno} forbidden from {node.module} import ...")
+                elif node.module == "unittest" and any(a.name == "mock" for a in node.names):
+                    violations.append(f"{rel}:{node.lineno} forbidden from unittest import mock")
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if "unittest.mock" in node.value:
+                    violations.append(f"{rel}:{node.lineno} forbidden unittest.mock literal {node.value!r}")
+                if "PYTEST_CURRENT_TEST" in node.value:
+                    violations.append(f"{rel}:{node.lineno} forbidden PYTEST_CURRENT_TEST literal")
+            elif isinstance(node, ast.Call):
+                func = node.func
+                if (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "now"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "datetime"
+                    and not node.args
+                    and not node.keywords
+                ):
+                    violations.append(f"{rel}:{node.lineno} forbidden naive datetime.now() without timezone")
+                if not is_cli_file and isinstance(func, ast.Name) and func.id == "print":
+                    violations.append(f"{rel}:{node.lineno} forbidden non-CLI print() call")
+            elif isinstance(node, ast.ExceptHandler):
+                if node.type is None:
+                    violations.append(f"{rel}:{node.lineno} forbidden bare except:")
+                elif len(node.body) == 1 and isinstance(node.body[0], ast.Pass):
+                    violations.append(f"{rel}:{node.lineno} forbidden silent except ...: pass")
+            elif (
+                isinstance(node, ast.Attribute)
+                and node.attr == "modules"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "sys"
+            ):
+                sys_modules_count += 1
+
+    if sys_modules_count > 45:
+        violations.append(f"sys.modules usage count ({sys_modules_count}) exceeded R1.7 ratchet ceiling (45)")
+
+    assert not violations, "PR R1.7 runtime hygiene AST violations:\n" + "\n".join(violations[:50])
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     checks = (
@@ -338,6 +403,7 @@ def _run_ast_guards() -> int:
         test_domain_risk_financial_math_hygiene,
         test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts,
         test_application_layer_architecture_guards,
+        test_runtime_hygiene_ast_ratchet_guards,
     )
     failed = 0
     for check in checks:

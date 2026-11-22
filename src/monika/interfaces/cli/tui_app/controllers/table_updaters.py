@@ -43,7 +43,7 @@ def update_positions_table(app: Any, positions: List[Dict[str, Any]], t: Any) ->
             try:
                 table.remove_row(row_key)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     col_keys = list(table.columns.keys())
     for p in positions:
@@ -81,7 +81,7 @@ def update_positions_table(app: Any, positions: List[Dict[str, Any]], t: Any) ->
                     try:
                         table.update_cell(r_key, col_keys[c_idx], val)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             current_row_map[row_key_str] = table.add_row(*row_vals, key=row_key_str)
 

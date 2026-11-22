@@ -54,7 +54,7 @@ class BrowserSessionManager:
             try:
                 cls.active_scraper.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             cls.active_scraper = None
 
     @classmethod

@@ -310,7 +310,7 @@ async def run_compact_with_summary_model(
                                 else:
                                     summary = str(c)
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if not summary and hasattr(client, "generate_content"):
                     try:
@@ -323,13 +323,13 @@ async def run_compact_with_summary_model(
                         elif isinstance(resp, str):
                             summary = resp
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if not summary and hasattr(client, "generate"):
                     try:
                         summary = await client.generate(prompt=f"{effective_system_prompt}\n\n{compaction_user_msg}")
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if summary and len(summary.strip()) > 10:
                     clean_summary = summary.strip()

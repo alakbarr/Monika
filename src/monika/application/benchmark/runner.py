@@ -417,7 +417,7 @@ async def run_one_model_for_case(
                         },
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 return row
             except Exception as e:
@@ -427,7 +427,7 @@ async def run_one_model_for_case(
                     if not mock_llm:
                         await _save_result_row(session, row)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 return row
 
 

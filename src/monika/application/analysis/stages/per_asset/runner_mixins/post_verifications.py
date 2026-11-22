@@ -56,7 +56,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                     try:
                         entry_payload["price"] = float(analysis.entry_price)
                     except TypeError, ValueError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 adopted_bracket = entry_payload.get("adopted_bracket") if isinstance(entry_payload, dict) else None
                 raw_payload = {
                     "decision": analysis.decision,
@@ -111,7 +111,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                                 ez_dict["price"] = float(verified_entry)
                                 analysis.entry_zone = _j_ent.dumps(ez_dict)
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if corrections:
                     logger.info(f"[{symbol}] Post-decision self-correction applied: {corrections}")
@@ -173,7 +173,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                             acc_equity = float(acc.get("equity", 0.0)) or None
                             free_margin = float(acc.get("margin_free", 0.0)) or None
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 if acc_equity is None:
                     acc_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
                 if free_margin is None:
@@ -284,12 +284,12 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         try:
                             dr_pos = float(inv_dict["dealing_range_pos"])
                         except TypeError, ValueError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     elif "dealing_range_pos" in bundle_dict:
                         try:
                             dr_pos = float(bundle_dict["dealing_range_pos"])
                         except TypeError, ValueError:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     reg_name = bundle_dict.get("regime_classification") or inv_dict.get("regime_classification")
                     has_sweep = bool(
                         inv_dict.get("liquidity_sweep_detected")
@@ -340,7 +340,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                             try:
                                 count = json.loads(existing_val).get("count", 0) + 1
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                         data = json.dumps(
                             {"count": count, "last_seen": _get_clock().now().isoformat(), "fields": missing_fields}
                         )
@@ -366,7 +366,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                         target_confidence = _b_data.get("confidence", {})
                         target_trust_weights = _b_data.get("trust_weights_used", {})
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if not target_biases:
                     try:
@@ -385,13 +385,13 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                                     if (_get_clock().now() - c_dt).total_seconds() > 900:  # >15m old is stale
                                         is_fresh = False
                                 except Exception:
-                                    pass
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
                             if is_fresh:
                                 target_biases = _b_data.get("biases", {})
                                 target_confidence = _b_data.get("confidence", {})
                                 target_trust_weights = _b_data.get("trust_weights_used", {})
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if target_biases:
                     parsed_trigger = None
@@ -504,7 +504,7 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                     except Exception:
                         significant_disagreement_flag = False
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             recent_sl_streak = await self._get_symbol_sl_streak(session, symbol)
 

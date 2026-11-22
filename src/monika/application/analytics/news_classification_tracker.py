@@ -91,7 +91,7 @@ async def _get_dynamic_move_threshold_pct(session: AsyncSession, symbol: str, im
             data = json.loads(atr_row)
             atr_val = data.get("atr", data.get("value", 0)) if isinstance(data, dict) else float(data)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Fallback to static if no ATR available or close=0
     static_thresholds = {"BREAKING": 0.20, "HIGH": 0.12, "MEDIUM": 0.06}

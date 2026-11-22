@@ -36,7 +36,7 @@ class _PopenStdin:
             try:
                 self._pipe.close()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def drain(self) -> None:
         async with self._lock:
@@ -97,7 +97,7 @@ class _PopenStreamReader:
             try:
                 self._loop.call_soon_threadsafe(self._safe_put, b"")
             except RuntimeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def read(self, n: int = -1) -> bytes:
         if self._remainder:

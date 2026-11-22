@@ -163,7 +163,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                 if isinstance(parsed_to, dict) and parsed_to.get("skip_trade_plan"):
                     skip_trade_plan = True
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Fase 2: Execution (dengan DB transactional advisory lock, singkat)
         async with transactional_advisory_lock(session, lock_key=f"exec_{symbol}") as is_locked:
@@ -1032,7 +1032,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             try:
                                 atr_val = float(json.loads(atr_row.value_json))
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
 
                         if not atr_val or atr_val <= 0:
                             atr_val = entry_price * 0.005
@@ -1140,7 +1140,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                                     f"Issues: {'; '.join(issues)}"
                                 )
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
 
                     spec_out = {}
                     spec_biases = getattr(analysis, "specialist_biases_json", None)
@@ -1148,7 +1148,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         try:
                             spec_out = json.loads(spec_biases)
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                     fund_brief = {}
                     if getattr(analysis, "brief_id", None):

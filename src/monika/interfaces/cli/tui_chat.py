@@ -141,13 +141,13 @@ class ChatScreen(Screen):
             try:
                 await self._ws.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         self._ws = None
         if self._session and not self._session.closed:
             try:
                 await self._session.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         self._session = None
 
     async def on_unmount(self) -> None:
@@ -170,7 +170,7 @@ class ChatScreen(Screen):
             try:
                 await self._ws.receive(timeout=2.0)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             transcript = self.query_one("#transcript", RichLog)
             transcript.write("[dim green]\\[OK] Connected to live streaming Agent WebSocket engine.[/]\n")
             return True

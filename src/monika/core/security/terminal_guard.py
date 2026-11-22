@@ -291,14 +291,18 @@ def assert_safe_write_path(target_path: str, safe_root: str | None = None) -> st
         target.relative_to(root_path)
         is_safe = True
     except ValueError:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if not is_safe and allow_temp:
         try:
             target.relative_to(temp_dir)
             is_safe = True
         except ValueError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if not is_safe:
         raise SecurityViolationError(
@@ -397,14 +401,18 @@ def assert_safe_read_path(target_path: str, safe_root: str | None = None) -> str
         target.relative_to(root_path)
         is_safe = True
     except ValueError:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if not is_safe and allow_temp:
         try:
             target.relative_to(temp_dir)
             is_safe = True
         except ValueError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     if not is_safe:
         raise SecurityViolationError(

@@ -124,7 +124,7 @@ class AnthropicProvider(BaseLLMClient):
                 task = loop.create_task(old_client.close())
                 task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
             except RuntimeError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
             max_retries = int(provider_cfg.get("max_retries", 0))

@@ -12714,7 +12714,7 @@
 - **Path**: [`src/monika/infrastructure/database/db.py`](src/monika/infrastructure/database/db.py)
 - **Top-Level Functions**:
   - `get_database_url() -> str`: Retrieve configured database connection URL lazily.
-  - `is_running_under_test_suite() -> bool`: Check if process or any ancestor in process tree is a test runner (e.g. pytest).
+  - `is_running_under_test_suite() -> bool`: Check if process or active root logger is attached to a test runner.
   - `verify_safe_database_url(url: str) -> None`: Ensure test runner doesn't accidentally connect to production database.
   - `get_tier() -> str`: Detect configured tier via canonical settings resolver with fallback to trial.
   - `get_canonical_db_path() -> Path`: Return absolute canonical database file path for Monika SQLite database.

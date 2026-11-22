@@ -116,7 +116,7 @@ async def handle_get_active_triggers(
             try:
                 cond = json.loads(trigger.condition_json)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         sym = (analysis.symbol if analysis else None) or cond.get("symbol", "UNKNOWN")
         direction = cond.get("direction") or (getattr(analysis, "decision", None) if analysis else None)
         triggers.append(
@@ -317,7 +317,7 @@ async def handle_get_asset_analysis(
             dt = datetime.fromisoformat(str(target_date).replace("Z", "+00:00"))
             stmt = stmt.where(AssetAnalysis.generated_at <= dt)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     elif hours_back:
         try:
             from datetime import timedelta
@@ -327,7 +327,7 @@ async def handle_get_asset_analysis(
             cutoff = clock.now() - timedelta(hours=float(hours_back))
             stmt = stmt.where(AssetAnalysis.generated_at >= cutoff)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     rows = (
         (await effective_session.execute(stmt.order_by(desc(AssetAnalysis.generated_at)).limit(limit))).scalars().all()

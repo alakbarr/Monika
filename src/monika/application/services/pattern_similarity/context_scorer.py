@@ -246,7 +246,7 @@ class ContextScorer:
                 if len(rows) == 1:
                     return "pause", "db"
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return "unknown", "missing"
 
     def _compute_regime_from_bars(self, bars: Optional[np.ndarray]) -> str:

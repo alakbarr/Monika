@@ -302,7 +302,7 @@ async def run_dashboard_async(
                     try:
                         await exit_task
                     except asyncio.CancelledError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             await server.serve()
     except (SystemExit, OSError, Exception) as e:

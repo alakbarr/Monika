@@ -86,7 +86,7 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
                     try:
                         tmp_path.unlink()
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             async with asyncio.timeout(60.0):

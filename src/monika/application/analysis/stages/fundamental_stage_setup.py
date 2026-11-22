@@ -113,7 +113,7 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
             if soul_identity:
                 system_prompt = f"{soul_identity}\n\n---\n\n{system_prompt}"
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             cbm_cls = get_cache_breakpoint_manager_cls()
@@ -123,7 +123,7 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
                 if len(system_prompt) < min_cache_chars:
                     system_prompt = f"{system_prompt}\n\n{cbm_cls.CANONICAL_INVARIANT_RULES.strip()}"
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         effective_system_prompt = (system_prompt, dynamic_system_notes) if dynamic_system_notes else system_prompt
 

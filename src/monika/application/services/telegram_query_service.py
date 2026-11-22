@@ -41,7 +41,7 @@ class TelegramQueryService:
 
                 openrouter_key = get_paid_key() or (get_free_keys()[0] if get_free_keys() else None)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         groq_key = (settings or {}).get("api_keys", {}).get("groq") or os.getenv("GROQ_API_KEY")
         if not groq_key:
@@ -52,7 +52,7 @@ class TelegramQueryService:
                 if g_keys:
                     groq_key = g_keys[0]
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return {"client": client, "openrouter_key": openrouter_key, "groq_key": groq_key}
 
@@ -96,7 +96,7 @@ class TelegramQueryService:
                         ml = acc.get("margin_level", 0.0)
                         margin_level_str = f"{ml:.1f}%" if ml else "N/A"
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             return {
                 "status_text": "DIJEDA" if (risk and risk.trading_paused) else "AKTIF",
@@ -217,7 +217,7 @@ class TelegramQueryService:
                     "win_rate": f"{stats.get('win_rate_pct', 0):.1f}%",
                 }
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         token_budget = None
         try:
@@ -228,7 +228,7 @@ class TelegramQueryService:
                 "capacity_pct": max(0, 100 - used_pct),
             }
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         return {"scorecard": scorecard, "edge_summary": edge_summary, "token_budget": token_budget}
 

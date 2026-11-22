@@ -76,7 +76,7 @@ class TradePreCommitGate:
                                 if isinstance(ez, dict) and "price" in ez:
                                     entry = float(ez["price"])
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                         if entry <= 0.0 and ana.get("entry_price") is not None:
                             entry = float(ana["entry_price"])
                         if entry <= 0.0 and ana.get("price_at_analysis") is not None:

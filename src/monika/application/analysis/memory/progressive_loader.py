@@ -128,7 +128,7 @@ class ProgressivePlaybookLoader:
                     with open(gen_smc, "r", encoding="utf-8") as f:
                         return f.read()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     def get_level2_reference(self, topic: str) -> Optional[str]:

@@ -114,12 +114,12 @@ class SSRFEnforcingProxy:
                 writer.write(data)
                 await writer.drain()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
             try:
                 writer.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _read_bounded_chunked_body(self, client_reader: asyncio.StreamReader) -> bytes:
         buf = bytearray()
@@ -169,12 +169,12 @@ class SSRFEnforcingProxy:
             try:
                 await self._send_status(client_writer, "503 Service Unavailable", "Connection: close\r\n")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             finally:
                 try:
                     client_writer.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return
 
         async with self._conn_semaphore:
@@ -366,25 +366,25 @@ class SSRFEnforcingProxy:
             try:
                 await self._send_status(client_writer, "403 Forbidden")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         except asyncio.LimitOverrunError:
             try:
                 await self._send_status(client_writer, "431 Request Header Fields Too Large")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as exc:
             logger.warning(f"[SSRFProxy] Upstream proxy error: {exc}")
             try:
                 await self._send_status(client_writer, "502 Bad Gateway")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
             if remote_writer is not None:
                 try:
                     remote_writer.close()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             try:
                 client_writer.close()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")

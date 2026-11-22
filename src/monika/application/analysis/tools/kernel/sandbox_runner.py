@@ -223,7 +223,7 @@ class SandboxedKernel:
                 try:
                     temp_file.unlink()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 5. Output truncation and disk spillover
         processed_output, _ = truncate_and_spill_output(

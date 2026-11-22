@@ -395,7 +395,7 @@ class Stage2DataBundler(_Stage2FormattersMixin):
                         try:
                             Path(png_path).unlink(missing_ok=True)
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                     if raw_bytes:
                         clamped_bytes, mime_type = await asyncio.to_thread(

@@ -135,7 +135,7 @@ def latch_disk_kill_flag(reason: str = "Emergency kill switch", actor: str = "op
             try:
                 tmp_flag.unlink()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
     return estop_ok, disk_ok
 
 

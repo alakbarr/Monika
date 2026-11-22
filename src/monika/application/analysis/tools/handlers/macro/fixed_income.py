@@ -39,7 +39,9 @@ async def handle_get_treasury_yields(args: dict, **ctx) -> dict:
         try:
             spread = round(by_tenor["10Y"][0]["yield_pct"] - by_tenor["2Y"][0]["yield_pct"], 3)
         except IndexError, TypeError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Fed Net Liquidity calculation: Total Assets (WALCL in Millions/1000) - TGA (WTREGEN in Billions) - Reverse Repo (RRPONTSYD in Billions)
     fed_net_liquidity = None

@@ -335,7 +335,7 @@ class NewsWatcher:
                 try:
                     os.remove(tmp_path)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _save_persistent_state_async(self) -> None:
         """Asynchronously offload persistent state write to a thread pool."""
@@ -482,7 +482,7 @@ class NewsWatcher:
                     )
                 )
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             # SENGAJA hanya pakai SHOCK_KEYWORDS (bukan HIGH_IMPACT_KEYWORDS penuh yang berisi
             # istilah lunak seperti "recession"/"financial crisis") — regex tanpa validasi
             # berlapis (calendar prior, magnitude cross-check, dedup) jauh lebih rawan false
@@ -539,7 +539,7 @@ class NewsWatcher:
 
                 clear_macro_cache()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             logger.info(
                 f"BREAKING NEWS DETECTED ({len(actionable_breaking_items)} items): "
@@ -583,7 +583,7 @@ class NewsWatcher:
                         actor="news_watcher",
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             t = asyncio.create_task(
                 self._trigger_reanalysis(actionable_breaking_items, affected, fallback_mode=fallback_mode)
@@ -642,7 +642,7 @@ class NewsWatcher:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.check_interval_minutes * 60)
                 break
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 break
 
@@ -1231,14 +1231,14 @@ class NewsWatcher:
                         try:
                             current_price = await self._execution_service.get_current_price(pos.symbol)
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     if current_price is None and hasattr(self._execution_service, "mt5"):
                         try:
                             tick = await self._execution_service.mt5.get_current_price(pos.symbol)
                             if isinstance(tick, dict):
                                 current_price = tick.get("bid") if direction == "buy" else tick.get("ask")
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     pos_curr_price = getattr(pos, "current_price", None)
                     if current_price is None and pos_curr_price is not None:
                         current_price = float(pos_curr_price)
@@ -1259,7 +1259,7 @@ class NewsWatcher:
                                 p_spread = float(s_info.get("spread") or 20)
                                 spread_buffer = max(spread_buffer, p_point * p_spread * 1.5)
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                     should_tighten = False
                     new_sl: Optional[float] = None

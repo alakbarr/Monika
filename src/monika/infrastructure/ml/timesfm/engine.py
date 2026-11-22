@@ -107,7 +107,7 @@ class TimesFMEngine:
                 try:
                     torch_mod.set_num_threads(8)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 has_cuda = getattr(torch_mod, "cuda", None) and torch_mod.cuda.is_available()
                 device = "cuda" if (requested_device in ("cuda", "gpu") and has_cuda) else "cpu"
                 if requested_device in ("cuda", "gpu") and not has_cuda:

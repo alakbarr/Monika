@@ -151,7 +151,7 @@ def _rotate_backups_sync(settings_path: Path, max_backups: int = MAX_BACKUP_FILE
         try:
             stale.unlink(missing_ok=True)
         except OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return str(bak_path), str(timestamped_bak)
 
 
@@ -223,14 +223,14 @@ class ConfigManagementService:
 
             StrategyRegistry.invalidate_tier_cache()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             from monika.infrastructure.database.cost_tracker import CostTracker
 
             CostTracker.invalidate_cache()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         return reloaded
 

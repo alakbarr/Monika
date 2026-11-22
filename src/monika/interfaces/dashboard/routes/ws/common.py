@@ -109,7 +109,7 @@ class TokenCoalescingBuffer:
                     try:
                         await self.websocket.send_json({"type": "thought_delta", "text": thought_str})
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
             if not token:
                 return
         self.has_streamed = True
@@ -143,7 +143,7 @@ class TokenCoalescingBuffer:
         try:
             await self.websocket.send_json({"type": "delta", "text": chunk})
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def stream_text(self, text: str) -> None:
         """Streams text smoothly through the coalescing buffer at ~30 FPS."""

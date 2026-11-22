@@ -231,4 +231,4 @@ try:
             input_obj = CronActionInput(**args) if isinstance(args, dict) else args
             return await handle_manage_cron(input_obj, context=executor)
 except Exception:
-    pass
+    logging.getLogger("monika.suppressed").debug("suppressed")

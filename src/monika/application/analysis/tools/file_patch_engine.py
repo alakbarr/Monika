@@ -100,7 +100,7 @@ def record_file_observation(path: str, *, truncated: bool = False, session_id: O
             with _GLOBAL_FILE_LOCK:
                 observed[norm_path] = (st.st_mtime_ns, st.st_size, bool(truncated))
         except OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def check_file_observation(
@@ -657,7 +657,7 @@ class FilePatchEngine:
                             "for targeted edits, or explicitly pass allow_overwrite=True if replacing the entire file.",
                         )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             # Lint before saving
             lint_err = SyntaxLinter.lint_content(path, content)
@@ -904,7 +904,7 @@ class FilePatchEngine:
                     try:
                         os.chmod(tmp_name, 0o600)
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     _replace_with_win32_backoff(tmp_name, file_path)
                 except Exception:
                     if os.path.exists(tmp_name):
@@ -937,7 +937,7 @@ class FilePatchEngine:
                         with open(path_key, "wb") as rf:
                             rf.write(orig_data)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             return False, f"Phase 2 Commit failed during disk write (rolled back): {exc}", op_summaries
 
 

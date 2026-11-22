@@ -132,7 +132,7 @@ class GroqRateLimiter:
                     try:
                         os.remove(tmp_name)
                     except OSError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 logger.debug(f"Could not save Groq rate limit state to disk: {e}")
 
     @classmethod

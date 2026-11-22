@@ -82,7 +82,7 @@ class PtySession:
             try:
                 self._pyte_stream.feed(data)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return self.query_responder.process_output(data)
 
     def get_history(self) -> str:
@@ -102,7 +102,7 @@ class PtySession:
             try:
                 self._pyte_screen.resize(self.rows, self.cols)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         if self._h_pc is not None and sys.platform == "win32":
             try:
@@ -213,7 +213,7 @@ class PtySession:
                     self._bg_tasks.add(task)
                     task.add_done_callback(self._bg_tasks.discard)
                 except RuntimeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 return
 
             try:
@@ -244,7 +244,7 @@ class PtySession:
 
                 ctypes.windll.kernel32.ClosePseudoConsole(self._h_pc)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._h_pc = None
 
         if self.process:
@@ -255,7 +255,7 @@ class PtySession:
                 try:
                     self.process.kill()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             self.process = None
 
     def close(self) -> None:
@@ -267,7 +267,7 @@ class PtySession:
 
                 ctypes.windll.kernel32.ClosePseudoConsole(self._h_pc)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._h_pc = None
 
         if self.process:
@@ -277,7 +277,7 @@ class PtySession:
                 try:
                     self.process.kill()
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             self.process = None
 
 

@@ -102,7 +102,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
         if isinstance(res, list):
             return {"items": res}
     except json.JSONDecodeError, ValueError:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     md_matches = re.findall(r"```(?:json)?\s*([\s\S]*?)\s*```", clean, flags=re.IGNORECASE)
     for block in md_matches:
@@ -121,7 +123,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
                     if isinstance(obj, dict):
                         return obj
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             continue
 
     decoder = json.JSONDecoder(strict=False)
@@ -135,7 +139,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             if isinstance(obj, list):
                 return {"items": obj}
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     start_bracket = clean.find("[")
     if start_bracket != -1:
@@ -146,7 +152,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             if isinstance(obj, dict):
                 return obj
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     for candidate in (clean, _py_literal_safe(clean)):
         try:
@@ -156,7 +164,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             if isinstance(res, list):
                 return {"items": res}
         except json.JSONDecodeError, ValueError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         for opener, wrap in (("{", "dict"), ("[", "list")):
             idx = candidate.find(opener)
             if idx == -1:
@@ -181,7 +191,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             if isinstance(res, dict):
                 return res
         except json.JSONDecodeError, ValueError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
     end_bracket = clean.rfind("]")
     if start_bracket != -1 and end_bracket != -1 and end_bracket > start_bracket:
         try:
@@ -189,7 +201,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             if isinstance(res, list):
                 return {"items": res}
         except json.JSONDecodeError, ValueError:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         repaired = re.sub(r':\s*""', r': "', clean)
@@ -203,7 +217,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             if isinstance(res, list):
                 return {"items": res}
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
 
         sb = repaired.find("{")
         if sb != -1:
@@ -214,9 +230,13 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
                 if isinstance(obj, list):
                     return {"items": obj}
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         clean_stripped = re.sub(r"^```(?:json)?\s*", "", clean, flags=re.IGNORECASE).strip()
@@ -248,7 +268,9 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
                     if r is not None:
                         return r
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
 
     return None
 

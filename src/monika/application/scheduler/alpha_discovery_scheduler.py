@@ -702,7 +702,7 @@ class AlphaDiscoveryScheduler:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=startup_delay)
                 return
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 return
 
@@ -717,7 +717,7 @@ class AlphaDiscoveryScheduler:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_seconds)
                 break
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 break
 

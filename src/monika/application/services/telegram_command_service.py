@@ -92,7 +92,7 @@ class TelegramCommandService:
                     ece_str = f", ECE={ece:.4f}" if ece is not None else ""
                     lines.append(f"\n[TARGET] *Confidence Calibration:* Brier={brier:.4f}{ece_str}")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return lines
 
     @staticmethod
@@ -483,7 +483,7 @@ class TelegramCommandService:
 
                 await asyncio.to_thread(StateRewindManager(get_session_db_wal()).rewind_session, user_id)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return len(ids_to_del)
 
     @staticmethod

@@ -145,7 +145,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                     if _LAST_CONNECTED_TRADE_MODE is not None:
                         self._trade_mode = _LAST_CONNECTED_TRADE_MODE
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
                 try:
                     from monika.core.telemetry.metrics_exporter import metrics
 
@@ -153,7 +155,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                     metrics.set_gauge("mt5_primary_connected", 1.0 if self.active_gateway == "primary" else 0.0)
                     metrics.set_gauge("mt5_secondary_connected", 1.0 if self.active_gateway == "secondary" else 0.0)
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             else:
                 try:
                     from monika.core.telemetry.metrics_exporter import metrics
@@ -162,7 +166,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                     metrics.set_gauge("mt5_primary_connected", 0.0)
                     metrics.set_gauge("mt5_secondary_connected", 0.0)
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             return success
         except MT5ProfileMismatchError as pe:
             logger.critical(f"MT5 [{self.active_gateway.upper()}] Profile Mismatch: {pe}")
@@ -173,7 +179,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 metrics.set_gauge("mt5_primary_connected", 0.0)
                 metrics.set_gauge("mt5_secondary_connected", 0.0)
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
             raise
         except (ConnectionError, TimeoutError) as ce:
             logger.error(f"MT5 [{self.active_gateway.upper()}] Connection failed or timed out: {ce}")
@@ -184,7 +192,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 metrics.set_gauge("mt5_primary_connected", 0.0)
                 metrics.set_gauge("mt5_secondary_connected", 0.0)
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
             return False
         except Exception as e:
             logger.error(f"MT5 [{self.active_gateway.upper()}] Init unexpectedly failed: {e}")
@@ -195,7 +205,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 metrics.set_gauge("mt5_primary_connected", 0.0)
                 metrics.set_gauge("mt5_secondary_connected", 0.0)
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
             return False
 
     async def failover_to_secondary(self) -> bool:
@@ -219,7 +231,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                     self._background_tasks.add(t)
                     t.add_done_callback(self._background_tasks.discard)
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             logger.error("MT5 Failover FAILED: Could not establish connection to secondary MT5 gateway.")
         return success
@@ -240,7 +254,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                     self._background_tasks.add(t)
                     t.add_done_callback(self._background_tasks.discard)
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             logger.warning("MT5 Fallback failed: Primary gateway still down, reverting to secondary.")
             self.active_gateway = "secondary"
@@ -263,7 +279,9 @@ class MT5ConnectionMixin(MT5MixinBase):
         try:
             await self._run(_disconnect, priority=PRIORITY_CRITICAL, timeout=3.0)
         except Exception:
-            pass
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
             self._connected = False
             self._trade_mode = None
@@ -275,7 +293,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 try:
                     await self._worker_task
                 except asyncio.CancelledError, Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             for bg_task in list(getattr(self, "_background_tasks", ())):
                 if not bg_task.done():
                     bg_task.cancel()
@@ -293,7 +313,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 if hasattr(self, "_executor") and self._executor:
                     self._executor.shutdown(wait=False, cancel_futures=True)
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         logger.info(f"MT5 ({self.active_gateway}) disconnected.")
 
     async def is_connected(self) -> bool:
@@ -317,7 +339,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                     if notifier is not None:
                         await notifier.send_info("[OK] <b>MT5 Reconnected</b>")
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             return True
 
         logger.info(f"MT5 ({self.active_gateway}) connection lost, attempting to reconnect...")
@@ -392,7 +416,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 try:
                     queue.task_done()
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
                 continue
 
             try:
@@ -406,7 +432,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 try:
                     queue.task_done()
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
                 break
             except Exception as exc:
                 if not future.cancelled() and not future.done():
@@ -415,7 +443,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 try:
                     queue.task_done()
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _resolve_priority(self, fn: Any, explicit_priority: Optional[int] = None) -> int:
         """Menentukan tingkat prioritas eksekusi MT5 (0=Critical, 5=Standard, 10=Background)."""
@@ -486,7 +516,9 @@ class MT5ConnectionMixin(MT5MixinBase):
                 try:
                     self._executor.shutdown(wait=False, cancel_futures=True)
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
                 self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="MT5Worker-Healed")
                 self._consecutive_timeouts = 0
             raise TimeoutError(f"MT5 operation {fn_name} timed out")

@@ -176,12 +176,10 @@ async def dispatch_cli_command(args: Any, main_mod: Any) -> None:
             exit_code = 2
     finally:
         try:
-            close_db_patched = "close_db" in main_mod.__dict__
-            if close_db_patched or "monika.infrastructure.database.db" in sys.modules:
-                close_db_fn = getattr(main_mod, "close_db", None)
-                if close_db_fn is not None:
-                    await close_db_fn()
+            close_db_fn = getattr(main_mod, "close_db", None)
+            if close_db_fn is not None:
+                await close_db_fn()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     if exit_code != 0:
         sys.exit(exit_code)

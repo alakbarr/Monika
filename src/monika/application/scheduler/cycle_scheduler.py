@@ -959,7 +959,7 @@ class CycleScheduler:
                     if rolling.get("projected_monthly", 0) > budget:
                         health_score -= 2
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 last_7d = now - timedelta(days=7)
                 from monika.infrastructure.database.models import AssetAnalysis, CyclePerformance, PaperTradeRecord
@@ -1027,7 +1027,7 @@ class CycleScheduler:
                                 f"[PERINGATAN] <b>Calibration Alert:</b> threshold {calib['current_threshold']} → {calib['optimal_threshold_from_data']} ({rec})\n",
                             )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 for pos in open_pos:
                     lines.append(
@@ -1211,7 +1211,7 @@ class CycleScheduler:
                         f"  Gemini Flash: {flash_usage['used']}/{flash_usage['max_rpd']} RPD\n  Gemini Lite: {lite_usage['used']}/{lite_usage['max_rpd']} RPD"
                     )
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                 # Phase 5.1: Agent Performance Metrics (Stage 1 Bias Accuracy)
                 try:

@@ -56,7 +56,7 @@ def _resolve_run_dir() -> Path:
         try:
             os.chmod(run_dir, 0o700)
         except OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return run_dir
 
 
@@ -77,7 +77,7 @@ def _init_sidecar_auth_token(run_dir: Path) -> str:
         try:
             os.chmod(token_path, 0o600)
         except OSError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return token
 
 
@@ -119,7 +119,7 @@ def init_timesfm_model(model_id: str, device: str) -> Any:
         try:
             torch_mod.set_num_threads(8)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         has_cuda = getattr(torch_mod, "cuda", None) and torch_mod.cuda.is_available()
         actual_device = "cuda" if (device.lower() in ("cuda", "gpu") and has_cuda) else "cpu"

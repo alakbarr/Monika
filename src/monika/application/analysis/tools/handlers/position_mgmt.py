@@ -102,7 +102,7 @@ async def handle_calculate_position_size(
                 if tick and tick.get("bid"):
                     entry_price = float(tick["bid"])
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Fail-Closed invariant: stop loss is strictly required for risk-bounded position sizing
     if stop_loss <= 0:

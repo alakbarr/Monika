@@ -100,11 +100,11 @@ class SqliteCheckpointSaver(InMemorySaver):
             try:
                 conn.execute("ALTER TABLE checkpoints ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             try:
                 conn.execute("ALTER TABLE writes ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             conn.commit()
         finally:
             conn.close()
@@ -150,7 +150,7 @@ class SqliteCheckpointSaver(InMemorySaver):
             try:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             if deleted_count > 0:
                 logger.info(f"[SqliteCheckpointer] Pruned {deleted_count} stale checkpoint/write entries from disk.")

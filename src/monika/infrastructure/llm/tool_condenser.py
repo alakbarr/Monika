@@ -164,7 +164,7 @@ class ToolObservationCondenser:
                     data["_spill_ref"] = spill_pointer
                     return json.dumps(data)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             res_str += f"\n[Full payload preserved at {spill_pointer}]"
         return res_str
 

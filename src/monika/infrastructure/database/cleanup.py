@@ -118,7 +118,7 @@ async def cleanup_old_data(
         now = as_of
     elif hasattr(datetime, "now") and hasattr(getattr(datetime, "now", None), "return_value"):
         # Legacy test suite compat where cleanup.datetime was explicitly patched
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
     else:
         now = clock.now()
     total_deleted = 0
@@ -757,7 +757,7 @@ async def reset_paper_trading_history(
                     old_susp = json.loads(susp_cfg.value or "[]")
                     summary["symbols_unsuspended"] = [s.get("symbol") for s in old_susp if s.get("symbol")]
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 susp_cfg.value = "[]"
             else:
                 session.add(SystemConfig(key="suspended_symbols", value="[]"))

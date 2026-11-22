@@ -328,7 +328,9 @@ class PromptCompiler:
                 if isinstance(cand_prov, str):
                     raw_prov = cand_prov
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         return (raw_mod if isinstance(raw_mod, str) else "", raw_prov if isinstance(raw_prov, str) else "")
 
     _SELF_CHECK_DOMAINS = frozenset({"trading", "coding", "devops", "research", "os_cua", "general"})

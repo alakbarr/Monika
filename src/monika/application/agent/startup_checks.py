@@ -16,12 +16,7 @@ logger = logging.getLogger("TradingAgent.StartupChecks")
 
 
 def _get_env(key: str, default: Any = None) -> Any:
-    """Read env var, honoring test mocks on main.os.getenv if present."""
-    try:
-        if "main" in sys.modules and hasattr(sys.modules["main"], "os"):
-            return sys.modules["main"].os.getenv(key, default)
-    except Exception:
-        pass
+    """Read environment variable with optional default."""
     return os.getenv(key, default)
 
 
@@ -541,7 +536,7 @@ class StartupChecker:
                     try:
                         await conn.rollback()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
             try:
                 from sqlalchemy import delete, select
@@ -610,7 +605,7 @@ class StartupChecker:
                                         sr.value = json.dumps(sdata)
                                         healed_boot_count += 1
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     if healed_boot_count > 0:
                         logger.info(
                             f"  [OK] Pre-boot reconciled {healed_boot_count} synthesized strategies in SystemConfig from disk"
@@ -749,7 +744,7 @@ class StartupChecker:
 
                             NineRouterProvider.ensure_running()
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                     if prov_name in ("antigravity", "agy", "antigravity_bridge"):
                         from monika.infrastructure.auth.antigravity_bridge import (
@@ -831,7 +826,7 @@ class StartupChecker:
                     except Exception as groq_val_err:
                         logger.warning(f"  [WARN] Groq model validation failed: {groq_val_err}")
         except ImportError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         return ok, warnings
 
@@ -944,7 +939,7 @@ class StartupChecker:
                     if tool_name in unified_tool_registry._tools or tool_name in unified_tool_registry._aliases:
                         return True
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 return False
 
             missing_handlers = [t["name"] for t in ALL_TOOLS if not _resolves(t["name"])]

@@ -458,7 +458,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                     if account_equity and account_equity > 0:
                         sizing.risk_percent = round((sizing.risk_amount_usd / account_equity) * 100.0, 4)
             except TypeError, ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 3. Deterministic RiskGate Evaluation
         analysis_obj = None

@@ -119,7 +119,7 @@ class InvestingCalendarScraper(BaseScraper):
                 try:
                     cls.CACHE_FILE.unlink(missing_ok=True)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     @classmethod
     def get_cached_events(
@@ -246,7 +246,7 @@ class InvestingCalendarScraper(BaseScraper):
                     page_obj.wait(1.5)
                     return True
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             custom_btn = page_obj.ele("tag:button@@text():Custom dates", timeout=0.8)
@@ -260,7 +260,7 @@ class InvestingCalendarScraper(BaseScraper):
             try:
                 custom_btn.scroll.to_center()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             page_obj.wait(0.3)
 
             page_obj.listen.start("economic-calendar")
@@ -298,7 +298,7 @@ class InvestingCalendarScraper(BaseScraper):
                     date_inputs[1].clear()
                     date_inputs[1].input(end_str)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             else:
                 start_cell = page_obj.ele(f'xpath://div[@data-date="{start_str}"]', timeout=1.5)
                 if start_cell:
@@ -341,7 +341,7 @@ class InvestingCalendarScraper(BaseScraper):
             try:
                 page_obj.listen.stop()
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             return False
 
     def _find_calendar_table(self):
@@ -367,7 +367,7 @@ class InvestingCalendarScraper(BaseScraper):
                 if len(t.eles("tag:tr")) > 10:
                     return t
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return page_obj.ele("css:table", timeout=1)
 
     def _load_all_calendar_rows(self) -> None:
@@ -391,7 +391,7 @@ class InvestingCalendarScraper(BaseScraper):
                 page_obj.scroll.to_bottom()
                 page_obj.wait(0.2)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             try:
                 load_more_button = page_obj.ele(
@@ -402,7 +402,7 @@ class InvestingCalendarScraper(BaseScraper):
                     load_more_button.click(by_js=True)
                     page_obj.wait(0.5)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             try:
                 table = self._find_calendar_table()
@@ -421,7 +421,7 @@ class InvestingCalendarScraper(BaseScraper):
                     consecutive_stall_count = 0
                 previous_row_count = refreshed_count
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     def fetch_events(
         self, fast_mode: bool = False, time_filter: Optional[str] = None, force_refresh: bool = False
@@ -464,7 +464,7 @@ class InvestingCalendarScraper(BaseScraper):
                     page_obj.run_js("arguments[0].click()", pop_up_close)
                 page_obj.wait(0.3)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         if fast_mode:
             # Active Polling Mode (Directly extract table DOM without slow human scrolling)
@@ -539,7 +539,7 @@ class InvestingCalendarScraper(BaseScraper):
 
                     src_tz = ZoneInfo(browser_tz_str)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         for row in soup.find_all("tr"):
             # Check for date header row (e.g. <td class="theDay"> or <th class="theDay">)
@@ -561,7 +561,7 @@ class InvestingCalendarScraper(BaseScraper):
                         parsed_dt = parsed_dt.replace(year=now_utc.year - 1)
                     current_date_str = parsed_dt.strftime("%Y-%m-%d")
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 continue
 
             cells = row.find_all("td")
@@ -651,8 +651,8 @@ if __name__ == "__main__":
     scraper = InvestingCalendarScraper(headless=True, profile_name="investing_calendar")
     events = scraper.fetch_events()
 
-    print(f"\n--- Extracted {len(events)} events ---")
+    logger.info("--- Extracted %s events ---", len(events))
     for e in events:
-        print(e)
+        logger.info("%s", e)
 
     scraper.close()

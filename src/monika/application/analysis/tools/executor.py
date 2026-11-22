@@ -313,7 +313,7 @@ class ToolExecutor(
                     if not is_intraday_cache_expired(data["timestamp"], ttl_seconds=ttl_sec, now=clock.now()):
                         return data["result"]
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.debug(f"Tool cache lookup failed (non-fatal): {e}")
         return None
@@ -722,7 +722,7 @@ class ToolExecutor(
                             try:
                                 res = json.loads(res)
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                         return res
 
                     handler = _unified_wrapper
@@ -771,7 +771,7 @@ class ToolExecutor(
                             try:
                                 res = json.loads(res)
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                         return res
 
                     handler = _reg_wrapper

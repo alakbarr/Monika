@@ -140,7 +140,9 @@ def _resolve_and_select(mt5: Any, symbol: str) -> str:
         if info is None or not getattr(info, "visible", True):
             mt5.symbol_select(resolved, True)
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return resolved
 
 

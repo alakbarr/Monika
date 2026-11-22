@@ -320,7 +320,7 @@ def is_playbook_eligible(skill_name: str, context: Optional[dict] = None) -> boo
             )
             return False
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
     return True
 
 
@@ -406,7 +406,7 @@ def compose_system_prompt(
             if performance_notes and len(performance_notes) > 100:
                 composed = composed + separator + performance_notes
         except FileNotFoundError:
-            pass  # No performance notes yet, that's fine
+            logger.debug("Optional performance_notes skill not present.")
 
     if sandwich_bottom_anchor:
         composed = composed + separator + sandwich_bottom_anchor.strip()

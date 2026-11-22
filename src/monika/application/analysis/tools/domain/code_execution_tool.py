@@ -37,14 +37,14 @@ def shutdown_all_kernels() -> None:
         try:
             kernel.terminate()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     _ACTIVE_KERNELS.clear()
 
     for rpc_server in list(_ACTIVE_RPC_SERVERS.values()):
         try:
             rpc_server.stop()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     _ACTIVE_RPC_SERVERS.clear()
 
 
@@ -224,7 +224,7 @@ async def handle_list_saved_scripts(params: Any = None, context: Optional[Any] =
                 }
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     return {"status": "success", "count": len(scripts), "scripts": scripts}
 
 

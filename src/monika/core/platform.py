@@ -77,7 +77,9 @@ def patch_proactor_connection_lost() -> bool:
                 try:
                     self._sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             if self._sock is not None:
                 self._sock.close()
                 self._sock = None
@@ -112,7 +114,9 @@ def configure_event_loop() -> Dict[str, Any]:
             try:
                 asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
         return {}
 
     if IS_WINDOWS:
@@ -147,7 +151,9 @@ def run_async(coroutine: Any, **kwargs: Any) -> Any:
             try:
                 asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
     return asyncio.run(coroutine, **merged_kwargs)
 
 

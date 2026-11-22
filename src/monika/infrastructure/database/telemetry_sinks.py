@@ -185,7 +185,7 @@ class BatchedTelemetrySink(DbTelemetrySink):
             try:
                 await self._flusher_task
             except asyncio.CancelledError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         await self.flush()
 
     async def persist_activity(
@@ -223,7 +223,7 @@ class BatchedTelemetrySink(DbTelemetrySink):
                 _ = self._queue.get_nowait()
                 self._queue.put_nowait(item)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     async def flush(self) -> int:

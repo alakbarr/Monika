@@ -849,7 +849,9 @@ class SqlAlchemyMemoryStoreRepository:
                 try:
                     rows.extend((await self._session.execute(reg_stmt)).scalars().all())
                 except Exception:
-                    pass
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             if not rows:
                 tokens = [
                     t.strip().lower()

@@ -689,7 +689,7 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
             try:
                 data.update(json.loads(existing_val))
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         data["times_triggered"] = int(data.get("times_triggered", 0)) + 1
         if was_profitable:

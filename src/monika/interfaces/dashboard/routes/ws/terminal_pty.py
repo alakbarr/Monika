@@ -42,7 +42,7 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                 reason="Forbidden: Web PTY terminal is disabled by default (set MONIKA_ENABLE_WEB_PTY=true to enable)",
             )
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return
 
     if not is_origin_allowed(websocket, is_localhost):
@@ -116,7 +116,7 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                             elif msg.get("type") == "input":
                                 data = str(msg.get("data", ""))
                         except Exception:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
                     await pty_session.write_input(data)
                     if not pty_session.process:
                         for resp in pty_session.append_output(data):
@@ -171,9 +171,9 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                 try:
                     await task
                 except asyncio.CancelledError, Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
         await manager.close_session(sid)
         try:
             await websocket.close()
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")

@@ -98,7 +98,7 @@ def _prompt_stage2_mixin_assemble_stage2_tiers(
 
             discipline = get_model_discipline(model_name)
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
     tier2_sections = [
         PromptSection(name="TOOL_STUBS", content=STAGE2_TOOL_STUBS),
     ]

@@ -160,9 +160,9 @@ class StreamingHeartbeatMonitor:
             try:
                 await task
             except asyncio.CancelledError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
             self._task = None
 
 
@@ -303,7 +303,7 @@ async def consume_sse_stream(
                             try:
                                 touch_callback()
                             except Exception:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
 
                         # Let provider-specific parser process chunk
                         is_done = parser(chunk_json, result)
@@ -405,7 +405,7 @@ async def streaming_request(
                     try:
                         retry_after = float(raw_ra)
                     except ValueError, TypeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 clean_msg = format_api_error_summary(429, body, clean_url)
                 raise RateLimitError(clean_msg, body=body, retry_after=retry_after, status=429)
 
@@ -419,7 +419,7 @@ async def streaming_request(
                     try:
                         retry_after = float(raw_ra)
                     except ValueError, TypeError:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                 clean_msg = format_api_error_summary(response.status, body, clean_url)
                 raise APIStatusError(
                     status=response.status, message=clean_msg, body=body, retry_after=retry_after, url=clean_url

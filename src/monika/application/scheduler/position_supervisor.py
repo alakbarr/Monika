@@ -118,7 +118,7 @@ class PositionSupervisor:
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.poll_interval)
             except asyncio.TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def stop(self) -> None:
         """Gracefully stop background loop."""
@@ -129,5 +129,5 @@ class PositionSupervisor:
             try:
                 await self._task
             except asyncio.CancelledError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         logger.info("[PositionSupervisor] Supervisor stopped.")

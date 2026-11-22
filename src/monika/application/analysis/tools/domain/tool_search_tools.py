@@ -152,7 +152,7 @@ async def handle_load_tool_category(
                     if sname not in loaded:
                         loaded.append(sname)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     for name in loaded:
         if name not in seen_names:

@@ -297,7 +297,9 @@ class EdgeStrategy(ABC):
                     if len(filtered_hub) >= min(limit, 20):
                         return filtered_hub
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
         from monika.domain.ports.analysis_repository import get_analysis_data_port
 

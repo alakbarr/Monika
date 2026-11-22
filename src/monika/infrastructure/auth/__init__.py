@@ -65,11 +65,15 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
 
         flags["opencode"] = bool(vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"))
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     try:
         flags["codex"] = flags["codex"] or bool(get_oauth_tokens("codex")) or Path(get_codex_cli_auth_path()).exists()
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     try:
         claude_creds_path = Path.home() / ".claude" / ".credentials.json"
         flags["claude_agent"] = bool(
@@ -79,7 +83,9 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
             or claude_creds_path.exists()
         )
     except Exception:
-        pass
+        import logging as _logging
+
+        _logging.getLogger("monika.suppressed").debug("suppressed")
     return flags
 
 

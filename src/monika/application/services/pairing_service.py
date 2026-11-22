@@ -61,21 +61,18 @@ class PairingManager:
 
     @classmethod
     def get_instance(cls, store_path: str = DEFAULT_PAIRED_USERS_STORE) -> PairingManager:
-        mod = sys.modules.get(__name__)
-        if mod and getattr(mod, "_GLOBAL_PAIRING_MANAGER", None) is not None:
-            return getattr(mod, "_GLOBAL_PAIRING_MANAGER")
+        existing = globals().get("_GLOBAL_PAIRING_MANAGER")
+        if existing is not None:
+            return existing
         if cls._instance is None:
             cls._instance = cls(store_path=store_path)
-            if mod:
-                setattr(mod, "_GLOBAL_PAIRING_MANAGER", cls._instance)
+            globals()["_GLOBAL_PAIRING_MANAGER"] = cls._instance
         return cls._instance
 
     @classmethod
     def reset(cls) -> None:
         cls._instance = None
-        mod = sys.modules.get(__name__)
-        if mod:
-            setattr(mod, "_GLOBAL_PAIRING_MANAGER", None)
+        globals()["_GLOBAL_PAIRING_MANAGER"] = None
 
     def __init__(self, store_path: str = DEFAULT_PAIRED_USERS_STORE):
         self.store_path = store_path

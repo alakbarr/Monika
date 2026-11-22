@@ -67,7 +67,7 @@ def release_single_instance_lock() -> None:
             if should_remove and os.path.exists(PID_FILE):
                 os.remove(PID_FILE)
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def acquire_single_instance_lock() -> bool:
@@ -95,7 +95,7 @@ def acquire_single_instance_lock() -> bool:
                                 )
                                 return False
                         except psutil.NoSuchProcess, psutil.AccessDenied:
-                            pass
+                            logging.getLogger("monika.suppressed").debug("suppressed")
         except Exception as e:
             logger.debug(f"[LOCK] Error inspecting PID file: {e}")
 

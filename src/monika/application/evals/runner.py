@@ -489,17 +489,19 @@ def get_default_golden_candidates() -> Dict[str, Dict[str, Any]]:
 
 
 if __name__ == "__main__":
+    import sys
+
     runner = OfflineEvalRunner()
     fixtures = runner.load_all_fixtures()
-    print(f"Loaded {len(fixtures)} fixtures from {FIXTURES_DIR}")
+    sys.stdout.write(f"Loaded {len(fixtures)} fixtures from {FIXTURES_DIR}\n")
     golden = get_default_golden_candidates()
     report = runner.run_suite(golden)
-    print(
-        f"Eval Suite Scorecard: {report['passed_count']}/{report['total_scenarios']} passed ({report['pass_rate_pct']}%)"
+    sys.stdout.write(
+        f"Eval Suite Scorecard: {report['passed_count']}/{report['total_scenarios']} passed ({report['pass_rate_pct']}%)\n"
     )
     for r in report["results"]:
         status = "PASS" if r["passed"] else "FAIL"
-        print(f"[{status}] {r['scenario_id']}: {r['scenario_name']}")
+        sys.stdout.write(f"[{status}] {r['scenario_id']}: {r['scenario_name']}\n")
         if not r["passed"]:
             for v in r["violations"]:
-                print(f"  - VIOLATION: {v}")
+                sys.stdout.write(f"  - VIOLATION: {v}\n")

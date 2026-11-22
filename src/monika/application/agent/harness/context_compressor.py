@@ -75,7 +75,7 @@ class FinancialAnchorExtractor:
                 if val not in bucket:
                     bucket.append(val)
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if price_levels:
             found["price_levels"] = price_levels
 
@@ -84,7 +84,7 @@ class FinancialAnchorExtractor:
             try:
                 lots.append(float(m.group(1)))
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if lots:
             found["lots"] = sorted(set(lots))
 
@@ -93,7 +93,7 @@ class FinancialAnchorExtractor:
             try:
                 risks.append(float(m.group(1)))
             except ValueError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         if risks:
             found["risk_percentages"] = sorted(set(risks))
 
@@ -710,7 +710,7 @@ class ContextCompressor:
                     if isinstance(loaded, dict):
                         parsed_args = loaded
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             if fn_name:
                 extracted.append((fn_name, parsed_args))
         content = msg.get("content")

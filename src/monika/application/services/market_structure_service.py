@@ -230,7 +230,7 @@ class MarketStructureService(DomainMarketStructureAnalyzer):
                         if self.session:
                             await self.session.rollback()
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
                     results[key] = {
                         "swing_points": 0,
                         "sr_zones": 0,

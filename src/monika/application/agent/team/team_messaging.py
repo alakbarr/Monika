@@ -120,7 +120,7 @@ class TeamMessagingRouter:
                                 inbox.get_nowait()
                                 inbox.task_done()
                             except asyncio.QueueEmpty, ValueError:
-                                pass
+                                logging.getLogger("monika.suppressed").debug("suppressed")
                         await inbox.put(msg)
                         delivered += 1
                 logger.info(
@@ -135,7 +135,7 @@ class TeamMessagingRouter:
                     inbox.get_nowait()
                     inbox.task_done()
                 except asyncio.QueueEmpty, ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             await inbox.put(msg)
             logger.info(
                 f"[TeamMessagingRouter] Delivered {message_type.value} from '{sender_agent_id}' to '{recipient_agent_id}'."

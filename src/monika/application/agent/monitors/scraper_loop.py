@@ -49,7 +49,7 @@ async def run_scraper_loop(agent: Any) -> None:
                                 f"(< {eff_min_interval}menit{' [weekend]' if is_weekend else ''}) — skip scraping pass ini."
                             )
                     except Exception:
-                        pass
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
             if not skip_scrape:
                 runner = ScraperRunner(agent.settings)
@@ -91,4 +91,4 @@ async def run_scraper_loop(agent: Any) -> None:
         try:
             await asyncio.wait_for(agent.shutdown_event.wait(), timeout=3600)
         except asyncio.TimeoutError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")

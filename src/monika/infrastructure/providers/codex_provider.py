@@ -161,7 +161,7 @@ class CodexProvider(BaseLLMClient):
             try:
                 watchdog.advance_generation(1)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def _dispatch_responses(
         self,

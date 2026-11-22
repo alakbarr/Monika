@@ -95,7 +95,7 @@ def canonicalize_ip_or_host(host_str: str) -> str:
             if 0 <= num <= 0xFFFFFFFF:
                 return str(ipaddress.IPv4Address(num))
         except ValueError, ipaddress.AddressValueError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Hex integer IP (e.g. 0x7f000001 -> 127.0.0.1)
     if s.startswith("0x"):
@@ -104,7 +104,7 @@ def canonicalize_ip_or_host(host_str: str) -> str:
             if 0 <= num <= 0xFFFFFFFF:
                 return str(ipaddress.IPv4Address(num))
         except ValueError, ipaddress.AddressValueError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     # Octal, dotted hex, or shorthand IP (e.g. 0177.0.0.1, 127.1, 0x7f.0.0.1)
     try:
@@ -112,7 +112,7 @@ def canonicalize_ip_or_host(host_str: str) -> str:
         if all(part.strip().isalnum() for part in s.split(".")):
             return socket.inet_ntoa(packed)
     except OSError, ValueError:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     return s
 
@@ -232,7 +232,7 @@ def resolve_and_validate_ips(hostname: str, port: int = 0, family: int = socket.
             )
         ]
     except ValueError:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
         resolved_addrs = socket.getaddrinfo(clean, port, family=family, proto=socket.IPPROTO_TCP)

@@ -158,7 +158,7 @@ class KeyHealth:
                     rem_req = int(lower_headers[key])
                     break
                 except ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         rem_tokens = None
         for key in ("x-ratelimit-remaining-tokens", "ratelimit-remaining-tokens"):
@@ -167,7 +167,7 @@ class KeyHealth:
                     rem_tokens = int(lower_headers[key])
                     break
                 except ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         reset_sec = None
         for key in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens", "ratelimit-reset"):
@@ -181,7 +181,7 @@ class KeyHealth:
                         reset_sec = parsed_val
                     break
                 except ValueError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         if (rem_req is not None and rem_req == 0) or (rem_tokens is not None and rem_tokens < 100):
             cd = reset_sec if reset_sec and reset_sec > 0 else 10.0
@@ -326,7 +326,7 @@ class CredentialPool:
 
                 vault.register_secret(clean_key)
             except Exception:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
             self._pools[prov].append(KeyHealth(key=clean_key, provider=prov))
             masked = mask_credential(clean_key)

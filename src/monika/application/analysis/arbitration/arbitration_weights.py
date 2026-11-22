@@ -118,7 +118,7 @@ async def compute_empirical_arbitrator_weights(
                         if len(recent_llm_outcomes) < 5:
                             recent_llm_outcomes.append(is_win)
                 except ValueError, TypeError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             # Quant Brier extraction: only evaluate when explicit quant source is available
             rec_src = getattr(rec, "decision_source", "") or ""

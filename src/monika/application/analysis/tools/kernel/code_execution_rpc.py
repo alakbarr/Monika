@@ -111,7 +111,8 @@ _INSPECT_FUNCTION_CODE = '''def inspect(*values: Any, max_depth: int = 2, max_it
             s = s[: max_chars - 20] + f"... [truncated at {max_chars} chars]"
         formatted.append(s)
     out = " ".join(formatted)
-    print(out)
+    import sys as _sys
+    _sys.stdout.write(out + "\\n")
     return out'''
 
 
@@ -150,7 +151,7 @@ def generate_monika_tools_client_code(
                         "parameters": entry.get_parameters_schema(),
                     }
     except Exception:
-        pass
+        logging.getLogger("monika.suppressed").debug("suppressed")
 
     type_mapping = {
         "string": "str",
@@ -374,7 +375,7 @@ class CodeExecutionRpcServer:
             try:
                 self.server_sock.close()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
         with self._threads_lock:
             threads = list(self._client_threads)
         for t in threads:
@@ -551,7 +552,7 @@ class CodeExecutionRpcServer:
             try:
                 conn.close()
             except OSError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def render_tools_sdk_py(tool_schemas: List[Dict[str, Any]]) -> str:
@@ -874,7 +875,7 @@ class PTCExecutor:
                 try:
                     os.remove(tmp_path)
                 except OSError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             return {
                 "status": "success" if proc.returncode == 0 else "error",

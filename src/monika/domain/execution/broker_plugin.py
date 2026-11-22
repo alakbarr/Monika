@@ -59,7 +59,9 @@ class InstrumentSpec:
                     if self.max_lot == 50.0 and canonical.max_lot != 50.0:
                         object.__setattr__(self, "max_lot", float(canonical.max_lot))
             except Exception:
-                pass
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 @dataclass(frozen=True)

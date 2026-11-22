@@ -53,7 +53,7 @@ class TokenFlushWorkerRuntime:
                 async with asyncio.timeout(timeout):
                     await task
             except asyncio.CancelledError, TimeoutError:
-                pass
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         q = cls._queues.pop(loop, None)
         if cls._queue is q:

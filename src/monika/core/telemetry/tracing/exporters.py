@@ -55,7 +55,7 @@ class InMemoryTraceStore:
             loop = asyncio.get_running_loop()
             loop.create_task(self.flush_evicted_to_db())
         except RuntimeError, AttributeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def flush_evicted_to_db(self) -> int:
         """Persist evicted spans to TradingEvent / ActivityLog in database."""

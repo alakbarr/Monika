@@ -94,7 +94,7 @@ async def _close_stream_handle(stream: Any) -> None:
             if inspect.isawaitable(res):
                 await res
         except Exception:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
         return
 
 

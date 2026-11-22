@@ -90,7 +90,7 @@ class DigestSliceScheduler:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_minutes * 60)
                     break
                 except asyncio.TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
                 if not self._running:
                     break
                 async with get_session() as session:
@@ -103,7 +103,7 @@ class DigestSliceScheduler:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=60)
                     break
                 except asyncio.TimeoutError:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
     def stop(self):
         """Menghentikan scheduler."""

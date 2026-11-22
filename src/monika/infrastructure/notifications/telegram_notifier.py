@@ -342,7 +342,7 @@ class AgentNotifier(NotifierPort):
                 try:
                     await ledger.mark_delivered(idem_key)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
             try:
                 clean_msg = redact_sensitive_text(re.sub(r"<[^>]+>", "", clamped_raw))
@@ -358,7 +358,7 @@ class AgentNotifier(NotifierPort):
                 try:
                     await ledger.mark_flood_delayed(idem_key, wait_s)
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             logger.warning(f"Telegram flood control RetryAfter({wait_s}s); enqueuing to outbox.")
             self._enqueue_outbox_item(clamped_raw, prefix=prefix, critical=critical)
             await asyncio.to_thread(self._save_outbox_to_disk)
@@ -367,14 +367,14 @@ class AgentNotifier(NotifierPort):
                 try:
                     await ledger.mark_failed(idem_key, str(client_err))
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             logger.error(f"Dropping rejected Telegram notification (non-retryable {client_err})")
         except Exception as e:
             if ledger_registered and ledger is not None:
                 try:
                     await ledger.mark_failed(idem_key, str(e))
                 except Exception:
-                    pass
+                    logging.getLogger("monika.suppressed").debug("suppressed")
             logger.error(f"Failed to send Telegram notification: {e}. Enqueuing to outbox.")
             self._enqueue_outbox_item(clamped_raw, prefix=prefix, critical=critical)
             await asyncio.to_thread(self._save_outbox_to_disk)
