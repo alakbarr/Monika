@@ -77,7 +77,7 @@ async def test_trading_agent_remote_gateway_wiring_and_shutdown():
     assert agent.alpha_discovery_scheduler is None
     assert agent.post_release_analyzer is None
 
-    with patch("monika.infrastructure.brokers.mt5_client.MT5Client"):
+    with patch("monika.infrastructure.brokers.mt5.client.MT5Client"):
         agent._init_components()
 
     assert agent.execution_service is not None
@@ -262,7 +262,7 @@ async def test_trading_agent_start_connects_remote_gateway():
         "trading": {"asset_universe": ["EURUSD"]},
     }
     agent = TradingAgent(settings=custom_settings, dry_run=True)
-    with patch("monika.infrastructure.brokers.mt5_client.MT5Client"):
+    with patch("monika.infrastructure.brokers.mt5.client.MT5Client"):
         agent._init_components()
 
     # Mock ensure_connected on the wired remote adapter

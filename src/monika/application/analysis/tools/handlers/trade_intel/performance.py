@@ -608,7 +608,7 @@ async def handle_get_broker_expenses_summary(
     by_symbol: dict = {}
 
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         mt5_client = get_mt5_client(getattr(executor, "settings", {}))
         deals = []

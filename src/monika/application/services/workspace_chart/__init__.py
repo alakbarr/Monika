@@ -11,8 +11,6 @@ from monika.application.services.workspace_chart.evaluator import evaluate_works
 from monika.application.services.workspace_chart.presets import (
     CHART_WORKSPACE_PRESETS,
     DEFAULT_CHART_WORKSPACE_CONFIG,
-    _clamp_float,
-    _clamp_int,
     normalize_chart_workspace_config,
 )
 from monika.application.services.workspace_chart.serializer import _extract_unix_timestamps
@@ -20,8 +18,6 @@ from monika.application.services.workspace_chart.serializer import _extract_unix
 __all__ = [
     "CHART_WORKSPACE_PRESETS",
     "DEFAULT_CHART_WORKSPACE_CONFIG",
-    "_clamp_float",
-    "_clamp_int",
     "_extract_unix_timestamps",
     "evaluate_workspace_indicators",
     "normalize_chart_workspace_config",

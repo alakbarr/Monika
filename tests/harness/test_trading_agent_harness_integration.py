@@ -15,7 +15,7 @@ async def test_trading_agent_plugin_engine_wiring():
     settings = load_settings()
     # Mock MT5Client, TelegramBot, DB to avoid connecting to live services during unit test
     with (
-        patch("monika.infrastructure.brokers.mt5_client.MT5Client") as mock_mt5,
+        patch("monika.infrastructure.brokers.mt5.client.MT5Client") as mock_mt5,
         patch("monika.interfaces.telegram.bot.TelegramBot") as mock_tg,
         patch("monika.application.execution.execution_service.ExecutionService") as mock_exec,
     ):

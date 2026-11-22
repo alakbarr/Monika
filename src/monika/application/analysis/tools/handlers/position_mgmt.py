@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.domain.execution_handlers import ExecutionToolHandlers
 from monika.application.analysis.tools.domain.position_handlers import PositionToolHandlers
+from monika.application.analysis.tools.domain.pretrade_math_handlers import ExecutionToolHandlers
 from monika.application.analysis.tools.registry import register_tool
 from monika.infrastructure.database.models import ActivityLog, Position
 
@@ -94,7 +94,7 @@ async def handle_calculate_position_size(
     # Fallback to current market price if entry price is not provided
     if entry_price <= 0:
         try:
-            from monika.infrastructure.brokers.mt5_client import get_mt5_client
+            from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
             client = get_mt5_client(settings or getattr(executor, "settings", {}))
             if client:

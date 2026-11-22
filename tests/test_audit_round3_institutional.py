@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 @pytest.mark.asyncio
 async def test_f2_1_mt5_redundant_failover_and_fallback():
     """Verify automated failover to secondary MT5 gateway and fallback to primary."""
-    from monika.infrastructure.brokers.mt5_client import MT5Client
+    from monika.infrastructure.brokers.mt5.client import MT5Client
 
     with patch.dict(
         os.environ,

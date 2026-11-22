@@ -6,7 +6,7 @@
 from unittest.mock import MagicMock, patch
 import pytest
 
-from monika.infrastructure.brokers.mt5_client import _connect, _is_connected, MT5ProfileMismatchError, MT5Client
+from monika.infrastructure.brokers.mt5.client import _connect, _is_connected, MT5ProfileMismatchError, MT5Client
 from monika.infrastructure.storage.pending_action import PendingActionStatus, PendingActionManager
 
 

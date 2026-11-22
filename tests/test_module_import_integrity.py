@@ -20,7 +20,7 @@ def test_risk_domain_instruments_import_isolation():
 def test_execution_modules_import_domain_instruments_cleanly():
     """Verify execution modules import DEFAULT_INSTRUMENTS without pulling entire position_sizing."""
     from monika.infrastructure.brokers.broker_adapter import _get_contract_size
-    from monika.infrastructure.brokers.mt5_client import MT5Client
+    from monika.infrastructure.brokers.mt5.client import MT5Client
 
     # Test contract size calculation decoupled from circular risk dependencies
     xau_size = _get_contract_size("XAUUSD")

@@ -267,7 +267,7 @@ class MT5LiveAdapter(BrokerAdapter):
         if self._service is not None and hasattr(self._service, "mt5") and self._service.mt5 is not None:
             return self._service.mt5
         if self._mt5 is None:
-            from monika.infrastructure.brokers.mt5_client import MT5Client
+            from monika.infrastructure.brokers.mt5.client import MT5Client
 
             self._mt5 = MT5Client(settings=self.settings)
         return self._mt5

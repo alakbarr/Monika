@@ -75,7 +75,7 @@ async def test_telegram_bot_cmd_orders():
     ctx = MagicMock()
     ctx.args = []
 
-    with patch("monika.infrastructure.brokers.mt5_client._get_orders", return_value=[]):
+    with patch("monika.infrastructure.brokers.mt5.client._get_orders", return_value=[]):
         await bot._cmd_orders(update, ctx)
         update.message.reply_text.assert_called_once()
         call_arg = update.message.reply_text.call_args[0][0]

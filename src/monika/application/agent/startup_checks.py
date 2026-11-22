@@ -864,7 +864,7 @@ class StartupChecker:
                 else ("Linux RPC bridge" if is_mt5linux_available() else "fallback")
             )
             logger.info(f"  [OK] MetaTrader5 library available ({mode_desc})")
-            from monika.infrastructure.brokers.mt5_client import MT5Client
+            from monika.infrastructure.brokers.mt5.client import MT5Client
 
             test_client = self.mt5_client or MT5Client(self.settings)
             if await test_client.connect():

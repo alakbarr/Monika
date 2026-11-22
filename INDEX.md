@@ -3480,6 +3480,7 @@
 - **Top-Level Functions**:
   - `is_crypto_or_commodity_symbol(sym: str) -> bool`
   - `get_correlation_uncertainty_multiplier(sym1: str, sym2: str, source: str) -> float`: Mengembalikan sizing multiplier penalti jika fallback statis digunakan untuk aset non-stasioner.
+  - `calculate_pearson_correlation(series_a: list[float], series_b: list[float]) -> float`: Calculate Pearson correlation coefficient between two equal-length return series.
   - `async get_rolling_correlation(session: Any, symbol1: str, symbol2: str, ...) -> tuple[float, str]`: Menghitung korelasi dinamis antara 2 instrumen dengan metode EWMA (default) atau rolling Pearson.
   - `async compute_cross_asset_macro_correlation(session: Any, lookback_days: int, as_of: Optional[datetime]) -> dict`: Computes cross-asset macro correlations joining DB Treasury Yields (US10Y, US02Y),
 
@@ -4162,6 +4163,7 @@
     - `create_request(request_id: str, symbol: str, action: str, ...) -> ApprovalRequest` - *Creates and registers a cross-surface trade confirmation or intervention request.*
     - `request_approval(action_type: str, level: int, description: str, ...) -> ApprovalRequest` - *Creates a new approval request. For Level 0 and 1, automatically approves.*
     - `get_request_status(request_id: str) -> ApprovalStatus | str | None` - *Public accessor returning request status without exposing internal storage.*
+    - `has_active_listeners() -> bool` - *Return True if at least one live notification/HITL channel listener is registered.*
     - `mark_expired(request_id: str, reason: str) -> bool` - *Public mutator marking a tracked request as expired.*
     - `mark_resolved(request_id: str, status: Union[ApprovalStatus, str]) -> bool` - *Public mutator used by external confirmation coordinators (e.g. TradeConfirmManager).*
     - `async approve(request_id: str, operator: str, reason: str | None) -> tuple[bool, str]` - *Approves an open request with full cross-surface synchronization.*
@@ -4216,7 +4218,7 @@
 - **Classes**:
   - `class DynamicCorrelationMatrix`: Calculates rolling cross-asset return correlations and portfolio risk concentration.
     - `__init__(rolling_days: int, correlation_threshold: float)`
-    - `calculate_pearson_correlation(series_a: list[float], series_b: list[float]) -> float` - *Calculate Pearson correlation coefficient between two equal-length return series.*
+    - `calculate_pearson_correlation(series_a: list[float], series_b: list[float]) -> float` - *Calculate Pearson correlation coefficient between two equal-length return series (delegates to SSOT).*
     - `async get_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]` - *Compute full N x N correlation matrix for the given active instruments.*
     - `calculate_portfolio_heat(positions: list[dict[str, Any]], correlation_matrix: dict[str, dict[str, float]]) -> dict[str, Any]` - *Compute aggregate correlated exposure and concentration score for open positions.*
 
@@ -4315,8 +4317,6 @@
     - `async get_current_scorecard(session: Any, symbol: str, equity: float | None) -> dict[str, Any]` - *Generate deterministic Risk Gate scorecard evaluation for live inspection.*
     - `async get_current_risk_state(session: Any | None) -> dict` - *Delegate to canonical portfolio risk status snapshot using this RiskGate's settings.*
 - **Top-Level Functions**:
-  - `get_trading_day_start(settings: dict, now: datetime | None) -> datetime`: Menghitung waktu mulai hari perdagangan berdasarkan broker daily rollover.
-  - `get_daily_risk_cutoff(now: datetime, risk_cfg: dict) -> datetime`: Helper alias untuk get_trading_day_start dengan parameter (now, risk_cfg).
   - `async get_current_risk_state(session: Any | None, settings: dict | None) -> dict`: Return portfolio risk & drawdown status snapshot via RiskRepositoryPort.
 
 #### `risk_rule_plugin.py` - *Risk Rule and Dynamic Sizing Plugin Contracts for Monika Trading Harness.*
@@ -4870,7 +4870,7 @@
 - **Path**: [`src/monika/application/agent/harness/interactive_todo.py`](src/monika/application/agent/harness/interactive_todo.py)
 - **Classes**:
   - `class TodoItem`
-    - `to_dict() -> Dict[str, str]`
+    - `to_dict() -> Dict[str, Any]`
   - `class TodoListState`: Manages active task checklist state across turns.
     - `has_todos() -> bool`
     - `has_items() -> bool`
@@ -7504,15 +7504,6 @@
 #### `deliverables_tool.py` - *Deliverables Domain Tool Wrapper.*
 - **Path**: [`src/monika/application/analysis/tools/domain/deliverables_tool.py`](src/monika/application/analysis/tools/domain/deliverables_tool.py)
 
-#### `execution_handlers.py` - *Execution and sizing domain tool handlers.*
-- **Path**: [`src/monika/application/analysis/tools/domain/execution_handlers.py`](src/monika/application/analysis/tools/domain/execution_handlers.py)
-- **Classes**:
-  - `class ExecutionToolHandlers`: Handlers for execution proposals, spread inspection, and deterministic position sizing.
-    - `__init__(settings: Optional[dict], mt5_client: Optional[Any])`
-    - `async calculate_position_size(symbol: str, entry_price: float, stop_loss: float, ...) -> Dict[str, Any]` - *Deterministic position sizing implementation.*
-    - `async get_spread_snapshot(symbol: Optional[str], session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async calculate_margin(symbol: str, lot_size: float, action: str, ...) -> Dict[str, Any]` - *Calculates margin requirement for a given volume and instrument.*
-
 #### `file_tools.py` - *Universal Filesystem Domain Tools.*
 - **Path**: [`src/monika/application/analysis/tools/domain/file_tools.py`](src/monika/application/analysis/tools/domain/file_tools.py)
 - **Classes**:
@@ -7593,6 +7584,15 @@
     - `async get_pending_orders(symbol: Optional[str], session: Optional[AsyncSession]) -> Any`
     - `async get_account_info(session: Optional[AsyncSession]) -> Optional[Dict[str, Any]]`
     - `async get_risk_state(session: Optional[AsyncSession]) -> Dict[str, Any]`
+
+#### `pretrade_math_handlers.py` - *Execution and sizing domain tool handlers.*
+- **Path**: [`src/monika/application/analysis/tools/domain/pretrade_math_handlers.py`](src/monika/application/analysis/tools/domain/pretrade_math_handlers.py)
+- **Classes**:
+  - `class ExecutionToolHandlers`: Handlers for execution proposals, spread inspection, and deterministic position sizing.
+    - `__init__(settings: Optional[dict], mt5_client: Optional[Any])`
+    - `async calculate_position_size(symbol: str, entry_price: float, stop_loss: float, ...) -> Dict[str, Any]` - *Deterministic position sizing implementation.*
+    - `async get_spread_snapshot(symbol: Optional[str], session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async calculate_margin(symbol: str, lot_size: float, action: str, ...) -> Dict[str, Any]` - *Calculates margin requirement for a given volume and instrument.*
 
 #### `sentiment_handlers.py` - *Sentiment domain tool handlers (News, Fear/Greed, Retail Sentiment, Funding Rates).*
 - **Path**: [`src/monika/application/analysis/tools/domain/sentiment_handlers.py`](src/monika/application/analysis/tools/domain/sentiment_handlers.py)
@@ -7705,7 +7705,6 @@
 - **Path**: [`src/monika/application/analysis/tools/domain/todo_tool.py`](src/monika/application/analysis/tools/domain/todo_tool.py)
 - **Classes**:
   - `class TodoActionInput(BaseModel)`: Schema for managing task checklist items.
-  - `class TodoItem`
   - `class TodoTracker`: Manages persistent checklist items on disk.
     - `__init__(file_path: str)`
     - `add(title: str, priority: str) -> TodoItem`
@@ -9182,7 +9181,6 @@
 - **Path**: [`src/monika/application/benchmark/task_specs/base.py`](src/monika/application/benchmark/task_specs/base.py)
 - **Classes**:
   - `class BenchmarkCase`
-    - `__init__(context_key: str, category: str, system_prompt: str, ...) -> None`
   - `class TaskSpec`
 
 #### `chat_cases.py` - *Telegram, interactive chat co-pilot, and voice command benchmark task specs.*
@@ -11100,8 +11098,6 @@
 
 #### `loader.py` - *Skills Loader: Sistem manajemen prompt modular.*
 - **Path**: [`src/monika/application/skills/loader.py`](src/monika/application/skills/loader.py)
-- **Classes**:
-  - `class SafeDict(dict)`: Dict helper yang biarkan {key} tak tersentuh jika variabel tidak diprovide.
 - **Top-Level Functions**:
   - `parse_skill_frontmatter(content: str) -> tuple[dict, str]`: Parse YAML frontmatter delimited by --- if present (Phase 4.5).
   - `verify_skill_lock_integrity(path: Path, raw_bytes: Optional[bytes]) -> bool`: Verify static skill file SHA-256 against skills/skills-lock.json (CRLF/LF normalized).
@@ -11447,9 +11443,6 @@
     - `reset() -> None`
 - **Top-Level Functions**:
   - `get_idempotency_guard() -> IdempotencyGuard`
-
-#### `mt5_client.py` - *MT5 client facade module for backward compatibility.*
-- **Path**: [`src/monika/infrastructure/brokers/mt5_client.py`](src/monika/infrastructure/brokers/mt5_client.py)
 
 #### `mt5_compat.py` - *MT5 Cross-Platform Compatibility & RPC Bridge Layer*
 - **Path**: [`src/monika/infrastructure/brokers/mt5_compat.py`](src/monika/infrastructure/brokers/mt5_compat.py)
@@ -13354,10 +13347,8 @@
     - `detect_device() -> str` - *Detects whether adequate GPU resources exist for neural inference (>= 1.2 GB VRAM).*
     - `compress_text(text: str, rate: float, target_token: Optional[int], ...) -> str` - *Compresses narrative text while preserving semantic coherence and financial facts.*
 
-#### `model_discipline.py` - *Model-family gated execution discipline and verification prompts.*
+#### `model_discipline.py` - *Model-family gated execution discipline and verification prompts (SSOT in prompt_disciplines).*
 - **Path**: [`src/monika/infrastructure/llm/model_discipline.py`](src/monika/infrastructure/llm/model_discipline.py)
-- **Top-Level Functions**:
-  - `get_model_discipline(model_name: Optional[str], domain_profile: str) -> str`: Returns targeted operational guidance based on model family traits and active domain profile.
 
 #### `prompt_compressor.py` - *Dynamic Context Compressor — Mengurangi token count data bundle*
 - **Path**: [`src/monika/infrastructure/llm/prompt_compressor.py`](src/monika/infrastructure/llm/prompt_compressor.py)
@@ -13382,6 +13373,7 @@
 - **Top-Level Functions**:
   - `get_universal_execution_discipline(domain_profile: str) -> str`: Returns the standardized execution discipline XML block for the requested domain profile.
   - `get_universal_anti_slop_and_effort_rubric() -> str`: Returns the universal effort, completeness, and anti-slop rubric block.
+  - `get_model_discipline(model_name: str | None, domain_profile: str) -> str`: Returns targeted operational guidance based on model family traits and active domain profile.
 
 #### `prompt_tiers.py` - *Three-tier system prompt architecture for prompt cache stability.*
 - **Path**: [`src/monika/infrastructure/llm/prompt_tiers.py`](src/monika/infrastructure/llm/prompt_tiers.py)

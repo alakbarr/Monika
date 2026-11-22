@@ -42,6 +42,9 @@ def truncate_and_spill_output(
     if not content or len(content) <= max_chars:
         return content, False
 
+    from monika.core.security.log_redactor import redact_sensitive_text
+
+    content = redact_sensitive_text(content)
     total_len = len(content)
     head_len = int(max_chars * 0.40)
     tail_len = int(max_chars * 0.60)
@@ -49,12 +52,25 @@ def truncate_and_spill_output(
     head_part = content[:head_len]
     tail_part = content[total_len - tail_len :]
 
-    # Persist full output to disk
-    spill_dir: Path
+    # Persist full output to disk (via canonical SpillStore when using default cache_dir)
     if not cache_dir:
-        from monika.core.paths import get_data_dir
+        try:
+            from monika.infrastructure.storage.spill_store import get_spill_store
 
-        spill_dir = get_data_dir() / "cache" / "spillover"
+            ref = get_spill_store().save_text("tool_output", tool_name or "tool", content)
+            spill_notice = f" [Full output ({total_len} chars) spilled to disk: {ref.locator}] "
+            omitted = total_len - (head_len + tail_len)
+            return (
+                f"{head_part}\n\n"
+                f"--- [OUTPUT TRUNCATED: {omitted} characters omitted out of {total_len}.{spill_notice}] ---\n\n"
+                f"{tail_part}",
+                True,
+            )
+        except Exception as e:
+            logger.debug(f"SpillStore fallback to local cache dir: {e}")
+            from monika.core.paths import get_data_dir
+
+            spill_dir = get_data_dir() / "cache" / "spillover"
     else:
         spill_dir = Path(cache_dir)
 

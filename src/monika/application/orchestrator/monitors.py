@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
     from monika.application.scheduler.order_reconciler import OrderReconciler
     from monika.application.scheduler.position_guardian import PositionGuardian
-    from monika.infrastructure.brokers.mt5_client import MT5Client
+    from monika.infrastructure.brokers.mt5.client import MT5Client
 
 logger = logging.getLogger("TradingAgent.Main")
 

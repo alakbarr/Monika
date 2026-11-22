@@ -65,7 +65,7 @@ async def test_cw1_adhoc_scheduler_proxy_data_node():
                 new_callable=AsyncMock,
             ) as mock_css,
             patch(
-                "monika.infrastructure.brokers.mt5_client.MT5Client.fetch_and_save_all",
+                "monika.infrastructure.brokers.mt5.client.MT5Client.fetch_and_save_all",
                 new_callable=AsyncMock,
                 return_value={"rates_saved": 0},
             ),

@@ -151,15 +151,7 @@ class ToolExecutor(
             import monika.application.analysis.tools.handlers
         except Exception as _e:
             logger.debug(f"Handlers auto-import notice: {_e}")
-        if registry is not None:
-            self.registry = registry
-        else:
-            try:
-                from monika.application.analysis.tools.registry import default_tool_registry
-
-                self.registry = default_tool_registry
-            except Exception:
-                self.registry = None
+        self.registry = registry
         if settings is None:
             try:
                 from monika.core.config.settings import load_settings
@@ -170,9 +162,9 @@ class ToolExecutor(
         else:
             self.settings = settings
 
-        from monika.application.analysis.tools.domain.execution_handlers import ExecutionToolHandlers
         from monika.application.analysis.tools.domain.macro_handlers import MacroToolHandlers
         from monika.application.analysis.tools.domain.position_handlers import PositionToolHandlers
+        from monika.application.analysis.tools.domain.pretrade_math_handlers import ExecutionToolHandlers
         from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers
         from monika.application.analysis.tools.domain.technical_handlers import TechnicalToolHandlers
 
@@ -518,26 +510,26 @@ class ToolExecutor(
             if tool.get("name") in (tool_name, normalized):
                 return tool
 
-        try:
-            from monika.application.analysis.tools.registry import default_tool_registry
-
-            canonical = default_tool_registry.resolve_name(normalized)
-            tool_def = default_tool_registry.get(canonical) or default_tool_registry.get(tool_name)
-            if tool_def is not None:
-                to_schema = getattr(tool_def, "to_anthropic_schema", None)
-                if callable(to_schema):
-                    res_schema = to_schema()
-                    if isinstance(res_schema, dict):
-                        return res_schema
-                params = getattr(tool_def, "parameters", None)
-                if isinstance(params, dict):
-                    return {
-                        "name": getattr(tool_def, "name", canonical),
-                        "description": getattr(tool_def, "description", "") or "",
-                        "input_schema": params,
-                    }
-        except Exception as exc:
-            logger.debug(f"[ToolExecutor] Fallback registry schema lookup skipped for '{tool_name}': {exc}")
+        reg = getattr(self, "registry", None)
+        if reg is not None:
+            try:
+                canonical = reg.resolve_name(normalized)
+                tool_def = reg.get(canonical) or reg.get(tool_name)
+                if tool_def is not None:
+                    to_schema = getattr(tool_def, "to_anthropic_schema", None)
+                    if callable(to_schema):
+                        res_schema = to_schema()
+                        if isinstance(res_schema, dict):
+                            return res_schema
+                    params = getattr(tool_def, "parameters", None)
+                    if isinstance(params, dict):
+                        return {
+                            "name": getattr(tool_def, "name", canonical),
+                            "description": getattr(tool_def, "description", "") or "",
+                            "input_schema": params,
+                        }
+            except Exception as exc:
+                logger.debug(f"[ToolExecutor] Custom registry schema lookup skipped for '{tool_name}': {exc}")
         return None
 
     async def execute(self, tool_name: str, tool_input: dict) -> Any:
@@ -729,12 +721,10 @@ class ToolExecutor(
             except Exception as _unif_err:
                 logger.debug(f"UnifiedToolRegistry dispatch error for '{normalized_name}': {_unif_err}")
 
-        # 4. Fallback to modular ToolRegistry auto-discovery
-        if handler is None:
+        # 4. Dispatch to explicitly injected custom ToolRegistry (if provided)
+        reg = getattr(self, "registry", None)
+        if handler is None and reg is not None:
             try:
-                from monika.application.analysis.tools.registry import default_tool_registry
-
-                reg = getattr(self, "registry", None) or default_tool_registry
                 reg_handler = reg.get(normalized_name, settings=self.settings)
                 if reg_handler is not None:
 

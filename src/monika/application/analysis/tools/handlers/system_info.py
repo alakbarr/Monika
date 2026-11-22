@@ -367,7 +367,7 @@ async def handle_restart_mt5_service(
     try:
         import asyncio
 
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         settings = getattr(executor, "settings", {}) or {}
         client = get_mt5_client(settings)

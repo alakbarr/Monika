@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from monika.core.telemetry.activity_logger import ActivityLogger
     from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
     from monika.infrastructure.brokers.ea_bridge.watchdog import EAWatchdog
-    from monika.infrastructure.brokers.mt5_client import MT5Client
+    from monika.infrastructure.brokers.mt5.client import MT5Client
     from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
 logger = logging.getLogger("TradingAgent.Main")
@@ -123,7 +123,7 @@ class AgentBuilderMixin:
         from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
         from monika.application.scheduler.trigger_checker import TriggerChecker
         from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
-        from monika.infrastructure.brokers.mt5_client import MT5Client
+        from monika.infrastructure.brokers.mt5.client import MT5Client
 
         if not container.has("task_registry"):
             self.task_registry = TaskRegistry(self.shutdown_event)

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from monika.infrastructure.brokers.mt5_client import _close_position, MT5Client
+from monika.infrastructure.brokers.mt5.client import _close_position, MT5Client
 from monika.application.execution.service.emergency_manager import EmergencyManagerMixin
 from monika.infrastructure.data_ingestion.scrapers.macro.central_bank_doc_scraper import (
     CentralBankDocScraper,

@@ -194,7 +194,7 @@ async def handle_get_spread_snapshot(
 ) -> dict:
     sym = args.get("symbol") or getattr(executor, "symbol", "EURUSD")
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         client = get_mt5_client()
         return await client.get_spread(symbol=sym)
@@ -492,7 +492,7 @@ async def handle_cancel_stale_pending_orders(args: dict, **kwargs) -> dict:
                 "message": "Canceling live pending orders requires explicit human operator confirmation (confirmed=True).",
             }
 
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         client = get_mt5_client()
         orders = await client.get_orders()
@@ -648,7 +648,7 @@ async def handle_get_recent_tick_flow(
     symbol = (args.get("symbol") or "XAUUSD").strip().upper().replace("/", "")
     minutes = int(args.get("minutes", 15))
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         client = get_mt5_client()
         now_dt = clock.now()
@@ -709,7 +709,7 @@ async def handle_export_tick_data(
     symbol = (args.get("symbol") or "XAUUSD").strip().upper().replace("/", "")
     hours = min(int(args.get("hours", 1)), 24)
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         client = get_mt5_client()
         now_dt = clock.now()

@@ -489,6 +489,12 @@ class ApprovalHub:
             req = self._requests.get(request_id)
             return req.status if req is not None else None
 
+    @property
+    def has_active_listeners(self) -> bool:
+        """Return True if at least one live notification/HITL channel listener is registered."""
+        with self._state_lock:
+            return bool(self._listeners)
+
     def mark_expired(self, request_id: str, reason: str = "Request expired.") -> bool:
         """Public mutator marking a tracked request as expired."""
         with self._state_lock:

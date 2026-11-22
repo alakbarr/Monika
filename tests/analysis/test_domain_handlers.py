@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pandas as pd
 from tests.conftest import create_mock_async_session
 
-from monika.application.analysis.tools.domain.execution_handlers import ExecutionToolHandlers
+from monika.application.analysis.tools.domain.pretrade_math_handlers import ExecutionToolHandlers
 from monika.application.analysis.tools.domain.position_handlers import PositionToolHandlers
 from monika.application.analysis.tools.domain.macro_handlers import MacroToolHandlers
 from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers
@@ -24,7 +24,7 @@ async def test_execution_handlers():
         res = await handlers.calculate_position_size("EURUSD", 1.1000, 1.0950, risk_pct=1.0)
         assert res["recommended_lots"] == 0.5
 
-    with patch("monika.infrastructure.brokers.mt5_client.get_mt5_client") as mock_get_client:
+    with patch("monika.infrastructure.brokers.mt5.client.get_mt5_client") as mock_get_client:
         mock_client = MagicMock()
         mock_client.get_spread = AsyncMock(return_value={"symbol": "EURUSD", "spread_points": 12})
         mock_get_client.return_value = mock_client
@@ -35,7 +35,7 @@ async def test_execution_handlers():
 @pytest.mark.asyncio
 async def test_position_handlers():
     handlers = PositionToolHandlers()
-    with patch("monika.infrastructure.brokers.mt5_client.get_mt5_client") as mock_get_client:
+    with patch("monika.infrastructure.brokers.mt5.client.get_mt5_client") as mock_get_client:
         mock_client = MagicMock()
         mock_client.get_open_positions = AsyncMock(return_value=[{"ticket": 12345}])
         mock_client.get_account_info = AsyncMock(return_value={"equity": 10500.0})
@@ -130,7 +130,7 @@ async def test_technical_handlers():
     handlers = TechnicalToolHandlers()
     mock_session = create_mock_async_session()
 
-    with patch("monika.infrastructure.brokers.mt5_client.get_mt5_client") as mock_get_client:
+    with patch("monika.infrastructure.brokers.mt5.client.get_mt5_client") as mock_get_client:
         mock_client = MagicMock()
         mock_client.get_rates = AsyncMock(return_value=[{"time": 1, "close": 1.1000}])
         mock_get_client.return_value = mock_client

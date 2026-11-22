@@ -123,7 +123,7 @@ async def test_tool_executor_dispatches_remediated_tools():
     mock_session = create_mock_async_session()
     executor = ToolExecutor(session=mock_session, settings={"trading": {"symbols": ["EURUSD", "XAUUSD"]}})
 
-    with patch("monika.infrastructure.brokers.mt5_client.get_mt5_client") as mock_mt5_getter:
+    with patch("monika.infrastructure.brokers.mt5.client.get_mt5_client") as mock_mt5_getter:
         mock_client = MagicMock()
         mock_client.calc_margin = MagicMock(return_value={"symbol": "XAUUSD", "lot": 0.5, "required_margin": 250.0})
         mock_client.get_symbol_info_tick = MagicMock(return_value=MagicMock(ask=2650.0, bid=2649.8))

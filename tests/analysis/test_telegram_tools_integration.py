@@ -277,7 +277,7 @@ class TestTelegramToolsIntegration:
         )
         mock_session.execute = AsyncMock(return_value=m_bar)
 
-        with patch("monika.infrastructure.brokers.mt5_client.get_mt5_client", return_value=None):
+        with patch("monika.infrastructure.brokers.mt5.client.get_mt5_client", return_value=None):
             res = await executor.execute("get_spread_snapshot", {"symbols": ["EURUSD", "XAUUSD"]})
             assert "spreads" in res
             assert "EURUSD" in res["spreads"]

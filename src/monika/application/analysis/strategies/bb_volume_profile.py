@@ -61,16 +61,6 @@ class BBVolumeProfileMeanReversion(EdgeStrategy):
             trs.append(tr)
         atr = float(np.mean(trs[-14:])) if trs else (std or 0.001)
 
-        # Build DataFrame for Volume Profile
-        df_candles = pd.DataFrame(
-            {
-                "high": highs[-40:],
-                "low": lows[-40:],
-                "close": closes[-40:],
-                "volume": volumes[-40:],
-            }
-        )
-
         try:
             vp = await compute_volume_profile(session, symbol, settings=settings, timeframe=timeframe, as_of=as_of)
             vah = vp.get("vah", upper_bb)

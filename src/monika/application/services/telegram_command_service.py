@@ -195,7 +195,7 @@ class TelegramCommandService:
 
     @staticmethod
     def get_broker_pending_orders() -> List[Dict[str, Any]]:
-        from monika.infrastructure.brokers.mt5_client import _get_orders
+        from monika.infrastructure.brokers.mt5.client import _get_orders
 
         return list(_get_orders())
 

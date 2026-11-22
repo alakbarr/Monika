@@ -576,7 +576,7 @@ async def handle_run_hostile_stress_test(
     symbol = (args.get("symbol") or "EURUSD").upper().strip().replace("/", "")
 
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         client = get_mt5_client()
         spread_info = await client.get_spread(symbol)

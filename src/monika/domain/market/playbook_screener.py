@@ -27,6 +27,7 @@ from monika.domain.indicators.classic import (
     compute_moving_averages as canonical_compute_moving_averages,
     compute_rsi as canonical_compute_rsi,
     compute_stochastic as canonical_compute_stochastic,
+    compute_supertrend as canonical_compute_supertrend,
 )
 
 logger = logging.getLogger(__name__)
@@ -1020,9 +1021,29 @@ class PlaybookScreener:
                         macro_regime,
                     )
 
-            # Archetype 14: Supertrend Trend Bounce
+            # Archetype 14: Supertrend Trend Bounce (canonical Supertrend line & direction)
             elif "supertrend" in name_lower:
-                if current_close > ema50 and current_low <= ema50 + (0.25 * atr) and current_close > current_open:
+                st_series, st_dir_series = canonical_compute_supertrend(
+                    pd.Series(highs, dtype=float),
+                    pd.Series(lows, dtype=float),
+                    pd.Series(closes, dtype=float),
+                    period=10,
+                    multiplier=3.0,
+                )
+                st_val = (
+                    float(st_series.iloc[-1])
+                    if not st_series.empty and math.isfinite(float(st_series.iloc[-1]))
+                    else ema50
+                )
+                st_dir = (
+                    int(st_dir_series.iloc[-1]) if not st_dir_series.empty else (1 if current_close > st_val else -1)
+                )
+                if (
+                    st_dir >= 0
+                    and current_close > st_val
+                    and current_low <= st_val + (0.25 * atr)
+                    and current_close > current_open
+                ):
                     signal = cls._create_signal(
                         spec,
                         "BUY",
@@ -1030,12 +1051,17 @@ class PlaybookScreener:
                         atr,
                         prec,
                         [
-                            f"Supertrend dynamic trendline support held above EMA50 ({ema50:.{prec}f})",
-                            f"Bullish continuation impulse close",
+                            f"Supertrend dynamic trendline support held ({st_val:.{prec}f})",
+                            "Bullish continuation impulse close",
                         ],
                         macro_regime,
                     )
-                elif current_close < ema50 and current_high >= ema50 - (0.25 * atr) and current_close < current_open:
+                elif (
+                    st_dir <= 0
+                    and current_close < st_val
+                    and current_high >= st_val - (0.25 * atr)
+                    and current_close < current_open
+                ):
                     signal = cls._create_signal(
                         spec,
                         "SELL",
@@ -1043,8 +1069,8 @@ class PlaybookScreener:
                         atr,
                         prec,
                         [
-                            f"Supertrend dynamic trendline resistance held below EMA50 ({ema50:.{prec}f})",
-                            f"Bearish continuation impulse close",
+                            f"Supertrend dynamic trendline resistance held ({st_val:.{prec}f})",
+                            "Bearish continuation impulse close",
                         ],
                         macro_regime,
                     )

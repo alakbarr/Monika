@@ -584,16 +584,6 @@ def get_dynamic_micro_skills(symbol: str, context: Optional[dict] = None) -> lis
     return skills
 
 
-class SafeDict(dict):
-    """Dict helper yang biarkan {key} tak tersentuh jika variabel tidak diprovide."""
-
-    def __missing__(self, key: str) -> str:
-        return f"{{{key}}}"
-
-
-# Backward compat alias
-_SafeDict = SafeDict
-
 __all__ = [
     "load_skill",
     "list_skills",
@@ -601,6 +591,5 @@ __all__ = [
     "compose_system_prompt",
     "get_dynamic_micro_skills",
     "invalidate_cache",
-    "SafeDict",
     "_SKILLS_DIR",
 ]

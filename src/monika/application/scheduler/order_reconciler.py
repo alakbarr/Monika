@@ -433,7 +433,7 @@ class OrderReconciler:
                     elif self.mt5_client and hasattr(self.mt5_client, "get_deal_history"):
                         deals = await asyncio.wait_for(self.mt5_client.get_deal_history(t_ticket), timeout=10.0)
                     elif self.mt5_client and hasattr(self.mt5_client, "_run"):
-                        from monika.infrastructure.brokers.mt5_client import _get_deal_history
+                        from monika.infrastructure.brokers.mt5.client import _get_deal_history
 
                         deals = await asyncio.wait_for(self.mt5_client._run(_get_deal_history, t_ticket), timeout=10.0)
                 except Exception as deal_err:
@@ -686,7 +686,7 @@ class OrderReconciler:
                         elif self.broker_adapter and hasattr(self.broker_adapter, "get_deals"):
                             deals = await asyncio.wait_for(self.broker_adapter.get_deals(ticket), timeout=10.0)
                         elif self.mt5_client and hasattr(self.mt5_client, "_run"):
-                            from monika.infrastructure.brokers.mt5_client import _get_deal_history
+                            from monika.infrastructure.brokers.mt5.client import _get_deal_history
 
                             deals = await asyncio.wait_for(
                                 self.mt5_client._run(_get_deal_history, ticket), timeout=10.0

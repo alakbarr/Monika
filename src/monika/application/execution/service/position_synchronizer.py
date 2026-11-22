@@ -22,7 +22,7 @@ from monika.domain.risk.position_math import quantize_price
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
-from monika.infrastructure.brokers.mt5_client import MT5Client
+from monika.infrastructure.brokers.mt5.client import MT5Client
 
 # Standard MetaTrader 5 deal reason codes (avoids direct C-ABI module import in application layer)
 DEAL_REASON_SL = 4

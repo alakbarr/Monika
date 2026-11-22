@@ -3,7 +3,7 @@ import pandas as pd
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 from tests.conftest import create_mock_async_session
-from monika.infrastructure.brokers.mt5_client import MT5Client
+from monika.infrastructure.brokers.mt5.client import MT5Client
 from monika.infrastructure.database.models import PriceOHLCV
 
 

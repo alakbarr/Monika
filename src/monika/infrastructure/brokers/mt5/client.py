@@ -1,12 +1,64 @@
 """
 Composite MT5Client coordinating connection, market data, and execution mixins.
+Canonical entry point for all MT5 broker operations and symbols.
 """
 
+import sys
+import types
 from typing import Any, Optional
 
+from .base import MT5MixinBase
 from .connection import MT5ConnectionMixin
+from .constants import (
+    MT5ProfileMismatchError,
+    PRIORITY_BACKGROUND,
+    PRIORITY_CRITICAL,
+    PRIORITY_NORMAL,
+    PRIORITY_STANDARD,
+    TIMEFRAME_MAP,
+    _BROKER_SYMBOL_CACHE,
+    _build_timeframe_map,
+    _resolve_broker_symbol,
+    logger,
+)
 from .execution import MT5ExecutionMixin
 from .market_data import MT5MarketDataMixin
+from .order_ops import (
+    _cancel_order,
+    _close_position,
+    _get_deal_history,
+    _get_open_positions,
+    _get_order_history,
+    _get_orders,
+    _modify_position,
+    _place_order,
+)
+from .primitives import (
+    MT5_RETCODE_DESCRIPTIONS,
+    _calculate_dom_vwap,
+    _capture_chart_screenshot,
+    _connect,
+    _copy_rates_from_pos,
+    _copy_rates_range,
+    _copy_ticks_range,
+    _disconnect,
+    _get_account_info,
+    _get_last_tick,
+    _get_symbol_info,
+    _is_connected,
+    _market_book_add,
+    _market_book_get,
+    _market_book_release,
+    format_mt5_error,
+)
+from . import (
+    connection as _conn_mod,
+    constants as _const_mod,
+    execution as _exec_mod,
+    market_data as _md_mod,
+    order_ops as _order_ops_mod,
+    primitives as _prim_mod,
+)
 
 
 class MT5Client(MT5ConnectionMixin, MT5MarketDataMixin, MT5ExecutionMixin):
@@ -28,3 +80,72 @@ class MT5Client(MT5ConnectionMixin, MT5MarketDataMixin, MT5ExecutionMixin):
 def get_mt5_client(settings: Optional[dict[str, Any]] = None) -> MT5Client:
     """Singleton getter untuk instance MT5Client."""
     return MT5Client.get_instance(settings=settings)
+
+
+_SUBMODULES = (
+    _const_mod,
+    _prim_mod,
+    _order_ops_mod,
+    _conn_mod,
+    _md_mod,
+    _exec_mod,
+)
+
+
+class _MT5ClientModule(types.ModuleType):
+    """Canonical MT5 client module synchronizing dynamic patches to submodules."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        for mod in _SUBMODULES:
+            if hasattr(mod, name):
+                setattr(mod, name, value)
+
+
+_current_mod = sys.modules[__name__]
+_facade_mod = _MT5ClientModule(__name__, __doc__)
+_facade_mod.__dict__.update(_current_mod.__dict__)
+sys.modules[__name__] = _facade_mod
+
+__all__ = [
+    "MT5Client",
+    "get_mt5_client",
+    "MT5MixinBase",
+    "MT5ConnectionMixin",
+    "MT5MarketDataMixin",
+    "MT5ExecutionMixin",
+    "MT5ProfileMismatchError",
+    "PRIORITY_CRITICAL",
+    "PRIORITY_STANDARD",
+    "PRIORITY_NORMAL",
+    "PRIORITY_BACKGROUND",
+    "TIMEFRAME_MAP",
+    "_BROKER_SYMBOL_CACHE",
+    "_resolve_broker_symbol",
+    "_build_timeframe_map",
+    "logger",
+    "format_mt5_error",
+    "MT5_RETCODE_DESCRIPTIONS",
+    "_market_book_add",
+    "_market_book_get",
+    "_market_book_release",
+    "_connect",
+    "_disconnect",
+    "_is_connected",
+    "_get_account_info",
+    "_get_symbol_info",
+    "_copy_rates_from_pos",
+    "_copy_rates_range",
+    "_get_last_tick",
+    "_copy_ticks_range",
+    "_calculate_dom_vwap",
+    "_capture_chart_screenshot",
+    "_place_order",
+    "_modify_position",
+    "_close_position",
+    "_get_open_positions",
+    "_get_orders",
+    "_cancel_order",
+    "_get_deal_history",
+    "_get_order_history",
+]

@@ -135,14 +135,6 @@ class TestSkillLoader(unittest.TestCase):
         finally:
             loader_mod._SKILLS_DIR = original_dir
 
-    def test_safe_dict_leaves_unknown_placeholder(self):
-        """_SafeDict should leave unknown {keys} in place instead of raising KeyError."""
-        from monika.application.skills.loader import _SafeDict
-
-        template = "Hello {name}, your code is {code}"
-        result = template.format_map(_SafeDict({"name": "Alice"}))
-        self.assertEqual(result, "Hello Alice, your code is {code}")
-
     def test_load_real_lessons_learned(self):
         """Verify that lessons_learned exists in the actual trading skills directory."""
         from monika.application.skills.loader import load_skill, list_skills

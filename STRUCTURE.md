@@ -338,7 +338,6 @@ Monika/
 │       │   │   │   │   ├── cron_tool.py
 │       │   │   │   │   ├── delegate_tool.py
 │       │   │   │   │   ├── deliverables_tool.py
-│       │   │   │   │   ├── execution_handlers.py
 │       │   │   │   │   ├── file_tools.py
 │       │   │   │   │   ├── kanban_tools.py
 │       │   │   │   │   ├── lsp_tool.py
@@ -346,6 +345,7 @@ Monika/
 │       │   │   │   │   ├── multimodal_tools.py
 │       │   │   │   │   ├── plan_mode_tools.py
 │       │   │   │   │   ├── position_handlers.py
+│       │   │   │   │   ├── pretrade_math_handlers.py
 │       │   │   │   │   ├── sentiment_handlers.py
 │       │   │   │   │   ├── skill_tools.py
 │       │   │   │   │   ├── spill_reader_tool.py
@@ -1457,7 +1457,6 @@ Monika/
 │       │   │   ├── broker_adapter.py
 │       │   │   ├── ibkr_adapter.py
 │       │   │   ├── idempotency_guard.py
-│       │   │   ├── mt5_client.py
 │       │   │   ├── mt5_compat.py
 │       │   │   ├── mt5_order_flow_adapter.py
 │       │   │   ├── mt5_rpc_bridge.py
@@ -3540,4 +3539,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 332 | **Total Tracked Files**: 3178
+**Total Tracked Directories**: 332 | **Total Tracked Files**: 3177

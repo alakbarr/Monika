@@ -76,7 +76,7 @@ async def test_get_price_history_limit_honored(mock_async_session):
 
     mock_client.get_rates = AsyncMock(side_effect=mock_get_rates)
     with patch(
-        "monika.infrastructure.brokers.mt5_client.get_mt5_client",
+        "monika.infrastructure.brokers.mt5.client.get_mt5_client",
         return_value=mock_client,
     ):
         res = await handlers.get_price_history(symbol="EURUSD", timeframe="H4", limit=25, session=mock_async_session)

@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime, timezone
 from monika.domain.risk.risk_gate import RiskGate, SizingResult
-from monika.infrastructure.brokers.mt5_client import _calculate_dom_vwap
+from monika.infrastructure.brokers.mt5.client import _calculate_dom_vwap
 
 
 def test_dom_ladder_walk_vwap():

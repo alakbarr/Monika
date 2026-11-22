@@ -2,8 +2,6 @@ import json
 import logging
 from typing import Any, Dict, Union
 
-from typing import Any
-
 from monika.domain.ports.runtime_ports import (
     get_cache_breakpoint_manager,
     get_universal_execution_discipline,
@@ -13,23 +11,6 @@ from monika.domain.ports.runtime_ports import (
 BaseLLMClient = Any
 
 logger = logging.getLogger("TradingAgent.BullAnalyst")
-
-
-def _clean_json_str(s: Any) -> str:
-    if hasattr(s, "text") and isinstance(s.text, str):
-        s = s.text
-    elif hasattr(s, "content") and isinstance(s.content, str):
-        s = s.content
-    s = str(s).strip()
-    if "```json" in s:
-        s = s.split("```json", 1)[1].split("```", 1)[0].strip()
-    elif "```" in s:
-        s = s.split("```", 1)[1].split("```", 1)[0].strip()
-    elif "{" in s and "}" in s:
-        start = s.find("{")
-        end = s.rfind("}") + 1
-        s = s[start:end].strip()
-    return s
 
 
 async def generate_bull_advocacy(

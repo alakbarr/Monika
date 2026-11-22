@@ -734,7 +734,7 @@ class TestSchedulerEventBusIntegration:
         }
 
         with (
-            patch("monika.infrastructure.brokers.mt5_client.MT5Client"),
+            patch("monika.infrastructure.brokers.mt5.client.MT5Client"),
             patch("monika.application.execution.execution_service.ExecutionService"),
             patch("monika.application.analysis.stages.fundamental_stage.FundamentalStage"),
             patch("monika.application.analysis.stages.per_asset.PerAssetStage"),

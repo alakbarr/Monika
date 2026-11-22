@@ -663,7 +663,7 @@ class TestMainOrchestrationIntegration:
 
         # Call _init_components with mocked dependencies
         with (
-            patch("monika.infrastructure.brokers.mt5_client.MT5Client"),
+            patch("monika.infrastructure.brokers.mt5.client.MT5Client"),
             patch("monika.application.execution.execution_service.ExecutionService"),
             patch("monika.infrastructure.brokers.ea_bridge.heartbeat_writer.HeartbeatManager"),
             patch("monika.application.scheduler.graph_cycle_scheduler.GraphCycleScheduler"),

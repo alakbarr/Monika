@@ -27,27 +27,10 @@ class DynamicCorrelationMatrix:
 
     @staticmethod
     def calculate_pearson_correlation(series_a: list[float], series_b: list[float]) -> float:
-        """Calculate Pearson correlation coefficient between two equal-length return series."""
-        if not series_a or not series_b or len(series_a) != len(series_b) or len(series_a) < 2:
-            return 0.0
+        """Calculate Pearson correlation coefficient between two equal-length return series (delegates to SSOT)."""
+        from monika.domain.market.dynamic_correlation import calculate_pearson_correlation as _calc_pearson
 
-        n = len(series_a)
-        mean_a = sum(series_a) / n
-        mean_b = sum(series_b) / n
-
-        diff_a = [x - mean_a for x in series_a]
-        diff_b = [y - mean_b for y in series_b]
-
-        cov = sum(da * db for da, db in zip(diff_a, diff_b))
-        var_a = sum(da * da for da in diff_a)
-        var_b = sum(db * db for db in diff_b)
-
-        denom = math.sqrt(var_a * var_b)
-        if denom == 0.0:
-            return 0.0
-
-        corr = cov / denom
-        return max(-1.0, min(1.0, round(corr, 4)))
+        return _calc_pearson(series_a, series_b)
 
     async def get_matrix(
         self,

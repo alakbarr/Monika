@@ -147,7 +147,7 @@ async def handle_get_synthetic_cross_rate(args: dict, **ctx) -> dict:
         return {"error": "Missing required pair or cross_symbol parameter"}
 
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         client = get_mt5_client()
         live_tick = await client.get_latest_tick(cross_symbol)
@@ -169,7 +169,7 @@ async def handle_get_synthetic_cross_rate(args: dict, **ctx) -> dict:
 
     # Synthetic triangular calculations
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         client = get_mt5_client()
         eurusd = await client.get_latest_tick("EURUSD")
@@ -264,7 +264,7 @@ async def handle_export_historical_data_csv(args: dict, **ctx) -> dict:
     # Fallback to MT5 fetch if DB has insufficient data
     if len(rows) < 10:
         try:
-            from monika.infrastructure.brokers.mt5_client import get_mt5_client
+            from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
             client = get_mt5_client(settings)
             if client:
@@ -333,7 +333,7 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
 
     mt5_client = None
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         mt5_client = get_mt5_client(settings)
     except Exception:
@@ -436,7 +436,7 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
     # 1. Try fetching current live tick from MT5 if connected
     tick = None
     try:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         client = get_mt5_client(settings)
         if hasattr(client, "get_current_price"):

@@ -9,7 +9,7 @@ import pytest
 
 from monika.infrastructure.database.db import get_database_url
 import monika.infrastructure.database.db as db_mod
-from monika.infrastructure.brokers.mt5_client import MT5Client
+from monika.infrastructure.brokers.mt5.client import MT5Client
 from monika.core.security.credential_vault import vault
 from monika.infrastructure.credentials.credential_pool import CredentialPool
 from monika.core.security.log_redactor import redact_sensitive_text

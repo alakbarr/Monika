@@ -22,7 +22,7 @@ from monika.domain.risk.position_math import quantize_volume_down
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
-from monika.infrastructure.brokers.mt5_client import MT5Client
+from monika.infrastructure.brokers.mt5.client import MT5Client
 
 
 from monika.infrastructure.database.db import get_session, transactional_advisory_lock

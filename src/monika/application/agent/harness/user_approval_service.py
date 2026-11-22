@@ -151,7 +151,7 @@ class UserApprovalService:
             from monika.domain.risk.approval_hub import ApprovalHub
 
             hub = ApprovalHub.get_instance()
-            if not hub or not getattr(hub, "_listeners", None):
+            if not hub or not hub.has_active_listeners:
                 return None
 
             req_id = f"appr-{uuid.uuid4().hex[:12]}"

@@ -78,6 +78,14 @@ class OrderStateMachine:
             raise InvalidOrderStateTransitionError(f"Illegal order state transition: {curr.value} -> {target.value}")
 
         order.status = target
+        if executed_price is not None and hasattr(order, "executed_price"):
+            order.executed_price = executed_price
+        if ticket is not None and hasattr(order, "ticket"):
+            order.ticket = ticket
+        if slippage_pips is not None and hasattr(order, "slippage_pips"):
+            order.slippage_pips = slippage_pips
+        if filled_volume is not None and hasattr(order, "filled_volume"):
+            order.filled_volume = filled_volume
         return {
             "order_id": getattr(order, "id", None),
             "from_status": curr.value,

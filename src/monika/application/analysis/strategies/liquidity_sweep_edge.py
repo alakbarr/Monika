@@ -38,9 +38,11 @@ class LiquiditySweepStructuralShift(EdgeStrategy):
             session=session, symbol=symbol, timeframe="H1", limit=2, as_of=now, closed_only=True
         )
         if not candles:
-            entry_price = float(r.get("sweep_price", 0.0) or r.get("entry_price", 0.0) or 1.0)
+            entry_price = float(r.get("sweep_price", 0.0) or r.get("entry_price", 0.0) or 0.0)
         else:
             entry_price = float(candles[-1].close)
+        if entry_price <= 0:
+            return EdgeSignal(self.strategy_id, symbol, None, False, 0.0, rationale="missing valid entry_price")
         from monika.application.analysis.calculators.intraday_level_optimizer import _get_atr
 
         atr = await _get_atr(session, symbol)

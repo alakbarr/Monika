@@ -25,7 +25,7 @@ from unittest.mock import MagicMock, AsyncMock, patch
 from decimal import Decimal
 
 from monika.domain.market.direction import normalize_direction, is_valid_direction
-from monika.infrastructure.brokers.mt5_client import MT5Client, _place_order, _close_position
+from monika.infrastructure.brokers.mt5.client import MT5Client, _place_order, _close_position
 from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
 from monika.application.analysis.validators.precommit_gate import TradePreCommitGate
 from monika.application.execution.execution_service import ExecutionService

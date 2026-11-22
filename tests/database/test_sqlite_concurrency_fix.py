@@ -113,7 +113,7 @@ async def test_fetch_and_save_all_resilient_to_pair_failure():
     Verify that if saving one pair fails in MT5Client.fetch_and_save_all,
     the session is cleanly rolled back and remaining pairs succeed.
     """
-    from monika.infrastructure.brokers.mt5_client import MT5Client
+    from monika.infrastructure.brokers.mt5.client import MT5Client
     import pandas as pd
 
     client = MT5Client({})

@@ -21,7 +21,7 @@ from monika.domain.execution.broker_plugin import (
     PositionData,
     TickData,
 )
-from monika.infrastructure.brokers.mt5_client import MT5Client
+from monika.infrastructure.brokers.mt5.client import MT5Client
 
 logger = logging.getLogger("TradingAgent.Plugins.MT5Local")
 

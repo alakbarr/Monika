@@ -245,7 +245,7 @@ async def test_cmd_orders_uses_to_thread_and_cmd_run_tracks_task() -> None:
 
     mock_get_orders = MagicMock(return_value=[])
     with (
-        patch("monika.infrastructure.brokers.mt5_client._get_orders", mock_get_orders),
+        patch("monika.infrastructure.brokers.mt5.client._get_orders", mock_get_orders),
         patch("asyncio.to_thread", side_effect=spy_to_thread),
     ):
         await bot._cmd_orders(update, ctx)

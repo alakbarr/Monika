@@ -21,7 +21,7 @@ import monika.infrastructure.database.db as _db_mod
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
-from monika.infrastructure.brokers.mt5_client import MT5Client
+from monika.infrastructure.brokers.mt5.client import MT5Client
 from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,

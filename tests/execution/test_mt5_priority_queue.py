@@ -4,7 +4,7 @@ import time
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 from monika.core.exceptions import BrokerConnectionError
-from monika.infrastructure.brokers.mt5_client import (
+from monika.infrastructure.brokers.mt5.client import (
     MT5Client,
     PRIORITY_CRITICAL,
     PRIORITY_STANDARD,
@@ -73,7 +73,7 @@ async def test_mt5_disconnect_drains_pending_futures():
     t_pending = asyncio.create_task(client._run(pending_task, priority=PRIORITY_BACKGROUND))
 
     # Trigger disconnect while pending_task is guaranteed in queue
-    with patch("monika.infrastructure.brokers.mt5_client._disconnect", return_value=None):
+    with patch("monika.infrastructure.brokers.mt5.client._disconnect", return_value=None):
         await client.disconnect()
     await asyncio.gather(t_block, return_exceptions=True)
 

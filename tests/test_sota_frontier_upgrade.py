@@ -43,7 +43,7 @@ from monika.domain.risk.position_sizing import PositionSizer, DEFAULT_INSTRUMENT
 from monika.domain.risk.portfolio_correlation_gate import _get_usd_directional_delta, GROUP_POSITION_LIMITS
 
 # 3. Execution & Reconciliation
-from monika.infrastructure.brokers.mt5_client import _resolve_broker_symbol
+from monika.infrastructure.brokers.mt5.client import _resolve_broker_symbol
 from monika.application.scheduler.order_reconciler import ReconciliationDeltaType
 
 # 4. Grounding & Security

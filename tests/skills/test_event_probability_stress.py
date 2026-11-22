@@ -20,7 +20,6 @@ from monika.application.skills.loader import (
     list_skills,
     compose_system_prompt,
     invalidate_cache,
-    SafeDict,
     _sanitize_skill_name,
 )
 
@@ -132,15 +131,6 @@ class TestEventProbabilityPlaybookStress(unittest.TestCase):
         composed = compose_system_prompt("event_probability_playbook", **adversarial_vars)
         self.assertIsInstance(composed, str)
         self.assertIn("Event Probability Playbook", composed)
-
-    def test_safedict_with_playbook_content(self):
-        """Verify SafeDict format_map doesn't fail on playbook content."""
-        content = load_skill("event_probability_playbook")
-        # Ensure no unescaped format keys cause KeyError when using SafeDict
-        safe_map = SafeDict({"symbol": "EURUSD"})
-        # Should not raise
-        result = content.format_map(safe_map)
-        self.assertEqual(len(result), len(content))
 
     # ----------------------------------------------------------------------
     # 5. Analytical Oracle: 100-Point Analog Rubric Sum

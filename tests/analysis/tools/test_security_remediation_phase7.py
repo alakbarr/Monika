@@ -16,7 +16,7 @@ from unittest.mock import patch
 from pydantic import BaseModel
 import pytest
 
-from monika.application.analysis.tools.domain.execution_handlers import ExecutionToolHandlers
+from monika.application.analysis.tools.domain.pretrade_math_handlers import ExecutionToolHandlers
 from monika.application.analysis.tools.file_patch_engine import FilePatchEngine
 from monika.application.analysis.tools.handlers.position_mgmt import handle_calculate_position_size
 from monika.application.analysis.tools.kernel.sandbox_runner import validate_code_ast
@@ -67,7 +67,7 @@ def test_file_patch_engine_enforces_safe_write_path(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_execution_handlers_fail_closed_without_mt5():
     """Verify ExecutionToolHandlers fail closed when MT5 client is absent."""
-    with patch("monika.infrastructure.brokers.mt5_client.get_mt5_client", return_value=None):
+    with patch("monika.infrastructure.brokers.mt5.client.get_mt5_client", return_value=None):
         handlers = ExecutionToolHandlers(settings={}, mt5_client=None)
 
         spread_res = await handlers.get_spread_snapshot("EURUSD")

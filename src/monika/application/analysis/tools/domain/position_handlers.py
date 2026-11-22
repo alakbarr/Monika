@@ -16,7 +16,7 @@ class PositionToolHandlers:
         self.settings = settings or {}
 
     async def get_open_positions(self, session: Optional[AsyncSession] = None, **kwargs) -> Any:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         positions = []
         try:
@@ -146,7 +146,7 @@ class PositionToolHandlers:
     async def get_pending_orders(
         self, symbol: Optional[str] = None, session: Optional[AsyncSession] = None, **kwargs
     ) -> Any:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         orders = []
         try:
@@ -159,7 +159,7 @@ class PositionToolHandlers:
         return orders
 
     async def get_account_info(self, session: Optional[AsyncSession] = None, **kwargs) -> Optional[Dict[str, Any]]:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         info = None
         try:

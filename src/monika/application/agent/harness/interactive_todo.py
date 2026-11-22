@@ -22,12 +22,22 @@ VALID_STATUSES: set[str] = {"pending", "in_progress", "completed", "cancelled"}
 
 @dataclass
 class TodoItem:
-    id: str
-    content: str
-    status: TodoStatus = "pending"
+    id: Any
+    content: str = ""
+    status: str = "pending"
+    title: str = ""
+    priority: str = "medium"
+    created_at: float = 0.0
+    updated_at: float = 0.0
 
-    def to_dict(self) -> Dict[str, str]:
-        return {"id": self.id, "content": self.content, "status": self.status}
+    def __post_init__(self) -> None:
+        if not self.content and self.title:
+            self.content = self.title
+        elif not self.title and self.content:
+            self.title = self.content
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"id": str(self.id), "content": self.content, "status": self.status}
 
 
 @dataclass

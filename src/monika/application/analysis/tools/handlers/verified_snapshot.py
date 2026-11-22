@@ -96,7 +96,7 @@ class VerifiedMarketSnapshotHandler(ToolHandler):
         else:
             # Fallback to MT5 current tick if available
             try:
-                from monika.infrastructure.brokers.mt5_client import get_mt5_client
+                from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
                 client = get_mt5_client()
                 if client and (getattr(client, "_connected", False) or getattr(client, "connected", False)):

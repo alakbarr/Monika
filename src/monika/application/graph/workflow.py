@@ -21,7 +21,6 @@ import time
 from monika.application.analysis.event_broadcaster import emit_analysis_event
 from monika.application.graph.nodes.data_node import fetch_data_node
 from monika.application.graph.nodes.debate.subgraph import build_debate_subgraph
-from monika.application.graph.nodes.debate_node import debate_node
 from monika.application.graph.nodes.execution_node import execution_node
 from monika.application.graph.nodes.fundamental_node import fundamental_analysis_node
 from monika.application.graph.nodes.per_asset_node import per_asset_analysis_node
@@ -389,12 +388,8 @@ def build_trading_graph(db_url: Optional[str] = None, checkpointer: Optional[Any
     workflow.add_node("per_asset_analysis", _wrap_traced_node("per_asset_analysis", per_asset_analysis_node))
 
     # LangGraph multi-agent debate decomposition: wire decomposed debate subgraph with unified checkpointer and node tracing
-    try:
-        debate_subgraph = build_debate_subgraph(checkpointer=checkpointer, node_wrapper=_wrap_traced_node)
-        workflow.add_node("debate", debate_subgraph)
-    except Exception as e:
-        logger.warning(f"Could not compile debate subgraph ({e}), falling back to debate_node facade")
-        workflow.add_node("debate", _wrap_traced_node("debate", debate_node))
+    debate_subgraph = build_debate_subgraph(checkpointer=checkpointer, node_wrapper=_wrap_traced_node)
+    workflow.add_node("debate", debate_subgraph)
 
     workflow.add_node("reflection", _wrap_traced_node("reflection", reflection_node))
     workflow.add_node("risk_gate", _wrap_traced_node("risk_gate", risk_gate_node))

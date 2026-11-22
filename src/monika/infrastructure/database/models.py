@@ -221,30 +221,3 @@ __all__ = [
     "enrich_numeric_mirror_dict",
     "mirrored_update_columns",
 ]
-
-
-class _ModelsFacadeModule(types.ModuleType):
-    """Module proxy forwarding attribute mutations to submodules for transparent monkeypatching."""
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        super().__setattr__(name, value)
-        for submodule in (
-            _dm_pkg,
-            _base_mod,
-            _market_mod,
-            _trading_mod,
-            _analysis_mod,
-            _news_mod,
-            _memory_mod,
-            _system_mod,
-            _benchmark_mod,
-            _numeric_sync_mod,
-        ):
-            if hasattr(submodule, name):
-                setattr(submodule, name, value)
-
-
-_current_mod = sys.modules[__name__]
-_proxy_mod = _ModelsFacadeModule(__name__, __doc__)
-_proxy_mod.__dict__.update(_current_mod.__dict__)
-sys.modules[__name__] = _proxy_mod

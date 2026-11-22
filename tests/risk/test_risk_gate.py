@@ -371,7 +371,7 @@ class TestRiskGate:
         # No session test
         with (
             patch("monika.infrastructure.database.db.get_session") as mock_gs,
-            patch("monika.infrastructure.brokers.mt5_client.get_mt5_client") as mock_gmc,
+            patch("monika.infrastructure.brokers.mt5.client.get_mt5_client") as mock_gmc,
         ):
             mock_gmc.return_value = None
             mock_gs.side_effect = Exception("No DB")
@@ -392,7 +392,7 @@ class TestRiskGate:
         mock_exec.scalar.return_value = 2
         mock_session.execute.return_value = mock_exec
 
-        with patch("monika.infrastructure.brokers.mt5_client.get_mt5_client") as mock_gmc:
+        with patch("monika.infrastructure.brokers.mt5.client.get_mt5_client") as mock_gmc:
             mock_gmc.return_value = None
             state = await get_current_risk_state(mock_session, settings)
             assert state["current_drawdown_usd"] == 0.8

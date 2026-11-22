@@ -12,7 +12,7 @@ class TestMain:
     @patch("monika.application.main.os.getenv")
     @patch("sqlalchemy.ext.asyncio.AsyncEngine.connect")
     @patch("anthropic.AsyncAnthropic")
-    @patch("monika.infrastructure.brokers.mt5_client.MT5Client")
+    @patch("monika.infrastructure.brokers.mt5.client.MT5Client")
     @patch("monika.application.analytics.paper_tracker.PaperTracker")
     async def test_startup_checks_success(self, mock_tracker, mock_mt5, mock_anthropic, mock_connect, mock_getenv):
         mock_tracker_inst = MagicMock()

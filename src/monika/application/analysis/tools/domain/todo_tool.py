@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
+from monika.application.agent.harness.interactive_todo import TodoItem
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.Todo")
@@ -37,16 +38,6 @@ class TodoActionInput(BaseModel):
         None, description="New status for 'update': 'pending', 'in_progress', 'completed', or 'cancelled'."
     )
     priority: Optional[str] = Field("medium", description="Priority level: 'low', 'medium', 'high', or 'critical'.")
-
-
-@dataclass
-class TodoItem:
-    id: int
-    title: str
-    status: str
-    priority: str
-    created_at: float
-    updated_at: float
 
 
 class TodoTracker:

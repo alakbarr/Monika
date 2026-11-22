@@ -22,7 +22,7 @@ class TechnicalToolHandlers:
     async def get_price_history(
         self, symbol: str, timeframe: str = "H4", count: int = 100, session: Optional[AsyncSession] = None, **kwargs
     ) -> Any:
-        from monika.infrastructure.brokers.mt5_client import get_mt5_client
+        from monika.infrastructure.brokers.mt5.client import get_mt5_client
 
         effective_count = kwargs.get("limit") or count
         client = kwargs.get("mt5_client") or get_mt5_client(self.settings)

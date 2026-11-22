@@ -18,7 +18,7 @@ from datetime import datetime, timezone, timedelta
 
 def test_mt5_actionable_error_mapping():
     """Verify P6.3: MT5 error code mapping returns actionable Indonesian diagnostics."""
-    from monika.infrastructure.brokers.mt5_client import format_mt5_error, MT5_RETCODE_DESCRIPTIONS
+    from monika.infrastructure.brokers.mt5.client import format_mt5_error, MT5_RETCODE_DESCRIPTIONS
 
     # Test known codes
     err_margin = format_mt5_error(10019, "No money")

@@ -387,7 +387,7 @@ def build_application_container(
     container.register_factory("unit_of_work", lambda c: SqlAlchemyUnitOfWork())
 
     from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
-    from monika.infrastructure.brokers.mt5_client import MT5Client
+    from monika.infrastructure.brokers.mt5.client import MT5Client
 
     container.register_factory("mt5_client", lambda c: MT5Client(settings=c.get("settings", {})))
     initial_dry_run = bool((overrides or {}).get("dry_run", resolve_paper_trading_enabled(cfg)))
@@ -609,7 +609,7 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
             register_validated_json_repair,
         )
         from monika.infrastructure.brokers.broker_adapter import OrderRequest, SimulatedBrokerAdapter, _get_pip_size
-        from monika.infrastructure.brokers.mt5_client import MT5Client
+        from monika.infrastructure.brokers.mt5.client import MT5Client
         from monika.infrastructure.data_ingestion.sources.brent_yfinance import get_brent_price
         from monika.infrastructure.data_ingestion.sources.circuit_breaker import get_data_feed_circuit_breaker
         from monika.infrastructure.data_ingestion.sources.crypto_orderbook_depth import CryptoOrderbookDepth
