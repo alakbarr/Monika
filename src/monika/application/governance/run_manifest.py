@@ -26,9 +26,17 @@ import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger("TradingAgent.Governance.RunManifest")
+
+_strategy_names_provider: Optional[Callable[[], List[str]]] = None
+
+
+def register_strategy_names_provider(provider: Callable[[], List[str]]) -> None:
+    """Register a zero-coupling callback supplying active strategy identifiers."""
+    global _strategy_names_provider
+    _strategy_names_provider = provider
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,10 +100,10 @@ class RunManifestGenerator:
 
     @classmethod
     def _get_registered_strategies(cls) -> List[str]:
+        if _strategy_names_provider is None:
+            return []
         try:
-            from monika.application.analysis.strategies.registry import StrategyRegistry
-
-            return sorted(list(StrategyRegistry._registry.keys()))
+            return sorted(list(_strategy_names_provider()))
         except Exception:
             return []
 
@@ -124,13 +132,14 @@ class RunManifestGenerator:
         system_prompt: str = "",
         extra_metadata: Optional[Dict[str, Any]] = None,
         settings: Optional[Dict[str, Any]] = None,
+        strategy_names: Optional[List[str]] = None,
     ) -> RunManifest:
         """Generates a complete content-addressed RunManifest."""
         prompt_hash = hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()
         now_utc = datetime.now(timezone.utc).isoformat()
         git_hash = cls._get_git_commit()
         deps = cls._get_dependency_versions()
-        strategies = cls._get_registered_strategies()
+        strategies = sorted(list(strategy_names)) if strategy_names is not None else cls._get_registered_strategies()
         skills = cls._get_active_skills()
 
         meta = dict(extra_metadata or {})

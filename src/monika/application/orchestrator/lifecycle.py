@@ -342,8 +342,10 @@ class AgentLifecycleMixin:
 
         # Generate Content-Addressed Run Manifest off the event loop
         try:
+            import importlib
             from monika.application.governance.run_manifest import RunManifestGenerator
 
+            importlib.import_module("monika.application.analysis.strategies")
             self.run_manifest = await asyncio.to_thread(RunManifestGenerator.generate, settings=self.settings)
             logger.info(
                 f"[Governance] Generated RunManifest fingerprint: {self.run_manifest.manifest_id[:16]} "

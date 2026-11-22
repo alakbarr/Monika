@@ -28,6 +28,10 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Union
 
 from monika.application.analysis.memory.playbook_linter import PlaybookLinter
+from monika.application.skills.crystallized_registry import (
+    get_crystallized_skills_for_symbol as _get_crystallized_skills_for_symbol,
+    is_skill_deprecated as _is_skill_deprecated,
+)
 from monika.application.skills.loader import invalidate_cache
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
@@ -556,49 +560,7 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         Returns filenames of active, non-deprecated crystallized skills matching target symbol.
         Pruned/deprecated skills are excluded from dynamic micro-skill injection.
         """
-        if not symbol:
-            return []
-        sym_clean = symbol.strip().lower().replace("/", "")
-
-        search_dirs: list[Path] = []
-        if skills_dir:
-            search_dirs = [skills_dir]
-        else:
-            search_dirs = [
-                cls.SKILLS_DIR,
-                get_static_skills_dir() / "crystallized",
-                get_skills_dir() / "crystallized",
-            ]
-
-        matching: list[str] = []
-        seen_stems: set[str] = set()
-
-        for s_dir in search_dirs:
-            if not s_dir.exists():
-                continue
-            for f in s_dir.glob("*.md"):
-                stem = f.stem
-                if stem in seen_stems:
-                    continue
-                seen_stems.add(stem)
-
-                if sym_clean in f.name.lower():
-                    if cls.is_skill_deprecated(stem, skills_dir=s_dir):
-                        continue
-                    try:
-                        content_str = f.read_text(encoding="utf-8")
-                        if (
-                            "status: deprecated" in content_str
-                            or "status: 'deprecated'" in content_str
-                            or 'status: "deprecated"' in content_str
-                            or "is_deprecated: true" in content_str
-                        ):
-                            logger.debug(f"[SkillCrystallizer] Skipping deprecated crystallized skill: {f.name}")
-                            continue
-                    except Exception:
-                        pass
-                    matching.append(stem)
-        return matching
+        return _get_crystallized_skills_for_symbol(symbol, skills_dir=skills_dir, default_dir=cls.SKILLS_DIR)
 
     @classmethod
     def is_skill_deprecated(cls, skill_name: str, skills_dir: Optional[Path] = None) -> bool:
@@ -606,43 +568,7 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         Returns True if the specified skill is explicitly marked as deprecated.
         Checks crystallized, playbooks, and root trading skill directories.
         """
-        if not skill_name:
-            return False
-        clean_name = skill_name.strip().lower().replace(".md", "")
-        search_dirs = (
-            [skills_dir]
-            if skills_dir
-            else [
-                cls.SKILLS_DIR,
-                get_static_skills_dir() / "crystallized",
-                get_skills_dir() / "crystallized",
-            ]
-        )
-        candidates = []
-        for base_dir in search_dirs:
-            candidates.extend(
-                [
-                    base_dir / f"{clean_name}.md",
-                    base_dir / f"{clean_name.replace('crystallized_', '')}.md",
-                    base_dir.parent / "trading" / "playbooks" / f"{clean_name}.md",
-                    base_dir.parent / "trading" / f"{clean_name}.md",
-                    base_dir.parent / "playbooks" / f"{clean_name}.md",
-                ]
-            )
-        for p in candidates:
-            if p.exists():
-                try:
-                    content_str = p.read_text(encoding="utf-8")
-                    if (
-                        "status: deprecated" in content_str
-                        or "status: 'deprecated'" in content_str
-                        or 'status: "deprecated"' in content_str
-                        or "is_deprecated: true" in content_str
-                    ):
-                        return True
-                except Exception:
-                    pass
-        return False
+        return _is_skill_deprecated(skill_name, skills_dir=skills_dir, default_dir=cls.SKILLS_DIR)
 
     def deprecate_skill(self, skill_name: str, reason: str = "") -> bool:
         """

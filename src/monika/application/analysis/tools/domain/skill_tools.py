@@ -21,13 +21,13 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
-from monika.application.skills.skills_hub import SkillsHub
+from monika.application.skills.skills_hub import SkillsHub, get_skills_hub as _runtime_get_skills_hub
 from monika.application.skills.unified_runtime import get_skills_runtime
 
 logger = logging.getLogger("TradingAgent.Tools.SkillTools")
 
 # Global singleton SkillsHub backed by UnifiedSkillsRuntime (SSoT)
-_INITIAL_HUB = get_skills_runtime().hub
+_INITIAL_HUB = _runtime_get_skills_hub()
 _SKILLS_HUB = _INITIAL_HUB
 
 
@@ -35,7 +35,7 @@ def get_skills_hub() -> SkillsHub:
     """Return the active SkillsHub singleton (honors test monkeypatches and runtime resets)."""
     if _SKILLS_HUB is not _INITIAL_HUB:
         return _SKILLS_HUB
-    return get_skills_runtime().hub
+    return _runtime_get_skills_hub()
 
 
 class SkillsListInput(BaseModel):

@@ -525,3 +525,10 @@ class SkillsHub:
             )
         except Exception as exc:
             return False, f"Installation failed during file transfer: {exc}", report
+
+
+def get_skills_hub() -> SkillsHub:
+    """Return the active SkillsHub singleton backed by UnifiedSkillsRuntime."""
+    from monika.application.skills.unified_runtime import get_skills_runtime
+
+    return get_skills_runtime().hub

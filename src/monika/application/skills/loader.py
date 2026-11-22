@@ -567,14 +567,17 @@ def get_dynamic_micro_skills(symbol: str, context: Optional[dict] = None) -> lis
 
     # Crystallized operational playbooks (closed-loop learning)
     try:
-        from monika.application.analysis.memory.skill_crystallizer import SkillCrystallizer
+        from monika.application.skills.crystallized_registry import (
+            get_crystallized_skills_for_symbol,
+            is_skill_deprecated,
+        )
 
-        crystallized = SkillCrystallizer.get_crystallized_skills_for_symbol(sym)
+        crystallized = get_crystallized_skills_for_symbol(sym)
         for c_name in crystallized[:2]:
-            if c_name not in skills and not SkillCrystallizer.is_skill_deprecated(c_name):
+            if c_name not in skills and not is_skill_deprecated(c_name):
                 skills.insert(2, c_name)
         # Exclude any deprecated skill that might be in the candidate list
-        skills = [s for s in skills if not SkillCrystallizer.is_skill_deprecated(s)]
+        skills = [s for s in skills if not is_skill_deprecated(s)]
     except Exception as e:
         logger.debug(f"Crystallized skills load non-fatal: {e}")
 

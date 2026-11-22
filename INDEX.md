@@ -9852,8 +9852,10 @@
   - `class RunManifest`
     - `to_json() -> str`
   - `class RunManifestGenerator`: Produces immutable, content-addressed fingerprints of agent execution states.
-    - `generate(system_prompt: str, extra_metadata: Optional[Dict[str, Any]], settings: Optional[Dict[str, Any]]) -> RunManifest` - *Generates a complete content-addressed RunManifest.*
+    - `generate(system_prompt: str, extra_metadata: Optional[Dict[str, Any]], settings: Optional[Dict[str, Any]], ...) -> RunManifest` - *Generates a complete content-addressed RunManifest.*
     - `save_manifest(manifest: RunManifest, directory: Optional[Path]) -> Path`
+- **Top-Level Functions**:
+  - `register_strategy_names_provider(provider: Callable[[], List[str]]) -> None`: Register a zero-coupling callback supplying active strategy identifiers.
 
 ### Folder: `src/monika/application/graph` <a id="folder-srcmonikaapplicationgraph"></a>
 
@@ -11457,6 +11459,8 @@
     - `view_skill(name: str, file_path: Optional[str], session_id: str) -> Tuple[bool, str]` - *Tier 2 Progressive Disclosure: reads full content, executes inline preprocessing,*
     - `audit_skill(name: str) -> Optional[AuditReport]` - *Runs static AST security audit on a registered skill.*
     - `install_skill(source_dir: str, category: str, enforce_security: bool) -> Tuple[bool, str, Optional[AuditReport]]` - *Installs a new skill package from local directory into the appropriate category folder,*
+- **Top-Level Functions**:
+  - `get_skills_hub() -> SkillsHub`: Return the active SkillsHub singleton backed by UnifiedSkillsRuntime.
 
 #### `trading_skill_linter.py` - *File: skills/trading_skill_linter.py*
 - **Path**: [`src/monika/application/skills/trading_skill_linter.py`](src/monika/application/skills/trading_skill_linter.py)

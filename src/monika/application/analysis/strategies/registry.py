@@ -706,3 +706,7 @@ STRATEGY_REGISTRY = StrategyRegistry._registry
 QUARANTINED_STRATEGY_IDS = StrategyRegistry.QUARANTINED_STRATEGY_IDS
 # Deprecated compatibility alias; promotion is evidence-store driven.
 PROMOTED_EMPIRICAL_STRATEGIES: set[str] = set()
+
+from monika.application.governance.run_manifest import register_strategy_names_provider
+
+register_strategy_names_provider(lambda: sorted(list(StrategyRegistry._registry.keys())))
