@@ -78,16 +78,22 @@ def test_profile_manager_extended():
 
 
 def test_settings_disk_lkg_recovery():
+    from monika.core.config.settings import save_lkg_good_backup
+
     with tempfile.TemporaryDirectory() as tmpdir:
         cfg_path = os.path.join(tmpdir, "settings.yaml")
         good_path = f"{cfg_path}.good"
 
-        # 1. Write valid yaml
+        # 1. Write valid yaml and verify read-only load_settings does not touch .good
         with open(cfg_path, "w", encoding="utf-8") as f:
             f.write("trading:\n  risk:\n    max_risk_per_trade_percent: 1.5\n")
 
         data = load_settings(path=cfg_path, validate=False)
         assert data["trading"]["risk"]["max_risk_per_trade_percent"] == 1.5
+        assert not os.path.exists(good_path)
+
+        # Persist validated LKG backup explicitly (as ConfigManagementService does on write)
+        save_lkg_good_backup(cfg_path)
         assert os.path.exists(good_path)
 
         # 2. Corrupt the yaml file with syntax error

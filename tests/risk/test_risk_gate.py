@@ -343,8 +343,8 @@ class TestRiskGate:
             assert "defaulting to" not in reason
 
     @pytest.mark.asyncio
-    async def test_check_vix_threshold_stale_falls_back_to_defensive(self, settings):
-        """Verify truly stale VIX (> 4.5d old) falls back to defensive threshold."""
+    async def test_check_vix_threshold_stale_fails_closed(self, settings):
+        """Verify truly stale VIX (> 4.5d old on non-weekend) fails closed instead of assuming safe threshold."""
         gate = RiskGate(settings)
         mock_vix = MagicMock()
         mock_vix.close = 14.5
@@ -355,8 +355,9 @@ class TestRiskGate:
 
         with patch("monika.core.primitives.clock.now", return_value=wednesday_dt):
             ok, reason = await gate._check_vix_threshold(mock_session, as_of=wednesday_dt)
-            assert ok is True
-            assert "defaulting to 30.0" in reason
+            assert ok is False
+            assert "stale" in reason.lower()
+            assert "failing closed" in reason.lower()
 
     @pytest.mark.asyncio
     async def test_get_daily_risk_cutoff_and_state(self, settings):

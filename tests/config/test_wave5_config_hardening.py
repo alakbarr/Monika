@@ -104,13 +104,20 @@ def test_migrate_config_strips_dead_keys_and_is_idempotent():
 
 
 def test_lkg_good_backup_never_poisoned_by_invalid_schema_and_recovers_syntax_errors(tmp_path: Path):
+    from monika.core.config.settings import save_lkg_good_backup
+
     cfg_path = tmp_path / "settings.yaml"
     good_path = tmp_path / "settings.yaml.good"
     valid_text = yaml.safe_dump({"app_name": "ValidLKG", "trading": {"risk": {"max_daily_drawdown_percent": 3.5}}})
     cfg_path.write_text(valid_text, encoding="utf-8")
 
+    # Read-only load_settings must NEVER create or mutate .good as a read side-effect
     loaded = load_settings(str(cfg_path), validate=True)
     assert loaded["app_name"] == "ValidLKG"
+    assert not good_path.exists()
+
+    # Explicit config save creates validated .good backup
+    save_lkg_good_backup(str(cfg_path), valid_text)
     assert good_path.exists()
     original_good_text = good_path.read_text(encoding="utf-8")
 
