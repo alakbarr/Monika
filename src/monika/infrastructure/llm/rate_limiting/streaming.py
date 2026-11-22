@@ -129,7 +129,7 @@ class StreamingHeartbeatMonitor:
                         await res
                 logger.debug("[StreamingHeartbeat] Heartbeat pulse emitted.")
             except asyncio.CancelledError:
-                break
+                raise
             except Exception as e:
                 logger.debug(f"[StreamingHeartbeat] Pulse warning: {e}")
 
@@ -138,6 +138,14 @@ class StreamingHeartbeatMonitor:
         self._task = asyncio.create_task(self._pulse_loop())
 
     def stop(self) -> None:
+        """Deprecated synchronous cancellation hook; prefer awaiting `astop()`."""
+        import warnings
+
+        warnings.warn(
+            "StreamingHeartbeatMonitor.stop() is deprecated and leaks unawaited task handles; await astop() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self._stopped = True
         if self._task and not self._task.done():
             self._task.cancel()
@@ -246,11 +254,13 @@ async def consume_sse_stream(
                     partial_result=result,
                 )
 
+            # Normalize CRLF so \r\n\r\n never splits or merges inconsistently with \n\n
+            if "\r" in buffer:
+                buffer = buffer.replace("\r\n", "\n")
+
             # Process complete SSE events from buffer
-            while "\n\n" in buffer or "\r\n\r\n" in buffer:
-                # Find event boundary
-                sep = "\r\n\r\n" if "\r\n\r\n" in buffer else "\n\n"
-                event_text, buffer = buffer.split(sep, 1)
+            while "\n\n" in buffer:
+                event_text, buffer = buffer.split("\n\n", 1)
 
                 for line in event_text.split("\n"):
                     line = line.strip()
@@ -310,6 +320,33 @@ async def consume_sse_stream(
         ) from e
     finally:
         await heartbeat_monitor.astop()
+
+    # Flush trailing complete SSE frame at EOF if server closed without trailing \n\n
+    if buffer.strip():
+        trailing_events = buffer.replace("\r\n", "\n").split("\n\n")
+        for event_text in trailing_events:
+            for line in event_text.split("\n"):
+                line = line.strip()
+                if not line or line.startswith(":") or line.startswith("event:"):
+                    continue
+                if line.startswith("data:"):
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        result.total_duration = time.monotonic() - start_time
+                        return result
+                    try:
+                        chunk_json = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    result.chunks_received += 1
+                    if touch_callback:
+                        try:
+                            touch_callback()
+                        except Exception as touch_err:
+                            logger.debug("Touch callback warning on trailing SSE frame: %s", touch_err)
+                    if parser(chunk_json, result):
+                        result.total_duration = time.monotonic() - start_time
+                        return result
 
     result.total_duration = time.monotonic() - start_time
     return result

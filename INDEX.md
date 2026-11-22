@@ -12073,7 +12073,7 @@
     - `add_key(provider: str, key: str) -> None` - *Add a key to the provider's pool if not already present.*
     - `has_provider_keys(provider: str) -> bool` - *Return True if at least one active (non-permanently-dead) key is registered for provider.*
     - `total_keys(provider: Optional[str]) -> int` - *Return total keys count for a provider or across all providers.*
-    - `is_model_available(model: str, provider: Optional[str]) -> bool` - *Check if at least one active key is available without active cooldown for the model.*
+    - `is_model_available(model: str, provider: Optional[str]) -> bool` - *Check if at least one active key is available without active cooldown for the model (fail closed when empty).*
     - `get_key(provider: str, model: Optional[str], is_hot_path: bool, ...) -> Optional[str]` - *Get best available API key for provider according to rotation_strategy.*
     - `async get_active_key(provider: Optional[str], model: Optional[str]) -> Optional[str]` - *Async-safe key retrieval.*
     - `report_success(provider: str, key: str, model: Optional[str], ...) -> None` - *Report successful request on key.*
@@ -12712,7 +12712,7 @@
   - `get_sessionmaker()`: Lazy sessionmaker factory bound to engine (thread-safe, loop-aware).
   - `async init_db() -> None`: Initialize database schema via Alembic migrations, falling back to create_all if offline/testing.
   - `async get_db() -> AsyncGenerator[AsyncSession, None]`: Yield database session for FastAPI dependency injection.
-  - `async get_session(read_only: bool, immediate_write: Optional[bool]) -> AsyncGenerator[AsyncSession, None]`: Yield an async session as an asynchronous context manager (optimistic / non-blocking).
+  - `async get_session(read_only: bool, immediate_write: Optional[bool]) -> AsyncGenerator[AsyncSession, None]`: Yield an async session as an asynchronous context manager.
   - `async get_read_session() -> AsyncGenerator[AsyncSession, None]`: Yield an async session explicitly configured for non-locking read-only operations.
   - `async get_write_session() -> AsyncGenerator[AsyncSession, None]`: Yield an async session serialized for write operations.
   - `async transactional_advisory_lock(session: AsyncSession, lock_key: Union[int, str]) -> AsyncGenerator[bool, None]`: Acquires a PostgreSQL transaction-level advisory lock (pg_try_advisory_xact_lock).
@@ -12778,6 +12778,7 @@
     - `touch_session(session_id: str) -> None` - *Update session updated_at timestamp without altering existing title or metadata_json.*
     - `create_or_touch_session(session_id: str, title: Optional[str], metadata: Optional[Dict[str, Any]], ...) -> None`
     - `append_message(session_id: str, role: str, content: str, ...) -> int`
+    - `insert_message_after(session_id: str, after_row_id: int, role: str, ...) -> int` - *Insert a message immediately after `after_row_id` in canonical (turn_ordinal, row_id) order.*
     - `record_tool_execution(session_id: str, turn_ordinal: int, tool_name: str, ...) -> int`
     - `get_messages(session_id: str, active_only: bool) -> List[Dict[str, Any]]` - *Fetch messages for session, optionally filtering for active turns only.*
     - `deactivate_turns_above(session_id: str, turn_ordinal: int) -> int` - *Soft-deactivates all messages in turns above turn_ordinal (active=0).*
@@ -13644,7 +13645,7 @@
 - **Classes**:
   - `class BudgetedInstructionFile`
   - `class InstructionBudgeter`: Enforces deterministic byte budgets on instruction and context files.
-    - `truncate_to_byte_budget_utf8(text: str, max_bytes: int) -> Tuple[str, bool]` - *Safely truncates string to fit within max_bytes without splitting UTF-8 multibyte characters.*
+    - `truncate_to_byte_budget_utf8(text: str, max_bytes: int) -> Tuple[str, bool]` - *Safely truncates string to fit strictly within max_bytes (including omission notice)*
     - `budget_instruction_files(files: List[Dict[str, str]], max_bytes: int) -> List[BudgetedInstructionFile]` - *Budgets a list of instruction files (ordered from broadest ancestor to most specific child).*
     - `render_budgeted_instructions(files: List[Dict[str, str]], max_bytes: int) -> str` - *Renders budgeted instruction files into structured XML blocks.*
 
@@ -13876,7 +13877,7 @@
   - `class StreamingHeartbeatMonitor`: Background liveness pulse generator to prevent proxy/ALB 504 drops during reasoning.
     - `__init__(interval: float, touch_fn: Optional[Callable[[], Any]])`
     - `start() -> None`
-    - `stop() -> None`
+    - `stop() -> None` - *Deprecated synchronous cancellation hook; prefer awaiting `astop()`.*
     - `async astop() -> None` - *Stop heartbeat task and cleanly await cancellation.*
 - **Top-Level Functions**:
   - `async consume_sse_stream(response: aiohttp.ClientResponse, config: StreamConfig, parser: Callable[[dict, StreamResult], bool], ...) -> StreamResult`: Consume SSE stream dari aiohttp response dengan idle timeout.
@@ -14300,10 +14301,12 @@
     - `async fetch_available_models(timeout: float) -> List[Dict[str, Any]]` - *Dynamic Model Introspection:*
     - `is_alive(host: str, port: int) -> bool` - *Cek apakah 9Router gateway aktif di localhost/remote port.*
     - `ensure_running(host: str, port: int, wait_seconds: float) -> bool` - *Pastikan 9Router aktif, atau otomatis spawn jika offline.*
+    - `async async_ensure_running(host: str, port: int, wait_seconds: float) -> bool` - *Async non-blocking check/auto-spawn for 9Router AI Gateway.*
 - **Top-Level Functions**:
   - `normalize_9router_model_name(model_name: str) -> str`: Normalisasi identifier model untuk 9Router:
   - `is_9router_alive(host: str, port: int, timeout: float) -> bool`: Cek apakah 9Router gateway aktif dan merespon port TCP.
   - `try_auto_spawn_9router(host: str, port: int, wait_seconds: float) -> bool`: Mencoba menyalakan 9Router AI Gateway secara otomatis di background
+  - `async async_try_auto_spawn_9router(host: str, port: int, wait_seconds: float) -> bool`: Async non-blocking version of try_auto_spawn_9router using asyncio.sleep.
 
 #### `ollama_provider.py`
 - **Path**: [`src/monika/infrastructure/providers/ollama_provider.py`](src/monika/infrastructure/providers/ollama_provider.py)
@@ -14984,7 +14987,7 @@
 - **Classes**:
   - `class PlaybookCatalogRepository`: Filesystem repository for empirical trading playbooks and reserve catalogs.
     - `__init__(playbooks_dir: Optional[Path]) -> None`
-    - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path.*
+    - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path via canonical REPO_ROOT.*
     - `set_playbooks_dir(custom_dir: Path) -> None` - *Explicitly override directory for testing or configuration.*
     - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]` - *Load and cache all playbook specifications for a given symbol.*
     - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]` - *Load quantitative reserve playbooks from reserve_catalog.json.*

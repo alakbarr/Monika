@@ -78,18 +78,21 @@ class PostgresSpillSubsystem:
 
         blob_id = f"spill_{uuid.uuid4().hex[:12]}"
         try:
-            from monika.infrastructure.database.db import get_session
+            spill_record = ContextSpillBlob(
+                blob_id=blob_id,
+                cycle_id=str(cycle_id) if cycle_id else "unassigned",
+                tool_name=tool_name,
+                token_count=tokens,
+                payload_text=output,
+            )
+            if session is not None:
+                session.add(spill_record)
+                await session.flush()
+            else:
+                from monika.infrastructure.database.db import get_write_session
 
-            async with get_session() as spill_session:
-                spill_record = ContextSpillBlob(
-                    blob_id=blob_id,
-                    cycle_id=str(cycle_id) if cycle_id else "unassigned",
-                    tool_name=tool_name,
-                    token_count=tokens,
-                    payload_text=output,
-                )
-                spill_session.add(spill_record)
-                await spill_session.commit()
+                async with get_write_session() as spill_session:
+                    spill_session.add(spill_record)
 
             state_summary = self.compactor._extract_decisive_state(tool_name, output)
             logger.info(

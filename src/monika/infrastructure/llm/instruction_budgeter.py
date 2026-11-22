@@ -36,27 +36,48 @@ class InstructionBudgeter:
     @staticmethod
     def truncate_to_byte_budget_utf8(text: str, max_bytes: int) -> Tuple[str, bool]:
         """
-        Safely truncates string to fit within max_bytes without splitting UTF-8 multibyte characters.
+        Safely truncates string to fit strictly within max_bytes (including omission notice)
+        without splitting UTF-8 multibyte characters.
         Returns: (truncated_text, was_truncated)
         """
         if not text:
             return "", False
+        if max_bytes <= 0:
+            return "", True
 
         encoded = text.encode("utf-8")
         if len(encoded) <= max_bytes:
             return text, False
 
-        # Truncate at exact byte boundary, decoding with ignore to discard any partial trailing code point
-        truncated_bytes = encoded[:max_bytes]
+        # Reserve worst-case omission notice bytes BEFORE slicing content so total <= max_bytes
+        worst_notice = f"\n\n[... Remaining {len(encoded)} bytes omitted by instruction budget ...]"
+        notice_reserve = len(worst_notice.encode("utf-8"))
+        if max_bytes <= notice_reserve:
+            # Tiny budget cannot even fit the full notice; emit a strict bounded marker or empty
+            short_notice = "[... omitted ...]"
+            short_bytes = short_notice.encode("utf-8")
+            if max_bytes >= len(short_bytes):
+                return short_notice, True
+            return "", True
+
+        content_budget = max_bytes - notice_reserve
+        truncated_bytes = encoded[:content_budget]
         safe_text = truncated_bytes.decode("utf-8", errors="ignore")
 
-        # Trim trailing incomplete word/line if practical to avoid dangling tokens
+        # Trim trailing incomplete line if practical to avoid dangling tokens
         last_nl = safe_text.rfind("\n")
         if last_nl > int(len(safe_text) * 0.75):
             safe_text = safe_text[:last_nl]
 
-        notice = f"\n\n[... Remaining {len(encoded) - max_bytes} bytes omitted by instruction budget ...]"
-        return safe_text + notice, True
+        omitted = max(1, len(encoded) - len(safe_text.encode("utf-8")))
+        notice = f"\n\n[... Remaining {omitted} bytes omitted by instruction budget ...]"
+        result = safe_text + notice
+        if len(result.encode("utf-8")) > max_bytes:
+            excess = len(result.encode("utf-8")) - max_bytes
+            trimmed_budget = max(0, len(safe_text.encode("utf-8")) - excess)
+            safe_text = safe_text.encode("utf-8")[:trimmed_budget].decode("utf-8", errors="ignore")
+            result = safe_text + notice
+        return result, True
 
     @classmethod
     def budget_instruction_files(

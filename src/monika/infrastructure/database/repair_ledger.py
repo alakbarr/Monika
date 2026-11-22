@@ -139,8 +139,9 @@ class RepairLedger:
                         break
 
                 missing_ids = [tid for tid in tool_ids if tid not in provided_ids]
+                insert_after_row_id = int(msg["row_id"]) if msg.get("row_id") is not None else None
                 for missing_id in missing_ids:
-                    # Synthesize an error response to heal API contract
+                    # Synthesize an error response to heal API contract immediately after the orphan message
                     turn_ordinal = msg.get("turn_ordinal", 1)
                     synthetic_content = json.dumps(
                         {
@@ -149,13 +150,23 @@ class RepairLedger:
                             "tool_call_id": missing_id,
                         }
                     )
-                    self.db.append_message(
-                        session_id=s_id,
-                        role="tool",
-                        content=synthetic_content,
-                        turn_ordinal=turn_ordinal,
-                        carrier_marker=f"tool_response:{missing_id}",
-                    )
+                    if insert_after_row_id is not None:
+                        insert_after_row_id = self.db.insert_message_after(
+                            session_id=s_id,
+                            after_row_id=insert_after_row_id,
+                            role="tool",
+                            content=synthetic_content,
+                            turn_ordinal=turn_ordinal,
+                            carrier_marker=f"tool_response:{missing_id}",
+                        )
+                    else:
+                        self.db.append_message(
+                            session_id=s_id,
+                            role="tool",
+                            content=synthetic_content,
+                            turn_ordinal=turn_ordinal,
+                            carrier_marker=f"tool_response:{missing_id}",
+                        )
                     repaired_count += 1
                     self.record_repair(
                         session_id=s_id,

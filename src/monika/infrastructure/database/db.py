@@ -309,14 +309,15 @@ def get_engine():
 
                     @event.listens_for(new_engine.sync_engine, "begin")
                     def _sqlite_begin_immediate(conn):
-                        if conn.get_execution_options().get("read_only", False):
+                        opts = conn.get_execution_options()
+                        if opts.get("read_only", False):
                             conn.exec_driver_sql("BEGIN DEFERRED")
                             return
-                        if conn.get_execution_options().get("immediate_write", False):
+                        if opts.get("immediate_write", False):
                             conn.exec_driver_sql("BEGIN IMMEDIATE")
                             return
-                        # Default all read-write sessions to BEGIN IMMEDIATE to eliminate lock escalation deadlocks
-                        conn.exec_driver_sql("BEGIN IMMEDIATE")
+                        # Read-only / unmarked sessions stay DEFERRED; explicit write sessions opt into BEGIN IMMEDIATE
+                        conn.exec_driver_sql("BEGIN DEFERRED")
 
                 _engine_loop = current_loop
                 engine = new_engine
@@ -444,12 +445,13 @@ def _get_write_lock() -> asyncio.Lock:
 
 @asynccontextmanager
 async def get_session(
-    read_only: bool = False, immediate_write: Optional[bool] = None
+    read_only: bool = True, immediate_write: Optional[bool] = None
 ) -> AsyncGenerator[AsyncSession, None]:
-    """Yield an async session as an asynchronous context manager (optimistic / non-blocking).
+    """Yield an async session as an asynchronous context manager.
 
     Args:
-        read_only: If True, executes under SQLite BEGIN DEFERRED to prevent writer starvation.
+        read_only: If True (default), executes under SQLite BEGIN DEFERRED so readers do not
+            block concurrent writers or readers with a global write lock.
         immediate_write: If True, executes under SQLite BEGIN IMMEDIATE to eliminate deadlocks.
     """
     if immediate_write is not None:
@@ -501,7 +503,7 @@ async def get_write_session() -> AsyncGenerator[AsyncSession, None]:
 
     if is_sqlite:
         async with _get_write_lock():
-            async with get_session() as session:
+            async with get_session(immediate_write=True) as session:
                 try:
                     yield session
                     await session.commit()
@@ -512,7 +514,7 @@ async def get_write_session() -> AsyncGenerator[AsyncSession, None]:
                         pass
                     raise
     else:
-        async with get_session() as session:
+        async with get_session(immediate_write=True) as session:
             try:
                 yield session
                 await session.commit()

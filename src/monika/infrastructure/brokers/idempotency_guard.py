@@ -406,22 +406,8 @@ class IdempotencyGuard:
                                     if cand_t:
                                         matched_ticket = int(cand_t)
                                         break
-                        if not matched_ticket and not rec_nonce:
-                            sym_target = rec.symbol.upper()
-                            dir_target = rec.direction.upper()
-                            for p in open_positions or []:
-                                p_sym = str(p.get("symbol", "")).upper()
-                                p_dir = str(
-                                    p.get("direction")
-                                    or ("BUY" if p.get("type") == 0 else "SELL" if p.get("type") == 1 else "")
-                                ).upper()
-                                if p_sym == sym_target and p_dir == dir_target:
-                                    p_ts = float(p.get("time", p.get("time_setup", 0)) or 0.0)
-                                    if p_ts > 0.0 and abs(p_ts - rec.created_at) <= 120.0:
-                                        cand_t = p.get("ticket")
-                                        if cand_t:
-                                            matched_ticket = int(cand_t)
-                                            break
+                        # Fail closed when neither broker ticket nor >=8-char correlation nonce matches:
+                        # never fall back to fuzzy symbol+direction+120s timestamp matching.
                     if matched_ticket:
                         rec.state = IdempotencyState.COMPLETED
                         rec.ticket = matched_ticket

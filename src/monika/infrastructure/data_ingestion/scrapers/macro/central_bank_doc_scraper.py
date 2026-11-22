@@ -311,6 +311,14 @@ class CentralBankDocScraper:
         if target_link.startswith("/"):
             target_link = "https://www.ecb.europa.eu" + target_link
 
+        from monika.core.security.ssrf_guard import async_validate_request_url
+
+        try:
+            target_link = await async_validate_request_url(target_link)
+        except ValueError as ssrf_err:
+            logger.warning(f"Blocked unsafe ECB document URL {target_link!r}: {ssrf_err}")
+            return None
+
         doc_html = await fetch_with_retry(
             target_link,
             headers=headers,

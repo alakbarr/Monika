@@ -2991,6 +2991,7 @@ Monika/
 │   │   ├── test_priced_in_normalization.py
 │   │   ├── test_property_sizing_hypothesis.py
 │   │   ├── test_quant_scorecard_gate.py
+│   │   ├── test_r13_safety_invariants.py
 │   │   ├── test_risk_gate.py
 │   │   ├── test_risk_gate_35_fail_closed.py
 │   │   ├── test_risk_gate_expectancy.py
@@ -3603,4 +3604,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 341 | **Total Tracked Files**: 3232
+**Total Tracked Directories**: 341 | **Total Tracked Files**: 3233

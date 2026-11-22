@@ -167,6 +167,8 @@ class TypeSafeProvider(BaseLLMClient):
             "state": str(state) if not isinstance(state, (str, dict, list)) else state,
             "questions": normalized_q,
         }
+        if not (self.api_key and str(self.api_key).strip()):
+            raise ValueError("TypeSafeProvider missing API key; failing closed before outbound request.")
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",

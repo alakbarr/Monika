@@ -15,8 +15,8 @@ class FailoverReason(str, Enum):
     AUTH_PERMANENT = "auth_permanent"
     AUTH_ERROR = "auth_error"
     BILLING = "billing"
-    BILLING_EXHAUSTED = "billing"
-    BILLING_EXHAUSTION = "billing"
+    BILLING_EXHAUSTED = "billing_exhausted"
+    BILLING_EXHAUSTION = "billing_exhaustion"
     BILLING_UNVERIFIED = "billing_unverified"
     HARD_QUOTA_EXHAUSTED = "hard_quota_exhausted"
     RATE_LIMIT_API = "rate_limit_api"
@@ -42,12 +42,12 @@ class FailoverReason(str, Enum):
 
     # Model & Network Availability
     OVERLOADED = "overloaded"
-    MODEL_OVERLOADED = "overloaded"
+    MODEL_OVERLOADED = "model_overloaded"
     MODEL_NOT_FOUND = "model_not_found"
     MODEL_UNAVAILABLE = "unavailable"
     INVALID_REQUEST = "invalid_request"
     TIMEOUT = "timeout"
-    NETWORK_TIMEOUT = "timeout"
+    NETWORK_TIMEOUT = "network_timeout"
     NETWORK_CONNECTION = "connection"
     CONNECTION_LOST = "connection_lost"
     SSL_CERT_VERIFICATION = "ssl_cert_verification"
@@ -109,6 +109,7 @@ class FailoverReason(str, Enum):
             FailoverReason.RATE_LIMIT,
             FailoverReason.TRANSIENT_RATE_LIMIT,
             FailoverReason.UPSTREAM_RATE_LIMIT,
+            FailoverReason.OVERLOADED,
             FailoverReason.MODEL_OVERLOADED,
             FailoverReason.UPSTREAM_BLOCKED,
             FailoverReason.MODEL_ENTITLEMENT,
@@ -138,7 +139,12 @@ class FailoverReason(str, Enum):
 
     @property
     def is_hard_quota_exhausted(self) -> bool:
-        return self in (FailoverReason.HARD_QUOTA_EXHAUSTED, FailoverReason.BILLING_EXHAUSTED)
+        return self in (
+            FailoverReason.HARD_QUOTA_EXHAUSTED,
+            FailoverReason.BILLING,
+            FailoverReason.BILLING_EXHAUSTED,
+            FailoverReason.BILLING_EXHAUSTION,
+        )
 
     @property
     def backoff_seconds(self) -> float:
@@ -167,6 +173,7 @@ class FailoverReason(str, Enum):
             FailoverReason.AUTH_ERROR: 0.0,
             FailoverReason.BILLING: 0.0,
             FailoverReason.BILLING_EXHAUSTED: 0.0,
+            FailoverReason.BILLING_EXHAUSTION: 0.0,
             FailoverReason.BILLING_UNVERIFIED: 0.0,
             FailoverReason.HARD_QUOTA_EXHAUSTED: 0.0,
             FailoverReason.MODEL_NOT_FOUND: 0.0,
@@ -236,6 +243,7 @@ class FailoverReason(str, Enum):
             FailoverReason.AUTH: 0,
             FailoverReason.BILLING: 0,
             FailoverReason.BILLING_EXHAUSTED: 0,
+            FailoverReason.BILLING_EXHAUSTION: 0,
             FailoverReason.BILLING_UNVERIFIED: 0,
             FailoverReason.HARD_QUOTA_EXHAUSTED: 0,
             FailoverReason.MODEL_NOT_FOUND: 0,

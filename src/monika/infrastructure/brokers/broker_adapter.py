@@ -757,12 +757,30 @@ class SimulatedBrokerAdapter(BrokerAdapter):
                 "error": err_msg,
             }
 
-        # Partial fill check if requested
+        # Partial fill check if requested (strictly quantize volume DOWN per instrument step/min_lot)
         partial_ratio = float(kwargs.get("partial_fill_ratio", 1.0))
         partial_ratio = max(0.01, min(1.0, partial_ratio))
-        executed_volume = round(order.requested_volume * partial_ratio, 2)
-        if executed_volume <= 0:
-            executed_volume = order.requested_volume
+        from monika.domain.risk.instruments import get_instrument_spec
+        from monika.domain.risk.position_math import quantize_volume_down
+
+        spec = get_instrument_spec(symbol)
+        step = float(getattr(spec, "lot_step", 0.01) or 0.01) if spec is not None else 0.01
+        min_vol = float(getattr(spec, "min_lot", 0.01) or 0.01) if spec is not None else 0.01
+        raw_partial = float(order.requested_volume) * partial_ratio
+        if raw_partial < min_vol:
+            executed_volume = quantize_volume_down(
+                float(order.requested_volume),
+                step=step,
+                min_vol=min_vol,
+                max_vol=float(order.requested_volume),
+            )
+        else:
+            executed_volume = quantize_volume_down(
+                raw_partial,
+                step=step,
+                min_vol=min_vol,
+                max_vol=float(order.requested_volume),
+            )
 
         is_partial = executed_volume < order.requested_volume
         status = "partially_filled" if is_partial else "filled"

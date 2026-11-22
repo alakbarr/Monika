@@ -46,6 +46,7 @@ class FearGreedFetcher:
                 return {
                     "error": "No VIXData available for simulated Fear & Greed computation",
                     "status": "unavailable",
+                    "is_synthetic": True,
                 }
             vix_val = float(vix_row.close)
             val = int(max(10, min(90, 100 - (vix_val * 2.5))))
@@ -70,6 +71,8 @@ class FearGreedFetcher:
                 ],
                 "interpretation": self._interpret(val),
                 "fetched_at": now_dt.isoformat(),
+                "is_synthetic": True,
+                "source": "synthetic_vix_proxy",
             }
             return result
 

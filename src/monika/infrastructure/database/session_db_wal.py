@@ -380,6 +380,43 @@ class SessionDbWal:
             )
             return cursor.lastrowid or 0
 
+    def insert_message_after(
+        self,
+        session_id: str,
+        after_row_id: int,
+        role: str,
+        content: str,
+        turn_ordinal: int,
+        carrier_marker: Optional[str] = None,
+        active: int = 1,
+    ) -> int:
+        """Insert a message immediately after `after_row_id` in canonical (turn_ordinal, row_id) order."""
+        self.touch_session(session_id)
+        conn = self.get_connection()
+        now = time.time()
+        with conn:
+            rows = conn.execute(
+                "SELECT row_id FROM session_messages WHERE row_id > ? ORDER BY row_id DESC;",
+                (after_row_id,),
+            ).fetchall()
+            for row in rows:
+                old_id = int(row[0])
+                conn.execute(
+                    "UPDATE session_messages SET row_id = ? WHERE row_id = ?;",
+                    (old_id + 1, old_id),
+                )
+            target_row_id = after_row_id + 1
+            conn.execute(
+                """
+                INSERT INTO session_messages (
+                    row_id, session_id, role, content, carrier_marker, created_at, turn_ordinal, active
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+                (target_row_id, session_id, role, content, carrier_marker, now, turn_ordinal, active),
+            )
+            return target_row_id
+
     def record_tool_execution(
         self,
         session_id: str,

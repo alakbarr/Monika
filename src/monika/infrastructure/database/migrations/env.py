@@ -31,7 +31,6 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 
 custom_url = config.attributes.get("sqlalchemy_url") or config.get_main_option("custom_sqlalchemy_url")
 test_db_url = os.getenv("TEST_DATABASE_URL")
-_PLACEHOLDER_INI_URL = "sqlite+aiosqlite:///data/monika.db"
 
 if custom_url:
     url = custom_url
@@ -42,8 +41,8 @@ else:
         load_dotenv()
         load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
         load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))
-    configured_url = config.get_main_option("sqlalchemy.url") or ""
-    if configured_url and configured_url != _PLACEHOLDER_INI_URL:
+    configured_url = (config.get_main_option("sqlalchemy.url") or "").strip()
+    if configured_url:
         url = configured_url
     else:
         from monika.infrastructure.database.db import resolve_effective_database_url

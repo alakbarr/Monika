@@ -153,13 +153,22 @@ def resolve_slot_provider_if_usable(
 
         cred_pool = get_credential_pool()
         if cred_pool:
-            try:
-                avail = cred_pool.is_model_available(model, provider=provider)
-            except TypeError:
-                avail = cred_pool.is_model_available(model)
-            if not avail:
-                logger.info(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — in CredentialPool model cooldown")
+            total_prov_keys = cred_pool.total_keys(provider) if hasattr(cred_pool, "total_keys") else 0
+            keyless_cds = getattr(cred_pool, "_keyless_model_cooldowns", {})
+            keyless_until = float(keyless_cds.get((provider.lower(), model), 0.0) or 0.0)
+            if keyless_until > time.time():
+                logger.info(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — in keyless cooldown")
                 return None, None
+            if total_prov_keys > 0:
+                try:
+                    avail = cred_pool.is_model_available(model, provider=provider)
+                except TypeError:
+                    avail = cred_pool.is_model_available(model)
+                if not avail:
+                    logger.info(
+                        f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — in CredentialPool model cooldown"
+                    )
+                    return None, None
             if (
                 provider.lower()
                 in {"openai", "anthropic", "gemini", "deepseek", "groq", "openrouter", "zai", "typesafe"}
@@ -190,7 +199,7 @@ def resolve_slot_provider_if_usable(
             est_in = min(4096, wrapper.max_tokens // 2)
             est_out = min(2048, wrapper.max_tokens // 4)
             est_cost = (est_in / 1_000_000.0) * p.input + (est_out / 1_000_000.0) * p.output
-            if est_cost > (wrapper.max_cost_per_call * 1.5):
+            if est_cost > wrapper.max_cost_per_call:
                 skip_msg = (
                     f"Slot '{slot_name}' model '{model}' baseline cost "
                     f"(${est_cost:.4f}) exceeds max_cost_per_call (${wrapper.max_cost_per_call:.4f})."

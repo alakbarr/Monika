@@ -181,7 +181,7 @@ class OpenRouterRateLimiter:
         quota = DEFAULT_FREE_QUOTA_PER_KEY if is_free else DEFAULT_PAID_QUOTA_PER_KEY
         max_rpm = quota.get("rpm", 20 if is_free else 100)
         max_rpd = quota.get("rpd", 200 if is_free else 10000)
-        today = time.strftime("%Y-%m-%d")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         now = time.time()
         key_tuple = (model, self._resolve_key_id(api_key))
 
@@ -222,7 +222,7 @@ class OpenRouterRateLimiter:
         self._ensure_loaded()
         is_free = is_free_tier_model(model)
         quota = DEFAULT_FREE_QUOTA_PER_KEY if is_free else DEFAULT_PAID_QUOTA_PER_KEY
-        today = time.strftime("%Y-%m-%d")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         key_tuple = (model, self._resolve_key_id(api_key))
         async with self._get_lock():
             if key_tuple in self._cooldowns and time.time() < self._cooldowns[key_tuple]:
@@ -235,7 +235,7 @@ class OpenRouterRateLimiter:
         self._ensure_loaded()
         is_free = is_free_tier_model(model)
         quota = DEFAULT_FREE_QUOTA_PER_KEY if is_free else DEFAULT_PAID_QUOTA_PER_KEY
-        today = time.strftime("%Y-%m-%d")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         key_tuple = (model, self._resolve_key_id(api_key))
         count = 0
         if self._daily_counts.get(key_tuple, {}).get("date") == today:

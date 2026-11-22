@@ -54,13 +54,12 @@ class BondYieldFetcher:
     dan FRED API sebagai fallback benchmark OECD.
     """
 
-    _last_ecb_fetch_ts: float = 0.0
-
     def __init__(self, session: AsyncSession, fred_api_key: Optional[str] = None):
         self.session = session
         self.fred_api_key = fred_api_key or os.getenv("FRED_API_KEY", "")
         self._session_lock = asyncio.Lock()
         self._last_ecb_counts: dict[str, int] = {}
+        self._last_ecb_fetch_ts: float = 0.0
 
     async def fetch(self, period: str = "15d", cache_ttl_sec: float = 0.0) -> dict[str, int]:
         """
@@ -81,11 +80,11 @@ class BondYieldFetcher:
         try:
             async with asyncio.timeout(35.0):
                 # 1. Fetch DE_10Y & DE_2Y via ECB Data Portal API (Unified single SDMX query)
-                now_ts = time.time()
+                now_ts = time.monotonic()
                 ecb_cached = (
                     cache_ttl_sec > 0.0
-                    and BondYieldFetcher._last_ecb_fetch_ts > 0.0
-                    and (now_ts - BondYieldFetcher._last_ecb_fetch_ts) < cache_ttl_sec
+                    and self._last_ecb_fetch_ts > 0.0
+                    and (now_ts - self._last_ecb_fetch_ts) < cache_ttl_sec
                 )
                 if ecb_cached:
                     logger.debug(
@@ -101,7 +100,7 @@ class BondYieldFetcher:
                                 counts = getattr(self, "_last_ecb_counts", {})
                                 results["DE_10Y"] = counts.get("DE_10Y", max(1, ecb_res))
                                 results["DE_2Y"] = counts.get("DE_2Y", max(1, ecb_res))
-                                BondYieldFetcher._last_ecb_fetch_ts = now_ts
+                                self._last_ecb_fetch_ts = now_ts
                                 if ecb_res > 0:
                                     logger.info(f"Saved {ecb_res} Euro Area AAA yield records from ECB Data Portal API")
                             else:

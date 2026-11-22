@@ -256,7 +256,7 @@ def show_auth_status() -> int:
     codex_cli = read_codex_cli_credentials()
     if codex_rec and codex_rec.get("access_token"):
         exp_ts = get_token_expiry_timestamp(codex_rec)
-        if is_token_expiring(codex_rec):
+        if is_token_expiring(codex_rec, fail_closed=True):
             cx_status = f"[{YELLOW}]EXPIRING / REFRESHABLE[/]"
         else:
             cx_status = f"[{GREEN}]ACTIVE (Codex OAuth)[/]"

@@ -157,15 +157,20 @@ class GeminiRateLimiter:
                 for cfg in cfgs:
                     parts = cfg.key.split("_")
                     if len(parts) >= 4:
-                        raw_model = "_".join(parts[2:-1])
+                        # Format: gemini_quota_{canon}_{today} or gemini_quota_{canon}_{key_id}_{today}
+                        if len(parts) >= 5 and len(parts[-2]) == 12 and all(c in "0123456789abcdef" for c in parts[-2]):
+                            raw_model = "_".join(parts[2:-2])
+                            key_id = parts[-2]
+                        else:
+                            raw_model = "_".join(parts[2:-1])
+                            key_id = "default"
                         canon_model = canonical_gemini_model_name(raw_model)
                         try:
                             count = int(cfg.value) if cfg.value else 0
                         except ValueError:
                             count = 0
-                        key_tuple = (canon_model, "default")
+                        key_tuple = (canon_model, key_id)
                         cls._daily_counts[key_tuple] = {"date": today, "count": count}
-                        cls._daily_counts[canon_model] = {"date": today, "count": count}
                 cls._initialized = True
             except Exception as e:
                 cls._initialized = True
@@ -178,9 +183,9 @@ class GeminiRateLimiter:
         try:
             today = get_today_pt()
             canon = canonical_gemini_model_name(model)
-            key = f"gemini_quota_{canon}_{today}"
+            key = f"gemini_quota_{canon}_{key_id}_{today}"
             key_tuple = (canon, key_id)
-            count = self._daily_counts.get(key_tuple, self._daily_counts.get(canon, {})).get("count", 0)
+            count = self._daily_counts.get(key_tuple, {}).get("count", 0)
 
             from monika.infrastructure.database.models import SystemConfig
 
@@ -226,7 +231,6 @@ class GeminiRateLimiter:
 
                 window.append(now)
                 self._daily_counts[key_tuple]["count"] = current + 1
-                self._daily_counts[canon] = {"date": today, "count": self._daily_counts[key_tuple]["count"]}
                 acquired = True
 
         # Persist periodically with strong task reference
@@ -242,8 +246,9 @@ class GeminiRateLimiter:
         try:
             from monika.infrastructure.database.db import get_session as _gs
 
-            async with _gs() as persist_session:
-                key = f"gemini_quota_{canon_model}_{today}"
+            async with _gs(immediate_write=True) as persist_session:
+                key_id = key_tuple[1] if isinstance(key_tuple, tuple) and len(key_tuple) >= 2 else "default"
+                key = f"gemini_quota_{canon_model}_{key_id}_{today}"
                 count = self._daily_counts.get(key_tuple, {}).get("count", 0)
                 from monika.infrastructure.database.models import SystemConfig as _SC
 
@@ -264,9 +269,8 @@ class GeminiRateLimiter:
         cfg = get_quota_for_model(canon)
         max_rpd = cfg.get("rpd", 0)
         async with _get_quota_lock():
-            current = self._daily_counts.get(key_tuple, self._daily_counts.get(canon, {})).get("count", 0)
-            if self._daily_counts.get(key_tuple, {}).get("date") != today:
-                current = 0
+            entry = self._daily_counts.get(key_tuple, {})
+            current = entry.get("count", 0) if entry.get("date") == today else 0
             return current < max_rpd
 
     async def consume_quota(self, model: str, api_key: Optional[str] = None) -> bool:
@@ -285,16 +289,15 @@ class GeminiRateLimiter:
         cfg = get_quota_for_model(model)
         max_rpd = cfg.get("rpd", 0)
 
-        # Aggregate counts for category queries from dashboard / scheduler
+        # Aggregate counts over (canon_model, key_id) tuple entries only (avoid mirror double-counting)
         total_used = 0
         is_category_query = q in ("flash", "flash_lite", "flash-lite")
 
         if is_category_query:
             for k, val in list(self._daily_counts.items()):
-                if not isinstance(val, dict) or val.get("date") != today:
+                if not isinstance(k, tuple) or not isinstance(val, dict) or val.get("date") != today:
                     continue
-                # Extract model string from key (tuple or string)
-                m_str = (k[0] if isinstance(k, tuple) else str(k)).lower()
+                m_str = str(k[0]).lower()
                 c_count = val.get("count", 0)
                 if q in ("flash_lite", "flash-lite"):
                     if "lite" in m_str:
@@ -305,14 +308,10 @@ class GeminiRateLimiter:
             current = total_used
         else:
             canon = canonical_gemini_model_name(model)
-            current = self._daily_counts.get(canon, {}).get("count", 0)
-            if not current:
-                # Sum over all keys for this canonical model
-                for k, val in list(self._daily_counts.items()):
-                    if isinstance(k, tuple) and k[0] == canon and val.get("date") == today:
-                        current += val.get("count", 0)
-            if self._daily_counts.get(canon, {}).get("date") != today and current == 0:
-                current = 0
+            current = 0
+            for k, val in list(self._daily_counts.items()):
+                if isinstance(k, tuple) and k[0] == canon and isinstance(val, dict) and val.get("date") == today:
+                    current += val.get("count", 0)
 
         return {
             "tier": model,

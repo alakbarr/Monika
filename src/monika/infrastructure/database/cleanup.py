@@ -414,8 +414,11 @@ async def run_post_cleanup_maintenance(engine: Optional[AsyncEngine] = None, for
                     from monika.core.validation.market_calendar import is_forex_market_closed
 
                     now_utc = clock.now()
-                    market_closed = is_forex_market_closed(now_utc)
-                except Exception:
+                    market_closed = bool(is_forex_market_closed(now_utc))
+                except Exception as cal_err:
+                    logger.warning(
+                        f"[DBMaintenance] Market calendar check failed (fail-closed; assuming markets OPEN): {cal_err}"
+                    )
                     market_closed = False
 
                 from monika.infrastructure.database.db import is_running_under_test_suite

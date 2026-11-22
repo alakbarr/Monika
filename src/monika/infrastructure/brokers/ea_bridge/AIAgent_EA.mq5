@@ -54,6 +54,9 @@ int OnInit()
     // Write initial EA heartbeat
     WriteEAHeartbeat();
 
+    // Initial chart object snapshot (chart updates handled by OnChartEvent outside safety watchdog)
+    ExportActiveChartObjects();
+
     // Set timer for periodic checks
     EventSetTimer(CHECK_INTERVAL_SECONDS);
     return(INIT_SUCCEEDED);
@@ -69,7 +72,7 @@ void OnDeinit(const int reason)
 }
 
 //+------------------------------------------------------------------+
-//| Timer event — primary execution loop for heartbeat & checks       |
+//| Timer event — primary safety loop (heartbeat & SL guardian only)  |
 //+------------------------------------------------------------------+
 void OnTimer()
 {
@@ -89,9 +92,18 @@ void OnTimer()
     {
         EnforceSLOnAIPositions();
     }
+}
 
-    // Export user-drawn chart objects for AI assistant (Q151)
-    ExportActiveChartObjects();
+//+------------------------------------------------------------------+
+//| Chart event — reactive chart object export outside watchdog timer |
+//+------------------------------------------------------------------+
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+{
+    if(id == CHARTEVENT_OBJECT_CREATE || id == CHARTEVENT_OBJECT_CHANGE ||
+       id == CHARTEVENT_OBJECT_DELETE || id == CHARTEVENT_CHART_CHANGE)
+    {
+        ExportActiveChartObjects();
+    }
 }
 
 //+------------------------------------------------------------------+
@@ -429,7 +441,17 @@ void EnforceSLOnAIPositions()
             req.comment      = "GuardianClose";
             req.magic        = AI_MAGIC_NUMBER;
 
-            if(!OrderSend(req, res) || (res.retcode != TRADE_RETCODE_DONE && res.retcode != 10009))
+            if(!OrderSend(req, res))
+            {
+                Print("[AIAgent EA] FAILED to guardian close ticket=", ticket,
+                      " retcode=", res.retcode);
+            }
+            else if(res.retcode == 10010)
+            {
+                Print("[AIAgent EA] Partial guardian close (10010) for ticket=", ticket,
+                      " sym=", sym, " remaining vol=", res.volume, " — retrying remaining next tick.");
+            }
+            else if(res.retcode != TRADE_RETCODE_DONE && res.retcode != 10009)
             {
                 Print("[AIAgent EA] FAILED to emergency close ticket=", ticket,
                       " retcode=", res.retcode);

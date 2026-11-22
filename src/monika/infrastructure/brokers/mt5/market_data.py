@@ -653,7 +653,26 @@ class MT5MarketDataMixin(MT5MixinBase):
                 }
             notional = float(lot) * contract * float(price)
             if is_equity_cfd_symbol(clean_sym):
-                margin = round(notional * 0.20, 2)
+                trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+                raw_rate = trading_cfg.get("equity_cfd_margin_rate")
+                raw_eq_lev = trading_cfg.get("equity_cfd_leverage")
+                if raw_rate is not None and float(raw_rate) > 0.0:
+                    margin = round(notional * float(raw_rate), 2)
+                elif raw_eq_lev is not None and float(raw_eq_lev) >= 1.0:
+                    margin = round(notional / float(raw_eq_lev), 2)
+                else:
+                    logger.warning(
+                        f"[{clean_sym}] Equity CFD margin calculation failed-closed: MT5 order_calc_margin unavailable and no explicit margin_rate configured"
+                    )
+                    return {
+                        "symbol": clean_sym,
+                        "lot_size": lot,
+                        "action": action.upper(),
+                        "price": price,
+                        "required_margin_usd": None,
+                        "currency": "USD",
+                        "error": f"Live MT5 margin calculation unavailable for equity CFD {clean_sym}",
+                    }
             else:
                 leverage = float(self.settings.get("trading", {}).get("default_leverage", 100.0))
                 margin = round(notional / max(leverage, 1.0), 2)

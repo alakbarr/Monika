@@ -209,21 +209,18 @@ class DXYFetcher:
             all_dates = [c[0] for c in candidates]
             existing_res = await self.session.execute(select(DXYData.date).where(DXYData.date.in_(all_dates)))
             existing_dates = set()
-            try:
-                if hasattr(existing_res, "scalars"):
-                    sc = existing_res.scalars()
-                    vals = sc.all() if hasattr(sc, "all") else []
-                    if isinstance(vals, (list, tuple, set)):
-                        for d in vals:
-                            if d is not None and isinstance(d, datetime):
-                                dt = (
-                                    d.astimezone(timezone.utc)
-                                    if getattr(d, "tzinfo", None)
-                                    else d.replace(tzinfo=timezone.utc)
-                                )
-                                existing_dates.add(dt)
-            except Exception:
-                existing_dates = set()
+            if hasattr(existing_res, "scalars"):
+                sc = existing_res.scalars()
+                vals = sc.all() if hasattr(sc, "all") else []
+                if isinstance(vals, (list, tuple, set)):
+                    for d in vals:
+                        if d is not None and isinstance(d, datetime):
+                            dt = (
+                                d.astimezone(timezone.utc)
+                                if getattr(d, "tzinfo", None)
+                                else d.replace(tzinfo=timezone.utc)
+                            )
+                            existing_dates.add(dt)
 
             for record_dt, close_val in candidates:
                 norm_dt = (

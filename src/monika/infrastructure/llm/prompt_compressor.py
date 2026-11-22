@@ -7,6 +7,7 @@ Token estimation: ~4 chars per token (industry standard).
 
 import json
 import logging
+import math
 from typing import Any, Dict, List, Optional, Union
 
 logger = logging.getLogger("TradingAgent.PromptCompressor")
@@ -585,10 +586,11 @@ ContextCompressor = PromptBundleCompressor
 
 
 def _safe_float(val: Any, default: Optional[float] = None) -> Optional[float]:
-    if val is None:
+    if val is None or isinstance(val, bool):
         return default
     try:
-        return float(val)
+        num = float(val)
+        return num if math.isfinite(num) else default
     except TypeError, ValueError:
         return default
 
@@ -646,10 +648,10 @@ def lfsp_condense_ohlcv(
         valid_bars[-1].get("close") if valid_bars[-1].get("close") is not None else valid_bars[-1].get("c")
     )
 
-    period_high = round(raw_high, 5) if raw_high is not None else None
-    period_low = round(raw_low, 5) if raw_low is not None else None
-    period_open = round(raw_open, 5) if raw_open is not None else None
-    period_close = round(raw_close, 5) if raw_close is not None else None
+    period_high = round(float(raw_high), 5) if raw_high is not None else None
+    period_low = round(float(raw_low), 5) if raw_low is not None else None
+    period_open = round(float(raw_open), 5) if raw_open is not None else None
+    period_close = round(float(raw_close), 5) if raw_close is not None else None
 
     high_time = next(
         (

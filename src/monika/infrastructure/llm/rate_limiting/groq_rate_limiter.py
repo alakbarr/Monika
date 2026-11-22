@@ -158,7 +158,7 @@ class GroqRateLimiter:
         quota = GROQ_QUOTA_PER_KEY.get(model, DEFAULT_QUOTA_PER_KEY)
         max_rpm = quota.get("rpm", 30)
         max_rpd = quota.get("rpd", 250)
-        today = time.strftime("%Y-%m-%d")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         now = time.time()
         key_tuple = (model, self._resolve_key_id(api_key))
 
@@ -196,7 +196,7 @@ class GroqRateLimiter:
     async def check_quota(self, model: str, api_key: Optional[str] = None) -> bool:
         self._ensure_loaded()
         quota = GROQ_QUOTA_PER_KEY.get(model, DEFAULT_QUOTA_PER_KEY)
-        today = time.strftime("%Y-%m-%d")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         key_tuple = (model, self._resolve_key_id(api_key))
         async with self._get_lock():
             if key_tuple in self._cooldowns and time.time() < self._cooldowns[key_tuple]:
@@ -208,7 +208,7 @@ class GroqRateLimiter:
     async def get_usage(self, model: str, api_key: Optional[str] = None) -> dict:
         self._ensure_loaded()
         quota = GROQ_QUOTA_PER_KEY.get(model, DEFAULT_QUOTA_PER_KEY)
-        today = time.strftime("%Y-%m-%d")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         key_tuple = (model, self._resolve_key_id(api_key))
         count = 0
         if self._daily_counts.get(key_tuple, {}).get("date") == today:

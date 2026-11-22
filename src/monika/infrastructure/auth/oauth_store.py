@@ -430,7 +430,7 @@ def is_token_expiring(
     token_data: dict[str, Any],
     skew_seconds: int = 120,
     *,
-    fail_closed: bool = False,
+    fail_closed: bool = True,
 ) -> bool:
     """
     Check if the token is already expired or expiring within `skew_seconds`.

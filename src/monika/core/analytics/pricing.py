@@ -528,8 +528,15 @@ def is_paid_model(
     if prov == "gemini":
         if clean_name.startswith(("vertex/", "google/")):
             return True
-        # Direct Gemini AI Studio defaults to free tier unless is_direct_free_tier is explicitly False
-        return False
+        if str(inferred_plan or "").strip().lower() == "paid":
+            return True
+        bare_gemini = clean_name.split(":", 1)[-1].split("/", 1)[-1]
+        # Only direct Gemini AI Studio Flash/Gemma/Hydrogen tiers have a free tier; Pro/Argon/Ultra/unknown fail closed as paid
+        if any(tok in bare_gemini for tok in ("flash", "gemma", "hydrogen", "learnlm")) and not any(
+            paid_tok in bare_gemini for paid_tok in ("pro", "ultra", "argon")
+        ):
+            return False
+        return True
 
     # 4. Standard Paid Models check via price catalog
     p = get_price(clean_name)

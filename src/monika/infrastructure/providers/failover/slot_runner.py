@@ -194,7 +194,12 @@ async def handle_slot_exception(
     )
     failure_scope = scope_for_failover_reason(reason)
     if failure_scope is not None:
-        is_billing_only = reason in (FailoverReason.BILLING_EXHAUSTED, FailoverReason.HARD_QUOTA_EXHAUSTED)
+        is_billing_only = reason in (
+            FailoverReason.BILLING,
+            FailoverReason.BILLING_EXHAUSTED,
+            FailoverReason.BILLING_EXHAUSTION,
+            FailoverReason.HARD_QUOTA_EXHAUSTED,
+        )
         wrapper._candidate_skipper.record_failure(
             wrapper._identity_for_slot(provider, model, client),
             failure_scope,
@@ -202,7 +207,9 @@ async def handle_slot_exception(
         )
     if reason in (
         FailoverReason.AUTH_PERMANENT,
+        FailoverReason.BILLING,
         FailoverReason.BILLING_EXHAUSTED,
+        FailoverReason.BILLING_EXHAUSTION,
         FailoverReason.HARD_QUOTA_EXHAUSTED,
         FailoverReason.MODEL_ENTITLEMENT,
         FailoverReason.MODEL_NOT_FOUND,

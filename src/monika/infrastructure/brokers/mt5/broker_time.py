@@ -106,32 +106,57 @@ class BrokerTimeResolver:
         offset_hours = configured_hours
         offset_sec = int(offset_hours * 3600)
 
-        # Verify against live MT5 tick if extension is available and connected
+        # Verify against live MT5 tick on dedicated MT5Worker STA thread if connected
         live_verified = False
         try:
-            import MetaTrader5 as mt5_mod
+            import threading
 
-            symbols_to_check = ["BTCUSD", "ETHUSD", "EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]
+            def _probe_live_ticks_sync() -> list[tuple[str, float]]:
+                import MetaTrader5 as mt5_mod
+
+                results: list[tuple[str, float]] = []
+                for sym in ("BTCUSD", "ETHUSD", "EURUSD", "GBPUSD", "USDJPY", "XAUUSD"):
+                    tick = mt5_mod.symbol_info_tick(sym)
+                    tick_time = getattr(tick, "time", 0) if tick is not None else 0
+                    if isinstance(tick_time, (int, float)) and not isinstance(tick_time, bool) and tick_time > 0:
+                        results.append((sym, float(tick_time)))
+                return results
+
+            ticks: list[tuple[str, float]]
+            in_worker = threading.current_thread().name.startswith("MT5Worker")
+            client_inst: Any = None
+            if not in_worker:
+                try:
+                    from .client import MT5Client
+
+                    cand = getattr(MT5Client, "_instance", None)
+                    if cand is not None and getattr(cand, "_connected", False) and getattr(cand, "_executor", None):
+                        client_inst = cand
+                except Exception:
+                    client_inst = None
+
+            if client_inst is not None:
+                ticks = client_inst._executor.submit(_probe_live_ticks_sync).result(timeout=5.0)
+            else:
+                ticks = _probe_live_ticks_sync()
+
             now_utc_ts = now.timestamp()
-            for s in symbols_to_check:
-                tick = mt5_mod.symbol_info_tick(s)
-                tick_time = getattr(tick, "time", 0) if tick is not None else 0
-                if isinstance(tick_time, (int, float)) and not isinstance(tick_time, bool) and tick_time > 0:
-                    diff_s = float(tick_time) - now_utc_ts
-                    live_offset_hours = round(diff_s / 3600.0)
-                    residual_s = abs(diff_s - (live_offset_hours * 3600))
-                    # Only validate against active ticks younger than 60s relative to their whole-hour broker offset
-                    if -14 <= live_offset_hours <= 14 and residual_s < 60:
-                        live_verified = True
-                        if abs(live_offset_hours - offset_hours) >= 1.0:
-                            logger.warning(
-                                f"[BrokerTimeResolver] Clock skew / DST shift detected! Configured offset "
-                                f"{offset_hours:+.1f}h differs from live tick ({live_offset_hours:+.1f}h, "
-                                f"symbol={s}, residual={residual_s:.1f}s). Auto-adjusting to {live_offset_hours:+.1f}h."
-                            )
-                            offset_hours = float(live_offset_hours)
-                            offset_sec = int(live_offset_hours * 3600)
-                        break
+            for s, tick_time in ticks:
+                diff_s = float(tick_time) - now_utc_ts
+                live_offset_hours = round(diff_s / 3600.0)
+                residual_s = abs(diff_s - (live_offset_hours * 3600))
+                # Only validate against active ticks younger than 60s relative to their whole-hour broker offset
+                if -14 <= live_offset_hours <= 14 and residual_s < 60:
+                    live_verified = True
+                    if abs(live_offset_hours - offset_hours) >= 1.0:
+                        logger.warning(
+                            f"[BrokerTimeResolver] Clock skew / DST shift detected! Configured offset "
+                            f"{offset_hours:+.1f}h differs from live tick ({live_offset_hours:+.1f}h, "
+                            f"symbol={s}, residual={residual_s:.1f}s). Auto-adjusting to {live_offset_hours:+.1f}h."
+                        )
+                        offset_hours = float(live_offset_hours)
+                        offset_sec = int(live_offset_hours * 3600)
+                    break
         except Exception as e:
             logger.debug(f"[BrokerTimeResolver] Live tick check skipped/failed: {e}")
 

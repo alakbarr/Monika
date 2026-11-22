@@ -293,7 +293,18 @@ class PendingActionManager:
                 if action.status in active_statuses:
                     unconfirmed.append(action)
             except Exception as exc:
-                logger.error("Failed reading pending action file %s: %s", p, exc)
+                logger.critical("Corrupt pending action file %s (failing closed as ambiguous): %s", p, exc)
+                corrupt_id = p.stem.replace("pending_action_", "", 1) or p.name
+                unconfirmed.append(
+                    PendingAction(
+                        client_order_id=corrupt_id,
+                        symbol="UNKNOWN",
+                        action="unknown",
+                        volume=0.0,
+                        status=PendingActionStatus.AMBIGUOUS_RECONCILE_REQUIRED,
+                        error_message=f"Corrupt pending action file {p.name}: {exc}",
+                    )
+                )
         return unconfirmed
 
     def has_ambiguous_actions(self) -> bool:

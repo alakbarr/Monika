@@ -138,6 +138,8 @@ class PositionRepository(PositionRepositoryPort):
         closed_at: Optional[datetime] = None,
     ) -> Optional[PositionEntity]:
         """Close an existing position by MT5 ticket and return domain entity."""
+        from monika.infrastructure.database.domain_models.numeric_sync import to_safe_decimal
+
         stmt = select(Position).where(Position.mt5_ticket == ticket, Position.status == "open")
         res = await self.session.execute(stmt)
         pos = res.scalar_one_or_none()
@@ -145,6 +147,7 @@ class PositionRepository(PositionRepositoryPort):
             return None
         pos.status = "closed"
         pos.pnl = pnl
+        pos.pnl_num = to_safe_decimal(pnl, 18, 4, "positions.pnl_num") if pnl is not None else None
         pos.closed_at = closed_at or datetime.now(timezone.utc)
         await self.session.flush()
         return PositionEntity.from_orm(pos)
@@ -156,12 +159,15 @@ class PositionRepository(PositionRepositoryPort):
         status: Optional[str] = None,
     ) -> Optional[PositionEntity]:
         """Update volume and optionally status of a position by MT5 ticket."""
+        from monika.infrastructure.database.domain_models.numeric_sync import to_safe_decimal
+
         stmt = select(Position).where(Position.mt5_ticket == ticket)
         res = await self.session.execute(stmt)
         pos = res.scalar_one_or_none()
         if not pos:
             return None
         pos.volume = volume
+        pos.volume_num = to_safe_decimal(volume, 12, 4, "positions.volume_num")
         if status:
             pos.status = status
         await self.session.flush()
@@ -174,6 +180,8 @@ class PositionRepository(PositionRepositoryPort):
         tp: Optional[float] = None,
     ) -> Optional[PositionEntity]:
         """Update SL and/or TP for an open position by MT5 ticket."""
+        from monika.infrastructure.database.domain_models.numeric_sync import to_safe_decimal
+
         stmt = select(Position).where(Position.mt5_ticket == ticket, Position.status == "open")
         res = await self.session.execute(stmt)
         pos = res.scalar_one_or_none()
@@ -181,8 +189,10 @@ class PositionRepository(PositionRepositoryPort):
             return None
         if sl is not None:
             pos.sl = sl
+            pos.sl_num = to_safe_decimal(sl, 18, 8, "positions.sl_num")
         if tp is not None:
             pos.tp = tp
+            pos.tp_num = to_safe_decimal(tp, 18, 8, "positions.tp_num")
         await self.session.flush()
         return PositionEntity.from_orm(pos)
 

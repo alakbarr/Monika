@@ -389,6 +389,11 @@ class NineRouterProvider(OpenAIProvider):
         """Pastikan 9Router aktif, atau otomatis spawn jika offline."""
         return try_auto_spawn_9router(host, port, wait_seconds)
 
+    @classmethod
+    async def async_ensure_running(cls, host: str = "127.0.0.1", port: int = 20128, wait_seconds: float = 3.0) -> bool:
+        """Async non-blocking check/auto-spawn for 9Router AI Gateway."""
+        return await async_try_auto_spawn_9router(host, port, wait_seconds)
+
 
 def is_9router_alive(host: str = "127.0.0.1", port: int = 20128, timeout: float = 1.0) -> bool:
     """Cek apakah 9Router gateway aktif dan merespon port TCP."""
@@ -401,14 +406,7 @@ def is_9router_alive(host: str = "127.0.0.1", port: int = 20128, timeout: float 
         return False
 
 
-def try_auto_spawn_9router(host: str = "127.0.0.1", port: int = 20128, wait_seconds: float = 3.0) -> bool:
-    """
-    Mencoba menyalakan 9Router AI Gateway secara otomatis di background
-    jika belum aktif. Mendukung binary `9router` atau `npx -y 9router`.
-    """
-    if is_9router_alive(host, port):
-        return True
-
+def _spawn_9router_process() -> bool:
     import shutil
     import subprocess
 
@@ -427,32 +425,47 @@ def try_auto_spawn_9router(host: str = "127.0.0.1", port: int = 20128, wait_seco
         logger.warning("[9Router] Gateway offline and neither '9router' nor 'npx' binary was found.")
         return False
 
-    try:
-        logger.info(f"[9Router] Starting 9Router AI Gateway automatically: {' '.join(cmd)}...")
-        if os.name == "nt":
-            CREATE_NEW_PROCESS_GROUP = 0x00000200
-            DETACHED_PROCESS = 0x00000008
-            subprocess.Popen(
-                cmd,
-                creationflags=CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL,
-                shell=False,
-            )
-        else:
-            subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
-                shell=False,
-            )
+    logger.info(f"[9Router] Starting 9Router AI Gateway automatically: {' '.join(cmd)}...")
+    if os.name == "nt":
+        CREATE_NEW_PROCESS_GROUP = 0x00000200
+        DETACHED_PROCESS = 0x00000008
+        subprocess.Popen(
+            cmd,
+            creationflags=CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            shell=False,
+        )
+    else:
+        subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+            shell=False,
+        )
+    return True
 
-        start_time = time.time()
-        while time.time() - start_time < wait_seconds:
-            time.sleep(0.3)
+
+def try_auto_spawn_9router(host: str = "127.0.0.1", port: int = 20128, wait_seconds: float = 3.0) -> bool:
+    """
+    Mencoba menyalakan 9Router AI Gateway secara otomatis di background
+    jika belum aktif. Mendukung binary `9router` atau `npx -y 9router`.
+    """
+    if is_9router_alive(host, port):
+        return True
+
+    import threading
+
+    try:
+        if not _spawn_9router_process():
+            return False
+        stop_wait = threading.Event()
+        start_time = time.monotonic()
+        while time.monotonic() - start_time < wait_seconds:
+            stop_wait.wait(0.3)
             if is_9router_alive(host, port):
                 logger.info(f"[9Router] Gateway started and listening on port {port}.")
                 return True
@@ -460,3 +473,22 @@ def try_auto_spawn_9router(host: str = "127.0.0.1", port: int = 20128, wait_seco
         logger.warning(f"[9Router] Failed to start 9Router gateway automatically: {e}")
 
     return is_9router_alive(host, port)
+
+
+async def async_try_auto_spawn_9router(host: str = "127.0.0.1", port: int = 20128, wait_seconds: float = 3.0) -> bool:
+    """Async non-blocking version of try_auto_spawn_9router using asyncio.sleep."""
+    if await asyncio.to_thread(is_9router_alive, host, port):
+        return True
+    try:
+        spawned = await asyncio.to_thread(_spawn_9router_process)
+        if not spawned:
+            return False
+        start_time = time.monotonic()
+        while time.monotonic() - start_time < wait_seconds:
+            await asyncio.sleep(0.3)
+            if await asyncio.to_thread(is_9router_alive, host, port):
+                logger.info(f"[9Router] Gateway started and listening on port {port}.")
+                return True
+    except Exception as e:
+        logger.warning(f"[9Router] Failed to start 9Router gateway automatically: {e}")
+    return await asyncio.to_thread(is_9router_alive, host, port)

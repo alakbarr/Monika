@@ -21,8 +21,6 @@ try:
     import certifi
 
     _DEFAULT_SSL_CONTEXT: ssl.SSLContext = ssl.create_default_context(cafile=certifi.where())
-    if "SSL_CERT_FILE" not in os.environ:
-        os.environ["SSL_CERT_FILE"] = certifi.where()
 except Exception:
     _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
 
@@ -259,23 +257,27 @@ async def fetch_with_retry(
                             retry_after=parsed_retry_after,
                             status=429,
                         )
-                    wait = (
-                        (_jitter_retry_after(parsed_retry_after) + 1.0)
-                        if parsed_retry_after is not None
-                        else (_jittered_delay(base_delay, attempt) + 5)
-                    )
-                    logger.warning(f"Rate limited on {safe_url}, waiting {wait:.1f}s")
-                    await asyncio.sleep(wait)
+                    if attempt < max_retries - 1:
+                        wait = (
+                            (_jitter_retry_after(parsed_retry_after) + 1.0)
+                            if parsed_retry_after is not None
+                            else (_jittered_delay(base_delay, attempt) + 5)
+                        )
+                        logger.warning(f"Rate limited on {safe_url}, waiting {wait:.1f}s")
+                        await asyncio.sleep(wait)
                     continue
 
                 if resp.status in (500, 502, 503, 504):  # Server errors
-                    wait = (
-                        (_jitter_retry_after(parsed_retry_after) + 1.0)
-                        if parsed_retry_after is not None
-                        else _jittered_delay(base_delay, attempt)
-                    )
-                    logger.warning(f"Server error {resp.status} on {safe_url}, retry in {wait:.1f}s")
-                    await asyncio.sleep(wait)
+                    if attempt < max_retries - 1:
+                        wait = (
+                            (_jitter_retry_after(parsed_retry_after) + 1.0)
+                            if parsed_retry_after is not None
+                            else _jittered_delay(base_delay, attempt)
+                        )
+                        logger.warning(f"Server error {resp.status} on {safe_url}, retry in {wait:.1f}s")
+                        await asyncio.sleep(wait)
+                    else:
+                        logger.warning(f"Server error {resp.status} on {safe_url} (attempts exhausted)")
                     continue
 
                 if resp.status != 200:
@@ -305,9 +307,9 @@ async def fetch_with_retry(
             err_msg = re.sub(r"sk-[a-zA-Z0-9_\-]+", "sk-***", err_msg)
             if attempt < max_retries - 1:
                 logger.warning(f"Request failed (attempt {attempt + 1}/{max_retries}): {err_msg}, retry in {wait:.1f}s")
+                await asyncio.sleep(wait)
             else:
                 logger.warning(f"Request failed (attempt {attempt + 1}/{max_retries}): {err_msg}")
-            await asyncio.sleep(wait)
 
     logger.log(error_log_level, f"Failed to fetch {safe_url} after {max_retries} attempts")
     if use_circuit_breaker:

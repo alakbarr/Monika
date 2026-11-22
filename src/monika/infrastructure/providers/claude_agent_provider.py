@@ -528,10 +528,12 @@ class ClaudeAgentProvider(BaseLLMClient):
                         await _kill_process_tree(pid)
             finally:
                 try:
-                    await asyncio.to_thread(shutil.rmtree, temp_cwd, ignore_errors=True)
-                except BaseException:
-                    shutil.rmtree(temp_cwd, ignore_errors=True)
+                    await asyncio.shield(asyncio.to_thread(shutil.rmtree, temp_cwd, ignore_errors=True))
+                except asyncio.CancelledError:
+                    # Wait is cancelled only at task level; allow shielded worker cleanup without blocking loop
                     raise
+                except Exception as rm_err:
+                    logger.debug("Temporary workspace cleanup warning for %s: %s", temp_cwd, rm_err)
 
         blocks: list[MockBlock] = []
         if assistant_blocks:

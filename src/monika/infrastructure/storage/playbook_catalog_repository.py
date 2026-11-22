@@ -33,21 +33,14 @@ class PlaybookCatalogRepository:
         )
 
     def get_playbooks_dir(self) -> Path:
-        """Resolve the playbooks directory path."""
+        """Resolve the playbooks directory path via canonical REPO_ROOT."""
         if self._playbooks_dir is not None and self._playbooks_dir.exists():
             return self._playbooks_dir
 
-        base = Path(__file__).resolve().parents[4] / "skills" / "trading" / "playbooks"
-        if base.exists():
-            self._playbooks_dir = base
-            return base
-
-        fallback = (REPO_ROOT / "skills" / "trading" / "playbooks").resolve()
-        if fallback.exists():
-            self._playbooks_dir = fallback
-            return fallback
-
-        return base
+        resolved = (REPO_ROOT / "skills" / "trading" / "playbooks").resolve()
+        if resolved.exists():
+            self._playbooks_dir = resolved
+        return resolved
 
     def set_playbooks_dir(self, custom_dir: Path) -> None:
         """Explicitly override directory for testing or configuration."""

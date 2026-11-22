@@ -45,6 +45,8 @@ class KeyHealth:
     last_used: float = 0.0
     disabled_reason: Optional[str] = None
     model_cooldowns: Dict[str, float] = field(default_factory=dict)
+    created_at: float = field(default_factory=time.time)
+    _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False, compare=False)
 
     @property
     def status(self) -> CredentialStatus:
@@ -64,15 +66,16 @@ class KeyHealth:
         return self.is_active and not self.is_in_cooldown
 
     def is_model_available(self, model: Optional[str] = None) -> bool:
-        if not self.is_available:
-            return False
-        if model:
-            cd = self.model_cooldowns.get(model, 0.0)
-            if time.time() < cd:
+        with self._lock:
+            if not self.is_available:
                 return False
-            elif model in self.model_cooldowns:
-                del self.model_cooldowns[model]
-        return True
+            if model:
+                cd = self.model_cooldowns.get(model, 0.0)
+                if time.time() < cd:
+                    return False
+                elif model in self.model_cooldowns:
+                    del self.model_cooldowns[model]
+            return True
 
     def calculate_exponential_cooldown(
         self,
@@ -103,12 +106,13 @@ class KeyHealth:
             effective_cd = float(retry_after)
         elif reset_at is not None:
             effective_cd = max(1.0, float(reset_at) - time.time())
-        elif cooldown_seconds != 60.0:
-            effective_cd = float(cooldown_seconds)
+        else:
+            if cooldown_seconds != 60.0:
+                effective_cd = float(cooldown_seconds)
+            else:
+                effective_cd = self.calculate_exponential_cooldown(base_seconds, max_seconds)
             if sole_credential_clamp:
                 effective_cd = min(effective_cd, 60.0)
-        else:
-            effective_cd = self.calculate_exponential_cooldown(base_seconds, max_seconds)
 
         now = time.time()
         masked = mask_credential(self.key)
@@ -209,6 +213,7 @@ class KeyHealth:
                 FailoverReason.AUTH,
                 FailoverReason.BILLING,
                 FailoverReason.BILLING_EXHAUSTED,
+                FailoverReason.BILLING_EXHAUSTION,
                 FailoverReason.BILLING_UNVERIFIED,
                 FailoverReason.HARD_QUOTA_EXHAUSTED,
             )
@@ -341,7 +346,7 @@ class CredentialPool:
             return sum(len(keys) for keys in self._pools.values())
 
     def is_model_available(self, model: str, provider: Optional[str] = None) -> bool:
-        """Check if at least one active key is available without active cooldown for the model."""
+        """Check if at least one active key is available without active cooldown for the model (fail closed when empty)."""
         now = time.time()
         with self._sync_lock:
             if provider:
@@ -351,7 +356,7 @@ class CredentialPool:
                     return False
                 self._keyless_model_cooldowns.pop((prov, model), None)
                 keys = self._pools.get(prov, [])
-                return any(k.is_model_available(model) for k in keys) if keys else True
+                return any(k.is_model_available(model) for k in keys) if keys else False
 
             # Untagged provider lookup: check keyless cooldown across any provider for this model
             for (cd_prov, cd_model), cd_until in list(self._keyless_model_cooldowns.items()):
@@ -363,7 +368,7 @@ class CredentialPool:
             for keys in self._pools.values():
                 if any(k.is_model_available(model) for k in keys):
                     return True
-            return True
+            return False
 
     def get_key(
         self,
@@ -524,8 +529,12 @@ class CredentialPool:
     ) -> bool:
         """
         Validate whether a credential/license key has valid active entitlement.
-        Checks active status, error rates, and longevity.
+        Checks registration (fail-closed if unknown), active status, error rates, and longevity.
         """
+        if not key or not isinstance(key, str):
+            return False
+        now = time.time()
+        max_age_seconds = max(0, int(max_age_days)) * 86400.0
         with self._sync_lock:
             for key_list in self._pools.values():
                 for kh in key_list:
@@ -534,8 +543,10 @@ class CredentialPool:
                             return False
                         if kh.consecutive_errors >= 10:
                             return False
+                        if max_age_seconds > 0 and kh.created_at > 0 and (now - kh.created_at) > max_age_seconds:
+                            return False
                         return True
-            return True
+            return False
 
     def report_failure(
         self,

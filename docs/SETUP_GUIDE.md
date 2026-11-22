@@ -454,7 +454,7 @@ When deploying live execution on Windows:
    - Open MetaEditor within MT5.
    - Open `src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA.mq5`.
    - Compile (F7) to generate `AIAgent_EA.ex5`.
-   - Attach the compiled EA to an active chart. The EA monitors `heartbeat.txt` and executes defensive liquidations if the Python agent loses contact for more than 120 seconds.
+   - Attach the compiled EA to an active chart. The EA monitors `ai_agent_heartbeat.txt` and executes defensive liquidations if the Python agent loses contact for more than 240 seconds.
 
 ---
 

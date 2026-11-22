@@ -58,7 +58,7 @@ _HARD_QUOTA_PATTERNS = re.compile(
 _OVERFLOW_PATTERNS = re.compile(
     r"context.?length|maximum context|prompt.?is.?too.?long|token.?limit|"
     r"content.?too.?large|exceeds.?the.?model|exceeds.?the.?maximum.?number.?of.?tokens|"
-    r"request.?too.?large|413|max_tokens_exceeded",
+    r"request.?too.?large|(?:http\s*(?:error\s*)?413\b|\bstatus(?:\s*code)?\s*[:=]?\s*413\b|\b413\s+payload\s+too\s+large\b)|max_tokens_exceeded",
     re.IGNORECASE,
 )
 
@@ -195,10 +195,13 @@ class ErrorClassifier:
                 reason=FailoverReason.TRANSIENT_NETWORK,
             )
 
+        from monika.core.security.log_redactor import redact_sensitive_text
+
+        safe_err = redact_sensitive_text(str(exc))
         return ClassifiedError(
             category=ErrorCategory.UNKNOWN,
             recovery=RecoveryAction.FAIL_PERMANENT,
-            message=f"Unknown error: {str(exc)[:200]}",
+            message=f"Unknown error: {safe_err[:200]}",
             reason=FailoverReason.UNKNOWN,
         )
 

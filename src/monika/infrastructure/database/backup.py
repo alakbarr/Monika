@@ -42,6 +42,7 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
     from monika.core.paths import get_data_dir
     from monika.infrastructure.database.db import (
         get_canonical_db_path,
+        get_database_url,
         get_tier,
         is_running_under_test_suite,
         resolve_effective_database_url,
@@ -50,12 +51,13 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
     raw_dir = backup_cfg.get("backup_dir")
     backup_dir = Path(raw_dir) if raw_dir else (get_data_dir() / "backups")
     keep_last_n = int(backup_cfg.get("keep_last_n", 7))
-    explicit_url = os.getenv("DATABASE_URL", "").strip() or (
-        str((settings.get("database") or {}).get("url") or "").strip() if isinstance(settings, dict) else ""
-    )
+    cfg_url = str((settings.get("database") or {}).get("url") or "").strip() if isinstance(settings, dict) else ""
+    env_url = os.getenv("DATABASE_URL", "").strip()
+    central_url = cfg_url or env_url or ("" if is_running_under_test_suite() else get_database_url())
 
-    if not explicit_url and (is_running_under_test_suite() or get_tier() != "trial"):
-        return {"error": "DATABASE_URL not set"}
+    if not (cfg_url or env_url) and (is_running_under_test_suite() or get_tier() != "trial"):
+        if not central_url or central_url == "sqlite+aiosqlite:///monika.db":
+            return {"error": "DATABASE_URL not set"}
 
     db_url = resolve_effective_database_url(settings)
 
