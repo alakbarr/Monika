@@ -38,6 +38,7 @@ from monika.infrastructure.database.db import (
 )
 from monika.infrastructure.database.event_store import TradingEventStore
 from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
+from monika.infrastructure.database.models import Base
 from monika.infrastructure.database.sqlite_wal import shrink_memory, shrink_memory_sync
 from monika.infrastructure.database.webhook_nonce_store import SqliteWebhookNonceStore
 
@@ -54,6 +55,10 @@ class SqlAlchemyDatabaseMaintenanceAdapter(DatabaseMaintenancePort):
 
     async def initialize(self) -> None:
         await init_db()
+
+    async def ensure_tables(self) -> None:
+        async with get_engine().begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
 
     async def close(self) -> None:
         await close_db()

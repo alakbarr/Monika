@@ -6,6 +6,7 @@
 import json
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, Optional, Tuple
 
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
@@ -185,11 +186,11 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                 bundle_for_grounding.setdefault("free_margin", free_margin)
 
                 def _safe_float(val):
-                    if val is None:
+                    if val is None or isinstance(val, bool):
+                        return None
+                    if not isinstance(val, (int, float, Decimal, str)):
                         return None
                     try:
-                        if type(val).__name__ == "MagicMock" or "Mock" in type(val).__name__:
-                            return None
                         return float(val)
                     except Exception:
                         return None

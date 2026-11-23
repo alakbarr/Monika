@@ -307,11 +307,116 @@ def test_application_layer_architecture_guards():
                         if arg0.value.startswith("monika.interfaces"):
                             violations.append(f"{rel}:{node.lineno} dynamic interface smuggling '{arg0.value}'")
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if node.value in ("_mock_name", "MagicMock"):
-                    if rel.startswith(("orchestrator/", "scheduler/", "execution/", "plugins/", "skills/")):
-                        violations.append(f"{rel}:{node.lineno} forbidden mock-sniffing literal {node.value!r}")
+                if node.value in ("_mock_name", "MagicMock", "AsyncMock"):
+                    violations.append(f"{rel}:{node.lineno} forbidden mock-sniffing literal {node.value!r}")
 
     assert not violations, "Application layer architecture guard violations:\n" + "\n".join(violations)
+
+
+def test_five_layer_no_dynamic_smuggling_and_application_isolation():
+    """Enforce PR R3.6 5-layer isolation & anti-smuggling invariants across core, domain, application, infrastructure, and interfaces."""
+    violations: list[str] = []
+
+    app_root = _SRC_ROOT / "application"
+    iface_root = _SRC_ROOT / "interfaces"
+    app_forbidden_prefixes = (
+        "monika.infrastructure",
+        "monika.interfaces",
+        "sqlalchemy",
+        "aiosqlite",
+        "asyncpg",
+        "MetaTrader5",
+    )
+    iface_forbidden_prefixes = ("monika.infrastructure", "sqlalchemy", "sqlite3", "aiosqlite", "alembic", "MetaTrader5")
+    iface_surfaces = ("cli", "dashboard", "telegram", "gateway")
+    allowed_dynamic_app_files = frozenset(
+        {
+            "analysis/tools/registry.py",
+            "analysis/tools/unified_registry.py",
+            "governance/run_manifest.py",
+            "plugins/engine/engine.py",
+        }
+    )
+
+    for py_file in sorted(app_root.rglob("*.py")):
+        rel = py_file.relative_to(app_root).as_posix()
+        if rel == "bootstrap.py":
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if alias.name.startswith(("monika.infrastructure", "monika.interfaces")) or top in {
+                        "sqlalchemy",
+                        "aiosqlite",
+                        "asyncpg",
+                        "MetaTrader5",
+                    }:
+                        violations.append(f"application/{rel}:{node.lineno} forbidden import '{alias.name}'")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top = node.module.split(".")[0]
+                if node.module.startswith(("monika.infrastructure", "monika.interfaces")) or top in {
+                    "sqlalchemy",
+                    "aiosqlite",
+                    "asyncpg",
+                    "MetaTrader5",
+                }:
+                    violations.append(f"application/{rel}:{node.lineno} forbidden from '{node.module}'")
+            elif isinstance(node, ast.Call):
+                func = node.func
+                is_dyn = (isinstance(func, ast.Attribute) and func.attr == "import_module") or (
+                    isinstance(func, ast.Name) and func.id == "__import__"
+                )
+                if is_dyn and node.args and rel not in allowed_dynamic_app_files:
+                    arg0 = node.args[0]
+                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                        if arg0.value.startswith(app_forbidden_prefixes):
+                            violations.append(
+                                f"application/{rel}:{node.lineno} forbidden dynamic import '{arg0.value}'"
+                            )
+                    else:
+                        violations.append(f"application/{rel}:{node.lineno} non-literal dynamic import forbidden")
+
+    for py_file in sorted(iface_root.rglob("*.py")):
+        rel = py_file.relative_to(iface_root).as_posix()
+        own_surface = rel.split("/", 1)[0] if "/" in rel else ""
+        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"), filename=str(py_file))
+        for node in ast.walk(tree):
+            mods: list[str] = []
+            is_dynamic = False
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                mods = [node.module]
+            elif isinstance(node, ast.Call):
+                func = node.func
+                is_dyn = (isinstance(func, ast.Attribute) and func.attr == "import_module") or (
+                    isinstance(func, ast.Name) and func.id == "__import__"
+                )
+                if is_dyn and node.args:
+                    arg0 = node.args[0]
+                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                        mods = [arg0.value]
+                    elif not rel.startswith("cli/"):
+                        violations.append(f"interfaces/{rel}:{node.lineno} non-literal dynamic import forbidden")
+
+            for mod in mods:
+                if mod.startswith(iface_forbidden_prefixes):
+                    violations.append(f"interfaces/{rel}:{node.lineno} forbidden infra/driver import '{mod}'")
+                if own_surface in iface_surfaces and mod.startswith("monika.interfaces."):
+                    target_surface = mod.split(".")[2] if len(mod.split(".")) > 2 else ""
+                    if target_surface in iface_surfaces and target_surface != own_surface:
+                        violations.append(
+                            f"interfaces/{rel}:{node.lineno} forbidden cross-surface import '{own_surface}' -> '{target_surface}'"
+                        )
+                if mod == "monika.interfaces.runtime_wiring" or mod.startswith("monika.interfaces.runtime_wiring."):
+                    if rel != "cli/commands/daemon_runner.py":
+                        violations.append(
+                            f"interfaces/{rel}:{node.lineno} only cli/commands/daemon_runner.py may import runtime_wiring"
+                        )
+
+    assert not violations, "5-layer strict isolation / anti-smuggling violations:\n" + "\n".join(violations[:50])
 
 
 test_application_fase6_architecture_guards = test_application_layer_architecture_guards
@@ -348,6 +453,8 @@ def test_runtime_hygiene_ast_ratchet_guards():
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if "unittest.mock" in node.value:
                     violations.append(f"{rel}:{node.lineno} forbidden unittest.mock literal {node.value!r}")
+                if node.value in ("MagicMock", "AsyncMock", "_mock_name"):
+                    violations.append(f"{rel}:{node.lineno} forbidden mock-detection literal {node.value!r}")
                 if "PYTEST_CURRENT_TEST" in node.value:
                     violations.append(f"{rel}:{node.lineno} forbidden PYTEST_CURRENT_TEST literal")
             elif isinstance(node, ast.Call):
@@ -510,6 +617,7 @@ def _run_ast_guards() -> int:
         test_domain_risk_financial_math_hygiene,
         test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts,
         test_application_layer_architecture_guards,
+        test_five_layer_no_dynamic_smuggling_and_application_isolation,
         test_runtime_hygiene_ast_ratchet_guards,
         test_domain_ports_strict_typing_and_no_global_singletons,
     )

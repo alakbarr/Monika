@@ -4457,6 +4457,7 @@
     - `create() -> UnitOfWorkPort` - *Create a new UnitOfWorkPort scope.*
   - `class DatabaseMaintenancePort(Protocol)`: Typed port for database lifecycle, health checks, backups, retention, and memory compaction.
     - `async initialize() -> None` - *Initialize persistence schema and connection pools.*
+    - `async ensure_tables() -> None` - *Idempotently ensure all relational metadata tables exist.*
     - `async close() -> None` - *Gracefully close database pools and release file handles.*
     - `async check_health() -> DatabaseHealthStatus` - *Probe active database connectivity and report backend type.*
     - `async compact_memory(db_path: Optional[Path]) -> bool` - *Release cached embedded-database page memory off the event loop.*
@@ -12807,6 +12808,7 @@
     - `create() -> UnitOfWorkPort`
   - `class SqlAlchemyDatabaseMaintenanceAdapter(DatabaseMaintenancePort)`: Concrete DatabaseMaintenancePort wrapping lifecycle, connectivity, backup, retention, and WAL shrink.
     - `async initialize() -> None`
+    - `async ensure_tables() -> None`
     - `async close() -> None`
     - `async check_health() -> DatabaseHealthStatus`
     - `async compact_memory(db_path: Optional[Path]) -> bool`

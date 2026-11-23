@@ -618,10 +618,10 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
         from monika.infrastructure.data_ingestion.sources.crypto_orderbook_depth import CryptoOrderbookDepth
         from monika.infrastructure.data_ingestion.sources.gold_physical_radar import GoldPhysicalRadar
         from monika.infrastructure.data_ingestion.sources.sovereign_yield_spreads import SovereignYieldSpreads
+        from monika.infrastructure.adapters import SqlAlchemyPersistenceAdapter
         from monika.infrastructure.database.cost_tracker import CostTracker
-        from monika.infrastructure.database.db import get_engine, get_read_session, get_session, get_write_session
+        from monika.infrastructure.database.db import get_read_session, get_session, get_write_session
         from monika.infrastructure.database.event_store import TradingEventStore
-        from monika.infrastructure.database.models import Base
         from monika.infrastructure.database.repositories.analysis_data_repository import (
             SqlAlchemyAnalysisDataRepository,
         )
@@ -682,15 +682,15 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
             invoke_validated_json_with_repair,
         )
 
+        _maintenance = SqlAlchemyPersistenceAdapter().maintenance
+
         async def _ensure_db_tables() -> None:
-            async with get_engine().begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
+            await _maintenance.ensure_tables()
 
         async def _check_db_connectivity() -> None:
-            from sqlalchemy import text
-
-            async with get_engine().connect() as conn:
-                await conn.execute(text("SELECT 1"))
+            status = await _maintenance.check_health()
+            if not status.healthy:
+                raise RuntimeError(status.detail or "Database connectivity check failed")
 
         register_analysis_data_port_factory(
             lambda sess=None: SqlAlchemyAnalysisDataRepository(sess) if sess is not None else None

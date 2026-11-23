@@ -77,6 +77,10 @@ class DatabaseMaintenancePort(Protocol):
         """Initialize persistence schema and connection pools."""
         ...
 
+    async def ensure_tables(self) -> None:
+        """Idempotently ensure all relational metadata tables exist."""
+        ...
+
     async def close(self) -> None:
         """Gracefully close database pools and release file handles."""
         ...

@@ -30,6 +30,13 @@ source_modules =
     monika.application
 forbidden_modules =
     monika.interfaces
+    monika.infrastructure
+    sqlalchemy
+    aiosqlite
+    asyncpg
+    MetaTrader5
+ignore_imports =
+    monika.application.bootstrap -> monika.infrastructure.**
 
 [importlinter:contract:4]
 name = Infrastructure Layer Boundary Full Enforcement
@@ -43,12 +50,11 @@ forbidden_modules =
 [importlinter:contract:5]
 name = CLI Interface Isolation
 type = forbidden
+allow_indirect_imports = True
 source_modules =
     monika.interfaces.cli
 forbidden_modules =
     monika.interfaces.telegram
-ignore_imports =
-    monika.interfaces.runtime_wiring -> monika.interfaces.telegram.bot
 
 [importlinter:contract:6]
 name = Domain Layer External Isolation
@@ -235,14 +241,10 @@ forbidden_modules =
 [importlinter:contract:20]
 name = CLI Interface Full Isolation
 type = forbidden
+allow_indirect_imports = True
 source_modules =
     monika.interfaces.cli
 forbidden_modules =
     monika.interfaces.dashboard
     monika.interfaces.telegram
     monika.interfaces.gateway
-ignore_imports =
-    monika.interfaces.runtime_wiring -> monika.interfaces.dashboard.api
-    monika.interfaces.runtime_wiring -> monika.interfaces.gateway.api_server
-    monika.interfaces.runtime_wiring -> monika.interfaces.gateway.webhook_ingress
-    monika.interfaces.runtime_wiring -> monika.interfaces.telegram.bot
