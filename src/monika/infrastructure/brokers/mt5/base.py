@@ -13,7 +13,7 @@ import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-class MT5MixinBase:
+class MT5ClientBase:
     """Type contract and shared base attributes for MT5Client mixins."""
 
     settings: dict[str, Any]
@@ -114,3 +114,6 @@ class MT5MixinBase:
         date_to: Any,
         chunk_days: int = 7,
     ) -> Optional[pd.DataFrame]: ...
+
+
+MT5MixinBase = MT5ClientBase

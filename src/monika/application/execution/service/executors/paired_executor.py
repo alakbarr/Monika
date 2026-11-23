@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 from monika.application.agent.estop import is_estop_active
 from monika.application.bootstrap import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
@@ -32,7 +32,7 @@ from monika.domain.risk.position_sizing import PositionSizer
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
 
-class PairedOrderMixin(_ExecutionServiceMixinBase):
+class PairedOrderComponent(_ExecutionServiceBase):
     """Mixin providing paired two-leg analysis and spread hedging execution."""
 
     async def execute_paired_analyses(
@@ -570,3 +570,6 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
 
         logger.info(f"[OK] Paired trade executed: {primary.symbol}+{hedge.symbol} [group={pair_group_id[:8]}]")
         return {"success": True, "tickets": [result_primary["ticket"], result_hedge["ticket"]]}
+
+
+PairedOrderMixin = PairedOrderComponent

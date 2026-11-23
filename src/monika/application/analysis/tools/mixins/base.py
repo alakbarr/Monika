@@ -48,7 +48,7 @@ FACTOR_CONSISTENCY_TOLERANCE = 1
 FACTORS_WITH_VARIABLE_WEIGHT = {"cot_aligned"}
 
 
-class _ToolExecutorMixinBase:
+class _ToolExecutorBase:
     """Type-checking base class for ToolExecutor mixins."""
 
     if TYPE_CHECKING:
@@ -152,9 +152,12 @@ class _ToolExecutorMixinBase:
 
 
 __all__ = [
+    "_ToolExecutorBase",
     "_ToolExecutorMixinBase",
     "logger",
     "FACTOR_POINT_MAP",
     "FACTOR_CONSISTENCY_TOLERANCE",
     "FACTORS_WITH_VARIABLE_WEIGHT",
 ]
+
+_ToolExecutorMixinBase = _ToolExecutorBase

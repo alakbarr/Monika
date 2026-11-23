@@ -20,7 +20,7 @@ from monika.application.analysis.tools.tools_definitions import (
 )
 from monika.domain.ports.runtime_ports import PromptCapacityTier
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
+from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_runtime, _get_chat_store, logger
 
 
 def get_session() -> AsyncContextManager[Any]:
@@ -123,7 +123,7 @@ TIER_MEDIUM_TOOLS: list[dict[str, Any]] = _build_tier_tools(TIER_MEDIUM_TOOL_NAM
 TIER_DEEP_TOOLS: list[dict[str, Any]] = _build_tier_tools(TIER_DEEP_TOOL_NAMES)
 
 
-class ExecutionTiersMixin(_ChatAgentMixinBase):
+class ExecutionTiersComponent(_ChatAgentBase):
     """Mixin providing multi-tier model execution strategies unified on UnifiedAgentLoop."""
 
     @staticmethod
@@ -656,3 +656,6 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         if stream:
             return self._run_tier_deep_stream(system_prompt, history, message, tool_executor=tool_executor)
         return await self._run_tier_deep(system_prompt, history, message, tool_executor=tool_executor)
+
+
+ExecutionTiersMixin = ExecutionTiersComponent

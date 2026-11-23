@@ -30,16 +30,16 @@ from monika.infrastructure.database.models import (
     TradeTrigger,
 )
 from monika.infrastructure.database.repositories._tool_submission_market_queries import (
-    _ToolSubmissionMarketQueryMixin,
+    _ToolSubmissionMarketQueryComponent,
 )
-from monika.infrastructure.database.repositories._tool_submission_queries import _ToolSubmissionMacroTradeQueryMixin
+from monika.infrastructure.database.repositories._tool_submission_queries import _ToolSubmissionMacroTradeQueryComponent
 
 logger = logging.getLogger(__name__)
 
 
 class SqlAlchemyToolSubmissionRepository(
-    _ToolSubmissionMarketQueryMixin,
-    _ToolSubmissionMacroTradeQueryMixin,
+    _ToolSubmissionMarketQueryComponent,
+    _ToolSubmissionMacroTradeQueryComponent,
     ToolSubmissionStorePort,
 ):
     """Concrete SQLAlchemy store backing ToolExecutor and submission/validation/system mixins."""
@@ -265,3 +265,5 @@ class SqlAlchemyToolSubmissionRepository(
 
 
 __all__ = ["SqlAlchemyToolSubmissionRepository"]
+
+_ToolSubmissionMacroTradeQueryMixin = _ToolSubmissionMacroTradeQueryComponent

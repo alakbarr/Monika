@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("TradingAgent.Main")
 
 
-class AgentMonitorsMixin:
+class AgentMonitorsComponent:
     """Mixin providing background worker loops and system health monitors."""
 
     settings: dict[str, Any]
@@ -478,4 +478,6 @@ class AgentMonitorsMixin:
         )
 
 
-__all__ = ["AgentMonitorsMixin"]
+__all__ = ["AgentMonitorsComponent", "AgentMonitorsMixin"]
+
+AgentMonitorsMixin = AgentMonitorsComponent

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.database.models import Position
 
-from .base import MT5MixinBase
+from .base import MT5ClientBase
 from .constants import PRIORITY_CRITICAL, PRIORITY_STANDARD, logger
 from .order_ops import (
     _cancel_order,
@@ -29,7 +29,7 @@ from .order_ops import (
 from .primitives import _capture_chart_screenshot
 
 
-class MT5ExecutionMixin(MT5MixinBase):
+class MT5ExecutionComponent(MT5ClientBase):
     """Mixin providing trade dispatch, position lifecycle, emergency liquidation, and DB sync."""
 
     async def _safe_broker_offset(self) -> int:
@@ -670,3 +670,6 @@ class MT5ExecutionMixin(MT5MixinBase):
         await session.commit()
         logger.info(f"Position sync: {synced} new, {closed_in_db} closed")
         return {"synced": synced, "closed_in_db": closed_in_db, "closed_positions": closed_positions}
+
+
+MT5ExecutionMixin = MT5ExecutionComponent

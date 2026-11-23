@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 import monika.core.primitives.clock as clock
 from monika.application.agent.estop import is_estop_active
 from monika.application.bootstrap import resolve_port
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
@@ -32,7 +32,7 @@ from monika.domain.risk.position_sizing import PositionSizer, get_instrument_spe
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
 
-class TrancheOrderMixin(_ExecutionServiceMixinBase):
+class TrancheOrderComponent(_ExecutionServiceBase):
     """Mixin providing multi-target tranche order scaling."""
 
     async def execute_tranche_order(
@@ -462,3 +462,6 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                 "lots": [lots_1, lots_2],
                 "tps": [tp_price, tp_2],
             }
+
+
+TrancheOrderMixin = TrancheOrderComponent

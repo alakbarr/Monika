@@ -22,7 +22,7 @@ from monika.domain.market.news_impact_keywords import (
 )
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestMixinBase,
+    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prefetch.news_digest.helpers import (
@@ -57,7 +57,7 @@ def invalidate_global_macro_context_cache() -> None:
     _last_known_breaking_id = None
 
 
-class MacroContextMixin(_NewsDigestMixinBase):
+class MacroContextComponent(_NewsDigestBase):
     """Mixin providing 5-day macro context, calendar impact priors, and headline relevance."""
 
     @property
@@ -469,3 +469,6 @@ class MacroContextMixin(_NewsDigestMixinBase):
         now = clock.now()
         since = now - timedelta(hours=hours)
         return await macro_port.get_recent_classified_news_titles(since=since, end_time=now)
+
+
+MacroContextMixin = MacroContextComponent

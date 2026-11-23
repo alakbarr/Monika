@@ -14,7 +14,7 @@ from typing import Optional
 from pydantic import ValidationError
 
 from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
-from monika.application.analysis.tools.mixins.base import _ToolExecutorMixinBase, logger
+from monika.application.analysis.tools.mixins.base import _ToolExecutorBase, logger
 from monika.application.analysis.tools.mixins.submission_bracket_validator import SubmissionBracketValidator
 from monika.application.analysis.tools.mixins.submission_factor_validator import SubmissionFactorValidator
 from monika.application.analysis.tools.mixins.submission_persister import SubmissionPersister
@@ -32,7 +32,7 @@ _BRACKET_VALIDATOR = SubmissionBracketValidator(lambda: _get_tool_submission_sto
 _PERSISTER = SubmissionPersister(lambda: _get_tool_submission_store())
 
 
-class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
+class AssetAnalysisSubmissionComponent(_ToolExecutorBase):
     """Coordinator exposing AssetAnalysis submission workflow on ToolExecutor."""
 
     async def _apply_zone_overlap_cap(self, symbol: str, decision: str, inp: dict, errors: list) -> list:
@@ -200,3 +200,6 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             context_cds_score=context_cds_score,
             inp=inp,
         )
+
+
+AssetAnalysisSubmissionMixin = AssetAnalysisSubmissionComponent

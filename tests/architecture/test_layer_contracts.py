@@ -607,6 +607,30 @@ def test_domain_ports_strict_typing_and_no_global_singletons():
     assert not violations, "Domain port strict typing / zero-singleton guard violations:\n" + "\n".join(violations)
 
 
+def test_r5_god_module_ceiling_and_zero_mixin_classes():
+    """Enforce PR R5.1-R5.4 permanent architectural invariants across src/monika/:
+    1. ZERO production Python modules exceed 800 physical lines (excluding historical migration 0001_initial_schema.py).
+    2. ZERO `*Mixin` class definitions (`ast.ClassDef` with 'Mixin' in `node.name`) exist anywhere in src/monika/.
+    """
+    loc_violations: list[str] = []
+    mixin_violations: list[str] = []
+
+    for py_file in sorted(_SRC_ROOT.rglob("*.py")):
+        rel = py_file.relative_to(_SRC_ROOT).as_posix()
+        src_text = py_file.read_text(encoding="utf-8")
+        line_count = len(src_text.splitlines())
+        if py_file.name != "0001_initial_schema.py" and line_count > 800:
+            loc_violations.append(f"{rel}: {line_count} physical lines (max 800)")
+
+        tree = ast.parse(src_text, filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and "Mixin" in node.name:
+                mixin_violations.append(f"{rel}:{node.lineno} forbidden Mixin class definition '{node.name}'")
+
+    assert not loc_violations, "God-module >800 LOC ceiling violations in src/monika:\n" + "\n".join(loc_violations)
+    assert not mixin_violations, "Forbidden *Mixin class definitions in src/monika:\n" + "\n".join(mixin_violations)
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     checks = (
@@ -620,6 +644,7 @@ def _run_ast_guards() -> int:
         test_five_layer_no_dynamic_smuggling_and_application_isolation,
         test_runtime_hygiene_ast_ratchet_guards,
         test_domain_ports_strict_typing_and_no_global_singletons,
+        test_r5_god_module_ceiling_and_zero_mixin_classes,
     )
     failed = 0
     for check in checks:

@@ -39,7 +39,7 @@ from monika.infrastructure.database.models import (
 logger = logging.getLogger(__name__)
 
 
-class _ToolSubmissionMarketQueryMixin:
+class _ToolSubmissionMarketQueryComponent:
     """Read-only SQLAlchemy queries for SystemConfig, OHLCV, indicators, and SMC zones."""
 
     async def get_system_config_value(self, key: str, *, tx: object) -> Optional[str]:
@@ -444,4 +444,6 @@ class _ToolSubmissionMarketQueryMixin:
         ]
 
 
-__all__ = ["_ToolSubmissionMarketQueryMixin"]
+__all__ = ["_ToolSubmissionMarketQueryComponent", "_ToolSubmissionMarketQueryMixin"]
+
+_ToolSubmissionMarketQueryMixin = _ToolSubmissionMarketQueryComponent

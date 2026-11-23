@@ -76,11 +76,11 @@ SYMBOL_FETCH_TASKS = [
 ]
 
 
-from monika.application.analysis.prefetch.stage2_formatters import _Stage2FormattersMixin
+from monika.application.analysis.prefetch.stage2_formatters import _Stage2FormattersComponent
 from monika.application.analysis.prefetch.stage2_report import _stage2_report__format_bundle_report
 
 
-class Stage2DataBundler(_Stage2FormattersMixin):
+class Stage2DataBundler(_Stage2FormattersComponent):
     """Pre-fetches and formats all Stage 2 data into a compact structured report."""
 
     async def fetch_bundle(

@@ -18,7 +18,7 @@ from monika.application.analysis.tools.mixins import _system_tools_delegates as 
 from monika.application.analysis.tools.mixins._system_tools_delegates import (
     execute_delegate_specialist_analysis,
 )
-from monika.application.analysis.tools.mixins.base import _ToolExecutorMixinBase, logger
+from monika.application.analysis.tools.mixins.base import _ToolExecutorBase, logger
 from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
 import monika.core.primitives.clock as clock
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
@@ -57,7 +57,7 @@ RISK_GATE_SYSTEM_PROMPT = CacheBreakpointManager.pad_system_prompt_to_threshold(
 )
 
 
-class SystemToolsMixin(_ToolExecutorMixinBase):
+class SystemToolsComponent(_ToolExecutorBase):
     """Mixin providing standard diagnostic, history, and system delegator tool methods."""
 
     async def _tool_get_verified_market_snapshot(self, inp: dict) -> dict:
@@ -501,6 +501,7 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
 __all__ = [
     "RISK_GATE_BASE_SYSTEM_PROMPT",
     "RISK_GATE_SYSTEM_PROMPT",
+    "SystemToolsComponent",
     "SystemToolsMixin",
     "_get_tool_submission_store",
     "_resolve_task_client",
@@ -508,3 +509,5 @@ __all__ = [
     "execute_delegate_specialist_analysis",
     "logger",
 ]
+
+SystemToolsMixin = SystemToolsComponent

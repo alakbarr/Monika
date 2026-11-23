@@ -10,7 +10,7 @@ Provides process bootstrapping, lifecycle, subsystem mixins, and TradingAgent.
 from __future__ import annotations
 
 from monika.application.orchestrator.agent import TradingAgent
-from monika.application.orchestrator.builder import AgentBuilderMixin
+from monika.application.orchestrator.builder import AgentBuilderComponent
 from monika.application.orchestrator.entrypoints import (
     BANNER,
     PID_FILE,
@@ -21,9 +21,9 @@ from monika.application.orchestrator.entrypoints import (
     release_single_instance_lock,
     run_startup_checks,
 )
-from monika.application.orchestrator.lifecycle import AgentLifecycleMixin
-from monika.application.orchestrator.monitors import AgentMonitorsMixin
-from monika.application.orchestrator.recovery import AgentRecoveryMixin
+from monika.application.orchestrator.lifecycle import AgentLifecycleComponent
+from monika.application.orchestrator.monitors import AgentMonitorsComponent
+from monika.application.orchestrator.recovery import AgentRecoveryComponent
 
 __all__ = [
     "BANNER",
@@ -35,8 +35,17 @@ __all__ = [
     "release_single_instance_lock",
     "run_startup_checks",
     "TradingAgent",
+    "AgentBuilderComponent",
     "AgentBuilderMixin",
+    "AgentRecoveryComponent",
     "AgentRecoveryMixin",
+    "AgentMonitorsComponent",
     "AgentMonitorsMixin",
+    "AgentLifecycleComponent",
     "AgentLifecycleMixin",
 ]
+
+AgentBuilderMixin = AgentBuilderComponent
+AgentLifecycleMixin = AgentLifecycleComponent
+AgentMonitorsMixin = AgentMonitorsComponent
+AgentRecoveryMixin = AgentRecoveryComponent

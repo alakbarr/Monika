@@ -5,11 +5,11 @@
 """
 Order Executor Service Coordinator.
 Orchestrates trade execution pipelines by composing modular executor mixins:
-- ProposalOrderMixin: PR-14 Financial Fortress proposal validation & execution
-- PreplannedOrderMixin: Sub-second conditional trigger execution
-- PairedOrderMixin: Two-legged simultaneous & spread hedged order execution
-- TrancheOrderMixin: Multi-target tranche scaling order execution
-- AnalysisOrderMixin: Single AssetAnalysis preflight validation and locked broker execution
+- ProposalOrderComponent: PR-14 Financial Fortress proposal validation & execution
+- PreplannedOrderComponent: Sub-second conditional trigger execution
+- PairedOrderComponent: Two-legged simultaneous & spread hedged order execution
+- TrancheOrderComponent: Multi-target tranche scaling order execution
+- AnalysisOrderComponent: Single AssetAnalysis preflight validation and locked broker execution
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from monika.application.bootstrap import resolve_port
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.risk.position_sizing import SizingResult
@@ -195,26 +195,27 @@ def _prune_executed_analysis_ids(ttl_seconds: float = 86400.0) -> None:
         AnalysisPrunerState.set_last_cleanup_time(now)
 
 
-from monika.application.execution.service.executors.analysis_executor import AnalysisOrderMixin
-from monika.application.execution.service.executors.paired_executor import PairedOrderMixin
-from monika.application.execution.service.executors.preplanned_executor import PreplannedOrderMixin
-from monika.application.execution.service.executors.proposal_executor import ProposalOrderMixin
-from monika.application.execution.service.executors.tranche_executor import TrancheOrderMixin
+from monika.application.execution.service.executors.analysis_executor import AnalysisOrderComponent
+from monika.application.execution.service.executors.paired_executor import PairedOrderComponent
+from monika.application.execution.service.executors.preplanned_executor import PreplannedOrderComponent
+from monika.application.execution.service.executors.proposal_executor import ProposalOrderComponent
+from monika.application.execution.service.executors.tranche_executor import TrancheOrderComponent
 
 
-class OrderExecutorMixin(
-    ProposalOrderMixin,
-    PreplannedOrderMixin,
-    PairedOrderMixin,
-    TrancheOrderMixin,
-    AnalysisOrderMixin,
-    _ExecutionServiceMixinBase,
+class OrderExecutorComponent(
+    ProposalOrderComponent,
+    PreplannedOrderComponent,
+    PairedOrderComponent,
+    TrancheOrderComponent,
+    AnalysisOrderComponent,
+    _ExecutionServiceBase,
 ):
     """Mixin untuk alur eksekusi order (analisis tunggal, berpasangan, preplanned, tranche, proposal)."""
 
 
 __all__ = [
     "ExecutionResult",
+    "OrderExecutorComponent",
     "OrderExecutorMixin",
     "_EXECUTION_LOCK",
     "_EXECUTED_ANALYSIS_IDS",
@@ -227,3 +228,5 @@ __all__ = [
     "safe_commit",
     "AgentNotifier",
 ]
+
+OrderExecutorMixin = OrderExecutorComponent

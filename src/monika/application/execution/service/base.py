@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     RateThrottler = Any
 
 
-class _ExecutionServiceMixinBase:
+class _ExecutionServiceBase:
     """
     Type-checking base class for ExecutionService mixins.
     Attributes and cross-mixin methods are only declared during static analysis.
@@ -97,4 +97,6 @@ async def find_open_symbol_conflict(
     )
 
 
-__all__ = ["_ExecutionServiceMixinBase", "find_open_symbol_conflict"]
+__all__ = ["_ExecutionServiceBase", "_ExecutionServiceMixinBase", "find_open_symbol_conflict"]
+
+_ExecutionServiceMixinBase = _ExecutionServiceBase

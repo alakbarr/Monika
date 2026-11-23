@@ -15,13 +15,13 @@ from typing import Any, Optional
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from monika.interfaces.telegram.base import _TelegramBotMixinBase
+from monika.interfaces.telegram.base import _TelegramBotBase
 from monika.interfaces.telegram.formatters import report_builders
 
 logger = logging.getLogger(__name__)
 
 
-class TelegramFormatterMixin(_TelegramBotMixinBase):
+class TelegramFormatter(_TelegramBotBase):
     """Formatter helpers and backward-compatible mixin adapter for TelegramBot."""
 
     def __init__(self, bot: Any = None) -> None:
@@ -332,7 +332,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
 
             text = _sanitize_telegram_format(text)
 
-        balance_fn = (lambda s: s) if is_html else TelegramFormatterMixin._balance_markdown_chunk
+        balance_fn = (lambda s: s) if is_html else TelegramFormatter._balance_markdown_chunk
         if len(text) <= max_len:
             return [balance_fn(text)]
 
@@ -356,7 +356,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
             chunk = remaining[:split_len].rstrip()
             next_remaining = remaining[split_len:].lstrip()
             if is_html:
-                chunk, reopen_prefix = TelegramFormatterMixin._balance_html_chunk(chunk)
+                chunk, reopen_prefix = TelegramFormatter._balance_html_chunk(chunk)
                 if reopen_prefix:
                     next_remaining = reopen_prefix + next_remaining
             else:
@@ -381,4 +381,6 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
         return chunks
 
 
-__all__ = ["TelegramFormatterMixin"]
+__all__ = ["TelegramFormatter", "TelegramFormatterMixin"]
+
+TelegramFormatterMixin = TelegramFormatter

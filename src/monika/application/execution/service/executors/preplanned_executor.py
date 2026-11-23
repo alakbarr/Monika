@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from monika.application.bootstrap import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
-from monika.application.execution.service.base import _ExecutionServiceMixinBase, find_open_symbol_conflict
+from monika.application.execution.service.base import _ExecutionServiceBase, find_open_symbol_conflict
 from monika.application.execution.service.executors._preplanned_order_helpers import (
     evaluate_gate_and_submit_preplanned,
 )
@@ -62,7 +62,7 @@ _EXPORTED_SEAMS = (
 )
 
 
-class PreplannedOrderMixin(_ExecutionServiceMixinBase):
+class PreplannedOrderComponent(_ExecutionServiceBase):
     """Mixin providing fast preplanned and conditional trigger order execution."""
 
     async def execute_preplanned_order(
@@ -482,3 +482,6 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
             account_equity=float(account_equity),
             start=start,
         )
+
+
+PreplannedOrderMixin = PreplannedOrderComponent

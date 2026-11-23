@@ -20,19 +20,19 @@ from monika.application.analysis.tools.tools_definitions import (
     PROPOSE_ACTION,
     SAVE_MARKET_INTELLIGENCE,
 )
-from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
+from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_runtime, _get_chat_store, logger
 from monika.application.agent.chat.constants import (
     TELEGRAM_MAX_CHARS,
     _sanitize_chat_format,
     _sanitize_telegram_format,
 )
 from monika.application.agent.chat.pending_actions import PendingAction
-from monika.application.agent.chat.action_state import ActionStateMixin
-from monika.application.agent.chat.action_execution import ActionExecutionMixin
-from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
-from monika.application.agent.chat.streaming import StreamingMixin
-from monika.application.agent.chat.tiers import ExecutionTiersMixin
-from monika.application.agent.chat.history import HistoryMixin
+from monika.application.agent.chat.action_state import ActionStateComponent
+from monika.application.agent.chat.action_execution import ActionExecutionComponent
+from monika.application.agent.chat.prompt_builder import PromptBuilderComponent
+from monika.application.agent.chat.streaming import StreamingComponent
+from monika.application.agent.chat.tiers import ExecutionTiersComponent
+from monika.application.agent.chat.history import HistoryComponent
 
 
 def get_session() -> AsyncContextManager[Any]:
@@ -46,12 +46,12 @@ def get_client_for_task(task_role: str, settings: Optional[dict[str, Any]] = Non
 
 
 class ChatAgent(
-    ActionStateMixin,
-    ActionExecutionMixin,
-    PromptBuilderMixin,
-    StreamingMixin,
-    ExecutionTiersMixin,
-    HistoryMixin,
+    ActionStateComponent,
+    ActionExecutionComponent,
+    PromptBuilderComponent,
+    StreamingComponent,
+    ExecutionTiersComponent,
+    HistoryComponent,
 ):
     """
     Mengelola sesi percakapan dengan AI untuk user Telegram tertentu.

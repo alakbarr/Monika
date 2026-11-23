@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict
 
-from monika.interfaces.telegram.base import _TelegramBotMixinBase
+from monika.interfaces.telegram.base import _TelegramBotBase
 from monika.interfaces.telegram.controllers import trading_control, trading_orders, trading_overrides
 
 
@@ -78,7 +78,7 @@ async def execute_trading_command(
     return {"success": False, "message": f"Unknown trading command: {command}"}
 
 
-class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
+class TelegramTradingCommands(_TelegramBotBase):
     """Thin backward-compatible forwarding mixin delegating to trading controllers."""
 
     async def _run_cycle_and_notify(self, update: Any) -> None:
@@ -90,11 +90,14 @@ for _mod in (trading_control, trading_overrides, trading_orders):
         if _name.startswith("cmd_"):
             _fn = getattr(_mod, _name)
             if callable(_fn):
-                setattr(TelegramTradingCommandsMixin, f"_{_name}", _fn)
+                setattr(TelegramTradingCommands, f"_{_name}", _fn)
 
 __all__ = [
     "CommandDescriptor",
     "TRADING_COMMAND_DESCRIPTORS",
+    "TelegramTradingCommands",
     "TelegramTradingCommandsMixin",
     "execute_trading_command",
 ]
+
+TelegramTradingCommandsMixin = TelegramTradingCommands

@@ -8,7 +8,7 @@ import logging
 from typing import Any, Optional
 
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
-    _RunnerMixinBase,
+    _RunnerComponentBase,
     _get_asyncio,
 )
 from monika.domain.ports.analysis_repository import get_analysis_data_port
@@ -17,7 +17,7 @@ from monika.domain.ports.memory_store_port import get_memory_store_port
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
 
-class BatchOrchestratorMixin(_RunnerMixinBase):
+class BatchOrchestratorComponent(_RunnerComponentBase):
     """Mixin handling multi-asset batch coordination, parallel worker execution, and activity logging."""
 
     async def _fetch_stage1_confidence(self, session: Any) -> float:
@@ -196,3 +196,6 @@ class BatchOrchestratorMixin(_RunnerMixinBase):
                 await mem_port.log_activity({"category": category, "description": description, "actor": "system"})
         except Exception as e:
             logger.debug(f"Activity log write failed (non-fatal): {e}")
+
+
+BatchOrchestratorMixin = BatchOrchestratorComponent

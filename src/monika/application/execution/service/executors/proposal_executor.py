@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.bootstrap import resolve_port
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
 
-class ProposalOrderMixin(_ExecutionServiceMixinBase):
+class ProposalOrderComponent(_ExecutionServiceBase):
     """Mixin for executing immutable TradeProposal objects through Fortress gate."""
 
     async def execute_proposal(
@@ -327,3 +327,6 @@ class ProposalOrderMixin(_ExecutionServiceMixinBase):
         finally:
             if not lock_settled:
                 await guard.release_lock(idem_key)
+
+
+ProposalOrderMixin = ProposalOrderComponent

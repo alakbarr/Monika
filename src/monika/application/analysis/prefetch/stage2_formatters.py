@@ -76,7 +76,7 @@ SYMBOL_FETCH_TASKS = [
 ]
 
 
-class _Stage2FormattersMixin:
+class _Stage2FormattersComponent:
     """Engine penyusun (bundler) data teknikal untuk 1 simbol ke dalam format teks tunggal."""
 
     def __init__(
@@ -397,3 +397,6 @@ class _Stage2FormattersMixin:
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
         return warnings
+
+
+_Stage2FormattersMixin = _Stage2FormattersComponent

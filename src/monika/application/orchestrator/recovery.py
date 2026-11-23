@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("TradingAgent.Main")
 
 
-class AgentRecoveryMixin:
+class AgentRecoveryComponent:
     """Mixin responsible for post-restart state reconstruction and approval flows."""
 
     settings: dict[str, Any]
@@ -602,4 +602,6 @@ class AgentRecoveryMixin:
             logger.info("[Recovery] _recovery_complete and _warmup_complete events set — schedulers may now start.")
 
 
-__all__ = ["AgentRecoveryMixin"]
+__all__ = ["AgentRecoveryComponent", "AgentRecoveryMixin"]
+
+AgentRecoveryMixin = AgentRecoveryComponent

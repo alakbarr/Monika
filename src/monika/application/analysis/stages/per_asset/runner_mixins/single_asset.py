@@ -1,7 +1,5 @@
-# ==============================================================================
 # File: analysis/stages/per_asset/runner_mixins/single_asset.py
 # Description: Single asset analysis execution mixin for PerAssetRunner
-# ==============================================================================
 
 import asyncio
 import logging
@@ -10,7 +8,7 @@ from datetime import timedelta
 from typing import Any, Optional
 
 from monika.application.analysis.stages.per_asset.context_builder import SYMBOL_TO_COT
-from monika.application.analysis.stages.per_asset.runner_mixins.base import _get_clock, _RunnerMixinBase
+from monika.application.analysis.stages.per_asset.runner_mixins.base import _get_clock, _RunnerComponentBase
 from monika.application.analysis.stages.per_asset.runner_mixins.single_asset_helpers import (
     compute_prompt_invariants,
     finalize_single_asset_result,
@@ -32,7 +30,7 @@ from monika.domain.ports.runtime_ports import (
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
 
-class SingleAssetAnalysisMixin(_RunnerMixinBase):
+class SingleAssetAnalysisComponent(_RunnerComponentBase):
     """Mixin implementing full single-asset analysis execution lifecycle (run_one)."""
 
     async def run_one(
@@ -796,3 +794,6 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
             )
         finally:
             reset_active_evaluation_context(eval_ctx_token)
+
+
+SingleAssetAnalysisMixin = SingleAssetAnalysisComponent

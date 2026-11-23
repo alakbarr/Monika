@@ -2,7 +2,7 @@
 # File: infrastructure/brokers/mt5/_market_data_ticks_dom.py
 # ==============================================================================
 
-"""OHLCV batch sync, live quote, margin calculation, sub-second tick poller, and DOM helpers for MT5MarketDataMixin."""
+"""OHLCV batch sync, live quote, margin calculation, sub-second tick poller, and DOM helpers for MT5MarketDataComponent."""
 
 from __future__ import annotations
 

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from monika.interfaces.telegram.voice_handler import VoiceHandler
 
 
-class _TelegramBotMixinBase:
+class _TelegramBotBase:
     """
     Type-checking base class for TelegramBot mixins.
     Attributes and cross-mixin methods are only declared during static analysis.
@@ -115,4 +115,6 @@ class _TelegramBotMixinBase:
         async def _build_weekly_report(self) -> str: ...
 
 
-__all__ = ["_TelegramBotMixinBase"]
+__all__ = ["_TelegramBotBase", "_TelegramBotMixinBase"]
+
+_TelegramBotMixinBase = _TelegramBotBase

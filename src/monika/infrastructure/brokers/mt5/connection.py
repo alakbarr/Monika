@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from dotenv import load_dotenv
 
-from .base import MT5MixinBase
+from .base import MT5ClientBase
 from .constants import (
     BrokerConnectionError,
     MT5ProfileMismatchError,
@@ -26,7 +26,7 @@ from .primitives import _connect, _disconnect, _get_account_info, _is_connected
 load_dotenv()
 
 
-class MT5ConnectionMixin(MT5MixinBase):
+class MT5ConnectionComponent(MT5ClientBase):
     """Mixin handling connection lifecycle, worker queues, and secondary gateway failover."""
 
     def __init__(self, settings: Optional[dict[str, Any]] = None):
@@ -536,3 +536,6 @@ class MT5ConnectionMixin(MT5MixinBase):
         providing serialization across all MT5 COM/IPC calls.
         """
         return await self._run(fn, *args, priority=priority, timeout=timeout, **kwargs)
+
+
+MT5ConnectionMixin = MT5ConnectionComponent

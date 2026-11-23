@@ -20,7 +20,7 @@ from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.runtime_ports import commit_session
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestMixinBase,
+    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prefetch.news_digest.constants import (
@@ -59,7 +59,7 @@ Your mandate is strictly to evaluate whether each news item represents a direct,
 Assign the exact TARGET IMPACT objectively based on institutional market impact criteria."""
 
 
-class _NewsClassificationEscalationMixin(_NewsDigestMixinBase):
+class _NewsClassificationEscalationComponent(_NewsDigestBase):
     def _detect_under_classification_candidates(
         self, batch: list[Any], validated_result: list, calendar_priors: dict
     ) -> list[tuple[dict, Any]]:
@@ -456,3 +456,6 @@ Respond JSON array of objects:
                 await commit_session(session)
             except Exception as e:
                 logger.warning(f"[HIGH/MEDIUM Boundary] verification pass failed (non-fatal): {e}")
+
+
+_NewsClassificationEscalationMixin = _NewsClassificationEscalationComponent

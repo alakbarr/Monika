@@ -13,23 +13,23 @@ from typing import Optional
 
 from monika.domain.ports.runtime_ports import get_client_for_task
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestMixinBase,
+    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prefetch.news_digest.constants import (
     CLASSIFICATION_FEW_SHOT_EXAMPLES,
 )
-from monika.application.analysis.prefetch.news_digest.macro_context import MacroContextMixin
-from monika.application.analysis.prefetch.news_digest.verification import NewsClassificationVerificationMixin
-from monika.application.analysis.prefetch.news_digest.classification import NewsClassificationMixin
-from monika.application.analysis.prefetch.news_digest.generation import NewsDigestGenerationMixin
+from monika.application.analysis.prefetch.news_digest.macro_context import MacroContextComponent
+from monika.application.analysis.prefetch.news_digest.verification import NewsClassificationVerificationComponent
+from monika.application.analysis.prefetch.news_digest.classification import NewsClassificationComponent
+from monika.application.analysis.prefetch.news_digest.generation import NewsDigestGenerationComponent
 
 
 class NewsDigestProcessor(
-    MacroContextMixin,
-    NewsClassificationVerificationMixin,
-    NewsClassificationMixin,
-    NewsDigestGenerationMixin,
+    MacroContextComponent,
+    NewsClassificationVerificationComponent,
+    NewsClassificationComponent,
+    NewsDigestGenerationComponent,
 ):
     """Memproses berita untuk disajikan ke tahap analisis."""
 
@@ -44,8 +44,8 @@ class NewsDigestProcessor(
         self._classification_verifier = get_client_for_task("news_classification_verifier", settings)
         self._classification_escalation = get_client_for_task("news_classification_escalation", settings)
 
-        # Hybrid Event-Driven 5-Day Macro Context Cache (shared singleton state via MacroContextMixin)
-        # Note: Retained as class properties on MacroContextMixin to preserve singleton state across instances.
+        # Hybrid Event-Driven 5-Day Macro Context Cache (shared singleton state via MacroContextComponent)
+        # Note: Retained as class properties on MacroContextComponent to preserve singleton state across instances.
 
         # Backward compatibility aliases
         self._flash_lite = self._classifier

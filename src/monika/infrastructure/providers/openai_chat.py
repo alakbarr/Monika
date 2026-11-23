@@ -21,7 +21,7 @@ from monika.infrastructure.providers.base_provider import BaseLLMClient, _flatte
 logger = logging.getLogger("TradingAgent.OpenAIProvider")
 
 
-class OpenAIChatMixin(BaseLLMClient):
+class OpenAIChatComponent(BaseLLMClient):
     """Mixin for multi-turn chat, tool orchestration, and message normalization."""
 
     if TYPE_CHECKING:
@@ -593,3 +593,6 @@ class OpenAIChatMixin(BaseLLMClient):
 
         response = await self._create_chat_completion(call_kwargs)
         return self._attach_pseudo_tool_calls_if_needed(response, capacity_tools)
+
+
+OpenAIChatMixin = OpenAIChatComponent

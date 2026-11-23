@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.mixins.base import _ToolExecutorMixinBase, logger
+from monika.application.analysis.tools.mixins.base import _ToolExecutorBase, logger
 from monika.application.analysis.tools.mixins.validation_coherence import (
     _cross_validate_directional_coherence as _coherence_cross_validate_directional_coherence,
     _cross_validate_priced_in as _coherence_cross_validate_priced_in,
@@ -39,7 +39,7 @@ def _get_tool_submission_store() -> ToolSubmissionStorePort:
     return resolve_port("tool_submission_store", ToolSubmissionStorePort)
 
 
-class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
+class AssetAnalysisValidationComponent(_ToolExecutorBase):
     """Mixin providing structural and proximity validation for AssetAnalysis."""
 
     def _format_smc_data(self, zones_data: dict, current_price: Optional[float] = None) -> dict:
@@ -457,3 +457,6 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                     )
         except Exception as e:
             logger.debug(f"Unified threshold enforcement failed: {e}")
+
+
+AssetAnalysisValidationMixin = AssetAnalysisValidationComponent

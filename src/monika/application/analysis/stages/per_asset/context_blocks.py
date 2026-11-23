@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
 if TYPE_CHECKING:
-    from monika.application.analysis.stages.per_asset.context_builder import ContextBuilderMixin
+    from monika.application.analysis.stages.per_asset.context_builder import ContextBuilderComponent
 
 
 import monika.core.primitives.clock as clock
@@ -68,7 +68,7 @@ from monika.application.analysis.stages.per_asset.context_helpers import (
 
 
 async def _context_blocks__build_stage2_context_blocks(
-    self: "ContextBuilderMixin",
+    self: "ContextBuilderComponent",
     session: Any,
     symbol: str,
     brief_check: Optional[Any],

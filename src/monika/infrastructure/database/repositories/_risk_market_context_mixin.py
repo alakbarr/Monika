@@ -31,7 +31,7 @@ from monika.infrastructure.database.repositories._risk_base import (
 )
 
 
-class _RiskMarketContextMixin(_RiskRepositoryBase):
+class _RiskMarketContextComponent(_RiskRepositoryBase):
     async def get_recent_vix(
         self,
         session: Optional[Any] = None,
@@ -738,3 +738,6 @@ class _RiskMarketContextMixin(_RiskRepositoryBase):
         if vix_row is None:
             return None
         return {"close": getattr(vix_row, "close", None), "date": getattr(vix_row, "date", None)}
+
+
+_RiskMarketContextMixin = _RiskMarketContextComponent

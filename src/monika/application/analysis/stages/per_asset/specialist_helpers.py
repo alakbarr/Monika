@@ -71,7 +71,7 @@ if isinstance(SPECIALIST_PROMPTS, dict):
         )
 
 
-class _SpecialistPipelineHelpersMixin:
+class _SpecialistPipelineHelpersComponent:
     """Mixin untuk eksekusi specialist debate pipeline dan verifikasi second opinion."""
 
     settings: Dict[str, Any]
@@ -326,3 +326,6 @@ class _SpecialistPipelineHelpersMixin:
                             slice_data[h_key] = bars[-10:]
 
         return _json.dumps(slice_data, separators=(",", ":"), default=str)
+
+
+_SpecialistPipelineHelpersMixin = _SpecialistPipelineHelpersComponent

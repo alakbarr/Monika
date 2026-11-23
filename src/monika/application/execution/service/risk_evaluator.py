@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.application.bootstrap import resolve_port
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
 from monika.domain.risk.risk_gate import RiskGate
@@ -28,7 +28,7 @@ def get_session() -> Any:
     return resolve_port("execution_order_store", ExecutionOrderStorePort).open_transaction()
 
 
-class RiskEvaluatorMixin(_ExecutionServiceMixinBase):
+class RiskEvaluatorComponent(_ExecutionServiceBase):
     """Mixin untuk evaluasi risiko, perhitungan equity/margin, dan kuota open positions."""
 
     async def _count_open_positions(
@@ -182,3 +182,6 @@ class RiskEvaluatorMixin(_ExecutionServiceMixinBase):
         except Exception as e:
             logger.warning(f"Cannot get account equity: {e}")
         return None
+
+
+RiskEvaluatorMixin = RiskEvaluatorComponent

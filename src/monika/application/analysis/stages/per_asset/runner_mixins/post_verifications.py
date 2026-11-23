@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any, Dict, Optional, Tuple
 
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
-    _RunnerMixinBase,
+    _RunnerComponentBase,
     _get_clock,
 )
 from monika.domain.ports.analysis_repository import get_analysis_data_port
@@ -19,7 +19,7 @@ from monika.domain.ports.runtime_ports import commit_session
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
 
-class PostProcessVerificationMixin(_RunnerMixinBase):
+class PostProcessVerificationComponent(_RunnerComponentBase):
     """Mixin handling closed-loop validation, grounding checks, and safety penalties."""
 
     async def _post_process_analysis_verifications(
@@ -528,3 +528,6 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                     await commit_session(session)
 
         return decision, confidence
+
+
+PostProcessVerificationMixin = PostProcessVerificationComponent

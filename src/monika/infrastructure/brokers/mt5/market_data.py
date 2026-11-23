@@ -33,7 +33,7 @@ from ._market_data_ticks_dom import (
     tick_poller_worker as _tick_poller_worker_helper,
     timeframe_to_mt5 as _timeframe_to_mt5_helper,
 )
-from .base import MT5MixinBase
+from .base import MT5ClientBase
 from .constants import (
     PRIORITY_BACKGROUND,
     PRIORITY_NORMAL,
@@ -67,7 +67,7 @@ _EXPORTED_SEAMS = (
 )
 
 
-class MT5MarketDataMixin(MT5MixinBase):
+class MT5MarketDataComponent(MT5ClientBase):
     """Mixin providing market quotes, rates caching, DOM book depth, and tick poller."""
 
     async def get_account_info(self) -> Optional[dict[str, Any]]:
@@ -575,3 +575,6 @@ class MT5MarketDataMixin(MT5MixinBase):
     async def market_book_release(self, symbol: str) -> bool:
         """Unsubscribe from Level 2 Market Depth (DOM) for symbol."""
         return await _market_book_release_helper(self, symbol)
+
+
+MT5MarketDataMixin = MT5MarketDataComponent

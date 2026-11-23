@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from monika.application.bootstrap import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
-from monika.application.execution.service.base import _ExecutionServiceMixinBase, find_open_symbol_conflict
+from monika.application.execution.service.base import _ExecutionServiceBase, find_open_symbol_conflict
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.execution.sizing_calculator import SizingCalculator
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
 __all__ = [
+    "AnalysisSubmissionComponent",
     "AnalysisSubmissionMixin",
     "PaperTracker",
     "PositionSizer",
@@ -52,7 +53,7 @@ __all__ = [
 ]
 
 
-class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
+class AnalysisSubmissionComponent(_ExecutionServiceBase):
     """Mixin providing broker order submission under transactional lock."""
 
     async def _check_concentration_recheck(
@@ -624,3 +625,6 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
             position_id=position_id,
             elapsed=elapsed,
         )
+
+
+AnalysisSubmissionMixin = AnalysisSubmissionComponent

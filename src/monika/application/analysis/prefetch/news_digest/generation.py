@@ -18,7 +18,7 @@ from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.runtime_ports import get_client_for_task, resolve_effective_max_tokens
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestMixinBase,
+    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
@@ -42,11 +42,11 @@ from monika.application.analysis.prefetch.news_digest.summaries import (
 from monika.application.analysis.prefetch.news_digest.generation_helpers import (
     NEWS_DIGEST_VERIFIER_SYSTEM_PROMPT,
     RECONCILE_DIGEST_SYSTEM_PROMPT,
-    _NewsDigestGenerationHelpersMixin,
+    _NewsDigestGenerationHelpersComponent,
 )
 
 
-class NewsDigestGenerationMixin(_NewsDigestGenerationHelpersMixin):
+class NewsDigestGenerationComponent(_NewsDigestGenerationHelpersComponent):
     """Mixin providing digest generation, currency signal synthesis, and cache operations."""
 
     async def create_news_digest(self, session: Any, hours_back: int = 12) -> Optional[str]:
@@ -532,3 +532,6 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
             )
 
         return digest
+
+
+NewsDigestGenerationMixin = NewsDigestGenerationComponent

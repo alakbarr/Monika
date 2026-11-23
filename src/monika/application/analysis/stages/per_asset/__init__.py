@@ -10,7 +10,7 @@ from monika.application.analysis.stages.per_asset.context_builder import (
     SYMBOL_TO_COT,
     SYSTEM_PROMPT_STATIC,
     SYSTEM_PROMPT_TEMPLATE,
-    ContextBuilderMixin,
+    ContextBuilderComponent,
     _flatten_system_prompt,
     _render_specialist_prompt,
 )
@@ -23,18 +23,21 @@ from monika.application.analysis.stages.per_asset.specialist_council import (
     SpecialistVote,
     TradeAction,
 )
-from monika.application.analysis.stages.per_asset.specialist_pipeline import SpecialistPipelineMixin
-from monika.application.analysis.stages.per_asset.verifiers import VerifiersMixin, _get_symbol_sl_streak
+from monika.application.analysis.stages.per_asset.specialist_pipeline import SpecialistPipelineComponent
+from monika.application.analysis.stages.per_asset.verifiers import VerifiersComponent, _get_symbol_sl_streak
 
 __all__ = [
     "PerAssetStage",
     "PerAssetRunner",
+    "ContextBuilderComponent",
     "ContextBuilderMixin",
+    "SpecialistPipelineComponent",
     "SpecialistPipelineMixin",
     "SpecialistCouncil",
     "SpecialistRole",
     "SpecialistVote",
     "TradeAction",
+    "VerifiersComponent",
     "VerifiersMixin",
     "SYMBOL_TO_COT",
     "SYSTEM_PROMPT_STATIC",
@@ -44,3 +47,7 @@ __all__ = [
     "_render_specialist_prompt",
     "_get_symbol_sl_streak",
 ]
+
+ContextBuilderMixin = ContextBuilderComponent
+SpecialistPipelineMixin = SpecialistPipelineComponent
+VerifiersMixin = VerifiersComponent

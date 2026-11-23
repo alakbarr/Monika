@@ -13,8 +13,8 @@ from monika.core.container import (
     resolve_container_singleton,
 )
 
-from .base import MT5MixinBase
-from .connection import MT5ConnectionMixin
+from .base import MT5ClientBase
+from .connection import MT5ConnectionComponent
 from .constants import (
     MT5ProfileMismatchError,
     PRIORITY_BACKGROUND,
@@ -27,8 +27,8 @@ from .constants import (
     _resolve_broker_symbol,
     logger,
 )
-from .execution import MT5ExecutionMixin
-from .market_data import MT5MarketDataMixin
+from .execution import MT5ExecutionComponent
+from .market_data import MT5MarketDataComponent
 from .order_ops import (
     _cancel_order,
     _close_position,
@@ -67,7 +67,9 @@ from . import (
 )
 
 
-class MT5Client(MT5ConnectionMixin, MT5MarketDataMixin, MT5ExecutionMixin, metaclass=ContainerSingletonMeta):
+class MT5Client(
+    MT5ConnectionComponent, MT5MarketDataComponent, MT5ExecutionComponent, metaclass=ContainerSingletonMeta
+):
     """Pembungkus async untuk library MetaTrader5 Python dengan dukungan Redundant Secondary Failover Gateway."""
 
     _singleton_key = "singleton:mt5_client"
@@ -117,9 +119,13 @@ sys.modules[__name__] = _facade_mod
 __all__ = [
     "MT5Client",
     "get_mt5_client",
+    "MT5ClientBase",
     "MT5MixinBase",
+    "MT5ConnectionComponent",
     "MT5ConnectionMixin",
+    "MT5MarketDataComponent",
     "MT5MarketDataMixin",
+    "MT5ExecutionComponent",
     "MT5ExecutionMixin",
     "MT5ProfileMismatchError",
     "PRIORITY_CRITICAL",
@@ -156,3 +162,8 @@ __all__ = [
     "_get_deal_history",
     "_get_order_history",
 ]
+
+MT5ConnectionMixin = MT5ConnectionComponent
+MT5ExecutionMixin = MT5ExecutionComponent
+MT5MarketDataMixin = MT5MarketDataComponent
+MT5MixinBase = MT5ClientBase

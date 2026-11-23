@@ -11,10 +11,10 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, Optional
 
-from monika.application.orchestrator.builder import AgentBuilderMixin
-from monika.application.orchestrator.lifecycle import AgentLifecycleMixin
-from monika.application.orchestrator.monitors import AgentMonitorsMixin
-from monika.application.orchestrator.recovery import AgentRecoveryMixin
+from monika.application.orchestrator.builder import AgentBuilderComponent
+from monika.application.orchestrator.lifecycle import AgentLifecycleComponent
+from monika.application.orchestrator.monitors import AgentMonitorsComponent
+from monika.application.orchestrator.recovery import AgentRecoveryComponent
 from monika.core.telemetry.activity_logger import ActivityLogger
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from monika.domain.ports.notifier import NotifierPort
 
 
-class TradingAgent(AgentBuilderMixin, AgentRecoveryMixin, AgentMonitorsMixin, AgentLifecycleMixin):
+class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsComponent, AgentLifecycleComponent):
     """
     Top-level orchestrator that owns and coordinates all subsystems.
     Composes component builder, recovery, background monitors, and lifecycle mixins.
@@ -174,3 +174,8 @@ class TradingAgent(AgentBuilderMixin, AgentRecoveryMixin, AgentMonitorsMixin, Ag
 
 
 __all__ = ["TradingAgent"]
+
+AgentBuilderMixin = AgentBuilderComponent
+AgentLifecycleMixin = AgentLifecycleComponent
+AgentMonitorsMixin = AgentMonitorsComponent
+AgentRecoveryMixin = AgentRecoveryComponent

@@ -21,11 +21,11 @@ from monika.application.analysis.tools._executor_dispatch import (
     resolve_executor_tool_schema,
 )
 from monika.application.analysis.tools.mixins import (
-    AssetAnalysisSubmissionMixin,
-    AssetAnalysisValidationMixin,
-    FundamentalBriefMixin,
-    SystemToolsMixin,
-    _ToolExecutorMixinBase,
+    AssetAnalysisSubmissionComponent,
+    AssetAnalysisValidationComponent,
+    FundamentalBriefComponent,
+    SystemToolsComponent,
+    _ToolExecutorBase,
 )
 from monika.application.analysis.tools.registry import ToolRegistry, default_tool_registry
 import monika.core.primitives.clock as clock
@@ -85,11 +85,11 @@ def get_default_registry() -> ToolRegistry:
 
 
 class ToolExecutor(
-    FundamentalBriefMixin,
-    AssetAnalysisValidationMixin,
-    AssetAnalysisSubmissionMixin,
-    SystemToolsMixin,
-    _ToolExecutorMixinBase,
+    FundamentalBriefComponent,
+    AssetAnalysisValidationComponent,
+    AssetAnalysisSubmissionComponent,
+    SystemToolsComponent,
+    _ToolExecutorBase,
 ):
     """Engine utama untuk merutekan dan mengeksekusi pemanggilan tool."""
 

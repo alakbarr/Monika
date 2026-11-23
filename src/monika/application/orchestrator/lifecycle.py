@@ -61,7 +61,7 @@ BANNER = r"""
 """
 
 
-class AgentLifecycleMixin:
+class AgentLifecycleComponent:
     """Mixin responsible for process initialization, signal handling, and shutdown sequences."""
 
     settings: dict[str, Any]
@@ -754,5 +754,8 @@ class AgentLifecycleMixin:
 
 __all__ = [
     "BANNER",
+    "AgentLifecycleComponent",
     "AgentLifecycleMixin",
 ]
+
+AgentLifecycleMixin = AgentLifecycleComponent

@@ -7,7 +7,7 @@ SQLAlchemy Concrete Repository for ToolMarketStorePort (PR R3.4 Slice D).
 
 Implements market OHLCV, structure, SMC, and technical indicator reads directly,
 inheriting macro, news, config, telemetry, and trade-history queries from
-`_ToolMarketMacroMixin`.
+`_ToolMarketMacroComponent`.
 """
 
 from __future__ import annotations
@@ -28,10 +28,10 @@ from monika.infrastructure.database.models import (
     SwingPoint,
     TechnicalIndicator,
 )
-from monika.infrastructure.database.repositories._tool_market_macro_mixin import _ToolMarketMacroMixin
+from monika.infrastructure.database.repositories._tool_market_macro_mixin import _ToolMarketMacroComponent
 
 
-class SqlAlchemyToolMarketRepository(_ToolMarketMacroMixin, ToolMarketStorePort):
+class SqlAlchemyToolMarketRepository(_ToolMarketMacroComponent, ToolMarketStorePort):
     """Concrete SQLAlchemy store for market, SMC, macro, news, quant, and system-info tools."""
 
     async def list_ohlcv_bars(
@@ -276,3 +276,5 @@ class SqlAlchemyToolMarketRepository(_ToolMarketMacroMixin, ToolMarketStorePort)
 
 
 __all__ = ["SqlAlchemyToolMarketRepository"]
+
+_ToolMarketMacroMixin = _ToolMarketMacroComponent

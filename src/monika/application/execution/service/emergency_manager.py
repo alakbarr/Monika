@@ -1,6 +1,4 @@
-# ==============================================================================
 # File: execution/service/emergency_manager.py
-# ==============================================================================
 
 import asyncio
 import json
@@ -16,7 +14,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.application.bootstrap import resolve_port
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import (
     ExecutionOrderStorePort,
     ExecutionSyncStorePort,
@@ -90,7 +88,7 @@ def _compute_holding_hours(closed_at: Optional[datetime], opened_at: Optional[da
     return max(0.0, (c_utc - o_utc).total_seconds() / 3600.0)
 
 
-class EmergencyManagerMixin(_ExecutionServiceMixinBase):
+class EmergencyManagerComponent(_ExecutionServiceBase):
     """Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal."""
 
     def get_ticket_lock(self, ticket: int) -> asyncio.Lock:
@@ -788,3 +786,6 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
             "failed_tickets": failed_tickets,
             "errors": errors,
         }
+
+
+EmergencyManagerMixin = EmergencyManagerComponent

@@ -2,7 +2,7 @@
 # File: application/execution/service/executors/_preplanned_order_helpers.py
 # ==============================================================================
 
-"""Deterministic RiskGate evaluation, advisory lock execution, and order settlement helpers for PreplannedOrderMixin."""
+"""Deterministic RiskGate evaluation, advisory lock execution, and order settlement helpers for PreplannedOrderComponent."""
 
 from __future__ import annotations
 

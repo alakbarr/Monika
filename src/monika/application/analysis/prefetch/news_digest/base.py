@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Un
 logger = logging.getLogger("TradingAgent.NewsDigest")
 
 
-class _NewsDigestMixinBase:
+class _NewsDigestBase:
     """Type-checking base contract for NewsDigestProcessor modular mixins."""
 
     if TYPE_CHECKING:
@@ -88,3 +88,6 @@ class _NewsDigestMixinBase:
         async def _compute_coverage_gaps(self, session: Any, digest_text: str) -> str: ...
         async def _cleanup_old_digests(self, session: Any) -> None: ...
         async def get_latest_digest(self, session: Any, hours_back: int = 12) -> Optional[str]: ...
+
+
+_NewsDigestMixinBase = _NewsDigestBase

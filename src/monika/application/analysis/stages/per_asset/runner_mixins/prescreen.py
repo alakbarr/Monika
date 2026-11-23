@@ -7,7 +7,7 @@ import logging
 from typing import Any, Tuple
 
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
-    _RunnerMixinBase,
+    _RunnerComponentBase,
     _get_clock,
 )
 from monika.domain.ports.analysis_repository import get_analysis_data_port
@@ -23,7 +23,7 @@ Adhere strictly to the required decision rules and schema:
 Provide concise, objective evaluations."""
 
 
-class PrescreenMixin(_RunnerMixinBase):
+class PrescreenComponent(_RunnerComponentBase):
     """Mixin handling fast LLM pre-screening and price-action momentum filters."""
 
     async def _run_prescreen(self, session: Any, symbol: str) -> Tuple[bool, str]:
@@ -387,3 +387,6 @@ Rule:
         except Exception as e:
             logger.warning(f"[Prescreen][{symbol}] Prescreen error ({e}); failing closed.")
             return False, f"prescreen error - fail closed: {str(e)[:40]}"
+
+
+PrescreenMixin = PrescreenComponent

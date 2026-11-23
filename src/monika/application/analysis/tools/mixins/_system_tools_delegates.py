@@ -4,7 +4,7 @@
 
 """
 Delegated system, market-data, sentiment, history, and specialist subagent tool
-functions for SystemToolsMixin.
+functions for SystemToolsComponent.
 """
 
 from __future__ import annotations

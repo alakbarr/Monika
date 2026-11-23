@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
-from monika.application.analysis.tools.mixins.base import _ToolExecutorMixinBase, logger
+from monika.application.analysis.tools.mixins.base import _ToolExecutorBase, logger
 from monika.application.analysis.tools.mixins.brief_formatters import (
     _BIAS_TO_SIGN,
     _FX_BASE_QUOTE,
@@ -48,6 +48,7 @@ def _get_tool_submission_store() -> ToolSubmissionStorePort:
 
 
 __all__ = [
+    "FundamentalBriefComponent",
     "FundamentalBriefMixin",
     "STANDARD_FX_PAIRS_BASE_QUOTE",
     "VALID_MACRO_REGIMES",
@@ -65,7 +66,7 @@ __all__ = [
 ]
 
 
-class FundamentalBriefMixin(_ToolExecutorMixinBase):
+class FundamentalBriefComponent(_ToolExecutorBase):
     """Mixin providing fundamental brief validation and submission logic."""
 
     async def _validate_fundamental_brief_completeness(self, inp: dict) -> list[str]:
@@ -541,3 +542,6 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
             "brief_id": saved_brief_id,
             "valid_until": valid_until.isoformat(),
         }
+
+
+FundamentalBriefMixin = FundamentalBriefComponent

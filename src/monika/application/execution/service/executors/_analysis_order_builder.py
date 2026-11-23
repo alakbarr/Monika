@@ -5,7 +5,7 @@
 """
 Evidence-first pre-trade assertions, broker submission response transitions,
 position persistence with orphan rollback protection, multi-phase 30/70 TradePlan
-creation, trajectory logging, and notification dispatch for AnalysisSubmissionMixin.
+creation, trajectory logging, and notification dispatch for AnalysisSubmissionComponent.
 """
 
 from __future__ import annotations

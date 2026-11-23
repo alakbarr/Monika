@@ -36,11 +36,11 @@ logger = logging.getLogger("TradingAgent.PerAsset.SpecialistPipeline")
 
 from monika.application.analysis.stages.per_asset.specialist_helpers import (
     SENTIMENT_CONTRARIAN_DISCIPLINE,
-    _SpecialistPipelineHelpersMixin,
+    _SpecialistPipelineHelpersComponent,
 )
 
 
-class SpecialistPipelineMixin(_SpecialistPipelineHelpersMixin):
+class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
     """Mixin encapsulating the Stage 2 specialist debate pipeline."""
 
     async def _execute_specialist_debate_pipeline(
@@ -439,9 +439,12 @@ class SpecialistPipelineMixin(_SpecialistPipelineHelpersMixin):
         return extra_context_str, specialist_biases, specialist_confidence, specialist_trust
 
 
-class SpecialistPipeline(SpecialistPipelineMixin):
+class SpecialistPipeline(SpecialistPipelineComponent):
     """Component for specialist debate pipeline orchestration via composition (H-1)."""
 
     def __init__(self, settings: Optional[dict] = None, runner: Optional[Any] = None):
         self.settings = settings or {}
         self.runner = runner
+
+
+SpecialistPipelineMixin = SpecialistPipelineComponent

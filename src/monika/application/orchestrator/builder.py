@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("TradingAgent.Main")
 
 
-class AgentBuilderMixin:
+class AgentBuilderComponent:
     """Mixin responsible for instantiating and wiring all subsystems."""
 
     settings: dict[str, Any]
@@ -653,4 +653,6 @@ class AgentBuilderMixin:
         logger.info("All components initialized")
 
 
-__all__ = ["AgentBuilderMixin"]
+__all__ = ["AgentBuilderComponent", "AgentBuilderMixin"]
+
+AgentBuilderMixin = AgentBuilderComponent

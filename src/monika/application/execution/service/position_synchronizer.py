@@ -18,7 +18,7 @@ from monika.application.execution.service._position_breakeven_reconciler import 
     apply_immediate_breakeven as _apply_immediate_breakeven_helper,
     reconcile_inflight_orders as _reconcile_inflight_orders_helper,
 )
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.application.execution.service.order_lifecycle_service import OrderLifecycleService
 import monika.core.primitives.clock as clock
 from monika.domain.entities.order_status import OrderStatus
@@ -77,7 +77,7 @@ def AgentNotifier() -> NotificationPort:
     return resolve_port("notification_port", NotificationPort)
 
 
-class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
+class PositionSynchronizerComponent(_ExecutionServiceBase):
     """Mixin untuk rekonsiliasi posisi MT5 dengan database lokal dan modifikasi SL/TP."""
 
     async def sync_positions_from_mt5(self, session: Optional[object] = None) -> dict:
@@ -455,3 +455,6 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
 
     async def reconcile_inflight_orders(self) -> dict:
         return await _reconcile_inflight_orders_helper(self)
+
+
+PositionSynchronizerMixin = PositionSynchronizerComponent

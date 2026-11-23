@@ -84,7 +84,7 @@ async def _safe_execute(session: Any, stmt: Any, max_retries: int = 2) -> Any:
     return None
 
 
-class _ToolMarketMacroMixin:
+class _ToolMarketMacroComponent:
     """Mixin implementing macro, news, config, telemetry, and trade-history reads."""
 
     async def list_economic_calendar_events(
@@ -470,4 +470,6 @@ class _ToolMarketMacroMixin:
         return list((await session.execute(stmt)).scalars().all())
 
 
-__all__ = ["_ToolMarketMacroMixin"]
+__all__ = ["_ToolMarketMacroComponent", "_ToolMarketMacroMixin"]
+
+_ToolMarketMacroMixin = _ToolMarketMacroComponent

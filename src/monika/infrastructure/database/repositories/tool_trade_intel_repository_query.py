@@ -31,7 +31,7 @@ from monika.infrastructure.database.models import (
 )
 
 
-class _ToolTradeIntelQueryMixin:
+class _ToolTradeIntelQueryComponent:
     """Read-only SQLAlchemy queries backing `ToolTradeIntelStorePort`."""
 
     async def list_activity_logs(
@@ -522,3 +522,6 @@ class _ToolTradeIntelQueryMixin:
         if content is None:
             return None
         return content if isinstance(content, str) else str(content)
+
+
+_ToolTradeIntelQueryMixin = _ToolTradeIntelQueryComponent

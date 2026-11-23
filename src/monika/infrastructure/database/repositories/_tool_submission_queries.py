@@ -49,7 +49,7 @@ def _to_brief_dto(row: Any) -> ToolFundamentalBrief:
     )
 
 
-class _ToolSubmissionMacroTradeQueryMixin:
+class _ToolSubmissionMacroTradeQueryComponent:
     """Read-only SQLAlchemy queries for briefs, macro data, trades, triggers, and health."""
 
     async def get_latest_fundamental_brief(self, *, tx: object) -> Optional[ToolFundamentalBrief]:
@@ -352,4 +352,6 @@ class _ToolSubmissionMacroTradeQueryMixin:
         return len(rows)
 
 
-__all__ = ["_ToolSubmissionMacroTradeQueryMixin"]
+__all__ = ["_ToolSubmissionMacroTradeQueryComponent", "_ToolSubmissionMacroTradeQueryMixin"]
+
+_ToolSubmissionMacroTradeQueryMixin = _ToolSubmissionMacroTradeQueryComponent

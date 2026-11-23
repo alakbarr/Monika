@@ -10,6 +10,8 @@ Monika/
 │       │   ├── agent/
 │       │   │   ├── chat/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _coordinator_response_verifier.py
+│       │   │   │   ├── _tier_deep_research.py
 │       │   │   │   ├── action_execution.py
 │       │   │   │   ├── action_state.py
 │       │   │   │   ├── base.py
@@ -89,6 +91,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   └── team_messaging.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _startup_runtime_probes.py
 │       │   │   ├── agent_loop.py
 │       │   │   ├── chat_agent.py
 │       │   │   ├── chat_compaction.py
@@ -505,6 +508,7 @@ Monika/
 │       │   │   └── subagent_spawner.py
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
+│       │   │   ├── _workspace_chart_renderer.py
 │       │   │   ├── adversarial_outcome_tracker.py
 │       │   │   ├── agent_performance_monitor.py
 │       │   │   ├── analysis_tracker.py
@@ -652,6 +656,7 @@ Monika/
 │       │   │   └── prescreen_calibrator.py
 │       │   ├── diagnostics/
 │       │   │   ├── __init__.py
+│       │   │   ├── _doctor_db_probes.py
 │       │   │   └── doctor.py
 │       │   ├── evals/
 │       │   │   ├── fixtures/
@@ -860,6 +865,7 @@ Monika/
 │       │   │   │   ├── presets.py
 │       │   │   │   └── serializer.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _dashboard_risk_approvals.py
 │       │   │   ├── acp_service.py
 │       │   │   ├── agent_runtime_service.py
 │       │   │   ├── backtest_service.py
@@ -3768,4 +3774,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3398
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3404

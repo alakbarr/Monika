@@ -135,9 +135,9 @@ async def _check_router_multidomain_bounded() -> AuditResult:
 
 
 async def _check_prompt_macro_duplicate() -> AuditResult:
-    from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
+    from monika.application.agent.chat.prompt_builder import PromptBuilderComponent
 
-    class _Probe(PromptBuilderMixin):
+    class _Probe(PromptBuilderComponent):
         def _is_macro_event_query(self, text: str) -> bool:
             return True
 
@@ -158,9 +158,9 @@ async def _check_prompt_macro_duplicate() -> AuditResult:
 
 
 async def _check_prompt_static_prefix_stable() -> AuditResult:
-    from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
+    from monika.application.agent.chat.prompt_builder import PromptBuilderComponent
 
-    class _Probe(PromptBuilderMixin):
+    class _Probe(PromptBuilderComponent):
         def _is_macro_event_query(self, text: str) -> bool:
             return True
 
@@ -238,9 +238,9 @@ async def _check_delegation_success_truth() -> AuditResult:
 async def _check_mcp_write_approval() -> AuditResult:
     from types import SimpleNamespace
 
-    from monika.application.agent.chat.streaming import StreamingMixin
+    from monika.application.agent.chat.streaming import StreamingComponent
 
-    class _Probe(StreamingMixin):
+    class _Probe(StreamingComponent):
         def __init__(self) -> None:
             self.tool_event_listener = None
             self.pending_calls: List[Dict[str, Any]] = []

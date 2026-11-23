@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestMixinBase,
+    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prefetch.news_digest.constants import (
@@ -32,7 +32,7 @@ Evaluate conflicting claims strictly against evidence grounded in the digest (fa
 Preserve the structure and length of the original digest, modifying ONLY defeated contradictory claims."""
 
 
-class _NewsDigestGenerationHelpersMixin(_NewsDigestMixinBase):
+class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
     async def _should_use_cache(self, session: Any, cache_hours: float) -> tuple[bool, Optional[str]]:
         """Determine if existing digest is still valid."""
         macro_port = get_macro_data_port(session)
@@ -400,3 +400,6 @@ class _NewsDigestGenerationHelpersMixin(_NewsDigestMixinBase):
         since = now - timedelta(hours=hours_back + 2)
         digest = await macro_port.get_latest_news_digest_row(since=since, end_time=now)
         return digest.get("digest_text") if digest else None
+
+
+_NewsDigestGenerationHelpersMixin = _NewsDigestGenerationHelpersComponent

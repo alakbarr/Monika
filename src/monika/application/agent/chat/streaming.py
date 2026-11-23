@@ -15,7 +15,7 @@ from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
 from monika.application.agent.chat.pending_actions import PendingAction
 from typing import Any, AsyncContextManager, Optional
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
+from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_runtime, _get_chat_store, logger
 from monika.core.security.tool_classification import (
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
@@ -31,7 +31,7 @@ def get_session() -> AsyncContextManager[Any]:
     return _get_chat_store().open_tx()
 
 
-class StreamingMixin(_ChatAgentMixinBase):
+class StreamingComponent(_ChatAgentBase):
     """Mixin managing token streaming, tool callbacks, and live event interception."""
 
     @property
@@ -533,3 +533,6 @@ class StreamingMixin(_ChatAgentMixinBase):
         from monika.application.agent.scratchpad_guard import close_dangling_scratchpad
 
         return close_dangling_scratchpad(raw_text)
+
+
+StreamingMixin = StreamingComponent

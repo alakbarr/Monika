@@ -20,7 +20,7 @@ from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.runtime_ports import commit_session
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestMixinBase,
+    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prefetch.news_digest.constants import (
@@ -39,11 +39,11 @@ from monika.application.analysis.prefetch.news_digest.helpers import (
 from monika.application.analysis.prefetch.news_digest.verification_escalation import (
     NEWS_BOUNDARY_CALIBRATION_SYSTEM_PROMPT,
     NEWS_ESCALATION_SYSTEM_PROMPT,
-    _NewsClassificationEscalationMixin,
+    _NewsClassificationEscalationComponent,
 )
 
 
-class NewsClassificationVerificationMixin(_NewsClassificationEscalationMixin):
+class NewsClassificationVerificationComponent(_NewsClassificationEscalationComponent):
     """Mixin providing classification verification, boundary cross-checks, and metrics."""
 
     async def _validate_classification_batch(
@@ -458,3 +458,6 @@ class NewsClassificationVerificationMixin(_NewsClassificationEscalationMixin):
                 await data_port.set_system_config(
                     hour_key, json.dumps({**impact_dist, "breaking_pct": round(breaking_pct, 1)})
                 )
+
+
+NewsClassificationVerificationMixin = NewsClassificationVerificationComponent

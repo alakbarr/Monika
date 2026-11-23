@@ -42,7 +42,7 @@ from monika.interfaces.telegram.controllers.common import _BoundedChatAgentsDict
 from monika.interfaces.telegram.controllers.lifecycle import IgnoreNetworkErrorFilter, _PollingBotProxy
 from monika.interfaces.telegram.controllers.media import MediaController
 from monika.interfaces.telegram.controllers.outbound import OutboundDeliveryController
-from monika.interfaces.telegram.formatters.text_builders import TelegramFormatterMixin
+from monika.interfaces.telegram.formatters.text_builders import TelegramFormatter
 
 logger = logging.getLogger(__name__)
 logging.getLogger("telegram.ext.Updater").addFilter(IgnoreNetworkErrorFilter())
@@ -51,7 +51,7 @@ logging.getLogger("telegram.ext.Updater").addFilter(IgnoreNetworkErrorFilter())
 class TelegramBot:
     """Main Telegram Bot Coordinator using modular composition controllers."""
 
-    _formatter = TelegramFormatterMixin()
+    _formatter = TelegramFormatter()
 
     def __init__(
         self,
@@ -62,7 +62,7 @@ class TelegramBot:
         self.settings = settings if settings is not None else {}
         self.execution_service = execution_service
         self.cycle_scheduler = cycle_scheduler
-        self._formatter = TelegramFormatterMixin(self)
+        self._formatter = TelegramFormatter(self)
         self._activity_log: Optional[Any] = None
         self.task_registry: Optional[Any] = None
 
@@ -296,17 +296,15 @@ class TelegramBot:
 
     @staticmethod
     def _balance_markdown_chunk(chunk: str) -> str:
-        return TelegramFormatterMixin._balance_markdown_chunk(chunk)
+        return TelegramFormatter._balance_markdown_chunk(chunk)
 
     @staticmethod
     def _balance_html_chunk(chunk: str) -> tuple[str, str]:
-        return TelegramFormatterMixin._balance_html_chunk(chunk)
+        return TelegramFormatter._balance_html_chunk(chunk)
 
     @staticmethod
     def _chunk_text(text: str, max_len: int = 4000, sanitize_format: bool = False, is_html: bool = False) -> list[str]:
-        return TelegramFormatterMixin._chunk_text(
-            text, max_len=max_len, sanitize_format=sanitize_format, is_html=is_html
-        )
+        return TelegramFormatter._chunk_text(text, max_len=max_len, sanitize_format=sanitize_format, is_html=is_html)
 
     def _build_plugins_text(self, plugins: list[dict]) -> str:
         return self._formatter._build_plugins_text(plugins)
@@ -422,3 +420,5 @@ _bind_controller_commands()
 TelegramController = TelegramBot
 
 __all__ = ["IgnoreNetworkErrorFilter", "TelegramBot", "TelegramController", "_PollingBotProxy"]
+
+TelegramFormatterMixin = TelegramFormatter

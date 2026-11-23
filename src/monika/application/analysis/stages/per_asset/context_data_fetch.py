@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
 if TYPE_CHECKING:
-    from monika.application.analysis.stages.per_asset.context_builder import ContextBuilderMixin
+    from monika.application.analysis.stages.per_asset.context_builder import ContextBuilderComponent
 
 
 import monika.core.primitives.clock as clock
@@ -76,7 +76,7 @@ from monika.application.analysis.stages.per_asset.context_helpers import (
 
 
 async def _context_data_fetch__fetch_dynamic_micro_lessons(
-    self: "ContextBuilderMixin", session: Any, symbol: str
+    self: "ContextBuilderComponent", session: Any, symbol: str
 ) -> str:
     """
     Retrieves top 2-3 vetted dynamic micro-lessons from CandidateLesson table.
@@ -102,7 +102,9 @@ async def _context_data_fetch__fetch_dynamic_micro_lessons(
     return "\n".join(lines)
 
 
-async def _context_data_fetch__fetch_previous_analysis(self: "ContextBuilderMixin", session: Any, symbol: str) -> str:
+async def _context_data_fetch__fetch_previous_analysis(
+    self: "ContextBuilderComponent", session: Any, symbol: str
+) -> str:
     from datetime import datetime, timedelta, timezone
 
     data_port = get_analysis_data_port(session)
@@ -171,7 +173,7 @@ async def _context_data_fetch__fetch_previous_analysis(self: "ContextBuilderMixi
 
 
 async def _context_data_fetch__compute_final_threshold_note(
-    self: "ContextBuilderMixin", session: Any, symbol: str, stage1_confidence: float
+    self: "ContextBuilderComponent", session: Any, symbol: str, stage1_confidence: float
 ) -> str:
     """
     Menghitung penyesuaian skor confluence (adaptive threshold).
@@ -206,7 +208,9 @@ async def _context_data_fetch__compute_final_threshold_note(
     return note
 
 
-async def _context_data_fetch__fetch_precomputed_data(self: "ContextBuilderMixin", session: Any, symbol: str) -> str:
+async def _context_data_fetch__fetch_precomputed_data(
+    self: "ContextBuilderComponent", session: Any, symbol: str
+) -> str:
     """Memuat kesimpulan pra-komputasi makro/COT untuk diinjeksi sebagai referensi konteks."""
     import json
 
@@ -263,7 +267,9 @@ async def _context_data_fetch__fetch_precomputed_data(self: "ContextBuilderMixin
     return "\n".join(lines) if lines else ""
 
 
-async def _context_data_fetch__get_performance_context(self: "ContextBuilderMixin", session: Any, symbol: str) -> str:
+async def _context_data_fetch__get_performance_context(
+    self: "ContextBuilderComponent", session: Any, symbol: str
+) -> str:
     """Menyusun metrik akurasi (win rate & PnL) untuk evaluasi bias (feedback loop)."""
     try:
         from monika.application.analytics.analysis_tracker import (
@@ -356,7 +362,7 @@ async def _context_data_fetch__get_performance_context(self: "ContextBuilderMixi
         return ""
 
 
-def _context_data_fetch__build_user_message(self: "ContextBuilderMixin", symbol: str) -> str:
+def _context_data_fetch__build_user_message(self: "ContextBuilderComponent", symbol: str) -> str:
     """Menyiapkan instruksi langkah demi langkah (playbook sequence) untuk dianalisis AI."""
 
     from monika.application.protocol.context_coherence import get_base_quote_tags
@@ -398,7 +404,7 @@ Read STEP 0 in your SMC/ICT playbook. You MUST adjust your confluence threshold 
     return msg
 
 
-def _context_data_fetch__build_trimmed_user_message(self: "ContextBuilderMixin", symbol: str) -> str:
+def _context_data_fetch__build_trimmed_user_message(self: "ContextBuilderComponent", symbol: str) -> str:
     """Menyiapkan instruksi ringkas ketika data pre-fetch (bundle) sudah dimuat dengan Hybrid ReAct directive."""
     msg = f"""Analyze {symbol} and provide a structured trading decision.
 

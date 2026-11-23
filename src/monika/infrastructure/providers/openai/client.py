@@ -38,7 +38,7 @@ from monika.infrastructure.providers.openai.structured import (
     validate_or_repair_structured_content,
     validate_parsed_json_against_schema,
 )
-from monika.infrastructure.providers.openai_chat import OpenAIChatMixin
+from monika.infrastructure.providers.openai_chat import OpenAIChatComponent
 from monika.infrastructure.providers.openai_protocol import _extract_message_text
 
 _OPENAI_VALID_PARAMS: frozenset[str] = frozenset(
@@ -72,7 +72,7 @@ _OPENAI_VALID_PARAMS: frozenset[str] = frozenset(
 )
 
 
-class OpenAIProvider(OpenAIChatMixin):
+class OpenAIProvider(OpenAIChatComponent):
     """Async OpenAI and OpenAI-compatible provider client."""
 
     _UNSUPPORTED_PROMPT_CACHE_PROVIDERS: frozenset[str] = frozenset({"groq", "antigravity", "agy"})
@@ -407,3 +407,5 @@ __all__ = [
     "logger",
     "validate_provider_base_url",
 ]
+
+OpenAIChatMixin = OpenAIChatComponent

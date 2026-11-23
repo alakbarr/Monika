@@ -3,7 +3,7 @@ Telegram Bot formatters package.
 Re-exports canonical formatters and sanitizers for telegram messages.
 """
 
-from monika.interfaces.telegram.formatters.text_builders import TelegramFormatterMixin
+from monika.interfaces.telegram.formatters.text_builders import TelegramFormatter
 from monika.interfaces.telegram.message_formatter import (
     format_alert_slip,
     format_help_slip,
@@ -19,6 +19,7 @@ from monika.interfaces.telegram.message_formatter import (
 from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 
 __all__ = [
+    "TelegramFormatter",
     "TelegramFormatterMixin",
     "make_header",
     "make_footer",
@@ -32,3 +33,5 @@ __all__ = [
     "format_pipeline_slip",
     "sanitize_telegram_html",
 ]
+
+TelegramFormatterMixin = TelegramFormatter

@@ -19,7 +19,7 @@ from monika.infrastructure.database.repositories._risk_base import (
 )
 
 
-class _RiskExposureMixin(_RiskRepositoryBase):
+class _RiskExposureComponent(_RiskRepositoryBase):
     async def get_open_positions(
         self,
         is_paper: bool = False,
@@ -444,3 +444,6 @@ class _RiskExposureMixin(_RiskRepositoryBase):
         if is_paper is not None:
             stmt = stmt.where(Position.is_paper == is_paper)
         return int((await session.execute(stmt)).scalar_one_or_none() or 0)
+
+
+_RiskExposureMixin = _RiskExposureComponent

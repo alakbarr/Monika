@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncContextManager, Optional
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_store, logger
+from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_store, logger
 from monika.application.agent.chat.pending_actions import PendingAction
 
 
@@ -23,7 +23,7 @@ def get_session() -> AsyncContextManager[Any]:
     return _get_chat_store().open_tx()
 
 
-class ActionStateMixin(_ChatAgentMixinBase):
+class ActionStateComponent(_ChatAgentBase):
     """Mixin managing pending action state, session approval gates, and confirmations."""
 
     def is_symbol_session_approved(self, symbol: str) -> bool:
@@ -345,3 +345,6 @@ class ActionStateMixin(_ChatAgentMixinBase):
             params=params,
             description=description,
         )
+
+
+ActionStateMixin = ActionStateComponent

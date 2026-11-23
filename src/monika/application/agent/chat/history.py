@@ -12,7 +12,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Optional, Union
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_store, logger
+from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_store, logger
 from monika.application.agent.chat.constants import (
     HISTORY_WINDOW,
     MAX_HISTORY_CHARS,
@@ -25,7 +25,7 @@ def get_session() -> AsyncContextManager[Any]:
     return _get_chat_store().open_tx()
 
 
-class HistoryMixin(_ChatAgentMixinBase):
+class HistoryComponent(_ChatAgentBase):
     """Mixin managing database persistence and context window history loading."""
 
     async def _close_durable_failed_turn(
@@ -133,3 +133,6 @@ class HistoryMixin(_ChatAgentMixinBase):
         compactor = ChatMicroCompactor(max_history_tokens=MAX_HISTORY_CHARS // 4)
         messages = compactor.compact_history(messages)
         return messages
+
+
+HistoryMixin = HistoryComponent

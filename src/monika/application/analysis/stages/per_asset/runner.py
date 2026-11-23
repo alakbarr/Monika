@@ -12,23 +12,23 @@ from typing import Any, Callable, Optional
 import monika.core.primitives.clock as clock
 from monika.application.analysis.stages.per_asset.context_builder import (
     ContextBuilder,
-    ContextBuilderMixin,
+    ContextBuilderComponent,
 )
 from monika.application.analysis.stages.per_asset.pipeline import PerAssetPipeline
 from monika.application.analysis.stages.per_asset.runner_mixins import (
-    BatchOrchestratorMixin,
-    PostProcessVerificationMixin,
-    PrescreenMixin,
-    RecoveryMixin,
-    SingleAssetAnalysisMixin,
+    BatchOrchestratorComponent,
+    PostProcessVerificationComponent,
+    PrescreenComponent,
+    RecoveryComponent,
+    SingleAssetAnalysisComponent,
 )
 from monika.application.analysis.stages.per_asset.specialist_pipeline import (
     SpecialistPipeline,
-    SpecialistPipelineMixin,
+    SpecialistPipelineComponent,
 )
 from monika.application.analysis.stages.per_asset.verifiers import (
     VerifierService,
-    VerifiersMixin,
+    VerifiersComponent,
 )
 from monika.domain.ports.runtime_ports import create_llm_client as create_client
 from monika.domain.ports.runtime_ports import get_client_for_task
@@ -45,14 +45,14 @@ def _get_clock():
 
 
 class PerAssetRunner(
-    ContextBuilderMixin,
-    SpecialistPipelineMixin,
-    VerifiersMixin,
-    PrescreenMixin,
-    RecoveryMixin,
-    PostProcessVerificationMixin,
-    SingleAssetAnalysisMixin,
-    BatchOrchestratorMixin,
+    ContextBuilderComponent,
+    SpecialistPipelineComponent,
+    VerifiersComponent,
+    PrescreenComponent,
+    RecoveryComponent,
+    PostProcessVerificationComponent,
+    SingleAssetAnalysisComponent,
+    BatchOrchestratorComponent,
 ):
     """Eksekutor utama Tahap 2 yang mengorkestrasi analisis seluruh aset."""
 

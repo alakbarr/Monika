@@ -19,7 +19,7 @@ def _get_clock():
     return clock
 
 
-class _RunnerMixinBase:
+class _RunnerComponentBase:
     """Base mixin defining typed attributes and cross-mixin methods for PerAssetRunner."""
 
     settings: Dict[str, Any]
@@ -103,7 +103,7 @@ class _RunnerMixinBase:
         user_market_intel: Optional[list] = None,
     ) -> dict[str, dict]: ...
 
-    # Methods provided by ContextBuilderMixin
+    # Methods provided by ContextBuilderComponent
     async def _check_brief_freshness_and_quality(
         self, session: Any, symbol: str, start_time: datetime
     ) -> Tuple[Optional[dict], Optional[Any], List[Tuple[str, str]]]: ...
@@ -140,7 +140,7 @@ class _RunnerMixinBase:
 
     async def _fetch_precomputed_data(self, session: Any, symbol: str) -> str: ...
 
-    # Methods provided by VerifiersMixin
+    # Methods provided by VerifiersComponent
     async def _check_minimum_data_quality(self, session: Any, symbol: str) -> Tuple[bool, str]: ...
 
     async def _check_data_coherence_for_analysis(self, session: Any, symbol: str) -> Tuple[bool, str]: ...
@@ -151,7 +151,10 @@ class _RunnerMixinBase:
 
     async def _run_second_opinion_check(self, session: Any, symbol: str, analysis: Any) -> dict: ...
 
-    # Methods provided by SpecialistPipelineMixin
+    # Methods provided by SpecialistPipelineComponent
     async def _execute_specialist_debate_pipeline(
         self, session: Any, symbol: str, raw_bundle_data: Any
     ) -> Tuple[str, Dict[str, str], Dict[str, str], Dict[str, float]]: ...
+
+
+_RunnerMixinBase = _RunnerComponentBase

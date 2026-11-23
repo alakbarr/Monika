@@ -21,7 +21,7 @@ from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.notifier import get_notifier
 from monika.domain.ports.runtime_ports import commit_session, rollback_session
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestMixinBase,
+    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
@@ -57,7 +57,7 @@ def get_news_classification_lock() -> asyncio.Lock:
     return lock
 
 
-class NewsClassificationMixin(_NewsDigestMixinBase):
+class NewsClassificationComponent(_NewsDigestBase):
     """Mixin providing unscored news classification lifecycle."""
 
     async def classify_unscored_news(self, session: Any, hours_back: int = 6) -> int:
@@ -698,3 +698,6 @@ Respond JSON: [{{"index":1,"verdict":"CONFIRM"}}, ...]"""
             await self._track_classification_metrics(session, news_items)
 
         return classified
+
+
+NewsClassificationMixin = NewsClassificationComponent

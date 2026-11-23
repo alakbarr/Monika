@@ -4,33 +4,46 @@
 # ==============================================================================
 
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
-    _RunnerMixinBase,
+    _RunnerComponentBase,
     _get_asyncio,
     _get_clock,
 )
 from monika.application.analysis.stages.per_asset.runner_mixins.batch_orchestrator import (
-    BatchOrchestratorMixin,
+    BatchOrchestratorComponent,
 )
 from monika.application.analysis.stages.per_asset.runner_mixins.post_verifications import (
-    PostProcessVerificationMixin,
+    PostProcessVerificationComponent,
 )
 from monika.application.analysis.stages.per_asset.runner_mixins.prescreen import (
-    PrescreenMixin,
+    PrescreenComponent,
 )
 from monika.application.analysis.stages.per_asset.runner_mixins.recovery import (
-    RecoveryMixin,
+    RecoveryComponent,
 )
 from monika.application.analysis.stages.per_asset.runner_mixins.single_asset import (
-    SingleAssetAnalysisMixin,
+    SingleAssetAnalysisComponent,
 )
 
 __all__ = [
+    "_RunnerComponentBase",
     "_RunnerMixinBase",
     "_get_asyncio",
     "_get_clock",
+    "BatchOrchestratorComponent",
     "BatchOrchestratorMixin",
+    "PostProcessVerificationComponent",
     "PostProcessVerificationMixin",
+    "PrescreenComponent",
     "PrescreenMixin",
+    "RecoveryComponent",
     "RecoveryMixin",
+    "SingleAssetAnalysisComponent",
     "SingleAssetAnalysisMixin",
 ]
+
+BatchOrchestratorMixin = BatchOrchestratorComponent
+PostProcessVerificationMixin = PostProcessVerificationComponent
+PrescreenMixin = PrescreenComponent
+RecoveryMixin = RecoveryComponent
+SingleAssetAnalysisMixin = SingleAssetAnalysisComponent
+_RunnerMixinBase = _RunnerComponentBase

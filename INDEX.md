@@ -5951,6 +5951,16 @@
 #### `__init__.py` - *Package: agent*
 - **Path**: [`src/monika/application/agent/__init__.py`](src/monika/application/agent/__init__.py)
 
+#### `_startup_runtime_probes.py` - *Runtime provider, broker, tool handler, model role, and token headroom startup probes.*
+- **Path**: [`src/monika/application/agent/_startup_runtime_probes.py`](src/monika/application/agent/_startup_runtime_probes.py)
+- **Top-Level Functions**:
+  - `async check_api_keys(checker: Any) -> Tuple[bool, List[str]]`
+  - `check_external_services(checker: Any) -> List[str]`
+  - `async check_mt5_connection(checker: Any) -> Tuple[bool, List[str]]`
+  - `async check_tool_handlers(checker: Any) -> Tuple[bool, List[str]]`
+  - `check_model_roles(checker: Any) -> Tuple[bool, List[str]]`
+  - `check_token_headroom(checker: Any, strict: Optional[bool]) -> Tuple[bool, List[str]]`: Verify max_tokens >= thinking_budget + min_output_reserve invariant across task_roles.
+
 #### `agent_loop.py` - *System Agent Loop & Ad-Hoc Pipeline Trigger.*
 - **Path**: [`src/monika/application/agent/agent_loop.py`](src/monika/application/agent/agent_loop.py)
 - **Classes**:
@@ -6179,17 +6189,28 @@
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
   - `get_client_for_task(task_role: str, settings: Optional[dict[str, Any]]) -> Any`: Resolve an LLM task-role client via AgentChatRuntimePort.
 
+#### `_coordinator_response_verifier.py` - *Trading command interception, unfounded-claim grounded retry verification, and pending-action*
+- **Path**: [`src/monika/application/agent/chat/_coordinator_response_verifier.py`](src/monika/application/agent/chat/_coordinator_response_verifier.py)
+- **Top-Level Functions**:
+  - `async try_intercept_trading_command(agent: Any, clean_message: str, status_callback: Optional[Any], ...) -> Optional[tuple[str, Optional[PendingAction]]]`: Intercept direct conversational pause/resume or ad-hoc LangGraph pipeline triggers.
+  - `async verify_and_finalize_chat_response(agent: Any) -> tuple[str, Optional[PendingAction]]`
+
+#### `_tier_deep_research.py` - *Coordinator-Worker Dynamic Deep Research tier runner for ChatAgent.*
+- **Path**: [`src/monika/application/agent/chat/_tier_deep_research.py`](src/monika/application/agent/chat/_tier_deep_research.py)
+- **Top-Level Functions**:
+  - `async run_tier_deep_research(agent: Any, system_prompt: Any, history: Any, ...) -> dict`: SOTA 2026 Coordinator-Worker Dynamic Deep Research:
+
 #### `action_execution.py` - *Trade action execution, order dispatcher, and database mutation execution.*
 - **Path**: [`src/monika/application/agent/chat/action_execution.py`](src/monika/application/agent/chat/action_execution.py)
 - **Classes**:
-  - `class ActionExecutionMixin(_ChatAgentMixinBase)`: Mixin handling action execution and database mutations.
+  - `class ActionExecutionComponent(_ChatAgentBase)`: Mixin handling action execution and database mutations.
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
 #### `action_state.py` - *PendingAction lifecycle, session approvals, proposal confirmation, and denial circuit breaker.*
 - **Path**: [`src/monika/application/agent/chat/action_state.py`](src/monika/application/agent/chat/action_state.py)
 - **Classes**:
-  - `class ActionStateMixin(_ChatAgentMixinBase)`: Mixin managing pending action state, session approval gates, and confirmations.
+  - `class ActionStateComponent(_ChatAgentBase)`: Mixin managing pending action state, session approval gates, and confirmations.
     - `is_symbol_session_approved(symbol: str) -> bool` - *Periksa apakah simbol memiliki izin approval aktif pada level sesi.*
     - `add_session_approval(symbol: str) -> datetime` - *Berikan izin sesi berdurasi 4 jam untuk simbol tertentu.*
     - `async get_pending_action(action_id: str) -> Optional[PendingAction]` - *Fetch pending action from memory or restore from DB.*
@@ -6213,7 +6234,7 @@
 #### `coordinator.py` - *Main ChatAgent coordinator combining modular domain mixins.*
 - **Path**: [`src/monika/application/agent/chat/coordinator.py`](src/monika/application/agent/chat/coordinator.py)
 - **Classes**:
-  - `class ChatAgent(ActionStateMixin, ActionExecutionMixin, PromptBuilderMixin, StreamingMixin, ExecutionTiersMixin, HistoryMixin)`: Mengelola sesi percakapan dengan AI untuk user Telegram tertentu.
+  - `class ChatAgent(ActionStateComponent, ActionExecutionComponent, PromptBuilderComponent, StreamingComponent, ExecutionTiersComponent, HistoryComponent)`: Mengelola sesi percakapan dengan AI untuk user Telegram tertentu.
     - `__init__(settings: dict, user_id: int | str, is_admin: bool, ...)`
     - `async reset(session_id: Optional[Union[str, int]], hard_delete: bool) -> int` - *Hard-resets current chat session:*
     - `reset_state() -> None` - *Resets all in-memory operational state without dropping database history.*
@@ -6234,7 +6255,7 @@
 #### `history.py` - *Conversation history persistence, session timeout pruning, and failed turn closure.*
 - **Path**: [`src/monika/application/agent/chat/history.py`](src/monika/application/agent/chat/history.py)
 - **Classes**:
-  - `class HistoryMixin(_ChatAgentMixinBase)`: Mixin managing database persistence and context window history loading.
+  - `class HistoryComponent(_ChatAgentBase)`: Mixin managing database persistence and context window history loading.
     - `async reset_session(session_id: Optional[Union[str, int]], hard_delete: bool) -> int` - *Membersihkan atau mereset riwayat percakapan sesi dari basis data dan SessionDbWal.*
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
@@ -6251,12 +6272,12 @@
 #### `prompt_builder.py` - *Dynamic system prompt assembly, query complexity classification, and playbook injection.*
 - **Path**: [`src/monika/application/agent/chat/prompt_builder.py`](src/monika/application/agent/chat/prompt_builder.py)
 - **Classes**:
-  - `class PromptBuilderMixin(_ChatAgentMixinBase)`: Mixin handling system prompt construction, playbooks, and intent heuristics.
+  - `class PromptBuilderComponent(_ChatAgentBase)`: Mixin handling system prompt construction, playbooks, and intent heuristics.
 
 #### `streaming.py` - *Token streaming, executor event instrumentation, and MCP synchronization.*
 - **Path**: [`src/monika/application/agent/chat/streaming.py`](src/monika/application/agent/chat/streaming.py)
 - **Classes**:
-  - `class StreamingMixin(_ChatAgentMixinBase)`: Mixin managing token streaming, tool callbacks, and live event interception.
+  - `class StreamingComponent(_ChatAgentBase)`: Mixin managing token streaming, tool callbacks, and live event interception.
     - `was_last_turn_streamed() -> bool` - *Returns True if the most recent turn was successfully rendered via live streaming.*
     - `was_last_turn_streamed(value: bool) -> None`
     - `set_tool_event_listener(listener: Optional[Any])` - *Register a callback for tool events ('start' and 'result').*
@@ -6266,7 +6287,7 @@
 #### `tiers.py` - *Execution tier runners (lite, medium, deep, research) and model provider adapters.*
 - **Path**: [`src/monika/application/agent/chat/tiers.py`](src/monika/application/agent/chat/tiers.py)
 - **Classes**:
-  - `class ExecutionTiersMixin(_ChatAgentMixinBase)`: Mixin providing multi-tier model execution strategies unified on UnifiedAgentLoop.
+  - `class ExecutionTiersComponent(_ChatAgentBase)`: Mixin providing multi-tier model execution strategies unified on UnifiedAgentLoop.
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
@@ -7892,7 +7913,7 @@
 #### `stage2_prefetcher.py` - *Stage 2 Data Bundler (Prefetcher).*
 - **Path**: [`src/monika/application/analysis/prefetch/stage2_prefetcher.py`](src/monika/application/analysis/prefetch/stage2_prefetcher.py)
 - **Classes**:
-  - `class Stage2DataBundler(_Stage2FormattersMixin)`: Pre-fetches and formats all Stage 2 data into a compact structured report.
+  - `class Stage2DataBundler(_Stage2FormattersComponent)`: Pre-fetches and formats all Stage 2 data into a compact structured report.
     - `async fetch_bundle(symbol: str, cot_code: Optional[str], read_only: Optional[bool]) -> tuple[str, dict]` - *Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total.*
 
 #### `stage2_report.py` - *Stage 2 Data Bundler (Prefetcher).*
@@ -7909,7 +7930,7 @@
 #### `classification.py` - *Batch news classification and second-pass breaking verification pipeline.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/classification.py`](src/monika/application/analysis/prefetch/news_digest/classification.py)
 - **Classes**:
-  - `class NewsClassificationMixin(_NewsDigestMixinBase)`: Mixin providing unscored news classification lifecycle.
+  - `class NewsClassificationComponent(_NewsDigestBase)`: Mixin providing unscored news classification lifecycle.
     - `async classify_unscored_news(session: Any, hours_back: int) -> int`
 - **Top-Level Functions**:
   - `get_news_classification_lock() -> asyncio.Lock`: Return the event-loop-scoped lock serializing classify_unscored_news passes.
@@ -7920,7 +7941,7 @@
 #### `generation.py` - *News digest generation, currency summaries, consistency validation, and cache management.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/generation.py`](src/monika/application/analysis/prefetch/news_digest/generation.py)
 - **Classes**:
-  - `class NewsDigestGenerationMixin(_NewsDigestGenerationHelpersMixin)`: Mixin providing digest generation, currency signal synthesis, and cache operations.
+  - `class NewsDigestGenerationComponent(_NewsDigestGenerationHelpersComponent)`: Mixin providing digest generation, currency signal synthesis, and cache operations.
     - `async create_news_digest(session: Any, hours_back: int) -> Optional[str]`
 
 #### `generation_helpers.py` - *News digest cache, metadata, and consistency reconciliation helpers.*
@@ -7934,7 +7955,7 @@
 #### `macro_context.py` - *Macro context builder, calendar priors, and pre-filtering relevance checks.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/macro_context.py`](src/monika/application/analysis/prefetch/news_digest/macro_context.py)
 - **Classes**:
-  - `class MacroContextMixin(_NewsDigestMixinBase)`: Mixin providing 5-day macro context, calendar impact priors, and headline relevance.
+  - `class MacroContextComponent(_NewsDigestBase)`: Mixin providing 5-day macro context, calendar impact priors, and headline relevance.
     - `invalidate_macro_context_cache() -> None` - *Explicitly invalidate in-memory 5-day macro context cache across all instances.*
 - **Top-Level Functions**:
   - `get_macro_cache_lock() -> asyncio.Lock`: Return the event-loop-scoped lock serializing macro context cache operations.
@@ -7943,7 +7964,7 @@
 #### `processor.py` - *Aggregated NewsDigestProcessor combining modular domain mixins.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/processor.py`](src/monika/application/analysis/prefetch/news_digest/processor.py)
 - **Classes**:
-  - `class NewsDigestProcessor(MacroContextMixin, NewsClassificationVerificationMixin, NewsClassificationMixin, NewsDigestGenerationMixin)`: Memproses berita untuk disajikan ke tahap analisis.
+  - `class NewsDigestProcessor(MacroContextComponent, NewsClassificationVerificationComponent, NewsClassificationComponent, NewsDigestGenerationComponent)`: Memproses berita untuk disajikan ke tahap analisis.
     - `__init__(settings: dict)`
 
 #### `summaries.py` - *Deterministic macro/currency fallback summary generators and classification health reports.*
@@ -7956,7 +7977,7 @@
 #### `verification.py` - *Second-pass verification, breaking news cross-checks, calendar corroboration, and metrics tracking.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/verification.py`](src/monika/application/analysis/prefetch/news_digest/verification.py)
 - **Classes**:
-  - `class NewsClassificationVerificationMixin(_NewsClassificationEscalationMixin)`: Mixin providing classification verification, boundary cross-checks, and metrics.
+  - `class NewsClassificationVerificationComponent(_NewsClassificationEscalationComponent)`: Mixin providing classification verification, boundary cross-checks, and metrics.
 
 #### `verification_escalation.py` - *Second-pass verification, breaking news cross-checks, calendar corroboration, and metrics tracking.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/verification_escalation.py`](src/monika/application/analysis/prefetch/news_digest/verification_escalation.py)
@@ -8315,8 +8336,8 @@
 #### `context_builder.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/context_builder.py`](src/monika/application/analysis/stages/per_asset/context_builder.py)
 - **Classes**:
-  - `class ContextBuilderMixin`: Mixin untuk menyusun prompt, konteks, dan bundle data Tahap 2.
-  - `class ContextBuilder(ContextBuilderMixin)`: Component for building prompts and stage context via composition (H-1).
+  - `class ContextBuilderComponent`: Mixin untuk menyusun prompt, konteks, dan bundle data Tahap 2.
+  - `class ContextBuilder(ContextBuilderComponent)`: Component for building prompts and stage context via composition (H-1).
     - `__init__(settings: Optional[dict])`
 
 #### `context_data_fetch.py`
@@ -8346,7 +8367,7 @@
 #### `runner.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner.py`](src/monika/application/analysis/stages/per_asset/runner.py)
 - **Classes**:
-  - `class PerAssetRunner(ContextBuilderMixin, SpecialistPipelineMixin, VerifiersMixin, PrescreenMixin, RecoveryMixin, PostProcessVerificationMixin, SingleAssetAnalysisMixin, BatchOrchestratorMixin)`: Eksekutor utama Tahap 2 yang mengorkestrasi analisis seluruh aset.
+  - `class PerAssetRunner(ContextBuilderComponent, SpecialistPipelineComponent, VerifiersComponent, PrescreenComponent, RecoveryComponent, PostProcessVerificationComponent, SingleAssetAnalysisComponent, BatchOrchestratorComponent)`: Eksekutor utama Tahap 2 yang mengorkestrasi analisis seluruh aset.
     - `__init__(settings: dict, mt5_client: Optional[object]) -> None` - *Args:*
 
 #### `specialist_council.py` - *File: analysis/stages/per_asset/specialist_council.py*
@@ -8370,8 +8391,8 @@
 #### `specialist_pipeline.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/specialist_pipeline.py`](src/monika/application/analysis/stages/per_asset/specialist_pipeline.py)
 - **Classes**:
-  - `class SpecialistPipelineMixin(_SpecialistPipelineHelpersMixin)`: Mixin encapsulating the Stage 2 specialist debate pipeline.
-  - `class SpecialistPipeline(SpecialistPipelineMixin)`: Component for specialist debate pipeline orchestration via composition (H-1).
+  - `class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent)`: Mixin encapsulating the Stage 2 specialist debate pipeline.
+  - `class SpecialistPipeline(SpecialistPipelineComponent)`: Component for specialist debate pipeline orchestration via composition (H-1).
     - `__init__(settings: Optional[dict], runner: Optional[Any])`
 
 #### `specialist_synthesis.py` - *Specialist report distillation and blackboard synthesis helper.*
@@ -8382,8 +8403,8 @@
 #### `verifiers.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/verifiers.py`](src/monika/application/analysis/stages/per_asset/verifiers.py)
 - **Classes**:
-  - `class VerifiersMixin`: Mixin untuk verifikasi kualitas data, currency, dan koherensi SSVP.
-  - `class VerifierService(VerifiersMixin)`: Component for stage verifiers and data currency validation via composition (H-1).
+  - `class VerifiersComponent`: Mixin untuk verifikasi kualitas data, currency, dan koherensi SSVP.
+  - `class VerifierService(VerifiersComponent)`: Component for stage verifiers and data currency validation via composition (H-1).
     - `__init__(settings: Optional[dict], runner: Optional[Any])`
 
 ### Folder: `src/monika/application/analysis/stages/per_asset/runner_mixins` <a id="folder-srcmonikaapplicationanalysisstagesperassetrunnermixins"></a>
@@ -8397,28 +8418,28 @@
 #### `batch_orchestrator.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner_mixins/batch_orchestrator.py`](src/monika/application/analysis/stages/per_asset/runner_mixins/batch_orchestrator.py)
 - **Classes**:
-  - `class BatchOrchestratorMixin(_RunnerMixinBase)`: Mixin handling multi-asset batch coordination, parallel worker execution, and activity logging.
+  - `class BatchOrchestratorComponent(_RunnerComponentBase)`: Mixin handling multi-asset batch coordination, parallel worker execution, and activity logging.
     - `async run_all(session_factory: Any, symbols: Optional[list[str]], extra_context: Optional[str], ...) -> dict[str, dict]` - *Menjalankan siklus analisis untuk daftar simbol (bisa berurutan atau paralel).*
 
 #### `post_verifications.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner_mixins/post_verifications.py`](src/monika/application/analysis/stages/per_asset/runner_mixins/post_verifications.py)
 - **Classes**:
-  - `class PostProcessVerificationMixin(_RunnerMixinBase)`: Mixin handling closed-loop validation, grounding checks, and safety penalties.
+  - `class PostProcessVerificationComponent(_RunnerComponentBase)`: Mixin handling closed-loop validation, grounding checks, and safety penalties.
 
 #### `prescreen.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner_mixins/prescreen.py`](src/monika/application/analysis/stages/per_asset/runner_mixins/prescreen.py)
 - **Classes**:
-  - `class PrescreenMixin(_RunnerMixinBase)`: Mixin handling fast LLM pre-screening and price-action momentum filters.
+  - `class PrescreenComponent(_RunnerComponentBase)`: Mixin handling fast LLM pre-screening and price-action momentum filters.
 
 #### `recovery.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner_mixins/recovery.py`](src/monika/application/analysis/stages/per_asset/runner_mixins/recovery.py)
 - **Classes**:
-  - `class RecoveryMixin(_RunnerMixinBase)`: Mixin providing multi-tier recovery when LLM fails to invoke submit_asset_analysis.
+  - `class RecoveryComponent(_RunnerComponentBase)`: Mixin providing multi-tier recovery when LLM fails to invoke submit_asset_analysis.
 
 #### `single_asset.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/runner_mixins/single_asset.py`](src/monika/application/analysis/stages/per_asset/runner_mixins/single_asset.py)
 - **Classes**:
-  - `class SingleAssetAnalysisMixin(_RunnerMixinBase)`: Mixin implementing full single-asset analysis execution lifecycle (run_one).
+  - `class SingleAssetAnalysisComponent(_RunnerComponentBase)`: Mixin implementing full single-asset analysis execution lifecycle (run_one).
     - `async run_one(session: Any, symbol: str, extra_context: Optional[str], ...) -> dict` - *Mengeksekusi analisis lengkap (SMC, teknikal, makro) untuk satu simbol tunggal.*
 
 #### `single_asset_helpers.py`
@@ -8876,7 +8897,7 @@
 #### `executor.py` - *Core Tool Executor: Primary engine for routing and executing AI Agent tools.*
 - **Path**: [`src/monika/application/analysis/tools/executor.py`](src/monika/application/analysis/tools/executor.py)
 - **Classes**:
-  - `class ToolExecutor(FundamentalBriefMixin, AssetAnalysisValidationMixin, AssetAnalysisSubmissionMixin, SystemToolsMixin, _ToolExecutorMixinBase)`: Engine utama untuk merutekan dan mengeksekusi pemanggilan tool.
+  - `class ToolExecutor(FundamentalBriefComponent, AssetAnalysisValidationComponent, AssetAnalysisSubmissionComponent, SystemToolsComponent, _ToolExecutorBase)`: Engine utama untuk merutekan dan mengeksekusi pemanggilan tool.
     - `__init__(session: Any, settings: Optional[dict], model_name: Optional[str], ...)`
     - `add_pending_file(file_path: str, filename: Optional[str], data: Optional[Any], ...) -> None` - *Queue a file (document/excel/pdf) to be delivered to the user interface.*
     - `pop_pending_files() -> list[tuple[str, Any]]` - *Menguras dan mengembalikan antrean file dokumen sebagai tuple (filename, BytesIO) untuk Telegram delivery.*
@@ -10328,12 +10349,12 @@
 #### `analysis_submission.py` - *Asset Analysis Submission coordinator for ToolExecutor.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/analysis_submission.py`](src/monika/application/analysis/tools/mixins/analysis_submission.py)
 - **Classes**:
-  - `class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase)`: Coordinator exposing AssetAnalysis submission workflow on ToolExecutor.
+  - `class AssetAnalysisSubmissionComponent(_ToolExecutorBase)`: Coordinator exposing AssetAnalysis submission workflow on ToolExecutor.
 
 #### `analysis_validation.py` - *Asset Analysis Structural & Risk Validation Mixin for ToolExecutor.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/analysis_validation.py`](src/monika/application/analysis/tools/mixins/analysis_validation.py)
 - **Classes**:
-  - `class AssetAnalysisValidationMixin(_ToolExecutorMixinBase)`: Mixin providing structural and proximity validation for AssetAnalysis.
+  - `class AssetAnalysisValidationComponent(_ToolExecutorBase)`: Mixin providing structural and proximity validation for AssetAnalysis.
 
 #### `base.py` - *Base typing infrastructure and shared logger for ToolExecutor mixins.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/base.py`](src/monika/application/analysis/tools/mixins/base.py)
@@ -10349,7 +10370,7 @@
 #### `brief_submission.py` - *Fundamental Brief Submission and Validation Mixin for ToolExecutor.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/brief_submission.py`](src/monika/application/analysis/tools/mixins/brief_submission.py)
 - **Classes**:
-  - `class FundamentalBriefMixin(_ToolExecutorMixinBase)`: Mixin providing fundamental brief validation and submission logic.
+  - `class FundamentalBriefComponent(_ToolExecutorBase)`: Mixin providing fundamental brief validation and submission logic.
 
 #### `brief_validators.py` - *Completeness, anchoring, empirical data point, and cross-currency priced-in*
 - **Path**: [`src/monika/application/analysis/tools/mixins/brief_validators.py`](src/monika/application/analysis/tools/mixins/brief_validators.py)
@@ -10394,7 +10415,7 @@
 #### `system_tools.py` - *System, History, and Specialist Delegation Tools Mixin for ToolExecutor.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/system_tools.py`](src/monika/application/analysis/tools/mixins/system_tools.py)
 - **Classes**:
-  - `class SystemToolsMixin(_ToolExecutorMixinBase)`: Mixin providing standard diagnostic, history, and system delegator tool methods.
+  - `class SystemToolsComponent(_ToolExecutorBase)`: Mixin providing standard diagnostic, history, and system delegator tool methods.
 
 #### `validation_coherence.py` - *Stage 1 / Stage 2 priced-in cross-validation, macro directional coherence checks,*
 - **Path**: [`src/monika/application/analysis/tools/mixins/validation_coherence.py`](src/monika/application/analysis/tools/mixins/validation_coherence.py)
@@ -10472,6 +10493,12 @@
 
 #### `__init__.py` - *Application-layer analytics, paper tracking, performance review, and charting services.*
 - **Path**: [`src/monika/application/analytics/__init__.py`](src/monika/application/analytics/__init__.py)
+
+#### `_workspace_chart_renderer.py` - *Multi-panel workspace candlestick, SMC, volume profile, and TimesFM cone renderer.*
+- **Path**: [`src/monika/application/analytics/_workspace_chart_renderer.py`](src/monika/application/analytics/_workspace_chart_renderer.py)
+- **Top-Level Functions**:
+  - `generate_configured_workspace_chart(ohlcv_rows: list[dict] | pd.DataFrame, symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, Optional[str]]`: Renders dark-theme multi-panel chart configured by canonical workspace presets.
+  - `async generate_configured_workspace_chart_async(ohlcv_rows: list[dict] | pd.DataFrame, symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, Optional[str]]`: Async wrapper non-blocking running workspace chart generation in a worker thread.
 
 #### `adversarial_outcome_tracker.py`
 - **Path**: [`src/monika/application/analytics/adversarial_outcome_tracker.py`](src/monika/application/analytics/adversarial_outcome_tracker.py)
@@ -11099,6 +11126,17 @@
 #### `__init__.py` - *Application-layer runtime diagnostics (`SystemDoctor`).*
 - **Path**: [`src/monika/application/diagnostics/__init__.py`](src/monika/application/diagnostics/__init__.py)
 
+#### `_doctor_db_probes.py` - *Database, WAL, Redis, price_ohlcv integrity, and dead-letter diagnostic probes for SystemDoctor.*
+- **Path**: [`src/monika/application/diagnostics/_doctor_db_probes.py`](src/monika/application/diagnostics/_doctor_db_probes.py)
+- **Top-Level Functions**:
+  - `async check_database_migrations(doctor: Any) -> None`: Verify database connectivity, active DBA transaction locks, and schema migrations.
+  - `async check_startup_checker_suite(doctor: Any, settings: dict) -> None`: Execute unified 11-step StartupChecker from agent/startup_checks.py.
+  - `check_wal_integrity_and_repair(doctor: Any) -> None`: Verify SQLite WAL database files integrity and clear stale locks.
+  - `check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dict]) -> None`: Validate DATABASE_URL formatting and perform offline file/integrity checks.
+  - `async check_redis(doctor: Any, settings: dict) -> None`: Verify Redis cache connectivity if configured or using localhost.
+  - `async check_price_data_integrity(doctor: Any) -> None`: Verify that price_ohlcv has 0 duplicate bars and canonical timestamps.
+  - `async check_delivery_dead_letters(doctor: Any) -> None`: Non-blocking diagnostic check for notification delivery dead-letter queue.
+
 #### `doctor.py` - *Canonical diagnostic and self-healing telemetry engine for Monika.*
 - **Path**: [`src/monika/application/diagnostics/doctor.py`](src/monika/application/diagnostics/doctor.py)
 - **Classes**:
@@ -11324,7 +11362,7 @@
 #### `execution_service.py` - *Layanan Eksekusi (Execution Service) - Backward-Compatible Facade.*
 - **Path**: [`src/monika/application/execution/execution_service.py`](src/monika/application/execution/execution_service.py)
 - **Classes**:
-  - `class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchronizerMixin, EmergencyManagerMixin)`: Mengorkestrasi seluruh jalur dari analisis AI hingga eksekusi MT5.
+  - `class ExecutionService(OrderExecutorComponent, RiskEvaluatorComponent, PositionSynchronizerComponent, EmergencyManagerComponent)`: Mengorkestrasi seluruh jalur dari analisis AI hingga eksekusi MT5.
     - `__init__(settings: dict, mt5_client: Optional[Any], dry_run: bool, ...)` - *Args:*
     - `async aclose() -> None` - *Gracefully release broker adapter, rate throttler, and in-flight execution resources.*
 - **Top-Level Functions**:
@@ -11359,7 +11397,7 @@
 #### `emergency_manager.py`
 - **Path**: [`src/monika/application/execution/service/emergency_manager.py`](src/monika/application/execution/service/emergency_manager.py)
 - **Classes**:
-  - `class EmergencyManagerMixin(_ExecutionServiceMixinBase)`: Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal.
+  - `class EmergencyManagerComponent(_ExecutionServiceBase)`: Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal.
     - `get_ticket_lock(ticket: int) -> asyncio.Lock` - *Get or create canonical per-ticket mutex lock to synchronize order actions.*
     - `async close_position_by_ticket(ticket: int, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi spesifik berdasarkan tiket MT5 (penuh atau sebagian).*
     - `async close_paper_position(session: object, db_pos: PositionRecordView, requested_by: str, ...) -> dict` - *Public entrypoint to synthetically close a paper position.*
@@ -11407,7 +11445,7 @@
     - `get_last_cleanup_time() -> float`
     - `set_last_cleanup_time(ts: float) -> None`
     - `reset() -> None`
-  - `class OrderExecutorMixin(ProposalOrderMixin, PreplannedOrderMixin, PairedOrderMixin, TrancheOrderMixin, AnalysisOrderMixin, _ExecutionServiceMixinBase)`: Mixin untuk alur eksekusi order (analisis tunggal, berpasangan, preplanned, tranche, proposal).
+  - `class OrderExecutorComponent(ProposalOrderComponent, PreplannedOrderComponent, PairedOrderComponent, TrancheOrderComponent, AnalysisOrderComponent, _ExecutionServiceBase)`: Mixin untuk alur eksekusi order (analisis tunggal, berpasangan, preplanned, tranche, proposal).
 - **Top-Level Functions**:
   - `get_session() -> Any`: Open an async persistence transaction via ExecutionOrderStorePort.
   - `transactional_advisory_lock(session: object, lock_key: str) -> Any`: Acquire a named transactional advisory lock via ExecutionOrderStorePort.
@@ -11425,7 +11463,7 @@
 #### `position_synchronizer.py`
 - **Path**: [`src/monika/application/execution/service/position_synchronizer.py`](src/monika/application/execution/service/position_synchronizer.py)
 - **Classes**:
-  - `class PositionSynchronizerMixin(_ExecutionServiceMixinBase)`: Mixin untuk rekonsiliasi posisi MT5 dengan database lokal dan modifikasi SL/TP.
+  - `class PositionSynchronizerComponent(_ExecutionServiceBase)`: Mixin untuk rekonsiliasi posisi MT5 dengan database lokal dan modifikasi SL/TP.
     - `async sync_positions_from_mt5(session: Optional[object]) -> dict` - *Sinkronisasi posisi dari MT5 ke DB lokal dengan dukungan partial close.*
     - `async sync_positions() -> dict` - *Sinkronisasi posisi terbuka antara MT5 dan DB lokal.*
     - `async modify_position_sl_tp(ticket: int, sl: Optional[float], tp: Optional[float], ...) -> dict` - *Modifikasi SL/TP pada posisi yang terbuka (dengan penjaga SL monotonik fail-closed).*
@@ -11446,7 +11484,7 @@
 #### `risk_evaluator.py`
 - **Path**: [`src/monika/application/execution/service/risk_evaluator.py`](src/monika/application/execution/service/risk_evaluator.py)
 - **Classes**:
-  - `class RiskEvaluatorMixin(_ExecutionServiceMixinBase)`: Mixin untuk evaluasi risiko, perhitungan equity/margin, dan kuota open positions.
+  - `class RiskEvaluatorComponent(_ExecutionServiceBase)`: Mixin untuk evaluasi risiko, perhitungan equity/margin, dan kuota open positions.
 - **Top-Level Functions**:
   - `get_session() -> Any`: Open an async persistence transaction via ExecutionOrderStorePort.
 
@@ -11496,7 +11534,7 @@
 - **Top-Level Functions**:
   - `async run_preflight_entry_and_sizing() -> Tuple[Optional[ExecutionResult], Optional[PreflightSizingOutcome]]`: Parse entry conditions, check price/spread/drift, run position sizing and RiskGate.
 
-#### `_preplanned_order_helpers.py` - *Deterministic RiskGate evaluation, advisory lock execution, and order settlement helpers for PreplannedOrderMixin.*
+#### `_preplanned_order_helpers.py` - *Deterministic RiskGate evaluation, advisory lock execution, and order settlement helpers for PreplannedOrderComponent.*
 - **Path**: [`src/monika/application/execution/service/executors/_preplanned_order_helpers.py`](src/monika/application/execution/service/executors/_preplanned_order_helpers.py)
 - **Top-Level Functions**:
   - `async evaluate_gate_and_submit_preplanned(executor: Any) -> ExecutionResult`: Run RiskGate check, acquire advisory lock, submit order to broker, and persist position.
@@ -11504,7 +11542,7 @@
 #### `analysis_executor.py` - *AssetAnalysis execution coordinator mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/analysis_executor.py`](src/monika/application/execution/service/executors/analysis_executor.py)
 - **Classes**:
-  - `class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _ExecutionServiceMixinBase)`: Mixin coordinating single AssetAnalysis execution lifecycle.
+  - `class AnalysisOrderComponent(AnalysisPreflightComponent, AnalysisSubmissionComponent, _ExecutionServiceBase)`: Mixin coordinating single AssetAnalysis execution lifecycle.
     - `async execute_analysis(session: object, analysis: Any, account_equity: Optional[float], ...) -> ExecutionResult` - *Memproses satu AssetAnalysis melalui pipeline eksekusi lengkap.*
     - `async execute_by_analysis_id(analysis_id: int, account_equity: Optional[float]) -> ExecutionResult` - *Muat AssetAnalysis berdasarkan ID dan jalankan eksekusi.*
 
@@ -11512,35 +11550,35 @@
 - **Path**: [`src/monika/application/execution/service/executors/analysis_preflight.py`](src/monika/application/execution/service/executors/analysis_preflight.py)
 - **Classes**:
   - `class PreflightContext`: Validated trade parameters ready for execution lock entry.
-  - `class AnalysisPreflightMixin(_ExecutionServiceMixinBase)`: Mixin providing preflight validation checks prior to broker submission.
+  - `class AnalysisPreflightComponent(_ExecutionServiceBase)`: Mixin providing preflight validation checks prior to broker submission.
 
 #### `analysis_submission.py` - *Fase 2 Execution & Post-Trade Recording Mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/analysis_submission.py`](src/monika/application/execution/service/executors/analysis_submission.py)
 - **Classes**:
-  - `class AnalysisSubmissionMixin(_ExecutionServiceMixinBase)`: Mixin providing broker order submission under transactional lock.
+  - `class AnalysisSubmissionComponent(_ExecutionServiceBase)`: Mixin providing broker order submission under transactional lock.
 
 #### `paired_executor.py` - *Paired & Hedged Execution Mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/paired_executor.py`](src/monika/application/execution/service/executors/paired_executor.py)
 - **Classes**:
-  - `class PairedOrderMixin(_ExecutionServiceMixinBase)`: Mixin providing paired two-leg analysis and spread hedging execution.
+  - `class PairedOrderComponent(_ExecutionServiceBase)`: Mixin providing paired two-leg analysis and spread hedging execution.
     - `async execute_paired_analyses(session: object, primary: Any, hedge: Any, ...) -> dict` - *Execute a paired stat-arb trade. Both legs must fill or neither does.*
 
 #### `preplanned_executor.py` - *Sub-second deterministic conditional trigger order execution (<100ms path).*
 - **Path**: [`src/monika/application/execution/service/executors/preplanned_executor.py`](src/monika/application/execution/service/executors/preplanned_executor.py)
 - **Classes**:
-  - `class PreplannedOrderMixin(_ExecutionServiceMixinBase)`: Mixin providing fast preplanned and conditional trigger order execution.
+  - `class PreplannedOrderComponent(_ExecutionServiceBase)`: Mixin providing fast preplanned and conditional trigger order execution.
     - `async execute_preplanned_order(session: object, symbol: str, order_plan: dict, ...) -> ExecutionResult` - *Sub-second deterministic conditional trigger order execution (<100ms path).*
 
 #### `proposal_executor.py` - *TradeProposal financial fortress executor mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/proposal_executor.py`](src/monika/application/execution/service/executors/proposal_executor.py)
 - **Classes**:
-  - `class ProposalOrderMixin(_ExecutionServiceMixinBase)`: Mixin for executing immutable TradeProposal objects through Fortress gate.
+  - `class ProposalOrderComponent(_ExecutionServiceBase)`: Mixin for executing immutable TradeProposal objects through Fortress gate.
     - `async execute_proposal(session: object, proposal: Any, account_equity: Optional[float], ...) -> ExecutionResult` - *PR-14: Financial Fortress entrypoint executing an immutable TradeProposal.*
 
 #### `tranche_executor.py` - *Tranche Order Execution Mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/tranche_executor.py`](src/monika/application/execution/service/executors/tranche_executor.py)
 - **Classes**:
-  - `class TrancheOrderMixin(_ExecutionServiceMixinBase)`: Mixin providing multi-target tranche order scaling.
+  - `class TrancheOrderComponent(_ExecutionServiceBase)`: Mixin providing multi-target tranche order scaling.
     - `async execute_tranche_order(session: object, analysis: Any, tranche_ratios: Tuple[float, float], ...) -> Dict[str, Any]` - *Execute an AssetAnalysis as a multi-leg tranche order (SOTA scale-out):*
 
 ### Folder: `src/monika/application/governance` <a id="folder-srcmonikaapplicationgovernance"></a>
@@ -11791,13 +11829,13 @@
 #### `agent.py` - *TradingAgent composite class orchestrating all subsystems and mixins.*
 - **Path**: [`src/monika/application/orchestrator/agent.py`](src/monika/application/orchestrator/agent.py)
 - **Classes**:
-  - `class TradingAgent(AgentBuilderMixin, AgentRecoveryMixin, AgentMonitorsMixin, AgentLifecycleMixin)`: Top-level orchestrator that owns and coordinates all subsystems.
+  - `class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsComponent, AgentLifecycleComponent)`: Top-level orchestrator that owns and coordinates all subsystems.
     - `__init__(settings: dict[str, Any], dry_run: bool, container: Optional[Any]) -> None`
 
 #### `builder.py` - *Component initialization and wiring mixin for TradingAgent.*
 - **Path**: [`src/monika/application/orchestrator/builder.py`](src/monika/application/orchestrator/builder.py)
 - **Classes**:
-  - `class AgentBuilderMixin`: Mixin responsible for instantiating and wiring all subsystems.
+  - `class AgentBuilderComponent`: Mixin responsible for instantiating and wiring all subsystems.
 
 #### `entrypoints.py` - *Main executable entry points, CLI arguments, and single-instance PID locking.*
 - **Path**: [`src/monika/application/orchestrator/entrypoints.py`](src/monika/application/orchestrator/entrypoints.py)
@@ -11812,7 +11850,7 @@
 #### `lifecycle.py` - *Process lifecycle, signals, startup, and graceful shutdown mixin for TradingAgent.*
 - **Path**: [`src/monika/application/orchestrator/lifecycle.py`](src/monika/application/orchestrator/lifecycle.py)
 - **Classes**:
-  - `class AgentLifecycleMixin`: Mixin responsible for process initialization, signal handling, and shutdown sequences.
+  - `class AgentLifecycleComponent`: Mixin responsible for process initialization, signal handling, and shutdown sequences.
     - `async start() -> None` - *Full startup sequence — blocks until shutdown.*
     - `async stop() -> None` - *Trigger agent shutdown event.*
 - **Top-Level Functions**:
@@ -11821,12 +11859,12 @@
 #### `monitors.py` - *Background monitoring and worker loop mixin for TradingAgent.*
 - **Path**: [`src/monika/application/orchestrator/monitors.py`](src/monika/application/orchestrator/monitors.py)
 - **Classes**:
-  - `class AgentMonitorsMixin`: Mixin providing background worker loops and system health monitors.
+  - `class AgentMonitorsComponent`: Mixin providing background worker loops and system health monitors.
 
 #### `recovery.py` - *Post-restart recovery, tick dispatch, and fallback consent mixin for TradingAgent.*
 - **Path**: [`src/monika/application/orchestrator/recovery.py`](src/monika/application/orchestrator/recovery.py)
 - **Classes**:
-  - `class AgentRecoveryMixin`: Mixin responsible for post-restart state reconstruction and approval flows.
+  - `class AgentRecoveryComponent`: Mixin responsible for post-restart state reconstruction and approval flows.
     - `async publish_tick(symbol: str, bid: float, ask: float, ...) -> None` - *Publish a live TickPriceEvent to the centralized EventBus.*
     - `async request_fallback_consent(prompt_text: str) -> bool` - *Coordinate fallback consent request across CLI and Telegram channels.*
 
@@ -12706,6 +12744,14 @@
 
 #### `__init__.py` - *Monika Application Service Layer.*
 - **Path**: [`src/monika/application/services/__init__.py`](src/monika/application/services/__init__.py)
+
+#### `_dashboard_risk_approvals.py` - *Risk overview, correlation matrix, tactical directives, and trade approval operations*
+- **Path**: [`src/monika/application/services/_dashboard_risk_approvals.py`](src/monika/application/services/_dashboard_risk_approvals.py)
+- **Top-Level Functions**:
+  - `async get_risk() -> Dict[str, Any]`
+  - `async get_risk_scorecard() -> Dict[str, Any]`
+  - `async get_risk_correlation_matrix() -> Dict[str, Any]`
+  - `async approve_trade() -> tuple[int, Dict[str, Any]]`
 
 #### `acp_service.py` - *Agent Client Protocol (ACP) Service.*
 - **Path**: [`src/monika/application/services/acp_service.py`](src/monika/application/services/acp_service.py)
@@ -14099,7 +14145,7 @@
 #### `__init__.py` - *MT5 broker package: modular connection, market data, and execution submodules.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/__init__.py`](src/monika/infrastructure/brokers/mt5/__init__.py)
 
-#### `_market_data_ticks_dom.py` - *OHLCV batch sync, live quote, margin calculation, sub-second tick poller, and DOM helpers for MT5MarketDataMixin.*
+#### `_market_data_ticks_dom.py` - *OHLCV batch sync, live quote, margin calculation, sub-second tick poller, and DOM helpers for MT5MarketDataComponent.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/_market_data_ticks_dom.py`](src/monika/infrastructure/brokers/mt5/_market_data_ticks_dom.py)
 - **Top-Level Functions**:
   - `async copy_rates_range(client: Any, symbol: str, timeframe: str, ...) -> Optional[pd.DataFrame]`: Ambil bar OHLCV dalam rentang tanggal tertentu dari MT5 dengan micro-chunking (C-3).
@@ -14121,7 +14167,7 @@
 #### `base.py` - *Base mixin contract and typing protocol for MT5Client components.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/base.py`](src/monika/infrastructure/brokers/mt5/base.py)
 - **Classes**:
-  - `class MT5MixinBase`: Type contract and shared base attributes for MT5Client mixins.
+  - `class MT5ClientBase`: Type contract and shared base attributes for MT5Client mixins.
     - `trade_mode() -> Optional[int]`
     - `is_demo_account() -> bool`
     - `async ensure_connected() -> bool`
@@ -14157,7 +14203,7 @@
 #### `client.py` - *Composite MT5Client coordinating connection, market data, and execution mixins.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/client.py`](src/monika/infrastructure/brokers/mt5/client.py)
 - **Classes**:
-  - `class MT5Client(MT5ConnectionMixin, MT5MarketDataMixin, MT5ExecutionMixin)`: Pembungkus async untuk library MetaTrader5 Python dengan dukungan Redundant Secondary Failover Gateway.
+  - `class MT5Client(MT5ConnectionComponent, MT5MarketDataComponent, MT5ExecutionComponent)`: Pembungkus async untuk library MetaTrader5 Python dengan dukungan Redundant Secondary Failover Gateway.
     - `get_instance(settings: Optional[dict[str, Any]]) -> 'MT5Client'`
     - `reset() -> None`
 - **Top-Level Functions**:
@@ -14166,7 +14212,7 @@
 #### `connection.py` - *Connection lifecycle, priority queue worker, and gateway failover logic for MT5Client.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/connection.py`](src/monika/infrastructure/brokers/mt5/connection.py)
 - **Classes**:
-  - `class MT5ConnectionMixin(MT5MixinBase)`: Mixin handling connection lifecycle, worker queues, and secondary gateway failover.
+  - `class MT5ConnectionComponent(MT5ClientBase)`: Mixin handling connection lifecycle, worker queues, and secondary gateway failover.
     - `__init__(settings: Optional[dict[str, Any]])`
     - `get_current_gateway_params() -> tuple[str, int, str, str]` - *Mengembalikan parameter koneksi untuk gateway yang sedang aktif.*
     - `async connect(timeout: float) -> bool` - *Inisialisasi dan login ke MT5 (menggunakan gateway aktif). Mengembalikan True jika berhasil.*
@@ -14186,7 +14232,7 @@
 #### `execution.py` - *Order placement, trade modification, position synchronization, and emergency actions for MT5Client.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/execution.py`](src/monika/infrastructure/brokers/mt5/execution.py)
 - **Classes**:
-  - `class MT5ExecutionMixin(MT5MixinBase)`: Mixin providing trade dispatch, position lifecycle, emergency liquidation, and DB sync.
+  - `class MT5ExecutionComponent(MT5ClientBase)`: Mixin providing trade dispatch, position lifecycle, emergency liquidation, and DB sync.
     - `async place_order(symbol: str, direction: str, volume: float, ...) -> dict[str, Any]` - *Ajukan order baru (market, limit, atau stop) ke MT5.*
     - `async modify_position(ticket: Any, sl: Optional[float], tp: Optional[float]) -> dict[str, Any]` - *Ubah SL/TP dari posisi terbuka yang ada.*
     - `async close_position(ticket: Any, volume: Optional[float], comment: str, ...) -> dict[str, Any]` - *Tutup posisi terbuka (sepenuhnya atau sebagian).*
@@ -14207,7 +14253,7 @@
 #### `market_data.py` - *Market data, ticks, OHLCV ingestion, DOM VWAP, and tick polling logic for MT5Client.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/market_data.py`](src/monika/infrastructure/brokers/mt5/market_data.py)
 - **Classes**:
-  - `class MT5MarketDataMixin(MT5MixinBase)`: Mixin providing market quotes, rates caching, DOM book depth, and tick poller.
+  - `class MT5MarketDataComponent(MT5ClientBase)`: Mixin providing market quotes, rates caching, DOM book depth, and tick poller.
     - `async get_account_info() -> Optional[dict[str, Any]]` - *Ambil info akun sebagai dict, atau None jika tidak terkoneksi.*
     - `async get_symbol_info(symbol: str) -> Optional[dict[str, Any]]` - *Ambil metadata simbol sebagai dict, atau None jika simbol tidak ditemukan.*
     - `async get_spread(symbol: str) -> dict[str, Any]` - *Ambil snapshot spread terkini untuk simbol yang diberikan.*
@@ -15448,7 +15494,7 @@
 #### `_risk_state_mixin.py` - *Daily RiskState, pause/kill config, and drawdown snapshot mixin for SqlAlchemyRiskRepository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_state_mixin.py`](src/monika/infrastructure/database/repositories/_risk_state_mixin.py)
 
-#### `_risk_trade_queries.py` - *Pause, drawdown snapshot, verdict log, and risk override query helpers for _RiskStateMixin.*
+#### `_risk_trade_queries.py` - *Pause, drawdown snapshot, verdict log, and risk override query helpers for _RiskStateComponent.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_trade_queries.py`](src/monika/infrastructure/database/repositories/_risk_trade_queries.py)
 - **Top-Level Functions**:
   - `async get_latest_risk_state(repo: Any, session: Optional[Any]) -> Optional[Dict[str, Any]]`: Retrieve latest recorded RiskState row as a dictionary.
@@ -15986,7 +16032,7 @@
 #### `risk_repository.py` - *SQLAlchemy Risk Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/risk_repository.py`](src/monika/infrastructure/database/repositories/risk_repository.py)
 - **Classes**:
-  - `class SqlAlchemyRiskRepository(_RiskExposureMixin, _RiskStateMixin, _RiskMarketContextMixin, _RiskRepositoryBase, RiskRepositoryPort)`: Concrete SQLAlchemy repository fulfilling RiskRepositoryPort.
+  - `class SqlAlchemyRiskRepository(_RiskExposureComponent, _RiskStateComponent, _RiskMarketContextComponent, _RiskRepositoryBase, RiskRepositoryPort)`: Concrete SQLAlchemy repository fulfilling RiskRepositoryPort.
 
 #### `scheduler_cycle_repository.py` - *SQLAlchemy implementation of SchedulerCycleStorePort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/scheduler_cycle_repository.py`](src/monika/infrastructure/database/repositories/scheduler_cycle_repository.py)
@@ -16395,7 +16441,7 @@
 #### `tool_market_repository.py` - *SQLAlchemy Concrete Repository for ToolMarketStorePort (PR R3.4 Slice D).*
 - **Path**: [`src/monika/infrastructure/database/repositories/tool_market_repository.py`](src/monika/infrastructure/database/repositories/tool_market_repository.py)
 - **Classes**:
-  - `class SqlAlchemyToolMarketRepository(_ToolMarketMacroMixin, ToolMarketStorePort)`: Concrete SQLAlchemy store for market, SMC, macro, news, quant, and system-info tools.
+  - `class SqlAlchemyToolMarketRepository(_ToolMarketMacroComponent, ToolMarketStorePort)`: Concrete SQLAlchemy store for market, SMC, macro, news, quant, and system-info tools.
     - `async list_ohlcv_bars() -> list[object]`
     - `async get_latest_ohlcv_bar() -> Optional[object]`
     - `async get_latest_ohlcv_close() -> Optional[float]`
@@ -16412,7 +16458,7 @@
 #### `tool_submission_repository.py` - *SQLAlchemy Concrete Repository for ToolSubmissionStorePort (PR R3.4 Slice B).*
 - **Path**: [`src/monika/infrastructure/database/repositories/tool_submission_repository.py`](src/monika/infrastructure/database/repositories/tool_submission_repository.py)
 - **Classes**:
-  - `class SqlAlchemyToolSubmissionRepository(_ToolSubmissionMarketQueryMixin, _ToolSubmissionMacroTradeQueryMixin, ToolSubmissionStorePort)`: Concrete SQLAlchemy store backing ToolExecutor and submission/validation/system mixins.
+  - `class SqlAlchemyToolSubmissionRepository(_ToolSubmissionMarketQueryComponent, _ToolSubmissionMacroTradeQueryComponent, ToolSubmissionStorePort)`: Concrete SQLAlchemy store backing ToolExecutor and submission/validation/system mixins.
     - `open_tx() -> AsyncContextManager[object]`
     - `async commit_tx() -> None`
     - `async rollback_tx() -> None`
@@ -16428,7 +16474,7 @@
 #### `tool_trade_intel_repository.py` - *SQLAlchemy Concrete Repository for ToolTradeIntelStorePort (PR R3.4 Slice C).*
 - **Path**: [`src/monika/infrastructure/database/repositories/tool_trade_intel_repository.py`](src/monika/infrastructure/database/repositories/tool_trade_intel_repository.py)
 - **Classes**:
-  - `class SqlAlchemyToolTradeIntelRepository(_ToolTradeIntelQueryMixin, _ToolTradeIntelOpsMixin, ToolTradeIntelStorePort)`: Concrete SQLAlchemy persistence adapter for trade-intel and DB tool handlers.
+  - `class SqlAlchemyToolTradeIntelRepository(_ToolTradeIntelQueryComponent, _ToolTradeIntelOpsComponent, ToolTradeIntelStorePort)`: Concrete SQLAlchemy persistence adapter for trade-intel and DB tool handlers.
 
 #### `tool_trade_intel_repository_ops.py` - *Write/transaction and DB admin mixin for `SqlAlchemyToolTradeIntelRepository` (PR R3.4 Slice C).*
 - **Path**: [`src/monika/infrastructure/database/repositories/tool_trade_intel_repository_ops.py`](src/monika/infrastructure/database/repositories/tool_trade_intel_repository_ops.py)
@@ -17282,7 +17328,7 @@
 #### `openai_chat.py` - *OpenAI Chat and Tool Execution Mixin.*
 - **Path**: [`src/monika/infrastructure/providers/openai_chat.py`](src/monika/infrastructure/providers/openai_chat.py)
 - **Classes**:
-  - `class OpenAIChatMixin(BaseLLMClient)`: Mixin for multi-turn chat, tool orchestration, and message normalization.
+  - `class OpenAIChatComponent(BaseLLMClient)`: Mixin for multi-turn chat, tool orchestration, and message normalization.
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...)`
 
 #### `openai_protocol.py` - *OpenAI Protocol, Schema Canonicalization, and Text Extraction Helpers.*
@@ -17675,7 +17721,7 @@
 #### `client.py` - *OpenAIProvider client implementation delegating to modular OpenAI helpers.*
 - **Path**: [`src/monika/infrastructure/providers/openai/client.py`](src/monika/infrastructure/providers/openai/client.py)
 - **Classes**:
-  - `class OpenAIProvider(OpenAIChatMixin)`: Async OpenAI and OpenAI-compatible provider client.
+  - `class OpenAIProvider(OpenAIChatComponent)`: Async OpenAI and OpenAI-compatible provider client.
     - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
     - `set_api_key(api_key: str) -> None` - *Update active API key and re-initialize underlying AsyncOpenAI client.*
     - `set_thinking_budget(budget: int) -> None` - *Sets thinking budget and resolves corresponding reasoning effort.*
@@ -19650,7 +19696,7 @@
 #### `text_builders.py` - *Text builders and message chunking helpers for Telegram bot.*
 - **Path**: [`src/monika/interfaces/telegram/formatters/text_builders.py`](src/monika/interfaces/telegram/formatters/text_builders.py)
 - **Classes**:
-  - `class TelegramFormatterMixin(_TelegramBotMixinBase)`: Formatter helpers and backward-compatible mixin adapter for TelegramBot.
+  - `class TelegramFormatter(_TelegramBotBase)`: Formatter helpers and backward-compatible mixin adapter for TelegramBot.
     - `__init__(bot: Any) -> None`
 
 ### Folder: `src/monika/interfaces/telegram/handlers` <a id="folder-srcmonikainterfacestelegramhandlers"></a>
@@ -19662,7 +19708,7 @@
 - **Path**: [`src/monika/interfaces/telegram/handlers/trading_commands.py`](src/monika/interfaces/telegram/handlers/trading_commands.py)
 - **Classes**:
   - `class CommandDescriptor`
-  - `class TelegramTradingCommandsMixin(_TelegramBotMixinBase)`: Thin backward-compatible forwarding mixin delegating to trading controllers.
+  - `class TelegramTradingCommands(_TelegramBotBase)`: Thin backward-compatible forwarding mixin delegating to trading controllers.
 - **Top-Level Functions**:
   - `async execute_trading_command(command: str, args: list[str], session: Any, ...) -> Dict[str, Any]`: Execute trading operational command through TradingService and PortfolioService.
 

@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from datetime import datetime, timezone
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_store, logger
+from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_store, logger
 
 
 class _CompiledPromptPair(tuple):
@@ -29,7 +29,7 @@ class _CompiledPromptPair(tuple):
         return instance
 
 
-class PromptBuilderMixin(_ChatAgentMixinBase):
+class PromptBuilderComponent(_ChatAgentBase):
     """Mixin handling system prompt construction, playbooks, and intent heuristics."""
 
     def _detect_model_preference(self, msg: str) -> str:
@@ -65,7 +65,7 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
     @staticmethod
     def _strip_tier_command_prefix(user_message: str, preference: str) -> str:
         """Strip manual tier slash-command prefix consistently across chat entrypoints."""
-        pref = PromptBuilderMixin._normalize_tier_preference(preference)
+        pref = PromptBuilderComponent._normalize_tier_preference(preference)
         if pref == "deep_research":
             return re.sub(r"^/(?:research|pro)(?:\s+|$)", "", user_message, flags=re.IGNORECASE).strip()
         if pref == "tier_lite":
@@ -773,3 +773,6 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             inject_cache_anchor=False,
         )
         return compiled.system_prompt
+
+
+PromptBuilderMixin = PromptBuilderComponent

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.application.bootstrap import resolve_port
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.application.execution.service.executors._analysis_preflight_checks import (
     run_preflight_eligibility_checks,
 )
@@ -37,6 +37,7 @@ from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
 
 __all__ = [
+    "AnalysisPreflightComponent",
     "AnalysisPreflightMixin",
     "PositionSizer",
     "PreflightContext",
@@ -73,7 +74,7 @@ class PreflightContext:
     is_post_release: bool
 
 
-class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
+class AnalysisPreflightComponent(_ExecutionServiceBase):
     """Mixin providing preflight validation checks prior to broker submission."""
 
     async def _validate_analysis_preflight(
@@ -333,3 +334,6 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
             is_post_release=is_post_release,
         )
         return None, ctx
+
+
+AnalysisPreflightMixin = AnalysisPreflightComponent

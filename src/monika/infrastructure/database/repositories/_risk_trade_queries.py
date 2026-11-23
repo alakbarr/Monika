@@ -1,4 +1,4 @@
-"""Pause, drawdown snapshot, verdict log, and risk override query helpers for _RiskStateMixin."""
+"""Pause, drawdown snapshot, verdict log, and risk override query helpers for _RiskStateComponent."""
 
 from __future__ import annotations
 

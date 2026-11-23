@@ -29,7 +29,7 @@ from monika.infrastructure.database.models import (
 )
 
 
-class _ToolTradeIntelOpsMixin:
+class _ToolTradeIntelOpsComponent:
     """Write operations, transaction lifecycle, and DB inspection backing `ToolTradeIntelStorePort`."""
 
     def open_tx(self) -> AsyncContextManager[object]:
@@ -493,3 +493,6 @@ class _ToolTradeIntelOpsMixin:
         cfg: dict[str, Any] = settings if isinstance(settings, dict) else dict(settings)
         res = await backup_mod.create_backup(settings=cfg, force=force)
         return dict(res)
+
+
+_ToolTradeIntelOpsMixin = _ToolTradeIntelOpsComponent

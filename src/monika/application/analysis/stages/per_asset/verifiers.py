@@ -36,7 +36,7 @@ async def _get_symbol_sl_streak(session, symbol: str) -> int:
     return streak
 
 
-class VerifiersMixin:
+class VerifiersComponent:
     """Mixin untuk verifikasi kualitas data, currency, dan koherensi SSVP."""
 
     settings: Dict[str, Any]
@@ -346,9 +346,12 @@ class VerifiersMixin:
         return True, "ok"
 
 
-class VerifierService(VerifiersMixin):
+class VerifierService(VerifiersComponent):
     """Component for stage verifiers and data currency validation via composition (H-1)."""
 
     def __init__(self, settings: Optional[dict] = None, runner: Optional[Any] = None):
         self.settings = settings or {}
         self.runner = runner
+
+
+VerifiersMixin = VerifiersComponent

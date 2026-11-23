@@ -12,7 +12,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Dict, Optional
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
+from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_runtime, _get_chat_store, logger
 from monika.application.agent.chat.pending_actions import PendingAction
 
 
@@ -21,7 +21,7 @@ def get_session() -> AsyncContextManager[Any]:
     return _get_chat_store().open_tx()
 
 
-class ActionExecutionMixin(_ChatAgentMixinBase):
+class ActionExecutionComponent(_ChatAgentBase):
     """Mixin handling action execution and database mutations."""
 
     async def _execute_action(self, action: PendingAction) -> str:
@@ -598,3 +598,6 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                 model_cls=model_cls,
             )
             return outcome.message
+
+
+ActionExecutionMixin = ActionExecutionComponent

@@ -13,9 +13,9 @@ import logging
 from typing import TYPE_CHECKING, Any, Optional
 
 from monika.application.bootstrap import resolve_port
-from monika.application.execution.service.executors.analysis_preflight import AnalysisPreflightMixin
-from monika.application.execution.service.executors.analysis_submission import AnalysisSubmissionMixin
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.executors.analysis_preflight import AnalysisPreflightComponent
+from monika.application.execution.service.executors.analysis_submission import AnalysisSubmissionComponent
+from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import SizingResult
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
 
-class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _ExecutionServiceMixinBase):
+class AnalysisOrderComponent(AnalysisPreflightComponent, AnalysisSubmissionComponent, _ExecutionServiceBase):
     """Mixin coordinating single AssetAnalysis execution lifecycle."""
 
     async def _transition_order_state(
@@ -237,3 +237,6 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
                 metrics.record_histogram("execution_latency_ms", float(result.elapsed_ms))
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
+
+
+AnalysisOrderMixin = AnalysisOrderComponent

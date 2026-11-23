@@ -9,7 +9,7 @@ Modular package for news digest preprocessing and aggregation.
 from __future__ import annotations
 
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestMixinBase,
+    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prefetch.news_digest.constants import (
@@ -43,25 +43,30 @@ from monika.application.analysis.prefetch.news_digest.summaries import (
     generate_deterministic_macro_summary,
     get_classification_health_report,
 )
-from monika.application.analysis.prefetch.news_digest.macro_context import MacroContextMixin
-from monika.application.analysis.prefetch.news_digest.verification import NewsClassificationVerificationMixin
-from monika.application.analysis.prefetch.news_digest.classification import NewsClassificationMixin
-from monika.application.analysis.prefetch.news_digest.generation import NewsDigestGenerationMixin
+from monika.application.analysis.prefetch.news_digest.macro_context import MacroContextComponent
+from monika.application.analysis.prefetch.news_digest.verification import NewsClassificationVerificationComponent
+from monika.application.analysis.prefetch.news_digest.classification import NewsClassificationComponent
+from monika.application.analysis.prefetch.news_digest.generation import NewsDigestGenerationComponent
 from monika.application.analysis.prefetch.news_digest.processor import NewsDigestProcessor
 
 __all__ = [
     "CLASSIFICATION_FEW_SHOT_EXAMPLES",
     "DIGEST_CONSISTENCY_SCHEMA",
+    "MacroContextComponent",
     "MacroContextMixin",
     "NEWS_CLASSIFICATION_SCHEMA",
     "NON_BREAKING_TITLE_PATTERN",
+    "NewsClassificationComponent",
     "NewsClassificationMixin",
+    "NewsClassificationVerificationComponent",
     "NewsClassificationVerificationMixin",
+    "NewsDigestGenerationComponent",
     "NewsDigestGenerationMixin",
     "NewsDigestProcessor",
     "SENTIMENT_TAXONOMY",
     "_FINANCIAL_SHORT_TOKENS",
     "_NUMERIC_TOKEN_PATTERN",
+    "_NewsDigestBase",
     "_NewsDigestMixinBase",
     "_POLARITY_GROUPS",
     "_SENTIMENT_SET",
@@ -83,3 +88,9 @@ __all__ = [
     "get_classification_health_report",
     "logger",
 ]
+
+MacroContextMixin = MacroContextComponent
+NewsClassificationMixin = NewsClassificationComponent
+NewsClassificationVerificationMixin = NewsClassificationVerificationComponent
+NewsDigestGenerationMixin = NewsDigestGenerationComponent
+_NewsDigestMixinBase = _NewsDigestBase

@@ -6,10 +6,10 @@
 Layanan Eksekusi (Execution Service) - Backward-Compatible Facade.
 
 Refactored into modular components under `execution/service/`:
-- `order_executor.py`: OrderExecutorMixin for order placement, preplanned orders, and DB tracking.
-- `risk_evaluator.py`: RiskEvaluatorMixin for sizing, open position counting, and equity checks.
-- `position_synchronizer.py`: PositionSynchronizerMixin for MT5 position syncing and SL/TP maintenance.
-- `emergency_manager.py`: EmergencyManagerMixin for emergency ticket closure and kill-switch.
+- `order_executor.py`: OrderExecutorComponent for order placement, preplanned orders, and DB tracking.
+- `risk_evaluator.py`: RiskEvaluatorComponent for sizing, open position counting, and equity checks.
+- `position_synchronizer.py`: PositionSynchronizerComponent for MT5 position syncing and SL/TP maintenance.
+- `emergency_manager.py`: EmergencyManagerComponent for emergency ticket closure and kill-switch.
 """
 
 import asyncio
@@ -19,18 +19,18 @@ from datetime import datetime
 from typing import Any, Optional
 
 from monika.application.bootstrap import resolve_port
-from monika.application.execution.service.emergency_manager import EmergencyManagerMixin
+from monika.application.execution.service.emergency_manager import EmergencyManagerComponent
 from monika.application.execution.service.order_executor import (
     _EXECUTED_ANALYSIS_IDS,
     _EXECUTION_LOCK,
     _LAST_CLEANUP_TIME,
     ExecutionResult,
-    OrderExecutorMixin,
+    OrderExecutorComponent,
     get_session,
     transactional_advisory_lock,
 )
-from monika.application.execution.service.position_synchronizer import PositionSynchronizerMixin
-from monika.application.execution.service.risk_evaluator import RiskEvaluatorMixin
+from monika.application.execution.service.position_synchronizer import PositionSynchronizerComponent
+from monika.application.execution.service.risk_evaluator import RiskEvaluatorComponent
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort, OrderRateThrottlerPort
 from monika.domain.ports.execution import BrokerPort
 from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
@@ -50,7 +50,9 @@ def RateThrottler(settings: Optional[dict] = None) -> OrderRateThrottlerPort:
 # ---------------------------------------------------------------------------
 
 
-class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchronizerMixin, EmergencyManagerMixin):
+class ExecutionService(
+    OrderExecutorComponent, RiskEvaluatorComponent, PositionSynchronizerComponent, EmergencyManagerComponent
+):
     """
     Mengorkestrasi seluruh jalur dari analisis AI hingga eksekusi MT5.
     Backward-compatible facade combining modular execution service mixins.
@@ -152,9 +154,12 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
 __all__ = [
     "ExecutionResult",
     "ExecutionService",
-    "OrderExecutorMixin",
+    "OrderExecutorComponent",
+    "RiskEvaluatorComponent",
     "RiskEvaluatorMixin",
+    "PositionSynchronizerComponent",
     "PositionSynchronizerMixin",
+    "EmergencyManagerComponent",
     "EmergencyManagerMixin",
     "RateThrottler",
     "_EXECUTION_LOCK",
@@ -165,3 +170,7 @@ __all__ = [
     "PositionSizer",
     "RiskGate",
 ]
+
+EmergencyManagerMixin = EmergencyManagerComponent
+PositionSynchronizerMixin = PositionSynchronizerComponent
+RiskEvaluatorMixin = RiskEvaluatorComponent

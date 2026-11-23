@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
-    _RunnerMixinBase,
+    _RunnerComponentBase,
     _get_clock,
 )
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
@@ -18,7 +18,7 @@ from monika.domain.ports.analysis_repository import get_analysis_data_port
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
 
-class RecoveryMixin(_RunnerMixinBase):
+class RecoveryComponent(_RunnerComponentBase):
     """Mixin providing multi-tier recovery when LLM fails to invoke submit_asset_analysis."""
 
     async def _recover_missing_analysis(
@@ -174,3 +174,6 @@ class RecoveryMixin(_RunnerMixinBase):
                 logger.error(f"[{symbol}] Tier 3 record insertion failed: {tier3_err}")
 
         return analysis
+
+
+RecoveryMixin = RecoveryComponent

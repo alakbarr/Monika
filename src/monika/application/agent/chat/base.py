@@ -35,7 +35,7 @@ def _get_chat_runtime() -> AgentChatRuntimePort:
     return resolve_port("agent_chat_runtime_port", AgentChatRuntimePort)
 
 
-class _ChatAgentMixinBase:
+class _ChatAgentBase:
     """Type-checking base contract for ChatAgent modular mixins."""
 
     if TYPE_CHECKING:
@@ -289,3 +289,6 @@ class _ChatAgentMixinBase:
             self, session: Any, role: str, message: str, session_id: Optional[str] = None
         ) -> None: ...
         async def _load_history(self, session: Any, session_id: Optional[str] = None) -> list[dict]: ...
+
+
+_ChatAgentMixinBase = _ChatAgentBase

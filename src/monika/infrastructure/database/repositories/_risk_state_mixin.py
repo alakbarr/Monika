@@ -32,7 +32,7 @@ from monika.infrastructure.database.repositories._risk_base import (
 )
 
 
-class _RiskStateMixin(_RiskRepositoryBase):
+class _RiskStateComponent(_RiskRepositoryBase):
     async def get_account_equity_and_balance(
         self,
         is_paper: bool = False,
@@ -511,3 +511,6 @@ class _RiskStateMixin(_RiskRepositoryBase):
 
     async def _write_consume_risk_override(self, session: AsyncSession) -> Optional[Dict[str, Any]]:
         return await _risk_trade_queries._write_consume_risk_override(self, session)
+
+
+_RiskStateMixin = _RiskStateComponent

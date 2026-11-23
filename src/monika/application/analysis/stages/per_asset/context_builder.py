@@ -85,7 +85,7 @@ from monika.application.analysis.stages.per_asset.context_data_fetch import (
 )
 
 
-class ContextBuilderMixin:
+class ContextBuilderComponent:
     """Mixin untuk menyusun prompt, konteks, dan bundle data Tahap 2."""
 
     settings: Dict[str, Any]
@@ -334,8 +334,11 @@ class ContextBuilderMixin:
         return _context_data_fetch__build_trimmed_user_message(self, *args, **kwargs)
 
 
-class ContextBuilder(ContextBuilderMixin):
+class ContextBuilder(ContextBuilderComponent):
     """Component for building prompts and stage context via composition (H-1)."""
 
     def __init__(self, settings: Optional[dict] = None):
         self.settings = settings or {}
+
+
+ContextBuilderMixin = ContextBuilderComponent
