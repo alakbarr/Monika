@@ -9,12 +9,10 @@ Data freshness, VIX volatility, news window, rollover, and microstructure checks
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
-import zoneinfo
-from datetime import datetime, timedelta, timezone, UTC
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from datetime import datetime, timedelta, UTC
+from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.core.config.risk_defaults import DEFAULT_VIX_THRESHOLDS
@@ -22,16 +20,16 @@ from monika.domain.macro.regime_classifier import RegimeClassifier
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import canonical_symbol
 from monika.domain.market.session_info import assess_ny_weekend_gap_window
-from monika.domain.risk.evaluators.base import _RiskGateMixinBase
+from monika.domain.risk.evaluators.base import RiskEvaluatorBase
 from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)
 
 
-class RiskMarketChecksMixin(_RiskGateMixinBase):
-    """Market condition, VIX, news event, and liquidity risk validation mixin."""
+class RiskMarketChecks(RiskEvaluatorBase):
+    """Market condition, VIX, news event, and liquidity risk validation evaluator."""
 
-    async def _check_data_freshness(
+    async def check_data_freshness(
         self, session: Any, symbol: str, as_of: datetime | None = None, is_backtest: bool = False
     ) -> tuple[bool, str]:
         """Tolak order jika data pasar (OHLCV/Indikator) basi atau tidak segar (hard gate)."""
@@ -44,7 +42,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             if validate_data_freshness is None:
                 return False, "data_freshness_validator_not_configured"
 
-            trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+            trading_cfg = self._host_settings().get("trading", {})
             mt5_cfg = trading_cfg.get("mt5", {}) if isinstance(trading_cfg, dict) else {}
             tfs = mt5_cfg.get("timeframes") or trading_cfg.get("timeframes") or ["M15", "H1", "H4", "D1"]
             freshness = await validate_data_freshness(session, [symbol], tfs)
@@ -56,24 +54,25 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             logger.warning(f"Data freshness check error for {symbol}: {e}")
             return False, f"Data freshness check failed: {e}"
 
-    async def _check_flash_crash_cooldown(self, symbol: str, is_backtest: bool = False) -> tuple[bool, str]:
+    async def check_flash_crash_cooldown(self, symbol: str, is_backtest: bool = False) -> tuple[bool, str]:
         """Pastikan simbol tidak sedang dalam status karantina Flash Crash circuit breaker."""
-        if self.flash_crash_detector is None:
+        fc_det = getattr(self._host(), "flash_crash_detector", None)
+        if fc_det is None:
             if not is_backtest and not self._resolve_is_paper(None):
                 return False, "Flash crash detector unavailable in live mode (fail-closed)"
             return True, "flash_crash_not_active"
-        if self.flash_crash_detector.is_symbol_blocked(symbol):
+        if fc_det.is_symbol_blocked(symbol):
             return False, f"Symbol {symbol} is in cooldown after Flash Crash circuit breaker trigger."
         return True, "flash_crash_not_active"
 
-    async def _check_vix_threshold(
+    async def check_vix_threshold(
         self, session: Any, as_of: datetime | None = None, is_backtest: bool = False
     ) -> tuple[bool, str]:
         """Block new positions when VIX exceeds the configured pause threshold."""
         if is_backtest:
             return True, "vix_threshold_backtest_ok"
 
-        risk_cfg = self.settings.get("trading", {}).get("risk", {})
+        risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
         vix_thresholds = risk_cfg.get("vix_thresholds", {}) or {}
         pause_threshold = float(vix_thresholds.get("pause", DEFAULT_VIX_THRESHOLDS["pause"]))
         defensive_threshold = float(vix_thresholds.get("defensive", DEFAULT_VIX_THRESHOLDS["defensive"]))
@@ -84,7 +83,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             return False, "VIX volatility check failed: RiskDataProvider unavailable (fail-closed)"
         vix_rec = await repo.get_latest_vix_record(as_of=now, session=session)
 
-        vix_close = defensive_threshold  # Fail-safe default (defensive volatility)
+        vix_close = defensive_threshold
         effective_is_paper = self._resolve_is_paper(None)
         if vix_rec is None:
             if not effective_is_paper and not is_backtest:
@@ -108,7 +107,6 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             vix_str_info = f"{vix_age_days:.1f} days old"
 
         if vix_rec is not None and vix_age_days > 3.0:
-            # Check if it's weekend or Monday before US close (vix_age_days up to 4.5 is normal for Friday close)
             is_weekend_or_monday = now.weekday() in (5, 6, 0)
             if is_weekend_or_monday and vix_age_days <= 4.5:
                 vix_str_info += " (weekend/Monday expected delay)"
@@ -131,7 +129,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         self, session: Any, symbol: str, as_of: datetime | None = None
     ) -> tuple[bool, str]:
         """Blokir entri saat akhir pekan untuk aset non-24/7 (America/New_York DST-aware)."""
-        weekend_cfg = self.settings.get("trading", {}).get("weekend_management", {})
+        weekend_cfg = self._host_settings().get("trading", {}).get("weekend_management", {})
         exempted = weekend_cfg.get("exempted_symbols", ["BTCUSD", "ETHUSD", "SOLUSD"])
         gap_hours = int(weekend_cfg.get("gap_protection_hours", 2))
 
@@ -143,7 +141,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         now = as_of or clock.now()
         return assess_ny_weekend_gap_window(now, gap_protection_hours=gap_hours)
 
-    async def _check_rollover_window(self, symbol: str, as_of: datetime | None = None) -> tuple[bool, str]:
+    async def check_rollover_window(self, symbol: str, as_of: datetime | None = None) -> tuple[bool, str]:
         """Blokir entri saat jeda rollover harian (spread membesar). BTC/ETH/SOL 24/7 kebal."""
         sym_clean = canonical_symbol(symbol)
         if sym_clean in ("BTCUSD", "ETHUSD", "SOLUSD") or any(ex in sym_clean for ex in ("BTC", "ETH", "SOL")):
@@ -161,7 +159,6 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             today_close = now_ny.replace(hour=17, minute=0, second=0, microsecond=0)
             diff_seconds = (now_ny - today_close).total_seconds()
 
-            # Daily rollover window: 5 menit sebelum (-300s) hingga 30 menit sesudah (+1800s) 17:00 NY Close
             is_rollover = -300 <= diff_seconds <= 1800
 
             if is_rollover:
@@ -187,7 +184,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
 
         return True, "Outside rollover window"
 
-    async def _check_news_window(
+    async def check_news_window(
         self,
         session: Any,
         symbol: str,
@@ -206,10 +203,11 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         if repo is None:
             return False, "economic_calendar_provider_unavailable_blocked"
 
+        news_window_minutes = int(getattr(self._host(), "news_window_minutes", 15))
         cal_status = await repo.get_economic_calendar_status(
             currencies=list(currencies),
             now=now,
-            window_minutes=self.news_window_minutes,
+            window_minutes=news_window_minutes,
             session=session,
         )
         latest_calendar_fetch = cal_status.get("latest_calendar_fetch")
@@ -230,7 +228,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
 
         stale_warning = ""
         is_crypto_weekend = False
-        weekend_cfg = self.settings.get("trading", {}).get("weekend_management", {})
+        weekend_cfg = self._host_settings().get("trading", {}).get("weekend_management", {})
         exempted_symbols = weekend_cfg.get("exempted_symbols", ["BTCUSD", "ETHUSD", "SOLUSD"])
         sym_clean = canonical_symbol(symbol)
         exempt_norm = {canonical_symbol(s) for s in exempted_symbols}
@@ -274,7 +272,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 return False, (
                     f"Event blacklisted by user preference: '{ev_name}' "
                     f"({ev.get('currency')}) at {ev_time.strftime('%H:%M UTC')} "
-                    f"(~{delta:.0f}min away, window={self.news_window_minutes}min)"
+                    f"(~{delta:.0f}min away, window={news_window_minutes}min)"
                     f"{stale_warning}"
                 )
 
@@ -285,13 +283,13 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             return False, (
                 f"High-impact event within news window: '{upcoming.get('event_name', '')}' "
                 f"({upcoming.get('currency')}) at {up_time.strftime('%H:%M UTC')} "
-                f"(~{delta:.0f}min away, window={self.news_window_minutes}min)"
+                f"(~{delta:.0f}min away, window={news_window_minutes}min)"
                 f"{stale_warning}"
             )
 
         return True, f"no high-impact events in window{stale_warning}"
 
-    async def _check_schmitt_regime(
+    async def check_schmitt_regime(
         self,
         session: Any,
         symbol: str,
@@ -299,10 +297,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         is_backtest: bool = False,
         is_paper: bool | None = None,
     ) -> tuple[bool, str]:
-        """
-        Check systemic correlation regime via Schmitt trigger.
-        In FUSED regime: market contagion is high, cap concurrent positions to 2.
-        """
+        """Check systemic correlation regime via Schmitt trigger."""
         if is_backtest:
             return True, "schmitt_regime_backtest_exempt"
         try:
@@ -310,7 +305,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
             if is_equity_cfd_symbol(symbol) and bool(
-                self.settings.get("trading", {}).get("risk", {}).get("slot_decay_weights")
+                self._host_settings().get("trading", {}).get("risk", {}).get("slot_decay_weights")
             ):
                 return True, f"{symbol} slot-decay equity portfolio exempt from Schmitt FUSED cap"
 
@@ -332,7 +327,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             logger.warning(f"Schmitt regime check error: {e}")
             return False, f"schmitt_regime_check_failed: {e}"
 
-    async def _check_macro_regime(
+    async def check_macro_regime(
         self,
         session: Any,
         symbol: str,
@@ -341,11 +336,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         is_backtest: bool = False,
         proposal: Any = None,
     ) -> tuple[bool, str]:
-        """
-        Deterministic Macro Regime & Sovereign Flow admissibility (RegimeClassifier).
-        Blocks BUY orders on commodities (XAU, XTI, XBR) and crypto (BTC) when DXY >= 101.0
-        or US 10Y Real Yields >= 1.50%.
-        """
+        """Deterministic Macro Regime & Sovereign Flow admissibility (RegimeClassifier)."""
         try:
             eff_now = as_of or clock.now()
             eod_cutoff = clock.get_eod_cutoff(eff_now)
@@ -360,7 +351,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 or (proposal.get("source_strategy_id") if isinstance(proposal, dict) else "")
                 or ""
             ).strip()
-            trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+            trading_cfg = self._host_settings().get("trading", {})
             edge_cfg = trading_cfg.get("edge_strategy", {}) if isinstance(trading_cfg, dict) else {}
             risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
             raw_exempt = (
@@ -422,7 +413,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             logger.warning(f"Macro regime check error: {e}")
             return False, f"macro_regime_check_failed: {e}"
 
-    async def _check_vpin_toxicity(
+    async def check_vpin_toxicity(
         self,
         session: Any,
         symbol: str,
@@ -430,10 +421,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         is_backtest: bool = False,
         is_paper: bool = False,
     ) -> tuple[bool, str]:
-        """
-        Check VPIN order flow toxicity for high-volatility assets (BTCUSD, XAUUSD).
-        Blocks entry if VPIN > 0.75 (toxic informed order flow).
-        """
+        """Check VPIN order flow toxicity for high-volatility assets (BTCUSD, XAUUSD)."""
         if is_backtest and as_of is None:
             return True, "vpin_check_backtest_exempt"
         try:
@@ -463,7 +451,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             logger.warning(f"VPIN toxicity check error: {e}")
             return False, f"vpin_check_failed: {e}"
 
-    async def _check_adv_liquidity(
+    async def check_adv_liquidity(
         self,
         session: Any,
         symbol: str,
@@ -471,14 +459,9 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         as_of: datetime | None = None,
         is_backtest: bool = False,
     ) -> tuple[bool, str]:
-        """
-        Subsystem 5: ADV (Average Daily Volume) liquidity floor.
-        Blocks orders where proposed lot size exceeds institutional capacity
-        (> 1.0% of 20-day Average Daily Volume) or during illiquid rollover windows.
-        """
+        """Subsystem 5: ADV (Average Daily Volume) liquidity floor."""
         now = as_of or clock.now()
         hour = now.hour
-        # Illiquid daily rollover gap (21:55 - 22:15 UTC): wide spreads and empty books
         if (hour == 21 and now.minute >= 55) or (hour == 22 and now.minute <= 15):
             if sizing.recommended_lots > 0.5:
                 return (
@@ -511,7 +494,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 if not math.isfinite(adv) or adv <= 0:
                     is_cfd_equity_or_idx = is_equity_cfd_symbol(symbol) or strip_broker_affixes(symbol) == "US500"
                     if adv == 0 and is_cfd_equity_or_idx:
-                        mt5_c = getattr(self, "_mt5", None)
+                        mt5_c = getattr(self._host(), "_mt5", None)
                         if mt5_c is not None and hasattr(mt5_c, "get_spread"):
                             async with asyncio.timeout(5.0):
                                 sp_info = await mt5_c.get_spread(symbol)
@@ -526,7 +509,6 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                                     return False, f"Equity/Index CFD spread {cost / mid:.4%} > 0.15% liquidity ceiling"
                         return True, f"ADV CFD zero-volume accepted for {symbol}"
                     return False, f"Non-finite or invalid ADV volume calculated for {symbol}: {adv}"
-                # Equities/Index CFDs store share/contract volume per D1 bar while recommended_lots is in lots
                 proposed_volume = sizing.recommended_lots
                 unit_label = "lots"
                 if is_equity_cfd_symbol(symbol):
@@ -550,5 +532,18 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
 
         return True, "ADV liquidity floor satisfied"
 
+    # Backward-compatible aliases (until R5.4)
+    _check_data_freshness = check_data_freshness
+    _check_flash_crash_cooldown = check_flash_crash_cooldown
+    _check_vix_threshold = check_vix_threshold
+    _check_rollover_window = check_rollover_window
+    _check_news_window = check_news_window
+    _check_schmitt_regime = check_schmitt_regime
+    _check_macro_regime = check_macro_regime
+    _check_vpin_toxicity = check_vpin_toxicity
+    _check_adv_liquidity = check_adv_liquidity
 
-__all__ = ["RiskMarketChecksMixin"]
+
+RiskMarketChecksMixin = RiskMarketChecks
+
+__all__ = ["RiskMarketChecks", "RiskMarketChecksMixin"]

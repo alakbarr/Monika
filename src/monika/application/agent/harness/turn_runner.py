@@ -1,0 +1,697 @@
+# ==============================================================================
+# Package: monika.application.agent.harness
+# File: turn_runner.py
+# ==============================================================================
+
+"""
+Turn Runner & Macro-Turn / Micro-Step Execution Lifecycle.
+Drives bounded in-step LLM retries, TurnResponseGuards recovery, TurnStopAuditor
+completion auditing, AntiSlopQualityGate enforcement, liveness watchdogs, and
+final AgentExecutionResult assembly.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from decimal import Decimal
+import json
+import logging
+import time
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from monika.application.agent.harness.context_budget_manager import ContextBudgetManager
+from monika.application.agent.harness.harness_state import LoopRunState, init_loop_run_state
+from monika.application.agent.harness.message_repair import repair_message_history
+from monika.application.agent.harness.session_surface import SessionSurface
+from monika.application.agent.harness.stream_relay import StreamRelay
+from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispatchCoordinator
+from monika.application.agent.harness.turn_liveness import TurnLivenessWatchdog
+from monika.application.agent.harness.turn_response_guards import TurnResponseGuards
+from monika.application.analysis.tools.session_scope import bind_tool_session_id, reset_tool_session_id
+from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
+
+logger = logging.getLogger("Monika.Application.Agent.TurnRunner")
+
+MAX_IN_STEP_RETRIES: int = 3
+
+
+class TurnRunner:
+    """Executes the macro-turn / micro-step ReAct loop on behalf of UnifiedAgentLoop."""
+
+    @staticmethod
+    def is_transient_error(exc: Exception) -> bool:
+        """Determine if an LLM or network error is transient and eligible for in-step retry."""
+        if exc is None:
+            return False
+        status_code = getattr(exc, "status_code", None)
+        if status_code in (429, 500, 502, 503, 504, 529):
+            return True
+        msg = str(exc).lower()
+        transient_signals = (
+            "rate limit",
+            "429",
+            "too many requests",
+            "overloaded",
+            "500",
+            "502",
+            "503",
+            "504",
+            "529",
+            "bad gateway",
+            "gateway timeout",
+            "service unavailable",
+            "connection reset",
+            "connection error",
+            "timeout",
+            "timed out",
+            "temporary failure",
+        )
+        return any(sig in msg for sig in transient_signals)
+
+    @staticmethod
+    def is_billing_error(exc: Optional[Exception]) -> bool:
+        """Determine if an error is a non-retryable billing/quota failure."""
+        if exc is None:
+            return False
+        if getattr(exc, "status_code", None) == 402:
+            return True
+        msg = str(exc).lower()
+        return any(
+            k in msg
+            for k in (
+                "402",
+                "billing",
+                "insufficient credits",
+                "credit balance",
+                "insufficient_quota",
+                "quota exceeded",
+            )
+        )
+
+    @staticmethod
+    async def execute_llm_turn_with_retries(
+        harness: Any,
+        active_surface: SessionSurface,
+        current_messages: List[Dict[str, Any]],
+        active_tools: List[Dict[str, Any]],
+        system_prompt: Any,
+        turns: int,
+        total_steps: int,
+        effective_timeout: float,
+        stage_name: str,
+        phase_latencies: Dict[str, float],
+    ) -> Tuple[Any, Optional[Exception], int]:
+        """Run an LLM step with bounded retries, emergency compaction, and fallback swap."""
+        response = None
+        in_step_retries = 0
+        step_error: Optional[Exception] = None
+        msgs_for_step = repair_message_history(list(current_messages))
+        plugin_mgr = get_plugin_manager()
+        try:
+            await plugin_mgr.emit(
+                PluginHook.PRE_LLM_CALL,
+                stage_name=stage_name,
+                turn=turns,
+                messages=msgs_for_step,
+                tools=active_tools,
+            )
+
+            while in_step_retries <= MAX_IN_STEP_RETRIES:
+                total_steps += 1
+                active_surface.append_event(
+                    event_type="step/start",
+                    metadata={"turn": turns, "step": total_steps, "global_step": total_steps},
+                )
+                try:
+                    step_llm_start = time.monotonic()
+                    sys_prompt_for_llm = (
+                        harness._surface_node_0 if harness._surface_node_0 is not None else system_prompt
+                    )
+                    msgs_for_llm = copy.deepcopy(msgs_for_step)
+                    async with asyncio.timeout(effective_timeout):
+                        response = await harness._invoke_llm_step(
+                            msgs_for_llm,
+                            active_tools,
+                            sys_prompt_for_llm,
+                        )
+
+                    phase_latencies[f"turn_{turns}_step_{total_steps}_llm"] = time.monotonic() - step_llm_start
+                    step_error = None
+                    break
+                except TimeoutError:
+                    step_error = TimeoutError(f"LLM call timed out after {int(effective_timeout)}s")
+                    if in_step_retries < 1:
+                        in_step_retries += 1
+                        logger.warning(f"[UnifiedAgentLoop] Timeout on turn {turns} step {total_steps}; retrying once.")
+                        continue
+                    logger.error(f"[UnifiedAgentLoop] {step_error}")
+                    break
+                except Exception as exc:
+                    step_error = exc
+                    err_str = str(exc).lower()
+                    if (
+                        "maximum context length" in err_str
+                        or "context_length_exceeded" in err_str
+                        or "too many tokens" in err_str
+                    ) and in_step_retries < MAX_IN_STEP_RETRIES:
+                        in_step_retries += 1
+                        logger.warning(
+                            f"[UnifiedAgentLoop] Context overflow on turn {turns}; invoking emergency compaction."
+                        )
+                        msgs_for_step = repair_message_history(
+                            harness.compactor.emergency_compact(msgs_for_step, domain_profile=harness.domain_profile)
+                        )
+                        continue
+                    if harness._is_transient_error(exc) and in_step_retries < MAX_IN_STEP_RETRIES:
+                        in_step_retries += 1
+                        backoff = min(2.0**in_step_retries, 10.0)
+                        logger.warning(
+                            f"[UnifiedAgentLoop] Transient error on turn {turns} step {total_steps} "
+                            f"({exc}). In-step retry {in_step_retries}/{MAX_IN_STEP_RETRIES} in {backoff:.1f}s."
+                        )
+                        await asyncio.sleep(backoff)
+                    else:
+                        logger.error(f"[UnifiedAgentLoop] Fatal error on turn {turns}: {exc}")
+                        break
+
+            if (step_error is not None or response is None) and not harness._fallback_used:
+                if harness._try_fallback_swap(stage_name, step_error, active_tools=active_tools):
+                    msgs_for_fb = repair_message_history(active_surface.derive_messages(include_system=False))
+                    sys_prompt_for_llm = (
+                        harness._surface_node_0 if harness._surface_node_0 is not None else system_prompt
+                    )
+                    step_error = None
+                    try:
+                        async with asyncio.timeout(max(0.05, float(effective_timeout))):
+                            response = await harness._invoke_llm_step(
+                                copy.deepcopy(msgs_for_fb),
+                                active_tools,
+                                sys_prompt_for_llm,
+                            )
+                    except TimeoutError:
+                        step_error = TimeoutError(f"Fallback LLM call timed out after {effective_timeout:.2f}s")
+                        response = None
+                    except Exception as fb_exc:
+                        step_error = fb_exc
+                        response = None
+
+            return response, step_error, total_steps
+        finally:
+            harness._next_turn_tool_choice = None
+
+    @staticmethod
+    def evaluate_anti_slop_retry(
+        harness: Any,
+        active_surface: SessionSurface,
+        final_text: str,
+        stage_name: str,
+        turns: int,
+        total_steps: int,
+        effective_max_turns: int,
+        slop_retry_done: bool,
+        min_chars: int = 0,
+    ) -> Tuple[bool, str, bool]:
+        return TurnResponseGuards.evaluate_anti_slop_retry(
+            harness,
+            active_surface,
+            final_text,
+            stage_name,
+            turns,
+            total_steps,
+            effective_max_turns,
+            slop_retry_done,
+            min_chars=min_chars,
+        )
+
+    @staticmethod
+    async def handle_no_tool_calls_turn(
+        harness: Any,
+        active_surface: SessionSurface,
+        active_tools: List[Dict[str, Any]],
+        stage_name: str,
+        enforce_mandatory_when_unequipped: bool,
+        extracted_text: str,
+        final_text: str,
+        turns: int,
+        total_steps: int,
+        effective_max_turns: int,
+        called_tools: Set[str],
+        unpersisted_validation_failures: Set[str],
+        turn_state: Any,
+        tool_calls_made: int,
+        slop_retry_done: bool,
+        emergency_recovery_turns_used: int = 0,
+    ) -> Tuple[str, str, Optional[str], int, bool, int]:
+        return await TurnResponseGuards.handle_no_tool_calls_turn(
+            harness,
+            active_surface,
+            active_tools,
+            stage_name,
+            enforce_mandatory_when_unequipped,
+            extracted_text,
+            final_text,
+            turns,
+            total_steps,
+            effective_max_turns,
+            called_tools,
+            unpersisted_validation_failures,
+            turn_state,
+            tool_calls_made,
+            slop_retry_done,
+            emergency_recovery_turns_used=emergency_recovery_turns_used,
+        )
+
+    @staticmethod
+    def _cleanup_loop_exit(
+        harness: Any,
+        ctx: LoopRunState,
+        liveness_watchdog: TurnLivenessWatchdog,
+        touched_thinking_snapshots: Dict[int, Tuple[Any, Dict[str, Any]]],
+        tool_session_token: Any,
+        state: Optional[Any],
+    ) -> bool:
+        liveness_watchdog.stop()
+        streamed_already = bool(getattr(harness, "_active_streamed_deltas", False))
+        harness._active_tools_ref = None
+        harness._active_response_schema = None
+        harness._active_temperature = None
+        harness._active_max_tokens = None
+        harness._active_on_text_delta = None
+        harness._active_streamed_deltas = False
+        for cl_obj, snap in touched_thinking_snapshots.values():
+            harness._restore_client_thinking_state(cl_obj, snap)
+        reset_tool_session_id(tool_session_token)
+        if state is not None and hasattr(state, "mark_idle"):
+            state.mark_idle()
+        return streamed_already
+
+    @classmethod
+    async def run_loop(
+        cls,
+        harness: Any,
+        *,
+        result_cls: Any,
+        session: Optional[Any],
+        system_prompt: Any,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        max_turns: Optional[int] = None,
+        max_steps_per_turn: Optional[int] = None,
+        stage_name: str = "general",
+        timeout_seconds: Optional[float] = None,
+        surface: Optional[SessionSurface] = None,
+        steering_queue: Optional[Any] = None,
+        max_turn_cost_usd: Optional[float] = None,
+        max_turn_wall_clock_seconds: Optional[float] = None,
+        max_parallel_tool_calls: Optional[int] = None,
+        state: Optional[Any] = None,
+        cycle_id: Optional[str] = None,
+        enforce_mandatory_when_unequipped: bool = False,
+        guard_context: Optional[Dict[str, Any]] = None,
+        approval_callback: Optional[Callable[[str, str, Dict[str, Any]], Any]] = None,
+        require_approval: Optional[bool] = None,
+        response_schema: Optional[Dict[str, Any]] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        tool_choice: Optional[Any] = None,
+        on_text_delta: Optional[Callable[[str], Any]] = None,
+        cancel_event: Optional[Any] = None,
+    ) -> Any:
+        """Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps."""
+        effective_timeout = timeout_seconds or harness.per_turn_timeout_seconds
+        effective_turn_cost_limit = (
+            (None if max_turn_cost_usd <= 0 else float(max_turn_cost_usd))
+            if max_turn_cost_usd is not None
+            else harness.max_turn_cost_usd
+        )
+        effective_wall_clock_limit = (
+            (None if max_turn_wall_clock_seconds <= 0 else float(max_turn_wall_clock_seconds))
+            if max_turn_wall_clock_seconds is not None
+            else harness.max_turn_wall_clock_seconds
+        )
+        start_time = time.monotonic()
+        deadline = start_time + effective_timeout
+
+        ctx = init_loop_run_state(
+            harness,
+            session=session,
+            system_prompt=system_prompt,
+            messages=messages,
+            tools=tools,
+            max_turns=max_turns,
+            max_steps_per_turn=max_steps_per_turn,
+            stage_name=stage_name,
+            surface=surface,
+            max_parallel_tool_calls=max_parallel_tool_calls,
+            cycle_id=cycle_id,
+            guard_context=guard_context,
+            approval_callback=approval_callback,
+            require_approval=require_approval,
+            response_schema=response_schema,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tool_choice=tool_choice,
+            on_text_delta=on_text_delta,
+            cancel_event=cancel_event,
+        )
+        ctx.loop_executor = ToolDispatchCoordinator.resolve_loop_executor(
+            harness, session, ctx.prefetch_tools, ctx.target_symbol_ctx
+        )
+        tool_session_token = bind_tool_session_id(ctx.raw_sess_id)
+        streamed_already = False
+        total_input_tokens = total_output_tokens = total_thinking_tokens = total_cached_tokens = 0
+        error_msg: Optional[str] = None
+        length_truncated = phase2_schema_synthesized = loop_completed_cleanly = False
+        termination_reason = "completed"
+        turn_cost_dec = Decimal("0.000000")
+        turn_cost_usd = 0.0
+        empty_attempts = emergency_recovery_turns_used = repetition_strikes = 0
+        caller_temperature = temperature
+        empty_recovery_temp_override: Optional[float] = None
+        empty_recovery_prune_tools = False
+        touched_thinking_snapshots: Dict[int, Tuple[Any, Dict[str, Any]]] = {}
+        base_thinking_level = StreamRelay.get_client_str_attr(
+            harness.llm_client, "thinking_level", default="none"
+        ).lower()
+        entry_model_id = StreamRelay.get_client_str_attr(harness.llm_client, "model_name", "model", default="")
+        entry_prov_name = StreamRelay.get_client_str_attr(harness.llm_client, "provider_name", "provider", default="")
+        is_currently_free_tier = ContextBudgetManager.resolve_is_free_tier(harness.llm_client)
+
+        if harness.domain_profile in ("coding", "cua", "general", "chat") or any(
+            kw in stage_name.lower() for kw in ("code", "coding", "cua", "general", "chat", "fix", "patch", "build")
+        ):
+            try:
+                await harness.physical_deliverable_gate.capture_git_snapshot_async()
+            except Exception as snap_err:
+                logger.debug(f"[UnifiedAgentLoop] Async git snapshot capture skipped: {snap_err}")
+
+        if state is not None and hasattr(state, "mark_running"):
+            state.mark_running()
+
+        liveness_watchdog = TurnLivenessWatchdog(
+            turn_id=ctx.raw_sess_id,
+            timeout_seconds=effective_timeout,
+            stall_timeout_seconds=float((harness.settings or {}).get("turn_stall_timeout_seconds", 60.0)),
+            check_interval_seconds=float((harness.settings or {}).get("turn_liveness_check_interval", 5.0)),
+            cancel_event=cancel_event if isinstance(cancel_event, asyncio.Event) else None,
+            abort_on_hang=False,
+        )
+        liveness_watchdog.start()
+
+        try:
+            while ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps:
+                liveness_watchdog.record_activity(f"turn_{ctx.turns}_step_{ctx.total_steps}")
+                if harness._is_cancel_requested(cancel_event):
+                    termination_reason, error_msg = "cancelled", "Execution cancelled by cancel_event."
+                    break
+                budget_halt = ContextBudgetManager.check_turn_budget_limits(
+                    now=time.monotonic(),
+                    start_time=start_time,
+                    deadline=deadline,
+                    effective_timeout=effective_timeout,
+                    turns=ctx.turns,
+                    effective_turn_cost_limit=effective_turn_cost_limit,
+                    is_currently_free_tier=is_currently_free_tier,
+                    turn_cost_usd=turn_cost_usd,
+                    effective_wall_clock_limit=effective_wall_clock_limit,
+                    stage_name=stage_name,
+                )
+                if budget_halt is not None:
+                    termination_reason, error_msg = budget_halt
+                    break
+
+                ctx.turns += 1
+                ctx.turn_state.turn_id = f"turn_{ctx.turns}"
+                ctx.active_surface.append_event(
+                    event_type="turn/start", metadata={"turn": ctx.turns, "stage": stage_name}
+                )
+                harness._drain_steering_directives(ctx.active_surface, steering_queue)
+                current_messages = ctx.active_surface.derive_messages(include_system=False)
+
+                harness._apply_turn_thinking_budget(
+                    turns=ctx.turns,
+                    called_tools=ctx.called_tools,
+                    base_thinking_level=base_thinking_level,
+                    escalation_steps=ctx.escalation_steps,
+                    touched_snapshots=touched_thinking_snapshots,
+                )
+                harness._active_temperature = (
+                    empty_recovery_temp_override if empty_recovery_temp_override is not None else caller_temperature
+                )
+                turn_tools = (
+                    harness._prune_tools_for_recovery(ctx.active_tools, stage_name=stage_name)
+                    if empty_recovery_prune_tools and ctx.active_tools
+                    else ctx.active_tools
+                )
+                response, step_error, ctx.total_steps = await harness._execute_llm_turn_with_retries(
+                    active_surface=ctx.active_surface,
+                    current_messages=current_messages,
+                    active_tools=turn_tools,
+                    system_prompt=system_prompt,
+                    turns=ctx.turns,
+                    total_steps=ctx.total_steps,
+                    effective_timeout=effective_timeout,
+                    stage_name=stage_name,
+                    phase_latencies=ctx.phase_latencies,
+                )
+                if step_error is not None or response is None:
+                    termination_reason = "step_error"
+                    error_msg = f"LLM generation failed on turn {ctx.turns} step {ctx.total_steps}: {step_error}"
+                    break
+
+                try:
+                    tool_calls, extracted_text, stop_reason, in_tok, out_tok, think_tok, cached_tok = (
+                        harness._normalize_llm_response(response)
+                    )
+                except ValueError as val_err:
+                    termination_reason, error_msg = "malformed_response", str(val_err)
+                    logger.error(f"[UnifiedAgentLoop] Malformed LLM response on turn {ctx.turns}: {val_err}")
+                    break
+
+                total_input_tokens += in_tok
+                total_output_tokens += out_tok
+                total_thinking_tokens += think_tok
+                total_cached_tokens += cached_tok
+
+                if (stop_reason or "").strip().lower() in ("error", "failed", "provider_error"):
+                    termination_reason = "provider_error"
+                    error_msg = extracted_text or f"Provider returned terminal error stop_reason={stop_reason!r}"
+                    logger.error(
+                        f"[UnifiedAgentLoop] Failing closed on provider error stop_reason={stop_reason!r}: {error_msg}"
+                    )
+                    break
+
+                from monika.core.analytics.pricing import is_free_tier
+
+                model_id = StreamRelay.get_client_str_attr(harness.llm_client, "model_name", "model", default="")
+                step_prov = StreamRelay.get_client_str_attr(harness.llm_client, "provider_name", "provider", default="")
+                resp_is_paid = getattr(response, "is_paid", None)
+                if resp_is_paid is True:
+                    is_currently_free_tier = False
+                elif resp_is_paid is False:
+                    is_currently_free_tier = is_free_tier(
+                        model_id or entry_model_id,
+                        provider=step_prov or entry_prov_name,
+                        is_direct_free_tier=True,
+                    )
+
+                step_cost_dec = ContextBudgetManager.compute_step_cost_decimal(model_id, in_tok, out_tok, cached_tok)
+                if not is_currently_free_tier:
+                    turn_cost_dec += step_cost_dec
+                    turn_cost_usd = float(turn_cost_dec)
+
+                guard_verdict = TurnResponseGuards.handle_post_response_guards(
+                    harness=harness,
+                    ctx=ctx,
+                    tool_calls=tool_calls,
+                    extracted_text=extracted_text,
+                    stop_reason=stop_reason,
+                    out_tok=out_tok,
+                    model_id=model_id,
+                    step_cost_dec=step_cost_dec,
+                    caller_temperature=caller_temperature,
+                    empty_attempts=empty_attempts,
+                    empty_recovery_temp_override=empty_recovery_temp_override,
+                    empty_recovery_prune_tools=empty_recovery_prune_tools,
+                    repetition_strikes=repetition_strikes,
+                    length_truncated=length_truncated,
+                )
+                tool_calls = guard_verdict.tool_calls
+                empty_attempts = guard_verdict.empty_attempts
+                empty_recovery_temp_override = guard_verdict.empty_recovery_temp_override
+                empty_recovery_prune_tools = guard_verdict.empty_recovery_prune_tools
+                repetition_strikes = guard_verdict.repetition_strikes
+                length_truncated = guard_verdict.length_truncated
+                if guard_verdict.action == "break":
+                    termination_reason, error_msg = guard_verdict.termination_reason, guard_verdict.error_msg
+                    break
+                if guard_verdict.action == "continue":
+                    continue
+
+                StreamRelay.append_assistant_turn_message(ctx.active_surface, response, extracted_text, tool_calls)
+
+                if not tool_calls:
+                    (
+                        synth_cont,
+                        extracted_text,
+                        ctx.final_text,
+                        phase2_schema_synthesized,
+                        s_in,
+                        s_out,
+                        s_think,
+                        s_cache,
+                    ) = await StreamRelay.synthesize_phase2_schema_if_needed(
+                        harness=harness,
+                        active_surface=ctx.active_surface,
+                        active_tools=ctx.active_tools,
+                        system_prompt=system_prompt,
+                        extracted_text=extracted_text,
+                        final_text=ctx.final_text,
+                        turns=ctx.turns,
+                        total_steps=ctx.total_steps,
+                        effective_max_turns=ctx.effective_max_turns,
+                        effective_timeout=effective_timeout,
+                        phase2_schema_synthesized=phase2_schema_synthesized,
+                    )
+                    total_input_tokens += s_in
+                    total_output_tokens += s_out
+                    total_thinking_tokens += s_think
+                    total_cached_tokens += s_cache
+                    if synth_cont:
+                        continue
+
+                    (
+                        action,
+                        ctx.final_text,
+                        audit_err,
+                        ctx.effective_max_turns,
+                        ctx.slop_retry_done,
+                        emergency_recovery_turns_used,
+                    ) = await harness._handle_no_tool_calls_turn(
+                        active_surface=ctx.active_surface,
+                        active_tools=ctx.active_tools,
+                        stage_name=stage_name,
+                        enforce_mandatory_when_unequipped=enforce_mandatory_when_unequipped,
+                        extracted_text=extracted_text or "",
+                        final_text=ctx.final_text,
+                        turns=ctx.turns,
+                        total_steps=ctx.total_steps,
+                        effective_max_turns=ctx.effective_max_turns,
+                        called_tools=ctx.called_tools,
+                        unpersisted_validation_failures=ctx.unpersisted_validation_failures,
+                        turn_state=ctx.turn_state,
+                        tool_calls_made=ctx.tool_calls_made,
+                        slop_retry_done=ctx.slop_retry_done,
+                        emergency_recovery_turns_used=emergency_recovery_turns_used,
+                    )
+                    if audit_err is not None:
+                        error_msg = audit_err
+                        termination_reason = "stop_gate_failed"
+                    if action == "continue":
+                        continue
+                    if audit_err is None:
+                        loop_completed_cleanly = True
+                        termination_reason = "completed"
+                    break
+
+                if length_truncated and tool_calls:
+                    for tc in tool_calls:
+                        ctx.active_surface.append_event(
+                            event_type="tool/result",
+                            message={
+                                "role": "tool",
+                                "tool_call_id": tc["id"],
+                                "content": json.dumps(
+                                    {
+                                        "status": "refused_truncated_response",
+                                        "error": "Tool call truncated at max_tokens limit; retry with smaller arguments.",
+                                    }
+                                ),
+                            },
+                            surface_op="append",
+                        )
+                    ctx.active_surface.append_event(
+                        event_type="turn/end",
+                        metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": "truncated_tool_refused"},
+                    )
+                    continue
+
+                batch_res = await ToolDispatchCoordinator.dispatch_tool_batch(harness, ctx, tool_calls, extracted_text)
+                if batch_res.action == "continue":
+                    continue
+                if batch_res.action == "break":
+                    error_msg = batch_res.error_msg
+                    termination_reason = batch_res.termination_reason
+                    loop_completed_cleanly = batch_res.loop_completed_cleanly
+                    break
+
+            termination_reason, error_msg = TurnResponseGuards.finalize_unfinished_reason(
+                harness, ctx, loop_completed_cleanly, termination_reason, error_msg
+            )
+        except asyncio.CancelledError:
+            logger.warning(f"[UnifiedAgentLoop] Turn loop cancelled on turn {ctx.turns}.")
+            termination_reason, error_msg = "cancelled", "Execution cancelled."
+            raise
+        finally:
+            streamed_already = cls._cleanup_loop_exit(
+                harness, ctx, liveness_watchdog, touched_thinking_snapshots, tool_session_token, state
+            )
+            if ctx.interrupted_tools and harness.order_reconciler is not None:
+                try:
+                    logger.info("[UnifiedAgentLoop] Invoking broker reconciliation following in-flight interruption.")
+                    if hasattr(harness.order_reconciler, "reconcile_once"):
+                        await harness.order_reconciler.reconcile_once()
+                except Exception as rec_err:
+                    logger.critical(f"[UnifiedAgentLoop] Emergency broker reconciliation failed: {rec_err}")
+
+        await StreamRelay.save_token_usage(
+            harness=harness,
+            session=session,
+            stage_name=stage_name,
+            total_input_tokens=total_input_tokens,
+            total_output_tokens=total_output_tokens,
+            total_thinking_tokens=total_thinking_tokens,
+            total_cached_tokens=total_cached_tokens,
+        )
+        if state is not None:
+            state.step_count = ctx.total_steps
+            state.turn_cost_usd = turn_cost_usd
+        final_context = StreamRelay.serialize_final_context(ctx.active_surface)
+        err_lower = (error_msg or "").lower()
+        is_billing_error = any(
+            k in err_lower for k in ("402", "billing", "insufficient credits", "credit balance", "quota exceeded")
+        )
+        streamed_already = streamed_already or bool(getattr(harness, "_active_streamed_deltas", False))
+        harness._active_on_text_delta = None
+        harness._active_streamed_deltas = False
+        await StreamRelay.emit_final_text_delta(on_text_delta, ctx.final_text, streamed_already)
+
+        return result_cls(
+            success=error_msg is None,
+            final_text=ctx.final_text,
+            tool_calls_made=ctx.tool_calls_made,
+            turns=ctx.turns,
+            steps=ctx.total_steps,
+            input_tokens=total_input_tokens,
+            output_tokens=total_output_tokens,
+            thinking_tokens=total_thinking_tokens,
+            cached_tokens=total_cached_tokens,
+            total_cost_usd=round(turn_cost_usd, 6),
+            context_messages=final_context,
+            error=error_msg,
+            is_billing_error=is_billing_error,
+            length_truncated=length_truncated,
+            phase_latencies=ctx.phase_latencies,
+            interrupted_tools=ctx.interrupted_tools,
+            proposed_actions=list(ctx.turn_state.stop_gate_context.proposed_actions),
+            surface=ctx.active_surface,
+            termination_reason=termination_reason,
+        )
+
+
+__all__ = [
+    "MAX_IN_STEP_RETRIES",
+    "TurnRunner",
+    "init_loop_run_state",
+]

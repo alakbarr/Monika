@@ -8,15 +8,10 @@ TimesFM expectancy, analysis quality scores, evidence gate, and mandate checks f
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import math
-from datetime import datetime, timedelta, timezone, UTC
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from monika.domain.risk.evaluators.base import _RiskGateMixinBase
-from monika.domain.risk.position_sizing import SizingResult
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
@@ -29,6 +24,8 @@ from monika.core.risk.quant_scorecard import (
     is_concordant_source,
     is_quantitative_source,
 )
+from monika.domain.risk.evaluators.base import RiskEvaluatorBase
+from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +41,10 @@ def _fmt_quantile_price(val: float, ref_price: float) -> str:
         return f"{val:.2f}"
 
 
-class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
-    """Model intelligence, forecast expectancy, and evidence gate validation mixin."""
+class RiskIntelligenceChecks(RiskEvaluatorBase):
+    """Model intelligence, forecast expectancy, and evidence gate validation evaluator."""
 
-    async def _check_timesfm_expectancy(
+    async def check_timesfm_expectancy(
         self,
         session: Any,
         symbol: str,
@@ -59,7 +56,7 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         """Validasi ekspektansi probabilistik menggunakan kuantil TimesFM 3.0 tanpa dependensi ML engine."""
         from monika.core.config.risk_defaults import get_timesfm_config
 
-        tfm_cfg = get_timesfm_config(self.settings)
+        tfm_cfg = get_timesfm_config(getattr(self._host(), "settings", None))
         if not tfm_cfg.get("enabled", True) or not tfm_cfg.get("expectancy_gate", {}).get("enabled", True):
             return True, "TimesFM expectancy gate disabled"
 
@@ -115,11 +112,9 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             if not tp:
                 return True, "TimesFM expectancy check skipped: no explicit TP (trailing stop mode)"
 
-            # Determine dynamic evaluation step based on trade holding horizon
             exp_gate_cfg = tfm_cfg.get("expectancy_gate", {})
             noise_buffer_ratio = float(exp_gate_cfg.get("noise_cone_buffer_ratio", 0.2))
 
-            # Dynamically select step index corresponding to the trade's expected horizon
             horizon_hours: float | None = None
             if proposal is not None:
                 meta = getattr(proposal, "metadata", None)
@@ -174,7 +169,6 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                     val = float(q_list[idx])
                 return val
 
-            # Check reachability in horizon envelope (fail closed if quantiles non-finite)
             if direction.lower() == "buy":
                 if "q90" in q and q["q90"]:
                     q90 = float(q["q90"][-1])
@@ -221,15 +215,16 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             logger.error(f"[{symbol}] TimesFM expectancy check error (fail-closed): {e}")
             return False, f"TimesFM expectancy check failed (fail-closed): {e}"
 
-    async def _check_analysis_quality_scores(
+    async def check_analysis_quality_scores(
         self, analysis: Any, session: Any | None = None, as_of: Any | None = None
     ) -> tuple[bool, str]:
         """Validate that analysis has required quality scores before execution."""
         if analysis is None:
             return (False, "No analysis object provided")
 
+        settings = self._host_settings()
         decision_source = str(getattr(analysis, "decision_source", "") or "")
-        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
         risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
         min_confidence = float(trading_cfg.get("auto_execute_min_confidence", DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE))
         min_rr_ratio = float(risk_cfg.get("min_rr_ratio", DEFAULT_MIN_RR_RATIO))
@@ -256,9 +251,9 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                         u_kwargs["is_backtest"] = as_of is not None
                     if "source_strategy_id" in sig_u.parameters:
                         u_kwargs["source_strategy_id"] = getattr(analysis, "source_strategy_id", None)
-                    eff_thresh, reason = await unified_calc(session, analysis.symbol, self.settings, **u_kwargs)
+                    eff_thresh, reason = await unified_calc(session, analysis.symbol, settings, **u_kwargs)
                 else:
-                    policy = get_default_adaptive_risk_policy(self.settings)
+                    policy = get_default_adaptive_risk_policy(settings)
                     if policy is not None:
                         sig = inspect.signature(policy.get_effective_threshold)
                         if "as_of" in sig.parameters:
@@ -313,7 +308,7 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
 
         return True, reason
 
-    async def _check_edge_status_not_paused(self, session: Any, is_backtest: bool = False) -> tuple[bool, str]:
+    async def check_edge_status_not_paused(self, session: Any, is_backtest: bool = False) -> tuple[bool, str]:
         if is_backtest:
             return (True, "ok")
         if session is None:
@@ -331,18 +326,14 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             return (False, f"EdgeTracker auto-pause active: {reason}")
         return (True, "ok")
 
-    async def _check_evidence_gate(
+    async def check_evidence_gate(
         self,
         session: Any,
         symbol: str,
         analysis: Any | None = None,
         is_backtest: bool = False,
     ) -> tuple[bool, str]:
-        """
-        Subsystem 5: Strategy Evidence Store Gate.
-        Verifies that the proposing strategy has non-negative empirical expectancy
-        in the current regime before permitting execution.
-        """
+        """Subsystem 5: Strategy Evidence Store Gate."""
         if is_backtest:
             return True, "Evidence gate skipped for backtest"
 
@@ -355,7 +346,6 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             dec_source = getattr(analysis, "decision_source", None)
             strat_id = getattr(analysis, "source_strategy_id", None) or getattr(analysis, "strategy_id", None)
 
-            # Bug #38: Discretionary SMC / AI confluence analyses are exempt from quant evidence store backtests
             if not is_quantitative_source(dec_source) and not is_concordant_source(dec_source):
                 if (
                     not strat_id
@@ -387,7 +377,7 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
 
         return True, "Strategy passed regime evidence verification"
 
-    async def _check_bounded_mandate(
+    async def check_bounded_mandate(
         self,
         session: Any,
         symbol: str,
@@ -396,11 +386,7 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         simulated_positions: list[Any] | None = None,
         is_paper: bool | None = None,
     ) -> tuple[bool, str]:
-        """
-        Subsystem 7: Bounded Mandate Contract Gate.
-        Enforces 30-day operator authorization TTL, authorized symbol coverage,
-        and maximum risk / position boundaries.
-        """
+        """Subsystem 7: Bounded Mandate Contract Gate."""
         from monika.domain.risk.approval_hub import get_approval_hub
 
         hub = get_approval_hub()
@@ -455,5 +441,14 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             current_daily_drawdown_pct=current_daily_dd_pct,
         )
 
+    # Backward-compatible aliases (until R5.4)
+    _check_timesfm_expectancy = check_timesfm_expectancy
+    _check_analysis_quality_scores = check_analysis_quality_scores
+    _check_edge_status_not_paused = check_edge_status_not_paused
+    _check_evidence_gate = check_evidence_gate
+    _check_bounded_mandate = check_bounded_mandate
 
-__all__ = ["RiskIntelligenceChecksMixin"]
+
+RiskIntelligenceChecksMixin = RiskIntelligenceChecks
+
+__all__ = ["RiskIntelligenceChecks", "RiskIntelligenceChecksMixin"]

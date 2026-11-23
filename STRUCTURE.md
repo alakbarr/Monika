@@ -24,12 +24,16 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── action_reviewer.py
 │       │   │   │   ├── anti_slop_gate.py
+│       │   │   │   ├── context_budget_manager.py
 │       │   │   │   ├── context_compressor.py
+│       │   │   │   ├── dynamic_tool_loader.py
 │       │   │   │   ├── error_classifier.py
 │       │   │   │   ├── fs_observation_policy.py
 │       │   │   │   ├── general_tool_pruner.py
 │       │   │   │   ├── harness_state.py
 │       │   │   │   ├── interactive_todo.py
+│       │   │   │   ├── media_token_estimator.py
+│       │   │   │   ├── message_budgeter.py
 │       │   │   │   ├── message_repair.py
 │       │   │   │   ├── path_policy.py
 │       │   │   │   ├── physical_deliverable_gate.py
@@ -41,19 +45,26 @@ Monika/
 │       │   │   │   ├── shared_task_board.py
 │       │   │   │   ├── spill_store.py
 │       │   │   │   ├── stall_guard.py
+│       │   │   │   ├── stream_relay.py
 │       │   │   │   ├── subagent_coordinator.py
+│       │   │   │   ├── summary_compactor.py
 │       │   │   │   ├── symbol_segment_planner.py
 │       │   │   │   ├── tool_batch_executor.py
 │       │   │   │   ├── tool_batch_planner.py
+│       │   │   │   ├── tool_dispatch_coordinator.py
+│       │   │   │   ├── tool_outcome_processor.py
 │       │   │   │   ├── tool_repair.py
 │       │   │   │   ├── tool_safety_policy.py
 │       │   │   │   ├── tool_scheduler.py
+│       │   │   │   ├── tool_shield_executor.py
 │       │   │   │   ├── trade_stop_gates.py
 │       │   │   │   ├── turn_budget.py
 │       │   │   │   ├── turn_deliverables.py
 │       │   │   │   ├── turn_failure_diagnostics.py
 │       │   │   │   ├── turn_journal.py
 │       │   │   │   ├── turn_liveness.py
+│       │   │   │   ├── turn_response_guards.py
+│       │   │   │   ├── turn_runner.py
 │       │   │   │   ├── turn_state.py
 │       │   │   │   ├── turn_stop_auditor.py
 │       │   │   │   ├── turn_tool_pipeline.py
@@ -478,6 +489,9 @@ Monika/
 │       │   │   ├── chart_generator.py
 │       │   │   ├── edge_tracker.py
 │       │   │   ├── news_classification_tracker.py
+│       │   │   ├── paper_equity_projector.py
+│       │   │   ├── paper_fill_evaluator.py
+│       │   │   ├── paper_position_book.py
 │       │   │   ├── paper_suspension.py
 │       │   │   ├── paper_tracker.py
 │       │   │   ├── performance_reviewer.py
@@ -950,6 +964,11 @@ Monika/
 │       │   │   │   ├── Cargo.lock
 │       │   │   │   └── Cargo.toml
 │       │   │   ├── __init__.py
+│       │   │   ├── _ffi_loader.py
+│       │   │   ├── _indicators_ffi.py
+│       │   │   ├── _portfolio_ffi.py
+│       │   │   ├── _risk_ffi.py
+│       │   │   ├── _smc_ffi.py
 │       │   │   └── rust_bridge.py
 │       │   ├── primitives/
 │       │   │   ├── __init__.py
@@ -1456,7 +1475,8 @@ Monika/
 │       │   │   │   ├── execution_checks.py
 │       │   │   │   ├── intelligence_checks.py
 │       │   │   │   ├── market_checks.py
-│       │   │   │   └── portfolio_checks.py
+│       │   │   │   ├── portfolio_checks.py
+│       │   │   │   └── portfolio_sizing_helpers.py
 │       │   │   ├── instruments/
 │       │   │   │   ├── __init__.py
 │       │   │   │   └── instruments.py
@@ -1470,14 +1490,17 @@ Monika/
 │       │   │   ├── approval_hub.py
 │       │   │   ├── approval_transport.py
 │       │   │   ├── correlation_matrix.py
+│       │   │   ├── entry_evaluator.py
 │       │   │   ├── execution_simulator.py
 │       │   │   ├── mode_resolver.py
 │       │   │   ├── portfolio_correlation_gate.py
 │       │   │   ├── portfolio_optimizer.py
 │       │   │   ├── position_math.py
 │       │   │   ├── position_sizing.py
+│       │   │   ├── proposal_evaluator.py
 │       │   │   ├── risk_gate.py
 │       │   │   ├── risk_rule_plugin.py
+│       │   │   ├── risk_state_manager.py
 │       │   │   └── trade_proposal.py
 │       │   └── __init__.py
 │       ├── infrastructure/
@@ -3669,4 +3692,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3299
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3322

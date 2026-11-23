@@ -5,8 +5,9 @@
 
 """
 Tool Safety Policy & Approval Gate Controller.
-Enforces institutional permissions, Operator Confirmation Cards, and SafetyFortress
-approval gates for side-effecting operations (broker mutations, file writes, terminal executions).
+Enforces institutional permissions, RoleCapabilityProfile gates, path safety,
+Operator Confirmation Cards, and SafetyFortress approval gates for side-effecting
+operations (broker mutations, file writes, terminal executions).
 """
 
 from __future__ import annotations
@@ -14,17 +15,27 @@ from __future__ import annotations
 import inspect
 import json
 import logging
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from monika.application.agent.harness.action_reviewer import build_filtered_review_history
+from monika.application.agent.harness.path_policy import PathPolicy
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
 from monika.application.agent.harness.user_approval_service import (
     ApprovalOutcome,
     get_user_approval_service,
 )
+from monika.application.analysis.tools.tool_guardrails import ReadBeforeMutateGuard
+from monika.core.security.terminal_guard import (
+    SecurityViolationError,
+    assert_safe_read_path,
+    assert_safe_write_path,
+    is_hardline_blocked_command,
+)
 from monika.core.security.tool_classification import (
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
+    is_broker_write_tool,
+    is_in_plan_mode,
     is_mutating_mcp_tool,
     is_safe_read_only_terminal,
 )
@@ -32,8 +43,23 @@ from monika.core.security.tool_classification import (
 logger = logging.getLogger("TradingAgent.Agent.Harness.ToolSafetyPolicy")
 
 
+def _blocked_outcome(
+    call_id: str,
+    tool_name: str,
+    payload: Dict[str, Any],
+    error_code: str,
+) -> ToolCallOutcome:
+    return ToolCallOutcome(
+        call_id=call_id,
+        name=tool_name,
+        content=json.dumps(payload),
+        is_error=True,
+        error_code=error_code,
+    )
+
+
 class ToolSafetyPolicy:
-    """Evaluates whether a tool call requires human-in-the-loop approval and enforces verdicts."""
+    """Evaluates whether a tool call requires authorization or violates safety fortress rules."""
 
     @staticmethod
     def classify_action_type(
@@ -161,21 +187,197 @@ class ToolSafetyPolicy:
             approved = outcome == ApprovalOutcome.ALLOWED_ONCE
 
         if not approved:
-            return ToolCallOutcome(
-                call_id=call_id,
-                name=tool_name,
-                content=json.dumps(
-                    {
-                        "status": "blocked_by_safety_fortress",
-                        "action_type": action_type,
-                        "error": f"Tool '{tool_name}' requires operator authorization and was denied/unavailable.",
-                    }
-                ),
-                is_error=True,
-                error_code="APPROVAL_REQUIRED",
+            return _blocked_outcome(
+                call_id,
+                tool_name,
+                {
+                    "status": "blocked_by_safety_fortress",
+                    "action_type": action_type,
+                    "error": f"Tool '{tool_name}' requires operator authorization and was denied/unavailable.",
+                },
+                "APPROVAL_REQUIRED",
             )
 
         return None
 
+    @classmethod
+    async def evaluate_fortress(
+        cls,
+        *,
+        call_id: str,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        effective_approval_cb: Optional[Callable[[str, str, Dict[str, Any]], Any]],
+        effective_require_approval: Optional[bool],
+        session_id: str,
+        guard_context: Optional[Dict[str, Any]],
+        task_role: Optional[str],
+        domain_profile: str,
+        resolve_tool_category_fn: Callable[[str], Optional[str]],
+        surface_messages: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[ToolCallOutcome]:
+        """Enforce RoleCapabilityProfile, broker-write policy, hardline terminal blocklist, path safety, and HITL."""
+        effective_guard_ctx: Dict[str, Any] = dict(guard_context or {})
+        t_lower = (tool_name or "").strip().lower()
+        scoped_deliverable_allowed = False
+        is_interactive_proposal = (
+            tool_name == "propose_action"
+            and effective_guard_ctx.get("interactive_chat") is True
+            and is_in_plan_mode(effective_guard_ctx) is not True
+        )
 
-__all__ = ["FILE_WRITE_TOOLS", "ToolSafetyPolicy"]
+        if task_role:
+            from monika.core.config.role_profiles import (
+                ROLE_CAPABILITY_PROFILES,
+                get_role_capability_profile,
+                resolve_canonical_task_role,
+            )
+            from monika.core.security.tool_classification import is_tool_category_allowed
+
+            canonical_role = resolve_canonical_task_role(task_role, warn=False)
+            if canonical_role in ROLE_CAPABILITY_PROFILES:
+                cap_profile = get_role_capability_profile(canonical_role)
+                if not cap_profile.allowed_tool_categories:
+                    return _blocked_outcome(
+                        call_id,
+                        tool_name,
+                        {
+                            "status": "blocked_by_role_capability",
+                            "role": canonical_role,
+                            "error": f"Role '{canonical_role}' does not permit tool execution (allowed_tool_categories is empty).",
+                        },
+                        "ROLE_CAPABILITY_DENIED",
+                    )
+                resolved_cat = resolve_tool_category_fn(tool_name) or "GENERAL"
+                if not is_interactive_proposal and not is_tool_category_allowed(
+                    resolved_cat, cap_profile.allowed_tool_categories, tool_name=tool_name
+                ):
+                    return _blocked_outcome(
+                        call_id,
+                        tool_name,
+                        {
+                            "status": "blocked_by_role_capability",
+                            "role": canonical_role,
+                            "tool": tool_name,
+                            "category": resolved_cat,
+                            "error": f"Role '{canonical_role}' is not permitted to invoke tool '{tool_name}' in category '{resolved_cat}'.",
+                        },
+                        "ROLE_CAPABILITY_DENIED",
+                    )
+                if t_lower == "computer_use" and not cap_profile.allow_cua:
+                    return _blocked_outcome(
+                        call_id,
+                        tool_name,
+                        {
+                            "status": "blocked_by_role_capability",
+                            "role": canonical_role,
+                            "error": f"Role '{canonical_role}' does not have CUA capability (allow_cua=False).",
+                        },
+                        "ROLE_CAPABILITY_DENIED",
+                    )
+                if tool_name in FILE_WRITE_TOOLS and not cap_profile.allow_filesystem_write:
+                    scoped_deliverable_allowed = (
+                        cap_profile.allow_deliverable_write
+                        and PathPolicy.is_scoped_deliverable_write_allowed(
+                            tool_name,
+                            arguments or {},
+                            effective_guard_ctx,
+                        )
+                    )
+                    if not scoped_deliverable_allowed:
+                        return _blocked_outcome(
+                            call_id,
+                            tool_name,
+                            {
+                                "status": "blocked_by_role_capability",
+                                "role": canonical_role,
+                                "error": f"Role '{canonical_role}' does not have filesystem write capability (allow_filesystem_write=False).",
+                            },
+                            "ROLE_CAPABILITY_DENIED",
+                        )
+                if t_lower in MUTATING_ACTIONS_MAP and not cap_profile.allow_broker_write:
+                    return _blocked_outcome(
+                        call_id,
+                        tool_name,
+                        {
+                            "status": "blocked_by_role_capability",
+                            "role": canonical_role,
+                            "error": f"LLM role '{canonical_role}' cannot execute direct broker or config/service mutations (allow_broker_write=False).",
+                        },
+                        "ROLE_CAPABILITY_DENIED",
+                    )
+
+        if (
+            effective_guard_ctx.get("allow_broker_write") is False
+            and is_broker_write_tool(tool_name)
+            and not is_interactive_proposal
+        ):
+            return _blocked_outcome(
+                call_id,
+                tool_name,
+                {
+                    "status": "blocked_by_role_capability",
+                    "role": task_role or "subagent",
+                    "error": "Direct broker mutation blocked by fail-closed subagent policy (allow_broker_write=False).",
+                },
+                "ROLE_CAPABILITY_DENIED",
+            )
+
+        if tool_name == "terminal":
+            cmd = str((arguments or {}).get("command", "")).strip()
+            blocked, reason = is_hardline_blocked_command(cmd)
+            if blocked:
+                return _blocked_outcome(
+                    call_id,
+                    tool_name,
+                    {"status": "blocked_by_safety_fortress", "error": reason},
+                    "SECURITY_BLOCKLIST",
+                )
+
+        if tool_name in FILE_WRITE_TOOLS or tool_name in ReadBeforeMutateGuard.MUTATION_TOOLS:
+            for tp in PathPolicy.extract_target_paths(tool_name, arguments):
+                try:
+                    assert_safe_write_path(tp)
+                except SecurityViolationError as sec_err:
+                    return _blocked_outcome(
+                        call_id,
+                        tool_name,
+                        {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
+                        "SECURITY_PATH_VIOLATION",
+                    )
+
+        if tool_name in ReadBeforeMutateGuard.READ_TOOLS:
+            for tp in PathPolicy.extract_target_paths(tool_name, arguments):
+                try:
+                    assert_safe_read_path(tp)
+                except SecurityViolationError as sec_err:
+                    return _blocked_outcome(
+                        call_id,
+                        tool_name,
+                        {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
+                        "SECURITY_PATH_VIOLATION",
+                    )
+
+        return await cls.evaluate_gate(
+            call_id=call_id,
+            tool_name=tool_name,
+            arguments=arguments or {},
+            session_id=session_id,
+            domain_profile=domain_profile,
+            require_approval=effective_require_approval,
+            approval_callback=effective_approval_cb,
+            guard_context=effective_guard_ctx,
+            scoped_deliverable_allowed=scoped_deliverable_allowed,
+            surface_messages=surface_messages or [],
+        )
+
+
+def is_scoped_deliverable_write_allowed(
+    tool_name: str,
+    arguments: Dict[str, Any],
+    guard_context: Mapping[str, Any],
+) -> bool:
+    return PathPolicy.is_scoped_deliverable_write_allowed(tool_name, arguments, guard_context)
+
+
+__all__ = ["FILE_WRITE_TOOLS", "ToolSafetyPolicy", "is_scoped_deliverable_write_allowed"]

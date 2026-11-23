@@ -6,12 +6,13 @@ Enforces loop invariants, phase actions, and structured execution lifecycle.
 from __future__ import annotations
 
 import asyncio
-import json
-import re
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional, Set
+import json
+import re
+from typing import Any, Callable, Dict, List, Optional, Set
 
 
 STEERING_PRIORITY_ORDER: Dict[str, int] = {
@@ -383,4 +384,185 @@ def handle_error_phase(state: HarnessState, exc: Exception) -> PhaseVerdict:
         action=PhaseAction.ERROR,
         error=exc,
         nudge_text=classified.message,
+    )
+
+
+@dataclass
+class LoopRunState:
+    """Mutable per-run execution context shared across TurnRunner and ToolDispatchCoordinator."""
+
+    session: Optional[Any]
+    cycle_id: Optional[str]
+    stage_name: str
+    raw_sess_id: str
+    active_surface: Any
+    active_tools: List[Dict[str, Any]]
+    active_tool_name_set: Set[str]
+    dynamic_tool_schemas: Dict[str, Dict[str, Any]]
+    dynamic_promoted_lru: deque[str]
+    called_tools: Set[str]
+    prefetch_tools: Set[str]
+    unpersisted_validation_failures: Set[str]
+    merged_guard_ctx: Dict[str, Any]
+    seen_signatures: Set[str]
+    signature_counts: Dict[str, int]
+    repeat_suppress_threshold: int
+    turn_state: Any
+    interrupted_tools: List[Dict[str, Any]]
+    target_symbol_ctx: Optional[str]
+    loop_executor: Any
+    max_tool_result_chars: int
+    effective_parallel_calls: int
+    effective_approval_cb: Optional[Callable[[str, str, Dict[str, Any]], Any]]
+    effective_require_approval: Optional[bool]
+    base_max_turns: int
+    elastic_max_turns_ceiling: int
+    effective_max_turns: int
+    max_total_steps: int
+    turns: int = 0
+    total_steps: int = 0
+    tool_calls_made: int = 0
+    escalation_steps: int = 0
+    stall_reminders_sent: int = 0
+    dedup_refunds_used: int = 0
+    slop_retry_done: bool = False
+    final_text: str = ""
+    cancel_event: Optional[Any] = None
+    phase_latencies: Dict[str, float] = field(default_factory=dict)
+
+
+def init_loop_run_state(
+    harness: Any,
+    *,
+    session: Optional[Any],
+    system_prompt: Any,
+    messages: List[Dict[str, Any]],
+    tools: List[Dict[str, Any]],
+    max_turns: Optional[int],
+    max_steps_per_turn: Optional[int],
+    stage_name: str,
+    surface: Any,
+    max_parallel_tool_calls: Optional[int],
+    cycle_id: Optional[str],
+    guard_context: Optional[Dict[str, Any]],
+    approval_callback: Optional[Callable[[str, str, Dict[str, Any]], Any]],
+    require_approval: Optional[bool],
+    response_schema: Optional[Dict[str, Any]],
+    temperature: Optional[float],
+    max_tokens: Optional[int],
+    tool_choice: Optional[Any],
+    on_text_delta: Optional[Callable[[str], Any]],
+    cancel_event: Optional[Any],
+    loop_executor: Any = None,
+) -> LoopRunState:
+    """Initialize LoopRunState, surface events, guard context, and turn state cleanly."""
+    from monika.application.agent.harness.session_surface import SessionSurface
+    from monika.application.agent.turn_phase_machine import TurnState
+    from monika.application.analysis.tools.tool_guardrails import DATA_READ_TOOLS, TERMINAL_ACTION_TOOLS
+
+    effective_max_turns = max_turns or harness.max_tool_turns
+    base_max_turns = effective_max_turns
+    elastic_max_turns_ceiling = min(base_max_turns + 8, 60)
+    effective_max_steps = max_steps_per_turn or harness.max_steps_per_turn
+    max_total_steps = max(effective_max_steps * 3, effective_max_turns * 3, 60)
+
+    active_surface = surface or SessionSurface()
+    harness._active_surface = active_surface
+    harness._fallback_used = False
+    harness._next_turn_tool_choice = tool_choice
+    harness._active_response_schema = response_schema
+    harness._active_temperature = temperature
+    harness._active_max_tokens = max_tokens
+    harness._active_on_text_delta = on_text_delta
+    harness._active_streamed_deltas = False
+    is_fresh_surface = not active_surface.nodes
+
+    raw_sess_id = (
+        active_surface.session_id
+        or (
+            str(getattr(session, "session_id", ""))
+            if session is not None and getattr(session, "session_id", None)
+            else ""
+        )
+        or cycle_id
+        or f"loop_{id(active_surface)}"
+    )
+    if not active_surface.nodes:
+        harness._seed_surface_initial_events(active_surface, system_prompt, messages)
+
+    active_tools: List[Dict[str, Any]] = list(tools or [])
+    harness._active_tools_ref = active_tools
+    prefetch_tools: Set[str] = set(getattr(harness, "_active_prefetch_tools", set()) or set())
+    if not prefetch_tools and harness.tool_executor is not None:
+        exec_prefetch = getattr(harness.tool_executor, "prefetch_satisfied_tools", None)
+        if exec_prefetch:
+            prefetch_tools.update(exec_prefetch)
+
+    merged_guard_ctx: Dict[str, Any] = dict(harness.guard_context)
+    if guard_context:
+        merged_guard_ctx.update(guard_context)
+    merged_guard_ctx.setdefault("stage_name", stage_name)
+    merged_guard_ctx.setdefault("task_role", harness.task_role or stage_name)
+    merged_guard_ctx.setdefault("domain_profile", harness.domain_profile)
+    raw_target_symbol = merged_guard_ctx.get("symbol") or getattr(harness.tool_executor, "symbol", None)
+    target_symbol_ctx = (
+        str(raw_target_symbol)
+        if isinstance(raw_target_symbol, str) and raw_target_symbol and not raw_target_symbol.startswith("<")
+        else None
+    )
+    active_tool_name_set = {
+        str(t.get("name") or (t.get("function") or {}).get("name") or "") for t in active_tools if isinstance(t, dict)
+    }
+    has_read_tools = any(
+        (
+            t_name in DATA_READ_TOOLS
+            or t_name.startswith(("get_", "read_", "query_", "fetch_", "search_"))
+            or t_name == "load_tool_category"
+        )
+        and t_name not in TERMINAL_ACTION_TOOLS
+        for t_name in active_tool_name_set
+    )
+    merged_guard_ctx.setdefault("has_read_tools_available", has_read_tools)
+    if prefetch_tools:
+        merged_guard_ctx["prefetch_satisfied_tools"] = set(prefetch_tools)
+
+    if is_fresh_surface:
+        if hasattr(harness.stall_guard, "reset"):
+            harness.stall_guard.reset()
+        harness.empty_response_guard.reset()
+    last_user_text = str(messages[-1].get("content", "") or "") if messages else ""
+    turn_state = TurnState(turn_id="turn_0", session_id=raw_sess_id, user_prompt=last_user_text)
+
+    return LoopRunState(
+        session=session,
+        cycle_id=cycle_id,
+        stage_name=stage_name,
+        raw_sess_id=raw_sess_id,
+        active_surface=active_surface,
+        active_tools=active_tools,
+        active_tool_name_set=active_tool_name_set,
+        dynamic_tool_schemas={},
+        dynamic_promoted_lru=deque(),
+        called_tools=set(),
+        prefetch_tools=prefetch_tools,
+        unpersisted_validation_failures=set(),
+        merged_guard_ctx=merged_guard_ctx,
+        seen_signatures=set(),
+        signature_counts={},
+        repeat_suppress_threshold=int((harness.settings or {}).get("repeat_tool_suppress_threshold", 2)),
+        turn_state=turn_state,
+        interrupted_tools=[],
+        target_symbol_ctx=target_symbol_ctx,
+        loop_executor=loop_executor,
+        max_tool_result_chars=int((harness.settings or {}).get("max_tool_result_chars", 8000)),
+        effective_parallel_calls=(
+            max_parallel_tool_calls if max_parallel_tool_calls is not None else harness.max_parallel_tool_calls
+        ),
+        effective_approval_cb=approval_callback if approval_callback is not None else harness.approval_callback,
+        effective_require_approval=require_approval if require_approval is not None else harness.require_approval,
+        base_max_turns=base_max_turns,
+        elastic_max_turns_ceiling=elastic_max_turns_ceiling,
+        effective_max_turns=effective_max_turns,
+        max_total_steps=max_total_steps,
+        cancel_event=cancel_event,
     )

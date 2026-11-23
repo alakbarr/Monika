@@ -727,12 +727,49 @@
 #### `__init__.py`
 - **Path**: [`src/monika/core/native/__init__.py`](src/monika/core/native/__init__.py)
 
-#### `rust_bridge.py`
-- **Path**: [`src/monika/core/native/rust_bridge.py`](src/monika/core/native/rust_bridge.py)
+#### `_ffi_loader.py`
+- **Path**: [`src/monika/core/native/_ffi_loader.py`](src/monika/core/native/_ffi_loader.py)
 - **Classes**:
-  - `class CSimulatedTradeOutcome(ctypes.Structure)`
-  - `class CPerformanceSummaryMetrics(ctypes.Structure)`
-  - `class CCircuitBreakerStatus(ctypes.Structure)`
+  - `class CSimulatedTradeOutcome(ctypes.Structure)`: C-ABI structure for simulated trade outcome results.
+  - `class CPerformanceSummaryMetrics(ctypes.Structure)`: C-ABI structure for backtest performance summary metrics.
+  - `class CCircuitBreakerStatus(ctypes.Structure)`: C-ABI structure for drawdown circuit breaker evaluation.
+- **Top-Level Functions**:
+  - `is_rust_accelerator_available() -> bool`: Check if the native Rust accelerator is compiled, loadable, and enabled.
+
+#### `_indicators_ffi.py`
+- **Path**: [`src/monika/core/native/_indicators_ffi.py`](src/monika/core/native/_indicators_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: ctypes.CDLL) -> None`: Register ctypes argtypes and restype for indicator and microstructure kernels.
+  - `vpin_fractional_f64(prices: np.ndarray, volumes: np.ndarray, bucket_volume: float, ...) -> Optional[float]`: Compute VPIN using Rust fractional volume bucket slicing kernel.
+  - `kyle_lambda_ols_f64(y_vals: np.ndarray, x_vals: np.ndarray, window: int) -> Optional[np.ndarray]`: Compute rolling Kyle's Lambda OLS slope using Rust kernel.
+  - `tick_rule_cvd_f64(prices: np.ndarray, volumes: np.ndarray) -> Optional[np.ndarray]`: Compute Tick Rule Cumulative Volume Delta (CVD) series using Rust kernel.
+  - `ts_rank_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling time-series rank percentile in [0, 1] within a window.
+  - `decay_linear_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Linear decay-weighted moving average with weights 1..window normalized.
+  - `rolling_corr_f64(x: np.ndarray, y: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling Pearson correlation between two 1D series with min_periods=window.
+  - `sma_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Simple Moving Average (SMA) using compiled Rust kernel.
+  - `ema_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Exponential Moving Average (EMA) using compiled Rust kernel.
+  - `rsi_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Relative Strength Index (RSI) using compiled Rust kernel.
+  - `atr_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[np.ndarray]`: Average True Range (ATR) using compiled Rust kernel.
+  - `bollinger_bands_f64(arr: np.ndarray, period: int, num_std: float) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Bollinger Bands (middle, upper, lower) using compiled Rust kernel.
+  - `yang_zhang_f64(opens: np.ndarray, highs: np.ndarray, lows: np.ndarray, ...) -> Optional[np.ndarray]`: Yang-Zhang historical volatility estimator using compiled Rust kernel.
+  - `stochastic_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray]]`: Stochastic %K and %D using compiled Rust kernel.
+  - `macd_f64(closes: np.ndarray, fast_period: int, slow_period: int, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Moving Average Convergence Divergence (MACD, signal, diff) using compiled Rust kernel.
+  - `ts_argmax_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling argmax returning 0-based offset into window using compiled Rust kernel.
+  - `ts_argmin_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling argmin returning 0-based offset into window using compiled Rust kernel.
+  - `donchian_f64(highs: np.ndarray, lows: np.ndarray, window: int) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Donchian Channels (upper, middle, lower) using compiled Rust kernel.
+  - `supertrend_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray]]`: Computes Supertrend indicator and direction using compiled Rust kernel.
+  - `keltner_channels_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Keltner Channels: (upper, mid, lower).
+  - `dtw_distance_f64(series_a: np.ndarray, series_b: np.ndarray, radius: int) -> Optional[float]`: Computes Dynamic Time Warping (DTW) distance with Sakoe-Chiba constraint band via Rust.
+  - `adx_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Wilder's ADX, +DI, and -DI using compiled Rust kernel.
+  - `ts_mean_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling arithmetic mean with strict warmup -> NaN.
+  - `ts_sum_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling arithmetic sum with strict warmup -> NaN.
+  - `ts_std_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling sample standard deviation (ddof=1) with strict warmup -> NaN.
+  - `ts_max_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling maximum with strict warmup -> NaN.
+  - `ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling minimum with strict warmup -> NaN.
+
+#### `_portfolio_ffi.py`
+- **Path**: [`src/monika/core/native/_portfolio_ffi.py`](src/monika/core/native/_portfolio_ffi.py)
+- **Classes**:
   - `class NativeRingBufferHandle`: Wrapper around raw pointer to NativeCandleRingBuffer with deterministic cleanup.
     - `__init__(capacity: int)`
     - `clear() -> None`
@@ -742,57 +779,44 @@
     - `get_latest_candles(count: int, out_array: np.ndarray) -> int` - *Copies directly into a NumPy structured array with CANDLE_DTYPE.*
     - `get_latest_arrays(count: int) -> Optional[dict[str, np.ndarray]]` - *Copies latest candles directly into contiguous 1D column arrays.*
 - **Top-Level Functions**:
-  - `is_rust_accelerator_available() -> bool`: Check if the native Rust accelerator is compiled, loadable, and enabled.
-  - `vpin_fractional_f64(prices: np.ndarray, volumes: np.ndarray, bucket_volume: float, ...) -> Optional[float]`: Compute VPIN using Rust fractional volume bucket slicing kernel.
-  - `kyle_lambda_ols_f64(y_vals: np.ndarray, x_vals: np.ndarray, window: int) -> Optional[np.ndarray]`: Compute rolling Kyle's Lambda OLS slope using Rust kernel.
-  - `tick_rule_cvd_f64(prices: np.ndarray, volumes: np.ndarray) -> Optional[np.ndarray]`: Compute Tick Rule Cumulative Volume Delta (CVD) series using Rust kernel.
-  - `find_swings_f64(highs: np.ndarray, lows: np.ndarray, window: int) -> Optional[tuple[np.ndarray, np.ndarray]]`: Detect fractal swing highs and swing lows using Rust kernel.
-  - `find_swing_pivots_f64(highs: np.ndarray, lows: np.ndarray, order: int) -> Optional[list[dict[str, Any]]]`: Detect alternating swing pivots using Rust kernel.
-  - `eval_equity_paths_f64(sampled_matrix: np.ndarray, initial_equity: float, ruin_drawdown_pct: float) -> Optional[tuple[np.ndarray, np.ndarray, int]]`: Evaluate equity paths, max drawdowns, and ruin occurrences using Rust kernel.
+  - `register_signatures(lib: ctypes.CDLL) -> None`: Register ctypes argtypes and restype for portfolio, market data, and ring-buffer kernels.
   - `cscv_pbo_from_chunks_f64(chunk_sums: np.ndarray, chunk_sq_sums: np.ndarray, chunk_counts: np.ndarray, ...) -> Optional[tuple[int, np.ndarray]]`: Compute CSCV Combinatorial Purged Cross-Validation PBO using Rust kernel.
-  - `monte_carlo_simulate_f64(returns: np.ndarray, num_simulations: int, initial_equity: float, ...) -> Optional[tuple[np.ndarray, np.ndarray, int]]`: Run high-speed Monte Carlo simulations (IID bootstrap or stationary block bootstrap) in Rust.
-  - `ts_rank_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling time-series rank percentile in [0, 1] within a window.
-  - `decay_linear_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Linear decay-weighted moving average with weights 1..window normalized.
-  - `rolling_corr_f64(x: np.ndarray, y: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling Pearson correlation between two 1D series with min_periods=window.
-  - `sma_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Simple Moving Average (SMA) using compiled Rust kernel.
-  - `ema_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Exponential Moving Average (EMA) using compiled Rust kernel.
-  - `rsi_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Relative Strength Index (RSI) using compiled Rust kernel.
-  - `atr_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[np.ndarray]`: Average True Range (ATR) using compiled Rust kernel.
-  - `bollinger_bands_f64(arr: np.ndarray, period: int, num_std: float) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Bollinger Bands (middle, upper, lower) using compiled Rust kernel.
-  - `find_fvg_f64(highs: np.ndarray, lows: np.ndarray, atr: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Fair Value Gap (FVG) detection using compiled Rust kernel.
-  - `yang_zhang_f64(opens: np.ndarray, highs: np.ndarray, lows: np.ndarray, ...) -> Optional[np.ndarray]`: Yang-Zhang historical volatility estimator using compiled Rust kernel.
-  - `stochastic_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray]]`: Stochastic %K and %D using compiled Rust kernel.
-  - `macd_f64(closes: np.ndarray, fast_period: int, slow_period: int, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Moving Average Convergence Divergence (MACD, signal, diff) using compiled Rust kernel.
-  - `ts_argmax_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling argmax returning 0-based offset into window using compiled Rust kernel.
-  - `ts_argmin_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling argmin returning 0-based offset into window using compiled Rust kernel.
-  - `donchian_f64(highs: np.ndarray, lows: np.ndarray, window: int) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Donchian Channels (upper, middle, lower) using compiled Rust kernel.
-  - `supertrend_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray]]`: Computes Supertrend indicator and direction using compiled Rust kernel.
-  - `find_order_blocks_f64(opens: np.ndarray | Sequence[float], highs: np.ndarray | Sequence[float], lows: np.ndarray | Sequence[float], ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Detects Order Blocks via native Rust C-ABI (monika_core_rs) with 100% NumPy fallback.
-  - `find_sr_zones_f64(prices: np.ndarray | Sequence[float], timestamps: np.ndarray | Sequence[float], tolerance: float, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Finds S/R zones from swing points via native Rust C-ABI with 100% NumPy fallback.
-  - `detect_structure_breaks_f64(closes: np.ndarray | Sequence[float], swing_indices: np.ndarray | Sequence[int], swing_prices: np.ndarray | Sequence[float], ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Detects BOS and CHoCH breaks via native Rust C-ABI with 100% NumPy fallback.
-  - `keltner_channels_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Keltner Channels: (upper, mid, lower).
-  - `find_wick_fvg_f64(highs: np.ndarray, lows: np.ndarray, min_atr: float) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Finds Wick-to-Wick / Implied Fair Value Gaps using compiled Rust SIMD kernel.
-  - `dtw_distance_f64(series_a: np.ndarray, series_b: np.ndarray, radius: int) -> Optional[float]`: Computes Dynamic Time Warping (DTW) distance with Sakoe-Chiba constraint band via Rust.
-  - `adx_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Wilder's ADX, +DI, and -DI using compiled Rust kernel.
   - `solve_risk_parity_f64(cov_matrix: np.ndarray, max_iter: int) -> Optional[np.ndarray]`: Solves Equal Risk Contribution (ERC) Risk Parity via Cyclical Coordinate Descent in Rust.
   - `solve_turnover_aware_f64(expected_returns: np.ndarray, cov_matrix: np.ndarray, prev_weights: np.ndarray, ...) -> Optional[np.ndarray]`: Solves turnover-aware quadratic portfolio utility in Rust.
   - `correlation_edge_density_f64(returns_matrix: np.ndarray, threshold: float) -> Optional[float]`: Computes pairwise Pearson correlation upper-triangle and returns edge density >= threshold.
   - `resample_candles_f64(timestamps: np.ndarray, opens: np.ndarray, highs: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Resamples contiguous OHLCV arrays by integer aggregation factor.
   - `create_native_ring_buffer(capacity: int) -> Optional[NativeRingBufferHandle]`: Factory creating an accelerated native ring buffer handle, or None if unavailable.
-  - `ts_mean_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling arithmetic mean with strict warmup -> NaN.
-  - `ts_sum_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling arithmetic sum with strict warmup -> NaN.
-  - `ts_std_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling sample standard deviation (ddof=1) with strict warmup -> NaN.
-  - `ts_max_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling maximum with strict warmup -> NaN.
-  - `ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling minimum with strict warmup -> NaN.
   - `sim_align_timeframes_i64(primary_timestamps: np.ndarray, secondary_timestamps: np.ndarray) -> Optional[np.ndarray]`: Monotonic multi-timeframe timestamp alignment for zero-lookahead backtesting.
-  - `sim_trade_outcome_f64(direction: int, entry_price: float, sl: float, ...) -> Optional[dict[str, Any]]`: Simulates zero-lookahead forward intra-bar trade outcome.
-  - `sim_batch_trade_outcomes_f64(directions: Sequence[int] | np.ndarray, signal_bar_indices: Sequence[int] | np.ndarray, entry_prices: Sequence[float] | np.ndarray, ...) -> Optional[list[dict[str, Any]]]`: Batch zero-lookahead forward intra-bar trade outcome simulation across one OHLCV series.
   - `sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]`: Computes performance summary metrics: win rate, profit factor, max drawdown,
   - `sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, float]]`: Computes compound equity curve, drawdown percentage curve, and maximum drawdown percentage.
+
+#### `_risk_ffi.py`
+- **Path**: [`src/monika/core/native/_risk_ffi.py`](src/monika/core/native/_risk_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: ctypes.CDLL) -> None`: Register ctypes argtypes and restype for risk and simulation outcome kernels.
+  - `eval_equity_paths_f64(sampled_matrix: np.ndarray, initial_equity: float, ruin_drawdown_pct: float) -> Optional[tuple[np.ndarray, np.ndarray, int]]`: Evaluate equity paths, max drawdowns, and ruin occurrences using Rust kernel.
+  - `monte_carlo_simulate_f64(returns: np.ndarray, num_simulations: int, initial_equity: float, ...) -> Optional[tuple[np.ndarray, np.ndarray, int]]`: Run high-speed Monte Carlo simulations (IID bootstrap or stationary block bootstrap) in Rust.
+  - `sim_trade_outcome_f64(direction: int, entry_price: float, sl: float, ...) -> Optional[dict[str, Any]]`: Simulates zero-lookahead forward intra-bar trade outcome.
+  - `sim_batch_trade_outcomes_f64(directions: Sequence[int] | np.ndarray, signal_bar_indices: Sequence[int] | np.ndarray, entry_prices: Sequence[float] | np.ndarray, ...) -> Optional[list[dict[str, Any]]]`: Batch zero-lookahead forward intra-bar trade outcome simulation across one OHLCV series.
   - `risk_round_lot_down_f64(raw: float, step: float) -> float`: Rounds lot size down to the nearest lot_step (fail closed, never round up).
   - `risk_calculate_lots_f64(equity: float, risk_pct: float, sl_distance_pips: float, ...) -> Optional[float]`: Calculates quantized lot size adhering to risk budget and broker lot boundaries.
   - `risk_validate_sl_tp_f64(direction: int, entry_price: float, stop_loss: float, ...) -> Optional[tuple[float, float, float]]`: Validates SL/TP against entry price.
   - `risk_drawdown_breaker_f64(current_equity: float, peak_equity: float, daily_start_equity: float, ...) -> Optional[dict[str, Any]]`: Evaluates real-time drawdown against peak and daily starting equity.
+
+#### `_smc_ffi.py`
+- **Path**: [`src/monika/core/native/_smc_ffi.py`](src/monika/core/native/_smc_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: ctypes.CDLL) -> None`: Register ctypes argtypes and restype for Smart Money Concepts kernels.
+  - `find_swings_f64(highs: np.ndarray, lows: np.ndarray, window: int) -> Optional[tuple[np.ndarray, np.ndarray]]`: Detect fractal swing highs and swing lows using Rust kernel.
+  - `find_swing_pivots_f64(highs: np.ndarray, lows: np.ndarray, order: int) -> Optional[list[dict[str, Any]]]`: Detect alternating swing pivots using Rust kernel.
+  - `find_fvg_f64(highs: np.ndarray, lows: np.ndarray, atr: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Fair Value Gap (FVG) detection using compiled Rust kernel.
+  - `find_order_blocks_f64(opens: np.ndarray | Sequence[float], highs: np.ndarray | Sequence[float], lows: np.ndarray | Sequence[float], ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Detects Order Blocks via native Rust C-ABI (monika_core_rs) with 100% NumPy fallback.
+  - `find_sr_zones_f64(prices: np.ndarray | Sequence[float], timestamps: np.ndarray | Sequence[float], tolerance: float, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Finds S/R zones from swing points via native Rust C-ABI with 100% NumPy fallback.
+  - `detect_structure_breaks_f64(closes: np.ndarray | Sequence[float], swing_indices: np.ndarray | Sequence[int], swing_prices: np.ndarray | Sequence[float], ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Detects BOS and CHoCH breaks via native Rust C-ABI with 100% NumPy fallback.
+  - `find_wick_fvg_f64(highs: np.ndarray, lows: np.ndarray, min_atr: float) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Finds Wick-to-Wick / Implied Fair Value Gaps using compiled Rust SIMD kernel.
+
+#### `rust_bridge.py`
+- **Path**: [`src/monika/core/native/rust_bridge.py`](src/monika/core/native/rust_bridge.py)
 
 ### Folder: `src/monika/core/primitives` <a id="folder-srcmonikacoreprimitives"></a>
 
@@ -5486,6 +5510,14 @@
     - `async get_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]` - *Compute full N x N correlation matrix for the given active instruments.*
     - `calculate_portfolio_heat(positions: list[dict[str, Any]], correlation_matrix: dict[str, dict[str, float]]) -> dict[str, Any]` - *Compute aggregate correlated exposure and concentration score for open positions.*
 
+#### `entry_evaluator.py` - *Entry gate evaluation orchestration, check assembly, bounded exit validation, and slave limits for RiskGate.*
+- **Path**: [`src/monika/domain/risk/entry_evaluator.py`](src/monika/domain/risk/entry_evaluator.py)
+- **Top-Level Functions**:
+  - `build_entry_checks(gate: Any) -> list[tuple[str, Any]]`: Assemble all pre-execution risk check coroutines via RiskGate delegation hooks.
+  - `async run_entry_evaluation(gate: Any, session: Any, symbol: str, ...) -> RiskVerdict`: Execute full pre-execution risk evaluation and return an immutable RiskVerdict.
+  - `evaluate_exit_verdict(symbol: str, close_lots: float, open_position_volume: float) -> RiskVerdict`: Explicit, bounded exit gate ensuring closures are finite, positive, and <= open volume.
+  - `async evaluate_slave_limits(gate: Any, account_id: str, symbol: str, ...) -> tuple[bool, str]`: Validate multi-account slave execution limits fail-closed.
+
 #### `execution_simulator.py` - *Pre-Execution Market Replay & Slippage Simulation Sandbox (Phase 7).*
 - **Path**: [`src/monika/domain/risk/execution_simulator.py`](src/monika/domain/risk/execution_simulator.py)
 - **Classes**:
@@ -5558,28 +5590,37 @@
 - **Top-Level Functions**:
   - `async calculate_lot_size(symbol: str, entry_price: float, stop_loss: float, ...) -> dict`: Helper fungsi publik untuk perhitungan lot size deterministik (fail-closed).
 
-#### `risk_gate.py` - *Risk Gate — Layer validasi pra-eksekusi. Sistem yang memutuskan, bukan AI.*
+#### `proposal_evaluator.py` - *TradeProposal boundary validation, invariant verification, and sizing translation for RiskGate.*
+- **Path**: [`src/monika/domain/risk/proposal_evaluator.py`](src/monika/domain/risk/proposal_evaluator.py)
+- **Classes**:
+  - `class ProposalGateHost(Protocol)`: Minimal RiskGate interface required by proposal evaluation.
+    - `data_provider() -> Any`
+    - `async evaluate(session: Any, symbol: str, direction: str, ...) -> RiskVerdict`
+- **Top-Level Functions**:
+  - `async evaluate_trade_proposal(gate: ProposalGateHost, session: Any, proposal: Any, ...) -> RiskVerdict`: Validate an immutable TradeProposal via FortressAdmissionValidator, invariants, and RiskGate.evaluate.
+
+#### `risk_gate.py` - *Risk Gate — Thin coordinator composing injected pre-execution risk evaluators.*
 - **Path**: [`src/monika/domain/risk/risk_gate.py`](src/monika/domain/risk/risk_gate.py)
 - **Classes**:
-  - `class RiskVerdict`: Hasil pengecekan dari Risk Gate.
-    - `summary() -> str`
-  - `class RiskGate(RiskExecutionChecksMixin, RiskPortfolioChecksMixin, RiskMarketChecksMixin, RiskIntelligenceChecksMixin)`: Risk Gate — Layer validasi pra-eksekusi. Sistem yang memutuskan, bukan AI.
-    - `__init__(settings: dict, mt5_client, flash_crash_detector, ...)` - *Args:*
-    - `data_provider()` - *Lazy-load default RiskDataProvider via domain port when not explicitly injected.*
-    - `update_parameters(new_risk_cfg: dict) -> None` - *Hot-reload risk parameters dynamically without restarting (supports optional TTL override).*
-    - `clear_expired_override_if_needed(now_ts: float | None) -> bool` - *Expire temporary TTL risk overrides automatically and restore baseline values.*
-    - `async sync_risk_override_from_db(session: Any) -> None` - *Read and enforce TTL expiration of persisted SystemConfig 'risk_override'.*
+  - `class RiskGate`: Risk Gate — Layer validasi pra-eksekusi. Sistem yang memutuskan, bukan AI.
+    - `__init__(settings: dict, mt5_client: Any, flash_crash_detector: Any, ...)`
+    - `data_provider() -> Any` - *Lazy-load default RiskDataProvider via domain port when not explicitly injected.*
+    - `update_parameters(new_risk_cfg: dict) -> None`
+    - `clear_expired_override_if_needed(now_ts: float | None) -> bool`
+    - `async sync_risk_override_from_db(session: Any) -> None`
     - `async evaluate(session: Any, symbol: str, direction: str, ...) -> RiskVerdict` - *Validate all pre-execution risk rules (strictly read-only across checks).*
-    - `async evaluate_proposal(session: Any, proposal: Any, account_equity: float | None, ...) -> RiskVerdict` - *PR-14: Financial Fortress entrypoint validating an immutable TradeProposal.*
-    - `evaluate_exit(symbol: str, close_lots: float, open_position_volume: float) -> RiskVerdict` - *Explicit, bounded exit gate ensuring closures are finite, positive, and <= open volume.*
-    - `async check_slave_limits(account_id: str, symbol: str, volume: float, ...) -> tuple[bool, str]` - *Validate multi-account slave execution limits fail-closed.*
-    - `async update_risk_state(session: Any, pnl_delta: float, equity: float | None) -> None` - *Update daily RiskState after position close via RiskRepositoryPort.*
-    - `async pause_trading(session: Any, reason: str, duration_hours: float | None) -> None` - *Manually pause trading with optional timed auto-unpause via RiskRepositoryPort.*
-    - `async clear_edge_status_pause(session: Any) -> None` - *Clear EdgeTracker auto-pause flag via RiskRepositoryPort.*
-    - `async is_trading_paused(session: Any, is_backtest: bool) -> bool` - *Public status helper returning True when trading is paused (fail-closed on errors).*
-    - `async resume_trading(session: Any) -> None` - *Manually resume trading via RiskRepositoryPort with emergency kill-switch guard.*
-    - `async get_current_scorecard(session: Any, symbol: str, equity: float | None) -> dict[str, Any]` - *Generate deterministic Risk Gate scorecard evaluation for live inspection.*
-    - `async get_current_risk_state(session: Any | None) -> dict` - *Delegate to canonical portfolio risk status snapshot using this RiskGate's settings.*
+    - `async evaluate_proposal(session: Any, proposal: Any, account_equity: float | None, ...) -> RiskVerdict` - *Financial Fortress entrypoint validating an immutable TradeProposal.*
+    - `evaluate_exit(symbol: str, close_lots: float, open_position_volume: float) -> RiskVerdict`
+    - `async check_slave_limits(account_id: str, symbol: str, volume: float, ...) -> tuple[bool, str]`
+    - `async check_correlation_exposure(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]`
+    - `async assess_weekend_gap_risk(session: Any, symbol: str, as_of: datetime | None) -> tuple[bool, str]`
+    - `async update_risk_state(session: Any, pnl_delta: float, equity: float | None) -> None`
+    - `async pause_trading(session: Any, reason: str, duration_hours: float | None) -> None`
+    - `async clear_edge_status_pause(session: Any) -> None`
+    - `async is_trading_paused(session: Any, is_backtest: bool) -> bool`
+    - `async resume_trading(session: Any) -> None`
+    - `async get_current_scorecard(session: Any, symbol: str, equity: float | None) -> dict[str, Any]`
+    - `async get_current_risk_state(session: Any | None) -> dict`
 - **Top-Level Functions**:
   - `async get_current_risk_state(session: Any | None, settings: dict | None) -> dict`: Return portfolio risk & drawdown status snapshot via RiskRepositoryPort.
 
@@ -5608,6 +5649,24 @@
     - `async evaluate_modular_rules(session: Any, symbol: str, direction: str, ...) -> tuple[bool, list[str], list[str], list[str]]` - *Runs all active modular risk rules.*
     - `async apply_dynamic_sizing(session: Any, symbol: str, base_lots: float, ...) -> float` - *Chains active dynamic sizing plugins, strictly failing closed on invalid outputs*
 
+#### `risk_state_manager.py` - *Verdict persistence, risk state pause/resume lifecycle, hot-reload overrides, and scorecard builders for RiskGate.*
+- **Path**: [`src/monika/domain/risk/risk_state_manager.py`](src/monika/domain/risk/risk_state_manager.py)
+- **Classes**:
+  - `class RiskVerdict`: Hasil pengecekan dari Risk Gate.
+    - `summary() -> str`
+- **Top-Level Functions**:
+  - `apply_parameter_update(gate: Any, new_risk_cfg: dict[str, Any]) -> None`: Hot-reload risk parameters dynamically without restarting (supports optional TTL override).
+  - `clear_expired_override(gate: Any, now_ts: float | None) -> bool`: Expire temporary TTL risk overrides automatically and restore baseline values.
+  - `async sync_override_from_db(gate: Any, session: Any) -> None`: Read and enforce TTL expiration of persisted SystemConfig 'risk_override'.
+  - `async record_verdict_log(gate: Any, session: Any, symbol: str, ...) -> None`: Record risk gate verdict audit entry via RiskRepositoryPort.
+  - `async dispatch_post_eval_effects(gate: Any, session: Any, symbol: str, ...) -> None`: Persist deferred auto-unpause, verdict log, crypto audit ledger, domain events, and metrics.
+  - `async update_risk_state_pnl(gate: Any, session: Any, pnl_delta: float, ...) -> None`: Update daily RiskState after position close via RiskRepositoryPort.
+  - `async pause_trading_state(gate: Any, session: Any, reason: str, ...) -> None`: Manually pause trading with optional timed auto-unpause via RiskRepositoryPort.
+  - `async clear_edge_pause(gate: Any, session: Any) -> None`: Clear EdgeTracker auto-pause flag via RiskRepositoryPort.
+  - `async resume_trading_state(gate: Any, session: Any) -> None`: Manually resume trading via RiskRepositoryPort with emergency kill-switch guard.
+  - `async build_current_scorecard(gate: Any, session: Any, symbol: str, ...) -> dict[str, Any]`: Generate deterministic Risk Gate scorecard evaluation for live inspection.
+  - `async fetch_current_risk_state(session: Any | None, settings: dict | None) -> dict`: Return portfolio risk & drawdown status snapshot via RiskRepositoryPort.
+
 #### `trade_proposal.py` - *File: risk/trade_proposal.py*
 - **Path**: [`src/monika/domain/risk/trade_proposal.py`](src/monika/domain/risk/trade_proposal.py)
 - **Classes**:
@@ -5622,33 +5681,80 @@
 
 ### Folder: `src/monika/domain/risk/evaluators` <a id="folder-srcmonikadomainriskevaluators"></a>
 
-#### `__init__.py` - *Modular RiskGate Evaluator Mixins Package.*
+#### `__init__.py` - *Modular RiskGate Evaluators Package.*
 - **Path**: [`src/monika/domain/risk/evaluators/__init__.py`](src/monika/domain/risk/evaluators/__init__.py)
 
-#### `base.py` - *Base typing and shared dependency resolution helpers for modular RiskGate check mixins.*
+#### `base.py` - *Base typing and shared dependency resolution helpers for modular RiskGate evaluators.*
 - **Path**: [`src/monika/domain/risk/evaluators/base.py`](src/monika/domain/risk/evaluators/base.py)
+- **Classes**:
+  - `class RiskEvaluatorContext(Protocol)`: Structural host contract shared by RiskGate and standalone evaluator instances.
+  - `class RiskEvaluatorBase`: Shared context/dependency resolution base class for injected RiskGate evaluators.
+    - `__init__(context: RiskEvaluatorContext | None) -> None`
+    - `bind_context(context: RiskEvaluatorContext) -> None` - *Bind a RiskGate host if this evaluator was constructed without explicit state.*
 
 #### `execution_checks.py` - *Order, position sizing, spread, duplicate, and loss cooldown checks for RiskGate.*
 - **Path**: [`src/monika/domain/risk/evaluators/execution_checks.py`](src/monika/domain/risk/evaluators/execution_checks.py)
 - **Classes**:
-  - `class RiskExecutionChecksMixin(_RiskGateMixinBase)`: Execution, order size, spread, duplicate, and loss streak validation mixin.
+  - `class RiskExecutionChecks(RiskEvaluatorBase)`: Execution, order size, spread, duplicate, and loss streak validation evaluator.
+    - `async check_consecutive_losses(session: Any, symbol: str, is_backtest: bool, ...) -> tuple[bool, str]` - *Check apakah symbol ini sedang dalam losing streak yang berbahaya.*
+    - `async check_not_paused(session: Any, is_backtest: bool) -> tuple[bool, str]` - *Read-only check verifying trading is not manually paused or killed (queues expired unpause).*
+    - `async check_daily_trade_count(session: Any, is_backtest: bool, is_paper: bool | None) -> tuple[bool, str]` - *Hard limit: max N trades per day regardless of other conditions*
+    - `async check_sizing_valid(sizing: SizingResult) -> tuple[bool, str]` - *Validasi bahwa position sizing sebelumnya (engine) telah sukses.*
+    - `async check_lot_size(sizing: SizingResult) -> tuple[bool, str]` - *Validasi bahwa ukuran lot berada dalam batas aman.*
+    - `async check_min_rr_ratio(sizing: SizingResult) -> tuple[bool, str]` - *Validasi bahwa Risk-to-Reward ratio proposal memenuhi batas minimum (FR-4.1).*
+    - `async check_max_spread(session: Any, symbol: str, is_backtest: bool, ...) -> tuple[bool, str]` - *Validasi batas spread pasar tidak sedang melebar (FR-4.1).*
+    - `async check_max_positions(session: Any, simulated_positions: list | None, is_paper: bool | None) -> tuple[bool, str]` - *Pastikan batas maksimal posisi terbuka (concurrent) belum terlewati.*
+    - `async check_no_duplicate(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Pastikan tidak ada posisi duplikat untuk tuple (symbol, is_paper, slot) atau opposite direction saat netting.*
+    - `async check_post_loss_cooldown(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]` - *Blokir re-entry pada simbol yang sama selama N jam jika baru saja terkena Stop Loss (isolated is_paper/strategy).*
 
 #### `intelligence_checks.py` - *TimesFM expectancy, analysis quality scores, evidence gate, and mandate checks for RiskGate.*
 - **Path**: [`src/monika/domain/risk/evaluators/intelligence_checks.py`](src/monika/domain/risk/evaluators/intelligence_checks.py)
 - **Classes**:
-  - `class RiskIntelligenceChecksMixin(_RiskGateMixinBase)`: Model intelligence, forecast expectancy, and evidence gate validation mixin.
+  - `class RiskIntelligenceChecks(RiskEvaluatorBase)`: Model intelligence, forecast expectancy, and evidence gate validation evaluator.
+    - `async check_timesfm_expectancy(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]` - *Validasi ekspektansi probabilistik menggunakan kuantil TimesFM 3.0 tanpa dependensi ML engine.*
+    - `async check_analysis_quality_scores(analysis: Any, session: Any | None, as_of: Any | None) -> tuple[bool, str]` - *Validate that analysis has required quality scores before execution.*
+    - `async check_edge_status_not_paused(session: Any, is_backtest: bool) -> tuple[bool, str]`
+    - `async check_evidence_gate(session: Any, symbol: str, analysis: Any | None, ...) -> tuple[bool, str]` - *Subsystem 5: Strategy Evidence Store Gate.*
+    - `async check_bounded_mandate(session: Any, symbol: str, sizing: Any, ...) -> tuple[bool, str]` - *Subsystem 7: Bounded Mandate Contract Gate.*
 
 #### `market_checks.py` - *Data freshness, VIX volatility, news window, rollover, and microstructure checks for RiskGate.*
 - **Path**: [`src/monika/domain/risk/evaluators/market_checks.py`](src/monika/domain/risk/evaluators/market_checks.py)
 - **Classes**:
-  - `class RiskMarketChecksMixin(_RiskGateMixinBase)`: Market condition, VIX, news event, and liquidity risk validation mixin.
+  - `class RiskMarketChecks(RiskEvaluatorBase)`: Market condition, VIX, news event, and liquidity risk validation evaluator.
+    - `async check_data_freshness(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]` - *Tolak order jika data pasar (OHLCV/Indikator) basi atau tidak segar (hard gate).*
+    - `async check_flash_crash_cooldown(symbol: str, is_backtest: bool) -> tuple[bool, str]` - *Pastikan simbol tidak sedang dalam status karantina Flash Crash circuit breaker.*
+    - `async check_vix_threshold(session: Any, as_of: datetime | None, is_backtest: bool) -> tuple[bool, str]` - *Block new positions when VIX exceeds the configured pause threshold.*
     - `async assess_weekend_gap_risk(session: Any, symbol: str, as_of: datetime | None) -> tuple[bool, str]` - *Blokir entri saat akhir pekan untuk aset non-24/7 (America/New_York DST-aware).*
+    - `async check_rollover_window(symbol: str, as_of: datetime | None) -> tuple[bool, str]` - *Blokir entri saat jeda rollover harian (spread membesar). BTC/ETH/SOL 24/7 kebal.*
+    - `async check_news_window(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]`
+    - `async check_schmitt_regime(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Check systemic correlation regime via Schmitt trigger.*
+    - `async check_macro_regime(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]` - *Deterministic Macro Regime & Sovereign Flow admissibility (RegimeClassifier).*
+    - `async check_vpin_toxicity(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]` - *Check VPIN order flow toxicity for high-volatility assets (BTCUSD, XAUUSD).*
+    - `async check_adv_liquidity(session: Any, symbol: str, sizing: SizingResult, ...) -> tuple[bool, str]` - *Subsystem 5: ADV (Average Daily Volume) liquidity floor.*
 
 #### `portfolio_checks.py` - *Drawdown, portfolio heat, correlation exposure, and copula tail risk checks for RiskGate.*
 - **Path**: [`src/monika/domain/risk/evaluators/portfolio_checks.py`](src/monika/domain/risk/evaluators/portfolio_checks.py)
 - **Classes**:
-  - `class RiskPortfolioChecksMixin(_RiskGateMixinBase)`: Drawdown limits, portfolio correlation, and portfolio heat validation mixin.
+  - `class RiskPortfolioChecks(RiskEvaluatorBase)`: Drawdown limits, portfolio correlation, and portfolio heat validation evaluator.
+    - `async check_strategy_factor_exposure(session: Any, analysis: Any, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Limits portfolio concentration across strategy factor families with profile-aware capacity.*
+    - `async check_weekly_drawdown(session: Any, equity: float | None, is_backtest: bool, ...) -> tuple[bool, str]`
+    - `async check_daily_drawdown(session: Any, equity: float | None, simulated_daily_pnl: float | None, ...) -> tuple[bool, str]` - *Periksa apakah drawdown hari ini (realized + unrealized loss) belum melampaui batas.*
     - `async check_correlation_exposure(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]` - *Pastikan trade ini tidak melewati batas korelasi paparan mata uang / risk-dollar heat limit.*
+    - `async check_correlation(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]` - *Pastikan trade ini tidak melewati batas korelasi paparan mata uang.*
+    - `async get_dynamic_correlation(session: Any, symbol1: str, symbol2: str, ...) -> tuple[float, float]` - *Hitung korelasi harian secara dinamis berdasar PriceOHLCV, return (corr, std_dev2).*
+    - `async check_total_portfolio_heat(session: Any, proposed_sizing: SizingResult, equity: float | None, ...) -> tuple[bool, str]`
+    - `async check_copula_tail_risk(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Subsystem 5: Copula Tail Risk Haircut & Gate.*
+
+#### `portfolio_sizing_helpers.py` - *Pure sizing, risk-unit, drawdown, and Decimal portfolio-heat helpers for RiskPortfolioChecks.*
+- **Path**: [`src/monika/domain/risk/evaluators/portfolio_sizing_helpers.py`](src/monika/domain/risk/evaluators/portfolio_sizing_helpers.py)
+- **Top-Level Functions**:
+  - `resolve_effective_equity(equity: float | None, is_paper_mode: bool, paper_initial_balance: float) -> float`: Resolve finite positive account equity with paper-initial-balance fallback.
+  - `evaluate_verified_paper_drawdown_pnls(paper_trades: Sequence[dict[str, Any]], eff_equity: float, period_label: str) -> tuple[bool, float, str]`: Sum verified paper-trade PnL dollars fail-closed against unverified rows.
+  - `finite_pos_float(val: object) -> float | None`: Return finite positive float for numeric inputs (excluding bool), else None.
+  - `extract_open_lot(pos: object) -> float | None`: Extract finite positive lot/volume from an open position dict or object.
+  - `compute_risk_unit_for_position(sym_s: str, vol_val: float) -> float`: Compute normalized R-unit risk weight for a candidate or open position.
+  - `compute_risk_unit_from_open_position(sym_s: str, raw_pos: object) -> float | None`: Compute normalized R-unit weight for an open position fail-closed on missing volume.
+  - `async compute_open_position_heat_usd(pos: object) -> tuple[bool, float, str]`: Compute Decimal-exact USD stop-loss heat for one open position (fail-closed on naked SL).
 
 ### Folder: `src/monika/domain/risk/instruments` <a id="folder-srcmonikadomainriskinstruments"></a>
 
@@ -5779,7 +5885,7 @@
 #### `chat_tool_router.py` - *Chat Tool Router — Progressive Tool Loading for Cognitive Chat Agent.*
 - **Path**: [`src/monika/application/agent/chat_tool_router.py`](src/monika/application/agent/chat_tool_router.py)
 - **Classes**:
-  - `class ChatToolRouter`: Routes Telegram queries to a precise tool subset.
+  - `class ChatToolRouter`: Routes operator queries to a bounded, domain-isolated tool subset.
     - `__init__(all_tools: List[Dict[str, Any]])`
     - `update_tools(tools: List[Dict[str, Any]]) -> None` - *Update or add new tools (e.g. dynamically loaded MCP tools) to the router.*
     - `find_missing_referenced_tools() -> List[str]` - *Audit static tool name lists on this router and return any unmapped names.*
@@ -6067,7 +6173,30 @@
 - **Top-Level Functions**:
   - `smart_distill_text(text: Optional[str], max_chars: int, max_sentences: int) -> str`: Distill text to complete sentences or clauses within max_chars without mid-word truncation.
 
-#### `context_compressor.py` - *Multi-Phase Hierarchical Context Compressor (HIGH-4).*
+#### `context_budget_manager.py` - *Context Budget, Pricing, Thinking-Budget Clamping, Capacity Adaptation, and Fallback Manager.*
+- **Path**: [`src/monika/application/agent/harness/context_budget_manager.py`](src/monika/application/agent/harness/context_budget_manager.py)
+- **Classes**:
+  - `class ContextBudgetManager`: Manages turn budgets, capacity adaptation, dynamic tool LRU, thinking budget, and fallback swap.
+    - `stub_exploration_tools(tools: List[Dict[str, Any]], called_tools: Set[str]) -> List[Dict[str, Any]]` - *Compress descriptions of already-called exploration tools to save context tokens.*
+    - `apply_truncation_guardrail(messages: List[Dict[str, Any]], system_prompt: Any, stage_name: str) -> List[Dict[str, Any]]` - *Preserve first user message and extract key quantitative facts before trimming.*
+    - `schema_tool_name(schema: Any) -> str`
+    - `is_protected_from_dynamic_eviction(tool_name: str) -> bool`
+    - `resolve_registered_tool_category(tool_name: str) -> Optional[str]`
+    - `filter_loaded_tools_for_role(task_role: Optional[str], category: str, schemas: List[Dict[str, Any]]) -> List[Dict[str, Any]]`
+    - `cap_dynamic_tools_for_capacity(llm_client: Any, settings: Optional[Dict[str, Any]], candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]`
+    - `promote_dynamic_tools_with_lru(llm_client: Any, settings: Optional[Dict[str, Any]], active_tools: List[Dict[str, Any]], ...) -> List[Dict[str, Any]]`
+    - `prune_tools_for_recovery(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Keep mandatory and core read tools when EmptyResponseGuard requests recovery pruning.*
+    - `capture_client_thinking_state(client: Any) -> Dict[str, Any]` - *Snapshot mutable thinking attributes on client so run_loop restores them on exit.*
+    - `restore_client_thinking_state(client: Any, snapshot: Dict[str, Any]) -> None` - *Restore thinking attributes saved at loop entry.*
+    - `apply_turn_thinking_budget(harness: Any) -> Optional[int]` - *Compute and apply turn-phase adaptive thinking budget with answer-headroom clamping.*
+    - `adapt_surface_and_tools_for_client(harness: Any) -> None` - *Recompile system prompt and prune active tools to match swapped client capacity.*
+    - `try_fallback_swap(harness: Any, stage_name: str, exc: Optional[Exception], ...) -> bool` - *Swap primary client to configured fallback_client or next FallbackClientWrapper slot.*
+    - `resolve_is_free_tier(client: Any) -> bool`
+    - `compute_step_cost_decimal(model_id: str, in_tok: int, out_tok: int, ...) -> Decimal`
+    - `maybe_extend_elastic_turns(todo_state: Optional[Any]) -> Tuple[int, int]` - *Extend turn horizon by +2 when making non-stalled progress near the turn boundary.*
+    - `check_turn_budget_limits() -> Optional[Tuple[str, Optional[str]]]` - *Evaluate turn timeout, USD cost governor, and wall-clock governor limits.*
+
+#### `context_compressor.py` - *Multi-Phase Hierarchical Context Compressor (HIGH-4) Coordinator Facade.*
 - **Path**: [`src/monika/application/agent/harness/context_compressor.py`](src/monika/application/agent/harness/context_compressor.py)
 - **Classes**:
   - `class FinancialAnchorExtractor`: Extracts and preserves deterministic numeric constraints (tickets, SL/TP lists, lots, risk %) across turns.
@@ -6080,27 +6209,31 @@
     - `__init__(settings: Optional[dict], aux_client: Optional[Any], domain_profile: Optional[str])`
     - `prune_oversized_tool_results(messages: List[dict], threshold_chars: int, head_chars: int, ...) -> List[dict]` - *Stage 0: Deterministic model-free pruning of individual oversized tool results.*
     - `prune_deterministic_tools(messages: List[dict]) -> List[dict]` - *Phase 1: Deterministic Tool Pruning & Deduplication.*
-    - `distill_initial_bundle_after_turn_1(messages: List[dict], turn: int, preserve_kv_cache: bool) -> List[dict]` - *P0 Token Optimization: Prunes the verbose 50k character raw prefetch bundle*
-    - `is_balanced_tool_boundary(messages: List[dict], split_idx: int) -> bool` - *Verifies whether splitting messages at split_idx keeps all tool-use/tool-result pairs balanced.*
+    - `distill_initial_bundle_after_turn_1(messages: List[dict], turn: int, preserve_kv_cache: bool) -> List[dict]` - *Prune verbose raw prefetch bundle from messages[0] once Turn 1 has completed.*
+    - `is_balanced_tool_boundary(messages: List[dict], split_idx: int) -> bool` - *Verify whether splitting messages at split_idx keeps all tool-use/tool-result pairs balanced.*
     - `split_boundaries(messages: List[dict], tail_turns: int) -> Tuple[List[dict], List[dict], List[dict]]` - *Phase 2: Protected Boundary Split with Warm-Prefix Preservation and Tool-Pair Snap.*
     - `async summarize_middle(middle_messages: List[dict], domain_profile: Optional[str]) -> str` - *Phase 3: Auxiliary Model Summarization with Iterative Chaining.*
     - `async summarize_with_replay_prefix(head: List[dict], middle: List[dict], client: Optional[Any], ...) -> str` - *Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.*
-    - `async compress(messages: List[dict], max_context_chars: int, tail_turns: int, ...) -> List[dict]` - *Phase 4: Assembly.*
-    - `async recover_from_overflow_4stage(messages: List[dict], max_context_chars: int, primary_client: Optional[Any], ...) -> Tuple[List[dict], int]` - *Execute deterministic 4-stage context overflow recovery until within `max_context_chars`:*
-  - `class ContextCompressorRuntime`: Manages process singleton ContextCompressor instance.
+    - `async compress(messages: List[dict], max_context_chars: int, tail_turns: int, ...) -> List[dict]` - *Phase 4: Assembly executing the full 4-phase context compression pipeline.*
+    - `async recover_from_overflow_4stage(messages: List[dict], max_context_chars: int, primary_client: Optional[Any], ...) -> Tuple[List[dict], int]` - *Execute deterministic 4-stage context overflow recovery until within `max_context_chars`.*
+  - `class ContextCompressorRuntime`: Manages container-scoped singleton ContextCompressor instance.
     - `get(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`
     - `reset() -> None`
-  - `class TrajectoryCompressor`: Multi-turn transcript compressor with boundary snapping and clean wire output.
-    - `__init__(max_tool_output_chars: int, preserve_recent_turns: int, summarize_intermediate_threshold: int)`
-    - `compress_trajectory(messages: List[Dict[str, Any]], target_max_messages: Optional[int]) -> List[Dict[str, Any]]` - *Compress transcript while preserving head anchors and atomic recent turns.*
 - **Top-Level Functions**:
-  - `safe_unicode_slice(text: str, max_chars: int) -> str`: Slices string by Unicode code points without corrupting multi-byte characters
-  - `safe_unicode_tail(text: str, max_chars: int) -> str`: Slices string tail by Unicode code points without corrupting multi-byte characters
-  - `prune_tool_result_content(text: str, threshold_chars: int, head_chars: int, ...) -> str`: Deterministic head/tail code-point-safe pruning for individual oversized tool outputs.
-  - `prune_oversized_tool_results(messages: List[dict], threshold_chars: int, head_chars: int, ...) -> List[dict]`: Scans conversation messages and deterministically prunes tool results that exceed threshold_chars
-  - `offload_historical_charts(messages: List[dict], retain_recent_turns: int) -> List[dict]`: Strips heavy base64 image / chart payloads from turns older than `retain_recent_turns`
   - `get_context_compressor(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`: Return process singleton or configured ContextCompressor instance.
   - `async compress_context(messages: List[Dict[str, Any]], max_context_chars: int, tail_turns: int, ...) -> List[Dict[str, Any]]`: Convenience function to compress messages list using canonical ContextCompressor.
+
+#### `dynamic_tool_loader.py` - *Dynamic Tool Schema Registry Filter, Capacity Cap, & LRU Promotion Manager.*
+- **Path**: [`src/monika/application/agent/harness/dynamic_tool_loader.py`](src/monika/application/agent/harness/dynamic_tool_loader.py)
+- **Classes**:
+  - `class DynamicToolLoader`: Manages role capability filtering and LRU capacity caps for dynamically loaded tools.
+    - `schema_tool_name(schema: Any) -> str` - *Return canonical tool name from OpenAI or flat tool schema dicts.*
+    - `is_protected_from_dynamic_eviction(tool_name: str) -> bool` - *Identify core discovery, read, and terminal submission tools never evicted under LRU.*
+    - `resolve_registered_tool_category(tool_name: str) -> Optional[str]` - *Resolve canonical ToolCategory for known registered tools; returns None for ad-hoc mock tools.*
+    - `filter_loaded_tools_for_role(task_role: Optional[str], category: str, schemas: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Filter dynamically loaded category schemas against restricted RoleCapabilityProfile.*
+    - `resolve_compact_tool_cap(llm_client: Any, settings: Optional[Dict[str, Any]]) -> Optional[int]`
+    - `cap_dynamic_tools_for_capacity(llm_client: Any, settings: Optional[Dict[str, Any]], candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Respect PromptCapacityTier budget when injecting dynamically loaded schemas into active_tools.*
+    - `promote_dynamic_tools_with_lru(llm_client: Any, settings: Optional[Dict[str, Any]], active_tools: List[Dict[str, Any]], ...) -> List[Dict[str, Any]]` - *Promote newly loaded schemas into active_tools, evicting oldest LRU tools under COMPACT caps.*
 
 #### `error_classifier.py` - *Structured error classification and recovery strategy assignment (Phase 3).*
 - **Path**: [`src/monika/application/agent/harness/error_classifier.py`](src/monika/application/agent/harness/error_classifier.py)
@@ -6147,10 +6280,12 @@
     - `reset_errors() -> None` - *Reset error counter on successful turn.*
     - `can_retry_error() -> bool` - *Check if consecutive error limit has not been reached.*
     - `is_turn_limit_reached() -> bool` - *Check if max allowed turns have been consumed.*
+  - `class LoopRunState`: Mutable per-run execution context shared across TurnRunner and ToolDispatchCoordinator.
 - **Top-Level Functions**:
   - `prepare_turn_phase(state: HarnessState, current_messages: List[dict]) -> PhaseVerdict`: Pre-LLM phase: Validate turn bounds and enforce role alternation.
   - `evaluate_response_phase(state: HarnessState, response: Any, stop_reason: str, ...) -> PhaseVerdict`: Post-LLM phase: Check truncation, safety refusals, and response quality.
   - `handle_error_phase(state: HarnessState, exc: Exception) -> PhaseVerdict`: Error handling phase: Classify exception and assign recovery verdict.
+  - `init_loop_run_state(harness: Any) -> LoopRunState`: Initialize LoopRunState, surface events, guard context, and turn state cleanly.
 
 #### `interactive_todo.py` - *Interactive Todo State Machine & Task Progress Tracking.*
 - **Path**: [`src/monika/application/agent/harness/interactive_todo.py`](src/monika/application/agent/harness/interactive_todo.py)
@@ -6168,6 +6303,39 @@
     - `to_dict_list() -> List[Dict[str, str]]`
     - `audit_completion() -> Tuple[bool, str]` - *Audits whether all tasks in the TODO list are completed or cancelled.*
     - `reset() -> None` - *Clear all tracked todo items at the start of a new agent run.*
+
+#### `media_token_estimator.py` - *Multimodal Media Token Estimator & Historical Chart Offloader.*
+- **Path**: [`src/monika/application/agent/harness/media_token_estimator.py`](src/monika/application/agent/harness/media_token_estimator.py)
+- **Classes**:
+  - `class MediaTokenEstimator`: Estimates vision/media token consumption and offloads historical chart images.
+    - `is_image_block(block: Any) -> bool` - *Return True if a content block represents a vision/image payload.*
+    - `estimate_image_block_tokens(block: Dict[str, Any]) -> int` - *Estimate token footprint for a vision block (width*height/750 with 85-token floor).*
+    - `estimate_message_tokens(msg: Dict[str, Any]) -> int` - *Estimate token usage of a single chat message including multimodal image blocks.*
+    - `estimate_messages_tokens(messages: List[dict]) -> int` - *Estimate aggregate token load across a conversation message list.*
+    - `estimate_messages_chars(messages: List[dict]) -> int` - *Compute deterministic serialized content character footprint across messages.*
+    - `offload_historical_charts(messages: List[dict], retain_recent_turns: int) -> List[dict]` - *Strip heavy base64 image/chart payloads older than `retain_recent_turns` assistant turns.*
+- **Top-Level Functions**:
+  - `offload_historical_charts(messages: List[dict], retain_recent_turns: int) -> List[dict]`: Strips heavy base64 image / chart payloads from turns older than `retain_recent_turns`
+
+#### `message_budgeter.py` - *Deterministic Message Budgeter, Tool Result Pruner, Boundary Snapping, and Trajectory Compressor.*
+- **Path**: [`src/monika/application/agent/harness/message_budgeter.py`](src/monika/application/agent/harness/message_budgeter.py)
+- **Classes**:
+  - `class MessageBudgeter`: Deterministic message pruning, deduplication, and tool-pair-safe boundary splitting.
+    - `prune_oversized_tool_results(messages: List[dict], threshold_chars: int, head_chars: int, ...) -> List[dict]` - *Stage 0: Deterministic model-free pruning of individual oversized tool results.*
+    - `prune_deterministic_tools(messages: List[dict]) -> List[dict]` - *Phase 1: Deterministic Tool Pruning & Deduplication.*
+    - `distill_initial_bundle_after_turn_1(messages: List[dict], turn: int, preserve_kv_cache: bool) -> List[dict]` - *Prune verbose raw prefetch bundle from messages[0] once Turn 1 completes unless KV cache is locked.*
+    - `is_balanced_tool_boundary(messages: List[dict], split_idx: int) -> bool` - *Return True if splitting messages at split_idx keeps all tool-use/tool-result pairs intact.*
+    - `snap_boundary(messages: List[dict], split_idx: int) -> int` - *Snap split index to prevent orphaned tool_use or tool_result blocks.*
+    - `feasibility_skip(messages: List[dict], min_chars: int) -> bool` - *Skip auxiliary LLM summarization when middle turns are below `min_chars`.*
+    - `split_boundaries(messages: List[dict], tail_turns: int) -> Tuple[List[dict], List[dict], List[dict]]` - *Phase 2: Protected Boundary Split with Warm-Prefix Preservation and Tool-Pair Snap.*
+  - `class TrajectoryCompressor`: Multi-turn transcript compressor with boundary snapping and clean wire output.
+    - `__init__(max_tool_output_chars: int, preserve_recent_turns: int, summarize_intermediate_threshold: int)`
+    - `compress_trajectory(messages: List[Dict[str, Any]], target_max_messages: Optional[int]) -> List[Dict[str, Any]]` - *Compress transcript while preserving head anchors and atomic recent turns.*
+- **Top-Level Functions**:
+  - `safe_unicode_slice(text: str, max_chars: int) -> str`: Slices string by Unicode code points without corrupting multi-byte characters
+  - `safe_unicode_tail(text: str, max_chars: int) -> str`: Slices string tail by Unicode code points without corrupting multi-byte characters
+  - `prune_tool_result_content(text: str, threshold_chars: int, head_chars: int, ...) -> str`: Deterministic head/tail code-point-safe pruning for individual oversized tool outputs.
+  - `prune_oversized_tool_results(messages: List[dict], threshold_chars: int, head_chars: int, ...) -> List[dict]`: Scans conversation messages and deterministically prunes tool results that exceed threshold_chars
 
 #### `message_repair.py` - *Four-pass message history alternation cleaner and repair engine for provider API dispatch.*
 - **Path**: [`src/monika/application/agent/harness/message_repair.py`](src/monika/application/agent/harness/message_repair.py)
@@ -6232,6 +6400,7 @@
     - `safe_int(val: Any) -> int`
     - `parse_raw_arguments(raw_args: Any) -> Dict[str, Any]` - *Safely parse raw arguments from string, dict, or JSON with repair fallback and fail-closed error signaling.*
     - `normalize_llm_response(response: Any) -> Tuple[List[Dict[str, Any]], str, Optional[str], int, int, int, int]` - *Extract tool_calls, final_text, stop_reason, input_tokens, output_tokens,*
+    - `normalize_response_content(harness: Any, response: Any) -> Tuple[List[Dict[str, Any]], Optional[str], Optional[str], int, int, int, int]` - *Legacy AgentHarness adapter returning (blocks, stop_reason, reasoning, in_tok, out_tok, c_tok, th_tok).*
 
 #### `session_surface.py` - *Session surface maintaining an append-only event log and KV-cache-preserving active nodes.*
 - **Path**: [`src/monika/application/agent/harness/session_surface.py`](src/monika/application/agent/harness/session_surface.py)
@@ -6311,6 +6480,27 @@
     - `check_stall() -> Tuple[bool, bool, Optional[str]]` - *Evaluate current execution state for stall conditions.*
     - `reset() -> None` - *Reset stall counters upon state-advancing actions.*
 
+#### `stream_relay.py` - *LLM Transport, Streaming Delta Relay, Surface Event Seeding, and Response Normalization.*
+- **Path**: [`src/monika/application/agent/harness/stream_relay.py`](src/monika/application/agent/harness/stream_relay.py)
+- **Classes**:
+  - `class StreamRelay`: Cohesive transport and event-stream relay for UnifiedAgentLoop.
+    - `is_auto_sync_mock(value: Any) -> bool` - *Return True when value is a plain sync test double with auto-attributes (not async).*
+    - `get_real_client_method(client: Any, name: str) -> Optional[Any]` - *Return callable client method while skipping unconfigured auto-created test double attributes.*
+    - `get_client_str_attr(client: Any) -> str` - *Read a string attribute from client without stringifying non-string placeholder objects.*
+    - `build_user_message_for_generate_content(messages: List[Dict[str, Any]]) -> str` - *Serialize message history cleanly for string-based generate/generate_content calls.*
+    - `validate_json_against_schema(text: str, schema: Dict[str, Any]) -> Optional[str]` - *Validate response text as JSON matching schema; returns error string or None if valid.*
+    - `normalize_response_content(harness: Any, response: Any) -> Tuple[List[Dict[str, Any]], Optional[str], Optional[str], int, int, int, int]` - *Legacy AgentHarness adapter returning (blocks, stop_reason, reasoning, in_tok, out_tok, c_tok, th_tok).*
+    - `async invoke_generate_content(harness: Any, gen_content_fn: Any, messages: List[Dict[str, Any]], ...) -> Any` - *Invoke schema-capable generate_content with signature-safe optional parameters.*
+    - `async invoke_llm_step(harness: Any, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]], ...) -> Any` - *Invoke the active LLM client while forwarding next-turn tool_choice, max_tokens, and schema.*
+    - `seed_surface_initial_events(harness: Any, active_surface: SessionSurface, system_prompt: Any, ...) -> None` - *Seed system prompt and initial conversation messages onto a fresh SessionSurface.*
+    - `drain_steering_directives(harness: Any, active_surface: SessionSurface, steering_queue: Optional[Any]) -> None` - *Drain queued in-flight steering messages and abort cleanly on ESTOP directives.*
+    - `append_follow_up_event(harness: Any, active_surface: SessionSurface, turns: int, ...) -> None` - *Pop one queued follow-up item and append it onto the surface for continuation.*
+    - `append_assistant_turn_message(active_surface: SessionSurface, response: Any, extracted_text: str, ...) -> None` - *Append normalized assistant turn payload onto SessionSurface.*
+    - `async synthesize_phase2_schema_if_needed() -> Tuple[bool, str, str, bool, int, int, int, int]` - *Run Phase-2 JSON schema synthesis or repair turn when tools ran before terminal text.*
+    - `serialize_final_context(active_surface: SessionSurface) -> List[Dict[str, Any]]` - *Project SessionSurface messages into Anthropic/OpenAI-compatible context_messages list.*
+    - `async save_token_usage() -> None` - *Persist aggregated loop token usage when the client exposes `_save_token_usage`.*
+    - `async emit_final_text_delta(on_text_delta: Optional[Callable[[str], Any]], final_text: str, streamed_already: bool) -> None` - *Emit complete final_text via `on_text_delta` if native chunk streaming did not run.*
+
 #### `subagent_coordinator.py`
 - **Path**: [`src/monika/application/agent/harness/subagent_coordinator.py`](src/monika/application/agent/harness/subagent_coordinator.py)
 - **Classes**:
@@ -6325,6 +6515,25 @@
     - `async arecord_run_start(parent_session_id: str, role_name: str, depth: int, ...) -> str` - *Non-blocking asynchronous run start logging.*
     - `async arecord_run_finish(run_id: str, status: str, result_summary: Optional[str], ...) -> None` - *Non-blocking asynchronous run finish logging.*
     - `async aget_run(run_id: str) -> Optional[dict[str, Any]]` - *Non-blocking asynchronous run fetch.*
+
+#### `summary_compactor.py` - *Structured Domain Extraction & Auxiliary/Replay-Prefix Summary Compactor.*
+- **Path**: [`src/monika/application/agent/harness/summary_compactor.py`](src/monika/application/agent/harness/summary_compactor.py)
+- **Classes**:
+  - `class SummaryCompactor`: Extracts domain facts and runs Phase-3 summarization with deterministic fallback.
+    - `__init__(settings: Optional[dict], aux_client: Optional[Any], domain_profile: Optional[str]) -> None`
+    - `resolve_profile(domain_profile: Optional[str], messages: Optional[List[dict]]) -> str`
+    - `extract_existing_summary(middle_messages: List[dict]) -> Tuple[Optional[str], List[dict]]` - *Extract existing condensed summary to chain iteratively across long multi-turn runs.*
+    - `extract_message_text(msg: dict) -> str` - *Flatten string or block-list message content cleanly into searchable plain text.*
+    - `extract_tool_calls(msg: dict) -> List[Tuple[str, Dict[str, Any]]]` - *Extract normalized `(tool_name, args_dict)` pairs from OpenAI or Anthropic tool blocks.*
+    - `extract_read_files(messages: List[dict]) -> List[str]` - *Extract files read from tool arguments or text.*
+    - `extract_modified_files(messages: List[dict]) -> List[str]` - *Extract files modified or written from tool arguments or text.*
+    - `extract_structured_trading_sections(messages: List[dict]) -> Dict[str, List[str]]` - *Extract facts classified into 8 standardized trading domain sections.*
+    - `extract_structured_coding_research_sections(messages: List[dict], todo_state: Optional[Any], plan_state: Optional[Any]) -> Dict[str, List[str]]` - *Extract facts classified into 8 general coding & research summary sections.*
+    - `extract_deterministic_facts(messages: List[dict], domain_profile: Optional[str]) -> List[str]` - *Fallback rule-based extraction when auxiliary LLM is unavailable.*
+    - `build_summarization_directive(resolved_profile: str) -> str` - *Build domain-specific summarization prompt directive without duplicating templates.*
+    - `append_profile_meta_blocks(summary_str: str, resolved_profile: str, read_files: List[str], ...) -> str` - *Append deterministic XML meta-blocks if omitted by auxiliary LLM output.*
+    - `async summarize_middle(middle_messages: List[dict], domain_profile: Optional[str]) -> str` - *Phase 3: Auxiliary Model Summarization with Iterative Chaining.*
+    - `async summarize_with_replay_prefix(head: List[dict], middle: List[dict], client: Optional[Any], ...) -> str` - *Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.*
 
 #### `symbol_segment_planner.py` - *Symbol Concurrency Segment Planner for Trading Agent Harness.*
 - **Path**: [`src/monika/application/agent/harness/symbol_segment_planner.py`](src/monika/application/agent/harness/symbol_segment_planner.py)
@@ -6355,6 +6564,33 @@
     - `is_parallel_safe(tool_name: str) -> bool` - *Determine if tool can safely run concurrently with others (fail-closed).*
     - `plan_segments(tool_calls: List[Dict[str, Any]]) -> List[Tuple[str, List[Dict[str, Any]]]]` - *Split a batch of tool calls into executable segments.*
 
+#### `tool_dispatch_coordinator.py` - *Tool Dispatch Coordinator, Safety Fortress Integration, & Batch Scheduling.*
+- **Path**: [`src/monika/application/agent/harness/tool_dispatch_coordinator.py`](src/monika/application/agent/harness/tool_dispatch_coordinator.py)
+- **Classes**:
+  - `class ToolBatchDispatchResult`: Outcome of dispatching a tool-call batch through OrderedToolScheduler.
+  - `class ToolDispatchCoordinator`: Coordinates planned tool validation, shielding, batching, and outcome updates.
+    - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]` - *Return mandatory submission tool for trading analysis stages.*
+    - `is_mandatory_stage_tool(tool_name: str, stage_name: str) -> bool` - *Return True if tool_name is the mandatory submission tool for the active stage.*
+    - `is_tool_concurrency_safe(tool_executor: Any, tool_name: str) -> bool` - *Determine if a tool call is safe to run concurrently via fail-closed ToolBatchPlanner.*
+    - `detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]` - *Demote read/write calls sharing a mutated resource to sequential barriers.*
+    - `compute_tool_signature(tool_name: str, arguments: Any) -> str` - *Compute deterministic MD5 signature for a tool call and its arguments.*
+    - `resolve_loop_executor(harness: Any, session: Optional[Any], prefetch_tools: Set[str], ...) -> Any` - *Return active tool executor or instantiate a per-run ToolExecutor bound to `session`.*
+    - `async check_safety_fortress(harness: Any, call_id: str, tool_name: str, ...) -> Optional[ToolCallOutcome]` - *Enforce hardline security blocklist, path safety, and fail-closed operator approval.*
+    - `async execute_tool_with_financial_shield(harness: Any, call_id: str, tool_name: str, ...) -> ToolCallOutcome`
+    - `record_tool_success_side_effects(harness: Any, outcome: ToolCallOutcome, call: PlannedToolCall, ...) -> ToolCallOutcome`
+    - `process_and_append_tool_outcomes(harness: Any) -> Tuple[int, int]`
+    - `async execute_planned_tool_call(harness: Any, call: PlannedToolCall, recovery: ToolCallRecovery, ...) -> ToolCallOutcome` - *Validate, safety-check, execute, and record outcomes for a single PlannedToolCall.*
+    - `async dispatch_tool_batch(harness: Any, ctx: LoopRunState, tool_calls: List[Dict[str, Any]], ...) -> ToolBatchDispatchResult` - *Dispatch a tool batch via OrderedToolScheduler, update guards, and handle mandatory completion.*
+
+#### `tool_outcome_processor.py` - *Tool Outcome Processor & Dynamic Tool Registration Helper.*
+- **Path**: [`src/monika/application/agent/harness/tool_outcome_processor.py`](src/monika/application/agent/harness/tool_outcome_processor.py)
+- **Classes**:
+  - `class ToolOutcomeProcessor`: Processes executed tool outcomes onto SessionSurface and updates dynamic tool registries.
+    - `handle_dynamic_tool_load(harness: Any, outcome: ToolCallOutcome, active_surface: Any, ...) -> None`
+    - `process_and_append_tool_outcomes(harness: Any) -> Tuple[int, int]` - *Process tool outcomes, append tool/result events, and forward multimodal image blocks.*
+    - `synthesize_recovery_results(active_surface: Any, recovery: ToolCallRecovery) -> None`
+    - `evaluate_stall_and_completion(harness: Any, ctx: Any, outcomes: List[ToolCallOutcome], ...) -> Optional[Tuple[str, Optional[str], str, bool]]` - *Evaluate StallGuard, elastic turns, prefetch turn refund, and mandatory completion.*
+
 #### `tool_repair.py`
 - **Path**: [`src/monika/application/agent/harness/tool_repair.py`](src/monika/application/agent/harness/tool_repair.py)
 - **Top-Level Functions**:
@@ -6369,9 +6605,12 @@
 #### `tool_safety_policy.py` - *Tool Safety Policy & Approval Gate Controller.*
 - **Path**: [`src/monika/application/agent/harness/tool_safety_policy.py`](src/monika/application/agent/harness/tool_safety_policy.py)
 - **Classes**:
-  - `class ToolSafetyPolicy`: Evaluates whether a tool call requires human-in-the-loop approval and enforces verdicts.
+  - `class ToolSafetyPolicy`: Evaluates whether a tool call requires authorization or violates safety fortress rules.
     - `classify_action_type(tool_name: str, arguments: Dict[str, Any], domain_profile: str, ...) -> Tuple[Optional[str], Optional[str]]` - *Determine (action_type, action_description) if tool requires approval; else (None, None).*
     - `async evaluate_gate(call_id: str, tool_name: str, arguments: Dict[str, Any], ...) -> Optional[ToolCallOutcome]` - *Evaluates the SafetyFortress approval gate for a tool call.*
+    - `async evaluate_fortress() -> Optional[ToolCallOutcome]` - *Enforce RoleCapabilityProfile, broker-write policy, hardline terminal blocklist, path safety, and HITL.*
+- **Top-Level Functions**:
+  - `is_scoped_deliverable_write_allowed(tool_name: str, arguments: Dict[str, Any], guard_context: Mapping[str, Any]) -> bool`
 
 #### `tool_scheduler.py` - *Ordered concurrency pool and tool call recovery for tool execution.*
 - **Path**: [`src/monika/application/agent/harness/tool_scheduler.py`](src/monika/application/agent/harness/tool_scheduler.py)
@@ -6391,6 +6630,15 @@
 - **Top-Level Functions**:
   - `normalize_tool_outcome(raw: Any) -> ToolOutcome`: Normalize legacy string/dict tool returns into a structured ToolOutcome.
   - `extract_media_blocks_from_tool_result(res: Any) -> tuple[Any, list[dict[str, Any]]]`: Extract native image blocks from a tool result and strip base64 bloat from text payloads.
+
+#### `tool_shield_executor.py` - *Financial-Shielded Tool Executor, Proposal Sizing Auditor, Schema Validator, & Side-Effect Recorder.*
+- **Path**: [`src/monika/application/agent/harness/tool_shield_executor.py`](src/monika/application/agent/harness/tool_shield_executor.py)
+- **Classes**:
+  - `class ToolShieldExecutor`: Executes individual tool calls under financial shielding and records success side effects.
+    - `async recalculate_proposal_sizing_if_needed(harness: Any, active_exec: Any, arguments: Dict[str, Any]) -> None`
+    - `async execute_tool_with_financial_shield(harness: Any, call_id: str, tool_name: str, ...) -> ToolCallOutcome` - *Execute tool call under asyncio.shield when broker-mutating, returning structured outcome.*
+    - `record_tool_success_side_effects(harness: Any, outcome: ToolCallOutcome, call: PlannedToolCall, ...) -> ToolCallOutcome` - *Update guardrail tracking, stop-gate context, and duplicate advisories on tool success.*
+    - `async validate_schema_and_repair(harness: Any, call: PlannedToolCall, args_dict: Dict[str, Any], ...) -> Optional[ToolCallOutcome]`
 
 #### `trade_stop_gates.py` - *Trade Stop Gates for Trading Agent Harness.*
 - **Path**: [`src/monika/application/agent/harness/trade_stop_gates.py`](src/monika/application/agent/harness/trade_stop_gates.py)
@@ -6419,6 +6667,9 @@
     - `__init__(max_turn_cost_usd: Optional[float | Decimal], max_turn_wall_clock_seconds: Optional[float], max_parallel_tool_calls: int) -> None`
     - `check_cost_ceiling(current_cost_usd: float | Decimal, is_free_tier: bool) -> Tuple[bool, str]` - *Return (True, '') if under budget; (False, reason) if exceeded.*
     - `check_time_ceiling(elapsed_seconds: float) -> Tuple[bool, str]` - *Return (True, '') if under wall-clock budget; (False, reason) if exceeded.*
+- **Top-Level Functions**:
+  - `calculate_turn_cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Calculate estimated turn cost in USD via the canonical pricing engine.
+  - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
 
 #### `turn_deliverables.py` - *Turn Deliverables & Git Working Tree Diff Tracker.*
 - **Path**: [`src/monika/application/agent/harness/turn_deliverables.py`](src/monika/application/agent/harness/turn_deliverables.py)
@@ -6484,6 +6735,27 @@
     - `start() -> None` - *Starts background liveness inspection.*
     - `stop() -> None` - *Stops the liveness monitor.*
 
+#### `turn_response_guards.py` - *Post-Response Recovery Guards for TurnRunner.*
+- **Path**: [`src/monika/application/agent/harness/turn_response_guards.py`](src/monika/application/agent/harness/turn_response_guards.py)
+- **Classes**:
+  - `class PostResponseGuardVerdict`: Outcome of evaluating pseudo-tools, repetition, empty responses, and length truncation.
+  - `class TurnResponseGuards`: Evaluates post-LLM response recovery guards cleanly outside TurnRunner.
+    - `handle_post_response_guards() -> PostResponseGuardVerdict` - *Run pseudo-tool parsing, repetition guard, empty-response ladder, and length continuation.*
+    - `evaluate_anti_slop_retry(harness: Any, active_surface: SessionSurface, final_text: str, ...) -> Tuple[bool, str, bool]` - *Run AntiSlopQualityGate once and either request a retry or sanitize the final text.*
+    - `async handle_no_tool_calls_turn(harness: Any, active_surface: SessionSurface, active_tools: List[Dict[str, Any]], ...) -> Tuple[str, str, Optional[str], int, bool, int]` - *Audit completion via TurnStopAuditor, follow-up queue, and AntiSlopQualityGate.*
+    - `finalize_unfinished_reason(harness: Any, ctx: LoopRunState, loop_completed_cleanly: bool, ...) -> Tuple[str, Optional[str]]`
+
+#### `turn_runner.py` - *Turn Runner & Macro-Turn / Micro-Step Execution Lifecycle.*
+- **Path**: [`src/monika/application/agent/harness/turn_runner.py`](src/monika/application/agent/harness/turn_runner.py)
+- **Classes**:
+  - `class TurnRunner`: Executes the macro-turn / micro-step ReAct loop on behalf of UnifiedAgentLoop.
+    - `is_transient_error(exc: Exception) -> bool` - *Determine if an LLM or network error is transient and eligible for in-step retry.*
+    - `is_billing_error(exc: Optional[Exception]) -> bool` - *Determine if an error is a non-retryable billing/quota failure.*
+    - `async execute_llm_turn_with_retries(harness: Any, active_surface: SessionSurface, current_messages: List[Dict[str, Any]], ...) -> Tuple[Any, Optional[Exception], int]` - *Run an LLM step with bounded retries, emergency compaction, and fallback swap.*
+    - `evaluate_anti_slop_retry(harness: Any, active_surface: SessionSurface, final_text: str, ...) -> Tuple[bool, str, bool]`
+    - `async handle_no_tool_calls_turn(harness: Any, active_surface: SessionSurface, active_tools: List[Dict[str, Any]], ...) -> Tuple[str, str, Optional[str], int, bool, int]`
+    - `async run_loop(harness: Any) -> Any` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps.*
+
 #### `turn_state.py` - *Turn State & Phase Machine.*
 - **Path**: [`src/monika/application/agent/harness/turn_state.py`](src/monika/application/agent/harness/turn_state.py)
 - **Classes**:
@@ -6521,7 +6793,7 @@
   - `check_broker_reconciliation_lock(journal: Any, tool_name: str, session_id: str, ...) -> Optional[Dict[str, Any]]`: Fail-closed block when a financial mutation is attempted while broker reconciliation is pending.
   - `async emit_pre_tool_call_hook(tool_name: str, tool_args: Dict[str, Any], stage_name: str) -> Optional[Dict[str, Any]]`: Emit PluginHook.PRE_TOOL_CALL and return a fail-closed blocked dict if any plugin aborts.
 
-#### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop (Next-Generation).*
+#### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop (Next-Generation) Coordinator Facade.*
 - **Path**: [`src/monika/application/agent/harness/unified_agent_loop.py`](src/monika/application/agent/harness/unified_agent_loop.py)
 - **Classes**:
   - `class AgentExecutionResult(Mapping[str, Any])`: Structured outcome of an agent execution loop.
@@ -6530,14 +6802,11 @@
   - `class UnifiedAgentLoop`: Unified agent turn/step execution loop backed by SessionSurface.
     - `__init__(llm_client: Any, tool_executor: Optional[Any], settings: Optional[Dict[str, Any]], ...) -> None`
     - `enqueue_steering(content: str, sender: str, mode: str) -> None` - *Queue an in-flight steering or follow-up directive.*
-    - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]` - *Return mandatory submission tool for trading analysis stages.*
-    - `compute_tool_signature(tool_name: str, arguments: Any) -> str` - *Compute deterministic MD5 signature for a tool call and its arguments.*
-    - `async run_loop(session: Optional[Any], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).*
+    - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]`
+    - `compute_tool_signature(tool_name: str, arguments: Any) -> str`
+    - `async run_loop(session: Optional[Any], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps.*
     - `async run_agent(session: Optional[Any], system_prompt: Any, user_message: Any, ...) -> AgentExecutionResult` - *Compatibility wrapper building initial user message and routing onto run_loop.*
     - `async run_agent_from_messages(session: Optional[Any], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Compatibility wrapper routing legacy AgentHarness callers onto UnifiedAgentLoop.*
-- **Top-Level Functions**:
-  - `calculate_turn_cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Calculate estimated turn cost in USD via the canonical pricing engine.
-  - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
 
 #### `user_approval_service.py` - *Unified Fail-Closed User Approval Service.*
 - **Path**: [`src/monika/application/agent/harness/user_approval_service.py`](src/monika/application/agent/harness/user_approval_service.py)
@@ -9853,10 +10122,10 @@
 #### `__init__.py` - *Modular ToolExecutor mixins.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/__init__.py`](src/monika/application/analysis/tools/mixins/__init__.py)
 
-#### `analysis_submission.py` - *Asset Analysis Submission Mixin for ToolExecutor.*
+#### `analysis_submission.py` - *Asset Analysis Submission coordinator for ToolExecutor.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/analysis_submission.py`](src/monika/application/analysis/tools/mixins/analysis_submission.py)
 - **Classes**:
-  - `class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase)`: Mixin providing full AssetAnalysis validation, confluence scoring, and persistence.
+  - `class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase)`: Coordinator exposing AssetAnalysis submission workflow on ToolExecutor.
 
 #### `analysis_validation.py` - *Asset Analysis Structural & Risk Validation Mixin for ToolExecutor.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/analysis_validation.py`](src/monika/application/analysis/tools/mixins/analysis_validation.py)
@@ -10013,6 +10282,54 @@
   - `async compute_and_apply_tier_calibration(session: object, days_back: int) -> dict[str, Any]`
   - `async compute_news_classification_calibration(session: object, days_back: int) -> dict[str, Any]`
 
+#### `paper_equity_projector.py` - *Paper Equity Projector — Statistical aggregation, winrate alerting, notes triggers, and equity curve simulation.*
+- **Path**: [`src/monika/application/analytics/paper_equity_projector.py`](src/monika/application/analytics/paper_equity_projector.py)
+- **Classes**:
+  - `class PaperEquityHost(Protocol)`: Coordinator interface used by PaperEquityProjector when hosted inside PaperTracker.
+    - `async get_statistics(session: object, days_back: int | None, symbol: str | None, ...) -> dict`
+  - `class PaperEquityProjector`: Computes paper trading statistics, equity curve projections, winrate alerts, and review triggers.
+    - `__init__(host: PaperEquityHost | None) -> None`
+    - `async get_statistics(session: object, days_back: int | None, symbol: str | None, ...) -> dict` - *Hitung win rate dan statistik performa komprehensif.*
+    - `async check_and_alert_winrate(session: object, settings: dict, min_trades: int) -> None` - *Kirim alert jika win rate jatuh di bawah batas minimum (breakeven + buffer).*
+    - `async should_regenerate_performance_notes(session: object) -> tuple[bool, str]` - *Return (should_regenerate, reason) based on win rate, autopsy patterns, new trades, or streak.*
+    - `async simulate_equity_curve(session: object, starting_equity: float, as_of: datetime | None) -> dict` - *Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth.*
+
+#### `paper_fill_evaluator.py` - *Paper Fill Evaluator — Spread/slippage modeling, SL/TP touch detection, custom trailing/exits, and pending limit fills.*
+- **Path**: [`src/monika/application/analytics/paper_fill_evaluator.py`](src/monika/application/analytics/paper_fill_evaluator.py)
+- **Classes**:
+  - `class PaperFillHost(Protocol)`: Coordinator interface used by PaperFillEvaluator when hosted inside PaperTracker.
+  - `class PaperFillEvaluator`: Evaluates paper order fills, realistic spread/slippage exits, and custom trailing exits.
+    - `__init__(host: PaperFillHost | None) -> None`
+    - `get_realistic_spread(symbol: str) -> float` - *Calculate realistic spread utilizing multipliers based on settings.yaml and base spreads.*
+    - `async is_news_environment(session: object, trade: PaperTradeView, bar_timestamp: datetime | None) -> bool` - *Gunakan database EconomicCalendar untuk deteksi rilis berita High impact.*
+    - `async check_sl_tp(session: object, trade: PaperTradeView, bars: list[BarSnapshot], ...) -> dict | None` - *Simulate symmetrical BID/ASK SL and TP touch detection across bars.*
+    - `async apply_custom_mode_paper_bar_exit(session: object, trade: PaperTradeView, override_cfg: dict[str, Any], ...) -> tuple[dict | None, bool]` - *Apply custom strategy trailing/exit modes (R-ratchet, metals_h4_ema20_trail, equity_sma5_d1).*
+    - `async try_fill_pending_order(session: object, trade: PaperTradeView) -> bool` - *Check if a pending limit order has been filled. Returns True if filled.*
+    - `async force_close_expired_trade(session: object, trade: PaperTradeView) -> dict[str, Any]` - *Force-close a trade exceeding max holding hours using point-in-time fallback price.*
+- **Top-Level Functions**:
+  - `async apply_swap_cost_to_pnl_pct() -> float | None`: Apply overnight swap cost adjustment when holding > 24h and swap modeling is enabled.
+
+#### `paper_position_book.py` - *Paper Position Book — Open/close persistence lifecycle, trailing stop watermarks, and bar lookups.*
+- **Path**: [`src/monika/application/analytics/paper_position_book.py`](src/monika/application/analytics/paper_position_book.py)
+- **Classes**:
+  - `class PaperPositionHost(Protocol)`: Coordinator interface used by PaperPositionBook when hosted inside PaperTracker.
+  - `class PaperPositionBook`: Manages paper position creation, SL watermarks, linked position closure, and bar history lookups.
+    - `__init__(host: PaperPositionHost | None) -> None`
+    - `async apply_trailing_sl_update(session: object, trade: PaperTradeView, new_sl: float, ...) -> None` - *Persist updated trailing SL, restart-durable watermark, and open linked Position.sl.*
+    - `async update_paper_trade_sl(session: object, analysis_id: int, new_sl: float) -> None` - *Update the current stop loss for an open paper trade without altering initial_stop_loss.*
+    - `async resolve_initial_stop_loss(session: object, trade: PaperTradeView) -> float | None` - *Return immutable entry stop, resolving from analysis when legacy rows lack it.*
+    - `async close_linked_position(session: object, trade: Any) -> None` - *Mirror PaperTradeRecord closure into the Position and TradePlan tables.*
+    - `async open_paper_trade(session: object, analysis: Any, risk_pct: float) -> None` - *Open a paper trade respecting the entry condition type.*
+    - `async get_bars_since_open(session: object, trade: PaperTradeView, timeframe: str) -> list[BarSnapshot]` - *Ambil bars sejak posisi dibuka, termasuk bar yang sedang aktif.*
+    - `async sync_pending_fill(session: object, trade: PaperTradeView, fill_time: datetime, ...) -> None` - *Sync Order, Position, and TradePlan on pending order fill.*
+    - `async record_factor_outcomes(session: object, trade: PaperTradeView) -> None` - *Record individual confluence factor outcomes after a trade closes.*
+    - `async record_decay_outcome(session: object, trade: PaperTradeView) -> None` - *Record paper trade outcome into StrategyDecayMonitor for edge alpha degradation tracking.*
+    - `async record_post_close_outcomes(session: object, trade: PaperTradeView) -> None` - *Run factor attribution, trade autopsy, decay tracking, and OutcomeLinker after trade closure.*
+    - `clear_sl_watermark(trade: PaperTradeView) -> None` - *Remove cached SL update timestamps when a trade closes.*
+- **Top-Level Functions**:
+  - `get_paper_initial_balance(settings: dict[str, Any] | None) -> float`: Resolve paper initial balance from nested or top-level paper_trading config.
+  - `savepoint_ctx(session: object) -> Any`: Return an async SAVEPOINT context manager when supported by the session, else nullcontext.
+
 #### `paper_suspension.py` - *Symbol Suspension & Streak Policy Engine for Paper Trading.*
 - **Path**: [`src/monika/application/analytics/paper_suspension.py`](src/monika/application/analytics/paper_suspension.py)
 - **Top-Level Functions**:
@@ -10024,25 +10341,25 @@
   - `async get_streak_status(session: object, symbol: str, settings: Optional[dict[str, Any]], ...) -> dict[str, Any]`: Return consecutive loss streak and suspension state for `symbol`.
   - `async check_recent_streak(session: object, lookback: int) -> dict[str, Any]`: Detect sudden losing streaks across recent closed paper trades.
 
-#### `paper_tracker.py` - *Paper Tracker — Melacak estimasi PnL (profit and loss) untuk mode dry_run.*
+#### `paper_tracker.py` - *Paper Tracker — Thin coordinator composing PaperPositionBook, PaperFillEvaluator, and PaperEquityProjector.*
 - **Path**: [`src/monika/application/analytics/paper_tracker.py`](src/monika/application/analytics/paper_tracker.py)
 - **Classes**:
   - `class PaperTracker`: Memantau posisi paper trade terbuka & melikuidasi saat menyentuh SL/TP.
     - `__init__(settings: dict | None)`
-    - `async update_paper_trade_sl(session: object, analysis_id: int, new_sl: float) -> None` - *Update the *current* stop loss for an open paper trade (used by TrailingStopManager).*
-    - `async open_paper_trade(session: object, analysis: Any, risk_pct: float) -> None` - *Open a paper trade respecting the entry condition type.*
+    - `async update_paper_trade_sl(session: object, analysis_id: int, new_sl: float) -> None`
+    - `async open_paper_trade(session: object, analysis: Any, risk_pct: float) -> None`
     - `async check_and_close_trades(session: object) -> list[dict]` - *Check and close paper trades using adaptive TF and strategy exit modes.*
-    - `async get_suspended_symbols(session: object) -> list[str]` - *Return list of symbols currently suspended due to poor performance*
-    - `async check_and_suspend_poor_performers(session: object, settings: dict) -> list[str]` - *Auto-suspend symbols with consecutive losses.*
-    - `async suspend_symbol(session: object, symbol: str, duration_hours: float, ...) -> dict` - *Suspend trading untuk simbol tertentu secara manual dengan durasi waktu.*
-    - `async unsuspend_symbol(session: object, symbol: str) -> bool` - *Unsuspend trading for a symbol*
-    - `async unsuspend_all(session: object) -> list[str]` - *Unsuspend all symbols*
-    - `async get_streak_status(session: object, symbol: str, settings: Optional[dict]) -> dict` - *Mengambil status streak loss dan suspensi untuk simbol tertentu.*
-    - `async get_statistics(session: object, days_back: int | None, symbol: str | None, ...) -> dict` - *Hitung win rate dan statistik performa komprehensif.*
-    - `async check_and_alert_winrate(session: object, settings: dict, min_trades: int) -> None` - *Kirim alert jika win rate jatuh di bawah batas minimum (breakeven).*
-    - `async should_regenerate_performance_notes(session: object) -> tuple[bool, str]` - *Returns (should_regenerate: bool, reason: str).*
-    - `async check_recent_streak(session: object, lookback: int) -> dict` - *Deteksi losing streak mendadak.*
-    - `async simulate_equity_curve(session: object, starting_equity: float, as_of: datetime | None) -> dict` - *Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth.*
+    - `async get_suspended_symbols(session: object) -> list[str]`
+    - `async check_and_suspend_poor_performers(session: object, settings: dict) -> list[str]`
+    - `async suspend_symbol(session: object, symbol: str, duration_hours: float, ...) -> dict`
+    - `async unsuspend_symbol(session: object, symbol: str) -> bool`
+    - `async unsuspend_all(session: object) -> list[str]`
+    - `async get_streak_status(session: object, symbol: str, settings: Optional[dict]) -> dict`
+    - `async check_recent_streak(session: object, lookback: int) -> dict`
+    - `async get_statistics(session: object, days_back: int | None, symbol: str | None, ...) -> dict`
+    - `async check_and_alert_winrate(session: object, settings: dict, min_trades: int) -> None`
+    - `async should_regenerate_performance_notes(session: object) -> tuple[bool, str]`
+    - `async simulate_equity_curve(session: object, starting_equity: float, as_of: datetime | None) -> dict`
 
 #### `performance_reviewer.py` - *Performance Reviewer — Peninjau performa trading mingguan.*
 - **Path**: [`src/monika/application/analytics/performance_reviewer.py`](src/monika/application/analytics/performance_reviewer.py)
@@ -11890,36 +12207,30 @@
 #### `unified_cron_engine.py` - *Unified Cron Engine & Autonomous Task Orchestrator for Monika.*
 - **Path**: [`src/monika/application/scheduler/unified_cron_engine.py`](src/monika/application/scheduler/unified_cron_engine.py)
 - **Classes**:
-  - `class DeliveryStatus`
-  - `class ScheduleParseResult(Tuple[float, str])`: Dual-compatibility return type: behaves both as a 2-tuple (timestamp, description)
-    - `timestamp() -> float`
-    - `description() -> str`
-  - `class UnifiedCronJob`: Unified schema for scheduled background recurring tasks and one-shots.
-  - `class UnifiedCronEngine`: Centralized Cron Engine unifying natural language scheduling,
+  - `class UnifiedCronEngine`: Centralized Cron Engine coordinating scheduling, execution, watchdog, and outbox dispatch.
     - `__init__(db_path: str, tick_interval_seconds: float, loop: Optional[asyncio.AbstractEventLoop], ...)`
-    - `parse_schedule_expression(expr: str, from_timestamp: Optional[float], tzid: str, ...) -> Tuple[float, str]` - *Parses schedule expression into (next_run_epoch, resolved_description).*
+    - `parse_schedule_expression(expr: str, from_timestamp: Optional[float], tzid: str, ...) -> Tuple[float, str]` - *Parse schedule expression into (next_run_epoch, resolved_description).*
     - `register_job(job_id: str, schedule_expression: str, prompt: str, ...) -> UnifiedCronJob` - *Registers a new background job with safety checks and at-most-once semantics.*
-    - `unregister_job(job_id: str) -> bool` - *Deletes a job from the database.*
-    - `get_job(job_id: str) -> Optional[UnifiedCronJob]` - *Retrieves a job by its unique ID.*
-    - `list_jobs(active_only: bool) -> List[UnifiedCronJob]` - *Lists all registered jobs.*
-    - `register_execution_callback(cb: Callable[[UnifiedCronJob], None]) -> None` - *Registers a runner callback function for executing scheduled jobs.*
-    - `set_channel_dispatcher(dispatcher: Callable[[UnifiedCronJob, str], None]) -> None` - *Sets the multi-channel notification dispatcher for delivery results.*
-    - `start(loop: Optional[asyncio.AbstractEventLoop]) -> None` - *Starts the background scheduler tick thread and outbox flusher.*
-    - `stop() -> None` - *Stops the background scheduler thread and outbox flusher.*
-    - `close() -> None` - *Closes workers and checkpoints WAL database.*
-    - `get_nearest_due_time() -> Optional[float]` - *Query the earliest next_run_at timestamp among active, non-pending jobs.*
-    - `prune_outbox(max_age_seconds: float) -> int` - *Prune outbox messages older than max_age_seconds to prevent unbounded growth.*
-    - `enqueue_session_cron_delivery(job_id: str, target_session_id: str, payload: str, ...) -> str` - *Persist a cron delivery targeting a HarnessState session steering queue.*
-    - `drain_cron_deliveries(target_session_id: str, steering_queue: Optional[Any], db_path: Optional[Path]) -> List[Dict[str, Any]]` - *Drain pending `cron_deliveries` for `target_session_id` into `HarnessState.steering_queue`*
-    - `enqueue_outbox_delivery(job_id: str, channel: str, destination: Optional[str], ...) -> str` - *Enqueues an outbox delivery with initial PENDING status.*
-    - `acquire_outbox_lease(batch_size: int, lease_seconds: float) -> List[Dict[str, Any]]` - *Acquires lease on pending or expired sending deliveries.*
-    - `mark_outbox_sent(delivery_id: str) -> None` - *Marks outbox delivery as successfully delivered.*
-    - `mark_outbox_failed(delivery_id: str, error_message: str) -> None` - *Marks outbox delivery as failed and increments retry count.*
-    - `check_hung_jobs(max_runtime_sec: float) -> List[str]` - *Watchdog: Scans running jobs exceeding max_runtime_sec.*
+    - `unregister_job(job_id: str) -> bool`
+    - `get_job(job_id: str) -> Optional[UnifiedCronJob]`
+    - `list_jobs(active_only: bool) -> List[UnifiedCronJob]`
+    - `register_execution_callback(cb: Callable[[UnifiedCronJob], None]) -> None`
+    - `set_channel_dispatcher(dispatcher: Callable[[UnifiedCronJob, str], None]) -> None`
+    - `start(loop: Optional[asyncio.AbstractEventLoop]) -> None`
+    - `stop() -> None`
+    - `close() -> None`
+    - `get_nearest_due_time() -> Optional[float]`
+    - `prune_outbox(max_age_seconds: float) -> int`
+    - `enqueue_session_cron_delivery(job_id: str, target_session_id: str, payload: str, ...) -> str`
+    - `drain_cron_deliveries(target_session_id: str, steering_queue: Optional[Any], db_path: Optional[Path]) -> List[Dict[str, Any]]`
+    - `enqueue_outbox_delivery(job_id: str, channel: str, destination: Optional[str], ...) -> str`
+    - `acquire_outbox_lease(batch_size: int, lease_seconds: float) -> List[Dict[str, Any]]`
+    - `mark_outbox_sent(delivery_id: str) -> None`
+    - `mark_outbox_failed(delivery_id: str, error_message: str) -> None`
+    - `check_hung_jobs(max_runtime_sec: float) -> List[str]`
     - `get_instance(db_path: str) -> 'UnifiedCronEngine'`
     - `reset() -> None`
 - **Top-Level Functions**:
-  - `compute_next_cron_timestamp(cron_expr: str, from_ts: Optional[float], tzid: str) -> float`: Computes next execution epoch timestamp for a standard 5-part cron expression
   - `get_unified_cron_engine(db_path: str) -> UnifiedCronEngine`: Returns global singleton UnifiedCronEngine instance.
 
 #### `wall_clock.py` - *utils/scheduling/wall_clock.py*
@@ -12933,27 +13244,12 @@
 #### `acp_server.py` - *Hardened Local OpenAI-Compatible HTTP -> Official Antigravity ACP Bridge.*
 - **Path**: [`src/monika/infrastructure/auth/acp_server.py`](src/monika/infrastructure/auth/acp_server.py)
 - **Classes**:
-  - `class BridgeUpstreamError(Exception)`: Normalized bridge failure mapped directly to fail-closed HTTP codes.
-  - `class ACPTurnResult`: Completed ACP turn result.
-  - `class BridgeState`: Mutable coordinator state for bounded concurrency, pacing, cooldowns, and health latch.
-  - `class AntigravityACPWorker`: Persistent stdio JSON-RPC 2.0 ACP worker wrapping `agy acp --sandbox --stdio --process-per-session`.
-    - `__init__(state: BridgeState, max_requests: int) -> None`
-    - `ensure_ready(probe_auth: bool) -> dict[str, Any]` - *Start/initialize persistent worker if needed and probe zero-token auth metadata.*
-    - `active_turns_count() -> int`
-    - `probe_auth_session() -> dict[str, Any]` - *Execute a zero-inference `session/new -> session/close` to verify auth & tier.*
-    - `recycle_if_epoch(expected_epoch: int) -> None`
-    - `shutdown() -> None`
-    - `run_turn(model_id: str, prompt_blocks: list[dict[str, Any]], timeout_sec: float, ...) -> ACPTurnResult` - *Execute a strictly stateless concurrent-safe ACP turn:*
   - `class AntigravityBridgeHandler(BaseHTTPRequestHandler)`: Thread-safe OpenAI-compatible HTTP handler backed by persistent `AntigravityACPWorker`.
     - `log_message(format: str) -> None`
     - `do_GET() -> None`
     - `do_POST() -> None`
 - **Top-Level Functions**:
-  - `resolve_model_with_effort(model: str, body: dict[str, Any] | None) -> tuple[str, str]`: Resolve client model identifier + reasoning_effort into a valid `agy` ACP modelId.
-  - `build_clean_agy_env() -> dict[str, str]`: Construct a strict allowlist environment for `agy.exe` with zero Monika secrets.
-  - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
-  - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
-  - `write_bridge_token(sandbox_dir: Path) -> str`: Generate and persist a per-boot random bearer token in the isolated sandbox directory.
+  - `hmac_compare(provided: str, expected: str) -> bool`: Constant-time string comparison helper wrapping `hmac.compare_digest`.
   - `main() -> int`: Start the hardened Antigravity ACP HTTP bridge on loopback only.
 
 #### `antigravity_bridge.py` - *Antigravity Official ACP Bridge Management for Monika Trading Agent.*

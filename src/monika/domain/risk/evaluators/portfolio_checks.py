@@ -11,27 +11,39 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from datetime import datetime, timedelta, timezone, UTC
-from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from datetime import datetime, timedelta
+from typing import Any, Protocol, runtime_checkable
 
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
-from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.risk.evaluators.base import (
-    _RiskGateMixinBase,
+    RiskEvaluatorBase,
     get_trading_day_start,
 )
+from monika.domain.risk.evaluators.portfolio_sizing_helpers import (
+    compute_open_position_heat_usd,
+    compute_risk_unit_for_position,
+    compute_risk_unit_from_open_position,
+    evaluate_verified_paper_drawdown_pnls,
+    resolve_effective_equity,
+)
 from monika.domain.risk.position_math import validated_stop_distance
-from monika.domain.risk.position_sizing import PositionSizer, SizingResult
+from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)
 
 
-class RiskPortfolioChecksMixin(_RiskGateMixinBase):
-    """Drawdown limits, portfolio correlation, and portfolio heat validation mixin."""
+@runtime_checkable
+class _DynamicCorrHost(Protocol):
+    async def _get_dynamic_correlation(
+        self, session: Any, symbol1: str, symbol2: str, as_of: datetime | None = None
+    ) -> tuple[float, float]: ...
 
-    async def _check_strategy_factor_exposure(
+
+class RiskPortfolioChecks(RiskEvaluatorBase):
+    """Drawdown limits, portfolio correlation, and portfolio heat validation evaluator."""
+
+    async def check_strategy_factor_exposure(
         self,
         session: Any,
         analysis: Any,
@@ -56,7 +68,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         if not factor_family:
             factor_family = get_strategy_factor_family(strat_id)
 
-        risk_cfg = self.settings.get("trading", {}).get("risk", {})
+        risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
         family_defaults = {
             "mean_reversion_equity": int(risk_cfg.get("us_equity_max_concurrent", 12)),
             "breakout_metals": int(risk_cfg.get("metals_breakout_max_concurrent", 1)),
@@ -117,7 +129,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         return True, f"factor_exposure_ok ({factor_family}: {current_count}/{max_family_limit})"
 
-    async def _check_weekly_drawdown(
+    async def check_weekly_drawdown(
         self,
         session: Any,
         equity: float | None = None,
@@ -130,22 +142,16 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         if repo is None:
             return False, "Weekly drawdown unverifiable: RiskDataProvider unavailable (fail-closed)"
 
+        host = self._host()
         now = clock.now()
         week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-        max_weekly = float(self.settings.get("trading", {}).get("risk", {}).get("max_weekly_drawdown_percent", 15.0))
-        is_paper_mode = is_paper if is_paper is not None else bool(getattr(self, "dry_run", False))
-        eff_equity = 0.0
-        if equity is not None:
-            try:
-                cand_eq = float(equity)
-                if math.isfinite(cand_eq) and cand_eq > 0:
-                    eff_equity = cand_eq
-            except TypeError, ValueError:
-                eff_equity = 0.0
-        if eff_equity <= 0 and is_paper_mode:
-            cand_pt = self._resolve_paper_initial_balance()
-            if math.isfinite(cand_pt) and cand_pt > 0:
-                eff_equity = cand_pt
+        max_weekly = float(
+            self._host_settings().get("trading", {}).get("risk", {}).get("max_weekly_drawdown_percent", 15.0)
+        )
+        is_paper_mode = is_paper if is_paper is not None else bool(getattr(host, "dry_run", False))
+        eff_equity = resolve_effective_equity(
+            equity, is_paper_mode, self._resolve_paper_initial_balance() if is_paper_mode else 0.0
+        )
         if eff_equity <= 0:
             return False, "Weekly drawdown unverifiable: equity is missing or non-positive"
 
@@ -154,16 +160,11 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 week_start=week_start, today_start=week_start, now=now, session=session
             )
             paper_trades = paper_snap.get("weekly_closed") or []
-            unverified = [t for t in paper_trades if t.get("accounting_status") not in ("ok", "not_filled")]
-            if unverified:
-                sample = unverified[0]
-                return False, (
-                    f"Weekly drawdown unverifiable: {len(unverified)} closed paper trade(s) this week lack "
-                    f"a verified entry-time risk anchor (e.g. {sample.get('symbol')} id={sample.get('id')}, "
-                    f"status={sample.get('accounting_status')}). Refusing to trust unverified PnL."
-                )
-            verified = [t for t in paper_trades if t.get("accounting_status") == "ok"]
-            total_paper_profit = sum(eff_equity * (float(t.get("pnl_pct") or 0.0) / 100.0) for t in verified)
+            ok_v, total_paper_profit, err_msg = evaluate_verified_paper_drawdown_pnls(
+                paper_trades, eff_equity, "Weekly"
+            )
+            if not ok_v:
+                return False, err_msg
             weekly_pnl = (total_paper_profit / eff_equity) * 100.0
         else:
             live_snap = await repo.get_live_drawdown_snapshot(
@@ -173,13 +174,13 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             total_live_profit = sum(float(v or 0.0) for v in live_pnls)
             weekly_pnl = (total_live_profit / eff_equity) * 100.0
 
-        if weekly_pnl is None or not math.isfinite(weekly_pnl):
+        if not math.isfinite(weekly_pnl):
             return False, "Weekly drawdown unverifiable: non-finite PnL (fail-closed)"
         if weekly_pnl <= -max_weekly:
             return False, f"Weekly loss {weekly_pnl:.2f}% >= limit {max_weekly}%"
         return True, f"weekly_pnl={weekly_pnl:.2f}%/{-max_weekly}%"
 
-    async def _check_daily_drawdown(
+    async def check_daily_drawdown(
         self,
         session: Any,
         equity: float | None = None,
@@ -188,14 +189,13 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         is_paper: bool | None = None,
     ) -> tuple[bool, str]:
         """Periksa apakah drawdown hari ini (realized + unrealized loss) belum melampaui batas."""
+        host = self._host()
+        max_daily_dd = float(getattr(host, "max_daily_drawdown_pct", 4.0))
         if is_backtest:
             if simulated_daily_pnl is not None and equity and equity > 0:
                 drawdown_pct = (abs(simulated_daily_pnl) / equity * 100) if simulated_daily_pnl < 0 else 0.0
-                if simulated_daily_pnl < 0 and drawdown_pct >= self.max_daily_drawdown_pct:
-                    return (
-                        False,
-                        f"Simulated daily drawdown {drawdown_pct:.2f}% >= limit {self.max_daily_drawdown_pct}%",
-                    )
+                if simulated_daily_pnl < 0 and drawdown_pct >= max_daily_dd:
+                    return False, f"Simulated daily drawdown {drawdown_pct:.2f}% >= limit {max_daily_dd}%"
                 return True, f"simulated_drawdown={drawdown_pct:.2f}%"
             return True, "backtest_mode_dd_ok"
 
@@ -203,51 +203,34 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         if repo is None:
             return False, "Daily drawdown unverifiable: RiskDataProvider unavailable (fail-closed)"
 
-        today_start = get_trading_day_start(self.settings)
+        settings = self._host_settings()
+        today_start = get_trading_day_start(settings)
         now = clock.now()
         week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-        is_paper_mode = is_paper if is_paper is not None else bool(getattr(self, "dry_run", False))
-        eff_equity = 0.0
-        if equity is not None:
-            try:
-                candidate_eq = float(equity)
-                if math.isfinite(candidate_eq) and candidate_eq > 0:
-                    eff_equity = candidate_eq
-            except TypeError, ValueError:
-                eff_equity = 0.0
-        if eff_equity <= 0 and is_paper_mode:
-            candidate_pt = self._resolve_paper_initial_balance()
-            if math.isfinite(candidate_pt) and candidate_pt > 0:
-                eff_equity = candidate_pt
+        is_paper_mode = is_paper if is_paper is not None else bool(getattr(host, "dry_run", False))
+        eff_equity = resolve_effective_equity(
+            equity, is_paper_mode, self._resolve_paper_initial_balance() if is_paper_mode else 0.0
+        )
         if eff_equity <= 0:
             return False, "Daily drawdown unverifiable: equity is missing or non-positive"
 
+        mt5_client = getattr(host, "_mt5", None)
         if is_paper_mode:
             paper_snap = await repo.get_paper_drawdown_snapshot(
                 week_start=week_start, today_start=today_start, now=now, session=session
             )
             closed_today = paper_snap.get("today_closed") or []
-            unverified = [t for t in closed_today if t.get("accounting_status") not in ("ok", "not_filled")]
-            if unverified:
-                sample = unverified[0]
-                return False, (
-                    f"Daily drawdown unverifiable: {len(unverified)} closed paper trade(s) today lack "
-                    f"a verified entry-time risk anchor (e.g. {sample.get('symbol')} id={sample.get('id')}, "
-                    f"status={sample.get('accounting_status')}). Refusing to trust unverified PnL."
-                )
-            realized_pnl = sum(
-                eff_equity * (float(t.get("pnl_pct") or 0.0) / 100.0)
-                for t in closed_today
-                if t.get("accounting_status") == "ok"
-            )
+            ok_v, realized_pnl, err_msg = evaluate_verified_paper_drawdown_pnls(closed_today, eff_equity, "Daily")
+            if not ok_v:
+                return False, err_msg
 
             unrealized_pnl = 0.0
             for paper in paper_snap.get("open_papers") or []:
                 last_bar = paper.get("last_db_price")
-                if last_bar is None and self._mt5 is not None and hasattr(self._mt5, "get_current_price"):
+                if last_bar is None and mt5_client is not None and hasattr(mt5_client, "get_current_price"):
                     try:
                         async with asyncio.timeout(5.0):
-                            q_px = await self._mt5.get_current_price(paper["symbol"])
+                            q_px = await mt5_client.get_current_price(paper["symbol"])
                         if isinstance(q_px, dict):
                             px_val = float(q_px.get("bid") or q_px.get("last") or q_px.get("ask") or 0.0)
                             if px_val > 0:
@@ -292,22 +275,19 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
             if realized_pnl < 0:
                 realized_dd = abs(realized_pnl) / eff_equity * 100
-                if realized_dd >= self.max_daily_drawdown_pct:
+                if realized_dd >= max_daily_dd:
                     return False, (
-                        f"Daily PnL loss {realized_dd:.2f}% >= limit {self.max_daily_drawdown_pct}%. "
+                        f"Daily PnL loss {realized_dd:.2f}% >= limit {max_daily_dd}%. "
                         f"Total Daily PnL: ${realized_pnl:.2f}"
                     )
 
             unrealized_pnl = 0.0
-            if self._mt5 is not None:
+            if mt5_client is not None:
                 try:
                     async with asyncio.timeout(5.0):
-                        positions = await self._mt5.get_open_positions()
+                        positions = await mt5_client.get_open_positions()
                     if positions is None:
-                        return (
-                            False,
-                            "Daily drawdown unverifiable: MT5 returned None for open positions (fail-closed)",
-                        )
+                        return False, "Daily drawdown unverifiable: MT5 returned None for open positions (fail-closed)"
                     unrealized_pnl = sum(float(p.get("profit", 0.0)) for p in positions)
                     if not math.isfinite(unrealized_pnl):
                         return (
@@ -316,18 +296,10 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                         )
                 except Exception as e:
                     logger.error(f"Failed to fetch MT5 positions for unrealized PnL: {e}")
-                    return (
-                        False,
-                        f"Daily drawdown unverifiable: MT5 open positions query failed: {e} (fail-closed)",
-                    )
+                    return False, f"Daily drawdown unverifiable: MT5 open positions query failed: {e} (fail-closed)"
             elif is_paper is False:
-                return (
-                    False,
-                    "Daily drawdown unverifiable: MT5 client unavailable for live trading (fail-closed)",
-                )
+                return False, "Daily drawdown unverifiable: MT5 client unavailable for live trading (fail-closed)"
 
-        # We track Daily Drawdown as the net daily PnL (realized + unrealized).
-        # A true daily loss limit is based on the starting equity of the day.
         if not math.isfinite(realized_pnl) or not math.isfinite(unrealized_pnl):
             return False, "Daily drawdown unverifiable: non-finite realized or unrealized PnL (fail-closed)"
         total_daily_pnl = realized_pnl + unrealized_pnl
@@ -335,24 +307,20 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         if not math.isfinite(drawdown_pct):
             return False, "Daily drawdown unverifiable: non-finite drawdown percentage (fail-closed)"
 
-        # We also enforce that unrealized loss on its own cannot exceed the limit.
         if unrealized_pnl < 0:
             unrealized_dd_pct = abs(unrealized_pnl) / eff_equity * 100
-            if unrealized_dd_pct >= self.max_daily_drawdown_pct:
+            if unrealized_dd_pct >= max_daily_dd:
                 return False, (
-                    f"Unrealized drawdown {unrealized_dd_pct:.2f}% >= limit {self.max_daily_drawdown_pct}%. "
+                    f"Unrealized drawdown {unrealized_dd_pct:.2f}% >= limit {max_daily_dd}%. "
                     f"Unrealized: ${unrealized_pnl:.2f}"
                 )
 
-        # Also check if daily PnL is already at max loss
-        if total_daily_pnl < 0:
-            if drawdown_pct >= self.max_daily_drawdown_pct:
-                return False, (
-                    f"Daily PnL loss {drawdown_pct:.2f}% >= limit {self.max_daily_drawdown_pct}%. "
-                    f"Total Daily PnL: ${total_daily_pnl:.2f}"
-                )
+        if total_daily_pnl < 0 and drawdown_pct >= max_daily_dd:
+            return False, (
+                f"Daily PnL loss {drawdown_pct:.2f}% >= limit {max_daily_dd}%. Total Daily PnL: ${total_daily_pnl:.2f}"
+            )
 
-        return True, f"drawdown={drawdown_pct:.2f}% (limit={self.max_daily_drawdown_pct}%)"
+        return True, f"drawdown={drawdown_pct:.2f}% (limit={max_daily_dd}%)"
 
     async def check_correlation_exposure(
         self,
@@ -374,6 +342,9 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             fetch_open_exposure_positions,
         )
 
+        host = self._host()
+        settings = self._host_settings()
+
         if open_positions is None:
             if simulated_positions is not None:
                 open_positions = simulated_positions
@@ -385,96 +356,35 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 symbol=symbol,
                 direction=direction,
                 open_positions=[],
-                max_usd_exposure=int(getattr(self, "correlation_limit", 3) or 3),
-                settings=self.settings if isinstance(self.settings, dict) else None,
+                max_usd_exposure=int(getattr(host, "correlation_limit", 3) or 3),
+                settings=settings or None,
             )
             if not ok_conc:
                 return False, conc_reason
             return True, "no existing positions"
 
-        risk_cfg = self.settings.get("trading", {}).get("risk", {}) if isinstance(self.settings, dict) else {}
+        risk_cfg = settings.get("trading", {}).get("risk", {})
         base_risk_pct = max(
             0.5,
             float(
                 risk_cfg.get("risk_percent_per_trade")
                 or risk_cfg.get("max_risk_per_trade_percent")
-                or getattr(self, "max_risk_pct", 1.5)
+                or getattr(host, "max_risk_pct", 1.5)
                 or 1.5
             ),
         )
         eff_eq = float(account_equity) if (account_equity is not None and account_equity > 0) else 0.0
         max_lot = float(risk_cfg.get("max_lot_per_symbol", 1.0) or 1.0)
 
-        def _finite_pos_float(val: Any) -> float | None:
-            if isinstance(val, bool) or not isinstance(val, (int, float, Decimal)):
-                return None
-            f_val = float(val)
-            return f_val if (math.isfinite(f_val) and f_val > 0.0) else None
-
-        def _risk_unit_for_pos(
-            sym_s: str, vol_val: float, raw_pos: Any | None = None, sz: SizingResult | None = None
-        ) -> float:
-            if sz is not None:
-                sz_rpct = _finite_pos_float(getattr(sz, "risk_percent", None))
-                if sz_rpct is not None:
-                    return max(0.05, sz_rpct / base_risk_pct)
-                sz_rusd = _finite_pos_float(getattr(sz, "risk_amount_usd", None))
-                if sz_rusd is not None and eff_eq > 0:
-                    return max(0.05, (sz_rusd / eff_eq * 100.0) / base_risk_pct)
-            if raw_pos is not None:
-                p_rpct = _finite_pos_float(
-                    getattr(raw_pos, "initial_risk_pct", None)
-                    or getattr(raw_pos, "risk_pct", None)
-                    or (raw_pos.get("risk_pct") if isinstance(raw_pos, dict) else None)
-                )
-                if p_rpct is not None:
-                    return max(0.05, p_rpct / base_risk_pct)
-                p_rusd = _finite_pos_float(
-                    getattr(raw_pos, "risk_amount_usd", None)
-                    or (raw_pos.get("risk_amount_usd") if isinstance(raw_pos, dict) else None)
-                )
-                if p_rusd is not None and eff_eq > 0:
-                    return max(0.05, (p_rusd / eff_eq * 100.0) / base_risk_pct)
-            if is_equity_cfd_symbol(sym_s):
-                # Normalized equity CFD fallback so raw equity contract shares do not inflate as FX standard lots
-                return max(0.05, min(1.0, vol_val / 25.0))
-            return vol_val / max(max_lot, 0.01)
-
-        def _extract_open_lot(p: Any) -> float | None:
-            for attr in ("volume", "lot_size", "requested_lot", "executed_lots"):
-                raw = p.get(attr) if isinstance(p, dict) else getattr(p, attr, None)
-                v = _finite_pos_float(raw)
-                if v is not None:
-                    return v
-            return None
-
-        def _risk_unit_from_position(sym_s: str, raw_pos: Any) -> float | None:
-            p_rpct = _finite_pos_float(
-                getattr(raw_pos, "initial_risk_pct", None)
-                or getattr(raw_pos, "risk_pct", None)
-                or (raw_pos.get("risk_pct") if isinstance(raw_pos, dict) else None)
-            )
-            if p_rpct is not None:
-                return max(0.05, p_rpct / base_risk_pct)
-            p_rusd = _finite_pos_float(
-                getattr(raw_pos, "risk_amount_usd", None)
-                or (raw_pos.get("risk_amount_usd") if isinstance(raw_pos, dict) else None)
-            )
-            if p_rusd is not None and eff_eq > 0:
-                return max(0.05, (p_rusd / eff_eq * 100.0) / base_risk_pct)
-            p_vol = _extract_open_lot(raw_pos)
-            if p_vol is None:
-                return None
-            return _risk_unit_for_pos(sym_s, p_vol, raw_pos=raw_pos)
-
-        # Evaluate portfolio heat using DynamicCorrelationMatrix weighted by risk units
         pos_list = []
         pos_units: list[tuple[str, float, str]] = []
         for pos in open_positions:
             p_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
             if not p_sym:
                 continue
-            r_unit = _risk_unit_from_position(str(p_sym), pos)
+            r_unit = compute_risk_unit_from_open_position(
+                str(p_sym), pos, base_risk_pct=base_risk_pct, max_lot=max_lot, eff_eq=eff_eq
+            )
             if r_unit is None:
                 return (
                     False,
@@ -488,15 +398,20 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             cand_v_f = float(volume)
             if not math.isfinite(cand_v_f) or cand_v_f <= 0:
                 return False, f"Correlation exposure unverifiable: invalid candidate volume {volume!r} (fail-closed)"
-            cand_risk_unit = _risk_unit_for_pos(symbol, cand_v_f, sz=sizing)
+            cand_risk_unit = compute_risk_unit_for_position(
+                symbol, cand_v_f, base_risk_pct=base_risk_pct, max_lot=max_lot, eff_eq=eff_eq, sz=sizing
+            )
         elif sizing is not None:
             cand_v_f = float(sizing.recommended_lots)
             if not math.isfinite(cand_v_f) or cand_v_f <= 0:
                 return False, f"Correlation exposure unverifiable: invalid sizing lots {cand_v_f!r} (fail-closed)"
-            cand_risk_unit = _risk_unit_for_pos(symbol, cand_v_f, sz=sizing)
+            cand_risk_unit = compute_risk_unit_for_position(
+                symbol, cand_v_f, base_risk_pct=base_risk_pct, max_lot=max_lot, eff_eq=eff_eq, sz=sizing
+            )
         else:
-            cand_risk_unit = 1.0  # Normalized 1R unit when correlation check invoked standalone without sizing
-        corr_limit_val = float(getattr(self, "correlation_limit", 3) or 3)
+            cand_risk_unit = 1.0
+
+        corr_limit_val = float(getattr(host, "correlation_limit", 3) or 3)
         has_slot_decay_eq = is_equity_cfd_symbol(symbol) and bool(risk_cfg.get("slot_decay_weights"))
         eff_corr_limit = (
             max(corr_limit_val, float(risk_cfg.get("max_portfolio_heat_pct", corr_limit_val)))
@@ -504,18 +419,15 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             else corr_limit_val
         )
 
-        if pos_list and hasattr(self, "dynamic_correlation_matrix"):
+        dyn_matrix = getattr(host, "dynamic_correlation_matrix", None)
+        if pos_list and dyn_matrix is not None:
             try:
-                candidate_pos = {
-                    "symbol": symbol,
-                    "direction": direction,
-                    "volume": cand_risk_unit,
-                }
+                candidate_pos = {"symbol": symbol, "direction": direction, "volume": cand_risk_unit}
                 all_positions = pos_list + [candidate_pos]
-                symbols = list(set([p["symbol"] for p in all_positions]))
-                corr_matrix = await self.dynamic_correlation_matrix.get_matrix(session, symbols, as_of=as_of)
+                symbols = list(set(p["symbol"] for p in all_positions))
+                corr_matrix = await dyn_matrix.get_matrix(session, symbols, as_of=as_of)
                 if corr_matrix:
-                    heat = self.dynamic_correlation_matrix.calculate_portfolio_heat(all_positions, corr_matrix)
+                    heat = dyn_matrix.calculate_portfolio_heat(all_positions, corr_matrix)
                     if heat.get("portfolio_heat", 0.0) > eff_corr_limit:
                         return False, (
                             f"Correlated exposure limit exceeded: calculated portfolio heat {heat['portfolio_heat']:.2f} "
@@ -529,18 +441,18 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             except Exception as exc:
                 logger.debug(f"DynamicCorrelationMatrix evaluation fallback: {exc}")
 
-        correlated_exposure = max(cand_risk_unit, 0.1)  # Normalized base exposure for the new trade
+        correlated_exposure = max(cand_risk_unit, 0.1)
+        corr_host = host if (host is not self and isinstance(host, _DynamicCorrHost)) else None
 
         for pos_sym_s, pos_unit, pos_dir in pos_units:
-            # Dynamic correlation calculation and std_dev
-            corr, std_dev = await self._get_dynamic_correlation(session, symbol, pos_sym_s, as_of=as_of)
+            if corr_host is not None:
+                corr, std_dev = await corr_host._get_dynamic_correlation(session, symbol, pos_sym_s, as_of=as_of)
+            else:
+                corr, std_dev = await self.get_dynamic_correlation(session, symbol, pos_sym_s, as_of=as_of)
 
             if corr != 0.0 and abs(corr) > 0.7:
-                # Volatility-adjusted exposure: Aset dengan volatilitas rendah memiliki penalty lebih kecil
                 volatility_multiplier = max(std_dev * 100, 0.1)
-
                 normalized_exposure = pos_unit * volatility_multiplier
-
                 same_dir = direction.strip().lower() == pos_dir.strip().lower()
                 actual_direction_factor = 1 if (corr > 0 and same_dir) or (corr < 0 and not same_dir) else -0.5
                 correlated_exposure += abs(corr) * normalized_exposure * max(0, actual_direction_factor)
@@ -556,14 +468,14 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             direction=direction,
             open_positions=open_positions,
             max_usd_exposure=int(corr_limit_val),
-            settings=self.settings,
+            settings=settings,
         )
         if not conc_ok:
             return False, conc_reason
 
         return True, f"correlation_ok (exposure={correlated_exposure:.2f}/{eff_corr_limit})"
 
-    async def _check_correlation(
+    async def check_correlation(
         self,
         session: Any,
         symbol: str,
@@ -588,7 +500,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             account_equity=account_equity,
         )
 
-    async def _get_dynamic_correlation(
+    async def get_dynamic_correlation(
         self, session: Any, symbol1: str, symbol2: str, as_of: datetime | None = None
     ) -> tuple[float, float]:
         """Hitung korelasi harian secara dinamis berdasar PriceOHLCV, return (corr, std_dev2)."""
@@ -630,7 +542,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         return float(corr), float(std2)
 
-    async def _check_total_portfolio_heat(
+    async def check_total_portfolio_heat(
         self,
         session: Any,
         proposed_sizing: SizingResult,
@@ -638,7 +550,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         simulated_positions: list | None = None,
         is_paper: bool | None = None,
     ) -> tuple[bool, str]:
-        heat_cfg = self.settings.get("trading", {}).get("risk", {})
+        heat_cfg = self._host_settings().get("trading", {}).get("risk", {})
         max_heat_pct = float(heat_cfg.get("max_portfolio_heat_pct", 4.0))
         eff_equity = equity if (equity is not None and equity > 0) else self._resolve_paper_initial_balance()
 
@@ -651,87 +563,30 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             is_paper_mode = self._resolve_is_paper(is_paper)
             open_positions = await repo.get_open_positions_detailed(is_paper=is_paper_mode, session=session)
 
+        sizer = self._get_sizer()
+
+        async def _resolve_spec(sym: str) -> Any:
+            try:
+                return await sizer._get_instrument_spec_dynamic(session, sym)
+            except Exception:
+                return sizer._get_instrument_spec(sym)
+
         current_heat_usd = 0.0
-        position_details = []
+        position_details: list[str] = []
+        default_risk_pct = float(heat_cfg.get("risk_percent_per_trade", 1.5))
 
         for pos in open_positions:
-            pos_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
-            if not pos_sym:
-                continue
-            pos_entry = getattr(pos, "entry_price", None) or (pos.get("entry_price") if isinstance(pos, dict) else None)
-            pos_sl = (
-                getattr(pos, "sl", None)
-                or getattr(pos, "stop_loss", None)
-                or (pos.get("sl") or pos.get("stop_loss") if isinstance(pos, dict) else None)
+            ok_pos, heat_usd, detail = await compute_open_position_heat_usd(
+                pos,
+                eff_equity=eff_equity,
+                default_risk_pct=default_risk_pct,
+                spec_resolver=_resolve_spec,
             )
-            pos_vol: Any = None
-            for attr in ("volume", "lot_size", "requested_lot", "executed_lots"):
-                cand = pos.get(attr) if isinstance(pos, dict) else getattr(pos, attr, None)
-                if cand is not None and not isinstance(cand, bool):
-                    pos_vol = cand
-                    break
-            pos_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "buy")
-            pos_dir_norm = str(pos_dir).strip().lower()
-
-            if pos_entry is None or pos_vol is None:
-                return False, (
-                    f"Portfolio heat unverifiable: open position {pos_sym} missing entry_price or volume (fail-closed)"
-                )
-            try:
-                pos_entry_f = float(pos_entry)
-                pos_vol_f = float(pos_vol)
-            except TypeError, ValueError:
-                pos_entry_f, pos_vol_f = 0.0, 0.0
-            if not math.isfinite(pos_entry_f) or pos_entry_f <= 0 or not math.isfinite(pos_vol_f) or pos_vol_f <= 0:
-                return False, (
-                    f"Portfolio heat unverifiable: open position {pos_sym} has non-finite/non-positive "
-                    f"entry_price={pos_entry!r} or volume={pos_vol!r} (fail-closed)"
-                )
-
-            pos_sym_str = str(pos_sym)
-
-            # Hitung risiko aktual posisi terbuka
-            if pos_sl and math.isfinite(float(pos_sl)) and float(pos_sl) > 0:
-                d_entry = Decimal(str(pos_entry))
-                d_sl = Decimal(str(pos_sl))
-                d_sl_distance = abs(d_entry - d_sl)
-
-                # Check breakeven (SL past/at entry)
-                if pos_dir_norm == "buy" and float(pos_sl) >= pos_entry_f:
-                    heat_this_position = 0.0
-                    position_details.append(f"{pos_sym_str}: $0 (breakeven)")
-                elif pos_dir_norm == "sell" and float(pos_sl) <= pos_entry_f:
-                    heat_this_position = 0.0
-                    position_details.append(f"{pos_sym_str}: $0 (breakeven)")
-                else:
-                    sizer = self._get_sizer()
-                    try:
-                        spec = await sizer._get_instrument_spec_dynamic(session, pos_sym_str)
-                    except Exception:
-                        spec = sizer._get_instrument_spec(pos_sym_str)
-
-                    if spec and spec.pip_size > 0 and spec.pip_value_per_lot > 0:
-                        d_pip_size = Decimal(str(spec.pip_size))
-                        d_pip_val = Decimal(str(spec.pip_value_per_lot))
-                        d_pos_vol = Decimal(str(pos_vol))
-                        d_sl_distance_pips = d_sl_distance / d_pip_size
-                        # Actual risk = SL_pips * pip_value * lots using Decimal
-                        d_heat = d_sl_distance_pips * d_pip_val * d_pos_vol
-                        heat_this_position = float(d_heat)
-                        # No artificial risk capping: true portfolio heat must reflect exact SL risk
-                        position_details.append(f"{pos_sym}: ~${heat_this_position:.2f} (actual SL risk)")
-                    else:
-                        # Fallback to default estimate
-                        heat_this_position = eff_equity * (float(heat_cfg.get("risk_percent_per_trade", 1.5)) / 100.0)
-                        position_details.append(f"{pos_sym}: ~${heat_this_position:.2f} (estimated)")
-            else:
-                # Fail-Closed on Naked SL: an open position without SL represents unbounded ruin risk
-                return False, (
-                    f"Portfolio heat rejected: open position {pos_sym_str} has no stop loss "
-                    f"(unbounded ruin risk, fail-closed)"
-                )
-
-            current_heat_usd += heat_this_position
+            if not ok_pos:
+                return False, detail
+            current_heat_usd += heat_usd
+            if detail:
+                position_details.append(detail)
 
         proposed_heat_usd = proposed_sizing.risk_amount_usd
         if proposed_heat_usd is None or not math.isfinite(float(proposed_heat_usd)) or float(proposed_heat_usd) < 0:
@@ -754,7 +609,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         return True, f"portfolio_heat={total_heat_pct:.1f}%/{max_heat_pct}%"
 
-    async def _check_copula_tail_risk(
+    async def check_copula_tail_risk(
         self,
         session: Any,
         symbol: str,
@@ -763,11 +618,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         is_backtest: bool = False,
         is_paper: bool | None = None,
     ) -> tuple[bool, str]:
-        """
-        Subsystem 5: Copula Tail Risk Haircut & Gate.
-        Inspects Clayton (lower tail) dependency against existing open positions.
-        If tail risk lambda > 0.40, enforces caution or rejection to protect against market crash contagion.
-        """
+        """Subsystem 5: Copula Tail Risk Haircut & Gate."""
         try:
             repo = self._resolve_risk_provider(session)
             if simulated_positions is not None:
@@ -825,7 +676,6 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 if len(o_rows) < 30:
                     continue
 
-                # Inner join on synchronized timestamps to eliminate weekend/holiday shifts
                 common_ts = sorted(set(c_dict.keys()).intersection({r[0] for r in o_rows}))
                 if len(common_ts) < 30:
                     continue
@@ -852,5 +702,16 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         return True, "Copula tail risk within institutional limits"
 
+    # Backward-compatible aliases (until R5.4)
+    _check_strategy_factor_exposure = check_strategy_factor_exposure
+    _check_weekly_drawdown = check_weekly_drawdown
+    _check_daily_drawdown = check_daily_drawdown
+    _check_correlation = check_correlation
+    _get_dynamic_correlation = get_dynamic_correlation
+    _check_total_portfolio_heat = check_total_portfolio_heat
+    _check_copula_tail_risk = check_copula_tail_risk
 
-__all__ = ["RiskPortfolioChecksMixin"]
+
+RiskPortfolioChecksMixin = RiskPortfolioChecks
+
+__all__ = ["RiskPortfolioChecks", "RiskPortfolioChecksMixin"]

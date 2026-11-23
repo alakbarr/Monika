@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from monika.application.agent.harness.tool_repair import repair_tool_name
 
@@ -279,6 +279,104 @@ class ResponseNormalizer:
             thinking_tokens,
             cached_tokens,
         )
+
+    @staticmethod
+    def normalize_response_content(
+        harness: Any,
+        response: Any,
+        *,
+        str_attr_fn: Optional[Callable[..., str]] = None,
+    ) -> Tuple[List[Dict[str, Any]], Optional[str], Optional[str], int, int, int, int]:
+        """Legacy AgentHarness adapter returning (blocks, stop_reason, reasoning, in_tok, out_tok, c_tok, th_tok)."""
+        from monika.application.agent.scratchpad_guard import close_dangling_scratchpad
+
+        def _get_str(client: Any, *names: str, default: str = "") -> str:
+            if str_attr_fn is not None:
+                return str_attr_fn(client, *names, default=default)
+            if client is None:
+                return default
+            for nm in names:
+                val = getattr(client, nm, None)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+            return default
+
+        try:
+            tool_calls, final_text, stop_reason, in_tok, out_tok, think_tok, cached_tok = (
+                harness._normalize_llm_response(response)
+            )
+        except ValueError as err:
+            if "choices" in str(err).lower():
+                prov = _get_str(harness.llm_client, "provider_name", "provider", default="unknown")
+                mdl = _get_str(harness.llm_client, "model", "model_name", default="unknown")
+                harness.empty_response_guard.record_empty_response(prov, mdl, "empty_choices")
+            raise
+
+        reasoning: Optional[str] = None
+        extra_meta: Dict[str, Any] = {}
+        choices = getattr(response, "choices", None)
+        if isinstance(choices, (list, tuple)) and choices:
+            msg_obj = getattr(choices[0], "message", None)
+            if msg_obj is not None:
+                rc = getattr(msg_obj, "reasoning_content", None)
+                if isinstance(rc, str) and rc.strip():
+                    reasoning = rc.strip()
+                tsig = getattr(msg_obj, "thought_signature", None)
+                if tsig is not None:
+                    extra_meta["thought_signature"] = tsig
+                rdet = getattr(msg_obj, "reasoning_details", None)
+                if rdet is not None:
+                    extra_meta["reasoning_details"] = rdet
+                mextra = getattr(msg_obj, "model_extra", None)
+                if isinstance(mextra, dict) and "extra_content" in mextra:
+                    extra_meta["extra_content"] = mextra["extra_content"]
+        harness._last_normalized_extra = extra_meta
+
+        if reasoning is None and final_text and ("<think>" in final_text or "<scratchpad>" in final_text):
+            closed = close_dangling_scratchpad(final_text)
+            m = re.search(r"<(?:think|scratchpad)>(.*?)</(?:think|scratchpad)>", closed, re.DOTALL)
+            if m:
+                reasoning = m.group(1).strip()
+
+        blocks: List[Dict[str, Any]] = []
+        raw_content = getattr(response, "content", None)
+        if isinstance(raw_content, list):
+            for b in raw_content:
+                b_type = b.get("type") if isinstance(b, dict) else getattr(b, "type", None)
+                if b_type == "thinking":
+                    blocks.append(
+                        {
+                            "type": "thinking",
+                            "thinking": b.get("thinking", "") if isinstance(b, dict) else getattr(b, "thinking", ""),
+                            "signature": b.get("signature") if isinstance(b, dict) else getattr(b, "signature", None),
+                        }
+                    )
+                elif b_type == "redacted_thinking":
+                    blocks.append(
+                        {
+                            "type": "redacted_thinking",
+                            "data": b.get("data", "") if isinstance(b, dict) else getattr(b, "data", ""),
+                        }
+                    )
+                elif b_type == "text":
+                    txt_val = b.get("text", "") if isinstance(b, dict) else getattr(b, "text", "")
+                    if txt_val:
+                        blocks.append({"type": "text", "text": txt_val})
+                elif b_type in ("tool_use", "tool_call"):
+                    blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": b.get("id", "") if isinstance(b, dict) else getattr(b, "id", ""),
+                            "name": b.get("name", "") if isinstance(b, dict) else getattr(b, "name", ""),
+                            "input": b.get("input", {}) if isinstance(b, dict) else getattr(b, "input", {}),
+                        }
+                    )
+        else:
+            if final_text:
+                blocks.append({"type": "text", "text": final_text})
+            for tc in tool_calls:
+                blocks.append({"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc.get("input", {})})
+        return (blocks, stop_reason, reasoning, in_tok, out_tok, cached_tok, think_tok)
 
 
 __all__ = ["ResponseNormalizer"]

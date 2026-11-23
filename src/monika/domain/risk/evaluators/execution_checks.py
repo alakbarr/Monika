@@ -11,17 +11,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from datetime import datetime, timedelta, timezone, UTC
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from datetime import datetime, timedelta, UTC
+from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import (
-    AI_DISCRETIONARY_SLOT,
     find_conflicting_exposure_row,
     resolve_effective_strategy_slot,
 )
-from monika.domain.entities.order_status import OrderStatus
-from monika.domain.risk.evaluators.base import _RiskGateMixinBase, get_trading_day_start
+from monika.domain.risk.evaluators.base import RiskEvaluatorBase, get_trading_day_start
 from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)
@@ -38,10 +36,10 @@ DEFAULT_SYMBOL_MAX_SPREAD_POINTS: dict[str, float] = {
 }
 
 
-class RiskExecutionChecksMixin(_RiskGateMixinBase):
-    """Execution, order size, spread, duplicate, and loss streak validation mixin."""
+class RiskExecutionChecks(RiskEvaluatorBase):
+    """Execution, order size, spread, duplicate, and loss streak validation evaluator."""
 
-    async def _check_consecutive_losses(
+    async def check_consecutive_losses(
         self,
         session: Any,
         symbol: str,
@@ -54,13 +52,14 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if is_backtest:
             return (True, "consecutive_losses_backtest_ok")
 
-        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings.get("trading"), dict) else {}
+        settings = self._host_settings()
+        trading_cfg = settings.get("trading", {}) if isinstance(settings.get("trading"), dict) else {}
         auto_execute = trading_cfg.get("auto_execute", False)
         paper_raw = trading_cfg.get("paper_trading", {})
         if isinstance(paper_raw, dict):
             paper_cfg = paper_raw
-        elif isinstance(self.settings.get("paper_trading"), dict):
-            paper_cfg = self.settings["paper_trading"]
+        elif isinstance(settings.get("paper_trading"), dict):
+            paper_cfg = settings["paper_trading"]
         elif isinstance(paper_raw, bool):
             paper_cfg = {"enabled": paper_raw}
         else:
@@ -87,7 +86,6 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             or 0
         )
 
-        # Jika mode paper trading (auto_execute=False atau is_paper)
         if not auto_execute or is_paper:
             if streak_policy == "disabled":
                 return (True, f"consecutive_losses_paper_disabled(streak={consecutive_losses})")
@@ -119,13 +117,14 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                     f"trading halted on {symbol}",
                 )
 
-        # Mode strict / Live Trading:
         from monika.domain.ports import get_default_suspended_symbols_provider
 
         provider_factory = get_default_suspended_symbols_provider()
         if provider_factory is not None:
             try:
-                suspended = await provider_factory(self.settings).get_suspended_symbols(session)
+                suspended = await provider_factory(getattr(self._host(), "settings", None)).get_suspended_symbols(
+                    session
+                )
             except Exception as e:
                 logger.error("Failed to fetch suspended symbols for %s; failing closed: %s", symbol, e)
                 return (False, f"Fail-Closed: Unable to verify suspension status for {symbol} due to tracker error")
@@ -143,7 +142,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
 
         return (True, f"consecutive_losses={consecutive_losses}/{max_consecutive}")
 
-    async def _check_not_paused(self, session: Any, is_backtest: bool = False) -> tuple[bool, str]:
+    async def check_not_paused(self, session: Any, is_backtest: bool = False) -> tuple[bool, str]:
         """Read-only check verifying trading is not manually paused or killed (queues expired unpause)."""
         if is_backtest:
             return (True, "ok")
@@ -152,7 +151,8 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if repo is None:
             return False, "Trading pause status unverifiable: RiskDataProvider unavailable (fail-closed)"
 
-        today_start = get_trading_day_start(self.settings)
+        host = self._host()
+        today_start = get_trading_day_start(self._host_settings())
         status_data = await repo.get_pause_and_kill_status(today_start=today_start, session=session)
         clear_manual_cfg = False
         for cfg in status_data.get("pause_configs") or []:
@@ -175,7 +175,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if isinstance(state, dict) and state.get("trading_paused"):
             unpause_time = state.get("unpause_at")
             if isinstance(unpause_time, datetime) and clock.now() >= unpause_time:
-                self._pending_auto_unpause = {
+                host._pending_auto_unpause = {
                     "risk_state_id": state.get("id"),
                     "clear_manual_pause_cfg": True,
                 }
@@ -184,13 +184,13 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             return False, f"Trading is manually paused: {state.get('reason') or 'no reason given'}"
 
         if clear_manual_cfg:
-            self._pending_auto_unpause = {
+            host._pending_auto_unpause = {
                 "risk_state_id": None,
                 "clear_manual_pause_cfg": True,
             }
         return True, "ok"
 
-    async def _check_daily_trade_count(
+    async def check_daily_trade_count(
         self,
         session: Any,
         is_backtest: bool = False,
@@ -199,7 +199,8 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         """Hard limit: max N trades per day regardless of other conditions"""
         if is_backtest:
             return (True, "daily_trades_backtest_ok")
-        today_start = get_trading_day_start(self.settings)
+        settings = self._host_settings()
+        today_start = get_trading_day_start(settings)
         today_end = today_start + timedelta(days=1)
 
         repo = self._resolve_risk_provider(session)
@@ -212,13 +213,11 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             session=session,
         )
 
-        # Pisahkan live vs paper (DB-14)
         is_paper = self._resolve_is_paper(is_paper)
-
         today_trades = paper_today if is_paper else live_today
         trade_label = "paper" if is_paper else "live"
 
-        max_daily_trades = self.settings.get("trading", {}).get("risk", {}).get("max_daily_trades", 3)
+        max_daily_trades = settings.get("trading", {}).get("risk", {}).get("max_daily_trades", 3)
         logger.debug(
             f"Daily trade count ({trade_label}): live_positions_today={live_today}, "
             f"paper_trades_today={paper_today}, effective_count={today_trades}/{max_daily_trades}"
@@ -231,7 +230,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             )
         return (True, f"daily_{trade_label}_trades={today_trades}/{max_daily_trades}")
 
-    async def _check_sizing_valid(self, sizing: SizingResult) -> tuple[bool, str]:
+    async def check_sizing_valid(self, sizing: SizingResult) -> tuple[bool, str]:
         """Validasi bahwa position sizing sebelumnya (engine) telah sukses."""
         if not sizing or not getattr(sizing, "is_valid", False):
             reasons = "; ".join(getattr(sizing, "rejection_reasons", [])) if sizing else "Missing sizing"
@@ -245,7 +244,6 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if not math.isfinite(sizing.entry_price) or not math.isfinite(sizing.stop_loss):
             return False, "Entry price or stop loss is non-finite"
 
-        # Financial Fortress: Strict Geometric Level Invariants
         dir_clean = str(sizing.direction).lower().strip()
         if dir_clean == "buy":
             if sizing.stop_loss >= sizing.entry_price:
@@ -266,7 +264,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
 
         return True, "ok"
 
-    async def _check_lot_size(self, sizing: SizingResult) -> tuple[bool, str]:
+    async def check_lot_size(self, sizing: SizingResult) -> tuple[bool, str]:
         """Validasi bahwa ukuran lot berada dalam batas aman."""
         if (
             sizing.recommended_lots is None
@@ -275,8 +273,6 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         ):
             return False, "Lot size is non-finite, zero, or negative"
 
-        # Check against max_lot from instrument spec
-        # Use 100.0 default ceiling; expand up to spec.max_lot for US Equity CFDs (contract_size=100)
         ABSOLUTE_MAX_LOTS = 100.0
         try:
             from monika.domain.market.instrument_identity import is_equity_cfd_symbol
@@ -293,14 +289,13 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if sizing.recommended_lots > ABSOLUTE_MAX_LOTS:
             return False, f"Lot size {sizing.recommended_lots} exceeds absolute maximum {ABSOLUTE_MAX_LOTS}"
 
-        # Check minimum lot
         ABSOLUTE_MIN_LOTS = 0.001
         if sizing.recommended_lots < ABSOLUTE_MIN_LOTS:
             return False, f"Lot size {sizing.recommended_lots} is below minimum tradeable {ABSOLUTE_MIN_LOTS}"
 
         return True, f"lot_size={sizing.recommended_lots} (valid)"
 
-    async def _check_min_rr_ratio(self, sizing: SizingResult) -> tuple[bool, str]:
+    async def check_min_rr_ratio(self, sizing: SizingResult) -> tuple[bool, str]:
         """Validasi bahwa Risk-to-Reward ratio proposal memenuhi batas minimum (FR-4.1)."""
         rr = getattr(sizing, "rr_ratio", None)
         if rr is None or not math.isfinite(rr) or rr <= 0:
@@ -308,24 +303,26 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 False,
                 "Risk-to-reward ratio missing, non-finite, or non-positive; rejected by FR-4.1 fail-closed protection",
             )
-        min_rr = float(self.settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5))
+        min_rr = float(self._host_settings().get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5))
         if rr < min_rr:
             return False, f"Risk-to-reward ratio {rr:.2f} is below minimum requirement {min_rr:.2f}"
         return True, f"rr_ratio={rr:.2f} >= {min_rr:.2f} (valid)"
 
-    async def _check_max_spread(
+    async def check_max_spread(
         self, session: Any, symbol: str, is_backtest: bool = False, is_paper: bool | None = None
     ) -> tuple[bool, str]:
         """Validasi batas spread pasar tidak sedang melebar (FR-4.1)."""
         if is_backtest:
             return True, "backtest_spread_ok"
         effective_paper = self._resolve_is_paper(is_paper)
+        host = self._host()
+        settings = self._host_settings()
         try:
-            client: Any = getattr(self, "_mt5", None)
+            client: Any = getattr(host, "_mt5", None)
             if client is None:
                 from monika.domain.ports import get_default_broker_client
 
-                client = get_default_broker_client(self.settings)
+                client = get_default_broker_client(getattr(host, "settings", None))
             if client is None:
                 if effective_paper:
                     return True, "no_client_spread_skipped"
@@ -392,7 +389,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             from monika.domain.market.instrument_identity import canonical_symbol
 
             sym_canon = canonical_symbol(symbol)
-            max_spread_cfg = self.settings.get("trading", {}).get("risk", {}).get("max_spread_points") or {}
+            max_spread_cfg = settings.get("trading", {}).get("risk", {}).get("max_spread_points") or {}
             default_spread = DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(
                 sym_canon, DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(symbol, max_spread_cfg.get("default", 100.0))
             )
@@ -405,18 +402,19 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             logger.warning(f"Spread check error (fail-closed): {e}")
             return False, f"spread_check_error: {e}"
 
-    async def _check_max_positions(
+    async def check_max_positions(
         self,
         session: Any,
         simulated_positions: list | None = None,
         is_paper: bool | None = None,
     ) -> tuple[bool, str]:
         """Pastikan batas maksimal posisi terbuka (concurrent) belum terlewati."""
+        max_concurrent = int(getattr(self._host(), "max_concurrent", 5))
         if simulated_positions is not None:
             count = len(simulated_positions)
-            if count >= self.max_concurrent:
-                return False, f"Max concurrent positions reached (simulated): {count}/{self.max_concurrent}"
-            return True, f"open_positions={count}/{self.max_concurrent}"
+            if count >= max_concurrent:
+                return False, f"Max concurrent positions reached (simulated): {count}/{max_concurrent}"
+            return True, f"open_positions={count}/{max_concurrent}"
 
         repo = self._resolve_risk_provider(session)
         if repo is None:
@@ -432,14 +430,14 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         pending_count = int(snap.get("pending_count") or 0)
         total_exposure = count + pending_count
 
-        if total_exposure >= self.max_concurrent:
+        if total_exposure >= max_concurrent:
             return False, (
-                f"Max concurrent exposure reached: {total_exposure}/{self.max_concurrent} "
+                f"Max concurrent exposure reached: {total_exposure}/{max_concurrent} "
                 f"(open={count}, pending={pending_count})"
             )
-        return True, f"open_positions={count}, pending={pending_count}, total={total_exposure}/{self.max_concurrent}"
+        return True, f"open_positions={count}, pending={pending_count}, total={total_exposure}/{max_concurrent}"
 
-    async def _check_no_duplicate(
+    async def check_no_duplicate(
         self,
         session: Any,
         symbol: str,
@@ -496,7 +494,6 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             session=session,
         )
 
-        # Check pending/in-flight orders scoped by is_paper and canonical slot (+ opposite direction if netting)
         pending_order = find_conflicting_exposure_row(
             snap.get("pending_rows") or [],
             req_slot=req_slot,
@@ -551,7 +548,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             return False, f"Already have an open position for {symbol} (id={existing})"
         return True, "no duplicate"
 
-    async def _check_post_loss_cooldown(
+    async def check_post_loss_cooldown(
         self,
         session: Any,
         symbol: str,
@@ -563,7 +560,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         """Blokir re-entry pada simbol yang sama selama N jam jika baru saja terkena Stop Loss (isolated is_paper/strategy)."""
         if is_backtest:
             return True, "cooldown_backtest_ok"
-        cooldown_hours = self.settings.get("trading", {}).get("risk", {}).get("post_sl_cooldown_hours", 6)
+        cooldown_hours = self._host_settings().get("trading", {}).get("risk", {}).get("post_sl_cooldown_hours", 6)
         if cooldown_hours <= 0:
             return True, "cooldown disabled"
 
@@ -593,5 +590,23 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
 
         return True, "no recent SL hits"
 
+    # Backward-compatible aliases (until R5.4)
+    _check_consecutive_losses = check_consecutive_losses
+    _check_not_paused = check_not_paused
+    _check_daily_trade_count = check_daily_trade_count
+    _check_sizing_valid = check_sizing_valid
+    _check_lot_size = check_lot_size
+    _check_min_rr_ratio = check_min_rr_ratio
+    _check_max_spread = check_max_spread
+    _check_max_positions = check_max_positions
+    _check_no_duplicate = check_no_duplicate
+    _check_post_loss_cooldown = check_post_loss_cooldown
 
-__all__ = ["RiskExecutionChecksMixin"]
+
+RiskExecutionChecksMixin = RiskExecutionChecks
+
+__all__ = [
+    "DEFAULT_SYMBOL_MAX_SPREAD_POINTS",
+    "RiskExecutionChecks",
+    "RiskExecutionChecksMixin",
+]
