@@ -8,8 +8,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import default_tool_registry
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
@@ -30,7 +28,7 @@ class McpBridgeHandler(ToolHandler):
     async def execute(
         self,
         args: Dict[str, Any],
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         executor: Optional[Any] = None,
         **kwargs: Any,
     ) -> Any:

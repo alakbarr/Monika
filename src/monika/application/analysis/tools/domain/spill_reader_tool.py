@@ -11,15 +11,19 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
-from monika.infrastructure.database.models import ContextSpillBlob
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.SpillReader")
+
+
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
 
 class RetrieveSpilledContextInput(BaseModel):
@@ -99,7 +103,7 @@ class RetrieveSpilledContextInput(BaseModel):
 
 
 async def handle_retrieve_spilled_context(
-    args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs: Any
+    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs: Any
 ) -> Dict[str, Any]:
     """
     Retrieves spilled content from PostgreSQL or disk spill caches.
@@ -139,9 +143,7 @@ async def handle_retrieve_spilled_context(
     effective_session = session or getattr(executor, "session", None)
     if effective_session is not None:
         try:
-            stmt = select(ContextSpillBlob.payload_text).where(ContextSpillBlob.blob_id == clean_id)
-            res = await effective_session.execute(stmt)
-            content = res.scalar_one_or_none()
+            content = await _store().get_spilled_blob_payload(tx=effective_session, blob_id=clean_id)
             if content is not None:
                 source = "postgres"
         except Exception as db_err:
@@ -292,9 +294,7 @@ class RetrieveSpilledContextHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_retrieve_spilled_context(args, session=session, executor=executor, **kwargs)
 
 

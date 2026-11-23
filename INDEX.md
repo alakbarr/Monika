@@ -1878,7 +1878,9 @@
 - **Classes**:
   - `class RegistryError(KeyError)`: Raised when factor registration, compilation, or execution violates invariants.
   - `class FactorRegistry`: Thread-safe central registry and execution engine for quantitative alpha factors.
-    - `ensure_zoo_loaded() -> None` - *Lazily populate the manifest from domain factor sources if not already hydrated.*
+    - `configure_catalog_port(port: Optional[AlphaCatalogPort]) -> None` - *Inject the infrastructure AlphaCatalogPort used for factor discovery & loading.*
+    - `get_catalog_port() -> AlphaCatalogPort` - *Return the injected AlphaCatalogPort or fail closed if not bootstrapped.*
+    - `ensure_zoo_loaded() -> None` - *Lazily populate the manifest via AlphaCatalogPort if not already hydrated.*
     - `hydrate_from_catalog(catalog: Dict[str, Any]) -> int` - *Hydrate lazy manifest from an externally loaded JSON catalog mapping (injected from Infrastructure).*
     - `register(meta: AlphaMeta) -> Callable[[FactorCallable], FactorCallable]` - *Decorator to register a factor calculation function with its AlphaMeta.*
     - `register_manual(name: str, fn: FactorCallable, meta: AlphaMeta) -> None` - *Explicitly register a factor callable and its metadata.*
@@ -1889,7 +1891,8 @@
     - `compute_all(df: pd.DataFrame, category: Optional[str], strict_masking: bool) -> pd.DataFrame` - *Compute registered factors into a wide DataFrame with shared panel allocation.*
     - `load_zoo_factors(factors_dir: Optional[Path | str]) -> int` - *Eagerly load factor modules from a directory (or default domain factors directory).*
 - **Top-Level Functions**:
-  - `load_alpha_meta_from_py(file_path: Union[str, Path]) -> AlphaMeta`: Extract ``__alpha_meta__`` from a Python factor file via static AST parsing without execution.
+  - `parse_alpha_meta_from_source(source: str) -> AlphaMeta`: Extract ``__alpha_meta__`` from Python factor source text via pure static AST parsing.
+  - `load_alpha_meta_from_py(file_path: Union[str, Path]) -> AlphaMeta`: Extract ``__alpha_meta__`` from a Python factor file via the injected AlphaCatalogPort.
 
 #### `vector_factor_engine.py` - *Pure Domain Vectorized Alpha Factor Engine.*
 - **Path**: [`src/monika/domain/indicators/alpha_zoo/vector_factor_engine.py`](src/monika/domain/indicators/alpha_zoo/vector_factor_engine.py)
@@ -3808,9 +3811,12 @@
   - `class BrowserPageResult`: Typed snapshot returned from a headless browser navigation.
   - `class LspSymbolLocation`: Typed file location returned by an LSP or AST code query.
   - `class HttpFetchResult`: Typed response from an SSRF-checked outbound public HTTP request.
-  - `class AlphaCatalogPort(Protocol)`: Typed port for loading static alpha factor catalogs without direct domain disk I/O.
+  - `class AlphaCatalogPort(Protocol)`: Typed port for loading static alpha factor catalogs and sources without direct domain disk I/O.
     - `load_catalog_dict(catalog_path: Optional[Path]) -> dict[str, object]` - *Load compiled alpha factor catalog payload.*
     - `hydrate_factor_registry(catalog_path: Optional[Path]) -> int` - *Populate domain FactorRegistry from catalog storage and return loaded count.*
+    - `read_factor_source(file_path: Path) -> str` - *Read UTF-8 Python source text of a factor module from disk.*
+    - `discover_factor_sources(factors_dir: Path) -> list[tuple[Path, str]]` - *Discover non-dunder `.py` factor files under `factors_dir` and return `(path, source)` pairs.*
+    - `load_factor_compute(module_name: str, file_path: Path) -> object` - *Dynamically load a factor module from `file_path` and return its `compute` callable.*
   - `class GraphCheckpointPort(Protocol)`: Persistence-agnostic port for pruning and inspecting durable graph execution checkpoints.
     - `async prune_checkpoints() -> int` - *Prune old durable graph checkpoints and return deleted count.*
     - `async has_checkpoint(thread_id: str) -> bool` - *Return True if a persisted checkpoint exists for `thread_id`.*
@@ -4952,6 +4958,210 @@
     - `async list_vix_recent() -> list[object]`
     - `async get_credit_report() -> dict[str, object]`
     - `async get_weekly_report_db_bundle() -> dict[str, object]`
+
+#### `tool_market_runtime_port.py` - *Typed Domain Runtime Port for Market, Macro, News, Sentiment, and System Info Tool Handlers*
+- **Path**: [`src/monika/domain/ports/tool_market_runtime_port.py`](src/monika/domain/ports/tool_market_runtime_port.py)
+- **Classes**:
+  - `class ToolMarketRuntimePort(Protocol)`: Typed gateway for non-DB external fetchers, scrapers, validators, and broker runtime helpers.
+    - `get_broker_client(settings: Optional[Mapping[str, object]]) -> Optional[object]` - *Resolve the active broker client instance using optional settings.*
+    - `get_broker_terminal_info() -> Optional[object]` - *Fetch raw terminal info telemetry from the local/remote broker bridge if available.*
+    - `validate_ohlcv_freshness(bars: Sequence[Mapping[str, object]]) -> None` - *Validate OHLCV bar freshness; raises on stale market data.*
+    - `create_data_fetcher(source_name: str) -> object` - *Instantiate a named macro/sentiment/commodity data fetcher optionally bound to `tx`.*
+    - `create_scraper(source_name: str) -> object` - *Instantiate an external calendar or social scraper by `source_name`.*
+    - `get_web_search_service(settings: Optional[Mapping[str, object]]) -> object` - *Return the configured financial web search service.*
+    - `create_web_search_client() -> object` - *Instantiate a standalone web search client for fallback lookups.*
+    - `create_web_reader() -> object` - *Instantiate a web URL content reader bounded to `max_chars`.*
+    - `create_academic_search_client() -> object` - *Instantiate an academic paper search client (e.g. arXiv).*
+
+#### `tool_market_store_port.py` - *Typed Domain Persistence Port for Market Data, SMC, Macro, News, Quant, and System*
+- **Path**: [`src/monika/domain/ports/tool_market_store_port.py`](src/monika/domain/ports/tool_market_store_port.py)
+- **Classes**:
+  - `class ToolMarketStorePort(Protocol)`: Typed store port backing market data, SMC, macro, news, quant, and system-info tool handlers.
+    - `async list_ohlcv_bars() -> list[object]` - *Return OHLCV bar rows for `(symbol, timeframe)` with optional time window and ordering.*
+    - `async get_latest_ohlcv_bar() -> Optional[object]` - *Return the single most recent OHLCV bar row for `symbol` (optionally scoped by `timeframe`/`until`).*
+    - `async get_latest_ohlcv_close() -> Optional[float]` - *Return the latest OHLCV close price for `symbol`, if available.*
+    - `async list_ohlcv_closes() -> list[float]` - *Return recent close prices in descending timestamp order.*
+    - `async list_ohlcv_timestamp_closes() -> list[tuple[object, float]]` - *Return recent `(timestamp, close)` pairs in descending timestamp order.*
+    - `async list_swing_points() -> list[object]` - *Return recent SwingPoint rows ordered descending by timestamp.*
+    - `async list_structure_breaks() -> list[object]` - *Return recent StructureBreak rows ordered descending by `formed_at`.*
+    - `async list_sr_zones() -> list[object]` - *Return Support/Resistance zone rows with optional point-in-time and sort order.*
+    - `async list_order_blocks() -> list[object]` - *Return OrderBlock rows ordered descending by `formed_at`.*
+    - `async list_fvg_zones() -> list[object]` - *Return Fair Value Gap rows with optional point-in-time and fill filtering.*
+    - `async list_liquidity_zones() -> list[object]` - *Return LiquidityZone rows ordered descending by `identified_at`.*
+    - `async get_latest_technical_indicator() -> Optional[object]` - *Return the latest TechnicalIndicator row for `(symbol, timeframe, indicator_name)` up to `until`.*
+    - `async list_economic_calendar_events() -> list[object]` - *Return EconomicCalendar rows matching the given time, impact, currency, and name filters.*
+    - `async list_treasury_yields() -> list[object]` - *Return TreasuryYield rows within `[since, until]` (optionally filtered by `tenor`).*
+    - `async list_bond_yields() -> list[object]` - *Return BondYieldData rows up to `until`, optionally filtered by `since` or `country_tenor`.*
+    - `async list_interest_rates() -> list[object]` - *Return InterestRate rows effective at or before `until`, ordered by bank and descending date.*
+    - `async list_central_bank_expectations() -> list[object]` - *Return CentralBankRateExpectation rows ordered most-recent first.*
+    - `async list_fedwatch_probabilities() -> list[object]` - *Return FedWatchProbability rows fetched at or before `until`.*
+    - `async list_cot_reports() -> list[object]` - *Return COTReport rows at or before `until`, optionally filtered by CFTC `market_codes`.*
+    - `async list_vix_data() -> list[object]` - *Return VIXData rows within `[since, until]` ordered descending by date.*
+    - `async list_dxy_data() -> list[object]` - *Return DXYData rows ordered descending by date.*
+    - `async list_news_items() -> list[object]` - *Return filtered NewsItem rows ordered by coalesced publication/fetch timestamp descending.*
+    - `async list_recent_news_items_for_symbol() -> list[object]` - *Return recent NewsItem rows fetched since `since`, optionally matching `symbol`.*
+    - `async get_latest_news_digest() -> Optional[object]` - *Return the latest NewsDigest row up to `until` (optionally at or after `since`).*
+    - `async get_latest_news_digest_slice() -> Optional[object]` - *Return the latest NewsDigestSlice row ordered descending by `generated_at`.*
+    - `async get_system_config_value() -> Optional[str]` - *Read a single SystemConfig value string by exact `key`.*
+    - `async get_first_system_config_value() -> Optional[str]` - *Read the first matching SystemConfig value string from `keys`.*
+    - `async list_system_config_values() -> list[str]` - *Read all non-empty SystemConfig value strings matching `keys`.*
+    - `async get_latest_risk_state() -> Optional[object]` - *Return the latest RiskState row with `date >= since`.*
+    - `async get_latest_fundamental_brief() -> Optional[object]` - *Return the latest FundamentalBrief row ordered descending by `generated_at`.*
+    - `async list_recent_error_logs() -> list[object]` - *Return recent ActivityLog error rows matching `categories` since `since`.*
+    - `async list_token_usage_by_model() -> list[object]` - *Return aggregated token usage rows grouped by model name since `since`.*
+    - `async list_token_usage_by_task() -> list[object]` - *Return aggregated token usage rows grouped by task name since `since`.*
+    - `async list_paper_trades() -> list[object]` - *Return PaperTradeRecord rows filtered by optional status, symbol, and closed timestamp.*
+    - `async list_closed_positions_since() -> list[object]` - *Return Position rows with `closed_at >= closed_since` ordered ascending by `closed_at`.*
+    - `async list_asset_analyses_since() -> list[object]` - *Return AssetAnalysis rows with `generated_at >= generated_since`.*
+
+#### `tool_runtime_port.py` - *Typed Domain Runtime Port for `application/analysis/tools/` non-DB infrastructure.*
+- **Path**: [`src/monika/domain/ports/tool_runtime_port.py`](src/monika/domain/ports/tool_runtime_port.py)
+- **Classes**:
+  - `class ToolRuntimePort(Protocol)`: Typed gateway for sandbox, PTY, LSP, browser, web, GUI, broker, and ML tool runtimes.
+    - `create_docker_sandbox() -> ContainerSandboxPort`
+    - `create_win32_confined_job() -> Optional[object]`
+    - `assign_process_to_win32_job(job_handle: object, proc: object) -> bool`
+    - `terminate_win32_job(job_handle: object) -> None`
+    - `scan_pty_query_reply(line: str) -> Optional[str]`
+    - `get_pty_bridge_manager() -> object`
+    - `get_lsp_service() -> object`
+    - `get_browser_controller() -> object`
+    - `is_browser_session_error(exc: BaseException) -> bool`
+    - `create_browser_scraper() -> object`
+    - `async web_search() -> object`
+    - `async web_read_url(url: str) -> dict[str, object]`
+    - `load_gui_automation_module() -> Optional[object]`
+    - `get_terminal_info() -> Optional[object]`
+    - `get_broker_client() -> object`
+    - `async ingest_prediction_market_odds() -> dict[str, object]`
+    - `async get_or_generate_timesfm_forecast() -> Optional[dict[str, object]]`
+
+#### `tool_submission_runtime_port.py` - *Typed Domain Runtime Port for ToolExecutor Post-Processing*
+- **Path**: [`src/monika/domain/ports/tool_submission_runtime_port.py`](src/monika/domain/ports/tool_submission_runtime_port.py)
+- **Classes**:
+  - `class ToolSubmissionRuntimePort(Protocol)`: Typed runtime port for ToolExecutor observation condensation.
+    - `async condense_tool_observation() -> object` - *Condense a bulky tool output with optional persistence-backed spilling.*
+
+#### `tool_submission_store_port.py` - *Typed Domain Persistence Port for ToolExecutor & Submission/Validation/System Mixins*
+- **Path**: [`src/monika/domain/ports/tool_submission_store_port.py`](src/monika/domain/ports/tool_submission_store_port.py)
+- **Classes**:
+  - `class ToolPriceBar`: Detached OHLCV price bar returned to tool handlers and validators.
+  - `class ToolOhlcvStats`: Aggregated OHLCV bar count and latest timestamp for freshness fallbacks.
+  - `class ToolFundamentalBrief`: Detached FundamentalBrief snapshot for validation and tool queries.
+  - `class ToolCreatedBrief`: Result of persisting a new FundamentalBrief, retaining opaque record handle for ChronicleWriter.
+  - `class ToolCotReport`: Detached COT report positioning snapshot.
+  - `class ToolEconomicEvent`: Detached high-impact economic calendar event.
+  - `class ToolFvgZone`: Detached unfilled Fair Value Gap zone.
+  - `class ToolOrderBlock`: Detached unmitigated Order Block zone.
+  - `class ToolSwingPoint`: Detached structural swing high/low point.
+  - `class ToolSrZone`: Detached Support/Resistance structural zone.
+  - `class ToolLiquidityZone`: Detached liquidity sweep/pool zone.
+  - `class ToolPaperTradeRecord`: Detached paper trade record for trade history and open position tools.
+  - `class ToolLivePositionRecord`: Detached live broker position record for trade history and open position tools.
+  - `class ToolTriggerWithAnalysis`: Detached joined TradeTrigger + AssetAnalysis summary for active trigger queries.
+  - `class ToolRiskState`: Detached daily RiskState summary for system health checks.
+  - `class ToolAssetAnalysisPayload`: Typed payload for creating or updating an AssetAnalysis persistence record.
+  - `class ToolSavedAnalysis`: Typed result of updating an existing AssetAnalysis record.
+  - `class ToolSubmissionStorePort(Protocol)`: Typed persistence store port for ToolExecutor and submission/validation/system mixins.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async persistence transaction.*
+    - `async commit_tx() -> None` - *Commit the active transaction `tx`.*
+    - `async rollback_tx() -> None` - *Roll back the active transaction `tx`.*
+    - `async get_system_config_value(key: str) -> Optional[str]` - *Return `SystemConfig.value` for exact `key`, or None.*
+    - `async get_system_config_value_safe(key: str) -> Optional[str]` - *Read `SystemConfig.value` using lock synchronization and transient concurrency retry.*
+    - `async get_first_system_config_value(keys: Sequence[str]) -> Optional[str]` - *Return the first matching `SystemConfig.value` for any key in `keys`.*
+    - `async upsert_system_config(key: str, value: str) -> None` - *Insert or update a `SystemConfig` entry.*
+    - `async increment_system_config_counter(key: str) -> int` - *Increment an integer counter stored in `SystemConfig` and commit.*
+    - `async cleanup_stale_tool_caches() -> int` - *Delete stale/invalid `cache_tool_%` SystemConfig rows and return deleted count.*
+    - `async get_latest_price_close() -> Optional[float]` - *Return close price of the latest OHLCV bar at or before `as_of`.*
+    - `async get_latest_symbol_close() -> Optional[float]` - *Return the most recent close price for `symbol` across all timeframes.*
+    - `async list_recent_price_bars() -> list[ToolPriceBar]` - *Return up to `limit` most recent OHLCV bars (descending timestamp order).*
+    - `async get_ohlcv_count_and_latest_timestamp() -> ToolOhlcvStats` - *Return bar count and max timestamp across `timeframes` up to `as_of`.*
+    - `async get_latest_indicator_value_json() -> Optional[str]` - *Return `value_json` for the latest matching indicator at or before `as_of`.*
+    - `async list_indicator_value_jsons() -> list[str]` - *Return recent indicator `value_json` strings within `[since, until]`.*
+    - `async get_latest_indicator_timestamp() -> Optional[datetime]` - *Return the latest technical indicator timestamp across `timeframes` up to `as_of`.*
+    - `async get_latest_fundamental_brief() -> Optional[ToolFundamentalBrief]` - *Return the most recent FundamentalBrief snapshot.*
+    - `async get_latest_fundamental_brief_id() -> Optional[int]` - *Return only the ID of the most recent FundamentalBrief.*
+    - `async list_recent_fundamental_briefs() -> list[ToolFundamentalBrief]` - *Return up to `limit` most recent FundamentalBrief snapshots.*
+    - `async create_fundamental_brief() -> ToolCreatedBrief` - *Persist, commit, and refresh a new FundamentalBrief.*
+    - `async get_previous_fundamental_brief_record() -> Optional[object]` - *Return the latest FundamentalBrief record excluding `exclude_brief_id`.*
+    - `async get_latest_cot_report() -> Optional[ToolCotReport]` - *Return the latest COT report row for `market_code`.*
+    - `async get_latest_vix_close() -> Optional[float]` - *Return the latest VIX close value.*
+    - `async list_high_impact_events() -> list[ToolEconomicEvent]` - *Return high-impact economic events within `[start_time, end_time]`.*
+    - `async count_recent_breaking_news_and_high_events() -> int` - *Count breaking/urgent news items and past high-impact economic events in `[since, until]`.*
+    - `async list_unfilled_fvg_zones() -> list[ToolFvgZone]` - *Return unfilled FVG zones for `symbol` and `timeframes`.*
+    - `async list_unmitigated_order_blocks() -> list[ToolOrderBlock]` - *Return unmitigated Order Block zones for `symbol` and `timeframes`.*
+    - `async list_swing_points_around_entry() -> list[ToolSwingPoint]` - *Return swing lows <= entry (desc) or swing highs >= entry (asc).*
+    - `async list_recent_swing_points() -> list[ToolSwingPoint]` - *Return most recent swing points ordered by timestamp desc.*
+    - `async list_sr_zones() -> list[ToolSrZone]` - *Return Support/Resistance zones for `symbol` and `timeframes`.*
+    - `async list_liquidity_zones() -> list[ToolLiquidityZone]` - *Return Liquidity zones for `symbol` and `timeframes`.*
+    - `async list_paper_trades() -> list[ToolPaperTradeRecord]` - *Return filtered paper trade records.*
+    - `async list_live_positions() -> list[ToolLivePositionRecord]` - *Return filtered live position records.*
+    - `async list_trade_triggers_with_analysis() -> list[ToolTriggerWithAnalysis]` - *Return joined TradeTrigger and AssetAnalysis records ordered by created_at desc.*
+    - `async get_latest_risk_state_since() -> Optional[ToolRiskState]` - *Return the latest RiskState snapshot at or after `since`.*
+    - `async count_recent_error_logs() -> int` - *Return the count (capped at `limit`) of recent error ActivityLog entries.*
+    - `async update_existing_asset_analysis() -> Optional[ToolSavedAnalysis]` - *Update an existing AssetAnalysis record in place and commit, or return None if absent.*
+    - `async create_asset_analysis_and_flush() -> Optional[int]` - *Stage a new AssetAnalysis record, flush to obtain its ID, and return the assigned ID.*
+    - `async cancel_superseded_pending_triggers() -> int` - *Cancel prior pending TradeTriggers for `symbol` other than `exclude_analysis_id`.*
+    - `async add_trade_trigger() -> None` - *Stage a new TradeTrigger row on `tx` without committing.*
+
+#### `tool_trade_intel_runtime_port.py` - *Typed Domain Runtime Port for Trade Intelligence & Position Tool Handlers (PR R3.4 Slice C).*
+- **Path**: [`src/monika/domain/ports/tool_trade_intel_runtime_port.py`](src/monika/domain/ports/tool_trade_intel_runtime_port.py)
+- **Classes**:
+  - `class ToolTradeIntelRuntimePort(Protocol)`: Typed runtime port providing broker client access for trade-intel tool handlers.
+    - `get_broker_client(settings: Optional[Mapping[str, object]]) -> Optional[object]` - *Resolve the active broker terminal client for trade intelligence and sizing tools.*
+
+#### `tool_trade_intel_store_port.py` - *Typed Domain Persistence Port for Trade Intelligence, Position, Analytical Query,*
+- **Path**: [`src/monika/domain/ports/tool_trade_intel_store_port.py`](src/monika/domain/ports/tool_trade_intel_store_port.py)
+- **Classes**:
+  - `class ToolTradeIntelStorePort(Protocol)`: Typed store port backing trade intelligence, position, DB inspection, and spill tools.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async persistence transaction context.*
+    - `async commit_tx() -> None` - *Commit the active persistence transaction.*
+    - `async create_behavioral_quarantine_preference() -> None` - *Persist a behavioral quarantine preference record and safely commit.*
+    - `async log_activity() -> None` - *Record an activity log entry inside `tx`.*
+    - `async list_activity_logs() -> list[object]` - *List recent activity log records with optional category and substring filters.*
+    - `async list_open_positions() -> list[object]` - *Return open positions optionally filtered by broker ticket and/or symbol.*
+    - `async list_open_paper_trades() -> list[object]` - *Return all currently open paper trade records.*
+    - `async get_latest_price_close() -> Optional[float]` - *Return the latest stored OHLCV close price for `symbol`, if any.*
+    - `async get_closed_paper_pnl_pct_sum() -> Optional[float]` - *Return cumulative PnL percentage across all closed paper trades.*
+    - `async list_order_slippage_samples() -> list[float]` - *Return non-null order slippage samples (in pips) for `symbol` since `cutoff`.*
+    - `async cancel_stale_paper_orders() -> list[object]` - *Mark pending paper orders created on or before `cutoff` as cancelled.*
+    - `async close_open_positions_batch() -> int` - *Close open paper positions matching `filter_type` ('profit', 'loss', 'all', 'any').*
+    - `async list_paper_trade_history() -> list[object]` - *List paper trade history ordered by `opened_at` descending.*
+    - `async list_position_history() -> list[object]` - *List position history with flexible status, paper flag, symbol, and time filters.*
+    - `async list_closed_paper_trades() -> list[object]` - *List closed paper trade records ordered by `closed_at` descending when limited.*
+    - `async get_latest_paper_trade() -> Optional[object]` - *Return the most recently created paper trade record.*
+    - `async get_paper_trade_by_id() -> Optional[object]` - *Return a paper trade record by primary key ID.*
+    - `async get_position_by_id_or_ticket() -> Optional[object]` - *Return a position matching primary key ID or broker ticket.*
+    - `async aggregate_closed_position_pnl() -> tuple[float, int, int]` - *Return `(total_pnl, total_trades, win_trades)` for closed positions since `closed_since`.*
+    - `async list_forward_ohlcv_bars() -> list[object]` - *Return ascending OHLCV bars strictly after `after_ts` for decision quality evaluation.*
+    - `async list_closed_trade_outcomes() -> list[object]` - *List closed trade outcome records on or after `cutoff`.*
+    - `async list_closed_positions_since() -> list[object]` - *List closed position records with non-null `closed_at >= cutoff`.*
+    - `async list_order_logs_since() -> list[object]` - *List order log records on or after `cutoff`, newest first.*
+    - `async list_rejected_order_logs() -> list[object]` - *List rejected/failed order log records since `cutoff`, newest first.*
+    - `async create_market_intelligence() -> object` - *Persist a market intelligence directive, optional chronicle milestone, and audit log.*
+    - `async list_active_market_intelligence() -> list[object]` - *List active, non-expired market intelligence directives newest first.*
+    - `async archive_market_intelligence() -> Optional[object]` - *Deactivate a market intelligence directive and log the archival.*
+    - `async list_debate_analyses_since() -> list[object]` - *List asset analyses with debate verdicts since `cutoff`, newest first.*
+    - `async list_market_chronicles() -> list[object]` - *List market chronicles ordered by `event_date` descending.*
+    - `async list_pending_decision_reflections() -> list[object]` - *List pending decision reflections created on or after `since`.*
+    - `async get_latest_decision_reflection() -> Optional[object]` - *Return the latest decision reflection matching `symbol` or `analysis_id`.*
+    - `async get_asset_analysis_by_id() -> Optional[object]` - *Return an asset analysis record by primary key ID.*
+    - `async list_asset_analyses() -> list[object]` - *List asset analysis records with optional symbol and timestamp window filters.*
+    - `async list_signal_performance_pairs() -> list[tuple[object, Optional[object]]]` - *Return `(analysis, optional_paper_trade)` pairs matching performance query filters.*
+    - `async create_price_alert_trigger() -> object` - *Create and commit a standalone pending price-level trade trigger.*
+    - `async list_active_trade_triggers() -> list[tuple[object, Optional[object]]]` - *List pending trade triggers left-joined with their optional asset analysis.*
+    - `async list_recent_conversations() -> list[object]` - *List recent conversation rows ordered by timestamp descending.*
+    - `async get_latest_fundamental_brief() -> Optional[object]` - *Return the most recently generated fundamental brief record.*
+    - `async export_named_dataset_rows() -> list[dict[str, object]]` - *Export rows from a supported analytical dataset table as plain dictionaries.*
+    - `async create_journal_entry() -> object` - *Create and commit a qualitative trader journal entry.*
+    - `async list_journal_entries() -> list[object]` - *List trader journal entries ordered by timestamp descending.*
+    - `async get_spilled_blob_payload() -> Optional[str]` - *Retrieve spilled text payload by `blob_id` from persistent storage.*
+    - `get_table_model_map() -> dict[str, type]` - *Return mapping of database table names to ORM model classes.*
+    - `serialize_table_row() -> dict[str, object]` - *Serialize a persistence row into a JSON-safe dict with secret columns masked.*
+    - `inspect_database_schema() -> dict[str, object]` - *Inspect single-table column metadata or summary overview of all tables.*
+    - `async read_table_records() -> dict[str, object]` - *Execute a bounded, parameterized ORM table read with secret masking.*
+    - `async execute_readonly_sql() -> dict[str, object]` - *Execute a validated read-only SQL statement and serialize masked result rows.*
+    - `async create_database_backup() -> dict[str, object]` - *Trigger an on-demand database backup and return its raw outcome payload.*
 
 #### `unit_of_work.py` - *Domain Unit of Work Port.*
 - **Path**: [`src/monika/domain/ports/unit_of_work.py`](src/monika/domain/ports/unit_of_work.py)
@@ -7937,7 +8147,7 @@
   - `class DisaggregatedToolResult`: Disaggregated tool execution result.
   - `class ToolHandler(ABC)`: Abstract base handler for an individual agent tool.
     - `__init__(settings: Optional[dict])`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any` - *Execute the tool logic and return result payload.*
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any` - *Execute the tool logic and return result payload.*
 
 #### `composite_tools.py` - *Composite Tools — Multi-tool execution in a single call.*
 - **Path**: [`src/monika/application/analysis/tools/composite_tools.py`](src/monika/application/analysis/tools/composite_tools.py)
@@ -7956,7 +8166,7 @@
 - **Path**: [`src/monika/application/analysis/tools/executor.py`](src/monika/application/analysis/tools/executor.py)
 - **Classes**:
   - `class ToolExecutor(FundamentalBriefMixin, AssetAnalysisValidationMixin, AssetAnalysisSubmissionMixin, SystemToolsMixin, _ToolExecutorMixinBase)`: Engine utama untuk merutekan dan mengeksekusi pemanggilan tool.
-    - `__init__(session: AsyncSession, settings: Optional[dict], model_name: Optional[str], ...)`
+    - `__init__(session: Any, settings: Optional[dict], model_name: Optional[str], ...)`
     - `add_pending_file(file_path: str, filename: Optional[str], data: Optional[Any], ...) -> None` - *Queue a file (document/excel/pdf) to be delivered to the user interface.*
     - `pop_pending_files() -> list[tuple[str, Any]]` - *Menguras dan mengembalikan antrean file dokumen sebagai tuple (filename, BytesIO) untuk Telegram delivery.*
     - `effective_called_tools() -> set` - *Union of tools genuinely called this turn AND tools satisfied via prefetch bundle.*
@@ -7996,7 +8206,7 @@
 - **Classes**:
   - `class McpBridgeHandler(ToolHandler)`: Dynamic ToolHandler that routes execution to an active MCP server.
     - `__init__(server: Any, remote_tool_name: str, local_tool_name: str)`
-    - `async execute(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `register_bridged_mcp_tools(server_name: str, proc: Any, sanitized_tools: List[Dict[str, Any]]) -> None`: Register validated external MCP tool schemas into application tool registries.
 
@@ -8260,6 +8470,7 @@
   - `class BrowserSessionSnapshotInput(BaseModel)`
   - `class BrowserSessionCloseInput(BaseModel)`
 - **Top-Level Functions**:
+  - `get_playwright_browser_controller() -> Any`
   - `async handle_browser_session_navigate(params: BrowserSessionNavigateInput, context: Optional[Any]) -> str`: Navigate to a public HTTP(S) web page and return a token-compressed semantic DOM snapshot.
   - `async handle_browser_session_click(params: BrowserSessionClickInput, context: Optional[Any]) -> str`: Click an interactive link or button within the active browser session.
   - `async handle_browser_session_type(params: BrowserSessionTypeInput, context: Optional[Any]) -> str`: Enter text into a form input field within the active browser session.
@@ -8270,7 +8481,7 @@
 - **Path**: [`src/monika/application/analysis/tools/domain/browser_tool.py`](src/monika/application/analysis/tools/domain/browser_tool.py)
 - **Classes**:
   - `class BrowserSessionManager`: Manages active browser scraper session lifetime.
-    - `get_or_create(headless: bool) -> BaseScraper`
+    - `get_or_create(headless: bool) -> Any`
     - `close() -> None`
     - `reset() -> None`
   - `class BrowserActionInput(BaseModel)`
@@ -8374,6 +8585,7 @@
 - **Classes**:
   - `class LspQueryInput(BaseModel)`: Input parameters for Language Server Protocol code intelligence queries.
 - **Top-Level Functions**:
+  - `get_lsp_service() -> Any`
   - `async handle_lsp_query(params: LspQueryInput, context: Optional[Any]) -> str`: Execute semantic code navigation and type query via Language Server Protocol.
 
 #### `macro_handlers.py` - *Macro domain tool handlers (FRED, COT, Yields, Calendar, Session).*
@@ -8381,20 +8593,20 @@
 - **Classes**:
   - `class MacroToolHandlers`: Handlers for macro-economic queries.
     - `__init__(settings: Optional[dict])`
-    - `async get_market_session(session: Optional[AsyncSession], dt: Optional[datetime]) -> Dict[str, Any]` - *Calculates active trading sessions, overlap status, and session modifiers.*
-    - `async get_economic_calendar(session: Optional[AsyncSession]) -> Dict[str, Any]` - *Fetch economic calendar events from database with impact and currency filters.*
-    - `async get_cot_report(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_bond_yield_spreads(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_vix(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_dxy(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_funding_rate(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_fedwatch_probabilities(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_treasury_yields(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_interest_rates(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_precomputed_cot_signals(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_surprise_summary(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_market_correlations(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_indonesia_macro(session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_market_session(session: Optional[Any], dt: Optional[datetime]) -> Dict[str, Any]` - *Calculates active trading sessions, overlap status, and session modifiers.*
+    - `async get_economic_calendar(session: Optional[Any]) -> Dict[str, Any]` - *Fetch economic calendar events from database with impact and currency filters.*
+    - `async get_cot_report(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_bond_yield_spreads(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_vix(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_dxy(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_funding_rate(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_fedwatch_probabilities(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_treasury_yields(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_interest_rates(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_precomputed_cot_signals(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_surprise_summary(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_market_correlations(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_indonesia_macro(session: Optional[Any]) -> Dict[str, Any]`
 
 #### `multimodal_tools.py` - *Multimodal Vision & Financial Chart Analysis Tool for Monika.*
 - **Path**: [`src/monika/application/analysis/tools/domain/multimodal_tools.py`](src/monika/application/analysis/tools/domain/multimodal_tools.py)
@@ -8424,10 +8636,10 @@
 - **Classes**:
   - `class PositionToolHandlers`: Handlers for account, position, and risk state inspection.
     - `__init__(settings: Optional[dict])`
-    - `async get_open_positions(session: Optional[AsyncSession]) -> Any`
-    - `async get_pending_orders(symbol: Optional[str], session: Optional[AsyncSession]) -> Any`
-    - `async get_account_info(session: Optional[AsyncSession]) -> Optional[Dict[str, Any]]`
-    - `async get_risk_state(session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_open_positions(session: Optional[Any]) -> Any`
+    - `async get_pending_orders(symbol: Optional[str], session: Optional[Any]) -> Any`
+    - `async get_account_info(session: Optional[Any]) -> Optional[Dict[str, Any]]`
+    - `async get_risk_state(session: Optional[Any]) -> Dict[str, Any]`
 
 #### `pretrade_math_handlers.py` - *Execution and sizing domain tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/domain/pretrade_math_handlers.py`](src/monika/application/analysis/tools/domain/pretrade_math_handlers.py)
@@ -8435,7 +8647,7 @@
   - `class ExecutionToolHandlers`: Handlers for execution proposals, spread inspection, and deterministic position sizing.
     - `__init__(settings: Optional[dict], mt5_client: Optional[Any])`
     - `async calculate_position_size(symbol: str, entry_price: float, stop_loss: float, ...) -> Dict[str, Any]` - *Deterministic position sizing implementation.*
-    - `async get_spread_snapshot(symbol: Optional[str], session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_spread_snapshot(symbol: Optional[str], session: Optional[Any]) -> Dict[str, Any]`
     - `async calculate_margin(symbol: str, lot_size: float, action: str, ...) -> Dict[str, Any]` - *Calculates margin requirement for a given volume and instrument.*
 
 #### `sentiment_handlers.py` - *Sentiment domain tool handlers (News, Fear/Greed, Retail Sentiment, Funding Rates).*
@@ -8443,12 +8655,12 @@
 - **Classes**:
   - `class SentimentToolHandlers`: Handlers for sentiment and positioning queries.
     - `__init__(settings: Optional[dict])`
-    - `async get_news_items(symbol: Optional[str], limit: int, session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_fear_greed(session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_retail_sentiment(symbol: Optional[str], session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_fxssi_sentiment(symbol: Optional[str], session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_funding_rate(symbol: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_news_digest(session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_news_items(symbol: Optional[str], limit: int, session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_fear_greed(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_retail_sentiment(symbol: Optional[str], session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_fxssi_sentiment(symbol: Optional[str], session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_funding_rate(symbol: str, session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_news_digest(session: Optional[Any]) -> Dict[str, Any]`
 
 #### `skill_tools.py` - *Universal Skills Domain Tools.*
 - **Path**: [`src/monika/application/analysis/tools/domain/skill_tools.py`](src/monika/application/analysis/tools/domain/skill_tools.py)
@@ -8468,9 +8680,9 @@
   - `class RetrieveSpilledContextInput(BaseModel)`: Input schema for retrieve_spilled_context tool.
     - `validate_id_present(data: Any) -> Any`
   - `class RetrieveSpilledContextHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_retrieve_spilled_context(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Retrieves spilled content from PostgreSQL or disk spill caches.
+  - `async handle_retrieve_spilled_context(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Retrieves spilled content from PostgreSQL or disk spill caches.
   - `async unified_retrieve_spilled_context(args: RetrieveSpilledContextInput, context: Any, session: Any, ...) -> Dict[str, Any]`: Retrieve spilled tool observation or context from PostgreSQL context_spill_blobs or disk.
 
 #### `task_board_tools.py` - *Multi-Agent Shared Task Board Domain Tools.*
@@ -8504,20 +8716,20 @@
 - **Classes**:
   - `class TechnicalToolHandlers`: Handlers for technical price action, indicators, and market structure.
     - `__init__(settings: Optional[dict])`
-    - `async get_market_quote(symbol: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_market_quote(symbol: str, session: Optional[Any]) -> Dict[str, Any]`
     - `async get_price_history(symbol: str, timeframe: str, count: int, ...) -> Any`
-    - `async get_technical_indicators(symbol: str, timeframe: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_technical_indicators(symbol: str, timeframe: str, session: Optional[Any]) -> Dict[str, Any]`
     - `async get_atr(symbol: str, timeframe: str, period: int, ...) -> Dict[str, Any]`
-    - `async get_smc_zones(symbol: str, timeframe: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_structure_breaks(symbol: str, timeframe: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_fibonacci_levels(symbol: str, timeframe: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_daily_range_context(symbol: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_smc_zones(symbol: str, timeframe: str, session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_structure_breaks(symbol: str, timeframe: str, session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_fibonacci_levels(symbol: str, timeframe: str, session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_daily_range_context(symbol: str, session: Optional[Any]) -> Dict[str, Any]`
     - `async get_optimal_intraday_levels(symbol: str, direction: str, entry_price: float, ...) -> Dict[str, Any]`
     - `async get_pivot_points(symbol: str, method: str, timeframe: str, ...) -> Dict[str, Any]`
-    - `async get_ichimoku(symbol: str, timeframe: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_ichimoku(symbol: str, timeframe: str, session: Optional[Any]) -> Dict[str, Any]`
     - `async scan_chart_patterns(symbol: str, timeframe: str, order: int, ...) -> Dict[str, Any]`
-    - `async get_seasonality(symbol: str, type: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
-    - `async get_divergences(symbol: str, timeframes: Optional[list], session: Optional[AsyncSession]) -> Dict[str, Any]`
+    - `async get_seasonality(symbol: str, type: str, session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_divergences(symbol: str, timeframes: Optional[list], session: Optional[Any]) -> Dict[str, Any]`
 
 #### `terminal_interactive_tool.py` - *Persistent Interactive PTY Terminal Domain Tools.*
 - **Path**: [`src/monika/application/analysis/tools/domain/terminal_interactive_tool.py`](src/monika/application/analysis/tools/domain/terminal_interactive_tool.py)
@@ -8528,6 +8740,7 @@
   - `class TerminalInteractiveSignalInput(BaseModel)`
   - `class TerminalInteractiveCloseInput(BaseModel)`
 - **Top-Level Functions**:
+  - `get_pty_bridge_manager() -> Any`
   - `strip_ansi(text: str) -> str`: Strips terminal ANSI color and cursor escape codes.
   - `async handle_terminal_interactive_open(params: TerminalInteractiveOpenInput, context: Optional[Any]) -> str`: Open or connect to a persistent interactive PTY terminal session.
   - `async handle_terminal_interactive_send(params: TerminalInteractiveSendInput, context: Optional[Any]) -> str`: Send text, commands, or interactive replies to the terminal session stdin.
@@ -8644,15 +8857,15 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/analysis_submit.py`](src/monika/application/analysis/tools/handlers/analysis_submit.py)
 - **Classes**:
   - `class SubmitAssetAnalysisHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class SubmitFundamentalBriefHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetFundamentalBriefHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_submit_asset_analysis(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
-  - `async handle_submit_fundamental_brief(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
-  - `async handle_get_fundamental_brief(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
+  - `async handle_submit_asset_analysis(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
+  - `async handle_submit_fundamental_brief(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
+  - `async handle_get_fundamental_brief(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
 
 #### `analytical_query_builder.py` - *Safe Analytical Query Builder and Institutional Audit Handler.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/analytical_query_builder.py`](src/monika/application/analysis/tools/handlers/analytical_query_builder.py)
@@ -8664,50 +8877,50 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/behavioral_alert_tool.py`](src/monika/application/analysis/tools/handlers/behavioral_alert_tool.py)
 - **Classes**:
   - `class CreateBehavioralAlertHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_create_behavioral_alert(args: dict, session: Optional[AsyncSession]) -> dict`: Creates a behavioral psychology alert and optionally enforces a quarantine cooldown.
+  - `async handle_create_behavioral_alert(args: dict, session: Optional[Any]) -> dict`: Creates a behavioral psychology alert and optionally enforces a quarantine cooldown.
 
 #### `broker_profile_tool.py` - *Multi-Broker & Account Type Spread Profile Comparison Tool Handler (Async).*
 - **Path**: [`src/monika/application/analysis/tools/handlers/broker_profile_tool.py`](src/monika/application/analysis/tools/handlers/broker_profile_tool.py)
 - **Classes**:
   - `class CompareBrokerSpreadProfilesHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_compare_broker_spread_profiles(args: dict, session: Optional[AsyncSession]) -> dict`: Compares historical spread and commission costs between Standard vs ECN broker accounts.
+  - `async handle_compare_broker_spread_profiles(args: dict, session: Optional[Any]) -> dict`: Compares historical spread and commission costs between Standard vs ECN broker accounts.
 
 #### `category_loader.py` - *Progressive tool category loader and composite context tools.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/category_loader.py`](src/monika/application/analysis/tools/handlers/category_loader.py)
 - **Classes**:
   - `class LoadToolCategoryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMarketContextHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetInstitutionalDataHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMacroRatesHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMacroSentimentHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMacroEventsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetCryptoContextHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPortfolioStateHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class SearchToolsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class DescribeToolHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_load_tool_category(args: dict) -> Any`
-  - `async handle_get_market_context(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_institutional_data(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_macro_rates(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_macro_sentiment(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_macro_events(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_crypto_context(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_portfolio_state(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
+  - `async handle_get_market_context(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_institutional_data(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_macro_rates(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_macro_sentiment(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_macro_events(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_crypto_context(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_portfolio_state(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
   - `async handle_search_tools(args: dict) -> Any`
   - `async handle_describe_tool(args: dict) -> Any`
 
@@ -8722,53 +8935,53 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/db_tools.py`](src/monika/application/analysis/tools/handlers/db_tools.py)
 - **Classes**:
   - `class InspectDatabaseSchemaHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ReadDatabaseRecordsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class QueryDatabaseSqlHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class BackupDatabaseHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `get_table_model_map() -> Dict[str, type]`: Return a mapping of table name -> SQLAlchemy declarative model class.
-  - `async handle_inspect_database_schema(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Inspect database tables and column definitions. Admin only.
-  - `async handle_read_database_records(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Query records from a specific table with filters and pagination. Admin only.
-  - `async handle_query_database_sql(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Execute a read-only SELECT SQL query with strict bounds and SQL injection/DDL protection. Admin only.
-  - `async handle_backup_database(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Trigger an on-demand PostgreSQL database backup via pg_dump. Admin only.
+  - `get_table_model_map() -> Dict[str, type]`: Return a mapping of table name -> ORM declarative model class.
+  - `async handle_inspect_database_schema(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Inspect database tables and column definitions. Admin only.
+  - `async handle_read_database_records(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Query records from a specific table with filters and pagination. Admin only.
+  - `async handle_query_database_sql(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Execute a read-only SELECT SQL query with strict bounds and SQL injection/DDL protection. Admin only.
+  - `async handle_backup_database(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Trigger an on-demand PostgreSQL database backup via pg_dump. Admin only.
 
 #### `execution_handlers.py` - *MT5 Execution, Headless Compilation, and Terminal Telemetry Handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/execution_handlers.py`](src/monika/application/analysis/tools/handlers/execution_handlers.py)
 - **Classes**:
   - `class CompileMql5EaHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMt5BrokerLogsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMt5TerminalInfoHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_compile_mql5_ea(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Compile MQL5 source file (.mq5) into executable binary (.ex5) using metaeditor64.exe.
-  - `async handle_get_mt5_broker_logs(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Read recent lines from the broker's daily text log file in the MetaTrader 5 data directory.
-  - `async handle_get_mt5_terminal_info(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Retrieve MetaTrader 5 terminal status, trade permissions (Green/Red button), and broker connection.
+  - `async handle_compile_mql5_ea(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Compile MQL5 source file (.mq5) into executable binary (.ex5) using metaeditor64.exe.
+  - `async handle_get_mt5_broker_logs(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Read recent lines from the broker's daily text log file in the MetaTrader 5 data directory.
+  - `async handle_get_mt5_terminal_info(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Retrieve MetaTrader 5 terminal status, trade permissions (Green/Red button), and broker connection.
 
 #### `intelligence.py` - *Market intelligence tool handlers: user market intel persistence and query.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/intelligence.py`](src/monika/application/analysis/tools/handlers/intelligence.py)
 - **Classes**:
   - `class SaveMarketIntelligenceHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ListActiveIntelligenceHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ArchiveMarketIntelligenceHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetActiveNegativeConstraintsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPlaybookReferenceHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_save_market_intelligence(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_list_active_intelligence(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_archive_market_intelligence(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_active_negative_constraints(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieve currently active negative reasoning constraints (DO NOT rules) formulated to prevent repeating past trading failures.
-  - `async handle_get_playbook_reference(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieve Level-2 progressive playbook reference for a topic (W10).
+  - `async handle_save_market_intelligence(tool_input: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_list_active_intelligence(tool_input: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_archive_market_intelligence(tool_input: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_active_negative_constraints(tool_input: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieve currently active negative reasoning constraints (DO NOT rules) formulated to prevent repeating past trading failures.
+  - `async handle_get_playbook_reference(tool_input: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieve Level-2 progressive playbook reference for a topic (W10).
 
 #### `interactive_question.py` - *Structured Disambiguation and Clarification Tool Handler (ask_question).*
 - **Path**: [`src/monika/application/analysis/tools/handlers/interactive_question.py`](src/monika/application/analysis/tools/handlers/interactive_question.py)
@@ -8792,49 +9005,49 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/macro_data.py`](src/monika/application/analysis/tools/handlers/macro_data.py)
 - **Classes**:
   - `class GetBondYieldSpreadsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetFedWatchProbabilitiesHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetFundingRateHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetEiaOilInventoryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetTreasuryYieldsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetInterestRatesHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetCotReportHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetVixHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetDxyHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetFearGreedIndexHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetEconomicCalendarHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetEconomicSurpriseHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPrecomputedCotSignalsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetSurpriseSummaryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class InspectEconomicReportHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class DiffCentralBankDocumentsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMacroCrossReportSynthesisHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetG10MacroDivergenceHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetFedNetLiquidityAndStressHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetTreasuryAuctionResultsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetECBQTProgressHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetGlobalPMITrendHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 
 #### `macro_tools.py` - *Backward-compatible facade for macroeconomic analysis tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/macro_tools.py`](src/monika/application/analysis/tools/handlers/macro_tools.py)
@@ -8843,21 +9056,21 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/market_data.py`](src/monika/application/analysis/tools/handlers/market_data.py)
 - **Classes**:
   - `class GetMarketQuoteHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPriceDataHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetTechnicalAnalysisHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetChartHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMultiTimeframeSummaryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetSpreadSnapshotHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPriceHistoryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetTechnicalIndicatorsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 
 #### `market_data_tools.py` - *Backward-compatible facade for market data tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/market_data_tools.py`](src/monika/application/analysis/tools/handlers/market_data_tools.py)
@@ -8878,13 +9091,13 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/pattern_similarity_tools.py`](src/monika/application/analysis/tools/handlers/pattern_similarity_tools.py)
 - **Classes**:
   - `class ScanPatternSimilarityHandler(ToolHandler)`: Scans historical data for chart patterns similar to the current pattern,
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Any) -> str`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Any) -> str`
 
 #### `phase_transition.py` - *Phase transition tool handler: explicit analysis phase advancement.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/phase_transition.py`](src/monika/application/analysis/tools/handlers/phase_transition.py)
 - **Classes**:
   - `class TransitionAnalysisPhaseHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_transition_analysis_phase(args: dict) -> dict`
 
@@ -8892,38 +9105,38 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/position_mgmt.py`](src/monika/application/analysis/tools/handlers/position_mgmt.py)
 - **Classes**:
   - `class GetOpenPositionsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPendingOrdersHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetAccountInfoHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ProposeActionHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class CalculatePositionSizeHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class CalculateMarginHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetRiskStateHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class SetTrailingStopHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_get_open_positions(session: Optional[AsyncSession], settings: Optional[dict]) -> Any`
-  - `async handle_get_pending_orders(args: Optional[dict], session: Optional[AsyncSession], settings: Optional[dict]) -> Any`
-  - `async handle_get_account_info(session: Optional[AsyncSession], settings: Optional[dict]) -> Optional[Dict[str, Any]]`
-  - `async handle_get_risk_state(session: Optional[AsyncSession], settings: Optional[dict]) -> Dict[str, Any]`
-  - `async handle_propose_action(inp: dict, session: Optional[AsyncSession]) -> dict`
-  - `async handle_calculate_position_size(args: dict, session: Optional[AsyncSession], settings: Optional[dict], ...) -> dict`
-  - `async handle_calculate_margin(args: dict, session: Optional[AsyncSession], settings: Optional[dict], ...) -> dict`
-  - `async handle_set_trailing_stop(args: dict, session: Optional[AsyncSession], settings: Optional[dict], ...) -> dict`
+  - `async handle_get_open_positions(session: Optional[Any], settings: Optional[dict]) -> Any`
+  - `async handle_get_pending_orders(args: Optional[dict], session: Optional[Any], settings: Optional[dict]) -> Any`
+  - `async handle_get_account_info(session: Optional[Any], settings: Optional[dict]) -> Optional[Dict[str, Any]]`
+  - `async handle_get_risk_state(session: Optional[Any], settings: Optional[dict]) -> Dict[str, Any]`
+  - `async handle_propose_action(inp: dict, session: Optional[Any]) -> dict`
+  - `async handle_calculate_position_size(args: dict, session: Optional[Any], settings: Optional[dict], ...) -> dict`
+  - `async handle_calculate_margin(args: dict, session: Optional[Any], settings: Optional[dict], ...) -> dict`
+  - `async handle_set_trailing_stop(args: dict, session: Optional[Any], settings: Optional[dict], ...) -> dict`
 
 #### `scratchpad.py` - *Scratchpad tool handlers: working memory anchors for intermediate calculations.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/scratchpad.py`](src/monika/application/analysis/tools/handlers/scratchpad.py)
 - **Classes**:
   - `class UpdateScratchpadHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ReadScratchpadHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_update_scratchpad(args: dict, executor: Optional[Any]) -> dict`
   - `async handle_read_scratchpad(args: dict, executor: Optional[Any]) -> dict`
@@ -8932,17 +9145,17 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/sentiment_data.py`](src/monika/application/analysis/tools/handlers/sentiment_data.py)
 - **Classes**:
   - `class WebSearchHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetRetailSentimentHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetForexSentimentHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetFxssiSentimentHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetNewsDigestHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetNewsItemsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 
 #### `sentiment_tools.py` - *Sentiment tool handlers and self-registration.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/sentiment_tools.py`](src/monika/application/analysis/tools/handlers/sentiment_tools.py)
@@ -8960,11 +9173,11 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/skills_tools.py`](src/monika/application/analysis/tools/handlers/skills_tools.py)
 - **Classes**:
   - `class SkillsListHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
   - `class SkillViewHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
   - `class CreateSkillHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_skills_list(args: Optional[Dict[str, Any]]) -> Dict[str, Any]`: Return an index of all available institutional skills, versions, and usage statistics.
   - `async handle_skill_view(args: Dict[str, Any]) -> Dict[str, Any]`: Retrieve the full content of a specific skill or playbook by name.
@@ -8985,55 +9198,55 @@
   - `async handle_get_judas_swing(args: dict) -> dict`
   - `async handle_get_equal_highs_lows(args: dict) -> dict`
   - `async handle_get_wick_to_wick_fvg(args: dict) -> dict`
-  - `async handle_get_smt_divergence(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Detects Smart Money Technique (SMT) Divergence between correlated or inversely correlated pairs (e.g. EURUSD vs DXY).
+  - `async handle_get_smt_divergence(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Detects Smart Money Technique (SMT) Divergence between correlated or inversely correlated pairs (e.g. EURUSD vs DXY).
   - `register_smc_tools()`
 
 #### `system_info.py` - *System status, observability, and calibration tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/system_info.py`](src/monika/application/analysis/tools/handlers/system_info.py)
 - **Classes**:
   - `class RunSystemDoctorCheckHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class RestartMT5ServiceHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class UpdateConfigParameterHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetSystemHealthHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetEdgeTrackerStatusHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetCalibrationStatusHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetTokenUsageAndCostsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMarketSessionHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMarketRegimeHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetServerTelemetryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class CaptureTerminalScreenshotHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetLatencyBreakdownHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_get_system_health(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_edge_tracker_status(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_calibration_status(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_token_usage_and_costs(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_run_system_doctor_check(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Run comprehensive diagnostic doctor check (directories, APIs, MT5, dependencies, database).
-  - `async handle_restart_mt5_service(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Safely cycle MT5 terminal connection and poller threads.
-  - `async handle_update_config_parameter(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Safely update configuration parameter via AtomicConfigWriter.
-  - `async handle_get_market_session(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_market_regime(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_server_telemetry(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieve detailed server hardware telemetry (CPU, RAM, disk usage, uptime, top PIDs).
-  - `async handle_capture_terminal_screenshot(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Captures a screenshot of the active desktop/terminal screen and delivers it to the user chat.
-  - `async handle_get_latency_breakdown(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Provides P50, P90, P99 breakdown across execution stages and external API calls.
+  - `async handle_get_system_health(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_edge_tracker_status(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_calibration_status(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_token_usage_and_costs(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_run_system_doctor_check(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Run comprehensive diagnostic doctor check (directories, APIs, MT5, dependencies, database).
+  - `async handle_restart_mt5_service(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Safely cycle MT5 terminal connection and poller threads.
+  - `async handle_update_config_parameter(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Safely update configuration parameter via AtomicConfigWriter.
+  - `async handle_get_market_session(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_market_regime(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_server_telemetry(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieve detailed server hardware telemetry (CPU, RAM, disk usage, uptime, top PIDs).
+  - `async handle_capture_terminal_screenshot(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Captures a screenshot of the active desktop/terminal screen and delivers it to the user chat.
+  - `async handle_get_latency_breakdown(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Provides P50, P90, P99 breakdown across execution stages and external API calls.
 
 #### `timesfm.py` - *TimesFM tool handler: quantiles, trend, and confidence via Google TimesFM 3.0.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/timesfm.py`](src/monika/application/analysis/tools/handlers/timesfm.py)
 - **Classes**:
   - `class GetTimesFMForecastHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_get_timesfm_forecast(symbol: Optional[Any], timeframe: str, horizon_steps: int, ...) -> dict`: Ambil proyeksi kuantil harga (Q10, Q50, Q90), trend, dan confidence via Google TimesFM 3.0.
 
@@ -9057,7 +9270,7 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/verified_snapshot.py`](src/monika/application/analysis/tools/handlers/verified_snapshot.py)
 - **Classes**:
   - `class VerifiedMarketSnapshotHandler(ToolHandler)`: Deterministic ground-truth market snapshot.
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 
 ### Folder: `src/monika/application/analysis/tools/handlers/macro` <a id="folder-srcmonikaapplicationanalysistoolshandlersmacro"></a>
 
@@ -9191,97 +9404,97 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/debate.py`](src/monika/application/analysis/tools/handlers/trade_intel/debate.py)
 - **Classes**:
   - `class SearchHistoricalMemoriesHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetDebateStatisticsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetRejectionHistoryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMarketChronicleHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ExportDebateTranscriptsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class TriggerLearningCycleHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class RunAdhocSymbolDebateHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class RunHostileStressTestHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetGraduationStatusHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_search_historical_memories(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Searches past decisions, reflections, lessons, and precedent trade sessions.
-  - `async handle_get_debate_statistics(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Aggregates debate outcomes (Bull vs Bear wins) over a specified time window.
-  - `async handle_get_rejection_history(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieves history of orders rejected by RiskGate or preflight safety checks.
-  - `async handle_get_market_chronicle(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieve market chronicles and macro structural milestones for a given month, timeframe, or category.
-  - `async handle_export_debate_transcripts(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Export specialist Bull/Bear debate theses and verdicts to JSON for fine-tuning or external audit.
-  - `async handle_trigger_learning_cycle(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Manually trigger post-trade reflection, negative constraint generation, and playbook consolidation.
-  - `async handle_run_adhoc_symbol_debate(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Runs an ad-hoc Multi-Agent Debate (Bull Specialist vs Bear Specialist vs Investment Judge) for a symbol.
-  - `async handle_run_hostile_stress_test(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Runs Hostile Market Feed Wire Probes and RiskGate stress testing against extreme anomalies.
-  - `async handle_get_graduation_status(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Calculate and return paper-to-live graduation progress and metrics.
+  - `async handle_search_historical_memories(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Searches past decisions, reflections, lessons, and precedent trade sessions.
+  - `async handle_get_debate_statistics(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Aggregates debate outcomes (Bull vs Bear wins) over a specified time window.
+  - `async handle_get_rejection_history(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieves history of orders rejected by RiskGate or preflight safety checks.
+  - `async handle_get_market_chronicle(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieve market chronicles and macro structural milestones for a given month, timeframe, or category.
+  - `async handle_export_debate_transcripts(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Export specialist Bull/Bear debate theses and verdicts to JSON for fine-tuning or external audit.
+  - `async handle_trigger_learning_cycle(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Manually trigger post-trade reflection, negative constraint generation, and playbook consolidation.
+  - `async handle_run_adhoc_symbol_debate(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Runs an ad-hoc Multi-Agent Debate (Bull Specialist vs Bear Specialist vs Investment Judge) for a symbol.
+  - `async handle_run_hostile_stress_test(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Runs Hostile Market Feed Wire Probes and RiskGate stress testing against extreme anomalies.
+  - `async handle_get_graduation_status(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Calculate and return paper-to-live graduation progress and metrics.
 
 #### `operations.py` - *Price alert, trigger, batch close, risk verdict, and tick flow handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/operations.py`](src/monika/application/analysis/tools/handlers/trade_intel/operations.py)
 - **Classes**:
   - `class CreatePriceAlertHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetActiveTriggersHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetConversationHistoryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMarketCorrelationsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetRecentActivityHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetAssetAnalysisHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetLatestRiskVerdictHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class CancelStalePendingOrdersHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ClosePositionsBatchHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_create_price_alert(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_active_triggers(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_conversation_history(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_spread_snapshot(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_market_correlations(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Calculates rolling cross-asset return correlations across market symbols.
-  - `async handle_get_recent_activity(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Recent agent activity log entries.
-  - `async handle_get_asset_analysis(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Latest or historical per-asset analysis decisions for a symbol.
-  - `async handle_get_latest_risk_verdict(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieve detailed RiskGate rejection reasons and checks passed/failed for latest trade attempt.
+  - `async handle_create_price_alert(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_active_triggers(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_conversation_history(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_spread_snapshot(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_market_correlations(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Calculates rolling cross-asset return correlations across market symbols.
+  - `async handle_get_recent_activity(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Recent agent activity log entries.
+  - `async handle_get_asset_analysis(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Latest or historical per-asset analysis decisions for a symbol.
+  - `async handle_get_latest_risk_verdict(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieve detailed RiskGate rejection reasons and checks passed/failed for latest trade attempt.
   - `async handle_cancel_stale_pending_orders(args: dict) -> dict`: Cancels all resting pending orders older than max_age_hours with confirmation protection.
-  - `async handle_close_positions_batch(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Close batch of positions filtered by profit, loss, or all with confirmation in live mode.
-  - `async handle_get_recent_tick_flow(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Fetch recent tick flow and aggregate tick delta (bid vs ask aggressive volume).
-  - `async handle_export_tick_data(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Exports historical tick flow to CSV file for user analysis.
+  - `async handle_close_positions_batch(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Close batch of positions filtered by profit, loss, or all with confirmation in live mode.
+  - `async handle_get_recent_tick_flow(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Fetch recent tick flow and aggregate tick delta (bid vs ask aggressive volume).
+  - `async handle_export_tick_data(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Exports historical tick flow to CSV file for user analysis.
 
 #### `performance.py` - *Trade history, PnL summary, and portfolio exposure tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/performance.py`](src/monika/application/analysis/tools/handlers/trade_intel/performance.py)
 - **Classes**:
   - `class GetTradeHistoryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetTradeDetailsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPaperTradingPerformanceHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPortfolioExposureHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class QuerySignalPerformanceHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetPnlSummaryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetBrokerExpensesSummaryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetDecisionQualityReportHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_get_trade_history(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_trade_details(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_paper_trading_performance(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_get_portfolio_exposure(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_query_signal_performance(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Query trade signals joined with execution outcomes with flexible filters (confidence, outcome, days).
-  - `async handle_get_pnl_summary(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Aggregate total profit/loss (real and paper) across today, this week, this month, and all-time.
-  - `async handle_get_broker_expenses_summary(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Aggregates broker expenses (commissions, swap charges, and financing fees) over a specified period (default 30 days).
-  - `async handle_get_decision_quality_report(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Evaluate recent AssetAnalysis decisions (WAIT-regret, capital preservation, Brier score).
+  - `async handle_get_trade_history(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_trade_details(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_paper_trading_performance(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_get_portfolio_exposure(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_query_signal_performance(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Query trade signals joined with execution outcomes with flexible filters (confidence, outcome, days).
+  - `async handle_get_pnl_summary(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Aggregate total profit/loss (real and paper) across today, this week, this month, and all-time.
+  - `async handle_get_broker_expenses_summary(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Aggregates broker expenses (commissions, swap charges, and financing fees) over a specified period (default 30 days).
+  - `async handle_get_decision_quality_report(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Evaluate recent AssetAnalysis decisions (WAIT-regret, capital preservation, Brier score).
 
 #### `registry.py` - *ToolRegistry registration logic for trade intelligence tools.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/registry.py`](src/monika/application/analysis/tools/handlers/trade_intel/registry.py)
@@ -9292,56 +9505,56 @@
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/reporting.py`](src/monika/application/analysis/tools/handlers/trade_intel/reporting.py)
 - **Classes**:
   - `class ExportTradesToExcelHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GenerateDocxReportHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GeneratePptxDeckHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GenerateTearsheetReportHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ExportDatasetFileHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class AddJournalEntryHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetJournalEntriesHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class ReadSystemLogsHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_export_trades_to_excel(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Exports trading history (live positions and paper trades) to an Excel (.xlsx) file.
-  - `async handle_generate_docx_report(args: dict, session: Optional[AsyncSession]) -> dict`: Generates an institutional Microsoft Word (.docx) portfolio performance report.
-  - `async handle_generate_pptx_deck(args: dict, session: Optional[AsyncSession]) -> dict`: Generates an institutional Microsoft PowerPoint (.pptx) pitch and performance deck.
-  - `async handle_generate_tearsheet_report(args: dict, session: Optional[AsyncSession]) -> dict`: Generates an institutional PDF / HTML quantitative tearsheet report.
-  - `async handle_export_dataset_file(args: dict, session: Optional[AsyncSession]) -> dict`: Exports database tables and decisions into CSV or Apache Parquet format.
-  - `async handle_add_journal_entry(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Adds a qualitative trader journal / psychology reflection entry.
-  - `async handle_get_journal_entries(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieves qualitative trader journal entries and reflections.
-  - `async handle_read_system_logs(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Reads system runtime and activity logs for diagnosing system behavior and rejections.
+  - `async handle_export_trades_to_excel(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Exports trading history (live positions and paper trades) to an Excel (.xlsx) file.
+  - `async handle_generate_docx_report(args: dict, session: Optional[Any]) -> dict`: Generates an institutional Microsoft Word (.docx) portfolio performance report.
+  - `async handle_generate_pptx_deck(args: dict, session: Optional[Any]) -> dict`: Generates an institutional Microsoft PowerPoint (.pptx) pitch and performance deck.
+  - `async handle_generate_tearsheet_report(args: dict, session: Optional[Any]) -> dict`: Generates an institutional PDF / HTML quantitative tearsheet report.
+  - `async handle_export_dataset_file(args: dict, session: Optional[Any]) -> dict`: Exports database tables and decisions into CSV or Apache Parquet format.
+  - `async handle_add_journal_entry(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Adds a qualitative trader journal / psychology reflection entry.
+  - `async handle_get_journal_entries(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieves qualitative trader journal entries and reflections.
+  - `async handle_read_system_logs(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Reads system runtime and activity logs for diagnosing system behavior and rejections.
 
 #### `simulation.py` - *Monte Carlo, strategy backtest, walk-forward, and stress-test simulation handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/simulation.py`](src/monika/application/analysis/tools/handlers/trade_intel/simulation.py)
 - **Classes**:
   - `class RunMonteCarloSimulationHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class RunStrategyBacktestHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class RunTradeCounterfactualHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class RunWalkForwardAnalysisHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class RunParameterPlateauOptimizationHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class SimulatePriceShockHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class TriggerMarketScanHandler(ToolHandler)`
-    - `async execute(args: Dict[str, Any], session: AsyncSession, executor: Optional[Any]) -> Any`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_run_monte_carlo_simulation(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
-  - `async handle_run_strategy_backtest(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Run isolated point-in-time strategy backtest on historical data.
-  - `async handle_run_trade_counterfactual(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Runs counterfactual replay on a specific past trade.
-  - `async handle_run_walk_forward_analysis(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Runs Walk-Forward Analysis (WFA) to evaluate out-of-sample parameter stability.
-  - `async handle_run_parameter_plateau_optimization(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Runs parameter flat plateau optimization to find robust parameter zones.
-  - `async handle_simulate_price_shock(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Simulates market price shocks (e.g. +/- 200 pips or +/- 2%) on currently open positions and equity.
-  - `async handle_trigger_market_scan(args: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Trigger ad-hoc market opportunity scan across symbols and return top ranked opportunities.
+  - `async handle_run_monte_carlo_simulation(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_run_strategy_backtest(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Run isolated point-in-time strategy backtest on historical data.
+  - `async handle_run_trade_counterfactual(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Runs counterfactual replay on a specific past trade.
+  - `async handle_run_walk_forward_analysis(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Runs Walk-Forward Analysis (WFA) to evaluate out-of-sample parameter stability.
+  - `async handle_run_parameter_plateau_optimization(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Runs parameter flat plateau optimization to find robust parameter zones.
+  - `async handle_simulate_price_shock(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Simulates market price shocks (e.g. +/- 200 pips or +/- 2%) on currently open positions and equity.
+  - `async handle_trigger_market_scan(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Trigger ad-hoc market opportunity scan across symbols and return top ranked opportunities.
 
 ### Folder: `src/monika/application/analysis/tools/kernel` <a id="folder-srcmonikaapplicationanalysistoolskernel"></a>
 
@@ -12157,6 +12370,9 @@
   - `class FileAlphaCatalogAdapter(AlphaCatalogPort)`: Concrete AlphaCatalogPort wrapping AlphaCatalogLoader without exposing disk I/O to domain.
     - `load_catalog_dict(catalog_path: Optional[Path]) -> dict[str, object]`
     - `hydrate_factor_registry(catalog_path: Optional[Path]) -> int`
+    - `read_factor_source(file_path: Path) -> str`
+    - `discover_factor_sources(factors_dir: Path) -> list[tuple[Path, str]]`
+    - `load_factor_compute(module_name: str, file_path: Path) -> object`
   - `class DurableGraphCheckpointAdapter(GraphCheckpointPort)`: Concrete GraphCheckpointPort encapsulating durable SQLite graph checkpoint persistence.
     - `__init__(saver: Optional[SqliteCheckpointSaver]) -> None`
     - `async prune_checkpoints() -> int`
@@ -12324,6 +12540,55 @@
     - `create_news_scraper(source: str) -> object`
     - `list_rss_scraper_factories(enabled_sources: Mapping[str, object]) -> list[tuple[str, object]]`
     - `kill_scraper_process_tree(pid: int) -> None`
+
+#### `tool_market_runtime_adapter.py` - *Concrete Infrastructure Adapter for ToolMarketRuntimePort (PR R3.4 Slice D).*
+- **Path**: [`src/monika/infrastructure/adapters/tool_market_runtime_adapter.py`](src/monika/infrastructure/adapters/tool_market_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort)`: Concrete runtime adapter wrapping non-DB fetchers, scrapers, validators, and broker helpers.
+    - `get_broker_client(settings: Optional[Mapping[str, object]]) -> Optional[object]`
+    - `get_broker_terminal_info() -> Optional[object]`
+    - `validate_ohlcv_freshness(bars: Sequence[Mapping[str, object]]) -> None`
+    - `create_data_fetcher(source_name: str) -> object`
+    - `create_scraper(source_name: str) -> object`
+    - `get_web_search_service(settings: Optional[Mapping[str, object]]) -> object`
+    - `create_web_search_client() -> object`
+    - `create_web_reader() -> object`
+    - `create_academic_search_client() -> object`
+
+#### `tool_runtime_adapter.py` - *Concrete Infrastructure Adapter for ToolRuntimePort (PR R3.4 Slice A).*
+- **Path**: [`src/monika/infrastructure/adapters/tool_runtime_adapter.py`](src/monika/infrastructure/adapters/tool_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureToolRuntimeAdapter(ToolRuntimePort)`: Concrete adapter bridging non-DB tool runtimes (sandbox, PTY, LSP, browser, web, broker, ML).
+    - `__init__() -> None`
+    - `create_docker_sandbox() -> ContainerSandboxPort`
+    - `create_win32_confined_job() -> Optional[object]`
+    - `assign_process_to_win32_job(job_handle: object, proc: object) -> bool`
+    - `terminate_win32_job(job_handle: object) -> None`
+    - `scan_pty_query_reply(line: str) -> Optional[str]`
+    - `get_pty_bridge_manager() -> object`
+    - `get_lsp_service() -> object`
+    - `get_browser_controller() -> object`
+    - `is_browser_session_error(exc: BaseException) -> bool`
+    - `create_browser_scraper() -> object`
+    - `async web_search() -> object`
+    - `async web_read_url(url: str) -> dict[str, object]`
+    - `load_gui_automation_module() -> Optional[object]`
+    - `get_terminal_info() -> Optional[object]`
+    - `get_broker_client() -> object`
+    - `async ingest_prediction_market_odds() -> dict[str, object]`
+    - `async get_or_generate_timesfm_forecast() -> Optional[dict[str, object]]`
+
+#### `tool_submission_runtime_adapter.py` - *Concrete Infrastructure Adapter for ToolSubmissionRuntimePort (PR R3.4 Slice B).*
+- **Path**: [`src/monika/infrastructure/adapters/tool_submission_runtime_adapter.py`](src/monika/infrastructure/adapters/tool_submission_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureToolSubmissionRuntimeAdapter(ToolSubmissionRuntimePort)`: Concrete runtime adapter delegating tool observation condensation to ToolObservationCondenser.
+    - `async condense_tool_observation() -> object`
+
+#### `tool_trade_intel_runtime_adapter.py` - *Concrete Infrastructure Adapter for ToolTradeIntelRuntimePort (PR R3.4 Slice C).*
+- **Path**: [`src/monika/infrastructure/adapters/tool_trade_intel_runtime_adapter.py`](src/monika/infrastructure/adapters/tool_trade_intel_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureToolTradeIntelRuntimeAdapter(ToolTradeIntelRuntimePort)`: Infrastructure adapter resolving broker clients via dynamic module lookup.
+    - `get_broker_client(settings: Optional[Mapping[str, object]]) -> Optional[object]`
 
 ### Folder: `src/monika/infrastructure/auth` <a id="folder-srcmonikainfrastructureauth"></a>
 
@@ -12830,6 +13095,9 @@
   - `class AlphaCatalogLoader`: Infrastructure adapter for reading compiled JSON alpha catalogs.
     - `get_default_catalog_path() -> Path`
     - `load_catalog_dict(catalog_path: Optional[Path | str]) -> dict[str, Any]` - *Read and return the ``factors`` dictionary from JSON catalog, or {} if missing.*
+    - `read_factor_source(file_path: Path) -> str` - *Read UTF-8 source text of a factor Python file.*
+    - `discover_factor_sources(factors_dir: Path) -> list[tuple[Path, str]]` - *Scan `factors_dir` recursively for non-dunder Python factor files and read their source.*
+    - `load_factor_compute(module_name: str, file_path: Path) -> object` - *Load a factor module by filesystem path and return its `compute` attribute.*
     - `hydrate_factor_registry(catalog_path: Optional[Path | str]) -> int` - *Load JSON factor metadata and populate FactorRegistry's lazy manifest.*
 
 ### Folder: `src/monika/infrastructure/credentials` <a id="folder-srcmonikainfrastructurecredentials"></a>
@@ -13925,6 +14193,15 @@
 #### `_risk_state_mixin.py` - *Daily RiskState, pause/kill config, and drawdown snapshot mixin for SqlAlchemyRiskRepository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_state_mixin.py`](src/monika/infrastructure/database/repositories/_risk_state_mixin.py)
 
+#### `_tool_market_macro_mixin.py` - *Macro, News, SystemConfig, Telemetry, and Trade-History Query Mixin for*
+- **Path**: [`src/monika/infrastructure/database/repositories/_tool_market_macro_mixin.py`](src/monika/infrastructure/database/repositories/_tool_market_macro_mixin.py)
+
+#### `_tool_submission_market_queries.py` - *Read-only SQLAlchemy config, OHLCV, indicator, and SMC zone queries for*
+- **Path**: [`src/monika/infrastructure/database/repositories/_tool_submission_market_queries.py`](src/monika/infrastructure/database/repositories/_tool_submission_market_queries.py)
+
+#### `_tool_submission_queries.py` - *Read-only SQLAlchemy macro, brief, portfolio, trigger, and health queries for*
+- **Path**: [`src/monika/infrastructure/database/repositories/_tool_submission_queries.py`](src/monika/infrastructure/database/repositories/_tool_submission_queries.py)
+
 #### `activity_log_repository.py` - *Activity Log Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/activity_log_repository.py`](src/monika/infrastructure/database/repositories/activity_log_repository.py)
 - **Classes**:
@@ -14735,6 +15012,50 @@
     - `async get_stage_and_slot_breakdown() -> list[dict[str, object]]`
     - `async get_cache_performance_audit() -> dict[str, object]`
     - `async get_cycle_cost_breakdown() -> dict[str, object]`
+
+#### `tool_market_repository.py` - *SQLAlchemy Concrete Repository for ToolMarketStorePort (PR R3.4 Slice D).*
+- **Path**: [`src/monika/infrastructure/database/repositories/tool_market_repository.py`](src/monika/infrastructure/database/repositories/tool_market_repository.py)
+- **Classes**:
+  - `class SqlAlchemyToolMarketRepository(_ToolMarketMacroMixin, ToolMarketStorePort)`: Concrete SQLAlchemy store for market, SMC, macro, news, quant, and system-info tools.
+    - `async list_ohlcv_bars() -> list[object]`
+    - `async get_latest_ohlcv_bar() -> Optional[object]`
+    - `async get_latest_ohlcv_close() -> Optional[float]`
+    - `async list_ohlcv_closes() -> list[float]`
+    - `async list_ohlcv_timestamp_closes() -> list[tuple[object, float]]`
+    - `async list_swing_points() -> list[object]`
+    - `async list_structure_breaks() -> list[object]`
+    - `async list_sr_zones() -> list[object]`
+    - `async list_order_blocks() -> list[object]`
+    - `async list_fvg_zones() -> list[object]`
+    - `async list_liquidity_zones() -> list[object]`
+    - `async get_latest_technical_indicator() -> Optional[object]`
+
+#### `tool_submission_repository.py` - *SQLAlchemy Concrete Repository for ToolSubmissionStorePort (PR R3.4 Slice B).*
+- **Path**: [`src/monika/infrastructure/database/repositories/tool_submission_repository.py`](src/monika/infrastructure/database/repositories/tool_submission_repository.py)
+- **Classes**:
+  - `class SqlAlchemyToolSubmissionRepository(_ToolSubmissionMarketQueryMixin, _ToolSubmissionMacroTradeQueryMixin, ToolSubmissionStorePort)`: Concrete SQLAlchemy store backing ToolExecutor and submission/validation/system mixins.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async commit_tx() -> None`
+    - `async rollback_tx() -> None`
+    - `async upsert_system_config(key: str, value: str) -> None`
+    - `async increment_system_config_counter(key: str) -> int`
+    - `async cleanup_stale_tool_caches() -> int`
+    - `async create_fundamental_brief() -> ToolCreatedBrief`
+    - `async update_existing_asset_analysis() -> Optional[ToolSavedAnalysis]`
+    - `async create_asset_analysis_and_flush() -> Optional[int]`
+    - `async cancel_superseded_pending_triggers() -> int`
+    - `async add_trade_trigger() -> None`
+
+#### `tool_trade_intel_repository.py` - *SQLAlchemy Concrete Repository for ToolTradeIntelStorePort (PR R3.4 Slice C).*
+- **Path**: [`src/monika/infrastructure/database/repositories/tool_trade_intel_repository.py`](src/monika/infrastructure/database/repositories/tool_trade_intel_repository.py)
+- **Classes**:
+  - `class SqlAlchemyToolTradeIntelRepository(_ToolTradeIntelQueryMixin, _ToolTradeIntelOpsMixin, ToolTradeIntelStorePort)`: Concrete SQLAlchemy persistence adapter for trade-intel and DB tool handlers.
+
+#### `tool_trade_intel_repository_ops.py` - *Write/transaction and DB admin mixin for `SqlAlchemyToolTradeIntelRepository` (PR R3.4 Slice C).*
+- **Path**: [`src/monika/infrastructure/database/repositories/tool_trade_intel_repository_ops.py`](src/monika/infrastructure/database/repositories/tool_trade_intel_repository_ops.py)
+
+#### `tool_trade_intel_repository_query.py` - *Read/query mixin for `SqlAlchemyToolTradeIntelRepository` (PR R3.4 Slice C).*
+- **Path**: [`src/monika/infrastructure/database/repositories/tool_trade_intel_repository_query.py`](src/monika/infrastructure/database/repositories/tool_trade_intel_repository_query.py)
 
 #### `trade_proposal_repository.py` - *Trade Proposal Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/trade_proposal_repository.py`](src/monika/infrastructure/database/repositories/trade_proposal_repository.py)

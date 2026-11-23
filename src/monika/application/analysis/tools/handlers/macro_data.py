@@ -9,8 +9,6 @@ Direct execution without circular trampolines.
 
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.handlers.macro_tools import (
     handle_diff_central_bank_documents,
@@ -47,9 +45,7 @@ class GetBondYieldSpreadsHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_bond_yield_spreads(args, session=session, executor=executor, **kwargs)
 
 
@@ -59,9 +55,7 @@ class GetFedWatchProbabilitiesHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_fedwatch_probabilities(args, session=session, executor=executor, **kwargs)
 
 
@@ -71,9 +65,7 @@ class GetFundingRateHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_funding_rate(args, session=session, executor=executor, **kwargs)
 
 
@@ -85,9 +77,7 @@ class GetEiaOilInventoryHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_eia_oil_inventory(args, session=session, executor=executor, **kwargs)
 
 
@@ -99,9 +89,7 @@ class GetTreasuryYieldsHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_treasury_yields(args, session=session, executor=executor, **kwargs)
 
 
@@ -113,9 +101,7 @@ class GetInterestRatesHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_interest_rates(args, session=session, executor=executor, **kwargs)
 
 
@@ -125,9 +111,7 @@ class GetCotReportHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_cot_report(args, session=session, executor=executor, **kwargs)
 
 
@@ -137,9 +121,7 @@ class GetVixHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_vix(args, session=session, executor=executor, **kwargs)
 
 
@@ -149,9 +131,7 @@ class GetDxyHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_dxy(args, session=session, executor=executor, **kwargs)
 
 
@@ -161,9 +141,7 @@ class GetFearGreedIndexHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_fear_greed_index(args, session=session, executor=executor, **kwargs)
 
 
@@ -178,9 +156,7 @@ class GetEconomicCalendarHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_economic_calendar(args, session=session, executor=executor, **kwargs)
 
 
@@ -190,9 +166,7 @@ class GetEconomicSurpriseHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_economic_surprise(args, session=session, executor=executor, **kwargs)
 
 
@@ -207,9 +181,7 @@ class GetPrecomputedCotSignalsHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_precomputed_cot_signals(args, session=session, executor=executor, **kwargs)
 
 
@@ -224,9 +196,7 @@ class GetSurpriseSummaryHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_surprise_summary(args, session=session, executor=executor, **kwargs)
 
 
@@ -241,9 +211,7 @@ class InspectEconomicReportHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_inspect_economic_report(args, session=session, executor=executor, **kwargs)
 
 
@@ -258,9 +226,7 @@ class DiffCentralBankDocumentsHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_diff_central_bank_documents(args, session=session, executor=executor, **kwargs)
 
 
@@ -275,9 +241,7 @@ class GetMacroCrossReportSynthesisHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_macro_cross_report_synthesis(args, session=session, executor=executor, **kwargs)
 
 
@@ -289,9 +253,7 @@ class GetG10MacroDivergenceHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_g10_macro_divergence(args, session=session, executor=executor, **kwargs)
 
 
@@ -306,9 +268,7 @@ class GetFedNetLiquidityAndStressHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_fed_net_liquidity_and_stress(args, session=session, executor=executor, **kwargs)
 
 
@@ -323,9 +283,7 @@ class GetTreasuryAuctionResultsHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_treasury_auction_results(args, session=session, executor=executor, **kwargs)
 
 
@@ -337,9 +295,7 @@ class GetECBQTProgressHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_ecb_qt_progress(args, session=session, executor=executor, **kwargs)
 
 
@@ -354,7 +310,5 @@ class GetGlobalPMITrendHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_global_pmi_trend(args, session=session, executor=executor, **kwargs)

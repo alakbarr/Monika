@@ -52,13 +52,16 @@ def truncate_and_spill_output(
     head_part = content[:head_len]
     tail_part = content[total_len - tail_len :]
 
-    # Persist full output to disk (via canonical SpillStore when using default cache_dir)
+    # Persist full output to disk (via canonical SandboxAndStoragePort when using default cache_dir)
     if not cache_dir:
         try:
-            from monika.infrastructure.storage.spill_store import get_spill_store
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.sandbox_storage_port import SandboxAndStoragePort
 
-            ref = get_spill_store().save_text("tool_output", tool_name or "tool", content)
-            spill_notice = f" [Full output ({total_len} chars) spilled to disk: {ref.locator}] "
+            ref = resolve_port("sandbox_storage_port", SandboxAndStoragePort).save_spill_text(
+                "tool_output", tool_name or "tool", content
+            )
+            spill_notice = f" [Full output ({total_len} chars) spilled to disk: {ref.path}] "
             omitted = total_len - (head_len + tail_len)
             return (
                 f"{head_part}\n\n"

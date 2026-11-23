@@ -8,32 +8,34 @@ Price alert, trigger, batch close, risk verdict, and tick flow handlers.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
-
-from sqlalchemy import case, desc, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from pathlib import Path
+from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry, register_tool
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    DecisionReflection,
-    PaperTradeRecord,
-    TelegramConversation,
-    TradeTrigger,
-)
-from monika.application.analysis.tools.handlers.trade_intel.base import _get_session_and_settings, logger
+from monika.application.analysis.tools.handlers.trade_intel.base import logger
+from monika.application.analysis.tools.registry import register_tool
+from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
+
+
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+
+
+def _runtime() -> ToolTradeIntelRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
 
 async def handle_create_price_alert(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     symbol = (args.get("symbol") or getattr(executor, "symbol", "") or "").strip().upper().replace("/", "")
@@ -46,9 +48,8 @@ async def handle_create_price_alert(
     if not effective_session:
         return {"status": "no_session"}
 
-    trigger = TradeTrigger(
-        asset_analysis_id=None,
-        trigger_type="price_level",
+    trigger: Any = await _store().create_price_alert_trigger(
+        tx=effective_session,
         condition_json=json.dumps(
             {
                 "symbol": symbol,
@@ -60,11 +61,8 @@ async def handle_create_price_alert(
                 "note": note,
             }
         ),
-        status="pending",
         created_at=clock.now(),
     )
-    effective_session.add(trigger)
-    await effective_session.commit()
 
     return {
         "status": "created",
@@ -84,31 +82,24 @@ class CreatePriceAlertHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_create_price_alert(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_active_triggers(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     if not effective_session:
         return {"active_triggers": [], "count": 0, "status": "no_session"}
 
     symbol = args.get("symbol")
-    query = (
-        select(TradeTrigger, AssetAnalysis)
-        .outerjoin(AssetAnalysis, TradeTrigger.asset_analysis_id == AssetAnalysis.id)
-        .where(TradeTrigger.status == "pending")
+    clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
+    rows: list[Any] = await _store().list_active_trade_triggers(
+        tx=effective_session,
+        symbol=clean_sym,
+        limit=20,
     )
-    if symbol:
-        clean_sym = symbol.strip().upper().replace("/", "")
-        query = query.where(or_(AssetAnalysis.symbol == clean_sym, TradeTrigger.condition_json.like(f"%{clean_sym}%")))
-    query = query.order_by(desc(TradeTrigger.created_at)).limit(20)
-
-    rows = (await effective_session.execute(query)).all()
     triggers = []
     for trigger, analysis in rows:
         cond = {}
@@ -143,28 +134,18 @@ class GetActiveTriggersHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_active_triggers(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_conversation_history(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     limit = int(args.get("limit", 10))
     if not effective_session:
         return {"history": []}
-    rows = (
-        (
-            await effective_session.execute(
-                select(TelegramConversation).order_by(desc(TelegramConversation.timestamp)).limit(limit)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    rows: list[Any] = await _store().list_recent_conversations(tx=effective_session, limit=limit)
     return {
         "history": [
             {
@@ -183,32 +164,26 @@ class GetConversationHistoryHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_conversation_history(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_spread_snapshot(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     sym = args.get("symbol") or getattr(executor, "symbol", "EURUSD")
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        client = get_mt5_client()
+        client: Any = _runtime().get_broker_client()
         return await client.get_spread(symbol=sym)
     except Exception as e:
         return {"symbol": sym, "status": "error", "error": f"SPREAD_FETCH_FAILED: {e}"}
 
 
 async def handle_get_market_correlations(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Calculates rolling cross-asset return correlations across market symbols."""
-    import monika.core.primitives.clock as clock
     from monika.domain.risk.correlation_matrix import DynamicCorrelationMatrix
-    from monika.infrastructure.database.db import get_session
 
     symbols = args.get("symbols")
     if isinstance(symbols, str):
@@ -223,7 +198,7 @@ async def handle_get_market_correlations(
         if effective_session:
             matrix = await matrix_calc.get_matrix(effective_session, symbols)
         else:
-            async with get_session() as sess:
+            async with _store().open_tx() as sess:
                 matrix = await matrix_calc.get_matrix(sess, symbols)
     except Exception as e:
         logger.warning(f"Error computing market correlation matrix: {e}")
@@ -248,27 +223,19 @@ class GetMarketCorrelationsHandler(ToolHandler):
     category = "MARKET_DATA"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_market_correlations(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_recent_activity(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Recent agent activity log entries."""
-    from monika.infrastructure.database.models import ActivityLog
-
     effective_session = session or getattr(executor, "session", None)
     if not effective_session:
         return {"error": "Database session required for get_recent_activity"}
     limit = int(args.get("limit", 10))
-    rows = (
-        (await effective_session.execute(select(ActivityLog).order_by(desc(ActivityLog.timestamp)).limit(limit)))
-        .scalars()
-        .all()
-    )
+    rows: list[Any] = await _store().list_activity_logs(tx=effective_session, limit=limit)
     return {
         "activity": [
             {
@@ -287,14 +254,12 @@ class GetRecentActivityHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_recent_activity(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_asset_analysis(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Latest or historical per-asset analysis decisions for a symbol."""
     effective_session = session or getattr(executor, "session", None)
@@ -306,31 +271,25 @@ async def handle_get_asset_analysis(
     target_date = args.get("target_date") or args.get("date")
     hours_back = args.get("hours_back")
 
-    stmt = select(AssetAnalysis)
-    if symbol:
-        stmt = stmt.where(AssetAnalysis.symbol == symbol)
-
+    before_dt: Optional[datetime] = None
+    since_dt: Optional[datetime] = None
     if target_date:
         try:
-            from datetime import datetime
-
-            dt = datetime.fromisoformat(str(target_date).replace("Z", "+00:00"))
-            stmt = stmt.where(AssetAnalysis.generated_at <= dt)
+            before_dt = datetime.fromisoformat(str(target_date).replace("Z", "+00:00"))
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
     elif hours_back:
         try:
-            from datetime import timedelta
-
-            import monika.core.primitives.clock as clock
-
-            cutoff = clock.now() - timedelta(hours=float(hours_back))
-            stmt = stmt.where(AssetAnalysis.generated_at >= cutoff)
+            since_dt = clock.now() - timedelta(hours=float(hours_back))
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-    rows = (
-        (await effective_session.execute(stmt.order_by(desc(AssetAnalysis.generated_at)).limit(limit))).scalars().all()
+    rows: list[Any] = await _store().list_asset_analyses(
+        tx=effective_session,
+        symbol=symbol or None,
+        before_dt=before_dt,
+        since_dt=since_dt,
+        limit=limit,
     )
 
     if not rows:
@@ -378,14 +337,12 @@ class GetAssetAnalysisHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_asset_analysis(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_latest_risk_verdict(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Retrieve detailed RiskGate rejection reasons and checks passed/failed for latest trade attempt."""
     effective_session = session or getattr(executor, "session", None)
@@ -394,13 +351,11 @@ async def handle_get_latest_risk_verdict(
 
     symbol = (args.get("symbol") or getattr(executor, "symbol", "") or "").upper().strip().replace("/", "")
 
-    stmt = (
-        select(ActivityLog)
-        .where(ActivityLog.category.in_(["trading", "risk"]))
-        .order_by(desc(ActivityLog.timestamp))
-        .limit(25)
+    rows: list[Any] = await _store().list_activity_logs(
+        tx=effective_session,
+        limit=25,
+        categories=["trading", "risk"],
     )
-    rows = (await effective_session.execute(stmt)).scalars().all()
 
     matched = []
     for r in rows:
@@ -435,9 +390,7 @@ class GetLatestRiskVerdictHandler(ToolHandler):
     category = "RISK"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_latest_risk_verdict(args, session=session, executor=executor, **kwargs)
 
 
@@ -457,21 +410,10 @@ async def handle_cancel_stale_pending_orders(args: dict, **kwargs) -> dict:
 
         if is_paper:
             # Paper mode: update pending orders in database
-            from monika.domain.entities.order_status import OrderStatus
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import Order
-
             cutoff_ts = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
-            async with get_session() as s:
-                stmt = select(Order).where(
-                    Order.status.in_([OrderStatus.PENDING_SUBMIT, OrderStatus.SUBMITTED]),
-                    Order.created_at <= cutoff_ts,
-                )
-                pending_orders = (await s.execute(stmt)).scalars().all()
-                for o in pending_orders:
-                    o.status = OrderStatus.CANCELLED
-                    canceled_tickets.append(o.id)
-                await s.commit()
+            store = _store()
+            async with store.open_tx() as s:
+                canceled_tickets = await store.cancel_stale_paper_orders(tx=s, cutoff=cutoff_ts)
 
             return {
                 "status": "success",
@@ -492,9 +434,7 @@ async def handle_cancel_stale_pending_orders(args: dict, **kwargs) -> dict:
                 "message": "Canceling live pending orders requires explicit human operator confirmation (confirmed=True).",
             }
 
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        client = get_mt5_client()
+        client: Any = _runtime().get_broker_client()
         orders = await client.get_orders()
         now_ts = datetime.now(timezone.utc).timestamp()
 
@@ -534,14 +474,12 @@ class CancelStalePendingOrdersHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_cancel_stale_pending_orders(args, **kwargs)
 
 
 async def handle_close_positions_batch(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Close batch of positions filtered by profit, loss, or all with confirmation in live mode."""
     filter_type = str(args.get("filter_type") or args.get("filter") or "all").lower().strip()
@@ -557,40 +495,21 @@ async def handle_close_positions_batch(
 
         if is_paper:
             # Paper trading simulation: close open paper positions in database
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import Position
-
-            closed_count = 0
-
-            async def _close_paper_in_session(s: AsyncSession) -> int:
-                count = 0
-                stmt = select(Position).where(Position.status == "open")
-                positions = (await s.execute(stmt)).scalars().all()
-                for p in positions:
-                    pnl = p.pnl or 0.0
-                    should_close = False
-                    if filter_type == "profit" and pnl > 0:
-                        should_close = True
-                    elif filter_type == "loss" and pnl < 0:
-                        should_close = True
-                    elif filter_type in ("all", "any"):
-                        should_close = True
-
-                    if should_close:
-                        p.status = "closed"
-                        p.closed_at = datetime.now(timezone.utc)
-                        count += 1
-                await s.commit()
-                return count
-
+            store = _store()
+            closed_at = datetime.now(timezone.utc)
             if session:
-                closed_count = await _close_paper_in_session(session)
+                closed_count = await store.close_open_positions_batch(
+                    tx=session,
+                    filter_type=filter_type,
+                    closed_at=closed_at,
+                )
             else:
-                from monika.infrastructure.database.db import get_session
-
-                async with get_session() as s:
-                    closed_count = await _close_paper_in_session(s)
+                async with store.open_tx() as s:
+                    closed_count = await store.close_open_positions_batch(
+                        tx=s,
+                        filter_type=filter_type,
+                        closed_at=closed_at,
+                    )
 
             return {
                 "status": "success",
@@ -635,22 +554,18 @@ class ClosePositionsBatchHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_close_positions_batch(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_recent_tick_flow(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Fetch recent tick flow and aggregate tick delta (bid vs ask aggressive volume)."""
     symbol = (args.get("symbol") or "XAUUSD").strip().upper().replace("/", "")
     minutes = int(args.get("minutes", 15))
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        client = get_mt5_client()
+        client: Any = _runtime().get_broker_client()
         now_dt = clock.now()
         from_dt = now_dt - timedelta(minutes=minutes)
         ticks = await client.copy_ticks_range(symbol, from_dt, now_dt)
@@ -700,18 +615,13 @@ async def handle_get_recent_tick_flow(
 
 
 async def handle_export_tick_data(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Exports historical tick flow to CSV file for user analysis."""
-    import os
-    from pathlib import Path
-
     symbol = (args.get("symbol") or "XAUUSD").strip().upper().replace("/", "")
     hours = min(int(args.get("hours", 1)), 24)
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        client = get_mt5_client()
+        client: Any = _runtime().get_broker_client()
         now_dt = clock.now()
         from_dt = now_dt - timedelta(hours=hours)
         ticks = await client.copy_ticks_range(symbol, from_dt, now_dt)

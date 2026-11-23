@@ -10,10 +10,10 @@ Enables Stage 2 LLM to query historical chart similarity on-demand.
 import logging
 from typing import Any, Dict
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
 logger = logging.getLogger("TradingAgent.ToolHandlers.PatternSimilarity")
 
@@ -37,7 +37,7 @@ class ScanPatternSimilarityHandler(ToolHandler):
     async def execute(
         self,
         args: Dict[str, Any],
-        session: AsyncSession,
+        session: Any,
         executor: Any = None,
         **kwargs: Any,
     ) -> str:
@@ -51,7 +51,6 @@ class ScanPatternSimilarityHandler(ToolHandler):
 
         try:
             from monika.application.services.pattern_similarity import PatternSimilarityEngine
-            from monika.infrastructure.providers.llm_factory import resolve_task_client_or_fallback
 
             settings = getattr(executor, "settings", {}) or {}
             engine = PatternSimilarityEngine(session=session, settings=settings)
@@ -61,11 +60,15 @@ class ScanPatternSimilarityHandler(ToolHandler):
                 tf = timeframes[0] if timeframes else "D1"
                 return await engine.compare_specific_date(symbol=symbol, target_date_str=compare_to_date, timeframe=tf)
 
-            llm_client = resolve_task_client_or_fallback(
-                "pattern_context_verifier",
-                settings,
-                fallback=getattr(executor, "llm_client", None),
-            )
+            try:
+                llm_client: Any = resolve_port(
+                    "model_provider_port", ModelProviderGatewayPort
+                ).resolve_client_with_fallback(
+                    "pattern_context_verifier",
+                    settings,
+                )
+            except Exception:
+                llm_client = getattr(executor, "llm_client", None)
             result = await engine.screen(symbol=symbol, timeframes=timeframes, llm_client=llm_client)
             return result.format_for_prompt()
         except Exception as e:

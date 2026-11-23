@@ -7,12 +7,17 @@ US Treasury yields, international sovereign bond yield spreads, and treasury auc
 """
 
 from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import and_, select
+from typing import Any
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, _safe_execute
-from monika.infrastructure.database.models import BondYieldData, TreasuryYield
+from monika.application.analysis.tools.handlers.macro.base import _get_macro_context
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
 
 
 async def handle_get_treasury_yields(args: dict, **ctx) -> dict:
@@ -22,13 +27,11 @@ async def handle_get_treasury_yields(args: dict, **ctx) -> dict:
 
     days_back = args.get("days_back", 5)
     since = clock.now() - timedelta(days=days_back)
-    raw_res = await _safe_execute(
-        session,
-        select(TreasuryYield)
-        .where(and_(TreasuryYield.date >= since, TreasuryYield.date <= clock.now()))
-        .order_by(TreasuryYield.tenor, TreasuryYield.date.desc()),
+    rows: Any = await _market_store().list_treasury_yields(
+        since=since,
+        until=clock.now(),
+        tx=session,
     )
-    rows = raw_res.scalars().all() if raw_res is not None else []
 
     by_tenor: dict[str, list] = {}
     for r in rows:
@@ -106,34 +109,32 @@ async def handle_get_bond_yield_spreads(args: dict, **ctx) -> dict:
     days_back = args.get("days_back", 10)
     since = clock.now() - timedelta(days=days_back)
 
+    store = _market_store()
+
     # 1. Ambil US 10Y & 2Y Treasury
-    raw_10y = await _safe_execute(
-        session,
-        select(TreasuryYield)
-        .where(and_(TreasuryYield.tenor == "10Y", TreasuryYield.date >= since, TreasuryYield.date <= clock.now()))
-        .order_by(TreasuryYield.date.desc()),
+    us_10y_rows: Any = await store.list_treasury_yields(
+        since=since,
+        until=clock.now(),
+        tenor="10Y",
+        tx=session,
     )
-    us_10y_rows = raw_10y.scalars().all() if raw_10y is not None else []
     us_10y_by_date = {r.date.strftime("%Y-%m-%d"): r.yield_percent for r in us_10y_rows}
 
-    raw_2y = await _safe_execute(
-        session,
-        select(TreasuryYield)
-        .where(and_(TreasuryYield.tenor == "2Y", TreasuryYield.date >= since, TreasuryYield.date <= clock.now()))
-        .order_by(TreasuryYield.date.desc()),
+    us_2y_rows: Any = await store.list_treasury_yields(
+        since=since,
+        until=clock.now(),
+        tenor="2Y",
+        tx=session,
     )
-    us_2y_rows = raw_2y.scalars().all() if raw_2y is not None else []
     us_2y_by_date = {r.date.strftime("%Y-%m-%d"): r.yield_percent for r in us_2y_rows}
 
     # 2. Ambil yield internasional (10Y dan 2Y)
     intl_since = clock.now() - timedelta(days=max(days_back, 60))
-    raw_intl = await _safe_execute(
-        session,
-        select(BondYieldData)
-        .where(and_(BondYieldData.date >= intl_since, BondYieldData.date <= clock.now()))
-        .order_by(BondYieldData.country_tenor, BondYieldData.date.desc()),
+    intl_rows: Any = await store.list_bond_yields(
+        since=intl_since,
+        until=clock.now(),
+        tx=session,
     )
-    intl_rows = raw_intl.scalars().all() if raw_intl is not None else []
 
     intl_by_country: dict[str, dict[str, float]] = {}
     for r in intl_rows:
@@ -149,15 +150,12 @@ async def handle_get_bond_yield_spreads(args: dict, **ctx) -> dict:
         for code, meta in mapping.items():
             country_yields = dict(intl_by_country.get(code, {}))
             if not country_yields:
-                latest_res = await _safe_execute(
-                    session,
-                    select(BondYieldData)
-                    .where(BondYieldData.country_tenor == code)
-                    .where(BondYieldData.date <= clock.now())
-                    .order_by(BondYieldData.date.desc())
-                    .limit(5),
+                latest_rows: Any = await store.list_bond_yields(
+                    until=clock.now(),
+                    country_tenor=code,
+                    limit=5,
+                    tx=session,
                 )
-                latest_rows = latest_res.scalars().all() if latest_res is not None else []
                 for r in latest_rows:
                     country_yields[r.date.strftime("%Y-%m-%d")] = r.yield_percent
 

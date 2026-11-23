@@ -6,18 +6,17 @@
 Market structure, swing points, structure breaks, SMC zones (OB, FVG), Fibonacci levels, and patterns.
 """
 
-from sqlalchemy import desc, or_, select
+from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.handlers.market_data_handlers.base import _get_session_and_symbol, logger
-from monika.infrastructure.database.models import (
-    FVGZone,
-    OrderBlock,
-    PriceOHLCV,
-    SRZone,
-    StructureBreak,
-    SwingPoint,
-)
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
 
 
 async def handle_get_swing_points(args: dict, **ctx) -> dict:
@@ -29,12 +28,13 @@ async def handle_get_swing_points(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "swing_points": []}
 
     as_of = clock.get_simulated_now() or clock.now()
-    stmt = (
-        select(SwingPoint)
-        .where(SwingPoint.symbol == symbol, SwingPoint.timeframe == timeframe)
-        .where(SwingPoint.timestamp <= as_of)
+    rows: Any = await _market_store().list_swing_points(
+        symbol=symbol,
+        timeframe=timeframe,
+        until=as_of,
+        limit=10,
+        tx=session,
     )
-    rows = (await session.execute(stmt.order_by(SwingPoint.timestamp.desc()).limit(10))).scalars().all()
     return {
         "symbol": symbol,
         "timeframe": timeframe,
@@ -58,12 +58,13 @@ async def handle_get_structure_breaks(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "breaks": []}
 
     as_of = clock.get_simulated_now() or clock.now()
-    stmt = (
-        select(StructureBreak)
-        .where(StructureBreak.symbol == symbol, StructureBreak.timeframe == timeframe)
-        .where(StructureBreak.formed_at <= as_of)
+    breaks: Any = await _market_store().list_structure_breaks(
+        symbol=symbol,
+        timeframe=timeframe,
+        until=as_of,
+        limit=5,
+        tx=session,
     )
-    breaks = (await session.execute(stmt.order_by(StructureBreak.formed_at.desc()).limit(5))).scalars().all()
     return {
         "symbol": symbol,
         "timeframe": timeframe,
@@ -90,12 +91,14 @@ async def handle_get_sr_zones(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "zones": []}
 
     as_of = clock.get_simulated_now() or clock.now()
-    stmt = (
-        select(SRZone)
-        .where(SRZone.symbol == symbol, SRZone.timeframe == timeframe)
-        .where(or_(SRZone.last_touched.is_(None), SRZone.last_touched <= as_of))
+    rows: Any = await _market_store().list_sr_zones(
+        symbol=symbol,
+        timeframe=timeframe,
+        as_of=as_of,
+        order_by="strength",
+        limit=10,
+        tx=session,
     )
-    rows = (await session.execute(stmt.order_by(desc(SRZone.strength)).limit(10))).scalars().all()
     return {
         "symbol": symbol,
         "timeframe": timeframe,
@@ -122,22 +125,31 @@ async def handle_get_smc_zones(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "status": "no_session"}
 
     as_of = clock.get_simulated_now() or clock.now()
-    sr_stmt = select(SRZone).where(SRZone.symbol == symbol, SRZone.timeframe == timeframe)
-    ob_stmt = select(OrderBlock).where(OrderBlock.symbol == symbol, OrderBlock.timeframe == timeframe)
-    fvg_stmt = select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe == timeframe)
-    sr_stmt = sr_stmt.where(or_(SRZone.last_touched.is_(None), SRZone.last_touched <= as_of))
-    ob_stmt = ob_stmt.where(
-        OrderBlock.formed_at <= as_of,
-        or_(OrderBlock.mitigated_at.is_(None), OrderBlock.mitigated_at > as_of),
+    store = _market_store()
+    sr_rows: Any = await store.list_sr_zones(
+        symbol=symbol,
+        timeframe=timeframe,
+        as_of=as_of,
+        limit=10,
+        tx=session,
     )
-    fvg_stmt = fvg_stmt.where(
-        FVGZone.formed_at <= as_of,
-        or_(FVGZone.filled_at.is_(None), FVGZone.filled_at > as_of),
+    ob_rows: Any = await store.list_order_blocks(
+        symbol=symbol,
+        timeframe=timeframe,
+        as_of=as_of,
+        unmitigated_only=True,
+        limit=10,
+        tx=session,
     )
-
-    sr_rows = (await session.execute(sr_stmt.limit(10))).scalars().all()
-    ob_rows = (await session.execute(ob_stmt.order_by(OrderBlock.formed_at.desc()).limit(10))).scalars().all()
-    fvg_rows = (await session.execute(fvg_stmt.order_by(FVGZone.formed_at.desc()).limit(10))).scalars().all()
+    fvg_rows: Any = await store.list_fvg_zones(
+        symbol=symbol,
+        timeframe=timeframe,
+        as_of=as_of,
+        unfilled_only=True,
+        order_desc=True,
+        limit=10,
+        tx=session,
+    )
 
     formatted_fvgs = [
         {
@@ -241,18 +253,11 @@ async def handle_get_fibonacci_levels(args: dict, **ctx) -> dict:
     if not session:
         return {"error": "Database session required for get_fibonacci_levels"}
 
-    all_swings = (
-        (
-            await session.execute(
-                select(SwingPoint)
-                .where(SwingPoint.symbol == symbol)
-                .where(SwingPoint.timeframe == timeframe)
-                .order_by(SwingPoint.timestamp.desc())
-                .limit(20)
-            )
-        )
-        .scalars()
-        .all()
+    all_swings: Any = await _market_store().list_swing_points(
+        symbol=symbol,
+        timeframe=timeframe,
+        limit=20,
+        tx=session,
     )
 
     if len(all_swings) < 2:
@@ -346,11 +351,10 @@ async def handle_get_fibonacci_levels(args: dict, **ctx) -> dict:
             _logging.getLogger("monika.suppressed").debug("suppressed")
     if current_price is None and session:
         try:
-            latest_bar = (
-                await session.execute(
-                    select(PriceOHLCV).where(PriceOHLCV.symbol == symbol).order_by(desc(PriceOHLCV.timestamp)).limit(1)
-                )
-            ).scalar_one_or_none()
+            latest_bar: Any = await _market_store().get_latest_ohlcv_bar(
+                symbol=symbol,
+                tx=session,
+            )
             if latest_bar:
                 current_price = float(latest_bar.close)
         except Exception:
@@ -419,15 +423,12 @@ async def handle_get_optimal_intraday_levels(args: dict, **ctx) -> dict:
         entry_price = 0.0
     if session and entry_price <= 0:
         try:
-            row_close = (
-                await session.execute(
-                    select(PriceOHLCV.close)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe.in_(["H1", "H4", "D1"]))
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            row_close = await _market_store().get_latest_ohlcv_close(
+                symbol=symbol,
+                timeframes=("H1", "H4", "D1"),
+                until=clock.now(),
+                tx=session,
+            )
             if row_close is not None and float(row_close) > 0:
                 entry_price = float(row_close)
         except Exception as px_err:
@@ -453,17 +454,12 @@ async def handle_detect_candlestick_patterns(args: dict, **ctx) -> dict:
 
     candles = []
     if session:
-        rows = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(lookback + 5)
-                )
-            )
-            .scalars()
-            .all()
+        rows: Any = await _market_store().list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            ascending=False,
+            limit=lookback + 5,
+            tx=session,
         )
         candles = [
             {

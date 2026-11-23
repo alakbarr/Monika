@@ -9,8 +9,6 @@ Direct execution without circular trampolines.
 
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
@@ -32,7 +30,5 @@ class TransitionAnalysisPhaseHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_transition_analysis_phase(args, **kwargs)

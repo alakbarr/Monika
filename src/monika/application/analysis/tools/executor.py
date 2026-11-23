@@ -16,43 +16,25 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Set
 
 from pydantic import ValidationError
-from sqlalchemy import and_, desc, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.schemas import SubmitAssetAnalysisSchema, SubmitFundamentalBriefSchema
 from monika.application.analysis.tools.registry import ToolRegistry, default_tool_registry
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    BondYieldData,
-    COTReport,
-    DXYData,
-    EconomicCalendar,
-    FedWatchProbability,
-    FundamentalBrief,
-    FVGZone,
-    InterestRate,
-    LiquidityZone,
-    MarketChronicle,
-    NewsDigest,
-    NewsItem,
-    OrderBlock,
-    PaperTradeRecord,
-    Position,
-    PriceOHLCV,
-    RiskState,
-    SRZone,
-    StructureBreak,
-    SwingPoint,
-    SystemConfig,
-    TechnicalIndicator,
-    TelegramConversation,
-    TradeTrigger,
-    TreasuryYield,
-    UserMarketIntel,
-    VIXData,
-)
+from monika.domain.ports.tool_submission_runtime_port import ToolSubmissionRuntimePort
+from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePort
+
+
+def _get_tool_submission_store() -> ToolSubmissionStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_submission_store", ToolSubmissionStorePort)
+
+
+def _get_tool_submission_runtime() -> ToolSubmissionRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_submission_runtime_port", ToolSubmissionRuntimePort)
+
 
 logger = logging.getLogger("TradingAgent.ToolExecutor")
 
@@ -113,7 +95,7 @@ class ToolExecutor(
 
     def __init__(
         self,
-        session: AsyncSession,
+        session: Any,
         settings: Optional[dict] = None,
         model_name: Optional[str] = None,
         prefetch_satisfied_tools: Optional[set] = None,
@@ -134,7 +116,7 @@ class ToolExecutor(
         self.verification_ledger: Optional[Any] = None
         self.is_admin: bool = False
         try:
-            from monika.infrastructure.llm.data_dedup import DataFetchDeduplicator
+            from monika.core.llm.data_dedup import DataFetchDeduplicator
 
             self.deduplicator = DataFetchDeduplicator()
         except Exception:
@@ -257,13 +239,11 @@ class ToolExecutor(
         try:
             import json
 
-            cfg = (
-                await self.session.execute(
-                    select(SystemConfig).where(SystemConfig.key == "dynamic_factor_point_overrides")
-                )
-            ).scalar_one_or_none()
-            if cfg and cfg.value:
-                overrides = json.loads(cfg.value).get("overrides", {})
+            cfg_val = await _get_tool_submission_store().get_system_config_value(
+                "dynamic_factor_point_overrides", tx=self.session
+            )
+            if cfg_val:
+                overrides = json.loads(cfg_val).get("overrides", {})
                 for factor, delta in overrides.items():
                     if factor in effective:
                         effective[factor] = max(0, effective[factor] + delta)
@@ -273,7 +253,6 @@ class ToolExecutor(
 
     async def _get_cached_tool_result(self, tool_name: str, tool_input: dict, cache_hours: int = 4) -> dict | None:
         import json
-        from datetime import datetime, timezone
 
         TOOL_CACHE_HOURS = {
             "get_treasury_yields": 6,
@@ -292,14 +271,12 @@ class ToolExecutor(
         try:
             # Include input in cache key to ensure we don't return wrong filtered results
             cache_key = f"cache_tool_{tool_name}_{json.dumps(tool_input, sort_keys=True)}"
-            cfg = (
-                await self.session.execute(select(SystemConfig).where(SystemConfig.key == cache_key))
-            ).scalar_one_or_none()
+            cfg_val = await _get_tool_submission_store().get_system_config_value(cache_key, tx=self.session)
 
-            if cfg and cfg.value:
+            if cfg_val:
                 try:
-                    data = json.loads(cfg.value)
-                    from monika.infrastructure.data_ingestion.sources.validators import is_intraday_cache_expired
+                    data = json.loads(cfg_val)
+                    from monika.domain.market.feed_validators import is_intraday_cache_expired
 
                     ttl_sec = actual_cache_hours * 3600
                     if not is_intraday_cache_expired(data["timestamp"], ttl_seconds=ttl_sec, now=clock.now()):
@@ -314,21 +291,11 @@ class ToolExecutor(
         if not self.session or self.settings.get("_benchmark_mode"):
             return
         import json
-        from datetime import datetime, timezone
 
         try:
             cache_key = f"cache_tool_{tool_name}_{json.dumps(tool_input, sort_keys=True)}"
-            cfg = (
-                await self.session.execute(select(SystemConfig).where(SystemConfig.key == cache_key))
-            ).scalar_one_or_none()
-
             data_str = json.dumps({"timestamp": clock.now().isoformat(), "result": result})
-
-            if cfg:
-                cfg.value = data_str
-            else:
-                self.session.add(SystemConfig(key=cache_key, value=data_str))
-            await self.session.commit()
+            await _get_tool_submission_store().upsert_system_config(cache_key, data_str, tx=self.session, commit=True)
         except Exception as e:
             logger.debug(f"Tool cache save failed (non-fatal): {e}")
 
@@ -351,36 +318,11 @@ class ToolExecutor(
 
     async def _cleanup_stale_caches(self):
         """Hapus cache entries yang expired."""
-        import json
-
-        from sqlalchemy import delete
-
         now = clock.now()
-        cache_rows = (
-            (await self.session.execute(select(SystemConfig).where(SystemConfig.key.like("cache_tool_%"))))
-            .scalars()
-            .all()
+        deleted = await _get_tool_submission_store().cleanup_stale_tool_caches(
+            now=now, max_age_seconds=86400, tx=self.session
         )
-
-        deleted = 0
-        for row in cache_rows:
-            try:
-                if not row.value:
-                    await self.session.delete(row)
-                    deleted += 1
-                    continue
-                data = json.loads(row.value)
-                cached_time = datetime.fromisoformat(data["timestamp"])
-                # Hapus cache yang lebih dari 24 jam
-                if (now - cached_time).total_seconds() > 86400:
-                    await self.session.delete(row)
-                    deleted += 1
-            except Exception:
-                await self.session.delete(row)
-                deleted += 1
-
         if deleted:
-            await self.session.commit()
             logger.debug(f"Cleaned up {deleted} stale tool cache entries")
 
     TOOL_ALIASES = {
@@ -912,7 +854,7 @@ class ToolExecutor(
                         logger.debug(f"Write-then-readback check non-fatal error: {rb_err}")
 
             if self.settings.get("trading", {}).get("caveman_mode", False):
-                from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+                from monika.core.llm.caveman_compressor import compress_tool_payload
 
                 result = compress_tool_payload(result)
 
@@ -927,11 +869,12 @@ class ToolExecutor(
                 result, (dict, list)
             ):
                 try:
-                    from monika.infrastructure.llm.tool_condenser import ToolObservationCondenser
-
-                    condenser = ToolObservationCondenser(self.settings)
-                    condensed_str = await condenser.condense_observation(
-                        tool_name=normalized_name, tool_output=result, session=self.session, symbol=self.symbol
+                    condensed_str = await _get_tool_submission_runtime().condense_tool_observation(
+                        tool_name=normalized_name,
+                        tool_output=result,
+                        tx=self.session,
+                        symbol=self.symbol,
+                        settings=self.settings,
                     )
                     if isinstance(condensed_str, str) and condensed_str.strip().startswith(("{", "[")):
                         try:

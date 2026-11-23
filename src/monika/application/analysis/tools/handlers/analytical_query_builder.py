@@ -10,17 +10,21 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import numpy as np
-from sqlalchemy import and_, desc, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry
-from monika.infrastructure.database.models import AssetAnalysis, OrderLog, PaperTradeRecord, Position, TradeOutcome
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.AnalyticalQuery")
 
 
-def _get_session_and_symbol(args: dict, ctx: dict) -> tuple[Optional[AsyncSession], Optional[str], dict]:
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+
+
+def _get_session_and_symbol(args: dict, ctx: dict) -> tuple[Optional[Any], Optional[str], dict]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
     settings = ctx.get("settings") or getattr(executor, "settings", {}) or {}
@@ -67,28 +71,15 @@ async def handle_run_analytical_query(args: dict, **ctx) -> dict:
     cutoff = clock.now() - timedelta(days=days_back)
 
     # 1. Fetch Closed Trade Outcomes and Paper Trade Records
-    outcomes_stmt = select(TradeOutcome).where(
-        or_filter := and_(TradeOutcome.closed_at.is_not(None), TradeOutcome.closed_at >= cutoff)
-    )
-    if symbol:
-        outcomes_stmt = outcomes_stmt.where(TradeOutcome.symbol == symbol)
-
-    outcomes = (await session.execute(outcomes_stmt)).scalars().all()
+    store = _store()
+    outcomes: list[Any] = await store.list_closed_trade_outcomes(tx=session, cutoff=cutoff, symbol=symbol)
 
     # Also query positions if TradeOutcome is empty / sparse
-    positions_stmt = select(Position).where(
-        and_(Position.status == "closed", Position.closed_at.is_not(None), Position.closed_at >= cutoff)
-    )
-    if symbol:
-        positions_stmt = positions_stmt.where(Position.symbol == symbol)
-    positions = (await session.execute(positions_stmt)).scalars().all()
+    positions: list[Any] = await store.list_closed_positions_since(tx=session, cutoff=cutoff, symbol=symbol)
 
     # Rejection query handler if requested
     if metric == "rejection_summary":
-        log_stmt = select(OrderLog).where(OrderLog.timestamp >= cutoff)
-        if symbol:
-            log_stmt = log_stmt.where(OrderLog.symbol == symbol)
-        logs = (await session.execute(log_stmt.order_by(OrderLog.timestamp.desc()))).scalars().all()
+        logs: list[Any] = await store.list_order_logs_since(tx=session, cutoff=cutoff, symbol=symbol)
 
         rejections_by_reason: Dict[str, int] = {}
         total_evaluations = len(logs)

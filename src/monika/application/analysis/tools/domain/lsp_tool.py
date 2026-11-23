@@ -20,9 +20,14 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
-from monika.infrastructure.lsp.lsp_service import get_lsp_service
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.LspTool")
+
+
+def get_lsp_service() -> Any:
+    return resolve_port("tool_runtime_port", ToolRuntimePort).get_lsp_service()
 
 
 class LspQueryInput(BaseModel):

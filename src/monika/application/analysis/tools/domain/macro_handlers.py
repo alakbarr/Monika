@@ -7,12 +7,23 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 logger = logging.getLogger("TradingAgent.MacroHandlers")
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
 
 
 def _safe_isoformat(val: Any) -> Optional[str]:
@@ -31,7 +42,7 @@ class MacroToolHandlers:
         self.settings = settings or {}
 
     async def get_market_session(
-        self, session: Optional[AsyncSession] = None, dt: Optional[datetime] = None, **kwargs
+        self, session: Optional[Any] = None, dt: Optional[datetime] = None, **kwargs
     ) -> Dict[str, Any]:
         """Calculates active trading sessions, overlap status, and session modifiers."""
         now = dt or clock.now()
@@ -81,7 +92,7 @@ class MacroToolHandlers:
             "status": "active",
         }
 
-    async def get_economic_calendar(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_economic_calendar(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         """Fetch economic calendar events from database with impact and currency filters."""
         impact_filter = kwargs.get("impact_filter", "high_and_medium")
         currency_filter = kwargs.get("currency_filter", "")
@@ -94,22 +105,7 @@ class MacroToolHandlers:
 
         if session:
             try:
-                from monika.infrastructure.database.models import EconomicCalendar
-
-                query = (
-                    select(EconomicCalendar)
-                    .where(EconomicCalendar.event_time >= since)
-                    .where(EconomicCalendar.event_time <= until)
-                    .order_by(EconomicCalendar.event_time.asc())
-                    .limit(100)
-                )
-                if impact_filter == "high":
-                    query = query.where(EconomicCalendar.impact == "high")
-                elif impact_filter == "medium":
-                    query = query.where(EconomicCalendar.impact == "medium")
-                elif impact_filter == "high_and_medium":
-                    query = query.where(EconomicCalendar.impact.in_(["high", "medium"]))
-
+                currencies = None
                 if currency_filter:
                     raw_currs = [c.strip().upper() for c in currency_filter.split(",") if c.strip()]
                     expanded_currs = set(raw_currs)
@@ -125,19 +121,18 @@ class MacroToolHandlers:
                         expanded_currs.add("JP")
                     if "EUR" in expanded_currs:
                         expanded_currs.add("EU")
-                    query = query.where(EconomicCalendar.currency.in_(list(expanded_currs)))
+                    currencies = list(expanded_currs)
 
-                lock = getattr(session, "_session_lock", None)
-                cur_t = asyncio.current_task()
-                if lock is not None and getattr(lock, "_owner_task", None) is not cur_t:
-                    async with lock:
-                        setattr(lock, "_owner_task", cur_t)
-                        try:
-                            rows = (await session.execute(query)).scalars().all()
-                        finally:
-                            setattr(lock, "_owner_task", None)
-                else:
-                    rows = (await session.execute(query)).scalars().all()
+                rows: Any = await _market_store().list_economic_calendar_events(
+                    since=since,
+                    until=until,
+                    impact_filter=impact_filter,
+                    currencies=currencies,
+                    ascending=True,
+                    limit=100,
+                    synchronized=True,
+                    tx=session,
+                )
 
                 def _is_past_event(r_time, curr_now):
                     if isinstance(r_time, datetime) and isinstance(curr_now, datetime):
@@ -193,12 +188,13 @@ class MacroToolHandlers:
             )
             return {"events": [], "count": 0, "source": "db_only"}
         try:
-            from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing import (
-                InvestingCalendarScraper,
-            )
+            runtime = _runtime_port()
 
             def _fetch():
-                with InvestingCalendarScraper(headless=True, profile_name="macro_tool") as scraper:
+                scraper_ctx: Any = runtime.create_scraper(
+                    "investing_calendar", headless=True, profile_name="macro_tool"
+                )
+                with scraper_ctx as scraper:
                     return scraper.fetch_events()
 
             timeout_s = float(
@@ -212,13 +208,15 @@ class MacroToolHandlers:
             logger.warning(f"Investing calendar scraper fallback failed: {e}")
             return {"events": [], "count": 0, "error": str(e)}
 
-    async def get_cot_report(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
-        from monika.infrastructure.data_ingestion.sources.cftc_cot import CFTCCOTFetcher
-
+    async def get_cot_report(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         if kwargs.get("fetch"):
             if session:
                 try:
-                    fetcher = CFTCCOTFetcher(session, config=self.settings.get("data_sources", {}).get("cftc_cot", {}))
+                    fetcher: Any = _runtime_port().create_data_fetcher(
+                        "cftc_cot",
+                        tx=session,
+                        config=self.settings.get("data_sources", {}).get("cftc_cot", {}),
+                    )
                     count = await fetcher.fetch_all()
                     return {"status": "success", "new_records": count, "markets": kwargs.get("markets", [])}
                 except Exception as e:
@@ -228,13 +226,11 @@ class MacroToolHandlers:
 
         return await handle_get_cot_report(kwargs, session=session, settings=self.settings)
 
-    async def get_bond_yield_spreads(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
-        from monika.infrastructure.data_ingestion.sources.bond_yields_fetcher import BondYieldFetcher
-
+    async def get_bond_yield_spreads(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         if kwargs.get("fetch"):
             if session:
                 try:
-                    fetcher = BondYieldFetcher(session)
+                    fetcher: Any = _runtime_port().create_data_fetcher("bond_yields", tx=session)
                     count = await fetcher.fetch()
                     return {"status": "success", "new_records": count}
                 except Exception as e:
@@ -244,13 +240,11 @@ class MacroToolHandlers:
 
         return await handle_get_bond_yield_spreads(kwargs, session=session, settings=self.settings)
 
-    async def get_vix(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
-        from monika.infrastructure.data_ingestion.sources.vix_yfinance import VIXFetcher
-
+    async def get_vix(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         if kwargs.get("fetch"):
             if session:
                 try:
-                    fetcher = VIXFetcher(session)
+                    fetcher: Any = _runtime_port().create_data_fetcher("vix", tx=session)
                     count = await fetcher.fetch()
                     return {"status": "success", "new_records": count}
                 except Exception as e:
@@ -260,13 +254,11 @@ class MacroToolHandlers:
 
         return await handle_get_vix(kwargs, session=session, settings=self.settings)
 
-    async def get_dxy(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
-        from monika.infrastructure.data_ingestion.sources.dxy_yfinance import DXYFetcher
-
+    async def get_dxy(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         if kwargs.get("fetch"):
             if session:
                 try:
-                    fetcher = DXYFetcher(session)
+                    fetcher: Any = _runtime_port().create_data_fetcher("dxy", tx=session)
                     count = await fetcher.fetch()
                     return {"status": "success", "new_records": count}
                 except Exception as e:
@@ -276,42 +268,42 @@ class MacroToolHandlers:
 
         return await handle_get_dxy(kwargs, session=session, settings=self.settings)
 
-    async def get_funding_rate(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_funding_rate(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_funding_rate
 
         return await handle_get_funding_rate(kwargs, session=session, settings=self.settings)
 
-    async def get_fedwatch_probabilities(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_fedwatch_probabilities(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_fedwatch_probabilities
 
         return await handle_get_fedwatch_probabilities(kwargs, session=session, settings=self.settings)
 
-    async def get_treasury_yields(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_treasury_yields(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_treasury_yields
 
         return await handle_get_treasury_yields(kwargs, session=session, settings=self.settings)
 
-    async def get_interest_rates(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_interest_rates(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_interest_rates
 
         return await handle_get_interest_rates(kwargs, session=session, settings=self.settings)
 
-    async def get_precomputed_cot_signals(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_precomputed_cot_signals(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_precomputed_cot_signals
 
         return await handle_get_precomputed_cot_signals(kwargs, session=session, settings=self.settings)
 
-    async def get_surprise_summary(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_surprise_summary(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_surprise_summary
 
         return await handle_get_surprise_summary(kwargs, session=session, settings=self.settings)
 
-    async def get_market_correlations(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_market_correlations(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.trade_intel import handle_get_market_correlations
 
         return await handle_get_market_correlations(kwargs, session=session)
 
-    async def get_indonesia_macro(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_indonesia_macro(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_indonesia_macro
 
         return await handle_get_indonesia_macro(kwargs, session=session, settings=self.settings)

@@ -8,13 +8,24 @@ COT report, VIX, funding rate, Fear & Greed index, EIA oil inventories, DXY, and
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Dict
-
-from sqlalchemy import and_, select
+from typing import Any, Dict
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, _safe_execute, logger
-from monika.infrastructure.database.models import COTReport, DXYData, SystemConfig, VIXData
+from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, logger
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
 
 
 async def handle_get_precomputed_cot_signals(args: dict, **ctx) -> dict:
@@ -22,12 +33,12 @@ async def handle_get_precomputed_cot_signals(args: dict, **ctx) -> dict:
     cot_data = {}
     if session:
         try:
-            stmt = select(SystemConfig).where(
-                SystemConfig.key.in_(["llm_preprocessed_latest", "gemini_preprocessed_latest"])
+            cfg_val = await _market_store().get_first_system_config_value(
+                keys=("llm_preprocessed_latest", "gemini_preprocessed_latest"),
+                tx=session,
             )
-            cfg = (await session.execute(stmt)).scalars().first()
-            if cfg and cfg.value:
-                parsed = json.loads(cfg.value)
+            if cfg_val:
+                parsed = json.loads(cfg_val)
                 if isinstance(parsed, dict) and "cot_signals" in parsed:
                     cot_data = parsed["cot_signals"]
         except Exception as e:
@@ -113,17 +124,11 @@ async def handle_get_cot_report(args: dict, **ctx) -> dict:
         market_codes.append(SYMBOL_TO_COT.get(upper_c, upper_c))
 
     weeks_back = int(args.get("weeks_back", 4))
-    query = (
-        select(COTReport)
-        .where(COTReport.report_date <= clock.now())
-        .order_by(COTReport.market_code, COTReport.report_date.desc())
+    rows: Any = await _market_store().list_cot_reports(
+        until=clock.now(),
+        market_codes=market_codes or None,
+        tx=session,
     )
-
-    if market_codes:
-        query = query.where(COTReport.market_code.in_(market_codes))
-
-    raw_res = await _safe_execute(session, query)
-    rows = raw_res.scalars().all() if raw_res is not None else []
 
     seen_counts: Dict[str, int] = {}
     reports = []
@@ -212,16 +217,10 @@ async def handle_get_vix(args: dict, **ctx) -> dict:
     days_back = args.get("days_back", 10)
     since = clock.now() - timedelta(days=days_back)
 
-    rows = (
-        (
-            await session.execute(
-                select(VIXData)
-                .where(and_(VIXData.date >= since, VIXData.date <= clock.now()))
-                .order_by(VIXData.date.desc())
-            )
-        )
-        .scalars()
-        .all()
+    rows: Any = await _market_store().list_vix_data(
+        since=since,
+        until=clock.now(),
+        tx=session,
     )
 
     latest = rows[0] if rows else None
@@ -295,16 +294,16 @@ async def handle_get_funding_rate(args: dict, **ctx) -> dict:
     session, _, _ = _get_macro_context(args, ctx)
     # 1. Cek cache SystemConfig jika session tersedia
     if session:
-        raw_cfg = await _safe_execute(
-            session,
-            select(SystemConfig).where(SystemConfig.key.in_(["coinglass_funding_latest", "funding_rate_latest"])),
+        cfg_vals = await _market_store().list_system_config_values(
+            keys=("coinglass_funding_latest", "funding_rate_latest"),
+            synchronized=True,
+            tx=session,
         )
-        cfg_rows = raw_cfg.scalars().all() if raw_cfg is not None else []
 
-        for cfg in cfg_rows:
-            if cfg and cfg.value:
+        for cfg_val in cfg_vals:
+            if cfg_val:
                 try:
-                    data = json.loads(cfg.value)
+                    data = json.loads(cfg_val)
                     if (
                         isinstance(data, dict)
                         and not data.get("error")
@@ -320,9 +319,7 @@ async def handle_get_funding_rate(args: dict, **ctx) -> dict:
 
     # 2. Live On-Demand Fallback via CoinglasFundingFetcher
     try:
-        from monika.infrastructure.data_ingestion.sources.coinglass_funding import CoinglasFundingFetcher
-
-        fetcher = CoinglasFundingFetcher(session)
+        fetcher: Any = _runtime_port().create_data_fetcher("coinglass_funding", tx=session)
         live_data = await fetcher.fetch()
         if live_data and isinstance(live_data, dict) and not live_data.get("error"):
             if "average_funding_rate" in live_data and "funding_rate" not in live_data:
@@ -375,9 +372,7 @@ async def handle_get_fear_greed_index(args: dict, **ctx) -> dict:
         try:
             import re
 
-            from monika.infrastructure.data_ingestion.sources.web_search import WebSearch
-
-            ws = WebSearch()
+            ws: Any = _runtime_port().create_web_search_client()
             search_res = await ws.search("CNN Fear and Greed Index score today", max_results=2)
             results = search_res.get("results", []) if isinstance(search_res, dict) else []
             for r in results:
@@ -403,13 +398,11 @@ async def handle_get_fear_greed_index(args: dict, **ctx) -> dict:
     if not session:
         return {"error": "Database session required for fear greed index"}
 
-    cfg = (
-        await session.execute(select(SystemConfig).where(SystemConfig.key == "fear_greed_latest"))
-    ).scalar_one_or_none()
+    cfg_val = await _market_store().get_system_config_value(key="fear_greed_latest", tx=session)
 
-    if cfg and cfg.value:
+    if cfg_val:
         try:
-            return json.loads(cfg.value)
+            return json.loads(cfg_val)
         except Exception:
             import logging as _logging
 
@@ -417,9 +410,7 @@ async def handle_get_fear_greed_index(args: dict, **ctx) -> dict:
 
     # On-demand fetch fallback
     try:
-        from monika.infrastructure.data_ingestion.sources.fear_greed import FearGreedFetcher
-
-        fetcher = FearGreedFetcher(session)
+        fetcher: Any = _runtime_port().create_data_fetcher("fear_greed", tx=session)
         return await fetcher.fetch()
     except Exception as e:
         return {"error": f"Fear & Greed fetch failed: {e}", "fallback": "Use VIX as primary sentiment gauge instead."}
@@ -430,27 +421,24 @@ async def handle_get_eia_oil_inventory(args: dict, **ctx) -> dict:
     if not session:
         return {"error": "Database session required for eia inventory"}
 
-    cfg = (
-        await session.execute(select(SystemConfig).where(SystemConfig.key == "eia_oil_inventory_latest"))
-    ).scalar_one_or_none()
+    store = _market_store()
+    cfg_val = await store.get_system_config_value(key="eia_oil_inventory_latest", tx=session)
 
-    if cfg and cfg.value:
+    if cfg_val:
         try:
-            return json.loads(cfg.value)
+            return json.loads(cfg_val)
         except Exception as e:
             logger.debug(f"[EIA] Parse error on cached config: {e}")
 
     # Fallback 1: Query recent EconomicCalendar records for EIA Crude Oil Inventories
     try:
-        from monika.infrastructure.database.models import EconomicCalendar
-
-        cal_query = (
-            select(EconomicCalendar)
-            .where(EconomicCalendar.event_name.ilike("%Crude Oil Inventories%"))
-            .order_by(EconomicCalendar.event_time.desc())
-            .limit(1)
+        cal_rows: Any = await store.list_economic_calendar_events(
+            event_name_like="Crude Oil Inventories",
+            ascending=False,
+            limit=1,
+            tx=session,
         )
-        row = (await session.execute(cal_query)).scalar_one_or_none()
+        row = cal_rows[0] if cal_rows else None
         if row:
             actual = float(row.actual) if row.actual is not None else None
             forecast = float(row.forecast) if row.forecast is not None else None
@@ -476,9 +464,7 @@ async def handle_get_eia_oil_inventory(args: dict, **ctx) -> dict:
 
     # Fallback 2: Direct EIA Open Data fetcher
     try:
-        from monika.infrastructure.data_ingestion.sources.eia_oil_inventory import EIAInventoryFetcher
-
-        fetcher = EIAInventoryFetcher(session)
+        fetcher: Any = _runtime_port().create_data_fetcher("eia_oil", tx=session)
         live_res = await fetcher.fetch()
         if live_res and not live_res.get("error"):
             return live_res
@@ -502,17 +488,12 @@ async def handle_get_dxy(args: dict, **ctx) -> dict:
     since = now_dt - timedelta(days=days_back)
 
     # Tier 1: Query window days_back
-    rows = (
-        (
-            await _safe_execute(
-                session,
-                select(DXYData)
-                .where(and_(DXYData.date >= since, DXYData.date <= now_dt))
-                .order_by(DXYData.date.desc()),
-            )
-        )
-        .scalars()
-        .all()
+    store = _market_store()
+    rows: Any = await store.list_dxy_data(
+        since=since,
+        until=now_dt,
+        synchronized=True,
+        tx=session,
     )
 
     staleness_note = None
@@ -521,7 +502,7 @@ async def handle_get_dxy(args: dict, **ctx) -> dict:
 
     # Tier 2: Fallback to latest available records in DXYData if window is empty
     if not rows:
-        rows = (await _safe_execute(session, select(DXYData).order_by(DXYData.date.desc()).limit(10))).scalars().all()
+        rows = await store.list_dxy_data(limit=10, synchronized=True, tx=session)
         if rows:
             latest_dt_str = (
                 rows[0].date.strftime("%Y-%m-%d") if hasattr(rows[0].date, "strftime") else str(rows[0].date)

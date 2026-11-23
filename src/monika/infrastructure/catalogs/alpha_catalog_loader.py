@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 from pathlib import Path
@@ -41,6 +42,40 @@ class AlphaCatalogLoader:
         except Exception as exc:
             logger.warning("Failed to parse alpha catalog at %s: %s", path, exc)
             return {}
+
+    @classmethod
+    def read_factor_source(cls, file_path: Path) -> str:
+        """Read UTF-8 source text of a factor Python file."""
+        path = Path(file_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"Factor source file not found: {path}")
+        return path.read_text(encoding="utf-8")
+
+    @classmethod
+    def discover_factor_sources(cls, factors_dir: Path) -> list[tuple[Path, str]]:
+        """Scan `factors_dir` recursively for non-dunder Python factor files and read their source."""
+        root = Path(factors_dir)
+        if not root.exists():
+            return []
+        entries: list[tuple[Path, str]] = []
+        for py_path in sorted(root.rglob("*.py")):
+            if py_path.name.startswith("__"):
+                continue
+            try:
+                entries.append((py_path, py_path.read_text(encoding="utf-8")))
+            except OSError as exc:
+                logger.debug("Skipping unreadable factor source %s: %s", py_path, exc)
+        return entries
+
+    @classmethod
+    def load_factor_compute(cls, module_name: str, file_path: Path) -> object:
+        """Load a factor module by filesystem path and return its `compute` attribute."""
+        spec = importlib.util.spec_from_file_location(module_name, file_path)
+        if not spec or not spec.loader:
+            raise ImportError(f"Unable to load factor module spec from {file_path}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return getattr(mod, "compute")
 
     @classmethod
     def hydrate_factor_registry(cls, catalog_path: Optional[Path | str] = None) -> int:

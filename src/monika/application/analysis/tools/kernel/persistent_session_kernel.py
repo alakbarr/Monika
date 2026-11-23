@@ -319,19 +319,16 @@ class PersistentSessionKernel:
         )
         if _IS_WINDOWS:
             try:
-                from monika.infrastructure.sandboxes.win32_job import (
-                    assign_process_to_job,
-                    create_confined_job_object,
-                )
+                from monika.application.bootstrap import resolve_port
+                from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
-                h_job = create_confined_job_object()
+                rt = resolve_port("tool_runtime_port", ToolRuntimePort)
+                h_job = rt.create_win32_confined_job()
                 if h_job:
-                    if assign_process_to_job(h_job, self.proc):
+                    if rt.assign_process_to_win32_job(h_job, self.proc):
                         self._h_job = h_job
                     else:
-                        from monika.infrastructure.sandboxes.win32_job import terminate_and_close_job
-
-                        terminate_and_close_job(h_job)
+                        rt.terminate_win32_job(h_job)
             except Exception as exc:
                 logger.debug(f"[PersistentKernel] Win32 Job attachment skipped: {exc}")
         self._is_alive = True
@@ -493,9 +490,10 @@ class PersistentSessionKernel:
             self.proc = None
         if hasattr(self, "_h_job") and self._h_job is not None:
             try:
-                from monika.infrastructure.sandboxes.win32_job import terminate_and_close_job
+                from monika.application.bootstrap import resolve_port
+                from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
-                terminate_and_close_job(self._h_job)
+                resolve_port("tool_runtime_port", ToolRuntimePort).terminate_win32_job(self._h_job)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
             self._h_job = None

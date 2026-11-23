@@ -17,14 +17,28 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
+from monika.application.bootstrap import resolve_port
 from monika.core.primitives.content_distiller import ContentDistiller
-from monika.infrastructure.data_ingestion.sources.web_reader import WebReader
-from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.WebTools")
 
-_web_search_service = WebSearchService()
-_web_reader = WebReader()
+
+class _WebSearchProxy:
+    async def search(self, query: str, max_results: int = 5) -> Any:
+        return await resolve_port("tool_runtime_port", ToolRuntimePort).web_search(
+            query=query,
+            max_results=max_results,
+        )
+
+
+class _WebReaderProxy:
+    async def read_url(self, url: str) -> dict[str, Any]:
+        return dict(await resolve_port("tool_runtime_port", ToolRuntimePort).web_read_url(url))
+
+
+_web_search_service: Any = _WebSearchProxy()
+_web_reader: Any = _WebReaderProxy()
 _content_distiller = ContentDistiller()
 
 

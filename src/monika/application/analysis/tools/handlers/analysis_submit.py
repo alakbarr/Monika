@@ -4,8 +4,6 @@
 
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
@@ -40,7 +38,7 @@ FACTORS_WITH_VARIABLE_WEIGHT = {"cot_aligned"}
 
 
 async def handle_submit_asset_analysis(
-    args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Any:
     if executor and hasattr(executor, "_tool_submit_asset_analysis"):
         return await executor._tool_submit_asset_analysis(args)
@@ -53,7 +51,7 @@ async def handle_submit_asset_analysis(
 
 
 async def handle_submit_fundamental_brief(
-    args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Any:
     if executor and hasattr(executor, "_tool_submit_fundamental_brief"):
         return await executor._tool_submit_fundamental_brief(args)
@@ -66,7 +64,7 @@ async def handle_submit_fundamental_brief(
 
 
 async def handle_get_fundamental_brief(
-    args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Any:
     if executor and hasattr(executor, "_tool_get_fundamental_brief"):
         return await executor._tool_get_fundamental_brief(args)
@@ -89,9 +87,7 @@ class SubmitAssetAnalysisHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = False  # Sequential barrier
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_submit_asset_analysis(args, session=session, executor=executor, **kwargs)
 
 
@@ -106,9 +102,7 @@ class SubmitFundamentalBriefHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = False  # Sequential barrier
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_submit_fundamental_brief(args, session=session, executor=executor, **kwargs)
 
 
@@ -118,7 +112,5 @@ class GetFundamentalBriefHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_fundamental_brief(args, session=session, executor=executor, **kwargs)

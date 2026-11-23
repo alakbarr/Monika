@@ -20,7 +20,6 @@ Guarantees:
 from __future__ import annotations
 
 import ast
-import importlib.util
 import re
 import threading
 from pathlib import Path
@@ -30,6 +29,7 @@ import numpy as np
 import pandas as pd
 
 from monika.domain.indicators.alpha_zoo.meta import AlphaCategory, AlphaDirection, AlphaMeta
+from monika.domain.ports.auth_mcp_port import AlphaCatalogPort
 
 
 class RegistryError(KeyError):
@@ -37,6 +37,17 @@ class RegistryError(KeyError):
 
 
 FactorCallable = Callable[..., Union[pd.Series, pd.DataFrame]]
+
+
+def _wrap_factor_callable(fn: Callable[..., object]) -> FactorCallable:
+    def _wrapped(*args: Any, **kwargs: Any) -> Union[pd.Series, pd.DataFrame]:
+        res = fn(*args, **kwargs)
+        if isinstance(res, (pd.Series, pd.DataFrame)):
+            return res
+        return pd.Series(res)
+
+    return _wrapped
+
 
 _VALID_CATEGORIES: dict[str, AlphaCategory] = {
     "momentum": "momentum",
@@ -69,14 +80,9 @@ def _normalize_direction(raw: Any) -> AlphaDirection:
     return _VALID_DIRECTIONS.get(str(raw or "positive_bullish"), "positive_bullish")
 
 
-def load_alpha_meta_from_py(file_path: Union[str, Path]) -> AlphaMeta:
-    """Extract ``__alpha_meta__`` from a Python factor file via static AST parsing without execution."""
-    path = Path(file_path)
-    if not path.is_file():
-        raise RegistryError(f"Factor source file not found: {path}")
-
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(path))
+def parse_alpha_meta_from_source(source: str, *, fallback_name: str, filename: str = "<alpha_factor>") -> AlphaMeta:
+    """Extract ``__alpha_meta__`` from Python factor source text via pure static AST parsing."""
+    tree = ast.parse(source, filename=filename)
 
     for node in tree.body:
         if isinstance(node, ast.Assign):
@@ -86,7 +92,7 @@ def load_alpha_meta_from_py(file_path: Union[str, Path]) -> AlphaMeta:
                         raw_dict = ast.literal_eval(node.value)
                         if not isinstance(raw_dict, dict):
                             raise ValueError("__alpha_meta__ is not a dict")
-                        factor_id = raw_dict.get("name") or raw_dict.get("id") or path.stem
+                        factor_id = raw_dict.get("name") or raw_dict.get("id") or fallback_name
                         cat = raw_dict.get("category")
                         if not cat and raw_dict.get("theme"):
                             themes = raw_dict["theme"]
@@ -111,9 +117,24 @@ def load_alpha_meta_from_py(file_path: Union[str, Path]) -> AlphaMeta:
                             ),
                         )
                     except Exception as err:
-                        raise RegistryError(f"Failed to parse __alpha_meta__ in {path}: {err}") from err
+                        raise RegistryError(f"Failed to parse __alpha_meta__ in {filename}: {err}") from err
 
-    raise RegistryError(f"No valid __alpha_meta__ found in {path}")
+    raise RegistryError(f"No valid __alpha_meta__ found in {filename}")
+
+
+def load_alpha_meta_from_py(
+    file_path: Union[str, Path],
+    *,
+    catalog_port: Optional[AlphaCatalogPort] = None,
+) -> AlphaMeta:
+    """Extract ``__alpha_meta__`` from a Python factor file via the injected AlphaCatalogPort."""
+    path = Path(file_path)
+    port = catalog_port or FactorRegistry.get_catalog_port()
+    try:
+        source = port.read_factor_source(path)
+    except FileNotFoundError as err:
+        raise RegistryError(f"Factor source file not found: {path}") from err
+    return parse_alpha_meta_from_source(source, fallback_name=path.stem, filename=str(path))
 
 
 def _synthesize_eval_frame(df: pd.DataFrame) -> pd.DataFrame:
@@ -139,6 +160,24 @@ class FactorRegistry:
     _LAZY_MANIFEST: Dict[str, Tuple[Path, AlphaMeta]] = {}
     _MANIFEST_LOADED: bool = False
     _ZOO_LOADED: bool = False
+    _CATALOG_PORT: Optional[AlphaCatalogPort] = None
+
+    @classmethod
+    def configure_catalog_port(cls, port: Optional[AlphaCatalogPort]) -> None:
+        """Inject the infrastructure AlphaCatalogPort used for factor discovery & loading."""
+        with cls._LOCK:
+            cls._CATALOG_PORT = port
+
+    @classmethod
+    def get_catalog_port(cls) -> AlphaCatalogPort:
+        """Return the injected AlphaCatalogPort or fail closed if not bootstrapped."""
+        port = cls._CATALOG_PORT
+        if port is None:
+            raise RegistryError(
+                "AlphaCatalogPort not configured on FactorRegistry. "
+                "Call bootstrap.register_canonical_ports_in_container() or FactorRegistry.configure_catalog_port()."
+            )
+        return port
 
     @classmethod
     def _alias_names(cls, factor_id: str, py_path: Path) -> List[str]:
@@ -166,17 +205,16 @@ class FactorRegistry:
 
     @classmethod
     def ensure_zoo_loaded(cls) -> None:
-        """Lazily populate the manifest from domain factor sources if not already hydrated."""
+        """Lazily populate the manifest via AlphaCatalogPort if not already hydrated."""
         with cls._LOCK:
             if cls._MANIFEST_LOADED:
                 return
-            factors_dir = Path(__file__).resolve().parent / "factors"
-            if factors_dir.exists():
-                for py_path in sorted(factors_dir.rglob("*.py")):
-                    if py_path.name.startswith("__"):
-                        continue
+            port = cls._CATALOG_PORT
+            if port is not None:
+                factors_dir = Path(__file__).resolve().parent / "factors"
+                for py_path, source in port.discover_factor_sources(factors_dir):
                     try:
-                        meta = load_alpha_meta_from_py(py_path)
+                        meta = parse_alpha_meta_from_source(source, fallback_name=py_path.stem, filename=str(py_path))
                     except RegistryError:
                         continue
                     for key in cls._alias_names(meta.name, py_path):
@@ -269,11 +307,10 @@ class FactorRegistry:
 
             if target_key in cls._LAZY_MANIFEST:
                 py_path, meta = cls._LAZY_MANIFEST[target_key]
-                spec = importlib.util.spec_from_file_location(f"alpha_zoo_{meta.name}", py_path)
-                if spec and spec.loader:
-                    mod = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(mod)
-                    fn = getattr(mod, "compute")
+                port = cls.get_catalog_port()
+                raw_fn = port.load_factor_compute(f"alpha_zoo_{meta.name}", py_path)
+                if callable(raw_fn):
+                    fn = _wrap_factor_callable(raw_fn)
                     cls._FACTORS[meta.name] = (fn, meta)
                     cls._FACTORS[name] = (fn, meta)
                     if target_key != name:
@@ -415,21 +452,15 @@ class FactorRegistry:
             cls._ZOO_LOADED = True
             return len(cls.list_factors())
 
+        port = cls.get_catalog_port()
         root = Path(factors_dir)
-        if not root.exists():
-            return 0
-
         loaded_count = 0
-        for py_path in sorted(root.rglob("*.py")):
-            if py_path.name.startswith("__"):
-                continue
+        for py_path, source in port.discover_factor_sources(root):
             try:
-                meta = load_alpha_meta_from_py(py_path)
-                spec = importlib.util.spec_from_file_location(f"alpha_zoo_{meta.name}", py_path)
-                if spec and spec.loader:
-                    mod = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(mod)
-                    fn = getattr(mod, "compute")
+                meta = parse_alpha_meta_from_source(source, fallback_name=py_path.stem, filename=str(py_path))
+                raw_fn = port.load_factor_compute(f"alpha_zoo_{meta.name}", py_path)
+                if callable(raw_fn):
+                    fn = _wrap_factor_callable(raw_fn)
                     for key in cls._alias_names(meta.name, py_path):
                         cls.register_manual(key, fn, meta)
                     loaded_count += 1

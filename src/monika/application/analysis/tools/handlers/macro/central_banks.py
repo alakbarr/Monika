@@ -10,15 +10,22 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
-from sqlalchemy import select
-
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, _safe_execute
-from monika.infrastructure.database.models import (
-    CentralBankRateExpectation,
-    FedWatchProbability,
-    InterestRate,
-)
+from monika.application.analysis.tools.handlers.macro.base import _get_macro_context
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
 
 
 def _parse_iso_or_str_dt(dt_val: Any) -> Optional[datetime]:
@@ -61,24 +68,15 @@ async def handle_get_interest_rates(args: dict, **ctx) -> dict:
     if not session:
         return {"error": "Database session required for interest rates"}
 
-    raw_rates = await _safe_execute(
-        session,
-        select(InterestRate)
-        .where(InterestRate.effective_date <= clock.now())
-        .order_by(InterestRate.bank, InterestRate.effective_date.desc()),
-    )
-    rows = raw_rates.scalars().all() if raw_rates is not None else []
+    store = _market_store()
+    rows: Any = await store.list_interest_rates(until=clock.now(), tx=session)
 
     # Ambil ekspektasi suku bunga terbaru dari CentralBankRateExpectation
-    raw_exp = await _safe_execute(
-        session,
-        select(CentralBankRateExpectation).order_by(
-            CentralBankRateExpectation.bank,
-            CentralBankRateExpectation.fetched_at.desc(),
-            CentralBankRateExpectation.id.desc(),
-        ),
+    exp_rows: Any = await store.list_central_bank_expectations(
+        order_by_bank=True,
+        synchronized=True,
+        tx=session,
     )
-    exp_rows = raw_exp.scalars().all() if raw_exp is not None else []
     latest_exp = {}
     for er in exp_rows:
         eb = getattr(er, "bank", "").upper()
@@ -252,16 +250,14 @@ async def handle_get_central_bank_expectations(args: dict, **ctx) -> dict:
     elif event_time_arg:
         ref_time = _parse_iso_or_str_dt(event_time_arg)
 
-    query = select(CentralBankRateExpectation).order_by(
-        CentralBankRateExpectation.bank,
-        CentralBankRateExpectation.fetched_at.desc(),
-        CentralBankRateExpectation.id.desc(),
-    )
-    if target_bank:
-        query = query.where(CentralBankRateExpectation.bank == target_bank)
-
     fetch_limit = 200 if (include_history or ref_time) else 50
-    rows = (await _safe_execute(session, query.limit(fetch_limit))).scalars().all()
+    rows: Any = await _market_store().list_central_bank_expectations(
+        bank=target_bank or None,
+        order_by_bank=True,
+        limit=fetch_limit,
+        synchronized=True,
+        tx=session,
+    )
     if not rows:
         return {
             "expectations": {},
@@ -440,21 +436,12 @@ async def handle_get_fedwatch_probabilities(args: dict, **ctx) -> dict:
     else:
         ref_time = clock.now() - timedelta(hours=24.0)
 
-    base_query = select(FedWatchProbability).where(FedWatchProbability.fetched_at <= clock.now())
-    if meeting_filter:
-        base_query = base_query.where(FedWatchProbability.meeting_date.ilike(f"%{meeting_filter}%"))
-
     query_limit = 200 if (include_history or ref_time) else max(limit * 2, 8)
-    rows = (
-        (
-            await session.execute(
-                base_query.order_by(FedWatchProbability.fetched_at.desc(), FedWatchProbability.id.desc()).limit(
-                    query_limit
-                )
-            )
-        )
-        .scalars()
-        .all()
+    rows: Any = await _market_store().list_fedwatch_probabilities(
+        until=clock.now(),
+        meeting_filter=meeting_filter or None,
+        limit=query_limit,
+        tx=session,
     )
 
     meetings_by_date = {}
@@ -686,8 +673,6 @@ async def handle_get_global_pmi_trend(args: dict, **ctx) -> dict:
     session = ctx.get("session")
     if not session:
         return {"status": "unavailable", "message": "Database session required"}
-    from monika.infrastructure.data_ingestion.sources.leading_survey_fetcher import LeadingSurveyFetcher
-
-    fetcher = LeadingSurveyFetcher(session)
+    fetcher: Any = _runtime_port().create_data_fetcher("leading_survey", tx=session)
     period = args.get("period")
     return await fetcher.get_global_pmi_summary(period=period)

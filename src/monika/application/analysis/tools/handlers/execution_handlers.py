@@ -15,17 +15,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
+from monika.application.bootstrap import resolve_port
 from monika.core.platform import safe_subprocess_run
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.ExecutionHandlers")
 
 
 async def handle_compile_mql5_ea(
-    args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Dict[str, Any]:
     """Compile MQL5 source file (.mq5) into executable binary (.ex5) using metaeditor64.exe."""
     source_path_raw = args.get("source_path")
@@ -112,7 +112,7 @@ async def handle_compile_mql5_ea(
 
 
 async def handle_get_mt5_broker_logs(
-    args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Dict[str, Any]:
     """Read recent lines from the broker's daily text log file in the MetaTrader 5 data directory."""
     lines_to_read = int(args.get("lines", 20))
@@ -170,14 +170,11 @@ async def handle_get_mt5_broker_logs(
 
 
 async def handle_get_mt5_terminal_info(
-    args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Dict[str, Any]:
     """Retrieve MetaTrader 5 terminal status, trade permissions (Green/Red button), and broker connection."""
     try:
-        from monika.infrastructure.brokers.mt5_compat import ensure_mt5_module
-
-        mt5 = ensure_mt5_module()
-        term_info = mt5.terminal_info()
+        term_info: Any = resolve_port("tool_runtime_port", ToolRuntimePort).get_terminal_info()
         if term_info is None:
             return {
                 "status": "offline",
@@ -218,9 +215,7 @@ class CompileMql5EaHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_compile_mql5_ea(args, session=session, executor=executor, **kwargs)
 
 
@@ -232,9 +227,7 @@ class GetMt5BrokerLogsHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_mt5_broker_logs(args, session=session, executor=executor, **kwargs)
 
 
@@ -246,7 +239,5 @@ class GetMt5TerminalInfoHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_mt5_terminal_info(args, session=session, executor=executor, **kwargs)

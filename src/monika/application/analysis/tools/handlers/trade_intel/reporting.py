@@ -9,40 +9,30 @@ Trade export (Excel/Docx/Pptx/Tearsheet) and journal/log handlers.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-
-from sqlalchemy import case, desc, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry, register_tool
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    DecisionReflection,
-    PaperTradeRecord,
-    TelegramConversation,
-    TradeTrigger,
-)
-from monika.application.analysis.tools.handlers.trade_intel.base import _get_session_and_settings, logger
+from monika.application.analysis.tools.handlers.trade_intel.base import logger
+from monika.application.analysis.tools.registry import register_tool
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
+
+
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
 
 async def handle_export_trades_to_excel(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Exports trading history (live positions and paper trades) to an Excel (.xlsx) file."""
-    import os
-    from datetime import datetime, timezone
-
     import pandas as pd
-
-    from monika.infrastructure.database.models import PaperTradeRecord, Position
 
     out_dir = args.get("output_dir") or "data/exports"
     os.makedirs(out_dir, exist_ok=True)
@@ -50,9 +40,14 @@ async def handle_export_trades_to_excel(
 
     trade_rows = []
     if session:
+        store = _store()
         # 1. Closed Live Positions
-        pos_query = select(Position).where(Position.status == "closed").order_by(Position.closed_at.desc()).limit(limit)
-        positions = (await session.execute(pos_query)).scalars().all()
+        positions: list[Any] = await store.list_position_history(
+            tx=session,
+            status="closed",
+            order_by_closed=True,
+            limit=limit,
+        )
         for p in positions:
             trade_rows.append(
                 {
@@ -77,13 +72,7 @@ async def handle_export_trades_to_excel(
             )
 
         # 2. Paper Trades
-        paper_query = (
-            select(PaperTradeRecord)
-            .where(PaperTradeRecord.status == "closed")
-            .order_by(PaperTradeRecord.closed_at.desc())
-            .limit(limit)
-        )
-        papers = (await session.execute(paper_query)).scalars().all()
+        papers: list[Any] = await store.list_closed_paper_trades(tx=session, limit=limit)
         for pt in papers:
             trade_rows.append(
                 {
@@ -174,32 +163,18 @@ class ExportTradesToExcelHandler(ToolHandler):
     category = "REPORTING"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_export_trades_to_excel(args, session=session, executor=executor, **kwargs)
 
 
-async def handle_generate_docx_report(args: dict, session: Optional[AsyncSession] = None, **kwargs) -> dict:
+async def handle_generate_docx_report(args: dict, session: Optional[Any] = None, **kwargs) -> dict:
     """Generates an institutional Microsoft Word (.docx) portfolio performance report."""
     from monika.core.telemetry.reporting.docx_report_generator import DocxReportGenerator
     from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator
-    from monika.infrastructure.database.models import PaperTradeRecord, Position
 
     trades = []
     if session:
-        papers = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.status == "closed")
-                    .order_by(PaperTradeRecord.closed_at.desc())
-                    .limit(200)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=200)
         for pt in papers:
             trades.append(
                 {
@@ -257,32 +232,18 @@ class GenerateDocxReportHandler(ToolHandler):
     category = "REPORTING"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_generate_docx_report(args, session=session, executor=executor, **kwargs)
 
 
-async def handle_generate_pptx_deck(args: dict, session: Optional[AsyncSession] = None, **kwargs) -> dict:
+async def handle_generate_pptx_deck(args: dict, session: Optional[Any] = None, **kwargs) -> dict:
     """Generates an institutional Microsoft PowerPoint (.pptx) pitch and performance deck."""
     from monika.core.telemetry.reporting.pptx_deck_generator import PptxDeckGenerator
     from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator
-    from monika.infrastructure.database.models import PaperTradeRecord
 
     trades = []
     if session:
-        papers = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.status == "closed")
-                    .order_by(PaperTradeRecord.closed_at.desc())
-                    .limit(200)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=200)
         for pt in papers:
             trades.append(
                 {
@@ -327,31 +288,17 @@ class GeneratePptxDeckHandler(ToolHandler):
     category = "REPORTING"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_generate_pptx_deck(args, session=session, executor=executor, **kwargs)
 
 
-async def handle_generate_tearsheet_report(args: dict, session: Optional[AsyncSession] = None, **kwargs) -> dict:
+async def handle_generate_tearsheet_report(args: dict, session: Optional[Any] = None, **kwargs) -> dict:
     """Generates an institutional PDF / HTML quantitative tearsheet report."""
     from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator
-    from monika.infrastructure.database.models import PaperTradeRecord
 
     trades = []
     if session:
-        papers = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.status == "closed")
-                    .order_by(PaperTradeRecord.closed_at.desc())
-                    .limit(200)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=200)
         for pt in papers:
             trades.append(
                 {
@@ -409,13 +356,11 @@ class GenerateTearsheetReportHandler(ToolHandler):
     category = "REPORTING"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_generate_tearsheet_report(args, session=session, executor=executor, **kwargs)
 
 
-async def handle_export_dataset_file(args: dict, session: Optional[AsyncSession] = None, **kwargs) -> dict:
+async def handle_export_dataset_file(args: dict, session: Optional[Any] = None, **kwargs) -> dict:
     """Exports database tables and decisions into CSV or Apache Parquet format."""
     table_name = str(args.get("table_name", "paper_trades")).lower().strip()
     format_type = str(args.get("format", "csv")).lower().strip()
@@ -428,19 +373,7 @@ async def handle_export_dataset_file(args: dict, session: Optional[AsyncSession]
 
     import pandas as pd
 
-    from monika.infrastructure.database.models import AssetAnalysis, MarketChronicle, PaperTradeRecord
-
-    model_map = {
-        "paper_trades": PaperTradeRecord,
-        "asset_analyses": AssetAnalysis,
-        "chronicle": MarketChronicle,
-    }
-    target_model = model_map.get(table_name, PaperTradeRecord)
-    rows = (await session.execute(select(target_model).limit(2000))).scalars().all()
-
-    data = [r.__dict__.copy() for r in rows]
-    for d in data:
-        d.pop("_sa_instance_state", None)
+    data = await _store().export_named_dataset_rows(tx=session, table_name=table_name, limit=2000)
 
     df = pd.DataFrame(data)
     if format_type in ("parquet", "pq"):
@@ -474,14 +407,12 @@ class ExportDatasetFileHandler(ToolHandler):
     category = "REPORTING"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_export_dataset_file(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_add_journal_entry(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Adds a qualitative trader journal / psychology reflection entry."""
     effective_session = session or getattr(executor, "session", None)
@@ -501,18 +432,15 @@ async def handle_add_journal_entry(
     except Exception:
         t_ref = None
 
-    from monika.infrastructure.database.models import UserJournalEntry
-
     user_id = str(getattr(executor, "user_id", "default") or "default")
-    entry = UserJournalEntry(
+    entry: Any = await _store().create_journal_entry(
+        tx=effective_session,
         user_id=user_id,
         content=str(content),
         symbol=clean_sym,
         sentiment_tag=sentiment_tag,
-        ticket_ref=t_ref,
+        broker_ticket_ref=t_ref,
     )
-    effective_session.add(entry)
-    await effective_session.commit()
 
     return {
         "status": "success",
@@ -529,14 +457,12 @@ class AddJournalEntryHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_add_journal_entry(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_journal_entries(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Retrieves qualitative trader journal entries and reflections."""
     effective_session = session or getattr(executor, "session", None)
@@ -547,17 +473,14 @@ async def handle_get_journal_entries(
     symbol = args.get("symbol")
     tag = args.get("sentiment_tag") or args.get("tag")
 
-    from monika.infrastructure.database.models import UserJournalEntry
-
-    query = select(UserJournalEntry)
-    if symbol:
-        clean_sym = symbol.strip().upper().replace("/", "")
-        query = query.where(UserJournalEntry.symbol == clean_sym)
-    if tag:
-        query = query.where(UserJournalEntry.sentiment_tag == str(tag).lower().strip())
-    query = query.order_by(desc(UserJournalEntry.timestamp)).limit(limit)
-
-    rows = (await effective_session.execute(query)).scalars().all()
+    clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
+    clean_tag = str(tag).lower().strip() if tag else None
+    rows: list[Any] = await _store().list_journal_entries(
+        tx=effective_session,
+        symbol=clean_sym,
+        sentiment_tag=clean_tag,
+        limit=limit,
+    )
     entries = [
         {
             "id": r.id,
@@ -584,14 +507,12 @@ class GetJournalEntriesHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_journal_entries(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_read_system_logs(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Reads system runtime and activity logs for diagnosing system behavior and rejections."""
     effective_session = session or getattr(executor, "session", None)
@@ -642,16 +563,14 @@ async def handle_read_system_logs(
 
     logs = []
     if effective_session and source != "file":
-        from monika.infrastructure.database.models import ActivityLog
-
-        q = select(ActivityLog)
-        if category and category != "all":
-            q = q.where(ActivityLog.category == str(category).lower().strip())
-        if search:
-            q = q.where(ActivityLog.description.ilike(f"%{search}%"))
-        q = q.order_by(desc(ActivityLog.timestamp)).limit(limit)
+        categories = [str(category).lower().strip()] if category and category != "all" else None
         try:
-            rows = (await effective_session.execute(q)).scalars().all()
+            rows: list[Any] = await _store().list_activity_logs(
+                tx=effective_session,
+                limit=limit,
+                categories=categories,
+                search=search or None,
+            )
             for r in rows:
                 logs.append(
                     {
@@ -695,9 +614,7 @@ class ReadSystemLogsHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_read_system_logs(args, session=session, executor=executor, **kwargs)
 
 

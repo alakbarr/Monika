@@ -75,6 +75,11 @@ _DEFAULT_PB_REPO = PlaybookCatalogRepository()
 PlaybookRegistry.set_repository(_DEFAULT_PB_REPO)
 register_playbook_catalog_repository(_DEFAULT_PB_REPO)
 
+from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
+from monika.infrastructure.adapters.auth_mcp_adapter import FileAlphaCatalogAdapter
+
+FactorRegistry.configure_catalog_port(FileAlphaCatalogAdapter())
+
 import os
 
 import tempfile

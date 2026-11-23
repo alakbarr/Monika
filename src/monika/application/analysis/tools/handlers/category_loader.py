@@ -9,8 +9,6 @@ Direct execution without circular trampolines.
 
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
@@ -23,7 +21,7 @@ async def handle_load_tool_category(args: dict, **kwargs) -> Any:
 
 
 async def handle_get_market_context(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     sym = None
     if executor and hasattr(executor, "_resolve_symbol"):
@@ -35,7 +33,7 @@ async def handle_get_market_context(
 
 
 async def handle_get_institutional_data(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     sym = None
     if executor and hasattr(executor, "_resolve_symbol"):
@@ -48,7 +46,7 @@ async def handle_get_institutional_data(
 
 
 async def handle_get_macro_rates(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     from monika.application.analysis.tools.composite_tools import execute_macro_rates
 
@@ -56,7 +54,7 @@ async def handle_get_macro_rates(
 
 
 async def handle_get_macro_sentiment(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     from monika.application.analysis.tools.composite_tools import execute_macro_sentiment
 
@@ -64,7 +62,7 @@ async def handle_get_macro_sentiment(
 
 
 async def handle_get_macro_events(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     from monika.application.analysis.tools.composite_tools import execute_macro_events
 
@@ -74,7 +72,7 @@ async def handle_get_macro_events(
 
 
 async def handle_get_crypto_context(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     from monika.application.analysis.tools.composite_tools import execute_crypto_context
 
@@ -82,7 +80,7 @@ async def handle_get_crypto_context(
 
 
 async def handle_get_portfolio_state(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     from monika.application.analysis.tools.composite_tools import execute_portfolio_state
 
@@ -95,9 +93,7 @@ class LoadToolCategoryHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_load_tool_category(args, **kwargs)
 
 
@@ -107,9 +103,7 @@ class GetMarketContextHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_market_context(args, session=session, executor=executor, **kwargs)
 
 
@@ -119,9 +113,7 @@ class GetInstitutionalDataHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_institutional_data(args, session=session, executor=executor, **kwargs)
 
 
@@ -131,9 +123,7 @@ class GetMacroRatesHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_macro_rates(args, session=session, executor=executor, **kwargs)
 
 
@@ -143,9 +133,7 @@ class GetMacroSentimentHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_macro_sentiment(args, session=session, executor=executor, **kwargs)
 
 
@@ -155,9 +143,7 @@ class GetMacroEventsHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_macro_events(args, session=session, executor=executor, **kwargs)
 
 
@@ -167,9 +153,7 @@ class GetCryptoContextHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_crypto_context(args, session=session, executor=executor, **kwargs)
 
 
@@ -179,9 +163,7 @@ class GetPortfolioStateHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_portfolio_state(args, session=session, executor=executor, **kwargs)
 
 
@@ -211,9 +193,7 @@ class SearchToolsHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_search_tools(args, **kwargs)
 
 
@@ -223,7 +203,5 @@ class DescribeToolHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_describe_tool(args, **kwargs)

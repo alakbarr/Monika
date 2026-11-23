@@ -298,9 +298,7 @@ async def _pit_ai_runner__run_full_mode(self: "PointInTimeBacktestEngine"):
     current_time = self.start_date
     active_positions: Dict[str, Dict[str, Any]] = {}
 
-    async with __import__(
-        "monika.application.backtest.point_in_time_engine", fromlist=["get_session"]
-    ).get_session() as session:
+    async with self._open_session() as session:
         while current_time <= self.end_date:
             self._settle_trades_up_to(current_time)
             with clock.frozen_time(current_time):

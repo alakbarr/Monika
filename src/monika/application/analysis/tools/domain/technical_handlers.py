@@ -3,9 +3,22 @@
 import logging
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 logger = logging.getLogger("TradingAgent.TechnicalHandlers")
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
 
 
 class TechnicalToolHandlers:
@@ -14,18 +27,16 @@ class TechnicalToolHandlers:
     def __init__(self, settings: Optional[dict] = None):
         self.settings = settings or {}
 
-    async def get_market_quote(self, symbol: str, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_market_quote(self, symbol: str, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_market_quote
 
         return await handle_get_market_quote({"symbol": symbol, **kwargs}, session=session, settings=self.settings)
 
     async def get_price_history(
-        self, symbol: str, timeframe: str = "H4", count: int = 100, session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframe: str = "H4", count: int = 100, session: Optional[Any] = None, **kwargs
     ) -> Any:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
         effective_count = kwargs.get("limit") or count
-        client = kwargs.get("mt5_client") or get_mt5_client(self.settings)
+        client: Any = kwargs.get("mt5_client") or _runtime_port().get_broker_client(self.settings)
         if client and hasattr(client, "get_rates"):
             import inspect
 
@@ -43,7 +54,7 @@ class TechnicalToolHandlers:
         )
 
     async def get_technical_indicators(
-        self, symbol: str, timeframe: str = "H4", session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframe: str = "H4", session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_technical_indicators
 
@@ -52,7 +63,7 @@ class TechnicalToolHandlers:
         )
 
     async def get_atr(
-        self, symbol: str, timeframe: str = "H4", period: int = 14, session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframe: str = "H4", period: int = 14, session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         if session:
             from monika.application.services.technical_indicator_service import TechnicalIndicatorService
@@ -70,40 +81,39 @@ class TechnicalToolHandlers:
         return {"symbol": symbol, "timeframe": timeframe, "period": period, "status": "no_session"}
 
     async def get_smc_zones(
-        self, symbol: str, timeframe: str = "H4", session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframe: str = "H4", session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         if session:
-            from sqlalchemy import or_, select
-
             from monika.core.primitives import clock
-            from monika.infrastructure.database.models import FVGZone, OrderBlock, SRZone
 
             now_dt = clock.now()
             include_mitigated = kwargs.get("include_mitigated", False)
+            store = _market_store()
 
-            sr_stmt = select(SRZone).where(SRZone.symbol == symbol, SRZone.timeframe == timeframe)
-            sr_stmt = sr_stmt.where(or_(SRZone.last_touched.is_(None), SRZone.last_touched <= now_dt)).limit(10)
-            sr_rows = (await session.execute(sr_stmt)).scalars().all()
-
-            ob_stmt = select(OrderBlock).where(
-                OrderBlock.symbol == symbol,
-                OrderBlock.timeframe == timeframe,
-                OrderBlock.formed_at <= now_dt,
+            sr_rows: Any = await store.list_sr_zones(
+                symbol=symbol,
+                timeframe=timeframe,
+                as_of=now_dt,
+                limit=10,
+                tx=session,
             )
-            if not include_mitigated:
-                ob_stmt = ob_stmt.where(or_(OrderBlock.mitigated_at.is_(None), OrderBlock.mitigated_at > now_dt))
-            ob_stmt = ob_stmt.order_by(OrderBlock.formed_at.desc()).limit(10)
-            ob_rows = (await session.execute(ob_stmt)).scalars().all()
-
-            fvg_stmt = select(FVGZone).where(
-                FVGZone.symbol == symbol,
-                FVGZone.timeframe == timeframe,
-                FVGZone.formed_at <= now_dt,
+            ob_rows: Any = await store.list_order_blocks(
+                symbol=symbol,
+                timeframe=timeframe,
+                as_of=now_dt,
+                unmitigated_only=not include_mitigated,
+                limit=10,
+                tx=session,
             )
-            if not include_mitigated:
-                fvg_stmt = fvg_stmt.where(or_(FVGZone.filled_at.is_(None), FVGZone.filled_at > now_dt))
-            fvg_stmt = fvg_stmt.order_by(FVGZone.formed_at.desc()).limit(10)
-            fvg_rows = (await session.execute(fvg_stmt)).scalars().all()
+            fvg_rows: Any = await store.list_fvg_zones(
+                symbol=symbol,
+                timeframe=timeframe,
+                as_of=now_dt,
+                unfilled_only=not include_mitigated,
+                order_desc=True,
+                limit=10,
+                tx=session,
+            )
 
             formatted_fvg = [
                 {
@@ -138,24 +148,14 @@ class TechnicalToolHandlers:
         return {"symbol": symbol, "timeframe": timeframe, "status": "no_session"}
 
     async def get_structure_breaks(
-        self, symbol: str, timeframe: str = "H4", session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframe: str = "H4", session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         if session:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import StructureBreak
-
-            breaks = (
-                (
-                    await session.execute(
-                        select(StructureBreak)
-                        .where(StructureBreak.symbol == symbol, StructureBreak.timeframe == timeframe)
-                        .order_by(StructureBreak.formed_at.desc())
-                        .limit(5)
-                    )
-                )
-                .scalars()
-                .all()
+            breaks: Any = await _market_store().list_structure_breaks(
+                symbol=symbol,
+                timeframe=timeframe,
+                limit=5,
+                tx=session,
             )
             return {
                 "symbol": symbol,
@@ -174,7 +174,7 @@ class TechnicalToolHandlers:
         return {"symbol": symbol, "timeframe": timeframe, "status": "no_session"}
 
     async def get_fibonacci_levels(
-        self, symbol: str, timeframe: str = "H4", session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframe: str = "H4", session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_fibonacci_levels
 
@@ -182,9 +182,7 @@ class TechnicalToolHandlers:
             {"symbol": symbol, "timeframe": timeframe, **kwargs}, session=session, settings=self.settings
         )
 
-    async def get_daily_range_context(
-        self, symbol: str, session: Optional[AsyncSession] = None, **kwargs
-    ) -> Dict[str, Any]:
+    async def get_daily_range_context(self, symbol: str, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_daily_range_context
 
         return await handle_get_daily_range_context(
@@ -196,7 +194,7 @@ class TechnicalToolHandlers:
         symbol: str,
         direction: str = "buy",
         entry_price: float = 0.0,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         **kwargs,
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_optimal_intraday_levels
@@ -212,7 +210,7 @@ class TechnicalToolHandlers:
         symbol: str,
         method: str = "classic",
         timeframe: str = "D1",
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         **kwargs,
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_pivot_points
@@ -224,7 +222,7 @@ class TechnicalToolHandlers:
         )
 
     async def get_ichimoku(
-        self, symbol: str, timeframe: str = "H4", session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframe: str = "H4", session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_ichimoku
 
@@ -233,7 +231,7 @@ class TechnicalToolHandlers:
         )
 
     async def scan_chart_patterns(
-        self, symbol: str, timeframe: str = "H4", order: int = 5, session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframe: str = "H4", order: int = 5, session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_scan_chart_patterns
 
@@ -244,7 +242,7 @@ class TechnicalToolHandlers:
         )
 
     async def get_seasonality(
-        self, symbol: str, type: str = "all", session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, type: str = "all", session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_seasonality
 
@@ -253,7 +251,7 @@ class TechnicalToolHandlers:
         )
 
     async def get_divergences(
-        self, symbol: str, timeframes: Optional[list] = None, session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: str, timeframes: Optional[list] = None, session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_divergences
 

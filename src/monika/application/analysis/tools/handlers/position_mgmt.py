@@ -11,28 +11,36 @@ import logging
 import math
 from typing import Any, Dict, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.domain.position_handlers import PositionToolHandlers
 from monika.application.analysis.tools.domain.pretrade_math_handlers import ExecutionToolHandlers
 from monika.application.analysis.tools.registry import register_tool
-from monika.infrastructure.database.models import ActivityLog, Position
+from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.PositionMgmt")
 
 
-async def handle_get_open_positions(
-    session: Optional[AsyncSession] = None, settings: Optional[dict] = None, **kwargs
-) -> Any:
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+
+
+def _runtime() -> ToolTradeIntelRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
+
+
+async def handle_get_open_positions(session: Optional[Any] = None, settings: Optional[dict] = None, **kwargs) -> Any:
     handlers = PositionToolHandlers(settings)
     return await handlers.get_open_positions(session=session)
 
 
 async def handle_get_pending_orders(
-    args: Optional[dict] = None, session: Optional[AsyncSession] = None, settings: Optional[dict] = None, **kwargs
+    args: Optional[dict] = None, session: Optional[Any] = None, settings: Optional[dict] = None, **kwargs
 ) -> Any:
     handlers = PositionToolHandlers(settings)
     sym = args.get("symbol") if args else None
@@ -40,30 +48,29 @@ async def handle_get_pending_orders(
 
 
 async def handle_get_account_info(
-    session: Optional[AsyncSession] = None, settings: Optional[dict] = None, **kwargs
+    session: Optional[Any] = None, settings: Optional[dict] = None, **kwargs
 ) -> Optional[Dict[str, Any]]:
     handlers = PositionToolHandlers(settings)
     return await handlers.get_account_info(session=session)
 
 
 async def handle_get_risk_state(
-    session: Optional[AsyncSession] = None, settings: Optional[dict] = None, **kwargs
+    session: Optional[Any] = None, settings: Optional[dict] = None, **kwargs
 ) -> Dict[str, Any]:
     handlers = PositionToolHandlers(settings)
     return await handlers.get_risk_state(session=session)
 
 
-async def handle_propose_action(inp: dict, session: Optional[AsyncSession] = None, **kwargs) -> dict:
+async def handle_propose_action(inp: dict, session: Optional[Any] = None, **kwargs) -> dict:
     if session:
-        session.add(
-            ActivityLog(
-                category="telegram",
-                description=f"Action proposed: {inp.get('action_type')} — {inp.get('reason', '')}",
-                actor="ai_agent",
-                timestamp=clock.now(),
-            )
+        await _store().log_activity(
+            tx=session,
+            category="telegram",
+            description=f"Action proposed: {inp.get('action_type')} — {inp.get('reason', '')}",
+            actor="ai_agent",
+            timestamp=clock.now(),
+            commit=True,
         )
-        await session.commit()
     return {
         "status": "proposed",
         "message": "Action logged. Telegram confirmation will be sent by the bot layer.",
@@ -74,7 +81,7 @@ async def handle_propose_action(inp: dict, session: Optional[AsyncSession] = Non
 
 async def handle_calculate_position_size(
     args: dict,
-    session: Optional[AsyncSession] = None,
+    session: Optional[Any] = None,
     settings: Optional[dict] = None,
     executor: Optional[Any] = None,
     **kwargs,
@@ -94,9 +101,7 @@ async def handle_calculate_position_size(
     # Fallback to current market price if entry price is not provided
     if entry_price <= 0:
         try:
-            from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-            client = get_mt5_client(settings or getattr(executor, "settings", {}))
+            client: Any = _runtime().get_broker_client(settings or getattr(executor, "settings", {}))
             if client:
                 tick = await client.get_current_price(clean_sym)
                 if tick and tick.get("bid"):
@@ -133,7 +138,7 @@ async def handle_calculate_position_size(
 
 async def handle_calculate_margin(
     args: dict,
-    session: Optional[AsyncSession] = None,
+    session: Optional[Any] = None,
     settings: Optional[dict] = None,
     executor: Optional[Any] = None,
     **kwargs,
@@ -158,9 +163,7 @@ class GetOpenPositionsHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         settings = getattr(executor, "settings", {}) or {}
         return await handle_get_open_positions(session=session, settings=settings, **kwargs)
 
@@ -176,9 +179,7 @@ class GetPendingOrdersHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         settings = getattr(executor, "settings", {}) or {}
         return await handle_get_pending_orders(args=args, session=session, settings=settings, **kwargs)
 
@@ -189,9 +190,7 @@ class GetAccountInfoHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         settings = getattr(executor, "settings", {}) or {}
         return await handle_get_account_info(session=session, settings=settings, **kwargs)
 
@@ -202,9 +201,7 @@ class ProposeActionHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_propose_action(args, session=session, **kwargs)
 
 
@@ -216,9 +213,7 @@ class CalculatePositionSizeHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_calculate_position_size(args, session=session, executor=executor, **kwargs)
 
 
@@ -230,9 +225,7 @@ class CalculateMarginHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_calculate_margin(args, session=session, executor=executor, **kwargs)
 
 
@@ -242,16 +235,14 @@ class GetRiskStateHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         settings = getattr(executor, "settings", {}) or {}
         return await handle_get_risk_state(session=session, settings=settings, **kwargs)
 
 
 async def handle_set_trailing_stop(
     args: dict,
-    session: Optional[AsyncSession] = None,
+    session: Optional[Any] = None,
     settings: Optional[dict] = None,
     executor: Optional[Any] = None,
     **kwargs,
@@ -335,13 +326,12 @@ async def handle_set_trailing_stop(
             }
         override_data["disabled"] = True
 
-    stmt = select(Position).where(Position.status == "open")
-    if ticket:
-        stmt = stmt.where(Position.mt5_ticket == int(ticket))
-    if symbol:
-        stmt = stmt.where(Position.symbol == symbol.strip().upper().replace("/", ""))
-
-    positions = list((await effective_session.execute(stmt)).scalars().all())
+    clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
+    positions: list[Any] = await _store().list_open_positions(
+        tx=effective_session,
+        broker_ticket=int(ticket) if ticket else None,
+        symbol=clean_sym,
+    )
     if not positions:
         return {"success": True, "updated_count": 0, "message": "No matching open positions found."}
 
@@ -354,7 +344,7 @@ async def handle_set_trailing_stop(
         pos.trailing_override_json = json.dumps(override_data)
         updated.append(pos.mt5_ticket)
 
-    await effective_session.commit()
+    await _store().commit_tx(tx=effective_session)
     res = {
         "success": True,
         "updated_count": len(updated),
@@ -378,8 +368,6 @@ class SetTrailingStopHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         settings = getattr(executor, "settings", {}) or {}
         return await handle_set_trailing_stop(args, session=session, settings=settings, executor=executor, **kwargs)

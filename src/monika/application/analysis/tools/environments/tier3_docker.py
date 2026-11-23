@@ -30,10 +30,11 @@ logger = logging.getLogger("TradingAgent.Analysis.Tools.Environments.Tier3Docker
 
 
 def _get_default_docker_backend(image: str, memory_limit: str, cpu_limit: str, pids_limit: int) -> ContainerSandboxPort:
-    """Lazy factory to avoid hard direct imports breaking port decoupling."""
-    from monika.infrastructure.sandboxes.docker_backend import DockerTerminalBackend
+    """Resolve hardened container sandbox backend via ToolRuntimePort."""
+    from monika.application.bootstrap import resolve_port
+    from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
-    return DockerTerminalBackend(
+    return resolve_port("tool_runtime_port", ToolRuntimePort).create_docker_sandbox(
         image=image,
         memory_limit=memory_limit,
         cpu_limit=cpu_limit,

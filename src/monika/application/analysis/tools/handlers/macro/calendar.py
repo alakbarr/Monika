@@ -8,13 +8,25 @@ Economic calendar, economic surprises, earnings, and macro report handlers.
 
 import html as _html
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from zoneinfo import ZoneInfo
-
-from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, logger
-from monika.infrastructure.database.models import EconomicCalendar, SystemConfig
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
 
 
 async def handle_get_economic_calendar(args: dict, **ctx) -> dict:
@@ -39,30 +51,18 @@ async def handle_get_economic_calendar(args: dict, **ctx) -> dict:
     now = clock.now()
     since = now - timedelta(hours=hours_behind)
     until = now + timedelta(hours=hours_ahead)
+    currencies = [c.strip() for c in currency_filter.split(",")] if currency_filter else None
 
-    query = (
-        select(EconomicCalendar)
-        .where(EconomicCalendar.event_time >= since)
-        .where(EconomicCalendar.event_time <= until)
-        .order_by(EconomicCalendar.event_time.asc())
-        .limit(100)
+    rows: Any = await _market_store().list_economic_calendar_events(
+        since=since,
+        until=until,
+        event_name_like=event_filter or None,
+        impact_filter=impact_filter,
+        currencies=currencies,
+        ascending=True,
+        limit=100,
+        tx=session,
     )
-
-    if event_filter:
-        query = query.where(EconomicCalendar.event_name.ilike(f"%{event_filter}%"))
-
-    if impact_filter == "high":
-        query = query.where(EconomicCalendar.impact == "high")
-    elif impact_filter == "medium":
-        query = query.where(EconomicCalendar.impact == "medium")
-    elif impact_filter == "high_and_medium":
-        query = query.where(EconomicCalendar.impact.in_(["high", "medium"]))
-
-    if currency_filter:
-        currencies = [c.strip() for c in currency_filter.split(",")]
-        query = query.where(EconomicCalendar.currency.in_(currencies))
-
-    rows = (await session.execute(query)).scalars().all()
 
     def _is_past_event(r_time, curr_now):
         if isinstance(r_time, datetime) and isinstance(curr_now, datetime):
@@ -115,15 +115,15 @@ async def handle_get_economic_surprise(args: dict, **ctx) -> dict:
     now = clock.now()
     since = now - timedelta(days=days_back)
 
-    query = (
-        select(EconomicCalendar)
-        .where(EconomicCalendar.currency == currency.upper())
-        .where(EconomicCalendar.event_time >= since)
-        .where(EconomicCalendar.event_time <= now)
-        .where(EconomicCalendar.surprise_score.is_not(None))
-        .order_by(EconomicCalendar.event_time.desc())
+    rows: Any = await _market_store().list_economic_calendar_events(
+        since=since,
+        until=now,
+        currencies=[currency.upper()],
+        require_surprise_score=True,
+        ascending=False,
+        limit=None,
+        tx=session,
     )
-    rows = (await session.execute(query)).scalars().all()
 
     return {
         "currency": currency.upper(),
@@ -150,12 +150,12 @@ async def handle_get_surprise_summary(args: dict, **ctx) -> dict:
     surprise_data = {}
     if session:
         try:
-            stmt = select(SystemConfig).where(
-                SystemConfig.key.in_(["llm_preprocessed_latest", "gemini_preprocessed_latest"])
+            cfg_val = await _market_store().get_first_system_config_value(
+                keys=("llm_preprocessed_latest", "gemini_preprocessed_latest"),
+                tx=session,
             )
-            cfg = (await session.execute(stmt)).scalars().first()
-            if cfg and cfg.value:
-                parsed = json.loads(cfg.value)
+            if cfg_val:
+                parsed = json.loads(cfg_val)
                 if isinstance(parsed, dict) and "surprise_summary" in parsed:
                     surprise_data = parsed["surprise_summary"]
         except Exception as e:
@@ -182,10 +182,9 @@ async def handle_get_earnings_calendar(args: dict, **ctx) -> dict:
     symbol = args.get("symbol")
     from_date = args.get("from_date")
     to_date = args.get("to_date")
+    runtime = _runtime_port()
     try:
-        from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_finnhub import FinnhubCalendarScraper
-
-        scraper = FinnhubCalendarScraper()
+        scraper: Any = runtime.create_scraper("finnhub_calendar")
         earnings = await scraper.afetch_earnings_calendar(symbol=symbol, from_date=from_date, to_date=to_date)
         if earnings:
             return {"symbol": symbol, "count": len(earnings), "earnings": earnings[:20], "status": "success"}
@@ -195,9 +194,7 @@ async def handle_get_earnings_calendar(args: dict, **ctx) -> dict:
     try:
         import asyncio
 
-        from monika.infrastructure.data_ingestion.sources.web_search import WebSearch
-
-        ws = WebSearch()
+        ws: Any = runtime.create_web_search_client()
         q = f"{symbol or 'US tech stocks'} earnings release date calendar estimates {clock.now().year}"
         async with asyncio.timeout(5.0):
             res = await ws.search(q, max_results=5)
@@ -208,9 +205,7 @@ async def handle_get_earnings_calendar(args: dict, **ctx) -> dict:
 
 async def handle_get_indonesia_macro(args: dict, **ctx) -> dict:
     """Fetch Indonesian macro data including Bank Indonesia (BI Rate), JISDOR USD/IDR, Inflation YoY/MoM, and Trade Balance."""
-    from monika.infrastructure.data_ingestion.sources.bps_stats import BPSStatsFetcher
-
-    fetcher = BPSStatsFetcher()
+    fetcher: Any = _runtime_port().create_data_fetcher("bps_stats")
     return await fetcher.fetch_all_idr_macro()
 
 

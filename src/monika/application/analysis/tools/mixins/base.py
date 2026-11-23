@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 if TYPE_CHECKING:
     import asyncio
-    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger("TradingAgent.ToolExecutor")
 
@@ -53,7 +52,7 @@ class _ToolExecutorMixinBase:
     """Type-checking base class for ToolExecutor mixins."""
 
     if TYPE_CHECKING:
-        session: AsyncSession
+        session: Any
         settings: Dict[str, Any]
         submit_attempts: int
         called_tools: Set[str]

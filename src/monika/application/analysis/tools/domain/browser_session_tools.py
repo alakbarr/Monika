@@ -22,12 +22,14 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
-from monika.infrastructure.browser.playwright_controller import (
-    BrowserSessionError,
-    get_playwright_browser_controller,
-)
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.BrowserSession")
+
+
+def get_playwright_browser_controller() -> Any:
+    return resolve_port("tool_runtime_port", ToolRuntimePort).get_browser_controller()
 
 
 class BrowserSessionNavigateInput(BaseModel):
@@ -67,7 +69,9 @@ async def handle_browser_session_navigate(
     controller = get_playwright_browser_controller()
     try:
         snapshot = await controller.navigate(params.session_id, params.url)
-    except BrowserSessionError as sec_err:
+    except Exception as sec_err:
+        if not resolve_port("tool_runtime_port", ToolRuntimePort).is_browser_session_error(sec_err):
+            raise
         return json.dumps(
             {
                 "status": "blocked",

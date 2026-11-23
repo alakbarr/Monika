@@ -12,16 +12,25 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.handlers.market_data_handlers.base import _get_session_and_symbol, logger
-from monika.infrastructure.database.models import PriceOHLCV
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 
-async def _reconstruct_in_progress_candle(
-    session, symbol: str, timeframe: str, row: PriceOHLCV, eff_as_of: datetime
-) -> dict:
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
+
+
+async def _reconstruct_in_progress_candle(session, symbol: str, timeframe: str, row: Any, eff_as_of: datetime) -> dict:
     tf_durations = {
         "H1": timedelta(hours=1),
         "H4": timedelta(hours=4),
@@ -31,19 +40,13 @@ async def _reconstruct_in_progress_candle(
     dur = tf_durations.get(timeframe.upper())
     r_ts = row.timestamp.replace(tzinfo=timezone.utc) if row.timestamp.tzinfo is None else row.timestamp
     if dur and (r_ts + dur > eff_as_of):
-        m15_rows = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == "M15")
-                    .where(PriceOHLCV.timestamp >= r_ts)
-                    .where(PriceOHLCV.timestamp <= eff_as_of)
-                    .order_by(PriceOHLCV.timestamp.asc())
-                )
-            )
-            .scalars()
-            .all()
+        m15_rows: Any = await _market_store().list_ohlcv_bars(
+            symbol=symbol,
+            timeframe="M15",
+            since=r_ts,
+            until=eff_as_of,
+            ascending=True,
+            tx=session,
         )
         if m15_rows:
             return {
@@ -109,12 +112,14 @@ async def handle_get_price_history(args: dict, **ctx) -> Any:
 
     if session:
         eff_as_of = as_of_dt or clock.now()
-        query = (
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-            .where(PriceOHLCV.timestamp <= eff_as_of)
+        rows: Any = await _market_store().list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            until=eff_as_of,
+            ascending=False,
+            limit=count,
+            tx=session,
         )
-        rows = (await session.execute(query.order_by(PriceOHLCV.timestamp.desc()).limit(count))).scalars().all()
         if rows:
             reconstructed_bars = []
             for r in reversed(rows):
@@ -146,10 +151,9 @@ async def handle_get_synthetic_cross_rate(args: dict, **ctx) -> dict:
     if not cross_symbol:
         return {"error": "Missing required pair or cross_symbol parameter"}
 
+    runtime = _runtime_port()
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        client = get_mt5_client()
+        client: Any = runtime.get_broker_client()
         live_tick = await client.get_latest_tick(cross_symbol)
         if live_tick and live_tick.get("bid"):
             return {
@@ -169,9 +173,7 @@ async def handle_get_synthetic_cross_rate(args: dict, **ctx) -> dict:
 
     # Synthetic triangular calculations
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        client = get_mt5_client()
+        client = runtime.get_broker_client()
         eurusd = await client.get_latest_tick("EURUSD")
         gbpusd = await client.get_latest_tick("GBPUSD")
         usdjpy = await client.get_latest_tick("USDJPY")
@@ -244,29 +246,21 @@ async def handle_export_historical_data_csv(args: dict, **ctx) -> dict:
     limit = int(args.get("limit", 5000))
 
     since = clock.now() - timedelta(days=days_back)
-    rows = []
+    rows: Any = []
     if session:
-        rows = list(
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == timeframe)
-                    .where(PriceOHLCV.timestamp >= since)
-                    .order_by(PriceOHLCV.timestamp.asc())
-                    .limit(limit)
-                )
-            )
-            .scalars()
-            .all()
+        rows = await _market_store().list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            since=since,
+            ascending=True,
+            limit=limit,
+            tx=session,
         )
 
     # Fallback to MT5 fetch if DB has insufficient data
     if len(rows) < 10:
         try:
-            from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-            client = get_mt5_client(settings)
+            client: Any = _runtime_port().get_broker_client(settings)
             if client:
                 mt5_candles = await client.get_ohlcv(symbol, timeframe, count=min(limit, 5000))
                 if mt5_candles is not None and len(mt5_candles) > 0:
@@ -331,35 +325,30 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
 
     from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS
 
-    mt5_client = None
+    mt5_client: Any = None
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        mt5_client = get_mt5_client(settings)
+        mt5_client = _runtime_port().get_broker_client(settings)
     except Exception:
         import logging as _logging
 
         _logging.getLogger("monika.suppressed").debug("suppressed")
 
+    store = _market_store() if session else None
     spreads = {}
     for sym in symbols:
         clean_sym = sym.strip().upper().replace("/", "")
         spec = DEFAULT_INSTRUMENTS.get(clean_sym)
         pip_size = spec.pip_size if spec else (0.01 if "JPY" in clean_sym or "XAU" in clean_sym else 0.0001)
 
-        latest_bar = None
-        if session:
+        latest_bar: Any = None
+        if session and store is not None:
             try:
-                latest_bar = (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == clean_sym)
-                        .where(PriceOHLCV.timeframe == "M15")
-                        .where(PriceOHLCV.timestamp <= clock.now())
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                latest_bar = await store.get_latest_ohlcv_bar(
+                    symbol=clean_sym,
+                    timeframe="M15",
+                    until=clock.now(),
+                    tx=session,
+                )
             except Exception:
                 import logging as _logging
 
@@ -436,9 +425,7 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
     # 1. Try fetching current live tick from MT5 if connected
     tick = None
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        client = get_mt5_client(settings)
+        client: Any = _runtime_port().get_broker_client(settings)
         if hasattr(client, "get_current_price"):
             tick = await client.get_current_price(clean_sym)
     except Exception as e:
@@ -485,18 +472,17 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
         }
 
     # 2. Fallback to latest PriceOHLCV in DB
-    latest_bar = None
+    latest_bar: Any = None
     if session:
         try:
+            store = _market_store()
             for tf in ["M15", "H1", "H4", "D1"]:
-                res = await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == clean_sym, PriceOHLCV.timeframe == tf)
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
+                latest_bar = await store.get_latest_ohlcv_bar(
+                    symbol=clean_sym,
+                    timeframe=tf,
+                    until=clock.now(),
+                    tx=session,
                 )
-                latest_bar = res.scalar_one_or_none()
                 if latest_bar:
                     break
         except Exception as e:

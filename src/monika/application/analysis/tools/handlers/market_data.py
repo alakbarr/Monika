@@ -5,8 +5,6 @@
 import json
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
@@ -22,9 +20,7 @@ class GetMarketQuoteHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_market_quote
 
         return await handle_get_market_quote(args, session=session, executor=executor, settings=self.settings)
@@ -38,9 +34,7 @@ class GetPriceDataHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         from monika.application.analysis.tools.composite_tools import execute_price_data
 
         target_executor = executor or getattr(self, "executor", None)
@@ -60,9 +54,7 @@ class GetTechnicalAnalysisHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         from monika.application.analysis.tools.composite_tools import execute_technical_analysis
 
         target_executor = executor or getattr(self, "executor", None)
@@ -77,9 +69,7 @@ class GetChartHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_chart
 
         return await handle_get_chart(args, session=session, executor=executor, settings=self.settings)
@@ -93,9 +83,7 @@ class GetMultiTimeframeSummaryHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_multi_timeframe_summary
 
         return await handle_get_multi_timeframe_summary(
@@ -111,9 +99,7 @@ class GetSpreadSnapshotHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_spread_snapshot
 
         return await handle_get_spread_snapshot(args, session=session, executor=executor, settings=self.settings)
@@ -125,9 +111,7 @@ class GetPriceHistoryHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_price_history
 
         return await handle_get_price_history(args, session=session, executor=executor, settings=self.settings)
@@ -141,9 +125,7 @@ class GetTechnicalIndicatorsHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_technical_indicators
 
         return await handle_get_technical_indicators(args, session=session, executor=executor, settings=self.settings)

@@ -15,12 +15,31 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
-from sqlalchemy import and_, desc, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.mixins.base import _ToolExecutorMixinBase, logger
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePort
+
+
+def _get_tool_submission_store() -> ToolSubmissionStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_submission_store", ToolSubmissionStorePort)
+
+
+def _resolve_task_client(task_role: str, settings: dict) -> Any:
+    from monika.application.bootstrap import resolve_port
+
+    try:
+        return resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
+            task_role, settings
+        )
+    except RuntimeError as exc:
+        if "No LLM client configured" in str(exc):
+            return None
+        raise
+
 
 RISK_GATE_BASE_SYSTEM_PROMPT = (
     "You are a quantitative risk specialist. Evaluate structural levels, invalidation, and R:R.\n"
@@ -32,17 +51,6 @@ RISK_GATE_SYSTEM_PROMPT = CacheBreakpointManager.pad_system_prompt_to_threshold(
     RISK_GATE_BASE_SYSTEM_PROMPT,
     task_role="risk_gate",
     force=True,
-)
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    FundamentalBrief,
-    PaperTradeRecord,
-    Position,
-    PriceOHLCV,
-    RiskState,
-    SystemConfig,
-    TradeTrigger,
 )
 
 
@@ -215,25 +223,24 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
         mode = inp.get("mode", "all")
         limit = min(inp.get("limit", 10), 50)
         days_back = inp.get("days_back")
+        store = _get_tool_submission_store()
+        status_filter = None if status == "all" else status
 
         trades = []
 
         if mode in ("all", "paper"):
-            q_paper = select(PaperTradeRecord)
-            if symbol:
-                q_paper = q_paper.where(PaperTradeRecord.symbol == symbol)
-            if status != "all":
-                q_paper = q_paper.where(PaperTradeRecord.status == status)
-            if days_back:
-                cutoff = clock.now() - timedelta(days=days_back)
-                q_paper = q_paper.where(PaperTradeRecord.closed_at >= cutoff)
-            q_paper = q_paper.order_by(PaperTradeRecord.opened_at.desc()).limit(limit)
-
-            paper_rows = (await self.session.execute(q_paper)).scalars().all()
+            cutoff = clock.now() - timedelta(days=days_back) if days_back else None
+            paper_rows = await store.list_paper_trades(
+                symbol=symbol,
+                status=status_filter,
+                closed_since=cutoff,
+                limit=limit,
+                tx=self.session,
+            )
             for r in paper_rows:
                 trades.append(
                     {
-                        "id": r.id,
+                        "id": r.trade_id,
                         "type": "paper",
                         "symbol": r.symbol,
                         "direction": r.direction,
@@ -247,37 +254,34 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
                         "holding_hours": r.holding_hours,
                         "opened_at": r.opened_at.isoformat() if r.opened_at is not None else "",
                         "closed_at": r.closed_at.isoformat() if r.closed_at is not None else "",
-                        "analysis_id": getattr(r, "analysis_id", None),
+                        "analysis_id": r.analysis_id,
                     }
                 )
 
         if mode in ("all", "live"):
-            q_live = select(Position)
-            if symbol:
-                q_live = q_live.where(Position.symbol == symbol)
-            if status != "all":
-                q_live = q_live.where(Position.status == status)
-            if days_back:
-                cutoff = clock.now() - timedelta(days=days_back)
-                q_live = q_live.where(Position.opened_at >= cutoff)
-            q_live = q_live.order_by(Position.opened_at.desc()).limit(limit)
-
-            live_rows = (await self.session.execute(q_live)).scalars().all()
+            cutoff = clock.now() - timedelta(days=days_back) if days_back else None
+            live_rows = await store.list_live_positions(
+                symbol=symbol,
+                status=status_filter,
+                opened_since=cutoff,
+                limit=limit,
+                tx=self.session,
+            )
             for r in live_rows:
                 trades.append(
                     {
-                        "id": r.id,
+                        "id": r.position_id,
                         "type": "live",
-                        "mt5_ticket": r.mt5_ticket,
+                        "mt5_ticket": r.broker_ticket,
                         "symbol": r.symbol,
                         "direction": r.direction,
                         "volume": r.volume,
                         "entry_price": r.entry_price,
-                        "exit_price": getattr(r, "exit_price", None),
+                        "exit_price": r.exit_price,
                         "stop_loss": r.sl,
                         "take_profit": r.tp,
                         "status": r.status,
-                        "exit_reason": getattr(r, "close_reason", None),
+                        "exit_reason": r.close_reason,
                         "pnl": r.pnl,
                         "opened_at": r.opened_at.isoformat() if r.opened_at is not None else "",
                         "closed_at": r.closed_at.isoformat() if r.closed_at is not None else "",
@@ -298,40 +302,34 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
             symbol = symbol.upper().replace("/", "")
         status = inp.get("status", "pending")
         limit = min(inp.get("limit", 10), 50)
+        store = _get_tool_submission_store()
 
-        q = select(TradeTrigger, AssetAnalysis).join(AssetAnalysis, TradeTrigger.asset_analysis_id == AssetAnalysis.id)
-        if symbol:
-            q = q.where(AssetAnalysis.symbol == symbol)
-        if status != "all":
-            q = q.where(TradeTrigger.status == status)
-
-        q = q.order_by(TradeTrigger.created_at.desc()).limit(limit)
-        results = (await self.session.execute(q)).all()
+        results = await store.list_trade_triggers_with_analysis(
+            symbol=symbol,
+            status=None if status == "all" else status,
+            limit=limit,
+            tx=self.session,
+        )
 
         triggers = []
-        for trigger, analysis in results:
-            last_bar = (
-                await self.session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == analysis.symbol)
-                    .where(PriceOHLCV.timeframe == "M15")
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            current_price = last_bar.close if last_bar else None
+        for item in results:
+            current_price = await store.get_latest_price_close(
+                symbol=item.symbol,
+                timeframe="M15",
+                as_of=clock.now(),
+                tx=self.session,
+            )
 
             import json as _j
 
             cond = {}
             try:
-                cond = _j.loads(trigger.condition_json) if trigger.condition_json else {}
+                cond = _j.loads(item.condition_json) if item.condition_json else {}
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
             price_distance = None
-            target_level = cond.get("price") or cond.get("price_level") or analysis.invalidation_price
+            target_level = cond.get("price") or cond.get("price_level") or item.invalidation_price
             if current_price and target_level:
                 try:
                     price_distance = round(abs(current_price - float(target_level)), 5)
@@ -340,20 +338,20 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
 
             triggers.append(
                 {
-                    "trigger_id": trigger.id,
-                    "symbol": analysis.symbol,
-                    "trigger_type": trigger.trigger_type,
-                    "status": trigger.status,
+                    "trigger_id": item.trigger_id,
+                    "symbol": item.symbol,
+                    "trigger_type": item.trigger_type,
+                    "status": item.status,
                     "condition": cond,
-                    "analysis_id": analysis.id,
-                    "decision": analysis.decision,
-                    "confidence": analysis.confidence,
+                    "analysis_id": item.analysis_id,
+                    "decision": item.decision,
+                    "confidence": item.confidence,
                     "current_price": current_price,
                     "target_level": target_level,
                     "price_distance": price_distance,
-                    "created_at": trigger.created_at.isoformat()
-                    if hasattr(trigger.created_at, "isoformat")
-                    else str(trigger.created_at or ""),
+                    "created_at": item.created_at.isoformat()
+                    if isinstance(item.created_at, datetime)
+                    else str(item.created_at or ""),
                 }
             )
 
@@ -363,45 +361,32 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
         }
 
     async def _tool_get_system_health(self, inp: dict) -> dict:
+        store = _get_tool_submission_store()
         today_start = clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        risk = (
-            await self.session.execute(
-                select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
-            )
-        ).scalar_one_or_none()
-
-        last_brief = (
-            await self.session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-        ).scalar_one_or_none()
+        risk = await store.get_latest_risk_state_since(since=today_start, tx=self.session)
+        last_brief = await store.get_latest_fundamental_brief(tx=self.session)
 
         cutoff_err = clock.now() - timedelta(hours=2)
-        recent_errors = (
-            (
-                await self.session.execute(
-                    select(ActivityLog)
-                    .where(ActivityLog.timestamp >= cutoff_err)
-                    .where(ActivityLog.category.in_(["error", "system_error", "exception"]))
-                    .order_by(ActivityLog.timestamp.desc())
-                    .limit(5)
-                )
-            )
-            .scalars()
-            .all()
+        recent_error_count = await store.count_recent_error_logs(
+            since=cutoff_err,
+            categories=("error", "system_error", "exception"),
+            limit=5,
+            tx=self.session,
         )
 
         mode = "live" if not self.settings.get("paper_trading", {}).get("enabled", True) else "paper"
         trading_paused = risk.trading_paused if risk else False
 
         return {
-            "status": "PAUSED" if trading_paused else ("DEGRADED" if recent_errors else "HEALTHY"),
+            "status": "PAUSED" if trading_paused else ("DEGRADED" if recent_error_count else "HEALTHY"),
             "trading_paused": trading_paused,
             "mode": mode,
             "daily_pnl": risk.daily_pnl if risk else 0.0,
             "current_drawdown": risk.current_drawdown if risk else 0.0,
             "last_brief_time": last_brief.generated_at.isoformat()
-            if last_brief and hasattr(last_brief.generated_at, "isoformat")
+            if last_brief and isinstance(last_brief.generated_at, datetime)
             else (str(last_brief.generated_at) if last_brief else None),
-            "recent_error_count": len(recent_errors),
+            "recent_error_count": recent_error_count,
         }
 
     async def _tool_get_open_positions(self, inp: dict) -> dict:
@@ -409,20 +394,25 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
         symbol = inp.get("symbol")
         if symbol:
             symbol = symbol.upper().replace("/", "")
+        store = _get_tool_submission_store()
 
         positions = []
 
         if mode in ("all", "live"):
-            q_pos = select(Position).where(Position.status == "open")
-            if symbol:
-                q_pos = q_pos.where(Position.symbol == symbol)
-            live_rows = (await self.session.execute(q_pos)).scalars().all()
+            live_rows = await store.list_live_positions(
+                symbol=symbol,
+                status="open",
+                opened_since=None,
+                limit=None,
+                order_by_opened_desc=False,
+                tx=self.session,
+            )
             for r in live_rows:
                 positions.append(
                     {
-                        "id": r.id,
+                        "id": r.position_id,
                         "type": "live",
-                        "mt5_ticket": r.mt5_ticket,
+                        "mt5_ticket": r.broker_ticket,
                         "symbol": r.symbol,
                         "direction": r.direction,
                         "volume": r.volume,
@@ -430,37 +420,37 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
                         "sl": r.sl,
                         "tp": r.tp,
                         "opened_at": r.opened_at.isoformat()
-                        if hasattr(r.opened_at, "isoformat")
+                        if isinstance(r.opened_at, datetime)
                         else str(r.opened_at or ""),
                         "pnl": r.pnl,
                     }
                 )
 
         if mode in ("all", "paper"):
-            q_paper = select(PaperTradeRecord).where(PaperTradeRecord.status == "open")
-            if symbol:
-                q_paper = q_paper.where(PaperTradeRecord.symbol == symbol)
-            paper_rows = (await self.session.execute(q_paper)).scalars().all()
+            paper_rows = await store.list_paper_trades(
+                symbol=symbol,
+                status="open",
+                closed_since=None,
+                limit=None,
+                order_by_opened_desc=False,
+                tx=self.session,
+            )
             for r in paper_rows:
-                last_bar = (
-                    await self.session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == r.symbol)
-                        .where(PriceOHLCV.timeframe == "M15")
-                        .where(PriceOHLCV.timestamp <= clock.now())
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                last_close = await store.get_latest_price_close(
+                    symbol=r.symbol,
+                    timeframe="M15",
+                    as_of=clock.now(),
+                    tx=self.session,
+                )
                 floating_pnl_pct = 0.0
-                if last_bar and r.entry_price:
+                if last_close is not None and r.entry_price:
                     if r.direction == "buy":
-                        floating_pnl_pct = round((last_bar.close - r.entry_price) / r.entry_price * 100, 3)
+                        floating_pnl_pct = round((last_close - r.entry_price) / r.entry_price * 100, 3)
                     else:
-                        floating_pnl_pct = round((r.entry_price - last_bar.close) / r.entry_price * 100, 3)
+                        floating_pnl_pct = round((r.entry_price - last_close) / r.entry_price * 100, 3)
                 positions.append(
                     {
-                        "id": r.id,
+                        "id": r.trade_id,
                         "type": "paper",
                         "symbol": r.symbol,
                         "direction": r.direction,
@@ -468,7 +458,7 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
                         "sl": r.stop_loss,
                         "tp": r.take_profit,
                         "opened_at": r.opened_at.isoformat()
-                        if hasattr(r.opened_at, "isoformat")
+                        if isinstance(r.opened_at, datetime)
                         else str(r.opened_at or ""),
                         "floating_pnl_pct": floating_pnl_pct,
                     }
@@ -580,65 +570,53 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
     async def _tool_get_retail_sentiment(self, inp: dict) -> dict:
         import json as _json
 
-        cfg = (
-            await self.session.execute(select(SystemConfig).where(SystemConfig.key == "binance_sentiment_latest"))
-        ).scalar_one_or_none()
+        cfg_val = await _get_tool_submission_store().get_system_config_value(
+            "binance_sentiment_latest", tx=self.session
+        )
 
-        if not cfg or not cfg.value:
+        if not cfg_val:
             return {"error": "Retail sentiment data not available. Ensure cycle scheduler has run."}
         try:
-            return _json.loads(cfg.value)
+            return _json.loads(cfg_val)
         except Exception as e:
             return {"error": f"Parse error: {e}"}
 
     async def _tool_get_forex_sentiment(self, inp: dict) -> dict:
         import json as _json
-        from monika.application.analysis.tools.handlers.macro.base import _safe_execute
 
-        res_myfx = await _safe_execute(
-            self.session,
-            select(SystemConfig).where(SystemConfig.key == "myfxbook_sentiment_latest"),
-        )
-        cfg = res_myfx.scalar_one_or_none() if res_myfx is not None else None
+        store = _get_tool_submission_store()
+        cfg_val = await store.get_system_config_value_safe("myfxbook_sentiment_latest", tx=self.session)
 
-        if not cfg or not cfg.value:
+        if not cfg_val:
             # Fallback to FXSSI sentiment if MyFxBook is not available
-            res_fxssi = await _safe_execute(
-                self.session,
-                select(SystemConfig).where(SystemConfig.key == "fxssi_sentiment_latest"),
-            )
-            fxssi_cfg = res_fxssi.scalar_one_or_none() if res_fxssi is not None else None
-            if fxssi_cfg and fxssi_cfg.value:
+            fxssi_val = await store.get_system_config_value_safe("fxssi_sentiment_latest", tx=self.session)
+            if fxssi_val:
                 try:
-                    return _json.loads(fxssi_cfg.value)
+                    return _json.loads(fxssi_val)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             return {"error": "Forex sentiment data not available. Ensure cycle scheduler has run."}
         try:
-            return _json.loads(cfg.value)
+            return _json.loads(cfg_val)
         except Exception as e:
             return {"error": f"Parse error: {e}"}
 
     async def _tool_get_fxssi_sentiment(self, inp: dict) -> dict:
         import json as _json
 
-        cfg = (
-            await self.session.execute(select(SystemConfig).where(SystemConfig.key == "fxssi_sentiment_latest"))
-        ).scalar_one_or_none()
+        cfg_val = await _get_tool_submission_store().get_system_config_value("fxssi_sentiment_latest", tx=self.session)
 
-        if not cfg or not cfg.value:
+        if not cfg_val:
             return {"error": "FXSSI sentiment data not available. Ensure cycle scheduler has run."}
         try:
-            return _json.loads(cfg.value)
+            return _json.loads(cfg_val)
         except Exception as e:
             return {"error": f"Parse error: {e}"}
 
     async def _tool_get_fundamental_brief(self, inp: dict) -> dict:
-        row = (
-            await self.session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-        ).scalar_one_or_none()
+        row = await _get_tool_submission_store().get_latest_fundamental_brief(tx=self.session)
 
-        if row is None:
+        if row is None or row.generated_at is None:
             return {"error": "No fundamental brief found. Stage 1 must run first."}
 
         structured = json.loads(row.structured_json) if row.structured_json else {}
@@ -670,7 +648,7 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
             )
 
         return {
-            "brief_id": row.id,
+            "brief_id": row.brief_id,
             "generated_at": row.generated_at.isoformat(),
             "valid_until": row.valid_until.isoformat() if row.valid_until else None,
             "age_hours": round(age_hours, 1),
@@ -686,19 +664,12 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
         timeframe = inp.get("timeframe", "H1")
         limit = min(inp.get("limit", 50), 200)
 
-        rows = (
-            (
-                await self.session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == timeframe)
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(limit)
-                )
-            )
-            .scalars()
-            .all()
+        rows = await _get_tool_submission_store().list_recent_price_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            as_of=clock.now(),
+            limit=limit,
+            tx=self.session,
         )
 
         rows = list(reversed(rows))  # chronological order
@@ -740,7 +711,7 @@ async def execute_delegate_specialist_analysis(
     inp: dict,
     *,
     settings: Optional[dict] = None,
-    session: Optional[AsyncSession] = None,
+    session: Optional[Any] = None,
     parent_messages: Any = None,
     parent_sys_prompt: Any = None,
 ) -> dict:
@@ -766,25 +737,24 @@ async def execute_delegate_specialist_analysis(
     fork_parent = inp.get("fork_parent_context", False)
 
     from monika.application.analysis.tools.tools_definitions import ASSET_CORE_TOOLS, MACRO_ANALYSIS_TOOLS
-    from monika.infrastructure.providers.llm_factory import get_client_for_task
 
     effective_settings = settings or {}
     runner = IsolatedSubagentRunner(settings=effective_settings)
     task_role = None
     if role == "macro_specialist":
-        client = get_client_for_task("stage1_fundamental", effective_settings)
+        client = _resolve_task_client("stage1_fundamental", effective_settings)
         tools = MACRO_ANALYSIS_TOOLS
         sys_prompt = "You are an institutional macro specialist. Deliver concise, evidence-grounded macro analysis."
         task_role = "stage1_fundamental"
     elif role == "sentiment_specialist":
-        client = get_client_for_task("sentiment_analyst", effective_settings)
+        client = _resolve_task_client("sentiment_analyst", effective_settings)
         tools = MACRO_ANALYSIS_TOOLS
         sys_prompt = "You are a market sentiment specialist. Deliver concise sentiment and positioning analysis."
         task_role = "sentiment_analyst"
     elif role == "risk_specialist":
         from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
-        client = get_client_for_task("risk_gate", effective_settings)
+        client = _resolve_task_client("risk_gate", effective_settings)
         tools = ASSET_CORE_TOOLS
         sys_prompt = PromptCompiler.compile_role_system_prompt(
             RISK_GATE_BASE_SYSTEM_PROMPT,
@@ -796,7 +766,7 @@ async def execute_delegate_specialist_analysis(
         )
         task_role = "risk_gate"
     else:
-        client = get_client_for_task("stage2_per_asset_primary", effective_settings)
+        client = _resolve_task_client("stage2_per_asset_primary", effective_settings)
         tools = ASSET_CORE_TOOLS
         sys_prompt = (
             "You are an SMC technical specialist. Analyze market structure, order blocks, and key liquidity zones."

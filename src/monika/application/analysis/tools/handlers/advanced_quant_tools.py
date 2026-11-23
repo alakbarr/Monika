@@ -16,31 +16,24 @@ Includes:
 - get_commodity_spread (Q088)
 """
 
-import asyncio
 import inspect
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
-
-from sqlalchemy import and_, desc, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime, timedelta
+from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.registry import register_tool
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    FVGZone,
-    OrderBlock,
-    PaperTradeRecord,
-    Position,
-    PriceOHLCV,
-    SystemConfig,
-)
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.AdvancedQuant")
 
 
-def _get_context(args: dict, ctx: dict) -> tuple[Optional[AsyncSession], dict, Any]:
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _get_context(args: dict, ctx: dict) -> tuple[Optional[Any], dict, Any]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
     settings = ctx.get("settings") or getattr(executor, "settings", {}) or {}
@@ -197,11 +190,11 @@ async def handle_calculate_kelly_criterion(args: dict, **ctx) -> dict:
         return {"error": "Database session required for Kelly criterion calculation"}
 
     symbol = args.get("symbol")
-    query = select(PaperTradeRecord).where(PaperTradeRecord.status == "closed")
-    if symbol:
-        query = query.where(PaperTradeRecord.symbol == symbol.upper())
-
-    records = (await session.execute(query)).scalars().all()
+    records: Any = await _market_store().list_paper_trades(
+        status="closed",
+        symbol=symbol.upper() if symbol else None,
+        tx=session,
+    )
     if not records or len(records) < 5:
         return {
             "status": "insufficient_data",
@@ -314,17 +307,12 @@ async def handle_optimize_strategy_parameters(args: dict, **ctx) -> dict:
     if not session:
         return {"status": "error", "error": "Database session required for parameter optimization"}
 
-    bars = (
-        (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H1")
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(200)
-            )
-        )
-        .scalars()
-        .all()
+    bars: Any = await _market_store().list_ohlcv_bars(
+        symbol=symbol,
+        timeframe="H1",
+        ascending=False,
+        limit=200,
+        tx=session,
     )
 
     if not bars or len(bars) < 30:
@@ -456,17 +444,15 @@ async def handle_evaluate_debate_efficacy(args: dict, **ctx) -> dict:
     days_back = int(args.get("days_back", 90))
     since = clock.now() - timedelta(days=days_back)
 
-    query = select(AssetAnalysis).where(AssetAnalysis.generated_at >= since)
-    analyses = (await session.execute(query)).scalars().all()
+    store = _market_store()
+    analyses: Any = await store.list_asset_analyses_since(generated_since=since, tx=session)
 
     total_analyses = len(analyses)
     modified_count = sum(1 for a in analyses if getattr(a, "was_debate_modified", False))
     unmodified_count = total_analyses - modified_count
 
     # Compare win rates from paper trades
-    trades = (
-        (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.closed_at >= since))).scalars().all()
-    )
+    trades: Any = await store.list_paper_trades(closed_since=since, tx=session)
 
     mod_wins = sum(1 for t in trades if float(t.pnl_usd or 0) > 0 and getattr(t, "was_debate_modified", False))
     mod_total = sum(1 for t in trades if getattr(t, "was_debate_modified", False))
@@ -519,35 +505,25 @@ async def handle_scan_smc_setups(args: dict, **ctx) -> dict:
     )
     timeframe = args.get("timeframe", "H4")
 
+    store = _market_store()
     leaderboard = []
 
     for sym in symbols:
         # Check active Order Blocks
-        obs = (
-            (
-                await session.execute(
-                    select(OrderBlock)
-                    .where(OrderBlock.symbol == sym, OrderBlock.mitigated_at.is_(None))
-                    .order_by(OrderBlock.formed_at.desc())
-                    .limit(3)
-                )
-            )
-            .scalars()
-            .all()
+        obs: Any = await store.list_order_blocks(
+            symbol=sym,
+            unmitigated_only=True,
+            limit=3,
+            tx=session,
         )
 
         # Check active FVGs
-        fvgs = (
-            (
-                await session.execute(
-                    select(FVGZone)
-                    .where(FVGZone.symbol == sym, FVGZone.filled_at.is_(None))
-                    .order_by(FVGZone.formed_at.desc())
-                    .limit(3)
-                )
-            )
-            .scalars()
-            .all()
+        fvgs: Any = await store.list_fvg_zones(
+            symbol=sym,
+            unfilled_only=True,
+            order_desc=True,
+            limit=3,
+            tx=session,
         )
 
         # Score opportunity
@@ -592,13 +568,11 @@ async def handle_get_carry_trade_rankings(args: dict, **ctx) -> dict:
 
     rates: dict[str, float] = {}
     if session:
-        from monika.infrastructure.database.models import CentralBankRateExpectation
-
-        stmt = select(CentralBankRateExpectation).order_by(
-            CentralBankRateExpectation.fetched_at.desc(),
-            CentralBankRateExpectation.id.desc(),
+        rows: Any = await _market_store().list_central_bank_expectations(
+            order_by_bank=False,
+            synchronized=False,
+            tx=session,
         )
-        rows = (await session.execute(stmt)).scalars().all()
         bank_to_currency = {
             "FED": "USD",
             "ECB": "EUR",
@@ -689,18 +663,10 @@ async def handle_get_commodity_spread(args: dict, **ctx) -> dict:
             logger.debug(f"[CommoditySpread] MT5 quote error: {e}")
 
     # Fallback to recent bars from DB if quote unavailable
-    if session and (p1 is None or p2 is None):
-        stmt1 = (
-            select(PriceOHLCV.close).where(PriceOHLCV.symbol == primary).order_by(PriceOHLCV.timestamp.desc()).limit(1)
-        )
-        stmt2 = (
-            select(PriceOHLCV.close)
-            .where(PriceOHLCV.symbol == secondary)
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(1)
-        )
-        c1 = (await session.execute(stmt1)).scalar_one_or_none()
-        c2 = (await session.execute(stmt2)).scalar_one_or_none()
+    store = _market_store() if session else None
+    if session and store is not None and (p1 is None or p2 is None):
+        c1 = await store.get_latest_ohlcv_close(symbol=primary, tx=session)
+        c2 = await store.get_latest_ohlcv_close(symbol=secondary, tx=session)
         if p1 is None and c1 is not None:
             p1 = float(c1)
         if p2 is None and c2 is not None:
@@ -718,23 +684,21 @@ async def handle_get_commodity_spread(args: dict, **ctx) -> dict:
     hist_mean = spread
     hist_std = 1.0
     coint_summary: Optional[Dict[str, Any]] = None
-    if session:
+    if session and store is not None:
         import numpy as np
 
-        b1_stmt = (
-            select(PriceOHLCV.timestamp, PriceOHLCV.close)
-            .where(PriceOHLCV.symbol == primary, PriceOHLCV.timeframe == "D1")
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(60)
-        )
-        b2_stmt = (
-            select(PriceOHLCV.timestamp, PriceOHLCV.close)
-            .where(PriceOHLCV.symbol == secondary, PriceOHLCV.timeframe == "D1")
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(60)
-        )
-        rows1 = {r[0]: float(r[1]) for r in (await session.execute(b1_stmt)).all()}
-        rows2 = {r[0]: float(r[1]) for r in (await session.execute(b2_stmt)).all()}
+        rows1: dict[datetime, float] = {
+            ts: float(px)
+            for ts, px in await store.list_ohlcv_timestamp_closes(symbol=primary, timeframe="D1", limit=60, tx=session)
+            if isinstance(ts, datetime)
+        }
+        rows2: dict[datetime, float] = {
+            ts: float(px)
+            for ts, px in await store.list_ohlcv_timestamp_closes(
+                symbol=secondary, timeframe="D1", limit=60, tx=session
+            )
+            if isinstance(ts, datetime)
+        }
         common_dates = sorted(set(rows1.keys()) & set(rows2.keys()))
         if len(common_dates) >= 5:
             recent_dates = common_dates[-30:]
@@ -797,17 +761,11 @@ async def handle_get_garch_volatility(args: dict, **ctx) -> dict:
     if not session:
         return {"status": "error", "error": "Database session required for GARCH volatility"}
 
-    bars = (
-        (
-            await session.execute(
-                select(PriceOHLCV.close)
-                .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(100)
-            )
-        )
-        .scalars()
-        .all()
+    bars = await _market_store().list_ohlcv_closes(
+        symbol=symbol,
+        timeframe=timeframe,
+        limit=100,
+        tx=session,
     )
     if not bars or len(bars) < 30:
         return {
@@ -848,20 +806,17 @@ async def handle_get_copula_tail_risk(args: dict, **ctx) -> dict:
     if not session:
         return {"status": "error", "error": "Database session required for Copula tail risk calculation"}
 
-    b1_stmt = (
-        select(PriceOHLCV.timestamp, PriceOHLCV.close)
-        .where(PriceOHLCV.symbol == asset1, PriceOHLCV.timeframe == timeframe)
-        .order_by(PriceOHLCV.timestamp.desc())
-        .limit(100)
-    )
-    b2_stmt = (
-        select(PriceOHLCV.timestamp, PriceOHLCV.close)
-        .where(PriceOHLCV.symbol == asset2, PriceOHLCV.timeframe == timeframe)
-        .order_by(PriceOHLCV.timestamp.desc())
-        .limit(100)
-    )
-    rows1 = {r[0]: float(r[1]) for r in (await session.execute(b1_stmt)).all()}
-    rows2 = {r[0]: float(r[1]) for r in (await session.execute(b2_stmt)).all()}
+    store = _market_store()
+    rows1: dict[datetime, float] = {
+        ts: float(px)
+        for ts, px in await store.list_ohlcv_timestamp_closes(symbol=asset1, timeframe=timeframe, limit=100, tx=session)
+        if isinstance(ts, datetime)
+    }
+    rows2: dict[datetime, float] = {
+        ts: float(px)
+        for ts, px in await store.list_ohlcv_timestamp_closes(symbol=asset2, timeframe=timeframe, limit=100, tx=session)
+        if isinstance(ts, datetime)
+    }
     common_dates = sorted(set(rows1.keys()) & set(rows2.keys()))
     if len(common_dates) < 20:
         return {"status": "insufficient_data", "error": f"Insufficient matching bars between {asset1} and {asset2}"}

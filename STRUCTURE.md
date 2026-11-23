@@ -1433,6 +1433,13 @@ Monika/
 │       │   │   ├── service_market_store_port.py
 │       │   │   ├── service_operator_store_port.py
 │       │   │   ├── service_trading_store_port.py
+│       │   │   ├── tool_market_runtime_port.py
+│       │   │   ├── tool_market_store_port.py
+│       │   │   ├── tool_runtime_port.py
+│       │   │   ├── tool_submission_runtime_port.py
+│       │   │   ├── tool_submission_store_port.py
+│       │   │   ├── tool_trade_intel_runtime_port.py
+│       │   │   ├── tool_trade_intel_store_port.py
 │       │   │   └── unit_of_work.py
 │       │   ├── risk/
 │       │   │   ├── evaluators/
@@ -1476,7 +1483,11 @@ Monika/
 │       │   │   ├── notification_adapter.py
 │       │   │   ├── persistence_adapter.py
 │       │   │   ├── sandbox_storage_adapter.py
-│       │   │   └── scheduler_ingestion_adapter.py
+│       │   │   ├── scheduler_ingestion_adapter.py
+│       │   │   ├── tool_market_runtime_adapter.py
+│       │   │   ├── tool_runtime_adapter.py
+│       │   │   ├── tool_submission_runtime_adapter.py
+│       │   │   └── tool_trade_intel_runtime_adapter.py
 │       │   ├── auth/
 │       │   │   ├── __init__.py
 │       │   │   ├── acp_server.py
@@ -1648,6 +1659,9 @@ Monika/
 │       │   │   │   ├── _risk_exposure_mixin.py
 │       │   │   │   ├── _risk_market_context_mixin.py
 │       │   │   │   ├── _risk_state_mixin.py
+│       │   │   │   ├── _tool_market_macro_mixin.py
+│       │   │   │   ├── _tool_submission_market_queries.py
+│       │   │   │   ├── _tool_submission_queries.py
 │       │   │   │   ├── activity_log_repository.py
 │       │   │   │   ├── analysis_data_repository.py
 │       │   │   │   ├── analytics_query_repository.py
@@ -1687,6 +1701,11 @@ Monika/
 │       │   │   │   ├── system_config_repository.py
 │       │   │   │   ├── technical_indicator_repository.py
 │       │   │   │   ├── token_audit_repository.py
+│       │   │   │   ├── tool_market_repository.py
+│       │   │   │   ├── tool_submission_repository.py
+│       │   │   │   ├── tool_trade_intel_repository.py
+│       │   │   │   ├── tool_trade_intel_repository_ops.py
+│       │   │   │   ├── tool_trade_intel_repository_query.py
 │       │   │   │   ├── trade_proposal_repository.py
 │       │   │   │   ├── unit_of_work.py
 │       │   │   │   └── user_preference_repository.py
@@ -3633,4 +3652,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3263
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3282

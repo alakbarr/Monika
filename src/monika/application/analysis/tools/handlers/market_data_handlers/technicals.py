@@ -7,18 +7,17 @@ Technical indicators, ATR, momentum, multi-timeframe summaries, pivots, ichimoku
 """
 
 import json
-
-from sqlalchemy import select
+from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.handlers.market_data_handlers.base import _get_session_and_symbol, logger
-from monika.infrastructure.database.models import (
-    DXYData,
-    PriceOHLCV,
-    StructureBreak,
-    SwingPoint,
-    TechnicalIndicator,
-)
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
 
 
 async def handle_get_technical_indicators(args: dict, **ctx) -> dict:
@@ -101,17 +100,13 @@ async def handle_get_atr(args: dict, **ctx) -> dict:
 
         # Fallback to direct DB query on TechnicalIndicator
         try:
-            row = (
-                await session.execute(
-                    select(TechnicalIndicator)
-                    .where(TechnicalIndicator.symbol == symbol)
-                    .where(TechnicalIndicator.timeframe == timeframe)
-                    .where(TechnicalIndicator.indicator_name == "ATR_14")
-                    .where(TechnicalIndicator.timestamp <= clock.now())
-                    .order_by(TechnicalIndicator.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            row: Any = await _market_store().get_latest_technical_indicator(
+                symbol=symbol,
+                timeframe=timeframe,
+                indicator_name="ATR_14",
+                until=clock.now(),
+                tx=session,
+            )
             if row:
                 val = json.loads(row.value_json) if isinstance(row.value_json, str) else row.value_json
                 return {"symbol": symbol, "timeframe": timeframe, "period": period, "atr": val, "atr_14": val}
@@ -161,11 +156,13 @@ async def handle_get_price_momentum(args: dict, **ctx) -> dict:
     if not session:
         return {"error": "No database session available"}
 
+    store = _market_store()
+
     if symbol.upper() in ("DXY", "DXY_PROXY", "USDX"):
-        rows = (
-            (await session.execute(select(DXYData).order_by(DXYData.date.desc()).limit(lookback_bars + 1)))
-            .scalars()
-            .all()
+        rows: Any = await store.list_dxy_data(
+            limit=lookback_bars + 1,
+            synchronized=False,
+            tx=session,
         )
         if len(rows) < 2:
             return {"error": "Insufficient DXY data. Use get_dxy() for DXY trend analysis."}
@@ -206,19 +203,13 @@ async def handle_get_price_momentum(args: dict, **ctx) -> dict:
             ),
         }
 
-    rows = (
-        (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe == timeframe)
-                .where(PriceOHLCV.timestamp <= clock.now())
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(lookback_bars + 1)
-            )
-        )
-        .scalars()
-        .all()
+    rows = await store.list_ohlcv_bars(
+        symbol=symbol,
+        timeframe=timeframe,
+        until=clock.now(),
+        ascending=False,
+        limit=lookback_bars + 1,
+        tx=session,
     )
 
     if len(rows) < 2:
@@ -244,17 +235,13 @@ async def handle_get_price_momentum(args: dict, **ctx) -> dict:
     latest_time = rows[-1].timestamp
     lookback_time = rows[0].timestamp
 
-    atr_row = (
-        await session.execute(
-            select(TechnicalIndicator)
-            .where(TechnicalIndicator.symbol == symbol)
-            .where(TechnicalIndicator.timeframe == timeframe)
-            .where(TechnicalIndicator.indicator_name == "ATR_14")
-            .where(TechnicalIndicator.timestamp <= clock.now())
-            .order_by(TechnicalIndicator.timestamp.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    atr_row: Any = await store.get_latest_technical_indicator(
+        symbol=symbol,
+        timeframe=timeframe,
+        indicator_name="ATR_14",
+        until=clock.now(),
+        tx=session,
+    )
 
     atr_value = None
     run_up_vs_atr = None
@@ -354,20 +341,17 @@ async def handle_get_multi_timeframe_summary(args: dict, **ctx) -> dict:
                         condensed_indicators[k] = snapshot[k].get("value")
 
             # 2. ADX Market Regime
+            store = _market_store()
             regime = "unknown"
             adx_val = None
             try:
-                adx_row = (
-                    await session.execute(
-                        select(TechnicalIndicator)
-                        .where(TechnicalIndicator.symbol == symbol)
-                        .where(TechnicalIndicator.timeframe == tf)
-                        .where(TechnicalIndicator.indicator_name == "ADX_14")
-                        .where(TechnicalIndicator.timestamp <= clock.now())
-                        .order_by(TechnicalIndicator.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                adx_row: Any = await store.get_latest_technical_indicator(
+                    symbol=symbol,
+                    timeframe=tf,
+                    indicator_name="ADX_14",
+                    until=clock.now(),
+                    tx=session,
+                )
 
                 if adx_row:
                     adx_data = (
@@ -391,18 +375,11 @@ async def handle_get_multi_timeframe_summary(args: dict, **ctx) -> dict:
             # 3. Latest Swing High & Low
             recent_swings = []
             try:
-                swings = (
-                    (
-                        await session.execute(
-                            select(SwingPoint)
-                            .where(SwingPoint.symbol == symbol)
-                            .where(SwingPoint.timeframe == tf)
-                            .order_by(SwingPoint.timestamp.desc())
-                            .limit(4)
-                        )
-                    )
-                    .scalars()
-                    .all()
+                swings: Any = await store.list_swing_points(
+                    symbol=symbol,
+                    timeframe=tf,
+                    limit=4,
+                    tx=session,
                 )
                 recent_swings = [
                     {
@@ -422,18 +399,11 @@ async def handle_get_multi_timeframe_summary(args: dict, **ctx) -> dict:
             # 4. Latest Structure Breaks (BOS / ChoCH)
             recent_breaks = []
             try:
-                breaks = (
-                    (
-                        await session.execute(
-                            select(StructureBreak)
-                            .where(StructureBreak.symbol == symbol)
-                            .where(StructureBreak.timeframe == tf)
-                            .order_by(StructureBreak.formed_at.desc())
-                            .limit(2)
-                        )
-                    )
-                    .scalars()
-                    .all()
+                breaks: Any = await store.list_structure_breaks(
+                    symbol=symbol,
+                    timeframe=tf,
+                    limit=2,
+                    tx=session,
                 )
                 recent_breaks = [
                     {

@@ -15,31 +15,15 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
-from sqlalchemy import and_, desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.mixins.base import _ToolExecutorMixinBase, logger
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    COTReport,
-    FundamentalBrief,
-    RiskState,
-    TradeTrigger,
-    UserMarketIntel,
-    VIXData,
-)
-from monika.infrastructure.database.models import (
-    FVGZone,
-    LiquidityZone,
-    OrderBlock,
-    PriceOHLCV,
-    SRZone,
-    StructureBreak,
-    SwingPoint,
-    SystemConfig,
-    TechnicalIndicator,
-)
+from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePort
+
+
+def _get_tool_submission_store() -> ToolSubmissionStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_submission_store", ToolSubmissionStorePort)
 
 
 class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
@@ -71,23 +55,16 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
         return formatted
 
     async def _get_precomputed_data(self, key: str) -> dict:
-        cfg = (
-            (
-                await self.session.execute(
-                    select(SystemConfig).where(
-                        SystemConfig.key.in_(["llm_preprocessed_latest", "gemini_preprocessed_latest"])
-                    )
-                )
-            )
-            .scalars()
-            .first()
+        cfg_val = await _get_tool_submission_store().get_first_system_config_value(
+            ("llm_preprocessed_latest", "gemini_preprocessed_latest"),
+            tx=self.session,
         )
-        if not cfg or not cfg.value:
+        if not cfg_val:
             return {"error": "No pre-computed data available"}
         import json
 
         try:
-            data = json.loads(cfg.value)
+            data = json.loads(cfg_val)
             return data.get(key, {})
         except Exception as e:
             return {"error": f"Failed to parse pre-computed data: {e}"}
@@ -112,19 +89,13 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
         # Entry should be WITHIN or at the boundary of an FVG/OB, not just "nearby"
         proximity_threshold = atr * 0.5
 
-        fvgs = (
-            (
-                await self.session.execute(
-                    select(FVGZone)
-                    .where(FVGZone.symbol == symbol)
-                    .where(FVGZone.timeframe.in_(["H1", "H4"]))
-                    .where(FVGZone.filled_at.is_(None))
-                    .order_by(FVGZone.formed_at.desc())
-                    .limit(15)
-                )
-            )
-            .scalars()
-            .all()
+        store = _get_tool_submission_store()
+        fvgs = await store.list_unfilled_fvg_zones(
+            symbol=symbol,
+            timeframes=("H1", "H4"),
+            limit=15,
+            order_by_formed_desc=True,
+            tx=self.session,
         )
 
         near_fvg = False
@@ -141,19 +112,12 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                 near_fvg = True
                 break
 
-        obs = (
-            (
-                await self.session.execute(
-                    select(OrderBlock)
-                    .where(OrderBlock.symbol == symbol)
-                    .where(OrderBlock.timeframe.in_(["H1", "H4"]))
-                    .where(OrderBlock.mitigated_at.is_(None))
-                    .order_by(OrderBlock.formed_at.desc())
-                    .limit(10)
-                )
-            )
-            .scalars()
-            .all()
+        obs = await store.list_unmitigated_order_blocks(
+            symbol=symbol,
+            timeframes=("H1", "H4"),
+            limit=10,
+            order_by_formed_desc=True,
+            tx=self.session,
         )
 
         near_ob = False
@@ -201,37 +165,23 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
 
         # SL validation remains the same
         if direction == "buy":
-            swing_lows = (
-                (
-                    await self.session.execute(
-                        select(SwingPoint)
-                        .where(SwingPoint.symbol == symbol)
-                        .where(SwingPoint.timeframe.in_(["H1", "H4"]))
-                        .where(SwingPoint.type == "low")
-                        .where(SwingPoint.price <= entry_price)
-                        .order_by(SwingPoint.price.desc())
-                        .limit(5)
-                    )
-                )
-                .scalars()
-                .all()
+            swing_lows = await store.list_swing_points_around_entry(
+                symbol=symbol,
+                timeframes=("H1", "H4"),
+                swing_type="low",
+                entry_price=entry_price,
+                limit=5,
+                tx=self.session,
             )
             sl_beyond_swing = any(sl.price >= stop_loss for sl in swing_lows) if swing_lows else True
         else:
-            swing_highs = (
-                (
-                    await self.session.execute(
-                        select(SwingPoint)
-                        .where(SwingPoint.symbol == symbol)
-                        .where(SwingPoint.timeframe.in_(["H1", "H4"]))
-                        .where(SwingPoint.type == "high")
-                        .where(SwingPoint.price >= entry_price)
-                        .order_by(SwingPoint.price.asc())
-                        .limit(5)
-                    )
-                )
-                .scalars()
-                .all()
+            swing_highs = await store.list_swing_points_around_entry(
+                symbol=symbol,
+                timeframes=("H1", "H4"),
+                swing_type="high",
+                entry_price=entry_price,
+                limit=5,
+                tx=self.session,
             )
             sl_beyond_swing = any(sh.price <= stop_loss for sh in swing_highs) if swing_highs else True
 
@@ -260,31 +210,19 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
         tolerance = atr * tol_mult
         found, basis = (False, "")
 
-        sr_zones = (
-            (
-                await self.session.execute(
-                    select(SRZone).where(SRZone.symbol == symbol).where(SRZone.timeframe.in_(["H4", "D1"]))
-                )
-            )
-            .scalars()
-            .all()
-        )
+        store = _get_tool_submission_store()
+        sr_zones = await store.list_sr_zones(symbol=symbol, timeframes=("H4", "D1"), tx=self.session)
         for sr in sr_zones:
             if sr.price_low - tolerance <= tp_price <= sr.price_high + tolerance:
                 found, basis = True, f"SR zone {sr.price_low:.5f}-{sr.price_high:.5f}"
                 break
         if not found:
-            fvgs = (
-                (
-                    await self.session.execute(
-                        select(FVGZone)
-                        .where(FVGZone.symbol == symbol)
-                        .where(FVGZone.timeframe.in_(["H1", "H4"]))
-                        .where(FVGZone.filled_at.is_(None))
-                    )
-                )
-                .scalars()
-                .all()
+            fvgs = await store.list_unfilled_fvg_zones(
+                symbol=symbol,
+                timeframes=("H1", "H4"),
+                limit=None,
+                order_by_formed_desc=False,
+                tx=self.session,
             )
             for fvg in fvgs:
                 edge = fvg.gap_low if direction == "sell" else fvg.gap_high
@@ -292,17 +230,12 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                     found, basis = True, f"{fvg.direction} FVG edge {edge:.5f}"
                     break
         if not found:
-            obs = (
-                (
-                    await self.session.execute(
-                        select(OrderBlock)
-                        .where(OrderBlock.symbol == symbol)
-                        .where(OrderBlock.timeframe.in_(["H1", "H4"]))
-                        .where(OrderBlock.mitigated_at.is_(None))
-                    )
-                )
-                .scalars()
-                .all()
+            obs = await store.list_unmitigated_order_blocks(
+                symbol=symbol,
+                timeframes=("H1", "H4"),
+                limit=None,
+                order_by_formed_desc=False,
+                tx=self.session,
             )
             for ob in obs:
                 edge = ob.price_low if direction == "sell" else ob.price_high
@@ -310,38 +243,21 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                     found, basis = True, f"{ob.direction} OB edge {edge:.5f}"
                     break
         if not found:
-            swings = (
-                (
-                    await self.session.execute(
-                        select(SwingPoint)
-                        .where(SwingPoint.symbol == symbol)
-                        .where(SwingPoint.timeframe.in_(["H1", "H4"]))
-                        .order_by(SwingPoint.timestamp.desc())
-                        .limit(15)
-                    )
-                )
-                .scalars()
-                .all()
+            swings = await store.list_recent_swing_points(
+                symbol=symbol,
+                timeframes=("H1", "H4"),
+                limit=15,
+                tx=self.session,
             )
             for sw in swings:
                 if abs(tp_price - sw.price) <= tolerance:
-                    found, basis = True, f"swing {sw.type} @ {sw.price:.5f}"
+                    found, basis = True, f"swing {sw.swing_type} @ {sw.price:.5f}"
                     break
         if not found:
-            liqs = (
-                (
-                    await self.session.execute(
-                        select(LiquidityZone)
-                        .where(LiquidityZone.symbol == symbol)
-                        .where(LiquidityZone.timeframe.in_(["H1", "H4"]))
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            liqs = await store.list_liquidity_zones(symbol=symbol, timeframes=("H1", "H4"), tx=self.session)
             for lz in liqs:
                 if lz.zone_low - tolerance <= tp_price <= lz.zone_high + tolerance:
-                    found, basis = True, f"liquidity zone {lz.type}"
+                    found, basis = True, f"liquidity zone {lz.zone_type}"
                     break
         if not found:
             round_increments = {
@@ -398,22 +314,17 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
         Priority: 30d avg > recent range-based estimate > hardcoded minimum
         """
         try:
+            store = _get_tool_submission_store()
+            now_utc = clock.now()
             # Method 1: 30-day average ATR (existing, tapi improved)
-            rows = (
-                (
-                    await self.session.execute(
-                        select(TechnicalIndicator.value_json)
-                        .where(TechnicalIndicator.symbol == symbol)
-                        .where(TechnicalIndicator.timeframe == "H4")
-                        .where(TechnicalIndicator.indicator_name == "ATR_14")
-                        .where(TechnicalIndicator.timestamp >= clock.now() - timedelta(days=30))
-                        .where(TechnicalIndicator.timestamp <= clock.now())
-                        .order_by(TechnicalIndicator.timestamp.desc())
-                        .limit(30)  # Kurangi limit, cukup 30 bars
-                    )
-                )
-                .scalars()
-                .all()
+            rows = await store.list_indicator_value_jsons(
+                symbol=symbol,
+                timeframe="H4",
+                indicator_name="ATR_14",
+                since=now_utc - timedelta(days=30),
+                until=now_utc,
+                limit=30,
+                tx=self.session,
             )
 
             if len(rows) >= 5:  # Minimum 5 data points untuk average yang valid
@@ -436,24 +347,18 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                     return round(median_atr, 5)
 
             # Method 2: Recent candle range estimate
-            last_bars = (
-                (
-                    await self.session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == symbol)
-                        .where(PriceOHLCV.timeframe == "H4")
-                        .where(PriceOHLCV.timestamp <= clock.now())
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(14)
-                    )
-                )
-                .scalars()
-                .all()
+            last_bars = await store.list_recent_price_bars(
+                symbol=symbol,
+                timeframe="H4",
+                as_of=clock.now(),
+                limit=14,
+                tx=self.session,
             )
 
             if len(last_bars) >= 5:
-                ranges = [abs(b.high - b.low) for b in last_bars]
-                return round(sum(ranges) / len(ranges), 5)
+                ranges = [abs(b.high - b.low) for b in last_bars if b.high is not None and b.low is not None]
+                if ranges:
+                    return round(sum(ranges) / len(ranges), 5)
 
             # Method 3: Dynamic minimum berdasarkan current price (tidak hardcoded)
             last_bar = last_bars[0] if last_bars else None
@@ -652,11 +557,7 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
         """Cross-validate priced-in score with Stage 1 brief."""
         try:
             if not brief_row:
-                brief_row = (
-                    await self.session.execute(
-                        select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                    )
-                ).scalar_one_or_none()
+                brief_row = await _get_tool_submission_store().get_latest_fundamental_brief(tx=self.session)
 
             if brief_row and brief_row.structured_json:
                 import json as _j
@@ -793,11 +694,7 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
 
             # Retrieve brief if not already retrieved
             if not brief_row:
-                brief_row = (
-                    await self.session.execute(
-                        select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                    )
-                ).scalar_one_or_none()
+                brief_row = await _get_tool_submission_store().get_latest_fundamental_brief(tx=self.session)
 
             if pair_info and brief_row and brief_row.structured_json:
                 _b_data = _json.loads(brief_row.structured_json)
@@ -939,11 +836,9 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
             context_snapshot_id, _ = await compute_context_snapshot_id(self.session)
             now_str = clock.now().strftime("%Y%m%d_%H")
             mon_key = f"context_drift_{symbol}_{now_str}"
-            mon_cfg = (
-                await self.session.execute(select(SystemConfig).where(SystemConfig.key == mon_key))
-            ).scalar_one_or_none()
-            if mon_cfg and mon_cfg.value:
-                mon_data = _j.loads(mon_cfg.value)
+            mon_val = await _get_tool_submission_store().get_system_config_value(mon_key, tx=self.session)
+            if mon_val:
+                mon_data = _j.loads(mon_val)
                 context_cds_score = mon_data.get("cds_score")
                 if context_cds_score is not None:
                     cds_block_threshold = (
@@ -1074,36 +969,19 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                 )
 
                 sym_c = str(inp.get("symbol") or "")
-                last_px_val = None
-                last_bar_c = (
-                    await self.session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == sym_c)
-                        .where(PriceOHLCV.timeframe == "M15")
-                        .where(PriceOHLCV.timestamp <= clock.now())
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if last_bar_c:
-                    last_px_val = float(last_bar_c.close)
-                atr_r = (
-                    await self.session.execute(
-                        select(TechnicalIndicator)
-                        .where(TechnicalIndicator.symbol == sym_c)
-                        .where(TechnicalIndicator.timeframe == "H4")
-                        .where(TechnicalIndicator.indicator_name == "ATR_14")
-                        .where(TechnicalIndicator.timestamp <= clock.now())
-                        .order_by(TechnicalIndicator.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                store = _get_tool_submission_store()
+                last_px_val = await store.get_latest_price_close(
+                    symbol=sym_c, timeframe="M15", as_of=clock.now(), tx=self.session
+                )
+                atr_val_json = await store.get_latest_indicator_value_json(
+                    symbol=sym_c, timeframe="H4", indicator_name="ATR_14", as_of=clock.now(), tx=self.session
+                )
                 atr_raw_val = None
-                if atr_r and atr_r.value_json:
+                if atr_val_json:
                     import json as _jb_json
 
                     try:
-                        parsed_atr = _jb_json.loads(atr_r.value_json)
+                        parsed_atr = _jb_json.loads(atr_val_json)
                         if isinstance(parsed_atr, dict):
                             atr_raw_val = parsed_atr.get("atr", parsed_atr.get("value"))
                         elif isinstance(parsed_atr, (int, float)):
@@ -1204,18 +1082,9 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
 
             entry_val = float(raw_entry) if raw_entry is not None else None
             if entry_val is None:
-                last_bar = (
-                    await self.session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == symbol)
-                        .where(PriceOHLCV.timeframe == "M15")
-                        .where(PriceOHLCV.timestamp <= clock.now())
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if last_bar:
-                    entry_val = float(last_bar.close)
+                entry_val = await _get_tool_submission_store().get_latest_price_close(
+                    symbol=symbol, timeframe="M15", as_of=clock.now(), tx=self.session
+                )
 
             if entry_val is not None:
                 sizing_res = await calculate_lot_size(
@@ -1261,13 +1130,13 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                 import json as _j2
 
                 disagreement_key = f"specialist_disagreement_{symbol}"
-                disagreement_cfg = (
-                    await self.session.execute(select(SystemConfig).where(SystemConfig.key == disagreement_key))
-                ).scalar_one_or_none()
+                disagreement_val = await _get_tool_submission_store().get_system_config_value(
+                    disagreement_key, tx=self.session
+                )
                 should_auto_adjudicate = False
                 auto_reason_tag = "institutional structural verification"
-                if disagreement_cfg and disagreement_cfg.value:
-                    dd = _j2.loads(disagreement_cfg.value)
+                if disagreement_val:
+                    dd = _j2.loads(disagreement_val)
                     flagged_at = datetime.fromisoformat(dd["flagged_at"])
                     if flagged_at.tzinfo is None:
                         flagged_at = flagged_at.replace(tzinfo=timezone.utc)

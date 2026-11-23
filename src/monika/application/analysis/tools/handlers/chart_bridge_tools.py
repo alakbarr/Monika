@@ -11,9 +11,26 @@ for multimodal visual inference.
 
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Protocol, runtime_checkable
 
 logger = logging.getLogger("TradingAgent.Tools.ChartBridge")
+
+
+@runtime_checkable
+class _ChartObjectsClient(Protocol):
+    def get_chart_objects(self, symbol: str) -> dict: ...
+
+
+@runtime_checkable
+class _ChartScreenshotClient(Protocol):
+    async def capture_chart_screenshot(
+        self,
+        *,
+        symbol: str,
+        timeframe: str,
+        width: int,
+        height: int,
+    ) -> dict: ...
 
 
 def _get_mt5_client(ctx: dict) -> Any:
@@ -30,11 +47,14 @@ async def handle_get_mt5_chart_objects(args: dict, **ctx) -> dict:
     client = _get_mt5_client(ctx)
 
     if not client:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
-        client = get_mt5_client()
+        client = resolve_port("tool_runtime_port", ToolRuntimePort).get_broker_client()
 
     try:
+        if not isinstance(client, _ChartObjectsClient):
+            raise AttributeError("Broker client does not support get_chart_objects")
         data = client.get_chart_objects(symbol)
         return data
     except Exception as e:
@@ -60,12 +80,13 @@ async def handle_capture_mt5_chart_screenshot(args: dict, **ctx) -> dict:
 
     client = _get_mt5_client(ctx)
     if not client:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
-        client = get_mt5_client()
+        client = resolve_port("tool_runtime_port", ToolRuntimePort).get_broker_client()
 
     try:
-        if not hasattr(client, "capture_chart_screenshot"):
+        if not isinstance(client, _ChartScreenshotClient):
             raise AttributeError("MT5 client does not support GUI screenshot capture")
         res = await client.capture_chart_screenshot(
             symbol=symbol,

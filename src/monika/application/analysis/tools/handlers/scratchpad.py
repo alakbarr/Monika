@@ -9,8 +9,6 @@ Direct execution without circular trampolines.
 
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.memory.working_scratchpad import WorkingScratchpad
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
@@ -54,9 +52,7 @@ class UpdateScratchpadHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_update_scratchpad(args, executor=executor, **kwargs)
 
 
@@ -66,7 +62,5 @@ class ReadScratchpadHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_read_scratchpad(args, executor=executor, **kwargs)

@@ -8,8 +8,6 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 from monika.application.skills.loader import _SKILLS_DIR, get_skill_metadata, list_skills, load_skill
@@ -150,7 +148,7 @@ class SkillsListHandler(ToolHandler):
     parallel_safe = True
 
     async def execute(
-        self, args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+        self, args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
     ) -> Any:
         return await handle_skills_list(args, session=session, executor=executor, **kwargs)
 
@@ -164,7 +162,7 @@ class SkillViewHandler(ToolHandler):
     parallel_safe = True
 
     async def execute(
-        self, args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+        self, args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
     ) -> Any:
         return await handle_skill_view(args, session=session, executor=executor, **kwargs)
 
@@ -243,6 +241,6 @@ class CreateSkillHandler(ToolHandler):
     parallel_safe = False
 
     async def execute(
-        self, args: Dict[str, Any], session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+        self, args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
     ) -> Any:
         return await handle_create_skill(args, session=session, executor=executor, **kwargs)

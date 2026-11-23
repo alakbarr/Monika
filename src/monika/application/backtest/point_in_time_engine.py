@@ -138,6 +138,10 @@ class PointInTimeBacktestEngine:
         else:
             self.use_execution_service = self.settings.get("backtest", {}).get("use_execution_service", False)
 
+    def _open_session(self) -> Any:
+        """Open a persistence transaction via this module's `get_session` seam (patchable in tests)."""
+        return get_session()
+
     async def execute_trade_parity(
         self,
         session: Any,

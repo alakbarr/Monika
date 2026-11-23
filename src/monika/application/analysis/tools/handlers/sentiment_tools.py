@@ -8,17 +8,15 @@ import json
 import logging
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers
 from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.Sentiment")
 
 
-def _get_sentiment_context(
-    args: dict, ctx: dict
-) -> tuple[Optional[AsyncSession], Optional[str], SentimentToolHandlers]:
+def _get_sentiment_context(args: dict, ctx: dict) -> tuple[Optional[Any], Optional[str], SentimentToolHandlers]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
     settings = ctx.get("settings") or getattr(executor, "settings", {}) or {}
@@ -62,10 +60,7 @@ async def handle_get_fxssi_sentiment(args: dict, **ctx) -> dict:
 
 async def handle_get_prediction_market_odds(args: dict, **ctx) -> dict:
     session, _, _ = _get_sentiment_context(args, ctx)
-    from monika.infrastructure.data_ingestion.sources.prediction_market import PredictionMarketClient
-
-    client = PredictionMarketClient(session=session)
-    return await client.ingest_and_persist()
+    return await resolve_port("tool_runtime_port", ToolRuntimePort).ingest_prediction_market_odds(tx=session)
 
 
 async def handle_get_structured_sentiment(args: dict, **ctx) -> dict:

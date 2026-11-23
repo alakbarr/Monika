@@ -3,9 +3,15 @@
 import logging
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
 
 logger = logging.getLogger("TradingAgent.ExecutionHandlers")
+
+
+def _runtime() -> ToolTradeIntelRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
 
 class ExecutionToolHandlers:
@@ -21,7 +27,7 @@ class ExecutionToolHandlers:
         entry_price: float,
         stop_loss: float,
         risk_pct: float = 1.0,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         **kwargs,
     ) -> Dict[str, Any]:
         """
@@ -33,9 +39,7 @@ class ExecutionToolHandlers:
         mt5 = kwargs.pop("mt5_client", None) or self.mt5_client
         if mt5 is None and self.settings:
             try:
-                from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-                mt5 = get_mt5_client(self.settings)
+                mt5 = _runtime().get_broker_client(self.settings)
             except Exception:
                 mt5 = None
 
@@ -51,7 +55,7 @@ class ExecutionToolHandlers:
         )
 
     async def get_spread_snapshot(
-        self, symbol: Optional[str] = None, session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: Optional[str] = None, session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         if kwargs.get("symbols") or (session and not kwargs.get("mock_only")):
             from monika.application.analysis.tools.handlers.market_data_tools import handle_get_spread_snapshot
@@ -59,12 +63,7 @@ class ExecutionToolHandlers:
             return await handle_get_spread_snapshot(
                 {"symbol": symbol, **kwargs}, session=session, settings=self.settings
             )
-        if self.mt5_client is not None:
-            client = self.mt5_client
-        else:
-            from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-            client = get_mt5_client(self.settings)
+        client: Any = self.mt5_client if self.mt5_client is not None else _runtime().get_broker_client(self.settings)
         if client:
             return await client.get_spread(symbol=symbol or "EURUSD")
         return {
@@ -77,12 +76,7 @@ class ExecutionToolHandlers:
         self, symbol: str, lot_size: float, action: str = "buy", price: Optional[float] = None, **kwargs
     ) -> Dict[str, Any]:
         """Calculates margin requirement for a given volume and instrument."""
-        if self.mt5_client is not None:
-            client = self.mt5_client
-        else:
-            from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-            client = get_mt5_client(self.settings)
+        client: Any = self.mt5_client if self.mt5_client is not None else _runtime().get_broker_client(self.settings)
         if hasattr(client, "calc_margin"):
             import inspect
 

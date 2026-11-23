@@ -8,14 +8,19 @@ Market sessions, volatility regime, macro bias score, and ADX market regime hand
 
 import json
 from datetime import timezone
+from typing import Any
 from zoneinfo import ZoneInfo
-
-from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, logger
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
-from monika.infrastructure.database.models import TechnicalIndicator
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
 
 
 async def handle_get_market_session(args: dict, **ctx) -> dict:
@@ -115,19 +120,16 @@ async def handle_get_market_regime(args: dict, **ctx) -> dict:
     as_of = args.get("as_of")
     cutoff = as_of if as_of is not None else clock.now()
 
+    store = _market_store()
     regimes = {}
     for symbol in symbols:
-        adx_row = (
-            await session.execute(
-                select(TechnicalIndicator)
-                .where(TechnicalIndicator.symbol == symbol)
-                .where(TechnicalIndicator.timeframe == timeframe)
-                .where(TechnicalIndicator.indicator_name == "ADX_14")
-                .where(TechnicalIndicator.timestamp <= cutoff)
-                .order_by(TechnicalIndicator.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        adx_row: Any = await store.get_latest_technical_indicator(
+            symbol=symbol,
+            timeframe=timeframe,
+            indicator_name="ADX_14",
+            until=cutoff,
+            tx=session,
+        )
 
         if not adx_row:
             regimes[symbol] = {

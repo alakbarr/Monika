@@ -4,11 +4,23 @@ import asyncio
 import logging
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.core.primitives.retry import retryable
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 logger = logging.getLogger("TradingAgent.SentimentHandlers")
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
 
 
 @retryable(max_retries=2, base_delay=0.5)
@@ -83,19 +95,16 @@ def _extract_sentiment_from_cached_json(
 
 
 async def _read_sentiment_cache(
-    session: AsyncSession, cache_keys: list[str], target_symbol: str, default_source: str
+    session: Any, cache_keys: list[str], target_symbol: str, default_source: str
 ) -> Optional[dict[str, Any]]:
     import json
 
-    from sqlalchemy import select
-
-    from monika.infrastructure.database.models import SystemConfig
-
+    store = _market_store()
     for ck in cache_keys:
         try:
-            cfg_row = (await session.execute(select(SystemConfig).where(SystemConfig.key == ck))).scalar_one_or_none()
-            if cfg_row and cfg_row.value:
-                cached_data = json.loads(cfg_row.value)
+            cfg_val = await store.get_system_config_value(key=ck, tx=session)
+            if cfg_val:
+                cached_data = json.loads(cfg_val)
                 res = _extract_sentiment_from_cached_json(cached_data, target_symbol, default_source=default_source)
                 if res is not None:
                     return res
@@ -111,28 +120,22 @@ class SentimentToolHandlers:
         self.settings = settings or {}
 
     async def get_news_items(
-        self, symbol: Optional[str] = None, limit: int = 10, session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: Optional[str] = None, limit: int = 10, session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         if session:
             try:
                 from datetime import timedelta
 
-                from sqlalchemy import or_, select
-
                 import monika.core.primitives.clock as clock
-                from monika.infrastructure.database.models import NewsItem
 
                 hours_back = kwargs.get("hours_back", 24)
                 since = clock.now() - timedelta(hours=hours_back)
-                query = (
-                    select(NewsItem)
-                    .where(NewsItem.fetched_at >= since)
-                    .order_by(NewsItem.fetched_at.desc())
-                    .limit(limit)
+                rows: Any = await _market_store().list_recent_news_items_for_symbol(
+                    since=since,
+                    symbol=symbol,
+                    limit=limit,
+                    tx=session,
                 )
-                if symbol:
-                    query = query.where(or_(NewsItem.currency_tags.contains(symbol), NewsItem.title.contains(symbol)))
-                rows = (await session.execute(query)).scalars().all()
                 items = [
                     {
                         "title": r.title,
@@ -147,12 +150,10 @@ class SentimentToolHandlers:
                 logger.warning(f"Failed to fetch news items from DB: {e}")
         return {"news_items": [], "status": "unavailable"}
 
-    async def get_fear_greed(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_fear_greed(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         if session:
             try:
-                from monika.infrastructure.data_ingestion.sources.fear_greed import FearGreedFetcher
-
-                fetcher = FearGreedFetcher(session)
+                fetcher: Any = _runtime_port().create_data_fetcher("fear_greed", tx=session)
                 return await _fetch_with_retry(fetcher)
             except Exception as e:
                 logger.warning(f"Fear & Greed fetch failed: {e}")
@@ -162,7 +163,7 @@ class SentimentToolHandlers:
     get_fear_greed_index = get_fear_greed
 
     async def get_retail_sentiment(
-        self, symbol: Optional[str] = None, session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: Optional[str] = None, session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         target_symbol = ""
         raw_sym = symbol if symbol is not None else kwargs.get("symbol", kwargs.get("asset"))
@@ -182,13 +183,10 @@ class SentimentToolHandlers:
                 logger.debug(f"Sentiment cache check notice: {cache_err}")
 
             # 2. Live fetch fallback if cache missing/stale
+            runtime = _runtime_port()
             try:
                 if target_symbol.startswith("BTC") or target_symbol.startswith("ETH"):
-                    from monika.infrastructure.data_ingestion.scrapers.sentiment.binance_sentiment import (
-                        BinanceSentimentFetcher,
-                    )
-
-                    fetcher = BinanceSentimentFetcher(session)
+                    fetcher: Any = runtime.create_data_fetcher("binance_sentiment", tx=session)
                     return await _fetch_with_retry(fetcher)
                 else:
                     async with _MYFXBOOK_LOCK:
@@ -199,11 +197,7 @@ class SentimentToolHandlers:
                         if cached_res is not None:
                             return cached_res
 
-                        from monika.infrastructure.data_ingestion.scrapers.sentiment.myfxbook_sentiment import (
-                            MyFxBookSentimentFetcher,
-                        )
-
-                        fetcher = MyFxBookSentimentFetcher(session)
+                        fetcher = runtime.create_data_fetcher("myfxbook_sentiment", tx=session)
                         res = await _fetch_with_retry(fetcher)
                         if isinstance(res, dict) and "error" not in res and bool(res):
                             if target_symbol and isinstance(res.get("ratios"), dict) and target_symbol in res["ratios"]:
@@ -219,11 +213,7 @@ class SentimentToolHandlers:
                         if cached_res is not None:
                             return cached_res
 
-                        from monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment import (
-                            FXSSISentimentFetcher,
-                        )
-
-                        fxssi_fetcher = FXSSISentimentFetcher(session)
+                        fxssi_fetcher: Any = runtime.create_data_fetcher("fxssi_sentiment", tx=session)
                         res = await _fetch_with_retry(fxssi_fetcher)
                         if isinstance(res, dict) and "error" not in res and bool(res):
                             if target_symbol and isinstance(res.get("ratios"), dict) and target_symbol in res["ratios"]:
@@ -234,7 +224,7 @@ class SentimentToolHandlers:
         return {"symbol": target_symbol, "status": "unavailable"} if target_symbol else {"status": "unavailable"}
 
     async def get_fxssi_sentiment(
-        self, symbol: Optional[str] = None, session: Optional[AsyncSession] = None, **kwargs
+        self, symbol: Optional[str] = None, session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
         target_symbol = ""
         raw_sym = symbol if symbol is not None else kwargs.get("symbol", kwargs.get("asset"))
@@ -261,11 +251,7 @@ class SentimentToolHandlers:
                     if cached_res is not None:
                         return cached_res
 
-                    from monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment import (
-                        FXSSISentimentFetcher,
-                    )
-
-                    fxssi_fetcher = FXSSISentimentFetcher(session)
+                    fxssi_fetcher: Any = _runtime_port().create_data_fetcher("fxssi_sentiment", tx=session)
                     res = await _fetch_with_retry(fxssi_fetcher)
                     if isinstance(res, dict) and "error" not in res and bool(res):
                         if target_symbol and isinstance(res.get("ratios"), dict) and target_symbol in res["ratios"]:
@@ -275,9 +261,7 @@ class SentimentToolHandlers:
                 logger.warning(f"FXSSI sentiment fetch failed: {e}")
         return {"symbol": target_symbol, "status": "unavailable"} if target_symbol else {"status": "unavailable"}
 
-    async def get_funding_rate(
-        self, symbol: str = "BTCUSD", session: Optional[AsyncSession] = None, **kwargs
-    ) -> Dict[str, Any]:
+    async def get_funding_rate(self, symbol: str = "BTCUSD", session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_funding_rate
 
         res = await handle_get_funding_rate({"symbol": symbol, **kwargs}, session=session, settings=self.settings)
@@ -285,7 +269,7 @@ class SentimentToolHandlers:
             res["funding_rate"] = res["average_funding_rate"]
         return res
 
-    async def get_news_digest(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_news_digest(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.news_tools import handle_get_news_digest
 
         return await handle_get_news_digest(kwargs, session=session, settings=self.settings)

@@ -16,8 +16,6 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 from pydantic import ValidationError
-from sqlalchemy import and_, desc, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
@@ -29,19 +27,16 @@ from monika.application.analysis.tools.mixins.base import (
     _ToolExecutorMixinBase,
     logger,
 )
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    COTReport,
-    FundamentalBrief,
-    PriceOHLCV,
-    RiskState,
-    SystemConfig,
-    TechnicalIndicator,
-    TradeTrigger,
-    UserMarketIntel,
-    VIXData,
+from monika.domain.ports.tool_submission_store_port import (
+    ToolAssetAnalysisPayload,
+    ToolSubmissionStorePort,
 )
+
+
+def _get_tool_submission_store() -> ToolSubmissionStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_submission_store", ToolSubmissionStorePort)
 
 
 class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
@@ -281,14 +276,12 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
         # Retrieve automated priced-in score from SystemConfig
         try:
             auto_pi_key = f"auto_pi_score_{symbol}"
-            auto_pi_cfg = (
-                await self.session.execute(select(SystemConfig).where(SystemConfig.key == auto_pi_key))
-            ).scalar_one_or_none()
+            auto_pi_val = await _get_tool_submission_store().get_system_config_value(auto_pi_key, tx=self.session)
 
-            if auto_pi_cfg and auto_pi_cfg.value:
+            if auto_pi_val:
                 import json
 
-                auto_pi_data = json.loads(auto_pi_cfg.value)
+                auto_pi_data = json.loads(auto_pi_val)
                 auto_pi_score = auto_pi_data.get("total_auto", 0)
                 pi_freshness = auto_pi_data.get("computed_at")
 
@@ -445,17 +438,14 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
         # === CONFLUENCE OVERLAP DETECTION ===
         factors = await self._apply_zone_overlap_cap(symbol, decision, inp, errors)
 
+        store = _get_tool_submission_store()
         if factors and "fundamental_bias" in factors and decision in ("buy", "sell"):
             try:
                 from monika.application.protocol.context_coherence import SYMBOL_CURRENCY_MAP
 
                 pair_info = SYMBOL_CURRENCY_MAP.get(symbol)
                 if pair_info:
-                    brief_row_check = (
-                        await self.session.execute(
-                            select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                        )
-                    ).scalar_one_or_none()
+                    brief_row_check = await store.get_latest_fundamental_brief(tx=self.session)
                     if brief_row_check and brief_row_check.structured_json:
                         import json
 
@@ -484,15 +474,8 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             }
             cot_code = _SYMBOL_TO_COT_LOCAL.get(symbol)
             if cot_code:
-                cot_row = (
-                    await self.session.execute(
-                        select(COTReport)
-                        .where(COTReport.market_code == cot_code)
-                        .order_by(COTReport.report_date.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if not cot_row:
+                cot_row = await store.get_latest_cot_report(market_code=cot_code, tx=self.session)
+                if not cot_row or cot_row.report_date is None:
                     errors.append(
                         "COT_ALIGNED_NO_DATA: Factor 'cot_aligned' claimed (+1) but no COT data exists for this symbol. Remove this factor."
                     )
@@ -511,12 +494,10 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                         )
 
         if "vix_ok" in factors and decision in ("buy", "sell"):
-            vix_row = (
-                await self.session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-            ).scalar_one_or_none()
-            if vix_row and vix_row.close >= 20:
+            vix_close = await store.get_latest_vix_close(tx=self.session)
+            if vix_close is not None and vix_close >= 20:
                 errors.append(
-                    f"VIX_OK_INVALID: Factor 'vix_ok' claimed (+1) but actual VIX={vix_row.close:.1f} (>=20, elevated volatility regime). Remove this factor."
+                    f"VIX_OK_INVALID: Factor 'vix_ok' claimed (+1) but actual VIX={vix_close:.1f} (>=20, elevated volatility regime). Remove this factor."
                 )
 
         if "liquidity_sweep_confirmed" in factors and decision in ("buy", "sell"):
@@ -668,18 +649,11 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             # For market order (entry_price is None), fetch latest price bar from DB
             if entry_price is None and decision in ("buy", "sell"):
                 try:
-                    last_bar = (
-                        await self.session.execute(
-                            select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol == symbol)
-                            .where(PriceOHLCV.timeframe == "M15")
-                            .where(PriceOHLCV.timestamp <= clock.now())
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(1)
-                        )
-                    ).scalar_one_or_none()
-                    if last_bar:
-                        entry_price = last_bar.close
+                    last_close = await store.get_latest_price_close(
+                        symbol=symbol, timeframe="M15", as_of=clock.now(), tx=self.session
+                    )
+                    if last_close is not None:
+                        entry_price = last_close
                 except Exception as price_err:
                     logger.exception(f"[{symbol}] Failed to fetch live market price for SL/TP validation: {price_err}")
                     errors.append(
@@ -703,21 +677,13 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
 
             atr_value_for_validation = None
             try:
-                atr_row = (
-                    await self.session.execute(
-                        select(TechnicalIndicator)
-                        .where(TechnicalIndicator.symbol == symbol)
-                        .where(TechnicalIndicator.timeframe == "H4")
-                        .where(TechnicalIndicator.indicator_name == "ATR_14")
-                        .where(TechnicalIndicator.timestamp <= clock.now())
-                        .order_by(TechnicalIndicator.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if atr_row:
+                atr_val_json = await store.get_latest_indicator_value_json(
+                    symbol=symbol, timeframe="H4", indicator_name="ATR_14", as_of=clock.now(), tx=self.session
+                )
+                if atr_val_json:
                     import json as _json_atr
 
-                    raw_atr = _json_atr.loads(atr_row.value_json)
+                    raw_atr = _json_atr.loads(atr_val_json)
                     if isinstance(raw_atr, dict):
                         atr_value_for_validation = float(raw_atr.get("atr", raw_atr.get("value", 0)) or 0)
                     else:
@@ -771,15 +737,11 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             if decision in ("buy", "sell"):
                 if atr_value_for_validation and atr_value_for_validation > 0 and entry_price and sl_price:
                     try:
-                        cfg = (
-                            await self.session.execute(
-                                select(SystemConfig).where(SystemConfig.key == "min_sl_atr_multiplier")
-                            )
-                        ).scalar_one_or_none()
-                        if cfg and cfg.value:
+                        cfg_val = await store.get_system_config_value("min_sl_atr_multiplier", tx=self.session)
+                        if cfg_val:
                             import json
 
-                            multipliers = json.loads(cfg.value)
+                            multipliers = json.loads(cfg_val)
                         else:
                             multipliers = (
                                 getattr(self, "settings", {})
@@ -933,26 +895,19 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                 if entry_type == "limit" and specified_price is not None:
                     # Check that limit price is within 3% of current market
                     try:
-                        last_bar = (
-                            await self.session.execute(
-                                select(PriceOHLCV)
-                                .where(PriceOHLCV.symbol == symbol)
-                                .where(PriceOHLCV.timeframe == "M15")
-                                .where(PriceOHLCV.timestamp <= clock.now())
-                                .order_by(PriceOHLCV.timestamp.desc())
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
+                        last_close = await store.get_latest_price_close(
+                            symbol=symbol, timeframe="M15", as_of=clock.now(), tx=self.session
+                        )
 
-                        if last_bar and last_bar.close and last_bar.close > 0:
-                            price_diff_pct = abs(specified_price - last_bar.close) / last_bar.close * 100
+                        if last_close and last_close > 0:
+                            price_diff_pct = abs(specified_price - last_close) / last_close * 100
 
                             # Reject if limit price is more than 3% from current price
                             # (catches hallucinated price levels or stale levels)
                             if price_diff_pct > 3.0:
                                 errors.append(
                                     f"Limit entry price ({specified_price}) is {price_diff_pct:.1f}% from "
-                                    f"current price ({last_bar.close}). Maximum allowed deviation is 3%. "
+                                    f"current price ({last_close}). Maximum allowed deviation is 3%. "
                                     f"Either use market order or specify a realistic limit price. "
                                     f"Note: Current D1/H4 S/R zones must have a price within 3% of current market."
                                 )
@@ -960,16 +915,12 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                         logging.getLogger("monika.suppressed").debug("suppressed")
             # === TECHNICAL INDICATOR STALENESS CHECK ===
             try:
-                latest_indicator_ts = (
-                    await self.session.execute(
-                        select(TechnicalIndicator.timestamp)
-                        .where(TechnicalIndicator.symbol == symbol)
-                        .where(TechnicalIndicator.timeframe.in_(["H4", "H1"]))
-                        .where(TechnicalIndicator.timestamp <= clock.now())
-                        .order_by(TechnicalIndicator.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                latest_indicator_ts = await store.get_latest_indicator_timestamp(
+                    symbol=symbol,
+                    timeframes=("H4", "H1"),
+                    as_of=clock.now(),
+                    tx=self.session,
+                )
 
                 max_indicator_age = max(
                     float(self.settings.get("analysis", {}).get("max_indicator_age_hours", 14.0)), 12.0
@@ -985,21 +936,14 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                     if indicator_age_hours <= max_indicator_age:
                         ind_fresh = True
                 if not ind_fresh:
-                    from sqlalchemy import func as sa_func
-
-                    ohlcv_stats = (
-                        await self.session.execute(
-                            select(
-                                sa_func.count(PriceOHLCV.id),
-                                sa_func.max(PriceOHLCV.timestamp),
-                            )
-                            .where(PriceOHLCV.symbol == symbol)
-                            .where(PriceOHLCV.timeframe.in_(["H4", "H1"]))
-                            .where(PriceOHLCV.timestamp <= now_utc)
-                        )
-                    ).first()
-                    bar_count = int(ohlcv_stats[0] or 0) if ohlcv_stats else 0
-                    latest_bar_ts = ohlcv_stats[1] if ohlcv_stats else None
+                    ohlcv_stats = await store.get_ohlcv_count_and_latest_timestamp(
+                        symbol=symbol,
+                        timeframes=("H4", "H1"),
+                        as_of=now_utc,
+                        tx=self.session,
+                    )
+                    bar_count = ohlcv_stats.bar_count
+                    latest_bar_ts = ohlcv_stats.latest_timestamp
                     ohlcv_fresh = False
                     if bar_count >= 20 and latest_bar_ts is not None:
                         if latest_bar_ts.tzinfo is None:
@@ -1115,11 +1059,9 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                     import json as _json_sb
 
                     for _b_key in (f"pending_specialist_biases_{symbol}", f"specialist_disagreement_{symbol}"):
-                        _b_cfg = (
-                            await self.session.execute(select(SystemConfig).where(SystemConfig.key == _b_key))
-                        ).scalar_one_or_none()
-                        if _b_cfg and _b_cfg.value:
-                            _b_parsed = _json_sb.loads(_b_cfg.value)
+                        _b_val = await store.get_system_config_value(_b_key, tx=self.session)
+                        if _b_val:
+                            _b_parsed = _json_sb.loads(_b_val)
                             if isinstance(_b_parsed, dict):
                                 specialist_biases_for_calc = (
                                     _b_parsed.get("biases") if "biases" in _b_parsed else _b_parsed
@@ -1205,17 +1147,7 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                     or clock.now().strftime("%Y%m%d_%H")
                 )
                 cfg_key = f"submit_attempt_{cycle_id}_{symbol}"
-                cfg = (
-                    await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
-                ).scalar_one_or_none()
-
-                if cfg and cfg.value is not None:
-                    attempts = int(cfg.value) + 1
-                    cfg.value = str(attempts)
-                else:
-                    attempts = 1
-                    self.session.add(SystemConfig(key=cfg_key, value="1"))
-                await self.session.commit()
+                attempts = await store.increment_system_config_counter(cfg_key, tx=self.session)
             except Exception as e:
                 logger.error(f"Failed to track submit attempts: {e}")
                 self.submit_attempts += 1
@@ -1335,11 +1267,7 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
         import json as _json
 
         # Get most recent brief for FK
-        brief = (
-            await self.session.execute(
-                select(FundamentalBrief.id).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-            )
-        ).scalar_one_or_none()
+        brief = await store.get_latest_fundamental_brief_id(tx=self.session)
 
         entry_cond = inp.get("entry_condition")
         if inp.get("adopted_bracket") and isinstance(entry_cond, dict) and not entry_cond.get("adopted_bracket"):
@@ -1412,68 +1340,81 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
         specialist_biases_json = None
         try:
             key = f"pending_specialist_biases_{symbol}"
-            cfg = (await self.session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
-            if cfg and cfg.value:
-                specialist_biases_json = cfg.value
+            cfg_val = await store.get_system_config_value(key, tx=self.session)
+            if cfg_val:
+                specialist_biases_json = cfg_val
         except Exception as e:
             logger.debug(f"Failed to fetch staged specialist biases: {e}")
 
+        invalidation_str = (
+            _json.dumps(inp.get("invalidation"))
+            if isinstance(inp.get("invalidation"), dict)
+            else str(inp.get("invalidation"))
+            if inp.get("invalidation") is not None
+            else None
+        )
+        final_rationale = rationale or ""
+        if key_news_events_considered:
+            news_strs = [str(x).strip() for x in key_news_events_considered if str(x).strip()]
+            if news_strs:
+                final_rationale += f"\n\nNews Events Considered: {', '.join(news_strs)}"
+        if news_impact_assessment:
+            final_rationale += f"\nNews Impact Assessment: {str(news_impact_assessment).strip()}"
+
         # Idempotency guard for fallback LLM retries (prevent duplicate AssetAnalysis rows within SAME execution session)
         if self._submitted_analysis_id is not None:
-            existing = await self.session.get(AssetAnalysis, self._submitted_analysis_id)
-            if existing:
+            update_payload = ToolAssetAnalysisPayload(
+                symbol=symbol,
+                generated_at=clock.now(),
+                brief_id=brief,
+                decision=str(decision or "wait"),
+                confidence=confidence,
+                entry_zone=_json.dumps(entry_cond) if entry_cond else None,
+                stop_loss=inp.get("stop_loss"),
+                take_profit=inp.get("take_profit"),
+                invalidation=invalidation_str,
+                invalidation_price=invalidation_price,
+                invalidation_direction=invalidation_direction,
+                reevaluation_trigger=_json.dumps(reeval_trigger) if reeval_trigger else None,
+                rationale=final_rationale,
+                priced_in_score=priced_in_score,
+                priced_in_override_justification=priced_in_override_justification,
+                confluence_score=confluence_score,
+                confluence_factors_json=_json.dumps(confluence_factors) if confluence_factors else None,
+                specialist_biases_json=specialist_biases_json,
+                context_snapshot_id=context_snapshot_id,
+                ssvp_cds_score_at_analysis=context_cds_score,
+                decision_source="llm_stage2",
+                source_strategy_id=stored_strategy_id,
+                has_playbook_id=bool(playbook_id),
+            )
+            updated = await store.update_existing_asset_analysis(
+                analysis_id=self._submitted_analysis_id,
+                payload=update_payload,
+                tx=self.session,
+            )
+            if updated is not None:
                 logger.info(
-                    f"Updating existing AssetAnalysis ID {existing.id} in current execution session for {symbol}"
+                    f"Updating existing AssetAnalysis ID {updated.analysis_id} in current execution session for {symbol}"
                 )
-                existing.generated_at = clock.now()
-                existing.brief_id = brief
-                existing.decision = str(decision or "wait")
-                existing.confidence = confidence
-                existing.entry_zone = _json.dumps(entry_cond) if entry_cond else None
-                existing.stop_loss = inp.get("stop_loss")
-                existing.take_profit = inp.get("take_profit")
-                existing.invalidation = (
-                    _json.dumps(inp.get("invalidation"))
-                    if isinstance(inp.get("invalidation"), dict)
-                    else str(inp.get("invalidation"))
-                    if inp.get("invalidation") is not None
-                    else None
-                )
-                existing.invalidation_price = invalidation_price
-                existing.invalidation_direction = invalidation_direction
-                existing.reevaluation_trigger = _json.dumps(reeval_trigger) if reeval_trigger else None
-                existing.rationale = rationale
-                existing.priced_in_score = priced_in_score
-                existing.priced_in_override_justification = priced_in_override_justification
-                existing.confluence_score = confluence_score
-                existing.confluence_factors_json = _json.dumps(confluence_factors) if confluence_factors else None
-                if specialist_biases_json:
-                    existing.specialist_biases_json = specialist_biases_json
-                existing.context_snapshot_id = context_snapshot_id
-                existing.ssvp_cds_score_at_analysis = context_cds_score
-                existing.decision_source = "llm_stage2"
-                if stored_strategy_id is not None:
-                    existing.source_strategy_id = stored_strategy_id
-                elif not playbook_id:
-                    existing.source_strategy_id = None
-                existing_rationale = existing.rationale or ""
-                if key_news_events_considered:
-                    news_strs = [str(x).strip() for x in key_news_events_considered if str(x).strip()]
-                    if news_strs:
-                        existing_rationale += f"\n\nNews Events Considered: {', '.join(news_strs)}"
-                if news_impact_assessment:
-                    existing_rationale += f"\nNews Impact Assessment: {str(news_impact_assessment).strip()}"
-                existing.rationale = existing_rationale
-                await self.session.commit()
                 return {
                     "status": "saved",
-                    "analysis_id": existing.id,
+                    "analysis_id": updated.analysis_id,
                     "symbol": symbol,
-                    "decision": existing.decision,
+                    "decision": updated.decision,
                     "message": "Analysis updated (idempotent retry in same session).",
                 }
 
-        analysis = AssetAnalysis(
+        # Capture latest price bar at the exact moment analysis is persisted
+        price_at_analysis: Optional[float] = None
+        try:
+            price_at_analysis = await store.get_latest_price_close(
+                symbol=symbol, timeframe="M15", as_of=clock.now(), tx=self.session
+            )
+        except Exception as e:
+            logger.warning(f"Failed to fetch price_at_analysis for {symbol}: {e}")
+
+        create_payload = ToolAssetAnalysisPayload(
             symbol=symbol,
             generated_at=clock.now(),
             brief_id=brief,
@@ -1482,15 +1423,11 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             entry_zone=_json.dumps(entry_cond) if entry_cond else None,
             stop_loss=inp.get("stop_loss"),
             take_profit=inp.get("take_profit"),
-            invalidation=_json.dumps(inp.get("invalidation"))
-            if isinstance(inp.get("invalidation"), dict)
-            else str(inp.get("invalidation"))
-            if inp.get("invalidation") is not None
-            else None,
+            invalidation=invalidation_str,
             invalidation_price=invalidation_price,
             invalidation_direction=invalidation_direction,
             reevaluation_trigger=_json.dumps(reeval_trigger) if reeval_trigger else None,
-            rationale=rationale,
+            rationale=final_rationale,
             priced_in_score=priced_in_score,
             priced_in_override_justification=priced_in_override_justification,
             confluence_score=confluence_score,
@@ -1500,53 +1437,19 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             ssvp_cds_score_at_analysis=context_cds_score,
             decision_source="llm_stage2",
             source_strategy_id=stored_strategy_id,
+            has_playbook_id=bool(playbook_id),
+            price_at_analysis=price_at_analysis,
         )
-
-        # Capture latest price bar at the exact moment analysis is persisted
-        try:
-            last_bar = (
-                await self.session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == "M15")
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if last_bar:
-                analysis.price_at_analysis = last_bar.close
-        except Exception as e:
-            logger.warning(f"Failed to fetch price_at_analysis for {symbol}: {e}")
-
-        # If DB model doesn't have key_news_events_considered, append to rationale
-        analysis_rationale = analysis.rationale or ""
-        if key_news_events_considered:
-            news_strs = [str(x).strip() for x in key_news_events_considered if str(x).strip()]
-            if news_strs:
-                analysis_rationale += f"\n\nNews Events Considered: {', '.join(news_strs)}"
-        if news_impact_assessment:
-            analysis_rationale += f"\nNews Impact Assessment: {str(news_impact_assessment).strip()}"
-        analysis.rationale = analysis_rationale
-        self.session.add(analysis)
-        await self.session.flush()  # get analysis.id before adding triggers
-        self._submitted_analysis_id = analysis.id
+        analysis_id = await store.create_asset_analysis_and_flush(payload=create_payload, tx=self.session)
+        self._submitted_analysis_id = analysis_id
 
         # Cancel any previous pending triggers for this symbol (superseded by new analysis)
         try:
-            prev_pending_stmt = (
-                select(TradeTrigger.id)
-                .join(AssetAnalysis, TradeTrigger.asset_analysis_id == AssetAnalysis.id)
-                .where(AssetAnalysis.symbol == symbol)
-                .where(TradeTrigger.status == "pending")
-                .where(TradeTrigger.asset_analysis_id != analysis.id)
+            cancelled_count = await store.cancel_superseded_pending_triggers(
+                symbol=symbol, exclude_analysis_id=analysis_id, tx=self.session
             )
-            prev_trigger_ids = (await self.session.execute(prev_pending_stmt)).scalars().all()
-            if prev_trigger_ids:
-                await self.session.execute(
-                    update(TradeTrigger).where(TradeTrigger.id.in_(prev_trigger_ids)).values(status="cancelled")
-                )
-                logger.info(f"Cancelled {len(prev_trigger_ids)} superseded pending triggers for {symbol}")
+            if cancelled_count:
+                logger.info(f"Cancelled {cancelled_count} superseded pending triggers for {symbol}")
         except Exception as e:
             logger.warning(f"Failed to cancel superseded triggers for {symbol}: {e}")
 
@@ -1557,15 +1460,15 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                 reeval_trigger["symbol"] = symbol
             raw_type = reeval_trigger.get("type", "time") if isinstance(reeval_trigger, dict) else "time"
             norm_type = "price_level" if raw_type in ("price", "price_level") else raw_type
-            trigger = TradeTrigger(
-                asset_analysis_id=analysis.id,
+            await store.add_trade_trigger(
+                asset_analysis_id=analysis_id,
                 trigger_type=norm_type,
                 condition_json=_json.dumps(reeval_trigger),
                 status="pending",
+                tx=self.session,
             )
-            self.session.add(trigger)
 
-        await self.session.commit()
+        await store.commit_tx(tx=self.session)
         conf_display = f"{confidence:.2f}" if isinstance(confidence, (int, float)) else str(confidence)
         logger.info(f"Asset analysis saved: {symbol} â†’ {decision} (confidence={conf_display})")
 
@@ -1573,4 +1476,4 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
         if decision == "wait" and "System override: Forced WAIT" in rationale:
             msg = f"Analysis FORCEFULLY saved as WAIT due to validation errors. DO NOT RETRY. Errors: {rationale}"
 
-        return {"status": "saved", "analysis_id": analysis.id, "symbol": symbol, "decision": decision, "message": msg}
+        return {"status": "saved", "analysis_id": analysis_id, "symbol": symbol, "decision": decision, "message": msg}

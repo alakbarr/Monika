@@ -10,10 +10,10 @@ Self-registering modular handler with direct execution (no circular trampoline).
 import logging
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.TimesFM")
 
@@ -22,7 +22,7 @@ async def handle_get_timesfm_forecast(
     symbol: Optional[Any] = None,
     timeframe: str = "H1",
     horizon_steps: int = 24,
-    session: Optional[AsyncSession] = None,
+    session: Optional[Any] = None,
     settings: Optional[dict] = None,
     executor: Optional[Any] = None,
     **kwargs,
@@ -65,10 +65,13 @@ async def handle_get_timesfm_forecast(
         }
 
     try:
-        from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
-
-        engine = TimesFMEngine(effective_settings)
-        forecast = await engine.get_or_generate_forecast(effective_session, symbol=sym, timeframe=tf, horizon=hs)
+        forecast: Any = await resolve_port("tool_runtime_port", ToolRuntimePort).get_or_generate_timesfm_forecast(
+            settings=effective_settings,
+            tx=effective_session,
+            symbol=sym,
+            timeframe=tf,
+            horizon=hs,
+        )
 
         if not forecast or forecast.get("is_fallback", False):
             return {
@@ -147,7 +150,5 @@ class GetTimesFMForecastHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_timesfm_forecast(symbol=args, session=session, executor=executor, **kwargs)

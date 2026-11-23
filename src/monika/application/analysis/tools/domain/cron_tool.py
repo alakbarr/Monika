@@ -215,8 +215,6 @@ async def handle_manage_cron(
 
 
 try:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from monika.application.analysis.tools.registry import ToolHandler, register_tool
 
     @register_tool("manage_cron", aliases=["schedule_cron_job"], category="SYSTEM", parallel_safe=False)
@@ -225,9 +223,7 @@ try:
         category = "SYSTEM"
         parallel_safe = False
 
-        async def execute(
-            self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-        ) -> Any:
+        async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
             input_obj = CronActionInput(**args) if isinstance(args, dict) else args
             return await handle_manage_cron(input_obj, context=executor)
 except Exception:

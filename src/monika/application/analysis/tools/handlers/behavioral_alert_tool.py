@@ -10,21 +10,24 @@ Supports passive notification alerts and active trading cooldown/quarantine lock
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any, Dict, Optional
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 from monika.core.primitives import clock
-from monika.infrastructure.database.models import UserPreference
-from monika.infrastructure.database.safe_ops import safe_commit
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
 logger = logging.getLogger("TradingAgent.BehavioralAlert")
 
 
-async def handle_create_behavioral_alert(args: dict, session: Optional[AsyncSession] = None, **kwargs) -> dict:
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+
+
+async def handle_create_behavioral_alert(args: dict, session: Optional[Any] = None, **kwargs) -> dict:
     """
     Creates a behavioral psychology alert and optionally enforces a quarantine cooldown.
     """
@@ -39,7 +42,8 @@ async def handle_create_behavioral_alert(args: dict, session: Optional[AsyncSess
     quarantine_applied = False
     if session and action_mode == "QUARANTINE":
         # Store persistent quarantine constraint in user_preferences table
-        pref = UserPreference(
+        await _store().create_behavioral_quarantine_preference(
+            tx=session,
             user_id="default",
             category="trading_hours",
             key=f"quarantine_{alert_type.lower()}",
@@ -51,11 +55,8 @@ async def handle_create_behavioral_alert(args: dict, session: Optional[AsyncSess
                     "quarantine_hours": quarantine_hours,
                 }
             ),
-            is_active=True,
             created_at=dt_now,
         )
-        session.add(pref)
-        await safe_commit(session)
         quarantine_applied = True
         logger.warning(f"Trader quarantine active until {cooldown_until.isoformat()} ({alert_type})")
 
@@ -88,7 +89,5 @@ class CreateBehavioralAlertHandler(ToolHandler):
     category = "RISK"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_create_behavioral_alert(args, session=session, executor=executor, **kwargs)

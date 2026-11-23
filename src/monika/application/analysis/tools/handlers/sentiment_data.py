@@ -4,8 +4,6 @@
 
 from typing import Any, Dict, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
@@ -16,9 +14,7 @@ class WebSearchHandler(ToolHandler):
     category = "SENTIMENT"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         if executor and hasattr(executor, "_tool_web_search"):
             return await executor._tool_web_search(args)
         from monika.application.analysis.tools.handlers.news_tools import handle_web_search
@@ -32,9 +28,7 @@ class GetRetailSentimentHandler(ToolHandler):
     category = "SENTIMENT"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         if executor and hasattr(executor, "_tool_get_retail_sentiment"):
             return await executor._tool_get_retail_sentiment(args)
         from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers
@@ -50,9 +44,7 @@ class GetForexSentimentHandler(ToolHandler):
     category = "SENTIMENT"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         if executor and hasattr(executor, "_tool_get_forex_sentiment"):
             return await executor._tool_get_forex_sentiment(args)
         from monika.application.analysis.tools.handlers.sentiment_tools import handle_get_forex_sentiment
@@ -66,9 +58,7 @@ class GetFxssiSentimentHandler(ToolHandler):
     category = "SENTIMENT"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         if executor and hasattr(executor, "_tool_get_fxssi_sentiment"):
             return await executor._tool_get_fxssi_sentiment(args)
         from monika.application.analysis.tools.handlers.sentiment_tools import handle_get_fxssi_sentiment
@@ -82,9 +72,7 @@ class GetNewsDigestHandler(ToolHandler):
     category = "SENTIMENT"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         if executor and hasattr(executor, "_tool_get_news_digest"):
             return await executor._tool_get_news_digest(args)
         from monika.application.analysis.tools.handlers.news_tools import handle_get_news_digest
@@ -98,9 +86,7 @@ class GetNewsItemsHandler(ToolHandler):
     category = "SENTIMENT"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         if executor and hasattr(executor, "_tool_get_news_items"):
             return await executor._tool_get_news_items(args)
         from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers

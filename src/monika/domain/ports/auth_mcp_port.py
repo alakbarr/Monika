@@ -72,7 +72,7 @@ class HttpFetchResult:
 
 @runtime_checkable
 class AlphaCatalogPort(Protocol):
-    """Typed port for loading static alpha factor catalogs without direct domain disk I/O."""
+    """Typed port for loading static alpha factor catalogs and sources without direct domain disk I/O."""
 
     def load_catalog_dict(self, catalog_path: Optional[Path] = None) -> dict[str, object]:
         """Load compiled alpha factor catalog payload."""
@@ -80,6 +80,18 @@ class AlphaCatalogPort(Protocol):
 
     def hydrate_factor_registry(self, catalog_path: Optional[Path] = None) -> int:
         """Populate domain FactorRegistry from catalog storage and return loaded count."""
+        ...
+
+    def read_factor_source(self, file_path: Path) -> str:
+        """Read UTF-8 Python source text of a factor module from disk."""
+        ...
+
+    def discover_factor_sources(self, factors_dir: Path) -> list[tuple[Path, str]]:
+        """Discover non-dunder `.py` factor files under `factors_dir` and return `(path, source)` pairs."""
+        ...
+
+    def load_factor_compute(self, module_name: str, file_path: Path) -> object:
+        """Dynamically load a factor module from `file_path` and return its `compute` callable."""
         ...
 
 

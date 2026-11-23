@@ -12,18 +12,28 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
-from sqlalchemy import desc, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.infrastructure.database.models import ActivityLog, FundamentalBrief, RiskState, SystemConfig
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 logger = logging.getLogger("TradingAgent.SystemInfo")
 
 
-def _get_session_and_settings(args: dict, ctx: dict) -> tuple[Optional[AsyncSession], dict]:
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
+
+
+def _get_session_and_settings(args: dict, ctx: dict) -> tuple[Optional[Any], dict]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
     settings = ctx.get("settings") or getattr(executor, "settings", {}) or {}
@@ -31,51 +41,35 @@ def _get_session_and_settings(args: dict, ctx: dict) -> tuple[Optional[AsyncSess
 
 
 async def handle_get_system_health(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     settings = getattr(executor, "settings", {}) or {}
     if not effective_session:
         return {"status": "HEALTHY", "trading_paused": False, "mode": "paper"}
 
+    store = _market_store()
     today_start = clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    risk = (
-        await effective_session.execute(
-            select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
-        )
-    ).scalar_one_or_none()
+    risk: Any = await store.get_latest_risk_state(since=today_start, tx=effective_session)
 
-    last_brief = (
-        await effective_session.execute(
-            select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-        )
-    ).scalar_one_or_none()
+    last_brief: Any = await store.get_latest_fundamental_brief(tx=effective_session)
 
     cutoff_err = clock.now() - timedelta(hours=2)
-    recent_errors = (
-        (
-            await effective_session.execute(
-                select(ActivityLog)
-                .where(ActivityLog.timestamp >= cutoff_err)
-                .where(ActivityLog.category.in_(["error", "system_error", "exception"]))
-                .order_by(ActivityLog.timestamp.desc())
-                .limit(5)
-            )
-        )
-        .scalars()
-        .all()
+    recent_errors: Any = await store.list_recent_error_logs(
+        since=cutoff_err,
+        categories=("error", "system_error", "exception"),
+        limit=5,
+        tx=effective_session,
     )
 
-    mt5_cfg = (
-        await effective_session.execute(select(SystemConfig).where(SystemConfig.key == "mt5_real_risk_state"))
-    ).scalar_one_or_none()
+    mt5_cfg_val = await store.get_system_config_value(key="mt5_real_risk_state", tx=effective_session)
 
     mt5_connected = False
-    if mt5_cfg and mt5_cfg.value:
+    if mt5_cfg_val:
         try:
             import json as _j
 
-            val = _j.loads(mt5_cfg.value)
+            val = _j.loads(mt5_cfg_val)
             upd = datetime.fromisoformat(val.get("updated_at", "2000-01-01"))
             if upd.tzinfo is None:
                 upd = upd.replace(tzinfo=timezone.utc)
@@ -87,20 +81,8 @@ async def handle_get_system_health(
     mt5_ping_ms = None
     mt5_terminal_connected = False
     try:
-
-        def _get_terminal_info():
-            from monika.infrastructure.brokers.mt5_compat import (
-                ensure_mt5_module,
-                is_mt5linux_available,
-                is_native_mt5_available,
-            )
-
-            mt5 = ensure_mt5_module()
-            if mt5 and (is_native_mt5_available() or is_mt5linux_available()):
-                return mt5.terminal_info()
-            return None
-
-        t_info = await asyncio.to_thread(_get_terminal_info)
+        runtime = _runtime_port()
+        t_info: Any = await asyncio.to_thread(runtime.get_broker_terminal_info, require_bridge_available=True)
         if t_info:
             mt5_terminal_connected = bool(getattr(t_info, "connected", False))
             raw_ping = getattr(t_info, "ping_last", None)
@@ -129,7 +111,7 @@ async def handle_get_system_health(
 
 
 async def handle_get_edge_tracker_status(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     if not effective_session:
@@ -166,7 +148,7 @@ async def handle_get_edge_tracker_status(
 
 
 async def handle_get_calibration_status(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     settings = getattr(executor, "settings", {}) or {}
@@ -180,12 +162,11 @@ async def handle_get_calibration_status(
         from monika.application.analytics.agent_performance_monitor import get_currency_confidence_ceiling
         from monika.application.analytics.specialist_tracker import compute_specialist_reliability
 
-        cal_cfg = (
-            await effective_session.execute(
-                select(SystemConfig).where(SystemConfig.key == "system_calibration_directives")
-            )
-        ).scalar_one_or_none()
-        directives = _j.loads(cal_cfg.value) if (cal_cfg and cal_cfg.value) else {}
+        cal_cfg_val = await _market_store().get_system_config_value(
+            key="system_calibration_directives",
+            tx=effective_session,
+        )
+        directives = _j.loads(cal_cfg_val) if cal_cfg_val else {}
 
         ceilings = await get_currency_confidence_ceiling(effective_session, days_back=30)
         try:
@@ -220,31 +201,18 @@ async def handle_get_calibration_status(
 
 
 async def handle_get_token_usage_and_costs(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     if not effective_session:
         return {"total_cost_usd": 0.0, "total_tokens": 0}
 
     try:
-        from monika.infrastructure.database.models import TokenUsageLog
-
         days_back = int(args.get("days_back", 30))
         cutoff = clock.now() - timedelta(days=days_back)
+        store = _market_store()
 
-        rows = (
-            await effective_session.execute(
-                select(
-                    TokenUsageLog.model_name,
-                    func.sum(TokenUsageLog.input_tokens).label("in_tokens"),
-                    func.sum(TokenUsageLog.output_tokens).label("out_tokens"),
-                    func.sum(TokenUsageLog.cost_estimate).label("total_cost"),
-                    func.count(TokenUsageLog.id).label("calls_count"),
-                )
-                .where(TokenUsageLog.timestamp >= cutoff)
-                .group_by(TokenUsageLog.model_name)
-            )
-        ).all()
+        rows: Any = await store.list_token_usage_by_model(since=cutoff, tx=effective_session)
 
         breakdown = []
         total_cost = 0.0
@@ -266,19 +234,7 @@ async def handle_get_token_usage_and_costs(
                 }
             )
 
-        task_rows = (
-            await effective_session.execute(
-                select(
-                    getattr(TokenUsageLog, "task_name", TokenUsageLog.model_name).label("task"),
-                    func.sum(TokenUsageLog.input_tokens).label("task_in"),
-                    func.sum(TokenUsageLog.output_tokens).label("task_out"),
-                    func.sum(TokenUsageLog.cost_estimate).label("task_cost"),
-                    func.count(TokenUsageLog.id).label("task_calls"),
-                )
-                .where(TokenUsageLog.timestamp >= cutoff)
-                .group_by(getattr(TokenUsageLog, "task_name", TokenUsageLog.model_name))
-            )
-        ).all()
+        task_rows: Any = await store.list_token_usage_by_task(since=cutoff, tx=effective_session)
 
         task_breakdown = [
             {
@@ -304,7 +260,7 @@ async def handle_get_token_usage_and_costs(
 
 
 async def handle_run_system_doctor_check(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Run comprehensive diagnostic doctor check (directories, APIs, MT5, dependencies, database)."""
     try:
@@ -349,14 +305,12 @@ class RunSystemDoctorCheckHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_run_system_doctor_check(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_restart_mt5_service(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Safely cycle MT5 terminal connection and poller threads."""
     if executor is not None and getattr(executor, "is_admin", True) is False:
@@ -367,10 +321,8 @@ async def handle_restart_mt5_service(
     try:
         import asyncio
 
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
         settings = getattr(executor, "settings", {}) or {}
-        client = get_mt5_client(settings)
+        client: Any = _runtime_port().get_broker_client(settings)
         await client.disconnect()
         await asyncio.sleep(1.0)
         success = await client.connect()
@@ -388,7 +340,7 @@ async def handle_restart_mt5_service(
 
 
 async def handle_update_config_parameter(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Safely update configuration parameter via AtomicConfigWriter."""
     if executor is not None and getattr(executor, "is_admin", True) is False:
@@ -469,9 +421,7 @@ class RestartMT5ServiceHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_restart_mt5_service(args, session=session, executor=executor, **kwargs)
 
 
@@ -486,14 +436,12 @@ class UpdateConfigParameterHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_update_config_parameter(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_market_session(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     from monika.application.analysis.tools.domain.macro_handlers import MacroToolHandlers
 
@@ -503,7 +451,7 @@ async def handle_get_market_session(
 
 
 async def handle_get_market_regime(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     sym = None
@@ -526,9 +474,7 @@ class GetSystemHealthHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_system_health(args, session=session, executor=executor, **kwargs)
 
 
@@ -538,9 +484,7 @@ class GetEdgeTrackerStatusHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_edge_tracker_status(args, session=session, executor=executor, **kwargs)
 
 
@@ -550,9 +494,7 @@ class GetCalibrationStatusHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_calibration_status(args, session=session, executor=executor, **kwargs)
 
 
@@ -562,9 +504,7 @@ class GetTokenUsageAndCostsHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_token_usage_and_costs(args, session=session, executor=executor, **kwargs)
 
 
@@ -576,9 +516,7 @@ class GetMarketSessionHandler(ToolHandler):
     category = "MACRO"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_market_session(args, session=session, executor=executor, **kwargs)
 
 
@@ -588,14 +526,12 @@ class GetMarketRegimeHandler(ToolHandler):
     category = "TECHNICAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_market_regime(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_server_telemetry(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Retrieve detailed server hardware telemetry (CPU, RAM, disk usage, uptime, top PIDs)."""
     import os
@@ -674,14 +610,12 @@ class GetServerTelemetryHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_server_telemetry(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_capture_terminal_screenshot(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Captures a screenshot of the active desktop/terminal screen and delivers it to the user chat."""
     import os
@@ -754,14 +688,12 @@ class CaptureTerminalScreenshotHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_capture_terminal_screenshot(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_latency_breakdown(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Provides P50, P90, P99 breakdown across execution stages and external API calls."""
     try:
@@ -788,16 +720,8 @@ async def handle_get_latency_breakdown(
 
         mt5_ping = None
         try:
-
-            def _get_telemetry_terminal_info():
-                from monika.infrastructure.brokers.mt5_compat import ensure_mt5_module
-
-                mt5 = ensure_mt5_module()
-                if mt5:
-                    return mt5.terminal_info()
-                return None
-
-            t_info = await asyncio.to_thread(_get_telemetry_terminal_info)
+            runtime = _runtime_port()
+            t_info: Any = await asyncio.to_thread(runtime.get_broker_terminal_info, require_bridge_available=False)
             if t_info and hasattr(t_info, "ping_last"):
                 raw_ping = float(t_info.ping_last)
                 mt5_ping = round(raw_ping / 1000.0, 2) if raw_ping > 1000 else raw_ping
@@ -830,7 +754,5 @@ class GetLatencyBreakdownHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_latency_breakdown(args, session=session, executor=executor, **kwargs)

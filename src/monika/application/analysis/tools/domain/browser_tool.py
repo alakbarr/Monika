@@ -26,7 +26,8 @@ from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.Browser")
 
@@ -34,10 +35,10 @@ logger = logging.getLogger("TradingAgent.Tools.Browser")
 class BrowserSessionManager:
     """Manages active browser scraper session lifetime."""
 
-    active_scraper: Optional[BaseScraper] = None
+    active_scraper: Optional[Any] = None
 
     @classmethod
-    def get_or_create(cls, headless: bool = True) -> BaseScraper:
+    def get_or_create(cls, headless: bool = True) -> Any:
         if cls.active_scraper is not None:
             try:
                 if cls.active_scraper.page:
@@ -45,7 +46,10 @@ class BrowserSessionManager:
             except Exception:
                 cls.active_scraper = None
 
-        cls.active_scraper = BaseScraper(headless=headless, profile_name="monika_browser_tool")
+        cls.active_scraper = resolve_port("tool_runtime_port", ToolRuntimePort).create_browser_scraper(
+            headless=headless,
+            profile_name="monika_browser_tool",
+        )
         return cls.active_scraper
 
     @classmethod
@@ -62,7 +66,7 @@ class BrowserSessionManager:
         cls.close()
 
 
-def _get_or_create_browser(headless: bool = True) -> BaseScraper:
+def _get_or_create_browser(headless: bool = True) -> Any:
     return BrowserSessionManager.get_or_create(headless=headless)
 
 

@@ -10,18 +10,28 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
-from sqlalchemy import and_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry
 from monika.core.primitives.retry import retryable
-from monika.infrastructure.database.models import NewsDigest, NewsDigestSlice, NewsItem
+from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.News")
 
 
-def _get_session(args: dict, ctx: dict) -> tuple[Optional[AsyncSession], dict]:
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _runtime_port() -> ToolMarketRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
+
+
+def _get_session(args: dict, ctx: dict) -> tuple[Optional[Any], dict]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
     settings = ctx.get("settings") or getattr(executor, "settings", {}) or {}
@@ -45,35 +55,21 @@ async def handle_get_news_items(args: dict, **ctx) -> dict:
 
     now = clock.now()
     cutoff = now - timedelta(hours=hours_back)
-    from sqlalchemy import or_
-
-    query = (
-        select(NewsItem)
-        .where(
-            or_(NewsItem.fetched_at >= cutoff, and_(NewsItem.published_at.isnot(None), NewsItem.published_at >= cutoff))
-        )
-        .where(or_(NewsItem.fetched_at <= now, and_(NewsItem.published_at.isnot(None), NewsItem.published_at <= now)))
-    )
-    if query_str:
-        query = query.where(
-            or_(
-                NewsItem.title.ilike(f"%{query_str}%"),
-                NewsItem.summary.ilike(f"%{query_str}%"),
-                NewsItem.currency_tags.ilike(f"%{query_str}%"),
-            )
-        )
-    if currency:
-        query = query.where(NewsItem.currency_tags.like(f"%{currency.upper()}%"))
+    allowed_impacts = None
     if min_impact:
         _impact_ranks = {"NONE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "BREAKING": 4}
         min_rank = _impact_ranks.get(str(min_impact).upper(), 0)
         allowed_impacts = [k for k, v in _impact_ranks.items() if v >= min_rank]
-        query = query.where(NewsItem.impact.in_(allowed_impacts))
-    from sqlalchemy import func
 
-    query = query.order_by(func.coalesce(NewsItem.published_at, NewsItem.fetched_at).desc()).limit(limit)
-
-    rows = (await session.execute(query)).scalars().all()
+    rows: Any = await _market_store().list_news_items(
+        cutoff=cutoff,
+        until=now,
+        query_text=query_str or None,
+        currency=currency or None,
+        allowed_impacts=allowed_impacts,
+        limit=limit,
+        tx=session,
+    )
     return {
         "count": len(rows),
         "hours_back": hours_back,
@@ -110,16 +106,10 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
     cutoff = now - timedelta(hours=hours_back)
     assembled_digest = None
 
+    store = _market_store()
+
     # 1. Priority 1: Check for existing verified NewsDigest table row within cutoff (Fix 5.3)
-    digest_row = (
-        await session.execute(
-            select(NewsDigest)
-            .where(NewsDigest.generated_at >= cutoff)
-            .where(NewsDigest.generated_at <= now)
-            .order_by(NewsDigest.generated_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    digest_row: Any = await store.get_latest_news_digest(until=now, since=cutoff, tx=session)
 
     # 2. Priority 2: Modern rolling slices via DigestSliceGenerator if no recent verified digest
     if not digest_row or not getattr(digest_row, "digest_text", None):
@@ -133,14 +123,7 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
 
     # 3. Priority 3: Fall back to latest available NewsDigest regardless of age (up to now)
     if not assembled_digest and not digest_row:
-        digest_row = (
-            await session.execute(
-                select(NewsDigest)
-                .where(NewsDigest.generated_at <= now)
-                .order_by(NewsDigest.generated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        digest_row = await store.get_latest_news_digest(until=now, tx=session)
 
     if not assembled_digest and not digest_row:
         return {
@@ -195,9 +178,7 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
     overall_sentiment = "neutral"
 
     try:
-        slice_row = (
-            await session.execute(select(NewsDigestSlice).order_by(NewsDigestSlice.generated_at.desc()).limit(1))
-        ).scalar_one_or_none()
+        slice_row: Any = await store.get_latest_news_digest_slice(tx=session)
         if slice_row:
             if slice_row.currency_sections:
                 try:
@@ -314,9 +295,7 @@ async def handle_web_search(args: dict, **ctx) -> dict:
         max_results = 5
 
     try:
-        from monika.infrastructure.data_ingestion.sources.web_search import get_web_search_service
-
-        search_service = get_web_search_service(settings)
+        search_service: Any = _runtime_port().get_web_search_service(settings)
         result = await _execute_web_search(
             search_service,
             query=query,
@@ -344,9 +323,7 @@ async def handle_read_url(args: dict, **ctx) -> dict:
         max_chars = 12000
 
     try:
-        from monika.infrastructure.data_ingestion.sources.web_reader import WebReader
-
-        reader = WebReader(max_chars=max_chars)
+        reader: Any = _runtime_port().create_web_reader(max_chars=max_chars)
         result = await _execute_read_url(reader, url)
         return result
     except Exception as e:
@@ -365,9 +342,7 @@ async def handle_search_academic(args: dict, **ctx) -> dict:
         max_results = 5
 
     try:
-        from monika.infrastructure.data_ingestion.sources.academic_search import AcademicSearchClient
-
-        client = AcademicSearchClient()
+        client: Any = _runtime_port().create_academic_search_client()
         result = await _execute_search_academic(client, query, max_results)
         return result
     except Exception as e:
@@ -378,18 +353,17 @@ async def handle_search_academic(args: dict, **ctx) -> dict:
 async def handle_search_social_sentiment(args: dict, **ctx) -> dict:
     """Search for real-time social trader sentiment on Twitter/X or financial forums, with web search fallback."""
     query = (args.get("query") or args.get("symbol") or "XAUUSD").strip()
-    scraper = None
+    runtime = _runtime_port()
+    scraper: Any = None
     try:
-        from monika.infrastructure.data_ingestion.scrapers.social.twitter_watch import TwitterWatchScraper
-
-        scraper = TwitterWatchScraper(headless=True)
+        scraper = runtime.create_scraper("twitter_watch", headless=True)
         tweets = await asyncio.wait_for(asyncio.to_thread(scraper.fetch_latest_tweets), timeout=3.0)
         if tweets:
             import dataclasses
 
             matching = [
                 dataclasses.asdict(t)
-                if dataclasses.is_dataclass(t)
+                if dataclasses.is_dataclass(t) and not isinstance(t, type)
                 else (getattr(t, "to_dict")() if hasattr(t, "to_dict") else str(t))
                 for t in tweets
                 if query.lower() in str(t).lower()
@@ -406,9 +380,7 @@ async def handle_search_social_sentiment(args: dict, **ctx) -> dict:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
     try:
-        from monika.infrastructure.data_ingestion.sources.web_search import WebSearch
-
-        searcher = WebSearch()
+        searcher: Any = runtime.create_web_search_client()
         async with asyncio.timeout(5.0):
             results = await searcher.search(f"{query} sentiment twitter reddit tradingview", max_results=5)
         return {

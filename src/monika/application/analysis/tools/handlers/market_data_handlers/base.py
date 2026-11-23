@@ -7,14 +7,12 @@ Base execution context and session resolution helpers for market data tools.
 """
 
 import logging
-from typing import Optional
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Optional
 
 logger = logging.getLogger("TradingAgent.Tools.MarketData")
 
 
-def _get_session_and_symbol(args: dict, ctx: dict) -> tuple[Optional[AsyncSession], Optional[str], dict]:
+def _get_session_and_symbol(args: dict, ctx: dict) -> tuple[Optional[Any], Optional[str], dict]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
     settings = ctx.get("settings") or getattr(executor, "settings", {}) or {}

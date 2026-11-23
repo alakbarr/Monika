@@ -1,8 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, cast
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Callable, Dict, List, Optional
 
 
 @dataclass
@@ -39,9 +37,7 @@ class ToolHandler(ABC):
         self.settings = settings or {}
 
     @abstractmethod
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs: Any
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs: Any) -> Any:
         """
         Execute the tool logic and return result payload.
         May return str, dict, or DisaggregatedToolResult(content=..., details=...).
@@ -51,9 +47,9 @@ class ToolHandler(ABC):
     async def __call__(
         self,
         args: Dict[str, Any],
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         executor: Optional[Any] = None,
         **kwargs: Any,
     ) -> Any:
         """Allow ToolHandler instances to be invoked as callables."""
-        return await self.execute(args, session=cast(AsyncSession, session), executor=executor, **kwargs)
+        return await self.execute(args, session=session, executor=executor, **kwargs)

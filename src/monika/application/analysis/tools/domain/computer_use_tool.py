@@ -431,12 +431,15 @@ async def handle_computer_use(
             if not approved:
                 return f"Error: Computer use action '{action}' denied by ApprovalHub ({reason})."
 
+    pyautogui: Any = None
     try:
-        import importlib
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
-        pyautogui = importlib.import_module("pyautogui")
-        setattr(pyautogui, "FAILSAFE", True)
-    except ImportError, Exception:
+        pyautogui = resolve_port("tool_runtime_port", ToolRuntimePort).load_gui_automation_module()
+    except Exception:
+        pyautogui = None
+    if pyautogui is None:
         # Graceful fallback when desktop GUI libraries are not present
         if action == "screenshot":
             try:

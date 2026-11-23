@@ -4,21 +4,24 @@ Handles Order Blocks (OB), Fair Value Gaps (FVG), Liquidity pools, Volume Profil
 Direct execution without circular trampolines.
 """
 
-import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 import pandas as pd
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry
-from monika.infrastructure.database.models import FVGZone, LiquidityZone, OrderBlock
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.SMC")
 
 
-def _get_session_and_symbol(args: dict, ctx: dict) -> tuple[Optional[AsyncSession], Optional[str], dict]:
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
+
+
+def _get_session_and_symbol(args: dict, ctx: dict) -> tuple[Optional[Any], Optional[str], dict]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
     settings = ctx.get("settings") or getattr(executor, "settings", {}) or {}
@@ -43,21 +46,22 @@ async def handle_get_order_blocks(args: dict, **ctx) -> dict:
     days = int(args.get("days", args.get("lookback_days", 14)))
     limit = int(args.get("limit", 10))
 
-    stmt = (
-        select(OrderBlock)
-        .where(OrderBlock.symbol == symbol)
-        .where(OrderBlock.timeframe == timeframe)
-        .where(OrderBlock.mitigated_at.is_(None))
-    )
+    cutoff = None
     if days > 0:
         from datetime import timedelta
 
         import monika.core.primitives.clock as clock
 
         cutoff = clock.now() - timedelta(days=days)
-        stmt = stmt.where(OrderBlock.formed_at >= cutoff)
 
-    rows = (await session.execute(stmt.order_by(OrderBlock.formed_at.desc()).limit(limit))).scalars().all()
+    rows: Any = await _market_store().list_order_blocks(
+        symbol=symbol,
+        timeframe=timeframe,
+        since=cutoff,
+        unmitigated_only=True,
+        limit=limit,
+        tx=session,
+    )
     return {
         "symbol": symbol,
         "timeframe": timeframe,
@@ -85,17 +89,14 @@ async def handle_get_fvg_zones(args: dict, **ctx) -> dict:
     timeframe = args.get("timeframe", "H4")
     include_filled = args.get("filled", False)
 
-    query = (
-        select(FVGZone)
-        .where(FVGZone.symbol == symbol)
-        .where(FVGZone.timeframe == timeframe)
-        .order_by(FVGZone.formed_at.desc())
-        .limit(30)
+    rows: Any = await _market_store().list_fvg_zones(
+        symbol=symbol,
+        timeframe=timeframe,
+        unfilled_only=not include_filled,
+        order_desc=True,
+        limit=30,
+        tx=session,
     )
-    if not include_filled:
-        query = query.where(FVGZone.filled_at.is_(None))
-
-    rows = (await session.execute(query)).scalars().all()
     return {
         "symbol": symbol,
         "timeframe": timeframe,
@@ -124,18 +125,11 @@ async def handle_get_liquidity_zones(args: dict, **ctx) -> dict:
         return {"status": "unavailable", "message": "Database session required for get_liquidity_zones"}
 
     timeframe = args.get("timeframe", "H4")
-    rows = (
-        (
-            await session.execute(
-                select(LiquidityZone)
-                .where(LiquidityZone.symbol == symbol)
-                .where(LiquidityZone.timeframe == timeframe)
-                .order_by(LiquidityZone.identified_at.desc())
-                .limit(20)
-            )
-        )
-        .scalars()
-        .all()
+    rows: Any = await _market_store().list_liquidity_zones(
+        symbol=symbol,
+        timeframe=timeframe,
+        limit=20,
+        tx=session,
     )
 
     return {
@@ -215,20 +209,16 @@ async def handle_get_inducements(args: dict, **ctx) -> dict:
 
     try:
         from monika.domain.indicators.smc_advanced import detect_inducement
-        from monika.infrastructure.database.models import PriceOHLCV, SwingPoint
+
+        store = _market_store()
 
         # Fetch recent candles
-        bars = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(100)
-                )
-            )
-            .scalars()
-            .all()
+        bars: Any = await store.list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            ascending=False,
+            limit=100,
+            tx=session,
         )
         if not bars:
             return {"symbol": symbol, "timeframe": timeframe, "idm_detected": False, "note": "Insufficient candle data"}
@@ -249,17 +239,11 @@ async def handle_get_inducements(args: dict, **ctx) -> dict:
         )
 
         # Fetch recent swing points
-        swings_db = (
-            (
-                await session.execute(
-                    select(SwingPoint)
-                    .where(SwingPoint.symbol == symbol, SwingPoint.timeframe == timeframe)
-                    .order_by(SwingPoint.timestamp.desc())
-                    .limit(20)
-                )
-            )
-            .scalars()
-            .all()
+        swings_db: Any = await store.list_swing_points(
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=20,
+            tx=session,
         )
 
         swings = [{"timestamp": s.timestamp, "type": s.type, "price": float(s.price)} for s in reversed(swings_db)]
@@ -294,19 +278,14 @@ async def handle_get_breaker_blocks(args: dict, **ctx) -> dict:
 
     try:
         from monika.domain.indicators.smc_advanced import detect_breaker_blocks
-        from monika.infrastructure.database.models import OrderBlock, PriceOHLCV
 
-        bars = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(150)
-                )
-            )
-            .scalars()
-            .all()
+        store = _market_store()
+        bars: Any = await store.list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            ascending=False,
+            limit=150,
+            tx=session,
         )
         if not bars:
             return {"symbol": symbol, "timeframe": timeframe, "breakers": []}
@@ -325,17 +304,12 @@ async def handle_get_breaker_blocks(args: dict, **ctx) -> dict:
             ]
         )
 
-        obs_db = (
-            (
-                await session.execute(
-                    select(OrderBlock)
-                    .where(OrderBlock.symbol == symbol, OrderBlock.timeframe == timeframe)
-                    .order_by(OrderBlock.formed_at.desc())
-                    .limit(30)
-                )
-            )
-            .scalars()
-            .all()
+        obs_db: Any = await store.list_order_blocks(
+            symbol=symbol,
+            timeframe=timeframe,
+            unmitigated_only=False,
+            limit=30,
+            tx=session,
         )
 
         obs = [
@@ -385,19 +359,14 @@ async def handle_get_inverted_fvg(args: dict, **ctx) -> dict:
 
     try:
         from monika.domain.indicators.smc_advanced import detect_inverted_fvg
-        from monika.infrastructure.database.models import FVGZone, PriceOHLCV
 
-        bars = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(lookback)
-                )
-            )
-            .scalars()
-            .all()
+        store = _market_store()
+        bars: Any = await store.list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            ascending=False,
+            limit=lookback,
+            tx=session,
         )
         if not bars:
             return {"symbol": symbol, "timeframe": timeframe, "inverted_fvgs": []}
@@ -416,17 +385,13 @@ async def handle_get_inverted_fvg(args: dict, **ctx) -> dict:
             ]
         )
 
-        fvgs_db = (
-            (
-                await session.execute(
-                    select(FVGZone)
-                    .where(FVGZone.symbol == symbol, FVGZone.timeframe == timeframe)
-                    .order_by(FVGZone.formed_at.desc())
-                    .limit(50)
-                )
-            )
-            .scalars()
-            .all()
+        fvgs_db: Any = await store.list_fvg_zones(
+            symbol=symbol,
+            timeframe=timeframe,
+            unfilled_only=False,
+            order_desc=True,
+            limit=50,
+            tx=session,
         )
 
         fvgs = [
@@ -503,23 +468,17 @@ async def handle_get_judas_swing(args: dict, **ctx) -> dict:
     try:
         from monika.application.analysis.calculators.liquidity_sweep_detector import _get_asian_session_range
         from monika.domain.indicators.smc_advanced import detect_judas_swing
-        from monika.infrastructure.database.models import PriceOHLCV
 
         asian_range = await _get_asian_session_range(session, symbol, settings)
         if not asian_range:
             return {"symbol": symbol, "judas_detected": False, "note": "Asian session range unavailable"}
 
-        bars = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(60)
-                )
-            )
-            .scalars()
-            .all()
+        bars: Any = await _market_store().list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            ascending=False,
+            limit=60,
+            tx=session,
         )
 
         if not bars:
@@ -577,19 +536,13 @@ async def handle_get_equal_highs_lows(args: dict, **ctx) -> dict:
 
     try:
         from monika.domain.indicators.smc_advanced import detect_equal_highs_lows
-        from monika.infrastructure.database.models import PriceOHLCV
 
-        bars = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(150)
-                )
-            )
-            .scalars()
-            .all()
+        bars: Any = await _market_store().list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            ascending=False,
+            limit=150,
+            tx=session,
         )
         if not bars:
             return {"symbol": symbol, "timeframe": timeframe, "pools": []}
@@ -641,19 +594,13 @@ async def handle_get_wick_to_wick_fvg(args: dict, **ctx) -> dict:
 
     try:
         from monika.domain.indicators.smc_advanced import find_wick_to_wick_fvg
-        from monika.infrastructure.database.models import PriceOHLCV
 
-        bars = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(100)
-                )
-            )
-            .scalars()
-            .all()
+        bars: Any = await _market_store().list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            ascending=False,
+            limit=100,
+            tx=session,
         )
         if not bars:
             return {"symbol": symbol, "timeframe": timeframe, "wick_fvgs": []}
@@ -680,7 +627,7 @@ async def handle_get_wick_to_wick_fvg(args: dict, **ctx) -> dict:
 
 
 async def handle_get_smt_divergence(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Detects Smart Money Technique (SMT) Divergence between correlated or inversely correlated pairs (e.g. EURUSD vs DXY)."""
     sym = None
@@ -705,20 +652,16 @@ async def handle_get_smt_divergence(
 
     try:
         from monika.domain.indicators.smc_advanced import detect_smt_divergence
-        from monika.infrastructure.database.models import PriceOHLCV
+
+        store = _market_store()
 
         async def _fetch_df(sym_name: str):
-            bars = (
-                (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == sym_name, PriceOHLCV.timeframe == timeframe)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(lookback + 20)
-                    )
-                )
-                .scalars()
-                .all()
+            bars: Any = await store.list_ohlcv_bars(
+                symbol=sym_name,
+                timeframe=timeframe,
+                ascending=False,
+                limit=lookback + 20,
+                tx=session,
             )
             if not bars:
                 return None

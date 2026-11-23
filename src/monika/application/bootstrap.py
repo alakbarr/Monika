@@ -254,9 +254,12 @@ def bootstrap_runtime() -> None:
 
     try:
         from monika.core.config.profile_applicator import ProfileApplicator
+        from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
+        from monika.infrastructure.adapters.auth_mcp_adapter import FileAlphaCatalogAdapter
         from monika.infrastructure.auth import detect_subscription_provider_flags
 
         ProfileApplicator.register_credential_probe(detect_subscription_provider_flags)
+        FactorRegistry.configure_catalog_port(FileAlphaCatalogAdapter())
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -798,6 +801,18 @@ def register_canonical_ports_in_container(container: Any) -> None:
     from monika.infrastructure.adapters.scheduler_ingestion_adapter import (
         InfrastructureSchedulerIngestionAdapter,
     )
+    from monika.infrastructure.adapters.tool_market_runtime_adapter import (
+        InfrastructureToolMarketRuntimeAdapter,
+    )
+    from monika.infrastructure.adapters.tool_runtime_adapter import (
+        InfrastructureToolRuntimeAdapter,
+    )
+    from monika.infrastructure.adapters.tool_submission_runtime_adapter import (
+        InfrastructureToolSubmissionRuntimeAdapter,
+    )
+    from monika.infrastructure.adapters.tool_trade_intel_runtime_adapter import (
+        InfrastructureToolTradeIntelRuntimeAdapter,
+    )
     from monika.infrastructure.database.repositories.analytics_query_repository import (
         SqlAlchemyAnalyticsQueryRepository,
     )
@@ -870,6 +885,15 @@ def register_canonical_ports_in_container(container: Any) -> None:
     from monika.infrastructure.database.repositories.token_audit_repository import (
         SqlAlchemyTokenAuditRepository,
     )
+    from monika.infrastructure.database.repositories.tool_market_repository import (
+        SqlAlchemyToolMarketRepository,
+    )
+    from monika.infrastructure.database.repositories.tool_submission_repository import (
+        SqlAlchemyToolSubmissionRepository,
+    )
+    from monika.infrastructure.database.repositories.tool_trade_intel_repository import (
+        SqlAlchemyToolTradeIntelRepository,
+    )
     from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
 
     container.register_factory("unit_of_work", lambda c: SqlAlchemyUnitOfWork())
@@ -883,6 +907,9 @@ def register_canonical_ports_in_container(container: Any) -> None:
     container.register_factory("sandbox_storage_port", lambda c: InfrastructureSandboxStorageAdapter())
     container.register_factory("auth_mcp_port", lambda c: InfrastructureAuthMcpAdapter())
     container.register_factory("alpha_catalog_port", lambda c: c.get("auth_mcp_port").alpha_catalog)
+    from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
+
+    FactorRegistry.configure_catalog_port(InfrastructureAuthMcpAdapter().alpha_catalog)
     container.register_factory("market_structure_store", lambda c: SqlAlchemyMarketStructureRepository())
     container.register_factory("technical_indicator_store", lambda c: SqlAlchemyTechnicalIndicatorRepository())
     container.register_factory("token_audit_store", lambda c: SqlAlchemyTokenAuditRepository())
@@ -910,6 +937,13 @@ def register_canonical_ports_in_container(container: Any) -> None:
     container.register_factory("scheduler_trade_store", lambda c: SqlAlchemySchedulerTradeRepository())
     container.register_factory("scheduler_trigger_store", lambda c: SqlAlchemySchedulerTriggerRepository())
     container.register_factory("scheduler_cycle_store", lambda c: SqlAlchemySchedulerCycleRepository())
+    container.register_factory("tool_runtime_port", lambda c: InfrastructureToolRuntimeAdapter())
+    container.register_factory("tool_submission_store", lambda c: SqlAlchemyToolSubmissionRepository())
+    container.register_factory("tool_submission_runtime_port", lambda c: InfrastructureToolSubmissionRuntimeAdapter())
+    container.register_factory("tool_market_store", lambda c: SqlAlchemyToolMarketRepository())
+    container.register_factory("tool_market_runtime_port", lambda c: InfrastructureToolMarketRuntimeAdapter())
+    container.register_factory("tool_trade_intel_store", lambda c: SqlAlchemyToolTradeIntelRepository())
+    container.register_factory("tool_trade_intel_runtime_port", lambda c: InfrastructureToolTradeIntelRuntimeAdapter())
 
 
 def resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT] = None) -> _PortT:

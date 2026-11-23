@@ -10,19 +10,17 @@ import asyncio
 import logging
 from typing import Any, Optional, Tuple
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 logger = logging.getLogger("TradingAgent.Tools.Macro")
 
 
-def _get_macro_context(args: dict, ctx: dict) -> Tuple[Optional[AsyncSession], Optional[Any], dict]:
+def _get_macro_context(args: dict, ctx: dict) -> Tuple[Optional[Any], Optional[Any], dict]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
     settings = ctx.get("settings") or getattr(executor, "settings", {}) or {}
     return session, executor, settings
 
 
-async def _safe_execute(session: Optional[AsyncSession], stmt: Any, max_retries: int = 2) -> Any:
+async def _safe_execute(session: Optional[Any], stmt: Any, max_retries: int = 2) -> Any:
     """Execute a query on session with safe concurrency synchronization and transient retry."""
     if not session:
         return None

@@ -49,7 +49,17 @@ _ACTIVE_PROCESSES: Dict[str, Any] = {}
 _DEFAULT_ENGINE: Optional[TerminalProcessEngine] = None
 
 
-from monika.infrastructure.sandboxes.pty_query_responder import PtyQueryResponder
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
+
+
+class _PtyQueryResponderBridge:
+    @staticmethod
+    def scan_and_reply(line: str) -> Optional[str]:
+        return resolve_port("tool_runtime_port", ToolRuntimePort).scan_pty_query_reply(line)
+
+
+PtyQueryResponder = _PtyQueryResponderBridge
 
 
 def rewrite_sudo_command(command: str) -> str:

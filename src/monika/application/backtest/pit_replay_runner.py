@@ -39,9 +39,7 @@ async def _pit_replay_runner__run_replay_mode(self: "PointInTimeBacktestEngine")
     Uses strict half-open window [start_date, end_date) to prevent boundary lookahead (M7).
     """
     logger.debug(f"Running Replay Mode from {self.start_date} to {self.end_date} [strict half-open)")
-    async with __import__(
-        "monika.application.backtest.point_in_time_engine", fromlist=["get_session"]
-    ).get_session() as session:
+    async with self._open_session() as session:
         bt_port = get_backtest_data_port(session)
         raw_analyses = (
             await bt_port.get_replay_analyses(
@@ -246,9 +244,7 @@ async def _pit_replay_runner__run_langgraph_parity_mode(self: "PointInTimeBackte
         "asset_universe", ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "XAUUSD", "BTCUSD"]
     )
 
-    async with __import__(
-        "monika.application.backtest.point_in_time_engine", fromlist=["get_session"]
-    ).get_session() as session:
+    async with self._open_session() as session:
         while current_time <= self.end_date:
             self._settle_trades_up_to(current_time)
             with clock.frozen_time(current_time):

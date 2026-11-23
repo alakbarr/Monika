@@ -8,32 +8,34 @@ Debate statistics, rejection history, chronicles, and memory intelligence handle
 
 from __future__ import annotations
 
-import asyncio
+import calendar
 import json
-import logging
-import os
+import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
-
-from sqlalchemy import case, desc, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry, register_tool
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    DecisionReflection,
-    PaperTradeRecord,
-    TelegramConversation,
-    TradeTrigger,
-)
-from monika.application.analysis.tools.handlers.trade_intel.base import _get_session_and_settings, logger
+from monika.application.analysis.tools.handlers.trade_intel.base import logger
+from monika.application.analysis.tools.registry import register_tool
+from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
+
+
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+
+
+def _runtime() -> ToolTradeIntelRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
 
 async def handle_search_historical_memories(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Searches past decisions, reflections, lessons, and precedent trade sessions."""
     from monika.application.analysis.memory.session_search import SessionSearchEngine
@@ -54,35 +56,22 @@ async def handle_search_historical_memories(
 class SearchHistoricalMemoriesHandler(ToolHandler):
     name = "search_historical_memories"
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_search_historical_memories(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_debate_statistics(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Aggregates debate outcomes (Bull vs Bear wins) over a specified time window."""
-    from datetime import timedelta
-
-    import monika.core.primitives.clock as clock
-    from monika.infrastructure.database.db import get_session
-    from monika.infrastructure.database.models import AssetAnalysis
-
     days = int(args.get("days", 30))
     cutoff = clock.now() - timedelta(days=days)
 
     effective_session = session or getattr(executor, "session", None)
+    store = _store()
 
-    async def _query(sess):
-        stmt = (
-            select(AssetAnalysis)
-            .where(AssetAnalysis.generated_at >= cutoff)
-            .where(AssetAnalysis.debate_verdict.isnot(None))
-            .order_by(desc(AssetAnalysis.generated_at))
-        )
-        rows = (await sess.execute(stmt)).scalars().all()
+    async def _query(sess: Any) -> dict:
+        rows: list[Any] = await store.list_debate_analyses_since(tx=sess, cutoff=cutoff)
 
         total = len(rows)
         bull_wins = 0
@@ -119,7 +108,7 @@ async def handle_get_debate_statistics(
     if effective_session:
         return await _query(effective_session)
     else:
-        async with get_session() as sess:
+        async with store.open_tx() as sess:
             return await _query(sess)
 
 
@@ -134,49 +123,28 @@ class GetDebateStatisticsHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_debate_statistics(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_rejection_history(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Retrieves history of orders rejected by RiskGate or preflight safety checks."""
-    import json
-
-    from monika.infrastructure.database.db import get_session
-    from monika.infrastructure.database.models import OrderLog
-
     limit = int(args.get("limit", 20))
     symbol = args.get("symbol")
     effective_session = session or getattr(executor, "session", None)
+    store = _store()
 
-    async def _query(sess):
-        from sqlalchemy import or_
-
+    async def _query(sess: Any) -> dict:
         days_back = int(args.get("days_back", 30))
         cutoff = clock.now() - timedelta(days=days_back)
-        stmt = (
-            select(OrderLog)
-            .where(
-                OrderLog.timestamp >= cutoff,
-                or_(
-                    OrderLog.approved_by.is_(None),
-                    OrderLog.approved_by != "risk_gate",
-                    OrderLog.result.ilike("%reject%"),
-                    OrderLog.result.ilike("%failed%"),
-                    OrderLog.result.ilike("%breach%"),
-                ),
-            )
-            .order_by(desc(OrderLog.timestamp))
-            .limit(limit)
+        rows: list[Any] = await store.list_rejected_order_logs(
+            tx=sess,
+            cutoff=cutoff,
+            limit=limit,
+            symbol=symbol.strip().upper() if symbol else None,
         )
-        if symbol:
-            stmt = stmt.where(OrderLog.symbol == symbol.strip().upper())
-
-        rows = (await sess.execute(stmt)).scalars().all()
         rejections = []
         for r in rows:
             meta = {}
@@ -224,7 +192,7 @@ async def handle_get_rejection_history(
     if effective_session:
         return await _query(effective_session)
     else:
-        async with get_session() as sess:
+        async with store.open_tx() as sess:
             return await _query(sess)
 
 
@@ -236,27 +204,20 @@ class GetRejectionHistoryHandler(ToolHandler):
     category = "RISK"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_rejection_history(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_market_chronicle(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Retrieve market chronicles and macro structural milestones for a given month, timeframe, or category."""
-    import calendar
-    from datetime import datetime, timezone
-
-    from monika.infrastructure.database.db import get_session
-    from monika.infrastructure.database.models import MarketChronicle
-
     month = args.get("month")
     year = int(args.get("year", datetime.now(timezone.utc).year))
     category = args.get("category")
     limit = int(args.get("limit", 20))
     effective_session = session or getattr(executor, "session", None)
+    store = _store()
 
     month_num = None
     if isinstance(month, int):
@@ -299,18 +260,21 @@ async def handle_get_market_chronicle(
         }
         month_num = month_names.get(m_str)
 
-    async def _query(sess):
-        stmt = select(MarketChronicle).order_by(desc(MarketChronicle.event_date))
+    async def _query(sess: Any) -> dict:
+        start_dt: Optional[datetime] = None
+        end_dt: Optional[datetime] = None
         if month_num:
             _, last_day = calendar.monthrange(year, month_num)
             start_dt = datetime(year, month_num, 1, tzinfo=timezone.utc)
             end_dt = datetime(year, month_num, last_day, 23, 59, 59, tzinfo=timezone.utc)
-            stmt = stmt.where(MarketChronicle.event_date >= start_dt).where(MarketChronicle.event_date <= end_dt)
-        if category:
-            stmt = stmt.where(MarketChronicle.category.ilike(f"%{category}%"))
-        stmt = stmt.limit(limit)
 
-        rows = (await sess.execute(stmt)).scalars().all()
+        rows: list[Any] = await store.list_market_chronicles(
+            tx=sess,
+            limit=limit,
+            start_dt=start_dt,
+            end_dt=end_dt,
+            category=str(category) if category else None,
+        )
         chronicles = []
         for r in rows:
             chronicles.append(
@@ -335,7 +299,7 @@ async def handle_get_market_chronicle(
     if effective_session:
         return await _query(effective_session)
     else:
-        async with get_session() as sess:
+        async with store.open_tx() as sess:
             return await _query(sess)
 
 
@@ -350,14 +314,12 @@ class GetMarketChronicleHandler(ToolHandler):
     category = "KNOWLEDGE"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_market_chronicle(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_export_debate_transcripts(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Export specialist Bull/Bear debate theses and verdicts to JSON for fine-tuning or external audit."""
     effective_session = session or getattr(executor, "session", None)
@@ -368,22 +330,12 @@ async def handle_export_debate_transcripts(
     symbol = (args.get("symbol") or "").upper().strip().replace("/", "")
     limit = min(500, int(args.get("limit", 100)))
 
-    from datetime import timedelta
-
-    import monika.core.primitives.clock as clock
-
     cutoff = clock.now() - timedelta(days=days_back)
-
-    stmt = (
-        select(AssetAnalysis)
-        .where(AssetAnalysis.generated_at >= cutoff)
-        .where(AssetAnalysis.debate_verdict.isnot(None))
-    )
-    if symbol:
-        stmt = stmt.where(AssetAnalysis.symbol == symbol)
-
-    rows = (
-        (await effective_session.execute(stmt.order_by(desc(AssetAnalysis.generated_at)).limit(limit))).scalars().all()
+    rows: list[Any] = await _store().list_debate_analyses_since(
+        tx=effective_session,
+        cutoff=cutoff,
+        symbol=symbol or None,
+        limit=limit,
     )
 
     datasets = []
@@ -426,14 +378,12 @@ class ExportDebateTranscriptsHandler(ToolHandler):
     category = "INTEL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_export_debate_transcripts(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_trigger_learning_cycle(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Manually trigger post-trade reflection, negative constraint generation, and playbook consolidation."""
     effective_session = session or getattr(executor, "session", None)
@@ -444,25 +394,17 @@ async def handle_trigger_learning_cycle(
     days_back = int(args.get("days_back", 7))
 
     try:
-        from datetime import timedelta
-
-        from sqlalchemy import select
-
-        import monika.core.primitives.clock as clock
         from monika.application.analysis.memory.lesson_consolidator import consolidate_lessons_to_playbook
         from monika.application.analysis.memory.negative_constraint_generator import NegativeConstraintGenerator
         from monika.application.analysis.memory.reflector import TradeReflector
-        from monika.infrastructure.database.models import DecisionReflection
 
         reflector = TradeReflector(settings)
         since = clock.now() - timedelta(days=days_back)
-        q = (
-            select(DecisionReflection)
-            .where(DecisionReflection.status == "pending")
-            .where(DecisionReflection.created_at >= since)
-            .limit(20)
+        pending_rows: list[Any] = await _store().list_pending_decision_reflections(
+            tx=effective_session,
+            since=since,
+            limit=20,
         )
-        pending_rows = (await effective_session.execute(q)).scalars().all()
         reflected_count = 0
         for r in pending_rows:
             try:
@@ -502,14 +444,12 @@ class TriggerLearningCycleHandler(ToolHandler):
     category = "SYSTEM"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_trigger_learning_cycle(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_run_adhoc_symbol_debate(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Runs an ad-hoc Multi-Agent Debate (Bull Specialist vs Bear Specialist vs Investment Judge) for a symbol."""
     effective_session = session or getattr(executor, "session", None)
@@ -518,9 +458,8 @@ async def handle_run_adhoc_symbol_debate(
 
     from monika.application.graph.nodes.debate.subgraph import DebateOrchestrator
     from monika.application.analysis.prefetch.pipeline import prefetch_pipeline
-    from monika.infrastructure.database.db import get_session
 
-    async def _do_debate(sess):
+    async def _do_debate(sess: Any) -> dict:
         market_data = await prefetch_pipeline.get_market_context(symbol, session=sess)
         orchestrator = DebateOrchestrator(settings)
         result = await orchestrator.run_symbol_debate(symbol, market_data=market_data, session=sess)
@@ -543,7 +482,7 @@ async def handle_run_adhoc_symbol_debate(
         if effective_session:
             return await _do_debate(effective_session)
         else:
-            async with get_session() as sess:
+            async with _store().open_tx() as sess:
                 return await _do_debate(sess)
     except Exception as e:
         logger.error(f"Ad-hoc symbol debate failed for {symbol}: {e}", exc_info=True)
@@ -561,14 +500,12 @@ class RunAdhocSymbolDebateHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_run_adhoc_symbol_debate(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_run_hostile_stress_test(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Runs Hostile Market Feed Wire Probes and RiskGate stress testing against extreme anomalies."""
     from monika.application.evals.hostile_market_probe import HostileMarketProbe
@@ -576,9 +513,7 @@ async def handle_run_hostile_stress_test(
     symbol = (args.get("symbol") or "EURUSD").upper().strip().replace("/", "")
 
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        client = get_mt5_client()
+        client: Any = _runtime().get_broker_client()
         spread_info = await client.get_spread(symbol)
         ref_price = float(spread_info.get("bid") or (1.0850 if "EUR" in symbol else 2700.0))
     except Exception:
@@ -591,8 +526,6 @@ async def handle_run_hostile_stress_test(
             return False, f"REJECT: Spread blowout {tick.get('spread_pips')} pips exceeds max threshold"
         if tick.get("spread_pips", 0) < 0:
             return False, "REJECT: Crossed book anomaly (bid > ask)"
-        import time
-
         if time.time() - tick.get("timestamp", time.time()) > 120.0:
             return False, "REJECT: Stale price feed (>120s lag)"
         if tick.get("bid", 0) <= 0 or tick.get("ask", 0) <= 0:
@@ -624,14 +557,12 @@ class RunHostileStressTestHandler(ToolHandler):
     category = "RISK"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_run_hostile_stress_test(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_graduation_status(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Calculate and return paper-to-live graduation progress and metrics."""
     effective_session = session or getattr(executor, "session", None)
@@ -645,13 +576,7 @@ async def handle_get_graduation_status(
     min_trades = thresholds.min_trades
     min_wr = thresholds.min_win_rate_ratio
 
-    from monika.infrastructure.database.models import PaperTradeRecord
-
-    closed_records = (
-        (await effective_session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "closed")))
-        .scalars()
-        .all()
-    )
+    closed_records: list[Any] = await _store().list_closed_paper_trades(tx=effective_session)
 
     total_closed = len(closed_records)
     wins = [r for r in closed_records if (getattr(r, "pnl_usd", None) or 0) > 0 or (r.pnl_pct or 0) > 0]
@@ -698,9 +623,7 @@ class GetGraduationStatusHandler(ToolHandler):
     category = "REPORTING"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_graduation_status(args, session=session, executor=executor, **kwargs)
 
 

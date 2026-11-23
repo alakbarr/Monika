@@ -19,16 +19,9 @@ _DOMAIN_ROOT = _SRC_ROOT / "domain"
 
 _TRANSITIONAL_CORE_IMPORTLIB_ALLOWLIST: set[tuple[str, str]] = set()
 
-# Transitional Phase 2 burn-down allowlists (0 importlib / 0 SQLAlchemy in domain!)
+# Transitional Phase 2 burn-down allowlists (0 importlib / 0 SQLAlchemy / 0 disk I/O in domain!)
 _TRANSITIONAL_DOMAIN_IMPORTLIB_ALLOWLIST: set[tuple[str, str]] = set()
 _TRANSITIONAL_DOMAIN_FORBIDDEN_IMPORTS_ALLOWLIST: set[tuple[str, str]] = set()
-# Phase 3 static JSON catalog readers (out of Phase 2 scope; track separately in Phase 3 audit)
-_PHASE3_STATIC_CATALOG_IO_FILES: frozenset[str] = frozenset(
-    {
-        "indicators/alpha_zoo/registry.py",
-        "indicators/alpha_zoo/vector_factor_engine.py",
-    }
-)
 _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST: set[str] = set()
 _TRANSITIONAL_DOMAIN_MOCK_DETECTION_ALLOWLIST: set[str] = set()
 _TRANSITIONAL_DOMAIN_ROUND_LOT_ALLOWLIST: set[str] = set()
@@ -164,11 +157,7 @@ def test_domain_has_no_persistence_network_or_disk_io():
                 is_builtin_open = isinstance(func, ast.Name) and func.id == "open"
                 is_fsync = isinstance(func, ast.Attribute) and func.attr == "fsync"
                 is_path_io = isinstance(func, ast.Attribute) and func.attr in _FORBIDDEN_PATH_IO_ATTRS
-                if (
-                    (is_builtin_open or is_fsync or is_path_io)
-                    and rel not in _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST
-                    and rel not in _PHASE3_STATIC_CATALOG_IO_FILES
-                ):
+                if (is_builtin_open or is_fsync or is_path_io) and rel not in _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST:
                     call_name = func.id if isinstance(func, ast.Name) else f".{func.attr}"
                     io_violations.append(f"{rel}:{node.lineno} direct disk I/O call '{call_name}'")
 

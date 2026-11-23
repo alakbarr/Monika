@@ -44,6 +44,15 @@ class FileAlphaCatalogAdapter(AlphaCatalogPort):
     def hydrate_factor_registry(self, catalog_path: Optional[Path] = None) -> int:
         return int(AlphaCatalogLoader.hydrate_factor_registry(catalog_path=catalog_path))
 
+    def read_factor_source(self, file_path: Path) -> str:
+        return AlphaCatalogLoader.read_factor_source(file_path)
+
+    def discover_factor_sources(self, factors_dir: Path) -> list[tuple[Path, str]]:
+        return AlphaCatalogLoader.discover_factor_sources(factors_dir)
+
+    def load_factor_compute(self, module_name: str, file_path: Path) -> object:
+        return AlphaCatalogLoader.load_factor_compute(module_name, file_path)
+
 
 class DurableGraphCheckpointAdapter(GraphCheckpointPort):
     """Concrete GraphCheckpointPort encapsulating durable SQLite graph checkpoint persistence."""

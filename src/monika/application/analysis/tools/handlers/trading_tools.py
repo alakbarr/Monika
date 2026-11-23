@@ -101,11 +101,10 @@ async def handle_calculate_confluence(args: dict, **ctx) -> dict:
 async def handle_get_slippage_summary(args: dict, **ctx) -> dict:
     from datetime import timedelta
 
-    from sqlalchemy import select
-
     import monika.core.primitives.clock as clock
     from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
-    from monika.infrastructure.database.models import Order
+    from monika.application.bootstrap import resolve_port
+    from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
     symbol = str(args.get("symbol") or "EURUSD").upper()
     days_back = int(args.get("days_back", 30))
@@ -116,16 +115,8 @@ async def handle_get_slippage_summary(args: dict, **ctx) -> dict:
     if session is not None and hasattr(session, "execute"):
         try:
             cutoff = clock.now() - timedelta(days=max(1, days_back))
-            stmt = select(Order.slippage_pips).where(
-                Order.symbol == symbol,
-                Order.slippage_pips.is_not(None),
-                Order.created_at >= cutoff,
-            )
-            res = await session.execute(stmt)
-            if hasattr(res, "scalars"):
-                for val in res.scalars().all():
-                    if isinstance(val, (int, float)):
-                        samples.append(float(val))
+            store = resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+            samples = await store.list_order_slippage_samples(tx=session, symbol=symbol, cutoff=cutoff)
         except Exception as exc:
             logger.debug(f"[get_slippage_summary] DB query fallback for {symbol}: {exc}")
 

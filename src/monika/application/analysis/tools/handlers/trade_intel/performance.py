@@ -8,33 +8,33 @@ Trade history, PnL summary, and portfolio exposure tool handlers.
 
 from __future__ import annotations
 
-import asyncio
-from decimal import Decimal
-import json
-import logging
-import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
-
-from sqlalchemy import case, desc, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from decimal import Decimal
+import logging
+from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry, register_tool
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    DecisionReflection,
-    PaperTradeRecord,
-    TelegramConversation,
-    TradeTrigger,
-)
-from monika.application.analysis.tools.handlers.trade_intel.base import _get_session_and_settings, logger
+from monika.application.analysis.tools.handlers.trade_intel.base import logger
+from monika.application.analysis.tools.registry import register_tool
+from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
+
+
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+
+
+def _runtime() -> ToolTradeIntelRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
 
 async def handle_get_trade_history(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     try:
@@ -49,21 +49,22 @@ async def handle_get_trade_history(
     if not effective_session:
         return {"trades": [], "count": 0, "status": "no_session"}
 
-    query = select(PaperTradeRecord)
-    if status_filter and status_filter.lower() != "all":
-        query = query.where(PaperTradeRecord.status == status_filter.lower())
-    if symbol:
-        clean_sym = symbol.strip().upper().replace("/", "")
-        query = query.where(PaperTradeRecord.symbol == clean_sym)
+    clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
+    opened_since: Optional[datetime] = None
     if days_back is not None:
         try:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=float(days_back))
-            query = query.where(PaperTradeRecord.opened_at >= cutoff)
+            opened_since = datetime.now(timezone.utc) - timedelta(days=float(days_back))
         except ValueError, TypeError:
             logging.getLogger("monika.suppressed").debug("suppressed")
-    query = query.order_by(desc(PaperTradeRecord.opened_at)).limit(limit)
 
-    rows = (await effective_session.execute(query)).scalars().all()
+    store = _store()
+    rows: list[Any] = await store.list_paper_trade_history(
+        tx=effective_session,
+        status=str(status_filter) if status_filter else None,
+        symbol=clean_sym,
+        opened_since=opened_since,
+        limit=limit,
+    )
     trades = [
         {
             "id": r.id,
@@ -87,22 +88,13 @@ async def handle_get_trade_history(
     # Query live Position records if requested or if paper trades list is empty
     mode = str(args.get("mode") or "").lower()
     if mode in ("live", "all") or not trades:
-        from monika.infrastructure.database.models import Position
-
-        pos_q = select(Position)
-        if status_filter and status_filter.lower() != "all":
-            pos_q = pos_q.where(Position.status == status_filter.lower())
-        if symbol:
-            clean_sym = symbol.strip().upper().replace("/", "")
-            pos_q = pos_q.where(Position.symbol == clean_sym)
-        if days_back is not None:
-            try:
-                cutoff = datetime.now(timezone.utc) - timedelta(days=float(days_back))
-                pos_q = pos_q.where(Position.opened_at >= cutoff)
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-        pos_q = pos_q.order_by(desc(Position.opened_at)).limit(limit)
-        pos_rows = (await effective_session.execute(pos_q)).scalars().all()
+        pos_rows: list[Any] = await store.list_position_history(
+            tx=effective_session,
+            status=str(status_filter) if status_filter else None,
+            symbol=clean_sym,
+            opened_since=opened_since,
+            limit=limit,
+        )
         for p in pos_rows:
             trades.append(
                 {
@@ -132,25 +124,18 @@ class GetTradeHistoryHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_trade_history(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_trade_details(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     trade_id = args.get("trade_id") or args.get("id") or args.get("ticket") or args.get("analysis_id")
+    store = _store()
     if not trade_id:
-        recent = (
-            (
-                await effective_session.execute(select(PaperTradeRecord).order_by(PaperTradeRecord.id.desc()).limit(1))
-            ).scalar_one_or_none()
-            if effective_session
-            else None
-        )
+        recent: Any = await store.get_latest_paper_trade(tx=effective_session) if effective_session else None
         if recent:
             trade_id = recent.id
         else:
@@ -163,17 +148,11 @@ async def handle_get_trade_details(
     except ValueError, TypeError:
         return {"error": f"Invalid trade_id: {trade_id}"}
 
-    record = (
-        await effective_session.execute(select(PaperTradeRecord).where(PaperTradeRecord.id == tid))
-    ).scalar_one_or_none()
+    record: Any = await store.get_paper_trade_by_id(tx=effective_session, trade_id=tid)
 
     is_live = False
     if not record:
-        from monika.infrastructure.database.models import Position
-
-        record = (
-            await effective_session.execute(select(Position).where((Position.id == tid) | (Position.mt5_ticket == tid)))
-        ).scalar_one_or_none()
+        record = await store.get_position_by_id_or_ticket(tx=effective_session, trade_id=tid)
         if record:
             is_live = True
 
@@ -184,11 +163,12 @@ async def handle_get_trade_details(
     analysis_id = getattr(record, "analysis_id", None)
     symbol = getattr(record, "symbol", "")
     try:
-        conds = [DecisionReflection.symbol == symbol]
-        if analysis_id is not None and str(analysis_id).isdigit():
-            conds.append(DecisionReflection.analysis_id == int(analysis_id))
-        ref_q = select(DecisionReflection).where(or_(*conds)).order_by(desc(DecisionReflection.created_at)).limit(1)
-        ref_row = (await effective_session.execute(ref_q)).scalar_one_or_none()
+        parsed_analysis_id = int(analysis_id) if analysis_id is not None and str(analysis_id).isdigit() else None
+        ref_row: Any = await store.get_latest_decision_reflection(
+            tx=effective_session,
+            symbol=symbol,
+            analysis_id=parsed_analysis_id,
+        )
         if ref_row:
             reflection_data = {
                 "specific_lesson": ref_row.specific_lesson,
@@ -203,9 +183,7 @@ async def handle_get_trade_details(
     debate_data = None
     try:
         if analysis_id:
-            ana_row = (
-                await effective_session.execute(select(AssetAnalysis).where(AssetAnalysis.id == analysis_id))
-            ).scalar_one_or_none()
+            ana_row: Any = await store.get_asset_analysis_by_id(tx=effective_session, analysis_id=analysis_id)
             if ana_row:
                 debate_data = {
                     "debate_verdict": ana_row.debate_verdict,
@@ -254,14 +232,12 @@ class GetTradeDetailsHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_trade_details(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_paper_trading_performance(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     settings = getattr(executor, "settings", {}) or {}
@@ -278,20 +254,15 @@ async def handle_get_paper_trading_performance(
     mode = str(args.get("mode", "paper")).lower()
 
     if mode in ("live", "all"):
-        from datetime import timedelta
-
-        from monika.infrastructure.database.models import Position
-
-        q = select(Position).where(Position.status == "closed")
-        if mode == "live":
-            q = q.where(Position.is_paper == False)
-        if days_back:
-            since = clock.now() - timedelta(days=days_back)
-            q = q.where(Position.closed_at >= since)
-        if symbol:
-            q = q.where(Position.symbol == symbol.strip().upper().replace("/", ""))
-
-        pos_records = list((await effective_session.execute(q)).scalars().all())
+        since = clock.now() - timedelta(days=days_back) if days_back else None
+        clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
+        pos_records: list[Any] = await _store().list_position_history(
+            tx=effective_session,
+            status="closed",
+            is_paper=False if mode == "live" else None,
+            symbol=clean_sym,
+            closed_since=since,
+        )
         if pos_records or mode == "live":
             wins = [p for p in pos_records if Decimal(str(p.pnl or 0)) > Decimal("0")]
             losses = [p for p in pos_records if Decimal(str(p.pnl or 0)) <= Decimal("0")]
@@ -352,14 +323,12 @@ class GetPaperTradingPerformanceHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_paper_trading_performance(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_portfolio_exposure(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     mode = str(args.get("mode", "all")).lower()
     is_paper = None
@@ -372,7 +341,7 @@ async def handle_get_portfolio_exposure(
 
     effective_session = session or getattr(executor, "session", None)
 
-    async def _run(s: AsyncSession):
+    async def _run(s: Any) -> dict:
         from monika.application.services.portfolio_service import PortfolioService
 
         return await PortfolioService.get_portfolio_exposure(s, is_paper=is_paper)
@@ -380,9 +349,7 @@ async def handle_get_portfolio_exposure(
     if effective_session:
         return await _run(effective_session)
     else:
-        from monika.infrastructure.database.db import get_session
-
-        async with get_session() as sess:
+        async with _store().open_tx() as sess:
             return await _run(sess)
 
 
@@ -397,14 +364,12 @@ class GetPortfolioExposureHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_portfolio_exposure(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_query_signal_performance(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Query trade signals joined with execution outcomes with flexible filters (confidence, outcome, days)."""
     effective_session = session or getattr(executor, "session", None)
@@ -418,28 +383,16 @@ async def handle_query_signal_performance(
     days_back = int(args.get("days_back", 30))
     limit = min(100, int(args.get("limit", 20)))
 
-    from datetime import timedelta
-
-    import monika.core.primitives.clock as clock
-
     cutoff = clock.now() - timedelta(days=days_back)
-
-    stmt = (
-        select(AssetAnalysis, PaperTradeRecord)
-        .outerjoin(PaperTradeRecord, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-        .where(AssetAnalysis.generated_at >= cutoff)
-        .where(AssetAnalysis.confidence >= min_confidence)
-        .where(AssetAnalysis.confidence <= max_confidence)
+    rows: list[Any] = await _store().list_signal_performance_pairs(
+        tx=effective_session,
+        cutoff=cutoff,
+        min_confidence=min_confidence,
+        max_confidence=max_confidence,
+        outcome=outcome,
+        symbol=symbol or None,
+        limit=limit,
     )
-    if symbol:
-        stmt = stmt.where(AssetAnalysis.symbol == symbol)
-
-    if outcome == "win":
-        stmt = stmt.where(PaperTradeRecord.pnl_pct > 0)
-    elif outcome == "loss":
-        stmt = stmt.where(PaperTradeRecord.pnl_pct <= 0)
-
-    rows = (await effective_session.execute(stmt.order_by(desc(AssetAnalysis.generated_at)).limit(limit))).all()
 
     results = []
     for ana, trade in rows:
@@ -485,26 +438,17 @@ class QuerySignalPerformanceHandler(ToolHandler):
     category = "INTEL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_query_signal_performance(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_pnl_summary(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Aggregate total profit/loss (real and paper) across today, this week, this month, and all-time."""
     effective_session = session or getattr(executor, "session", None)
     if not effective_session:
         return {"error": "Database session required for get_pnl_summary"}
-
-    from datetime import datetime, timedelta, timezone
-
-    from sqlalchemy import func, select
-
-    import monika.core.primitives.clock as clock
-    from monika.infrastructure.database.models import PaperTradeRecord, Position
 
     now = clock.now()
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -519,33 +463,22 @@ async def handle_get_pnl_summary(
     }
 
     results = {}
+    store = _store()
     try:
         for p_name, p_start in periods.items():
             # Real positions (closed)
-            stmt_pos = select(
-                func.coalesce(func.sum(Position.pnl), 0.0),
-                func.count(Position.id),
-                func.coalesce(func.sum(case((Position.pnl > 0, 1), else_=0)), 0),
-            ).where(
-                Position.status == "closed",
-                Position.is_paper == False,
-                Position.closed_at >= p_start,
+            real_pnl, real_total, real_wins = await store.aggregate_closed_position_pnl(
+                tx=effective_session,
+                is_paper=False,
+                closed_since=p_start,
             )
-            res_pos = (await effective_session.execute(stmt_pos)).one_or_none()
-            real_pnl, real_total, real_wins = res_pos if res_pos else (0.0, 0, 0)
 
             # Paper trades (closed)
-            stmt_paper = select(
-                func.coalesce(func.sum(Position.pnl), 0.0),
-                func.count(Position.id),
-                func.coalesce(func.sum(case((Position.pnl > 0, 1), else_=0)), 0),
-            ).where(
-                Position.status == "closed",
-                Position.is_paper == True,
-                Position.closed_at >= p_start,
+            paper_pnl, paper_total, paper_wins = await store.aggregate_closed_position_pnl(
+                tx=effective_session,
+                is_paper=True,
+                closed_since=p_start,
             )
-            res_paper = (await effective_session.execute(stmt_paper)).one_or_none()
-            paper_pnl, paper_total, paper_wins = res_paper if res_paper else (0.0, 0, 0)
 
             results[p_name] = {
                 "real": {
@@ -580,22 +513,16 @@ class GetPnlSummaryHandler(ToolHandler):
     category = "INTEL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_pnl_summary(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_broker_expenses_summary(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Aggregates broker expenses (commissions, swap charges, and financing fees) over a specified period (default 30 days)."""
     days = int(args.get("days", 30))
     symbol_filter = str(args.get("symbol") or "").upper().strip()
-
-    from datetime import timedelta
-
-    import monika.core.primitives.clock as clock
 
     now = clock.now()
     since = now - timedelta(days=days)
@@ -608,9 +535,7 @@ async def handle_get_broker_expenses_summary(
     by_symbol: dict = {}
 
     try:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
-        mt5_client = get_mt5_client(getattr(executor, "settings", {}))
+        mt5_client: Any = _runtime().get_broker_client(getattr(executor, "settings", {}))
         deals = []
         mt5_lib = getattr(mt5_client, "mt5", None)
         if mt5_lib is not None:
@@ -668,14 +593,12 @@ class GetBrokerExpensesSummaryHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_broker_expenses_summary(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_decision_quality_report(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Evaluate recent AssetAnalysis decisions (WAIT-regret, capital preservation, Brier score)."""
     effective_session = session or getattr(executor, "session", None)
@@ -683,22 +606,19 @@ async def handle_get_decision_quality_report(
         return {"status": "no_session", "metrics": {}}
 
     from monika.application.analysis.evaluation.decision_quality import DecisionQualityEvaluator
-    from monika.infrastructure.database.models import PriceOHLCV
     import pandas as pd
 
     days_back = int(args.get("days_back", 30) or 30)
     symbol_filter = str(args.get("symbol", "") or "").strip().upper()
     since = clock.now() - timedelta(days=days_back)
 
-    stmt = (
-        select(AssetAnalysis)
-        .where(AssetAnalysis.generated_at >= since)
-        .order_by(AssetAnalysis.generated_at.desc())
-        .limit(100)
+    store = _store()
+    analyses: list[Any] = await store.list_asset_analyses(
+        tx=effective_session,
+        symbol=symbol_filter or None,
+        since_dt=since,
+        limit=100,
     )
-    if symbol_filter:
-        stmt = stmt.where(AssetAnalysis.symbol == symbol_filter)
-    analyses = (await effective_session.execute(stmt)).scalars().all()
 
     evaluator = DecisionQualityEvaluator()
     outcomes = []
@@ -706,13 +626,13 @@ async def handle_get_decision_quality_report(
         gen_at = getattr(ana, "generated_at", None)
         if gen_at is None:
             continue
-        bars_stmt = (
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == ana.symbol, PriceOHLCV.timeframe == "H1", PriceOHLCV.timestamp > gen_at)
-            .order_by(PriceOHLCV.timestamp.asc())
-            .limit(24)
+        bars: list[Any] = await store.list_forward_ohlcv_bars(
+            tx=effective_session,
+            symbol=ana.symbol,
+            timeframe="H1",
+            after_ts=gen_at,
+            limit=24,
         )
-        bars = (await effective_session.execute(bars_stmt)).scalars().all()
         if not bars:
             continue
         df = pd.DataFrame(
@@ -760,9 +680,7 @@ class GetDecisionQualityReportHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_decision_quality_report(args, session=session, executor=executor, **kwargs)
 
 

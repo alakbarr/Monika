@@ -7,18 +7,17 @@ Candlestick charts, SMC chart plotting, and equity curve visualizations.
 """
 
 from datetime import timedelta
-
-from sqlalchemy import desc, select
+from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.handlers.market_data_handlers.base import _get_session_and_symbol, logger
-from monika.infrastructure.database.models import (
-    FVGZone,
-    PaperTradeRecord,
-    Position,
-    PriceOHLCV,
-    SwingPoint,
-)
+from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _market_store() -> ToolMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_market_store", ToolMarketStorePort)
 
 
 async def handle_get_chart(args: dict, **ctx) -> dict:
@@ -30,21 +29,15 @@ async def handle_get_chart(args: dict, **ctx) -> dict:
     timeframe = args.get("timeframe", "H4")
     limit = min(max(args.get("candles", 80), 20), 200)
 
-    rows = []
+    rows: Any = []
     if session:
-        rows = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == timeframe)
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(limit)
-                )
-            )
-            .scalars()
-            .all()
+        rows = await _market_store().list_ohlcv_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            until=clock.now(),
+            ascending=False,
+            limit=limit,
+            tx=session,
         )
 
     ohlcv_data = []
@@ -99,26 +92,19 @@ async def handle_get_chart(args: dict, **ctx) -> dict:
             try:
                 from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
 
-                fvg_rows = (
-                    (
-                        await session.execute(
-                            select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe == timeframe).limit(10)
-                        )
-                    )
-                    .scalars()
-                    .all()
+                store = _market_store()
+                fvg_rows: Any = await store.list_fvg_zones(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    order_desc=False,
+                    limit=10,
+                    tx=session,
                 )
-                swing_rows = (
-                    (
-                        await session.execute(
-                            select(SwingPoint)
-                            .where(SwingPoint.symbol == symbol, SwingPoint.timeframe == timeframe)
-                            .order_by(desc(SwingPoint.timestamp))
-                            .limit(10)
-                        )
-                    )
-                    .scalars()
-                    .all()
+                swing_rows: Any = await store.list_swing_points(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    limit=10,
+                    tx=session,
                 )
                 fvg_list = [
                     {
@@ -178,17 +164,13 @@ async def handle_plot_price_chart(args: dict, **ctx) -> dict:
     if not session:
         return {"error": "Database session required for plot_price_chart"}
 
-    rows = (
-        (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(candles_count)
-            )
-        )
-        .scalars()
-        .all()
+    store = _market_store()
+    rows: Any = await store.list_ohlcv_bars(
+        symbol=symbol,
+        timeframe=timeframe,
+        ascending=False,
+        limit=candles_count,
+        tx=session,
     )
 
     ohlcv_data = []
@@ -241,31 +223,21 @@ async def handle_plot_price_chart(args: dict, **ctx) -> dict:
     swing_points = []
     if overlay_smc:
         try:
-            fvgs = (
-                (
-                    await session.execute(
-                        select(FVGZone)
-                        .where(FVGZone.symbol == symbol, FVGZone.timeframe == timeframe, FVGZone.filled_at.is_(None))
-                        .order_by(FVGZone.formed_at.desc())
-                        .limit(5)
-                    )
-                )
-                .scalars()
-                .all()
+            fvgs: Any = await store.list_fvg_zones(
+                symbol=symbol,
+                timeframe=timeframe,
+                unfilled_only=True,
+                order_desc=True,
+                limit=5,
+                tx=session,
             )
             fvg_list = [{"top": f.gap_high, "bottom": f.gap_low, "type": f.direction} for f in fvgs]
 
-            swings = (
-                (
-                    await session.execute(
-                        select(SwingPoint)
-                        .where(SwingPoint.symbol == symbol, SwingPoint.timeframe == timeframe)
-                        .order_by(SwingPoint.timestamp.desc())
-                        .limit(10)
-                    )
-                )
-                .scalars()
-                .all()
+            swings: Any = await store.list_swing_points(
+                symbol=symbol,
+                timeframe=timeframe,
+                limit=10,
+                tx=session,
             )
             swing_points = [{"price": s.price, "type": s.type, "time": s.timestamp} for s in swings]
         except Exception as e:
@@ -313,21 +285,16 @@ async def handle_plot_equity_curve(args: dict, **ctx) -> dict:
     since = clock.now() - timedelta(days=days_back)
 
     from monika.application.analytics.chart_generator import generate_equity_curve_chart
-    from monika.infrastructure.database.models import PaperTradeRecord, Position
+
+    store = _market_store()
 
     # Query closed trades
     records = []
     try:
-        trades = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.closed_at >= since)
-                    .order_by(PaperTradeRecord.closed_at.asc())
-                )
-            )
-            .scalars()
-            .all()
+        trades: Any = await store.list_paper_trades(
+            closed_since=since,
+            ascending_closed=True,
+            tx=session,
         )
         for t in trades:
             pnl = float(getattr(t, "realized_pnl", getattr(t, "pnl_usd", 0.0)) or 0.0)
@@ -342,14 +309,9 @@ async def handle_plot_equity_curve(args: dict, **ctx) -> dict:
 
     if not records:
         try:
-            positions = (
-                (
-                    await session.execute(
-                        select(Position).where(Position.closed_at >= since).order_by(Position.closed_at.asc())
-                    )
-                )
-                .scalars()
-                .all()
+            positions: Any = await store.list_closed_positions_since(
+                closed_since=since,
+                tx=session,
             )
             for p in positions:
                 pnl = float(getattr(p, "realized_pnl", getattr(p, "pnl_usd", 0.0)) or 0.0)

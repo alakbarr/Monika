@@ -11,29 +11,24 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
-
-from sqlalchemy import case, desc, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry, register_tool
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    DecisionReflection,
-    PaperTradeRecord,
-    TelegramConversation,
-    TradeTrigger,
-)
-from monika.application.analysis.tools.handlers.trade_intel.base import _get_session_and_settings, logger
+from monika.application.analysis.tools.handlers.trade_intel.base import logger
+from monika.application.analysis.tools.registry import register_tool
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
+
+
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
 
 async def handle_run_monte_carlo_simulation(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     from monika.application.backtest.monte_carlo_engine import MonteCarloStressTester
     from monika.application.services.portfolio_service import PortfolioService
@@ -53,8 +48,9 @@ async def handle_run_monte_carlo_simulation(
         ruin_drawdown_pct = 0.50
 
     effective_session = session or getattr(executor, "session", None)
+    store = _store()
 
-    async def _run(s: AsyncSession):
+    async def _run(s: Any) -> dict:
         closed = await PortfolioService.get_closed_positions(s, limit=200, symbol=symbol)
         returns = []
         for p in closed:
@@ -66,13 +62,10 @@ async def handle_run_monte_carlo_simulation(
         # Fallback to PaperTradeRecord if live closed positions are insufficient
         if len(returns) < 5:
             try:
-                from monika.infrastructure.database.models import PaperTradeRecord
-
-                paper_stmt = select(PaperTradeRecord).where(PaperTradeRecord.status == "closed")
-                if symbol:
-                    paper_stmt = paper_stmt.where(PaperTradeRecord.symbol == symbol.upper())
-                paper_trades = (
-                    (await s.execute(paper_stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(200))).scalars().all()
+                paper_trades: list[Any] = await store.list_closed_paper_trades(
+                    tx=s,
+                    symbol=symbol.upper() if symbol else None,
+                    limit=200,
                 )
                 for pt in paper_trades:
                     if pt.pnl_pct is not None:
@@ -110,9 +103,7 @@ async def handle_run_monte_carlo_simulation(
     if effective_session:
         return await _run(effective_session)
     else:
-        from monika.infrastructure.database.db import get_session
-
-        async with get_session() as sess:
+        async with store.open_tx() as sess:
             return await _run(sess)
 
 
@@ -127,14 +118,12 @@ class RunMonteCarloSimulationHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_run_monte_carlo_simulation(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_run_strategy_backtest(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Run isolated point-in-time strategy backtest on historical data."""
     effective_session = session or getattr(executor, "session", None)
@@ -246,18 +235,15 @@ class RunStrategyBacktestHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_run_strategy_backtest(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_run_trade_counterfactual(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Runs counterfactual replay on a specific past trade."""
     from monika.application.analysis.memory.counterfactual_simulator import CounterfactualSimulator
-    from monika.infrastructure.database.db import get_session
 
     raw_trade_id = args.get("trade_id", 0)
     try:
@@ -285,7 +271,7 @@ async def handle_run_trade_counterfactual(
             tp_pips_delta=tp_pips_delta,
         )
     else:
-        async with get_session() as sess:
+        async with _store().open_tx() as sess:
             return await simulator.simulate_single_trade_counterfactual(
                 session=sess,
                 trade_id=trade_id,
@@ -305,14 +291,12 @@ class RunTradeCounterfactualHandler(ToolHandler):
     category: str = "POSITION"
     parallel_safe: bool = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_run_trade_counterfactual(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_run_walk_forward_analysis(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Runs Walk-Forward Analysis (WFA) to evaluate out-of-sample parameter stability."""
     symbol = str(args.get("symbol", "EURUSD")).upper().strip()
@@ -394,14 +378,12 @@ class RunWalkForwardAnalysisHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_run_walk_forward_analysis(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_run_parameter_plateau_optimization(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Runs parameter flat plateau optimization to find robust parameter zones."""
     symbol = str(args.get("symbol", "EURUSD")).upper().strip()
@@ -518,14 +500,12 @@ class RunParameterPlateauOptimizationHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_run_parameter_plateau_optimization(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_simulate_price_shock(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Simulates market price shocks (e.g. +/- 200 pips or +/- 2%) on currently open positions and equity."""
     effective_session = session or getattr(executor, "session", None)
@@ -615,14 +595,12 @@ class SimulatePriceShockHandler(ToolHandler):
     category = "POSITION"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_simulate_price_shock(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_trigger_market_scan(
-    args: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Trigger ad-hoc market opportunity scan across symbols and return top ranked opportunities."""
     effective_session = session or getattr(executor, "session", None)
@@ -636,27 +614,15 @@ async def handle_trigger_market_scan(
     if isinstance(symbols, str):
         symbols = [s.strip() for s in symbols.split(",")]
 
-    import json
+    store = _store()
+    latest_brief: Any = await store.get_latest_fundamental_brief(tx=effective_session)
 
-    from monika.infrastructure.database.models import AssetAnalysis, FundamentalBrief
-
-    latest_brief = (
-        await effective_session.execute(select(FundamentalBrief).order_by(desc(FundamentalBrief.generated_at)).limit(1))
-    ).scalar_one_or_none()
-
-    latest_analyses = []
+    latest_analyses: list[Any] = []
     for sym in symbols:
         clean = sym.strip().upper().replace("/", "")
-        ana = (
-            await effective_session.execute(
-                select(AssetAnalysis)
-                .where(AssetAnalysis.symbol == clean)
-                .order_by(desc(AssetAnalysis.generated_at))
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if ana:
-            latest_analyses.append(ana)
+        found: list[Any] = await store.list_asset_analyses(tx=effective_session, symbol=clean, limit=1)
+        if found:
+            latest_analyses.append(found[0])
 
     brief_data = {}
     if latest_brief and latest_brief.structured_json:
@@ -707,9 +673,7 @@ class TriggerMarketScanHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_trigger_market_scan(args, session=session, executor=executor, **kwargs)
 
 

@@ -10,15 +10,13 @@ Records and compares historical spread and commission profiles between Standard 
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
 logger = logging.getLogger("TradingAgent.BrokerProfileTool")
 
 
-async def handle_compare_broker_spread_profiles(args: dict, session: Optional[AsyncSession] = None, **kwargs) -> dict:
+async def handle_compare_broker_spread_profiles(args: dict, session: Optional[Any] = None, **kwargs) -> dict:
     """
     Compares historical spread and commission costs between Standard vs ECN broker accounts.
     """
@@ -91,7 +89,5 @@ class CompareBrokerSpreadProfilesHandler(ToolHandler):
     category = "MARKET_DATA"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_compare_broker_spread_profiles(args, session=session, executor=executor, **kwargs)

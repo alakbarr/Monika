@@ -15,20 +15,18 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 from pydantic import ValidationError
-from sqlalchemy import and_, desc, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 from monika.application.analysis.tools.mixins.base import _ToolExecutorMixinBase, logger
-from monika.infrastructure.database.models import (
-    COTReport,
-    EconomicCalendar,
-    FundamentalBrief,
-    NewsItem,
-    SystemConfig,
-    VIXData,
-)
+from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePort
+
+
+def _get_tool_submission_store() -> ToolSubmissionStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_submission_store", ToolSubmissionStorePort)
+
 
 VALID_MACRO_REGIMES: Set[str] = {
     "reflation",
@@ -430,7 +428,6 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
 
         if items_to_check:
             import re
-            from monika.infrastructure.database.models import PriceOHLCV
 
             ccy_to_pair = {
                 "XAU": "XAUUSD",
@@ -554,14 +551,9 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                 if not candidate_prices:
                     continue
 
-                last_px_row = (
-                    await self.session.execute(
-                        select(PriceOHLCV.close)
-                        .where(PriceOHLCV.symbol == lookup_sym)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                last_px_row = await _get_tool_submission_store().get_latest_symbol_close(
+                    symbol=lookup_sym, tx=self.session
+                )
                 if last_px_row and last_px_row > 0:
                     last_px = float(last_px_row)
                     # Grounding check: if at least one cited price is within 25%, condition is grounded
@@ -876,17 +868,13 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                 if not target_code:
                     target_code = "099741"
 
-                cot_query = (
-                    select(COTReport)
-                    .where(COTReport.market_code == target_code)
-                    .order_by(COTReport.report_date.desc())
-                    .limit(1)
+                latest_cot = await _get_tool_submission_store().get_latest_cot_report(
+                    market_code=str(target_code), tx=self.session
                 )
-                latest_cot = (await self.session.execute(cot_query)).scalar_one_or_none()
                 if latest_cot:
-                    tot = (latest_cot.leveraged_long or 0) + (latest_cot.leveraged_short or 0)
+                    tot = latest_cot.leveraged_long + latest_cot.leveraged_short
                     if tot > 0:
-                        actual_long_pct = ((latest_cot.leveraged_long or 0) / tot) * 100.0
+                        actual_long_pct = (latest_cot.leveraged_long / tot) * 100.0
                         if abs(claimed_cot - actual_long_pct) > tol_cot_pct:
                             errors.append(
                                 f"Key data point 'cot_leveraged_long_pct' claimed {claimed_cot:.1f}%, "
@@ -926,15 +914,9 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
         CURRENCY_COT_MAP = {"EUR": "099741", "GBP": "096742", "JPY": "097741", "AUD": "232741", "XAU": "088691"}
         CURRENCY_PROXY_SYMBOL = {"EUR": "EURUSD", "GBP": "GBPUSD", "JPY": "USDJPY", "AUD": "AUDUSD", "XAU": "XAUUSD"}
 
+        store = _get_tool_submission_store()
         for ccy, cot_code in CURRENCY_COT_MAP.items():
-            cot_row = (
-                await self.session.execute(
-                    select(COTReport)
-                    .where(COTReport.market_code == cot_code)
-                    .order_by(COTReport.report_date.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            cot_row = await store.get_latest_cot_report(market_code=cot_code, tx=self.session)
             if not cot_row or (cot_row.leveraged_long + cot_row.leveraged_short) <= 0:
                 continue
             total = cot_row.leveraged_long + cot_row.leveraged_short
@@ -1153,18 +1135,18 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
             )
 
         # === NEW: Enforce priced_in_assessment when major events exist ===
+        store = _get_tool_submission_store()
         priced_in = inp.get("priced_in_assessment")
         if not priced_in:
             # Check if there are major events within 48h
             now = clock.now()
-            result = await self.session.execute(
-                select(EconomicCalendar)
-                .where(EconomicCalendar.impact == "high")
-                .where(EconomicCalendar.event_time >= now)
-                .where(EconomicCalendar.event_time <= now + timedelta(hours=48))
-                .limit(1)
+            upcoming_events = await store.list_high_impact_events(
+                start_time=now,
+                end_time=now + timedelta(hours=48),
+                limit=1,
+                tx=self.session,
             )
-            upcoming_major = result.scalar_one_or_none()
+            upcoming_major = upcoming_events[0] if upcoming_events else None
 
             if upcoming_major:
                 logger.warning(
@@ -1187,27 +1169,19 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                 hard_ceiling = min(hard_ceiling, 0.65)
                 ceiling_reasons.append(f"contamination_risk={contamination_risk:.2f}")
 
-            vix_row = (
-                await self.session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-            ).scalar_one_or_none()
-            if vix_row and vix_row.close >= 28:
+            vix_close = await store.get_latest_vix_close(tx=self.session)
+            if vix_close is not None and vix_close >= 28:
                 hard_ceiling = min(hard_ceiling, 0.70)
-                ceiling_reasons.append(f"vix={vix_row.close:.1f}>=28")
+                ceiling_reasons.append(f"vix={vix_close:.1f}>=28")
 
             from datetime import timedelta as _td
 
-            upcoming_2h = (
-                (
-                    await self.session.execute(
-                        select(EconomicCalendar)
-                        .where(EconomicCalendar.impact == "high")
-                        .where(EconomicCalendar.event_time >= clock.now())
-                        .where(EconomicCalendar.event_time <= clock.now() + _td(hours=2))
-                        .limit(5)
-                    )
-                )
-                .scalars()
-                .all()
+            now_2h = clock.now()
+            upcoming_2h = await store.list_high_impact_events(
+                start_time=now_2h,
+                end_time=now_2h + _td(hours=2),
+                limit=5,
+                tx=self.session,
             )
             if upcoming_2h:
                 event_currencies = set()
@@ -1277,27 +1251,12 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
 
                 # Sanity check for priced_in_score
                 if pi_score <= 3:
-                    from sqlalchemy import func, or_
-
                     now_utc = clock.now()
-                    recent_high_news = (
-                        await self.session.execute(
-                            select(func.count(NewsItem.id))
-                            .where(NewsItem.fetched_at >= now_utc - timedelta(hours=24))
-                            .where(or_(NewsItem.title.ilike("%BREAKING%"), NewsItem.title.ilike("%URGENT%")))
-                        )
-                    ).scalar() or 0
-
-                    recent_high_econ = (
-                        await self.session.execute(
-                            select(func.count(EconomicCalendar.id))
-                            .where(EconomicCalendar.event_time >= now_utc - timedelta(hours=24))
-                            .where(EconomicCalendar.event_time <= now_utc)
-                            .where(EconomicCalendar.impact == "high")
-                        )
-                    ).scalar() or 0
-
-                    total_high_events = recent_high_news + recent_high_econ
+                    total_high_events = await store.count_recent_breaking_news_and_high_events(
+                        since=now_utc - timedelta(hours=24),
+                        until=now_utc,
+                        tx=self.session,
+                    )
                     if total_high_events >= 5:
                         logger.warning(
                             f"Sanity Check Failed: pi_score={pi_score} but {total_high_events} high/breaking news found."
@@ -1325,7 +1284,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
 
         dossier_markdown = format_macro_intelligence_dossier(inp, now=now, valid_until=valid_until)
 
-        brief = FundamentalBrief(
+        created_brief = await store.create_fundamental_brief(
             generated_at=now,
             valid_until=valid_until,
             content_markdown=dossier_markdown,
@@ -1356,26 +1315,22 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
             ),
             confidence=inp.get("confidence", 0.5),
             risk_sentiment=inp.get("risk_sentiment", "mixed"),
+            tx=self.session,
         )
-        self.session.add(brief)
-        await self.session.commit()
-        await self.session.refresh(brief)
-        saved_brief_id = brief.id
+        saved_brief_id = created_brief.brief_id
 
         # Macro Regime Shift Auto-Recording to MarketChronicle
         try:
             from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
 
-            prev_brief = (
-                await self.session.execute(
-                    select(FundamentalBrief)
-                    .where(FundamentalBrief.id != brief.id)
-                    .order_by(FundamentalBrief.generated_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            prev_brief = await store.get_previous_fundamental_brief_record(
+                exclude_brief_id=saved_brief_id,
+                tx=self.session,
+            )
             if prev_brief:
-                await ChronicleWriter(self.settings).maybe_record_regime_shift(self.session, brief, prev_brief)
+                await ChronicleWriter(self.settings).maybe_record_regime_shift(
+                    self.session, created_brief.record, prev_brief
+                )
         except Exception as chronicle_err:
             logger.debug(f"Failed to record chronicle regime shift (non-fatal): {chronicle_err}")
 
@@ -1394,15 +1349,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
         )
 
         try:
-            recent_briefs = (
-                (
-                    await self.session.execute(
-                        select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(6)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            recent_briefs = await store.list_recent_fundamental_briefs(limit=6, tx=self.session)
             streak_warnings = []
             flip_flop_warnings = []
             new_bias = inp.get("currency_bias", {})
@@ -1454,17 +1401,10 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
 
             if alerts:
                 key = f"anchoring_streak_alert_{clock.now().strftime('%Y%m%d_%H')}"
-                existing = (
-                    await self.session.execute(select(SystemConfig).where(SystemConfig.key == key))
-                ).scalar_one_or_none()
-                if existing:
-                    existing.value = _json.dumps(alerts)
-                else:
-                    self.session.add(SystemConfig(key=key, value=_json.dumps(alerts)))
-                await self.session.commit()
+                await store.upsert_system_config(key, _json.dumps(alerts), tx=self.session, commit=True)
         except Exception as e:
             try:
-                await self.session.rollback()
+                await store.rollback_tx(tx=self.session)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
             logger.debug(f"Anti-anchoring streak check failed (non-fatal): {e}")

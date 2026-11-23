@@ -291,9 +291,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
     checkpoints = self._build_quant_checkpoints(enabled_ids, include_ai_steps=(decision_mode == "hybrid"))
     active_positions: Dict[str, Dict[str, Any]] = {}
 
-    async with __import__(
-        "monika.application.backtest.point_in_time_engine", fromlist=["get_session"]
-    ).get_session() as session:
+    async with self._open_session() as session:
         await self._preload_quant_candle_series(session, eq_symbols, metals_symbols)
         for current_time, run_eq, run_met, run_ai in checkpoints:
             self._settle_trades_up_to(current_time)

@@ -9,22 +9,25 @@ Direct execution without circular trampolines.
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any, Dict, Optional
-
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.infrastructure.database.models import ActivityLog, MarketChronicle, SystemConfig, UserMarketIntel
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.Intelligence")
 
 
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+
+
 async def handle_save_market_intelligence(
-    tool_input: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    tool_input: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     if not effective_session:
@@ -93,23 +96,7 @@ async def handle_save_market_intelligence(
     now_utc = clock.now()
     expires_at = now_utc + timedelta(hours=expires_in_hours)
 
-    record = UserMarketIntel(
-        telegram_user_id=telegram_user_id,
-        intel_type=intel_type,
-        title=title[:300],
-        summary=summary,
-        full_content=full_content,
-        affected_symbols=affected_symbols[:100],
-        directive=directive,
-        target_cycle=target_cycle,
-        is_active=True,
-        created_at=now_utc,
-        expires_at=expires_at,
-        metadata_json=metadata_json,
-    )
-    effective_session.add(record)
-    await effective_session.flush()
-
+    chronicle_entry: Optional[dict[str, object]] = None
     if intel_type in ("breaking_news", "deep_research", "macro_structural", "flash_news") and directive in (
         "caution",
         "bias_override",
@@ -121,27 +108,35 @@ async def handle_save_market_intelligence(
             k in (title + " " + summary).lower()
             for k in ("war", "conflict", "strike", "iran", "attack", "sanction", "military", "shipping", "strait")
         )
-        chronicle = MarketChronicle(
-            event_date=now_utc,
-            category="geopolitical" if is_geo else "data_shock",
-            headline=title[:300],
-            narrative=summary,
-            currencies_affected=affected_symbols[:100] if affected_symbols != "ALL" else "USD,EUR,GBP,JPY,AUD,XAU,XTI",
-            severity="high" if directive in ("bias_override", "avoid_trade") else "medium",
-            is_ongoing=True,
-            created_at=now_utc,
-        )
-        effective_session.add(chronicle)
+        chronicle_entry = {
+            "event_date": now_utc,
+            "category": "geopolitical" if is_geo else "data_shock",
+            "headline": title[:300],
+            "narrative": summary,
+            "currencies_affected": affected_symbols[:100]
+            if affected_symbols != "ALL"
+            else "USD,EUR,GBP,JPY,AUD,XAU,XTI",
+            "severity": "high" if directive in ("bias_override", "avoid_trade") else "medium",
+            "is_ongoing": True,
+            "created_at": now_utc,
+        }
 
-    effective_session.add(
-        ActivityLog(
-            category="trading",
-            description=f"User market intelligence saved: [{intel_type.upper()}] {title} (Directive: {directive})",
-            actor="tool_executor",
-            timestamp=now_utc,
-        )
+    record: Any = await _store().create_market_intelligence(
+        tx=effective_session,
+        telegram_user_id=telegram_user_id,
+        intel_type=intel_type,
+        title=title[:300],
+        summary=summary,
+        full_content=full_content,
+        affected_symbols=affected_symbols[:100],
+        directive=directive,
+        target_cycle=target_cycle,
+        created_at=now_utc,
+        expires_at=expires_at,
+        metadata_json=metadata_json,
+        chronicle_entry=chronicle_entry,
+        activity_description=f"User market intelligence saved: [{intel_type.upper()}] {title} (Directive: {directive})",
     )
-    await effective_session.commit()
 
     return {
         "status": "success",
@@ -159,7 +154,7 @@ async def handle_save_market_intelligence(
 
 
 async def handle_list_active_intelligence(
-    tool_input: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    tool_input: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     if not effective_session:
@@ -170,13 +165,7 @@ async def handle_list_active_intelligence(
         affected_filter = str(affected_filter).strip().upper().replace("/", "")
 
     now_utc = clock.now()
-    stmt = (
-        select(UserMarketIntel)
-        .where(UserMarketIntel.is_active == True)
-        .where(or_(UserMarketIntel.expires_at.is_(None), UserMarketIntel.expires_at >= now_utc))
-        .order_by(UserMarketIntel.created_at.desc())
-    )
-    rows = (await effective_session.execute(stmt)).scalars().all()
+    rows: list[Any] = await _store().list_active_market_intelligence(tx=effective_session, now_utc=now_utc)
 
     results = []
     for r in rows:
@@ -207,7 +196,7 @@ async def handle_list_active_intelligence(
 
 
 async def handle_archive_market_intelligence(
-    tool_input: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    tool_input: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     if not effective_session:
@@ -224,23 +213,15 @@ async def handle_archive_market_intelligence(
 
     reason = str(tool_input.get("reason", "archived by user")).strip()
 
-    stmt = select(UserMarketIntel).where(UserMarketIntel.id == intel_id)
-    record = (await effective_session.execute(stmt)).scalar_one_or_none()
+    record: Any = await _store().archive_market_intelligence(
+        tx=effective_session,
+        intel_id=intel_id,
+        archived_at=clock.now(),
+        activity_description=f"Market intelligence #{intel_id} archived: {reason}",
+    )
 
     if not record:
         return {"status": "not_found", "id": intel_id, "message": f"Intelligence #{intel_id} not found."}
-
-    record.is_active = False
-    record.consumed_at = clock.now()
-    effective_session.add(
-        ActivityLog(
-            category="trading",
-            description=f"Market intelligence #{intel_id} archived: {reason}",
-            actor="tool_executor",
-            timestamp=clock.now(),
-        )
-    )
-    await effective_session.commit()
 
     return {
         "status": "success",
@@ -261,9 +242,7 @@ class SaveMarketIntelligenceHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_save_market_intelligence(args, session=session, executor=executor, **kwargs)
 
 
@@ -275,9 +254,7 @@ class ListActiveIntelligenceHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_list_active_intelligence(args, session=session, executor=executor, **kwargs)
 
 
@@ -287,14 +264,12 @@ class ArchiveMarketIntelligenceHandler(ToolHandler):
     category = "GENERAL"
     parallel_safe = False
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_archive_market_intelligence(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_active_negative_constraints(
-    tool_input: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    tool_input: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Retrieve currently active negative reasoning constraints (DO NOT rules) formulated to prevent repeating past trading failures."""
     effective_session = session or getattr(executor, "session", None)
@@ -344,14 +319,12 @@ class GetActiveNegativeConstraintsHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_active_negative_constraints(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_playbook_reference(
-    tool_input: dict, session: Optional[AsyncSession] = None, executor: Optional[Any] = None, **kwargs
+    tool_input: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Retrieve Level-2 progressive playbook reference for a topic (W10)."""
     topic = str(tool_input.get("topic") or "").strip()
@@ -377,7 +350,5 @@ class GetPlaybookReferenceHandler(ToolHandler):
     category = "ANALYSIS"
     parallel_safe = True
 
-    async def execute(
-        self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs
-    ) -> Any:
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_playbook_reference(args, session=session, executor=executor, **kwargs)

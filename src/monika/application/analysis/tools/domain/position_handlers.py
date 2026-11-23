@@ -3,10 +3,22 @@
 import logging
 from typing import Any, Dict, Optional
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
+from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
 logger = logging.getLogger("TradingAgent.PositionHandlers")
+
+
+def _store() -> ToolTradeIntelStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
+
+
+def _runtime() -> ToolTradeIntelRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
 
 class PositionToolHandlers:
@@ -15,12 +27,10 @@ class PositionToolHandlers:
     def __init__(self, settings: Optional[dict] = None):
         self.settings = settings or {}
 
-    async def get_open_positions(self, session: Optional[AsyncSession] = None, **kwargs) -> Any:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
+    async def get_open_positions(self, session: Optional[Any] = None, **kwargs) -> Any:
         positions = []
         try:
-            client = get_mt5_client(self.settings)
+            client: Any = _runtime().get_broker_client(self.settings)
             if client:
                 positions = await client.get_open_positions()
         except Exception as e:
@@ -29,9 +39,7 @@ class PositionToolHandlers:
 
         if not positions and session:
             try:
-                from monika.infrastructure.database.models import PaperTradeRecord, Position
-
-                db_pos = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+                db_pos: list[Any] = await _store().list_open_positions(tx=session)
                 if db_pos:
                     positions = [
                         getattr(p, "to_dict")()
@@ -50,11 +58,7 @@ class PositionToolHandlers:
                         for p in db_pos
                     ]
                 else:
-                    paper_pos = (
-                        (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
-                        .scalars()
-                        .all()
-                    )
+                    paper_pos: list[Any] = await _store().list_open_paper_trades(tx=session)
                     if paper_pos:
                         positions = [
                             {
@@ -82,7 +86,7 @@ class PositionToolHandlers:
                 cur_p = p.get("price_current")
                 if not cur_p:
                     try:
-                        client = get_mt5_client(self.settings)
+                        client = _runtime().get_broker_client(self.settings)
                         if client:
                             price_info = await client.get_current_price(sym)
                             if price_info:
@@ -96,18 +100,7 @@ class PositionToolHandlers:
 
                 if not cur_p and session:
                     try:
-                        from monika.infrastructure.database.models import PriceOHLCV
-
-                        last_bar = (
-                            await session.execute(
-                                select(PriceOHLCV)
-                                .where(PriceOHLCV.symbol == sym)
-                                .order_by(PriceOHLCV.timestamp.desc())
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
-                        if last_bar:
-                            cur_p = float(last_bar.close)
+                        cur_p = await _store().get_latest_price_close(tx=session, symbol=sym)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -143,14 +136,10 @@ class PositionToolHandlers:
 
         return positions
 
-    async def get_pending_orders(
-        self, symbol: Optional[str] = None, session: Optional[AsyncSession] = None, **kwargs
-    ) -> Any:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
+    async def get_pending_orders(self, symbol: Optional[str] = None, session: Optional[Any] = None, **kwargs) -> Any:
         orders = []
         try:
-            client = get_mt5_client(self.settings)
+            client: Any = _runtime().get_broker_client(self.settings)
             if client:
                 orders = await client.get_orders(symbol=symbol)
         except Exception as e:
@@ -158,12 +147,10 @@ class PositionToolHandlers:
             orders = []
         return orders
 
-    async def get_account_info(self, session: Optional[AsyncSession] = None, **kwargs) -> Optional[Dict[str, Any]]:
-        from monika.infrastructure.brokers.mt5.client import get_mt5_client
-
+    async def get_account_info(self, session: Optional[Any] = None, **kwargs) -> Optional[Dict[str, Any]]:
         info = None
         try:
-            client = get_mt5_client()
+            client: Any = _runtime().get_broker_client()
             if client:
                 info = await client.get_account_info()
         except Exception as e:
@@ -180,21 +167,11 @@ class PositionToolHandlers:
 
         if session:
             try:
-                from monika.infrastructure.database.models import PaperTradeRecord
-
-                closed_pct = (
-                    await session.execute(
-                        select(func.sum(PaperTradeRecord.pnl_pct)).where(PaperTradeRecord.status == "closed")
-                    )
-                ).scalar_one_or_none()
+                closed_pct = await _store().get_closed_paper_pnl_pct_sum(tx=session)
                 if closed_pct is not None:
                     cur_balance = round(init_balance * (1.0 + float(closed_pct) / 100.0), 2)
 
-                open_trades = (
-                    (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
-                    .scalars()
-                    .all()
-                )
+                open_trades: list[Any] = await _store().list_open_paper_trades(tx=session)
                 floating_pnl = 0.0
                 for ot in open_trades:
                     val_usd = getattr(ot, "pnl_usd", None)
@@ -220,7 +197,7 @@ class PositionToolHandlers:
             "status": "active_simulation",
         }
 
-    async def get_risk_state(self, session: Optional[AsyncSession] = None, **kwargs) -> Dict[str, Any]:
+    async def get_risk_state(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.domain.risk.risk_gate import get_current_risk_state
 
         return await get_current_risk_state(session=session)
