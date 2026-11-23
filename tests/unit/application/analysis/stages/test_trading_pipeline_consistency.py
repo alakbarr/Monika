@@ -388,8 +388,8 @@ async def test_handle_billing_fallback_recompiles_prompt_for_compact_fallback_cl
     }
 
     with patch(
-        "monika.application.analysis.stages.per_asset.runner_mixins.single_asset_helpers._get_create_client",
-        return_value=MagicMock(return_value=fallback_client),
+        "monika.application.analysis.stages.per_asset.runner.create_client",
+        return_value=fallback_client,
     ):
         res = await handle_billing_fallback(
             runner=runner,

@@ -1,86 +1,131 @@
-from tests.conftest import create_mock_async_session
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
-from monika.infrastructure.database.db import init_db, get_db, get_session, close_db
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+import monika.infrastructure.database.db as db_mod
+from monika.infrastructure.database.db import close_db, get_db, get_session, init_db, shrink_sqlite_memory
+from monika.infrastructure.database.models import Base, SystemConfig
+
+
+class _PostgresStubEngine:
+    """Non-SQLite engine stub verifying shrink_sqlite_memory stays a no-op."""
+
+    url = "postgresql+asyncpg://user:pass@localhost/monika"
+
+    def __init__(self) -> None:
+        self.connect_calls = 0
+
+    def connect(self):
+        self.connect_calls += 1
+        raise AssertionError("connect must not be called for non-sqlite engines")
 
 
 class TestDB:
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.database.db.engine")
-    @patch("monika.infrastructure.database.db.Base")
-    async def test_init_db_success(self, mock_base, mock_engine):
-        mock_conn = AsyncMock()
-        mock_ctx = AsyncMock()
-        mock_ctx.__aenter__.return_value = mock_conn
-        mock_engine.begin.return_value = mock_ctx
-
-        await init_db()
-
-        mock_engine.begin.assert_called_once()
-        mock_conn.run_sync.assert_awaited_once_with(mock_base.metadata.create_all)
-
-    @pytest.mark.asyncio
-    @patch("monika.infrastructure.database.db.engine")
-    async def test_init_db_error(self, mock_engine):
-        mock_ctx = AsyncMock()
-        mock_ctx.__aenter__.side_effect = Exception("DB Init Error")
-        mock_engine.begin.return_value = mock_ctx
-
-        with pytest.raises(Exception, match="DB Init Error"):
+    async def test_init_db_success(self, tmp_path: Path, monkeypatch):
+        db_file = tmp_path / "init_ok.db"
+        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file.as_posix()}")
+        await close_db()
+        try:
             await init_db()
+            eng = db_mod.get_engine()
+            async with eng.connect() as conn:
+                rows = await conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))
+                tables = {row[0] for row in rows.fetchall()}
+            assert "system_config" in tables
+            assert "asset_analysis" in tables
+        finally:
+            await close_db()
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    async def test_get_db(self, mock_sessionmaker):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_ctx = AsyncMock()
-        mock_ctx.__aenter__.return_value = mock_session
-        mock_sessionmaker.return_value = mock_ctx
-
-        gen = get_db()
-        session = await anext(gen)
-
-        assert session is mock_session
-
-        with pytest.raises(StopAsyncIteration):
-            await anext(gen)
+    async def test_init_db_error(self, tmp_path: Path, monkeypatch):
+        bad_db = tmp_path / "missing_dir" / "nested" / "bad.db"
+        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{bad_db.as_posix()}")
+        await close_db()
+        try:
+            with pytest.raises(OperationalError):
+                await init_db()
+        finally:
+            await close_db()
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    async def test_get_session_success(self, mock_sessionmaker):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_ctx = AsyncMock()
-        mock_ctx.__aenter__.return_value = mock_session
-        mock_sessionmaker.return_value = mock_ctx
+    async def test_get_db(self, tmp_path: Path, monkeypatch):
+        engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'get_db.db').as_posix()}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sm = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr(db_mod, "AsyncSessionLocal", sm)
 
-        async with get_session() as session:
-            assert session is mock_session
+        try:
+            gen = get_db()
+            session = await anext(gen)
+            assert isinstance(session, AsyncSession)
+            val = (await session.execute(text("SELECT 1"))).scalar()
+            assert val == 1
 
-    @pytest.mark.asyncio
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    async def test_get_session_error(self, mock_sessionmaker):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_ctx = AsyncMock()
-        mock_ctx.__aenter__.return_value = mock_session
-        mock_sessionmaker.return_value = mock_ctx
-
-        with pytest.raises(Exception, match="Test Error"):
-            async with get_session() as session:
-                raise Exception("Test Error")
-
-        mock_session.rollback.assert_awaited_once()
+            with pytest.raises(StopAsyncIteration):
+                await anext(gen)
+        finally:
+            await engine.dispose()
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.database.db.engine")
-    async def test_close_db(self, mock_engine):
-        mock_engine.dispose = AsyncMock()
+    async def test_get_session_success(self, tmp_path: Path, monkeypatch):
+        engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'session_ok.db').as_posix()}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sm = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr(db_mod, "AsyncSessionLocal", sm)
+
+        try:
+            async with get_session(read_only=False) as session:
+                session.add(SystemConfig(key="db_test_key", value="saved_val"))
+                await session.commit()
+
+            async with get_session() as read_session:
+                row = (
+                    await read_session.execute(select(SystemConfig).where(SystemConfig.key == "db_test_key"))
+                ).scalar_one_or_none()
+                assert row is not None
+                assert row.value == "saved_val"
+        finally:
+            await engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_get_session_error(self, tmp_path: Path, monkeypatch):
+        engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'session_err.db').as_posix()}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sm = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr(db_mod, "AsyncSessionLocal", sm)
+
+        try:
+            with pytest.raises(RuntimeError, match="Test Error"):
+                async with get_session(read_only=False) as session:
+                    session.add(SystemConfig(key="rolled_back_key", value="should_not_persist"))
+                    await session.flush()
+                    raise RuntimeError("Test Error")
+
+            async with get_session() as verify_session:
+                row = (
+                    await verify_session.execute(select(SystemConfig).where(SystemConfig.key == "rolled_back_key"))
+                ).scalar_one_or_none()
+                assert row is None
+        finally:
+            await engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_close_db(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{(tmp_path / 'close.db').as_posix()}")
+        await close_db()
+        eng = db_mod.get_engine()
+        assert db_mod.engine is eng
 
         await close_db()
-
-        mock_engine.dispose.assert_awaited_once()
+        assert db_mod.engine is None
 
     @pytest.mark.asyncio
     async def test_async_session_local_proxy_callable(self):
@@ -90,33 +135,35 @@ class TestDB:
         assert bool(AsyncSessionLocal) is True
 
     @pytest.mark.asyncio
-    async def test_async_session_local_remains_callable_after_close_db(self):
-        from monika.infrastructure.database.db import AsyncSessionLocal, close_db
-
-        with patch("monika.infrastructure.database.db.engine") as mock_engine:
-            mock_engine.dispose = AsyncMock()
-            await close_db()
-            assert callable(AsyncSessionLocal)
-            assert AsyncSessionLocal is not None
-
-    @pytest.mark.asyncio
-    async def test_async_session_local_proxy_forwards_to_mock(self):
+    async def test_async_session_local_remains_callable_after_close_db(self, tmp_path: Path, monkeypatch):
         from monika.infrastructure.database.db import AsyncSessionLocal
 
-        with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_sessionmaker:
-            mock_session = create_mock_async_session()
-            mock_ctx = AsyncMock()
-            mock_ctx.__aenter__.return_value = mock_session
-            mock_sessionmaker.return_value = mock_ctx
+        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{(tmp_path / 'proxy_close.db').as_posix()}")
+        await close_db()
+        _ = db_mod.get_engine()
+        await close_db()
+        assert callable(AsyncSessionLocal)
+        assert AsyncSessionLocal is not None
 
-            async with AsyncSessionLocal() as session:
-                assert session is mock_session
+    @pytest.mark.asyncio
+    async def test_async_session_local_proxy_forwards_to_real_sessionmaker(self, tmp_path: Path, monkeypatch):
+        engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'proxy_fwd.db').as_posix()}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sm = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr(db_mod, "AsyncSessionLocal", sm)
+
+        try:
+            async with db_mod.AsyncSessionLocal() as session:
+                val = (await session.execute(text("SELECT 1"))).scalar()
+                assert val == 1
+        finally:
+            await engine.dispose()
 
     @pytest.mark.asyncio
     async def test_init_db_alembic_preserves_existing_loggers(self):
         import logging
         import runpy
-        from pathlib import Path
         from alembic.config import Config
 
         startup_logger = logging.getLogger("TradingAgent.StartupChecks")
@@ -157,23 +204,21 @@ class TestDB:
             agent_root.removeHandler(dummy_handler)
 
     @pytest.mark.asyncio
-    async def test_shrink_sqlite_memory(self):
-        from monika.infrastructure.database.db import shrink_sqlite_memory
-
-        mock_engine = MagicMock()
-        mock_engine.url = "sqlite+aiosqlite:///monika.db"
-        mock_conn = AsyncMock()
-        mock_engine.connect.return_value.__aenter__ = AsyncMock(return_value=mock_conn)
-        mock_engine.connect.return_value.__aexit__ = AsyncMock(return_value=None)
-
-        await shrink_sqlite_memory(target_engine=mock_engine)
-        mock_conn.exec_driver_sql.assert_awaited_once_with("PRAGMA shrink_memory;")
+    async def test_shrink_sqlite_memory(self, tmp_path: Path):
+        engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'shrink.db').as_posix()}")
+        try:
+            async with engine.begin() as conn:
+                await conn.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+                await conn.exec_driver_sql("INSERT INTO t (x) VALUES (1)")
+            await shrink_sqlite_memory(target_engine=engine)
+            async with engine.connect() as conn:
+                val = (await conn.execute(text("SELECT x FROM t"))).scalar()
+                assert val == 1
+        finally:
+            await engine.dispose()
 
     @pytest.mark.asyncio
     async def test_shrink_sqlite_memory_noop_on_postgres(self):
-        from monika.infrastructure.database.db import shrink_sqlite_memory
-
-        mock_engine = MagicMock()
-        mock_engine.url = "postgresql+asyncpg://user:pass@localhost/monika"
-        await shrink_sqlite_memory(target_engine=mock_engine)
-        mock_engine.connect.assert_not_called()
+        stub_engine = _PostgresStubEngine()
+        await shrink_sqlite_memory(target_engine=stub_engine)
+        assert stub_engine.connect_calls == 0

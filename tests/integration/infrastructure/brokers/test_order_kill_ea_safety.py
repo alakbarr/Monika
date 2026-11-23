@@ -87,13 +87,22 @@ def test_self_healing_snap_volume_fails_closed_below_min_lot():
 
 
 def test_rust_bridge_fails_closed_without_python_fallback_on_c_error():
+    from monika.core.native import _ffi_loader
+
     fake_lib = MagicMock()
     fake_lib.monika_risk_calculate_lots_f64 = MagicMock(return_value=-1)
     fake_lib.monika_risk_validate_sl_tp_f64 = MagicMock(return_value=-2)
 
-    with patch.object(rust_bridge, "_load_library", return_value=fake_lib):
+    prev_init = _ffi_loader._LIB_INITIALIZED
+    prev_inst = _ffi_loader._LIB_INSTANCE
+    try:
+        _ffi_loader._LIB_INITIALIZED = True
+        _ffi_loader._LIB_INSTANCE = fake_lib
         lots = rust_bridge.risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, 0.01, 0.01, 5.0)
         sl_tp = rust_bridge.risk_validate_sl_tp_f64(1, 1.1000, 1.0950, 1.1100, 0.0001)
+    finally:
+        _ffi_loader._LIB_INITIALIZED = prev_init
+        _ffi_loader._LIB_INSTANCE = prev_inst
 
     assert lots is None
     assert sl_tp is None
@@ -115,15 +124,13 @@ def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(tmp_path: Pa
     # 1. Unbound executor -> 503, but ESTOP and kill_switch.flag are STILL latched!
     deps: dict[str, object] = {"execution_service": None, "position_guardian": None}
 
-    mock_session = MagicMock()
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
-    mock_session.commit = AsyncMock()
+    from monika.infrastructure.database.models import SystemConfig
+    from tests.conftest import create_mock_async_session
 
-    mock_cfg_repo = MagicMock()
-    mock_cfg_repo.set_kill_switch = AsyncMock()
-    mock_act_repo = MagicMock()
-    mock_act_repo.log_activity = AsyncMock()
+    mock_session = create_mock_async_session()
+    mock_session.get_bind.return_value.dialect.name = "mock"
+    added_rows: list[object] = []
+    mock_session.add = MagicMock(side_effect=added_rows.append)
 
     with (
         patch(
@@ -132,14 +139,6 @@ def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(tmp_path: Pa
         ),
         patch("monika.core.paths.DATA_DIR", tmp_path),
         patch("monika.infrastructure.database.db.AsyncSessionLocal", return_value=mock_session),
-        patch(
-            "monika.infrastructure.database.repositories.SystemConfigRepository",
-            return_value=mock_cfg_repo,
-        ),
-        patch(
-            "monika.infrastructure.database.repositories.ActivityLogRepository",
-            return_value=mock_act_repo,
-        ),
         patch(
             "monika.interfaces.dashboard.routes.trading_endpoints.actions.broadcast_live_event",
             new_callable=AsyncMock,
@@ -150,7 +149,9 @@ def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(tmp_path: Pa
         assert resp.status_code == 503
         assert is_estop_active() is True
         assert (tmp_path / "kill_switch.flag").exists()
-        mock_cfg_repo.set_kill_switch.assert_awaited_once_with(True)
+        assert any(
+            isinstance(row, SystemConfig) and row.key == "kill_switch" and row.value == "true" for row in added_rows
+        )
 
         # 2. Slow/hanging broker timeout -> 504 with ESTOP + flag already latched
         disarm_estop()
@@ -180,7 +181,10 @@ def test_ea_startup_arming_and_heartbeat_writer_halt(tmp_path: Path):
 
     hb = HeartbeatManager(mt5_common_path=str(tmp_path))
     hb._running = True
-    with patch.object(hb, "_write_heartbeat_sync", side_effect=PermissionError("locked")):
+    with patch(
+        "monika.infrastructure.brokers.ea_bridge.heartbeat_writer.atomic_write_text",
+        side_effect=PermissionError("locked"),
+    ):
         for _ in range(3):
             hb._write_heartbeat()
     assert is_estop_active() is True

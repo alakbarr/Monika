@@ -63,12 +63,20 @@ async def test_margin_monitor_skips_when_flat() -> None:
     # Ensure fresh with no open positions (flat)
     cache.update_snapshot(open_symbols=set())
 
+    class _RecordingBrokerAdapter:
+        def __init__(self) -> None:
+            self.account_info_calls = 0
+
+        async def get_account_info(self) -> dict[str, float]:
+            self.account_info_calls += 1
+            return {"balance": 10000.0, "equity": 10000.0}
+
+    adapter = _RecordingBrokerAdapter()
     agent = MagicMock()
     agent._recovery_complete = None
     agent.shutdown_event = asyncio.Event()
     agent.execution_service = MagicMock()
-    agent.execution_service.broker_adapter = MagicMock()
-    agent.execution_service.broker_adapter.get_account_info = AsyncMock()
+    agent.execution_service.broker_adapter = adapter
 
     task = asyncio.create_task(run_margin_monitor(agent, poll_interval=0.1))
 
@@ -77,4 +85,5 @@ async def test_margin_monitor_skips_when_flat() -> None:
     await task
 
     # Because cache is fresh and flat, broker_adapter.get_account_info should NEVER have been called!
-    agent.execution_service.broker_adapter.get_account_info.assert_not_called()
+    assert task.done() is True
+    assert adapter.account_info_calls == 0

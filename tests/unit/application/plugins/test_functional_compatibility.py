@@ -19,7 +19,7 @@ from monika.application.analysis.prompt.prompt_section_registry import prompt_se
 
 
 @pytest.fixture
-def test_container():
+def plugin_service_container():
     c = ServiceContainer()
     c.register("config", {"trading": {"symbols": ["EURUSD"]}})
     c.register("event_bus", EventBus())
@@ -27,9 +27,9 @@ def test_container():
 
 
 @pytest.mark.asyncio
-async def test_register_functional_pattern(test_container):
+async def test_register_functional_pattern(plugin_service_container):
     """Verify that a standard register(ctx) script entry point executes cleanly."""
-    engine = PluginEngine(container=test_container, event_bus=test_container.get("event_bus"))
+    engine = PluginEngine(container=plugin_service_container, event_bus=plugin_service_container.get("event_bus"))
 
     called_hooks = []
 

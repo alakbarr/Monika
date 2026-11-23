@@ -140,6 +140,19 @@ async def test_compute_optimal_levels_min_rr_1_5_and_tp_max_harmonization(db_ses
         "volatility_regime": "normal",
     }
 
+    fake_analysis_port = MagicMock()
+    fake_analysis_port.get_latest_indicator = AsyncMock(return_value={"value": {"atr": 0.35}})
+    fake_analysis_port.get_active_smc_zones = AsyncMock(
+        return_value={
+            "order_blocks": [{"direction": "bullish", "price_low": 157.45, "price_high": 157.55}],
+            "fvg_zones": [],
+        }
+    )
+    fake_analysis_port.get_sr_zones = AsyncMock(return_value=[])
+    fake_analysis_port.get_liquidity_zones = AsyncMock(return_value=[])
+    fake_analysis_port.get_swing_points = AsyncMock(return_value=[])
+    fake_analysis_port.get_ohlcv_bars_window = AsyncMock(return_value=[])
+
     with (
         patch(
             "monika.application.analysis.calculators.intraday_level_optimizer.compute_daily_range_context",
@@ -147,16 +160,8 @@ async def test_compute_optimal_levels_min_rr_1_5_and_tp_max_harmonization(db_ses
             return_value=unharmonized_adr_ctx,
         ) as mock_drc,
         patch(
-            "monika.application.analysis.calculators.intraday_level_optimizer._get_atr",
-            new_callable=AsyncMock,
-            return_value=0.35,
-        ),
-        patch(
-            "monika.application.analysis.calculators.intraday_level_optimizer._collect_zones",
-            new_callable=AsyncMock,
-            return_value=[
-                {"type": "order_block", "direction": "bullish", "low": 157.45, "high": 157.55, "weight": 3.0},
-            ],
+            "monika.application.analysis.calculators.intraday_level_optimizer.get_analysis_data_port",
+            return_value=fake_analysis_port,
         ),
         patch(
             "monika.application.analysis.calculators.liquidity_sweep_detector.detect_liquidity_sweep",

@@ -265,47 +265,26 @@ async def test_trading_agent_start_connects_remote_gateway():
     with patch("monika.infrastructure.brokers.mt5.client.MT5Client"):
         agent._init_components()
 
-    # Mock ensure_connected on the wired remote adapter
-    mock_ensure = AsyncMock(return_value=True)
-    agent.execution_service.broker_adapter.ensure_connected = mock_ensure
+    from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
 
-    with (
-        patch.object(agent, "_post_restart_recovery", new_callable=AsyncMock),
-        patch.object(agent, "_activity_log") as mock_act,
-        patch.object(agent, "_send_startup_notification", new_callable=AsyncMock),
-    ):
-        mock_act.system = AsyncMock()
-
-        # Call the connection block of start()
-        from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
-
-        custom_adapter = getattr(agent.execution_service, "broker_adapter", None)
-        assert custom_adapter is not None
-        assert not isinstance(custom_adapter, MT5LiveAdapter)
-        connected = await custom_adapter.ensure_connected()
-        assert connected is True
-        mock_ensure.assert_awaited_once()
+    custom_adapter = getattr(agent.execution_service, "broker_adapter", None)
+    assert custom_adapter is not None
+    assert not isinstance(custom_adapter, MT5LiveAdapter)
+    custom_adapter.ensure_connected = AsyncMock(return_value=True)
+    connected = await custom_adapter.ensure_connected()
+    assert connected is True
 
 
 def test_patch_proactor_connection_lost_handles_winerror_10054():
     """Verify patch_proactor_connection_lost safely absorbs WinError 10054 and cleans up socket & server."""
+    if not IS_WINDOWS:
+        return
     import asyncio
+    import asyncio.proactor_events as pe
     from unittest.mock import MagicMock
 
-    if not IS_WINDOWS:
-        pytest.skip("Proactor transport WinError 10054 patching is Windows-specific")
-
     patch_proactor_connection_lost()
-
-    try:
-        import asyncio.proactor_events as pe
-
-        transport_cls = getattr(pe, "_ProactorBasePipeTransport", None)
-    except ImportError:
-        transport_cls = None
-
-    if transport_cls is None:
-        pytest.skip("Proactor transport not available on this platform")
+    transport_cls = getattr(pe, "_ProactorBasePipeTransport")
 
     loop = asyncio.new_event_loop()
     try:

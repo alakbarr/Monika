@@ -253,14 +253,14 @@ class TestMT5Client:
         real_client.ensure_connected = AsyncMock(return_value=True)
         real_client._connected = True
 
-        with patch("monika.infrastructure.brokers.mt5.client._market_book_add", return_value=True):
+        with patch("MetaTrader5.market_book_add", return_value=True):
             assert await real_client.market_book_add("EURUSD") is True
 
         mock_book = [{"type": 2, "price": 1.1000, "volume": 100}]
-        with patch("monika.infrastructure.brokers.mt5.client._market_book_get", return_value=mock_book):
+        with patch("MetaTrader5.market_book_get", return_value=mock_book):
             assert await real_client.market_book_get("EURUSD") == mock_book
 
-        with patch("monika.infrastructure.brokers.mt5.client._market_book_release", return_value=True):
+        with patch("MetaTrader5.market_book_release", return_value=True):
             assert await real_client.market_book_release("EURUSD") is True
 
     @pytest.mark.asyncio
@@ -299,14 +299,17 @@ class TestMT5Client:
     @pytest.mark.asyncio
     async def test_priority_queue_execution_order(self):
         """Verify that Priority 0 (Critical) tasks preempt Priority 10 (Background) in the queue."""
-        import time
+        import threading
         from monika.infrastructure.brokers.mt5.client import PRIORITY_CRITICAL, PRIORITY_BACKGROUND
 
         client = MT5Client()
         execution_order = []
+        started = threading.Event()
+        release = threading.Event()
 
         def slow_initial_task():
-            time.sleep(0.08)
+            started.set()
+            release.wait(timeout=2.0)
             execution_order.append("initial_slow")
             return "initial_done"
 
@@ -318,15 +321,19 @@ class TestMT5Client:
             execution_order.append("critical_order")
             return "crit_done"
 
-        # Start initial task to hold the worker thread
         t1 = asyncio.create_task(client._run(slow_initial_task, priority=PRIORITY_BACKGROUND))
-        await asyncio.sleep(0.01)  # allow t1 to be picked up by the worker
+        try:
+            assert await asyncio.to_thread(started.wait, 2.0)
 
-        # While worker is busy with t1, enqueue background task first, then critical task
-        t_bg = asyncio.create_task(client._run(background_task, priority=PRIORITY_BACKGROUND))
-        t_crit = asyncio.create_task(client._run(critical_order_task, priority=PRIORITY_CRITICAL))
+            # While worker is busy with t1, enqueue background task first, then critical task
+            t_bg = asyncio.create_task(client._run(background_task, priority=PRIORITY_BACKGROUND))
+            t_crit = asyncio.create_task(client._run(critical_order_task, priority=PRIORITY_CRITICAL))
+            await asyncio.sleep(0)
+            release.set()
 
-        await asyncio.gather(t1, t_bg, t_crit)
+            await asyncio.gather(t1, t_bg, t_crit)
+        finally:
+            release.set()
 
         # Critical task (Priority 0) must execute before Background task (Priority 10)
         assert execution_order == ["initial_slow", "critical_order", "background_task"]

@@ -7422,7 +7422,7 @@
   - `resolve_regime_weights(original_context: dict, fact_sheet: Optional[Any]) -> dict`: Determine dynamic calibration weights based on market regime, FactSheet classification, and VIX.
   - `compress_debate_trajectory(data: Any, max_text_len: int) -> Any`: Recursively compresses long narrative fields in debate payload while preserving numeric and key thesis fields.
   - `has_degraded_or_parse_error(payload: Any) -> bool`: Return True if a debate participant payload represents a fallback or parse failure.
-  - `async evaluate_debate(client: BaseLLMClient, symbol: str, original_context: dict, ...) -> dict`
+  - `async evaluate_debate(client: BaseLLMClient, symbol: str, original_context: Optional[dict], ...) -> dict`
 
 #### `judge_harness.py` - *Shared two-phase dialectical judge execution helper.*
 - **Path**: [`src/monika/application/analysis/debate/judge_harness.py`](src/monika/application/analysis/debate/judge_harness.py)
@@ -16852,6 +16852,7 @@
   - `class RateLimitError(APIStatusError)`: Raised on rate limits (HTTP 429 / RESOURCE_EXHAUSTED).
     - `__init__(message: str, body: str, retry_after: Optional[float], ...)`
 - **Top-Level Functions**:
+  - `get_default_ssl_context() -> ssl.SSLContext`: Return the shared default SSLContext configured with certifi CA bundle when available.
   - `format_api_error_summary(status: int, body: str, url: str) -> str`: Extracts a clean, single-line error summary from API error response body.
   - `async fetch_with_retry(url: str, method: str, params: Optional[dict], ...) -> Any`: Eksekusi HTTP request dengan retry otomatis & exponential backoff.
 

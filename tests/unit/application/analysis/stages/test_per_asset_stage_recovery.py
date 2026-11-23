@@ -1,92 +1,114 @@
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-import unittest
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch, MagicMock
-from tests.conftest import create_mock_async_session
+from sqlalchemy import select
+
 from monika.application.analysis.stages.per_asset import PerAssetStage
-from monika.infrastructure.database.models import AssetAnalysis, FundamentalBrief
+from monika.infrastructure.database.models import (
+    AssetAnalysis,
+    FundamentalBrief,
+    PriceOHLCV,
+    TechnicalIndicator,
+    VIXData,
+)
 
 
-class TestPerAssetStageRecovery(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self._patchers = [
-            patch("monika.application.analysis.stages.per_asset.runner.get_client_for_task"),
-            patch("monika.application.analysis.stages.per_asset.runner.create_client"),
-            patch("monika.application.analysis.stages.per_asset.specialist_pipeline.get_client_for_task"),
-            patch("monika.infrastructure.providers.llm_factory.get_client_for_task"),
-            patch("monika.infrastructure.providers.llm_factory.create_client"),
+@pytest.fixture
+def stage_settings():
+    return {
+        "trading": {"pairs": ["EURUSD", "BTCUSD"], "risk": {"max_risk_per_trade_pct": 1.0}},
+        "analysis": {"enable_preflight_gate": False},
+        "agent_architecture": {"specialist_decomposition": False},
+        "llm": {
+            "task_roles": {
+                "stage2_per_asset_primary": {"primary": "gemini-3.5-flash"},
+                "stage2_per_asset_secondary": {"primary": "gemini-3.5-flash"},
+                "stage2_session_trigger": {"primary": "gemini-3.5-flash"},
+            }
+        },
+        "data_quality": {"max_brief_age_analysis_hours": 5.0},
+    }
+
+
+@pytest.fixture
+def mock_llm_factory():
+    mock_c = MagicMock()
+    mock_c.model = "mock-model"
+    mock_c.close = AsyncMock()
+    with (
+        patch("monika.application.analysis.stages.per_asset.runner.get_client_for_task", return_value=mock_c),
+        patch("monika.application.analysis.stages.per_asset.runner.create_client", return_value=mock_c),
+        patch(
+            "monika.application.analysis.stages.per_asset.specialist_pipeline.get_client_for_task", return_value=mock_c
+        ),
+        patch("monika.infrastructure.providers.llm_factory.get_client_for_task", return_value=mock_c),
+        patch("monika.infrastructure.providers.llm_factory.create_client", return_value=mock_c),
+    ):
+        yield mock_c
+
+
+async def _seed_stage_prerequisites(db_session, now_utc: datetime) -> None:
+    db_session.add_all(
+        [
+            FundamentalBrief(generated_at=now_utc, structured_json="{}"),
+            PriceOHLCV(
+                symbol="EURUSD",
+                timeframe="H4",
+                timestamp=now_utc - timedelta(minutes=30),
+                open=1.0850,
+                high=1.0870,
+                low=1.0840,
+                close=1.0860,
+                volume=100.0,
+            ),
+            PriceOHLCV(
+                symbol="EURUSD",
+                timeframe="D1",
+                timestamp=now_utc - timedelta(hours=2),
+                open=1.0820,
+                high=1.0880,
+                low=1.0800,
+                close=1.0860,
+                volume=500.0,
+            ),
+            VIXData(date=now_utc - timedelta(hours=1), close=18.0),
+            TechnicalIndicator(
+                symbol="EURUSD",
+                timeframe="D1",
+                indicator_name="RSI_14",
+                timestamp=now_utc - timedelta(hours=1),
+                value_json='{"rsi": 55.0}',
+            ),
+            TechnicalIndicator(
+                symbol="EURUSD",
+                timeframe="H4",
+                indicator_name="ATR_14",
+                timestamp=now_utc - timedelta(hours=1),
+                value_json='{"atr": 0.0020}',
+            ),
         ]
-        self.mock_clients = []
-        mock_c = MagicMock()
-        mock_c.model = "mock-model"
-        mock_c.close = AsyncMock()
-        for p in self._patchers:
-            m = p.start()
-            m.return_value = mock_c
-            self.mock_clients.append(m)
-        self.settings = {
-            "trading": {"pairs": ["EURUSD", "BTCUSD"], "risk": {"max_risk_per_trade_pct": 1.0}},
-            "analysis": {"enable_preflight_gate": False},
-            "llm": {
-                "task_roles": {
-                    "stage2_per_asset_primary": {"primary": "gemini-3.5-flash"},
-                    "stage2_per_asset_secondary": {"primary": "gemini-3.5-flash"},
-                    "stage2_session_trigger": {"primary": "gemini-3.5-flash"},
-                }
-            },
-            "data_quality": {"max_brief_age_analysis_hours": 5.0},
-        }
+    )
+    await db_session.commit()
 
-    def tearDown(self):
-        for p in self._patchers:
-            p.stop()
 
-    def test_user_messages_contain_mandatory_tool_instruction(self):
-        stage = PerAssetStage(self.settings)
+class TestPerAssetStageRecovery:
+    def test_user_messages_contain_mandatory_tool_instruction(self, stage_settings, mock_llm_factory):
+        stage = PerAssetStage(stage_settings)
         msg1 = stage._build_user_message("EURUSD")
-        self.assertIn("CRITICAL MANDATORY REQUIREMENT", msg1)
-        self.assertIn("submit_asset_analysis", msg1)
+        assert "CRITICAL MANDATORY REQUIREMENT" in msg1
+        assert "submit_asset_analysis" in msg1
 
         msg2 = stage._build_trimmed_user_message("EURUSD")
-        self.assertIn("CRITICAL MANDATORY REQUIREMENT", msg2)
-        self.assertIn("submit_asset_analysis", msg2)
+        assert "CRITICAL MANDATORY REQUIREMENT" in msg2
+        assert "submit_asset_analysis" in msg2
 
-    async def test_recovery_tier2_heuristic_text_extraction(self):
-        stage = PerAssetStage(self.settings)
-        mock_session = create_mock_async_session()
+    @pytest.mark.asyncio
+    async def test_recovery_tier2_heuristic_text_extraction(self, db_session, stage_settings, mock_llm_factory):
+        now_utc = datetime.now(timezone.utc)
+        await _seed_stage_prerequisites(db_session, now_utc)
 
-        dummy_brief = FundamentalBrief(id=1, generated_at=datetime.now(timezone.utc), structured_json="{}")
-        saved_analysis = AssetAnalysis(
-            id=12345,
-            symbol="EURUSD",
-            decision="buy",
-            confidence=0.8,
-            rationale="breakout",
-            stop_loss=1.0800,
-            take_profit=1.0950,
-        )
-
-        submitted = False
-
-        def dynamic_execute(stmt, *args, **kwargs):
-            stmt_str = str(stmt)
-            res = MagicMock()
-            if "fundamental_brief" in stmt_str:
-                res.scalar_one_or_none.return_value = dummy_brief
-                res.scalars.return_value.all.return_value = [dummy_brief]
-            elif "asset_analysis" in stmt_str:
-                if submitted:
-                    res.scalar_one_or_none.return_value = saved_analysis
-                else:
-                    res.scalar_one_or_none.return_value = None
-            else:
-                res.scalar_one_or_none.return_value = None
-                res.scalars.return_value.all.return_value = []
-                res.first.return_value = MagicMock(total_trades=0, winning_trades=0)
-            return res
-
-        mock_session.execute.side_effect = dynamic_execute
-
+        stage = PerAssetStage(stage_settings)
         mock_client = MagicMock()
         mock_client.model = "gemini-3.5-flash"
         mock_client.run_agent = AsyncMock(
@@ -101,39 +123,18 @@ class TestPerAssetStageRecovery(unittest.IsolatedAsyncioTestCase):
             }
         )
         mock_client.run_agent_from_messages = AsyncMock(return_value={"success": False})
-
         stage.primary_client = mock_client
-        stage._load_playbook = MagicMock(return_value="Playbook text")
-
-        def on_submit(payload):
-            nonlocal submitted
-            submitted = True
-            return {"status": "recorded", "id": 12345}
 
         with (
             patch(
                 "monika.application.analysis.prefetch.stage2_prefetcher.Stage2DataBundler.fetch_bundle",
                 new_callable=AsyncMock,
-            ) as mock_bundle,
-            patch(
-                "monika.application.analysis.tools.tool_executor.ToolExecutor._tool_submit_asset_analysis",
-                new_callable=AsyncMock,
-                side_effect=on_submit,
-            ) as mock_submit,
-            patch.object(stage, "_check_minimum_data_quality", new_callable=AsyncMock, return_value=(True, "ok")),
-            patch.object(
-                stage, "_check_data_coherence_for_analysis", new_callable=AsyncMock, return_value=(True, "ok")
+                return_value=("A" * 600, {"EURUSD": {}}),
             ),
-            patch.object(stage, "_run_prescreen", new_callable=AsyncMock, return_value=(True, "ok")),
-            patch.object(stage, "_verify_data_currency", new_callable=AsyncMock, return_value=(True, "ok")),
-            patch.object(stage, "_fetch_precomputed_data", new_callable=AsyncMock, return_value=""),
-            patch.object(stage, "_get_specialist_trust_weights", new_callable=AsyncMock, return_value={}),
-            patch.object(stage, "_get_specialist_reliability_cached", new_callable=AsyncMock, return_value={}),
-            patch.object(stage, "_run_second_opinion_check", new_callable=AsyncMock, return_value={"agree": True}),
             patch(
                 "monika.application.analysis.validators.output_verifier.OutputVerifier.verify_and_correct",
                 new_callable=AsyncMock,
-                return_value=({"decision": "buy"}, []),
+                return_value=({"decision": "wait"}, []),
             ),
             patch(
                 "monika.application.analysis.calculators.adaptive_policy.AdaptiveRiskPolicy.get_effective_threshold",
@@ -145,35 +146,25 @@ class TestPerAssetStageRecovery(unittest.IsolatedAsyncioTestCase):
                 new_callable=AsyncMock,
             ),
         ):
-            mock_bundle.return_value = ("A" * 600, {"EURUSD": {}})
+            res = await stage.run_one(db_session, "EURUSD", bypass_prescreen=True)
 
-            res = await stage.run_one(mock_session, "EURUSD")
-            self.assertTrue(res["success"])
-            self.assertEqual(res["decision"], "buy")
-            self.assertEqual(mock_submit.call_count, 1)
+        assert res["success"] is True
+        # Fail-closed safety policy downgrades heuristic directional text to wait
+        assert res["decision"] == "wait"
 
-    async def test_recovery_tier3_deterministic_wait_record(self):
-        stage = PerAssetStage(self.settings)
-        mock_session = create_mock_async_session()
+        saved_rows = (
+            (await db_session.execute(select(AssetAnalysis).where(AssetAnalysis.symbol == "EURUSD"))).scalars().all()
+        )
+        assert len(saved_rows) >= 1
+        assert all(row.decision == "wait" and row.confidence == 0.0 for row in saved_rows)
+        assert any("[HEURISTIC DOWNGRADE]" in (row.rationale or "") for row in saved_rows)
 
-        dummy_brief = FundamentalBrief(id=1, generated_at=datetime.now(timezone.utc), structured_json="{}")
+    @pytest.mark.asyncio
+    async def test_recovery_tier3_deterministic_wait_record(self, db_session, stage_settings, mock_llm_factory):
+        now_utc = datetime.now(timezone.utc)
+        await _seed_stage_prerequisites(db_session, now_utc)
 
-        def dynamic_execute(stmt, *args, **kwargs):
-            stmt_str = str(stmt)
-            res = MagicMock()
-            if "fundamental_brief" in stmt_str:
-                res.scalar_one_or_none.return_value = dummy_brief
-                res.scalars.return_value.all.return_value = [dummy_brief]
-            elif "asset_analysis" in stmt_str:
-                res.scalar_one_or_none.return_value = None
-            else:
-                res.scalar_one_or_none.return_value = None
-                res.scalars.return_value.all.return_value = []
-                res.first.return_value = MagicMock(total_trades=0, winning_trades=0)
-            return res
-
-        mock_session.execute.side_effect = dynamic_execute
-
+        stage = PerAssetStage(stage_settings)
         mock_client = MagicMock()
         mock_client.model = "gemini-3.5-flash"
         mock_client.run_agent = AsyncMock(
@@ -188,24 +179,14 @@ class TestPerAssetStageRecovery(unittest.IsolatedAsyncioTestCase):
             }
         )
         mock_client.run_agent_from_messages = AsyncMock(return_value={"success": False})
-
         stage.primary_client = mock_client
-        stage._load_playbook = MagicMock(return_value="Playbook text")
 
         with (
             patch(
                 "monika.application.analysis.prefetch.stage2_prefetcher.Stage2DataBundler.fetch_bundle",
                 new_callable=AsyncMock,
-            ) as mock_bundle,
-            patch.object(stage, "_check_minimum_data_quality", new_callable=AsyncMock, return_value=(True, "ok")),
-            patch.object(
-                stage, "_check_data_coherence_for_analysis", new_callable=AsyncMock, return_value=(True, "ok")
+                return_value=("A" * 600, {"EURUSD": {}}),
             ),
-            patch.object(stage, "_run_prescreen", new_callable=AsyncMock, return_value=(True, "ok")),
-            patch.object(stage, "_verify_data_currency", new_callable=AsyncMock, return_value=(True, "ok")),
-            patch.object(stage, "_fetch_precomputed_data", new_callable=AsyncMock, return_value=""),
-            patch.object(stage, "_get_specialist_trust_weights", new_callable=AsyncMock, return_value={}),
-            patch.object(stage, "_get_specialist_reliability_cached", new_callable=AsyncMock, return_value={}),
             patch(
                 "monika.application.analysis.calculators.adaptive_policy.AdaptiveRiskPolicy.get_effective_threshold",
                 new_callable=AsyncMock,
@@ -216,16 +197,15 @@ class TestPerAssetStageRecovery(unittest.IsolatedAsyncioTestCase):
                 new_callable=AsyncMock,
             ),
         ):
-            mock_bundle.return_value = ("A" * 600, {"EURUSD": {}})
+            res = await stage.run_one(db_session, "EURUSD", bypass_prescreen=True)
 
-            res = await stage.run_one(mock_session, "EURUSD")
-            self.assertTrue(res["success"])
-            self.assertEqual(res["decision"], "wait")
+        assert res["success"] is True
+        assert res["decision"] == "wait"
 
-            # Verify AssetAnalysis was added to session
-            added_analysis = [
-                call.args[0] for call in mock_session.add.call_args_list if isinstance(call.args[0], AssetAnalysis)
-            ]
-            self.assertEqual(len(added_analysis), 1)
-            self.assertEqual(added_analysis[0].decision, "wait")
-            self.assertEqual(added_analysis[0].confidence, 0.0)
+        saved_rows = (
+            (await db_session.execute(select(AssetAnalysis).where(AssetAnalysis.symbol == "EURUSD"))).scalars().all()
+        )
+        assert len(saved_rows) == 1
+        assert saved_rows[0].decision == "wait"
+        assert saved_rows[0].confidence == 0.0
+        assert "Fallback record" in (saved_rows[0].rationale or "")

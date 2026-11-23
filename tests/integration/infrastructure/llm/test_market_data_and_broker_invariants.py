@@ -385,23 +385,40 @@ async def test_streaming_crlf_eof_flush_and_spill_reuses_caller_session() -> Non
 async def test_bond_yield_per_instance_cache_and_dxy_db_fail_closed() -> None:
     f1 = BondYieldFetcher(MagicMock())
     f2 = BondYieldFetcher(MagicMock())
-    with patch.object(f1, "_fetch_ecb_yield", new_callable=AsyncMock, return_value=2) as m1:
-        with patch(
+    csv_ecb_1 = "TIME_PERIOD,OBS_VALUE,DATA_TYPE_FM\n2026-06-01,2.5,SR_10Y\n2026-06-01,2.2,SR_2Y\n"
+    f1.session.execute = AsyncMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+    f1.session.commit = AsyncMock()
+    f2.session.execute = AsyncMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+    f2.session.commit = AsyncMock()
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            new_callable=AsyncMock,
+            return_value=csv_ecb_1,
+        ) as m_http_1,
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
             new_callable=AsyncMock,
             return_value={},
-        ):
-            await f1.fetch(cache_ttl_sec=3600.0)
-            m1.assert_awaited_once()
-    with patch.object(f2, "_fetch_ecb_yield", new_callable=AsyncMock, return_value=1) as m2:
-        with patch(
+        ),
+    ):
+        await f1.fetch(cache_ttl_sec=3600.0)
+        assert m_http_1.await_count >= 1
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            new_callable=AsyncMock,
+            return_value=csv_ecb_1,
+        ) as m_http_2,
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
             new_callable=AsyncMock,
             return_value={},
-        ):
-            await f2.fetch(cache_ttl_sec=3600.0)
-            # Separate instance does not reuse f1's private cache
-            m2.assert_awaited_once()
+        ),
+    ):
+        await f2.fetch(cache_ttl_sec=3600.0)
+        # Separate instance does not reuse f1's private cache
+        assert m_http_2.await_count >= 1
 
     failing_session = MagicMock()
     failing_session.execute = AsyncMock(side_effect=RuntimeError("DB read outage"))

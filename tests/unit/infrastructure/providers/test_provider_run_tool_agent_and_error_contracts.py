@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import inspect
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from monika.infrastructure.database.models import TokenUsageLog
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
 from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.base.token_flush import TokenFlushWorkerRuntime
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 from monika.infrastructure.providers.claude_agent_provider import ClaudeAgentProvider
 from monika.infrastructure.providers.codex_provider import CodexProvider
@@ -21,6 +24,24 @@ from monika.infrastructure.providers.openai_provider import OpenAIProvider
 from monika.infrastructure.providers.opencode_provider import OpenCodeProvider
 from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
 from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
+
+
+def _make_token_capture_session():
+    saved_logs: list[TokenUsageLog] = []
+    mock_db_sess = MagicMock()
+    mock_db_sess.add = MagicMock(side_effect=saved_logs.append)
+    mock_db_sess.add_all = MagicMock(side_effect=saved_logs.extend)
+
+    async def _noop_commit():
+        return None
+
+    mock_db_sess.commit = _noop_commit
+
+    @asynccontextmanager
+    async def _fake_get_session():
+        yield mock_db_sess
+
+    return saved_logs, _fake_get_session
 
 
 def test_all_providers_run_tool_agent_accepts_kwargs() -> None:
@@ -53,7 +74,7 @@ async def test_openai_run_tool_agent_applies_max_tokens_temperature_and_drops_un
     provider.client = MagicMock()
     captured: dict = {}
 
-    async def _fake_create(kwargs: dict):
+    async def _fake_create(**kwargs):
         captured.update(kwargs)
         resp = MagicMock()
         resp.choices = [MagicMock()]
@@ -62,16 +83,16 @@ async def test_openai_run_tool_agent_applies_max_tokens_temperature_and_drops_un
         resp.usage = None
         return resp
 
-    with patch.object(provider, "_create_chat_completion", side_effect=_fake_create):
-        await provider.run_tool_agent(
-            messages=[{"role": "user", "content": "hi"}],
-            tools=[],
-            system_prompt="sys",
-            max_tokens=1536,
-            temperature=0.15,
-            task_role="coding_agent",
-            stage_name="unit_test",
-        )
+    provider.client.chat.completions.create = AsyncMock(side_effect=_fake_create)
+    await provider.run_tool_agent(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=[],
+        system_prompt="sys",
+        max_tokens=1536,
+        temperature=0.15,
+        task_role="coding_agent",
+        stage_name="unit_test",
+    )
 
     assert captured.get("max_tokens") == 1536
     assert captured.get("temperature") == 0.15
@@ -82,10 +103,14 @@ async def test_openai_run_tool_agent_applies_max_tokens_temperature_and_drops_un
 @pytest.mark.asyncio
 async def test_openrouter_and_groq_run_tool_agent_forward_kwargs() -> None:
     """OpenRouterProvider and GroqProvider forward max_tokens and temperature to chat completions."""
-    or_prov = OpenRouterProvider(model="deepseek/deepseek-chat", api_key="sk-or-test", max_tokens=8192)
+    OpenRouterProvider.reset_cooldowns()
+    OpenRouterProvider._client_pool.clear()
+    GroqProvider._key_cooldowns.clear()
+    GroqProvider._client_pool.clear()
+
     captured_or: dict = {}
 
-    async def _fake_create_or(kwargs: dict):
+    async def _fake_create_or(**kwargs):
         captured_or.update(kwargs)
         resp = MagicMock()
         resp.choices = [MagicMock()]
@@ -94,15 +119,17 @@ async def test_openrouter_and_groq_run_tool_agent_forward_kwargs() -> None:
         resp.usage = None
         return resp
 
+    mock_or_sdk = MagicMock()
+    mock_or_sdk.chat.completions.create = AsyncMock(side_effect=_fake_create_or)
+
     with (
-        patch.object(or_prov, "_get_api_key", return_value="sk-or-test"),
-        patch.object(or_prov, "_get_client_for_key", return_value=MagicMock()),
+        patch("openai.AsyncOpenAI", return_value=mock_or_sdk),
         patch(
-            "monika.infrastructure.providers.openrouter_provider._openrouter_limiter.try_acquire",
+            "monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter.OpenRouterRateLimiter.try_acquire",
             new=AsyncMock(return_value=True),
         ),
-        patch.object(or_prov, "_create_chat_completion", side_effect=_fake_create_or),
     ):
+        or_prov = OpenRouterProvider(model="deepseek/deepseek-chat", api_key="sk-or-test", max_tokens=8192, settings={})
         await or_prov.run_tool_agent(
             messages=[{"role": "user", "content": "hi"}],
             tools=[],
@@ -114,11 +141,9 @@ async def test_openrouter_and_groq_run_tool_agent_forward_kwargs() -> None:
     assert captured_or.get("max_tokens") == 2048
     assert captured_or.get("temperature") == 0.12
 
-    groq_prov = GroqProvider(model="qwen/qwen3.8-27b", api_key="gsk-test", max_tokens=8192, settings={})
-    groq_prov._api_keys = ["gsk-test"]
     captured_groq: dict = {}
 
-    async def _fake_create_groq(kwargs: dict):
+    async def _fake_create_groq(**kwargs):
         captured_groq.update(kwargs)
         resp = MagicMock()
         resp.choices = [MagicMock()]
@@ -127,14 +152,18 @@ async def test_openrouter_and_groq_run_tool_agent_forward_kwargs() -> None:
         resp.usage = None
         return resp
 
+    mock_groq_sdk = MagicMock()
+    mock_groq_sdk.chat.completions.create = AsyncMock(side_effect=_fake_create_groq)
+
     with (
-        patch.object(groq_prov, "_get_api_key", return_value="gsk-test"),
-        patch.object(groq_prov, "_get_client_for_key", return_value=MagicMock()),
+        patch("openai.AsyncOpenAI", return_value=mock_groq_sdk),
         patch(
-            "monika.infrastructure.providers.groq_provider._groq_limiter.try_acquire", new=AsyncMock(return_value=True)
+            "monika.infrastructure.llm.rate_limiting.groq_rate_limiter.GroqRateLimiter.try_acquire",
+            new=AsyncMock(return_value=True),
         ),
-        patch.object(groq_prov, "_create_chat_completion", side_effect=_fake_create_groq),
     ):
+        groq_prov = GroqProvider(model="qwen/qwen3.8-27b", api_key="gsk-test", max_tokens=8192, settings={})
+        groq_prov._api_keys = ["gsk-test"]
         await groq_prov.run_tool_agent(
             messages=[{"role": "user", "content": "hi"}],
             tools=[],
@@ -173,12 +202,13 @@ async def test_anthropic_and_gemini_run_tool_agent_apply_kwargs() -> None:
     assert anth_kwargs.get("temperature") == 0.22
     assert "task_role" not in anth_kwargs
 
-    with patch.dict("os.environ", {"GEMINI_API_KEY": "gem-test"}):
-        gem = GeminiProvider(
-            model="gemini-3.5-flash-lite",
-            max_tokens=16384,
-            settings={"llm": {"providers": {"gemini": {"streaming": {"enabled": False}}}}},
-        )
+    GeminiProvider.clear_cooldowns()
+    gem = GeminiProvider(
+        model="gemini-3.5-flash-lite",
+        max_tokens=16384,
+        free_api_keys=["gem-test"],
+        settings={"llm": {"providers": {"gemini": {"streaming": {"enabled": False}}}}},
+    )
     captured_gem: dict = {}
 
     async def _fake_fetch(*args, **kwargs):
@@ -192,6 +222,8 @@ async def test_anthropic_and_gemini_run_tool_agent_apply_kwargs() -> None:
     mock_session.__aenter__ = AsyncMock(return_value=mock_session)
     mock_session.__aexit__ = AsyncMock(return_value=False)
 
+    _, fake_get_session = _make_token_capture_session()
+    TokenFlushWorkerRuntime.reset()
     with (
         patch("monika.infrastructure.providers.gemini_provider.get_session", return_value=mock_session),
         patch(
@@ -199,6 +231,7 @@ async def test_anthropic_and_gemini_run_tool_agent_apply_kwargs() -> None:
             new=AsyncMock(return_value=True),
         ),
         patch("monika.infrastructure.providers.gemini_provider.fetch_with_retry", side_effect=_fake_fetch),
+        patch("monika.infrastructure.database.db.get_session", fake_get_session),
     ):
         await gem.run_tool_agent(
             messages=[{"role": "user", "content": "hi"}],
@@ -208,6 +241,7 @@ async def test_anthropic_and_gemini_run_tool_agent_apply_kwargs() -> None:
             temperature=0.25,
             thinking_level="none",
         )
+        await TokenFlushWorkerRuntime.flush_and_stop()
 
     gen_cfg = captured_gem.get("generationConfig", {})
     assert gen_cfg.get("maxOutputTokens") == 2048
@@ -228,53 +262,80 @@ async def test_codex_forwards_thinking_level_without_sending_disallowed_params()
             input_tokens=10, output_tokens=5, thinking_tokens=0, cached_tokens=0, finish_reason="stop"
         )
 
+    _, fake_get_session = _make_token_capture_session()
+    TokenFlushWorkerRuntime.reset()
     with (
         patch("monika.infrastructure.providers.codex_provider.execute_responses_request", side_effect=_fake_exec),
-        patch.object(codex, "_save_token_usage", new=AsyncMock()),
+        patch("monika.infrastructure.database.db.get_session", fake_get_session),
     ):
         await codex.generate("ping", thinking_level="low", temperature=0.1, max_tokens=2048)
+        await TokenFlushWorkerRuntime.flush_and_stop()
 
     assert captured_payload.get("reasoning", {}).get("effort") == "low"
     assert "temperature" not in captured_payload
     assert "max_output_tokens" not in captured_payload
 
 
-def test_openrouter_set_thinking_budget_syncs_downward_and_caps_free_tokens() -> None:
+@pytest.mark.asyncio
+async def test_openrouter_set_thinking_budget_syncs_downward_and_caps_free_tokens() -> None:
     """Lowering thinking budget synchronizes reasoning.effort downward and free models never force 65536."""
-    provider = OpenRouterProvider(model="glm-5.2:free", thinking_level="high", api_key="sk-or-test")
-    provider.set_thinking_budget(2048)
-    assert provider.thinking_level == "low"
+    OpenRouterProvider.reset_cooldowns()
+    OpenRouterProvider._client_pool.clear()
+    captured_calls: list[dict] = []
 
-    kwargs_low = {"model": provider.model, "messages": [], "max_tokens": 2048}
-    provider._apply_reasoning_params(kwargs_low)
-    assert kwargs_low["extra_body"]["reasoning"] == {"effort": "low"}
+    async def _fake_create(**kwargs):
+        captured_calls.append(kwargs)
+        resp = MagicMock()
+        resp.choices = [MagicMock()]
+        resp.choices[0].message.content = "ok"
+        resp.choices[0].message.tool_calls = None
+        resp.usage = None
+        return resp
 
-    provider_high = OpenRouterProvider(model="glm-5.2:free", thinking_level="high", api_key="sk-or-test")
-    kwargs_high = {"model": provider_high.model, "messages": [], "max_tokens": 2048}
-    provider_high._apply_reasoning_params(kwargs_high)
-    assert kwargs_high["max_tokens"] <= 32768
-    assert kwargs_high["max_tokens"] != 65536
+    mock_sdk = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(side_effect=_fake_create)
+
+    with (
+        patch("openai.AsyncOpenAI", return_value=mock_sdk),
+        patch(
+            "monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter.OpenRouterRateLimiter.try_acquire",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        provider = OpenRouterProvider(model="glm-5.2:free", thinking_level="high", api_key="sk-or-test", settings={})
+        provider.set_thinking_budget(2048)
+        assert provider.thinking_level == "low"
+        await provider.run_tool_agent(messages=[{"role": "user", "content": "hi"}], tools=[], system_prompt="sys")
+
+        provider_high = OpenRouterProvider(
+            model="glm-5.2:free", thinking_level="high", api_key="sk-or-test", settings={}
+        )
+        await provider_high.run_tool_agent(messages=[{"role": "user", "content": "hi"}], tools=[], system_prompt="sys")
+
+    assert captured_calls[0]["extra_body"]["reasoning"] == {"effort": "low"}
+    assert captured_calls[1]["max_tokens"] <= 32768
+    assert captured_calls[1]["max_tokens"] != 65536
 
 
 @pytest.mark.asyncio
 async def test_openrouter_transient_and_billing_errors_raise_for_failover() -> None:
     """OpenRouterProvider raises typed RateLimitError/APIStatusError on 429/503/402 so FallbackClientWrapper fails over."""
-    provider = OpenRouterProvider(model="z-ai/glm-5.2:free", api_key="sk-or-free-1")
     err_503 = Exception("Error code: 503 - {'error': {'message': 'Service Unavailable', 'code': 503}}")
 
     with patch.dict("os.environ", {"OPENROUTER_API_KEYS": "sk-or-free-1"}, clear=True):
         OpenRouterProvider.reset_cooldowns()
-        provider = OpenRouterProvider(model="z-ai/glm-5.2:free")
+        OpenRouterProvider._client_pool.clear()
         mock_client = MagicMock()
         mock_client.chat.completions.create = AsyncMock(side_effect=err_503)
 
         with (
-            patch.object(provider, "_get_client_for_key", return_value=mock_client),
+            patch("openai.AsyncOpenAI", return_value=mock_client),
             patch(
-                "monika.infrastructure.providers.openrouter_provider._openrouter_limiter.try_acquire",
+                "monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter.OpenRouterRateLimiter.try_acquire",
                 new=AsyncMock(return_value=True),
             ),
         ):
+            provider = OpenRouterProvider(model="z-ai/glm-5.2:free")
             with pytest.raises((RateLimitError, APIStatusError)):
                 await provider.generate("hello")
 
@@ -288,25 +349,32 @@ async def test_openrouter_transient_and_billing_errors_raise_for_failover() -> N
 
 
 @pytest.mark.asyncio
-@patch("monika.infrastructure.providers.gemini_provider.fetch_with_retry")
-@patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter")
-async def test_gemini_max_tokens_does_not_rotate_global_api_key(mock_limiter, mock_fetch) -> None:
+async def test_gemini_max_tokens_does_not_rotate_global_api_key() -> None:
     """finishReason=MAX_TOKENS must never rotate global GeminiProvider._key_index."""
     mock_limiter_instance = AsyncMock()
     mock_limiter_instance.try_acquire.return_value = True
-    mock_limiter.return_value = mock_limiter_instance
 
     resp_truncated = {
         "candidates": [{"content": {"parts": [{"text": "truncated"}]}, "finishReason": "MAX_TOKENS"}],
         "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 128},
     }
-    mock_fetch.return_value = resp_truncated
 
-    with patch.dict("os.environ", {"GEMINI_API_KEYS": "key-a,key-b"}, clear=False):
+    _, fake_get_session = _make_token_capture_session()
+    TokenFlushWorkerRuntime.reset()
+    GeminiProvider.clear_cooldowns()
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEYS": "key-a,key-b"}, clear=False),
+        patch(
+            "monika.infrastructure.providers.gemini_provider.fetch_with_retry",
+            new=AsyncMock(return_value=resp_truncated),
+        ),
+        patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter", return_value=mock_limiter_instance),
+        patch("monika.infrastructure.database.db.get_session", fake_get_session),
+    ):
         GeminiProvider._key_index = 0
         provider = GeminiProvider(model="gemini-3.5-flash-lite", max_tokens=4096, thinking_level="none", settings={})
-        provider._save_token_usage = AsyncMock()
         await provider.run_tool_agent(messages=[{"role": "user", "content": "hi"}], tools=[], system_prompt="sys")
+        await TokenFlushWorkerRuntime.flush_and_stop()
         assert GeminiProvider._key_index == 0
 
 
@@ -345,13 +413,22 @@ async def test_fallback_wrapper_run_tool_agent_forwards_kwargs_to_openai_and_ope
     """FallbackClientWrapper.run_tool_agent forwards max_tokens and temperature to OpenAI and OpenRouter slots."""
     from monika.infrastructure.providers.llm_factory import LLMFactory
 
-    factory = LLMFactory({})
+    OpenRouterProvider.reset_cooldowns()
+    OpenRouterProvider._client_pool.clear()
 
-    openai_slot = OpenAIProvider(model="gpt-4o", api_key="sk-test", max_tokens=8192, temperature=0.7, settings={})
-    openai_slot.client = MagicMock()
+    settings = {
+        "llm": {
+            "providers": {
+                "openai": {"enabled": True, "streaming": {"enabled": False}},
+                "openrouter": {"enabled": True, "streaming": {"enabled": False}},
+            }
+        }
+    }
+    factory = LLMFactory(settings)
+
     captured_openai: dict = {}
 
-    async def _fake_openai_create(kwargs: dict):
+    async def _fake_openai_create(**kwargs):
         captured_openai.update(kwargs)
         resp = MagicMock()
         resp.choices = [MagicMock()]
@@ -360,17 +437,20 @@ async def test_fallback_wrapper_run_tool_agent_forwards_kwargs_to_openai_and_ope
         resp.usage = None
         return resp
 
-    wrapper_openai = FallbackClientWrapper(
-        factory=factory,
-        primary="gpt-4o",
-        fallbacks=[],
-        role_config={"primary": "gpt-4o", "max_tokens": 8192},
-        task_role="coding_agent",
-    )
+    mock_openai_sdk = MagicMock()
+    mock_openai_sdk.chat.completions.create = AsyncMock(side_effect=_fake_openai_create)
+
     with (
-        patch.object(factory, "_create_client_instance", return_value=openai_slot),
-        patch.object(openai_slot, "_create_chat_completion", side_effect=_fake_openai_create),
+        patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test", "OPENROUTER_API_KEY": "sk-or-test"}),
+        patch("openai.AsyncOpenAI", return_value=mock_openai_sdk),
     ):
+        wrapper_openai = FallbackClientWrapper(
+            factory=factory,
+            primary="gpt-4o",
+            fallbacks=[],
+            role_config={"primary": "gpt-4o", "max_tokens": 8192},
+            task_role="coding_agent",
+        )
         await wrapper_openai.run_tool_agent(
             messages=[{"role": "user", "content": "hi"}],
             tools=[],
@@ -382,10 +462,9 @@ async def test_fallback_wrapper_run_tool_agent_forwards_kwargs_to_openai_and_ope
     assert captured_openai.get("max_tokens") == 1536
     assert captured_openai.get("temperature") == 0.15
 
-    or_slot = OpenRouterProvider(model="deepseek/deepseek-chat", api_key="sk-or-test", max_tokens=8192)
     captured_or: dict = {}
 
-    async def _fake_or_create(kwargs: dict):
+    async def _fake_or_create(**kwargs):
         captured_or.update(kwargs)
         resp = MagicMock()
         resp.choices = [MagicMock()]
@@ -394,23 +473,24 @@ async def test_fallback_wrapper_run_tool_agent_forwards_kwargs_to_openai_and_ope
         resp.usage = None
         return resp
 
-    wrapper_or = FallbackClientWrapper(
-        factory=factory,
-        primary="deepseek/deepseek-chat",
-        fallbacks=[],
-        role_config={"primary": "deepseek/deepseek-chat", "max_tokens": 8192},
-        task_role="coding_agent",
-    )
+    mock_or_sdk = MagicMock()
+    mock_or_sdk.chat.completions.create = AsyncMock(side_effect=_fake_or_create)
+
     with (
-        patch.object(factory, "_create_client_instance", return_value=or_slot),
-        patch.object(or_slot, "_get_api_key", return_value="sk-or-test"),
-        patch.object(or_slot, "_get_client_for_key", return_value=MagicMock()),
+        patch.dict("os.environ", {"OPENROUTER_API_KEY": "sk-or-test"}),
+        patch("openai.AsyncOpenAI", return_value=mock_or_sdk),
         patch(
-            "monika.infrastructure.providers.openrouter_provider._openrouter_limiter.try_acquire",
+            "monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter.OpenRouterRateLimiter.try_acquire",
             new=AsyncMock(return_value=True),
         ),
-        patch.object(or_slot, "_create_chat_completion", side_effect=_fake_or_create),
     ):
+        wrapper_or = FallbackClientWrapper(
+            factory=factory,
+            primary="deepseek/deepseek-chat",
+            fallbacks=[],
+            role_config={"primary": "deepseek/deepseek-chat", "max_tokens": 8192},
+            task_role="coding_agent",
+        )
         await wrapper_or.run_tool_agent(
             messages=[{"role": "user", "content": "hi"}],
             tools=[],

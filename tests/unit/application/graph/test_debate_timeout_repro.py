@@ -161,7 +161,7 @@ async def test_investment_judge_safeguard_against_none_bear_dissent():
         symbol="EURUSD",
         original_context=original_context,
         bull_claim=bull_claim,
-        bear_dissent=None,  # type: ignore
+        bear_dissent=None,
     )
     assert res.get("final_decision") == "avoid"
     assert res.get("risk_multiplier") == 0.0

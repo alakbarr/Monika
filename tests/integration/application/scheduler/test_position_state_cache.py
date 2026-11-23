@@ -4,17 +4,13 @@ Unit tests for ActivePositionStateCache and zero-DB tick path optimizations.
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
-import time
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from monika.application.scheduler.position_guardian import PositionGuardian
 from monika.application.scheduler.position_state_cache import (
     ActivePositionStateCache,
-    get_position_state_cache,
     reset_position_state_cache,
 )
 from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
@@ -26,6 +22,16 @@ def cleanup_cache():
     reset_position_state_cache()
     yield
     reset_position_state_cache()
+
+
+class _StubExecutionService:
+    """Boundary stub recording kill_switch invocations."""
+
+    def __init__(self) -> None:
+        self.kill_switch_reasons: list[str] = []
+
+    async def kill_switch(self, reason: str) -> None:
+        self.kill_switch_reasons.append(reason)
 
 
 def test_cache_basic_normalization_and_tracking():
@@ -106,7 +112,7 @@ async def test_cache_ensure_fresh_with_session_factory():
 
 
 @pytest.mark.asyncio
-async def test_trailing_stop_manager_zero_db_sessions_when_flat():
+async def test_trailing_stop_manager_zero_db_sessions_when_flat(monkeypatch):
     cache = ActivePositionStateCache(ttl_seconds=10.0)
     cache.update_snapshot(open_symbols=set())  # Flat: 0 open positions
 
@@ -116,10 +122,13 @@ async def test_trailing_stop_manager_zero_db_sessions_when_flat():
     session_opened = False
 
     @asynccontextmanager
-    async def failing_session():
+    async def failing_session(*args, **kwargs):
         nonlocal session_opened
         session_opened = True
-        yield MagicMock()
+        raise AssertionError("DB session must not be opened when cache shows flat state")
+        yield
+
+    monkeypatch.setattr("monika.application.scheduler.trailing_stop_manager.get_session", failing_session)
 
     # Even with un-throttled ticks, zero DB sessions must be opened
     for _ in range(5):
@@ -132,7 +141,7 @@ async def test_trailing_stop_manager_zero_db_sessions_when_flat():
 
 
 @pytest.mark.asyncio
-async def test_position_guardian_zero_db_sessions_when_flat():
+async def test_position_guardian_zero_db_sessions_when_flat(monkeypatch):
     cache = ActivePositionStateCache(ttl_seconds=10.0)
     cache.update_snapshot(open_symbols=set(), orphan_symbols=set(), kill_switch_active=False)
 
@@ -142,10 +151,13 @@ async def test_position_guardian_zero_db_sessions_when_flat():
     session_opened = False
 
     @asynccontextmanager
-    async def failing_session():
+    async def failing_session(*args, **kwargs):
         nonlocal session_opened
         session_opened = True
-        yield MagicMock()
+        raise AssertionError("DB session must not be opened when cache shows flat state")
+        yield
+
+    monkeypatch.setattr("monika.application.scheduler.position_guardian.get_session", failing_session)
 
     for _ in range(5):
         if hasattr(guardian, "_last_tick_check"):
@@ -161,11 +173,12 @@ async def test_position_guardian_immediate_kill_on_cached_flag():
     cache = ActivePositionStateCache(ttl_seconds=10.0)
     cache.update_snapshot(open_symbols=set(), orphan_symbols=set(), kill_switch_active=True)
 
-    mock_exec = AsyncMock()
+    exec_service = _StubExecutionService()
     settings = {"trading": {"position_guardian": {"enabled": True}}}
-    guardian = PositionGuardian(settings=settings, execution_service=mock_exec, state_cache=cache)
+    guardian = PositionGuardian(settings=settings, execution_service=exec_service, state_cache=cache)
 
     tick = TickPriceEvent(symbol="EURUSD", bid=1.1000, ask=1.1002, last=1.1001)
     await guardian.on_tick(tick)
 
-    mock_exec.kill_switch.assert_awaited_once()
+    assert len(exec_service.kill_switch_reasons) == 1
+    assert "kill switch" in exec_service.kill_switch_reasons[0].lower()

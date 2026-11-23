@@ -38,83 +38,121 @@ def test_resolve_provider(mock_settings):
     assert factory._resolve_provider("gpt-4") == "openai"  # Guess
 
 
-@patch("monika.infrastructure.providers.anthropic_provider.AnthropicProvider")
-def test_create_client_instance_anthropic(mock_anthropic, mock_settings):
-    factory = LLMFactory(mock_settings)
-    client = factory._create_client_instance("claude-sonnet-5", {"max_tokens": 50})
-    assert client is not None
-    mock_anthropic.assert_called_once()
+def test_create_client_instance_anthropic(mock_settings):
+    from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+
+    with (
+        patch.dict("os.environ", {"ANTHROPIC_API_KEY": "sk-ant-test"}),
+        patch("anthropic.AsyncAnthropic"),
+    ):
+        client = create_client("claude-sonnet-5", mock_settings, {"max_tokens": 50})
+    assert isinstance(client, AnthropicProvider)
+    assert client.model == "claude-sonnet-5"
 
 
-@patch("monika.infrastructure.providers.gemini_provider.GeminiProvider")
-def test_create_client_instance_gemini(mock_gemini, mock_settings):
-    factory = LLMFactory(mock_settings)
-    client = factory._create_client_instance("gemini-3.5-flash-lite", {"max_tokens": 50})
-    assert client is not None
-    mock_gemini.assert_called_once()
+def test_create_client_instance_gemini(mock_settings):
+    from monika.infrastructure.providers.gemini_provider import GeminiProvider
+
+    with patch.dict("os.environ", {"GEMINI_API_KEYS": "gem-test"}):
+        client = create_client("gemini-3.5-flash-lite", mock_settings, {"max_tokens": 50})
+    assert isinstance(client, GeminiProvider)
+    assert client.model == "gemini-3.5-flash-lite"
 
 
 @pytest.mark.asyncio
 async def test_fallback_wrapper_success(mock_settings):
     factory = LLMFactory(mock_settings)
+    claude_calls = []
 
-    # Mock the client instance creation to return our mock clients
-    mock_claude = AsyncMock()
-    mock_claude.generate.return_value = "Claude success"
+    class _StubClaude:
+        thinking_level = "none"
 
-    with patch.object(factory, "_create_client_instance", return_value=mock_claude):
+        async def generate(self, prompt, system="", temperature=None, **kwargs):
+            claude_calls.append((prompt, system, temperature))
+            return "Claude success"
+
+    with patch(
+        "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+        return_value=_StubClaude(),
+    ):
         wrapper = FallbackClientWrapper(
             factory, "claude-sonnet-5", ["gemini-3.5-flash-lite"], mock_settings["llm"]["task_roles"]["test_task"]
         )
         result = await wrapper.generate("test")
 
         assert result == "Claude success"
-        mock_claude.generate.assert_called_once_with("test", system="", temperature=None)
+        assert claude_calls == [("test", "", None)]
         assert wrapper.model == "claude-sonnet-5"
 
 
 @pytest.mark.asyncio
 async def test_fallback_wrapper_fallback(mock_settings):
     factory = LLMFactory(mock_settings)
+    calls = []
 
-    mock_claude = AsyncMock()
-    mock_claude.generate.side_effect = Exception("Claude failed")
+    class _FailingClaude:
+        thinking_level = "none"
 
-    mock_gemini = AsyncMock()
-    mock_gemini.generate.return_value = "Gemini success"
+        async def generate(self, *args, **kwargs):
+            calls.append("claude")
+            raise Exception("Claude failed")
 
-    def side_effect(model_name, role_config, **kwargs):
+    class _OkGemini:
+        thinking_level = "none"
+
+        async def generate(self, *args, **kwargs):
+            calls.append("gemini")
+            return "Gemini success"
+
+    def side_effect(*, model_name, **kwargs):
         if model_name == "claude-sonnet-5":
-            return mock_claude
-        return mock_gemini
+            return _FailingClaude()
+        return _OkGemini()
 
-    with patch.object(factory, "_create_client_instance", side_effect=side_effect):
+    with patch(
+        "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+        side_effect=side_effect,
+    ):
         wrapper = FallbackClientWrapper(
             factory, "claude-sonnet-5", ["gemini-3.5-flash-lite"], mock_settings["llm"]["task_roles"]["test_task"]
         )
         result = await wrapper.generate("test")
 
         assert result == "Gemini success"
-        mock_claude.generate.assert_called_once()
-        mock_gemini.generate.assert_called_once()
+        assert calls == ["claude", "gemini"]
         assert wrapper.model == "gemini-3.5-flash-lite"
 
 
 @pytest.mark.asyncio
 async def test_fallback_wrapper_generate_content(mock_settings):
     factory = LLMFactory(mock_settings)
-    mock_claude = AsyncMock()
-    mock_claude.generate_content.return_value = '{"decision": "buy"}'
+    content_calls = []
 
-    with patch.object(factory, "_create_client_instance", return_value=mock_claude):
+    class _StubClaude:
+        thinking_level = "none"
+
+        async def generate_content(self, **kwargs):
+            content_calls.append(kwargs)
+            return '{"decision": "buy"}'
+
+    with patch(
+        "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+        return_value=_StubClaude(),
+    ):
         wrapper = FallbackClientWrapper(
             factory, "claude-sonnet-5", ["gemini-3.5-flash-lite"], mock_settings["llm"]["task_roles"]["test_task"]
         )
         result = await wrapper.generate_content(system_prompt="sys", user_message="msg")
         assert result == '{"decision": "buy"}'
-        mock_claude.generate_content.assert_called_once_with(
-            system_prompt="sys", user_message="msg", response_schema=None, temperature=None
-        )
+        assert content_calls == [
+            {
+                "system_prompt": "sys",
+                "user_message": "msg",
+                "response_schema": None,
+                "temperature": None,
+                "max_tokens": 100,
+            }
+        ]
 
 
 def test_flatten_system_prompt():
@@ -136,6 +174,7 @@ async def test_fallback_wrapper_deepcopy_isolation(mock_settings):
         return {"success": False, "error": "Primary model failed"}
 
     mock_primary = AsyncMock()
+    mock_primary.set_thinking_budget = MagicMock()
     mock_primary.run_agent_from_messages.side_effect = failing_primary
 
     # Fallback client should receive pristine original messages
@@ -146,14 +185,18 @@ async def test_fallback_wrapper_deepcopy_isolation(mock_settings):
         return {"success": True, "final_text": "Fallback succeeded"}
 
     mock_fallback = AsyncMock()
+    mock_fallback.set_thinking_budget = MagicMock()
     mock_fallback.run_agent_from_messages.side_effect = succeeding_fallback
 
-    def side_effect(model_name, role_config, **kwargs):
+    def side_effect(*, model_name, **kwargs):
         if model_name == "claude-sonnet-5":
             return mock_primary
         return mock_fallback
 
-    with patch.object(factory, "_create_client_instance", side_effect=side_effect):
+    with patch(
+        "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+        side_effect=side_effect,
+    ):
         wrapper = FallbackClientWrapper(
             factory, "claude-sonnet-5", ["gemini-3.5-flash-lite"], mock_settings["llm"]["task_roles"]["test_task"]
         )
@@ -268,19 +311,24 @@ async def test_fallback_wrapper_dynamic_thinking_level():
     factory = LLMFactory(settings)
 
     mock_primary = AsyncMock()
+    mock_primary.set_thinking_budget = MagicMock()
     mock_primary.generate.side_effect = Exception("Primary failed")
     mock_primary.thinking_level = "max"
 
     mock_fallback = AsyncMock()
+    mock_fallback.set_thinking_budget = MagicMock()
     mock_fallback.generate.return_value = "Fallback success"
     mock_fallback.thinking_level = "low"
 
-    def side_effect(model_name, role_config, slot_name=None):
+    def side_effect(*, model_name, **kwargs):
         if model_name == "claude-sonnet-5":
             return mock_primary
         return mock_fallback
 
-    with patch.object(factory, "_create_client_instance", side_effect=side_effect):
+    with patch(
+        "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+        side_effect=side_effect,
+    ):
         wrapper = FallbackClientWrapper(
             factory, "claude-sonnet-5", ["gemini-3.5-flash-lite"], settings["llm"]["task_roles"]["granular_task"]
         )
@@ -310,27 +358,37 @@ async def test_fallback_wrapper_activity_log_recorded():
     factory = LLMFactory(settings)
 
     mock_primary = AsyncMock()
+    mock_primary.set_thinking_budget = MagicMock()
     mock_primary.generate.side_effect = Exception("Primary provider authentication failed 401 invalid api key")
 
     mock_fallback = AsyncMock()
+    mock_fallback.set_thinking_budget = MagicMock()
     mock_fallback.generate.return_value = "Fallback recovered"
 
     mock_session = create_mock_async_session()
     added_items = []
+    committed = {"count": 0}
     mock_session.add = MagicMock(side_effect=lambda item: added_items.append(item))
-    mock_session.commit = AsyncMock()
+
+    async def _count_commit():
+        committed["count"] += 1
+
+    mock_session.commit = _count_commit
 
     @asynccontextmanager
     async def mock_get_session():
         yield mock_session
 
-    def side_effect(model_name, role_config, slot_name=None):
+    def side_effect(*, model_name, **kwargs):
         if model_name == "claude-sonnet-5":
             return mock_primary
         return mock_fallback
 
     with (
-        patch.object(factory, "_create_client_instance", side_effect=side_effect),
+        patch(
+            "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+            side_effect=side_effect,
+        ),
         patch("monika.infrastructure.database.db.get_session", mock_get_session),
     ):
         wrapper = FallbackClientWrapper(
@@ -350,7 +408,7 @@ async def test_fallback_wrapper_activity_log_recorded():
         assert log_entry.actor == "llm_factory"
         assert "LLMFallbackAudit" in log_entry.description
         assert "downgraded from primary" in log_entry.description
-        mock_session.commit.assert_awaited_once()
+        assert committed["count"] == 1
 
 
 @pytest.mark.asyncio
@@ -369,9 +427,10 @@ async def test_fallback_wrapper_typesafe_array_schema_skip_audit():
     }
     factory = LLMFactory(settings)
     mock_fb = AsyncMock()
+    mock_fb.set_thinking_budget = MagicMock()
     mock_fb.classify_json.return_value = [{"index": 1, "impact": "HIGH"}]
 
-    def side_effect(model_name, role_config, slot_name=None, task_role=None):
+    def side_effect(*, model_name, **kwargs):
         return mock_fb
 
     mock_session = create_mock_async_session()
@@ -386,7 +445,10 @@ async def test_fallback_wrapper_typesafe_array_schema_skip_audit():
         yield mock_session
 
     with (
-        patch.object(factory, "_create_client_instance", side_effect=side_effect),
+        patch(
+            "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+            side_effect=side_effect,
+        ),
         patch("monika.infrastructure.database.db.get_session", mock_get_session),
         patch("monika.infrastructure.providers.llm_factory.logger") as mock_logger,
     ):
@@ -438,11 +500,22 @@ async def test_run_agent_timeout_not_capped_by_hot_path():
     }
     factory = LLMFactory(settings)
     mock_client = AsyncMock()
+    mock_client.set_thinking_budget = MagicMock()
     mock_client.run_agent.return_value = {"success": True, "final_text": "analysis completed"}
 
+    captured_timeouts = []
+    orig_wait_for = asyncio.wait_for
+
+    async def _recording_wait_for(coro, timeout=None):
+        captured_timeouts.append(timeout)
+        return await orig_wait_for(coro, timeout=timeout)
+
     with (
-        patch.object(factory, "_create_client_instance", return_value=mock_client),
-        patch("asyncio.wait_for", wraps=asyncio.wait_for) as mock_wait_for,
+        patch(
+            "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+            return_value=mock_client,
+        ),
+        patch("asyncio.wait_for", side_effect=_recording_wait_for),
     ):
         wrapper = FallbackClientWrapper(
             factory,
@@ -458,9 +531,8 @@ async def test_run_agent_timeout_not_capped_by_hot_path():
             tools=[],
         )
         assert res["success"] is True
-        # Verify that asyncio.wait_for was called with agent timeout budget (12 * 45 = 540s), not 120s
-        assert mock_wait_for.called
-        timeout_arg = mock_wait_for.call_args[1].get("timeout")
+        assert captured_timeouts
+        timeout_arg = captured_timeouts[0]
         assert timeout_arg >= 300.0
         assert timeout_arg == 540.0
 
@@ -499,20 +571,27 @@ async def test_all_models_cooldown_returns_descriptive_error():
 
 
 def test_get_client_for_task_with_empty_settings_loads_default():
-    # Calling get_client_for_task with {} should resolve via load_settings, not empty dictionary
-    with patch("monika.core.config.settings.load_settings") as mock_load:
-        mock_load.return_value = {
+    load_calls = 0
+
+    def _fake_load_settings():
+        nonlocal load_calls
+        load_calls += 1
+        return {
             "llm": {
                 "default_model": "test-default-model",
                 "default_provider": "gemini",
                 "task_roles": {"trade_reflection": {"primary": "test-reflection-model", "provider": "gemini"}},
             }
         }
-        with patch.object(LLMFactory, "_create_client_instance") as mock_create:
-            mock_create.return_value = MagicMock()
-            client = get_client_for_task("trade_reflection", {})
-            assert client is not None
-            mock_load.assert_called_once()
+
+    with (
+        patch("monika.core.config.settings.load_settings", side_effect=_fake_load_settings),
+        patch.dict("os.environ", {"GEMINI_API_KEYS": "gem-test"}),
+    ):
+        client = get_client_for_task("trade_reflection", {})
+        assert client is not None
+        assert client.model == "test-reflection-model"
+        assert load_calls == 1
 
 
 def test_get_client_for_task_role_alias_resolution():
@@ -525,8 +604,7 @@ def test_get_client_for_task_role_alias_resolution():
         }
     }
     factory = LLMFactory(settings)
-    with patch.object(factory, "_create_client_instance") as mock_create:
-        mock_create.return_value = MagicMock()
+    with patch.dict("os.environ", {"GEMINI_API_KEYS": "gem-test"}):
         # "conservative_risk" should map to alias "risk_gate_conservative"
         client = factory.get_client_for_task("conservative_risk")
         assert client is not None

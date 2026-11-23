@@ -1,16 +1,44 @@
 """Unit tests verifying structural limit orders during squeeze and multi-key price parsing in analysis_submission.py."""
 
+import json
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
-from tests.conftest import create_mock_async_session
+from sqlalchemy import select
+
 from monika.application.analysis.tools.executor import ToolExecutor
-from monika.infrastructure.database.models import PriceOHLCV
+from monika.infrastructure.database.models import AssetAnalysis, PriceOHLCV, TechnicalIndicator
 
 
 @pytest.mark.asyncio
-async def test_submission_allows_structural_limit_during_chop_squeeze():
+async def test_submission_allows_structural_limit_during_chop_squeeze(db_session):
     """Verify that during a Bollinger squeeze/chop block, structural limit orders are allowed without GATE error."""
-    session = create_mock_async_session()
+    now_utc = datetime.now(timezone.utc)
+    db_session.add(
+        PriceOHLCV(
+            symbol="EURUSD",
+            timeframe="H4",
+            timestamp=now_utc - timedelta(hours=1),
+            open=1.0850,
+            high=1.0865,
+            low=1.0845,
+            close=1.0855,
+            volume=100.0,
+        )
+    )
+    for idx in range(5):
+        db_session.add(
+            TechnicalIndicator(
+                symbol="EURUSD",
+                timeframe="H4",
+                indicator_name="ATR_14",
+                timestamp=now_utc - timedelta(hours=4 * (idx + 1)),
+                value_json='{"atr": 0.0020}',
+            )
+        )
+    await db_session.commit()
+
     settings = {
         "trading": {
             "edge_strategy": {
@@ -24,7 +52,7 @@ async def test_submission_allows_structural_limit_during_chop_squeeze():
         }
     }
 
-    tool = ToolExecutor(session=session, settings=settings, symbol="EURUSD")
+    tool = ToolExecutor(session=db_session, settings=settings, symbol="EURUSD")
     # Satisfy monotonic read-before-act & mandatory calculation guards
     tool.called_tools.add("get_price_history")
     tool.called_tools.add("calculate_position_size")
@@ -34,15 +62,6 @@ async def test_submission_allows_structural_limit_during_chop_squeeze():
         "chop_block": True,
         "reason": "Bollinger squeeze 18th percentile (compression)",
     }
-
-    mock_bar = MagicMock(spec=PriceOHLCV)
-    mock_bar.close = 1.0855
-
-    # Mock session execute scalar_one_or_none
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = mock_bar
-    mock_result.scalars.return_value.all.return_value = []
-    session.execute = AsyncMock(return_value=mock_result)
 
     inp = {
         "symbol": "EURUSD",
@@ -78,10 +97,6 @@ async def test_submission_allows_structural_limit_during_chop_squeeze():
             "monika.application.analysis.calculators.confluence_calculator.calculate_confluence",
             AsyncMock(return_value={"computed_score": 7}),
         ),
-        patch.object(tool, "_get_dynamic_atr_fallback", AsyncMock(return_value=0.0020)),
-        patch.object(tool, "_cross_validate_priced_in", AsyncMock(return_value=(inp["rationale"], None))),
-        patch.object(tool, "_cross_validate_directional_coherence", AsyncMock(return_value=inp["rationale"])),
-        patch.object(tool, "_validate_ssvp_and_context_drift", AsyncMock(return_value=("snap_1", 0.85))),
     ):
         res = await tool.execute("submit_asset_analysis", inp)
 
@@ -91,9 +106,23 @@ async def test_submission_allows_structural_limit_during_chop_squeeze():
 
 
 @pytest.mark.asyncio
-async def test_submission_allows_wait_decision_during_chop_squeeze():
+async def test_submission_allows_wait_decision_during_chop_squeeze(db_session):
     """Verify that during a Bollinger squeeze/chop block, submitting decision='wait' succeeds without GATE error."""
-    session = create_mock_async_session()
+    now_utc = datetime.now(timezone.utc)
+    db_session.add(
+        PriceOHLCV(
+            symbol="EURUSD",
+            timeframe="H4",
+            timestamp=now_utc - timedelta(hours=1),
+            open=1.0850,
+            high=1.0865,
+            low=1.0845,
+            close=1.0855,
+            volume=100.0,
+        )
+    )
+    await db_session.commit()
+
     settings = {
         "trading": {
             "edge_strategy": {
@@ -107,7 +136,7 @@ async def test_submission_allows_wait_decision_during_chop_squeeze():
         }
     }
 
-    tool = ToolExecutor(session=session, settings=settings, symbol="EURUSD")
+    tool = ToolExecutor(session=db_session, settings=settings, symbol="EURUSD")
     # Satisfy monotonic read-before-act guard (reading price/volatility data)
     tool.called_tools.add("get_price_history")
 
@@ -116,15 +145,6 @@ async def test_submission_allows_wait_decision_during_chop_squeeze():
         "chop_block": True,
         "reason": "Bollinger squeeze 15th percentile (compression)",
     }
-
-    mock_bar = MagicMock(spec=PriceOHLCV)
-    mock_bar.close = 1.0855
-
-    # Mock session execute scalar_one_or_none
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = mock_bar
-    mock_result.scalars.return_value.all.return_value = []
-    session.execute = AsyncMock(return_value=mock_result)
 
     inp = {
         "symbol": "EURUSD",
@@ -140,14 +160,9 @@ async def test_submission_allows_wait_decision_during_chop_squeeze():
     }
 
     mock_chop_fn = AsyncMock(return_value=mock_chop)
-    with (
-        patch(
-            "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
-            mock_chop_fn,
-        ),
-        patch.object(tool, "_cross_validate_priced_in", AsyncMock(return_value=(inp["rationale"], None))),
-        patch.object(tool, "_cross_validate_directional_coherence", AsyncMock(return_value=inp["rationale"])),
-        patch.object(tool, "_validate_ssvp_and_context_drift", AsyncMock(return_value=("snap_1", 0.85))),
+    with patch(
+        "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
+        mock_chop_fn,
     ):
         res = await tool.execute("submit_asset_analysis", inp)
 
@@ -161,12 +176,11 @@ async def test_submission_allows_wait_decision_during_chop_squeeze():
 
 
 @pytest.mark.asyncio
-async def test_submission_cleans_and_bounds_long_playbook_id():
+async def test_submission_cleans_and_bounds_long_playbook_id(db_session):
     """Verify that submit_asset_analysis cleans commentary and bounds long playbook_id/source_strategy_id."""
-    session = create_mock_async_session()
     settings = {"trading": {"risk": {}}}
 
-    tool = ToolExecutor(session=session, settings=settings, symbol="USDJPY")
+    tool = ToolExecutor(session=db_session, settings=settings, symbol="USDJPY")
     tool.called_tools.add("get_price_history")
 
     long_commentary_id = (
@@ -184,27 +198,19 @@ async def test_submission_cleans_and_bounds_long_playbook_id():
         "playbook_id": long_commentary_id,
     }
 
-    added_objects = []
-    session.add = lambda obj: added_objects.append(obj)
-
-    with (
-        patch.object(tool, "_cross_validate_priced_in", AsyncMock(return_value=(inp["rationale"], None))),
-        patch.object(tool, "_cross_validate_directional_coherence", AsyncMock(return_value=inp["rationale"])),
-        patch.object(tool, "_validate_ssvp_and_context_drift", AsyncMock(return_value=("snap_1", 0.85))),
-    ):
-        res = await tool.execute("submit_asset_analysis", inp)
+    res = await tool.execute("submit_asset_analysis", inp)
 
     assert res.get("status") == "saved"
     assert res.get("decision") == "wait"
-    assert len(added_objects) > 0
-    saved_analysis = added_objects[0]
+    saved_analysis = (
+        await db_session.execute(select(AssetAnalysis).where(AssetAnalysis.symbol == "USDJPY"))
+    ).scalar_one()
     assert saved_analysis.source_strategy_id == "usdjpy_jpy_tokyo_ema25_bounce_playbook"
     assert len(saved_analysis.source_strategy_id) <= 50
 
     # Also test none_executed pattern
-    tool2 = ToolExecutor(session=session, settings=settings, symbol="AUDUSD")
+    tool2 = ToolExecutor(session=db_session, settings=settings, symbol="AUDUSD")
     tool2.called_tools.add("get_price_history")
-    added_objects.clear()
 
     inp2 = {
         "symbol": "AUDUSD",
@@ -215,29 +221,25 @@ async def test_submission_cleans_and_bounds_long_playbook_id():
         "rationale": "AUDUSD waiting.",
         "playbook_id": "none_executed__audusd_sydney_fade_bb15_playbook_rejected",
     }
-    with (
-        patch.object(tool2, "_cross_validate_priced_in", AsyncMock(return_value=(inp2["rationale"], None))),
-        patch.object(tool2, "_cross_validate_directional_coherence", AsyncMock(return_value=inp2["rationale"])),
-        patch.object(tool2, "_validate_ssvp_and_context_drift", AsyncMock(return_value=("snap_2", 0.85))),
-    ):
-        res2 = await tool2.execute("submit_asset_analysis", inp2)
+    res2 = await tool2.execute("submit_asset_analysis", inp2)
 
     assert res2.get("status") == "saved"
-    saved_analysis2 = added_objects[0]
+    saved_analysis2 = (
+        await db_session.execute(select(AssetAnalysis).where(AssetAnalysis.symbol == "AUDUSD"))
+    ).scalar_one()
     assert saved_analysis2.source_strategy_id is None
 
 
 @pytest.mark.asyncio
-async def test_submission_prunes_contradictory_and_conflicting_regime_factors():
+async def test_submission_prunes_contradictory_and_conflicting_regime_factors(db_session):
     """Verify that submit_asset_analysis prunes contradictory factors and conflicting regime claims."""
-    session = create_mock_async_session()
     settings = {
         "trading": {
             "edge_strategy": {"macro_bias": {"enabled": False}},
             "risk": {"min_rr_ratio": 1.3, "intraday_range_strategy_enabled": False},
         }
     }
-    tool = ToolExecutor(session=session, settings=settings, symbol="GBPUSD")
+    tool = ToolExecutor(session=db_session, settings=settings, symbol="GBPUSD")
     tool.called_tools.add("get_price_history")
 
     inp = {
@@ -257,20 +259,10 @@ async def test_submission_prunes_contradictory_and_conflicting_regime_factors():
         "rationale": "GBPUSD test pruning.",
     }
 
-    added_objects = []
-    session.add = lambda obj: added_objects.append(obj)
-
-    with (
-        patch.object(tool, "_cross_validate_priced_in", AsyncMock(return_value=(inp["rationale"], None))),
-        patch.object(tool, "_cross_validate_directional_coherence", AsyncMock(return_value=inp["rationale"])),
-        patch.object(tool, "_validate_ssvp_and_context_drift", AsyncMock(return_value=("snap_1", 0.85))),
-    ):
-        res = await tool.execute("submit_asset_analysis", inp)
+    res = await tool.execute("submit_asset_analysis", inp)
 
     assert res.get("status") == "saved"
-    saved = added_objects[0]
-    import json
-
+    saved = (await db_session.execute(select(AssetAnalysis).where(AssetAnalysis.symbol == "GBPUSD"))).scalar_one()
     saved_factors = json.loads(saved.confluence_factors_json)
     # rsi_neutral must be pruned because momentum_expansion is present
     assert "rsi_neutral" not in saved_factors

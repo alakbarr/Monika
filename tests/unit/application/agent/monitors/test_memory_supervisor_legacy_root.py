@@ -71,14 +71,17 @@ def test_memory_supervisor_compaction_registry_integration():
         registry.unregister(target)
 
 
-def test_readonly_replay_cache_compaction_target():
+def test_readonly_replay_cache_compaction_target(monkeypatch):
+    import monika.core.primitives.bounded_lru_cache as lru_mod
+
+    now = [1000.0]
+    monkeypatch.setattr(lru_mod.time, "monotonic", lambda: now[0])
+
     cache = ReadOnlyReplayCache.get_instance()
     cache.put("test_tool", {"arg": 1}, "res1", ttl_seconds=0.01)
     cache.put("test_tool", {"arg": 2}, "res2", ttl_seconds=300.0)
 
-    import time
-
-    time.sleep(0.02)
+    now[0] += 1.0
 
     # Tier 1 should reap expired entries
     freed = cache.compact(tier=1)

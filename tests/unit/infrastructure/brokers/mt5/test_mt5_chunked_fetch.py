@@ -3,10 +3,9 @@
 # ==============================================================================
 
 import asyncio
-from datetime import datetime, timezone, timedelta
-from unittest.mock import AsyncMock, patch
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
-import pandas as pd
 import pytest
 
 from monika.infrastructure.brokers.mt5.client import MT5Client
@@ -36,15 +35,21 @@ async def test_get_ohlcv_small_count_single_call():
     client.is_connected = AsyncMock(return_value=True)
     dummy = _make_dummy_rates(1700000000, 100)
 
-    with patch.object(client, "_run", new_callable=AsyncMock) as mock_run:
-        mock_run.return_value = dummy
-        df = await client.get_ohlcv("EURUSD", "H1", count=100, chunk_size=300)
+    try:
+        with (
+            patch("MetaTrader5.symbol_info", create=True, return_value=MagicMock(visible=True)),
+            patch("MetaTrader5.symbol_select", create=True, return_value=True),
+            patch("MetaTrader5.copy_rates_from_pos", create=True, return_value=dummy) as mock_copy,
+        ):
+            df = await client.get_ohlcv("EURUSD", "H1", count=100, chunk_size=300)
 
-    assert df is not None
-    assert len(df) == 100
-    assert mock_run.call_count == 1
-    assert "close" in df.columns
-    assert "volume" in df.columns
+        assert df is not None
+        assert len(df) == 100
+        assert mock_copy.call_count == 1
+        assert "close" in df.columns
+        assert "volume" in df.columns
+    finally:
+        await client.disconnect()
 
 
 @pytest.mark.asyncio
@@ -56,14 +61,20 @@ async def test_get_ohlcv_large_count_chunked():
     dummy1 = _make_dummy_rates(1700000000, 300)
     dummy2 = _make_dummy_rates(1700000000 + 300 * 3600, 200)
 
-    with patch.object(client, "_run", new_callable=AsyncMock) as mock_run:
-        mock_run.side_effect = [dummy1, dummy2]
-        df = await client.get_ohlcv("EURUSD", "H1", count=500, chunk_size=300)
+    try:
+        with (
+            patch("MetaTrader5.symbol_info", create=True, return_value=MagicMock(visible=True)),
+            patch("MetaTrader5.symbol_select", create=True, return_value=True),
+            patch("MetaTrader5.copy_rates_from_pos", create=True, side_effect=[dummy1, dummy2]) as mock_copy,
+        ):
+            df = await client.get_ohlcv("EURUSD", "H1", count=500, chunk_size=300)
 
-    assert df is not None
-    assert len(df) == 500
-    assert mock_run.call_count == 2
-    assert df.iloc[0]["close"] is not None
+        assert df is not None
+        assert len(df) == 500
+        assert mock_copy.call_count == 2
+        assert df.iloc[0]["close"] is not None
+    finally:
+        await client.disconnect()
 
 
 @pytest.mark.asyncio
@@ -79,10 +90,16 @@ async def test_copy_rates_range_chunked():
     dummy2 = _make_dummy_rates(1700000000 + 50 * 3600, 50)
     dummy3 = _make_dummy_rates(1700000000 + 100 * 3600, 30)
 
-    with patch.object(client, "_run", new_callable=AsyncMock) as mock_run:
-        mock_run.side_effect = [dummy1, dummy2, dummy3]
-        df = await client.copy_rates_range("EURUSD", "H1", d_from, d_to, chunk_days=7)
+    try:
+        with (
+            patch("MetaTrader5.symbol_info", create=True, return_value=MagicMock(visible=True)),
+            patch("MetaTrader5.symbol_select", create=True, return_value=True),
+            patch("MetaTrader5.copy_rates_range", create=True, side_effect=[dummy1, dummy2, dummy3]) as mock_range,
+        ):
+            df = await client.copy_rates_range("EURUSD", "H1", d_from, d_to, chunk_days=7)
 
-    assert df is not None
-    assert len(df) == 130
-    assert mock_run.call_count == 3
+        assert df is not None
+        assert len(df) == 130
+        assert mock_range.call_count == 3
+    finally:
+        await client.disconnect()

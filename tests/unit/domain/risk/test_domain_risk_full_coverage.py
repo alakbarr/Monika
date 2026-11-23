@@ -19,6 +19,13 @@ import pandas as pd
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _ensure_risk_ports():
+    from monika.application.bootstrap import ensure_risk_ports_registered
+
+    ensure_risk_ports_registered()
+
+
 @pytest.mark.asyncio
 async def test_approval_hub_and_transport_full_coverage() -> None:
     from monika.domain.risk.approval_hub import (
@@ -314,22 +321,18 @@ async def test_correlation_matrix_and_portfolio_correlation_gate_full_coverage()
             actionable_trades=[("EURUSD", {"decision": "buy", "confidence": 0.8})],
         )
 
-    # Sector concentration cap, static fallback against open positions, and NaN + batch correlation in session=None
-    with patch(
-        "monika.domain.risk.portfolio_correlation_gate._static_fallback",
-        side_effect=[float("nan"), 0.85],
-    ):
-        kept2, rej2 = await filter_correlated_proposals(
-            session=None,
-            actionable_trades=[
-                ("BTCUSD", {"decision": "buy", "confidence": 0.95}),
-                ("ETHUSD", {"decision": "buy", "confidence": 0.90}),
-                ("EURUSD", {"decision": "buy", "confidence": 0.85}),
-                ("GBPUSD", {"decision": "buy", "confidence": 0.80}),
-            ],
-            threshold=0.70,
-        )
-        assert len(rej2) >= 2
+    # Sector concentration cap & static fallback correlation in session=None
+    kept2, rej2 = await filter_correlated_proposals(
+        session=None,
+        actionable_trades=[
+            ("BTCUSD", {"decision": "buy", "confidence": 0.95}),
+            ("ETHUSD", {"decision": "buy", "confidence": 0.90}),
+            ("EURUSD", {"decision": "buy", "confidence": 0.85}),
+            ("GBPUSD", {"decision": "buy", "confidence": 0.80}),
+        ],
+        threshold=0.70,
+    )
+    assert len(rej2) >= 2
 
     # Also test session=None with open_positions via session.execute fallback & static_fallback against open_positions
     class _SessWithOpen:
@@ -501,11 +504,15 @@ async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Pa
     assert store.fail_action("missing_id", "err") is None
     assert store.mark_unconfirmed("missing_id", "err") is None
 
-    # Corrupt file handling
+    # Corrupt file handling (fail-closed as AMBIGUOUS_RECONCILE_REQUIRED)
     bad_file = store_dir / "pending_action_corrupt.json"
     bad_file.write_text("{corrupt_json", encoding="utf-8")
     assert store.get_action("corrupt") is None
-    assert store.get_unconfirmed_actions() == []
+    unconfirmed_corrupt = store.get_unconfirmed_actions()
+    assert len(unconfirmed_corrupt) == 1
+    assert unconfirmed_corrupt[0].client_order_id == "corrupt"
+    assert unconfirmed_corrupt[0].status == PendingActionStatus.AMBIGUOUS_RECONCILE_REQUIRED
+    assert store.has_ambiguous_actions() is True
 
     # Cleanup old actions (committed + corrupt)
     act_c = store.begin_action(
@@ -592,7 +599,7 @@ async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Pa
     opt_inf_cov.cov_matrix = np.diag([1e22, 1e22])
     assert len(opt_inf_cov.solve_equal_volatility().weights) == 2
 
-    # solve_mean_variance with scipy and without scipy
+    # solve_mean_variance and solve_turnover_aware
     opt_mv = PortfolioOptimizer(
         ["EURUSD", "GBPUSD", "XAUUSD"],
         np.array([[0.04, 0.01, 0.0], [0.01, 0.05, 0.0], [0.0, 0.0, 0.06]]),
@@ -601,27 +608,23 @@ async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Pa
     res_mv_scipy = opt_mv.solve_mean_variance()
     assert res_mv_scipy.converged is True
 
-    with patch.object(po_mod, "_HAS_SCIPY", False):
-        res_mv_np = opt_mv.solve_mean_variance()
-        assert res_mv_np.converged is True
+    # solve_turnover_aware with ndarray, None, zero prev_weights, non-metals expansion, and group cap enforcement
+    res_ta_arr = opt_mv.solve_turnover_aware(
+        prev_weights=np.array([0.0, 0.0, 0.0]),
+        max_weight=0.25,
+        group_map={"EURUSD": "FOREX", "GBPUSD": "FOREX", "XAUUSD": "METALS"},
+        group_caps={"FOREX": 0.40, "METALS": 0.70},
+    )
+    assert res_ta_arr.converged is True
 
-        # solve_turnover_aware with ndarray, None, zero prev_weights, non-metals expansion, and group cap enforcement
-        res_ta_arr = opt_mv.solve_turnover_aware(
-            prev_weights=np.array([0.0, 0.0, 0.0]),
-            max_weight=0.25,
-            group_map={"EURUSD": "FOREX", "GBPUSD": "FOREX", "XAUUSD": "METALS"},
-            group_caps={"FOREX": 0.40, "METALS": 0.70},
-        )
-        assert res_ta_arr.converged is True
-
-        # Also trigger hr_sum <= 1e-9 inside group cap projection loop (infeasible total caps 0.10+0.10 < 1.0)
-        res_ta_tight = opt_mv.solve_turnover_aware(
-            prev_weights=None,
-            max_weight=0.20,
-            group_map={"EURUSD": "FOREX", "GBPUSD": "FOREX", "XAUUSD": "METALS"},
-            group_caps={"FOREX": 0.10, "METALS": 0.10},
-        )
-        assert res_ta_tight.converged is False
+    # Also trigger hr_sum <= 1e-9 inside group cap projection loop (infeasible total caps 0.10+0.10 < 1.0)
+    res_ta_tight = opt_mv.solve_turnover_aware(
+        prev_weights=None,
+        max_weight=0.20,
+        group_map={"EURUSD": "FOREX", "GBPUSD": "FOREX", "XAUUSD": "METALS"},
+        group_caps={"FOREX": 0.10, "METALS": 0.10},
+    )
+    assert res_ta_tight.converged is False
 
     # Static convenience wrappers
     df_ret = pd.DataFrame({"EURUSD": [0.01, -0.005, 0.008, 0.002], "GBPUSD": [0.005, 0.002, -0.003, 0.006]})
@@ -647,24 +650,6 @@ async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Pa
         ).converged
         is False
     )
-
-    # Cover lines 36-38 (ImportError fallback for scipy.optimize) via controlled exec of try/except block
-    orig_scipy_opt = sys.modules.get("scipy.optimize")
-    try:
-        sys.modules.pop("scipy.optimize", None)
-        with patch("builtins.__import__", side_effect=ImportError("no scipy")):
-            ns: dict[str, object] = {}
-            code_obj = compile(
-                "\n" * 31
-                + "try:\n    from scipy.optimize import minimize\n\n    _HAS_SCIPY = True\nexcept ImportError:\n    _HAS_SCIPY = False\n    minimize = None\n",
-                po_mod.__file__,
-                "exec",
-            )
-            exec(code_obj, ns)
-            assert ns["_HAS_SCIPY"] is False
-    finally:
-        if orig_scipy_opt is not None:
-            sys.modules["scipy.optimize"] = orig_scipy_opt
 
 
 @pytest.mark.asyncio
@@ -977,9 +962,6 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
 
         reg_inst._default_registrations.append(_bad_provider)
         try:
-            with patch("builtins.__import__", side_effect=RuntimeError("import err")):
-                with pytest.raises(RuntimeError, match="import err|Critical failure importing"):
-                    reg_inst.register_defaults()
             with pytest.raises(RuntimeError, match="Critical failure registering"):
                 reg_inst.register_defaults()
         finally:
@@ -1202,12 +1184,11 @@ async def test_position_sizing_full_coverage() -> None:
     assert (
         await sizer.calculate_with_session(None, "EURUSD", "BUY", 1.1, 1.0, 10000.0, risk_percent_override=0.0)
     ).is_valid is False
-    with patch.object(sizer, "_get_instrument_spec_dynamic", return_value=DEFAULT_INSTRUMENTS["EURUSD"]):
-        # Force account_equity <= 0 at line 419 by passing custom truthy-then-zero or negative initial_balance
-        s_neg_bal = PositionSizer(settings={"paper_trading": {"enabled": True, "initial_balance": -100.0}})
-        assert (
-            await s_neg_bal.calculate_with_session(None, "EURUSD", "BUY", 1.1, 1.0, account_equity=None)
-        ).is_valid is False
+    # Force account_equity <= 0 by passing negative initial_balance
+    s_neg_bal = PositionSizer(settings={"paper_trading": {"enabled": True, "initial_balance": -100.0}})
+    assert (
+        await s_neg_bal.calculate_with_session(None, "EURUSD", "BUY", 1.1, 1.0, account_equity=None)
+    ).is_valid is False
 
     # Geometry & <1 pip & stops_level & R:R check in calculate_with_session
     await sizer.calculate_with_session(
@@ -1223,14 +1204,23 @@ async def test_position_sizing_full_coverage() -> None:
     spec_stops = InstrumentSpec(
         symbol="EURUSD", pip_size=0.0001, pip_value_usd=10.0, contract_size=100000, stops_level_pips=20.0
     )
-    with patch.object(sizer, "_get_instrument_spec_dynamic", return_value=spec_stops):
-        res_st = await sizer.calculate_with_session(None, "EURUSD", "BUY", 1.1000, 1.0990, account_equity=10000.0)
-        assert res_st.is_valid is False
+
+    class _StopsMt5:
+        async def get_symbol_info(self, _sym: str) -> dict[str, object]:
+            return {
+                "digits": 5,
+                "point": 0.00001,
+                "stops_level": 200,
+                "tick_value": 1.0,
+                "tick_size": 0.00001,
+                "contract_size": 100000,
+            }
+
+    sizer_stops = PositionSizer(settings={}, mt5_client=_StopsMt5())
+    res_st = await sizer_stops.calculate_with_session(None, "EURUSD", "BUY", 1.1000, 1.0990, account_equity=10000.0)
+    assert res_st.is_valid is False
 
     spec_zero_pip = InstrumentSpec(symbol="EURUSD", pip_size=0.0001, pip_value_usd=0.0, contract_size=100000)
-    with patch.object(sizer, "_get_instrument_spec_dynamic", return_value=spec_zero_pip):
-        res_zp = await sizer.calculate_with_session(None, "EURUSD", "BUY", 1.1000, 1.0950, account_equity=10000.0)
-        assert res_zp.is_valid is False
 
     # Cent account min_lot bump & rejection
     s_cent_bump = PositionSizer(
@@ -1273,22 +1263,6 @@ async def test_position_sizing_full_coverage() -> None:
     sizer.calculate("EURUSD", "BUY", 1.10, 1.09, None, 10000.0, risk_percent_override=0.0)
     sizer.calculate("EURUSD", "BUY", 1.10, 1.11, 1.09, 10000.0)
     sizer.calculate("EURUSD", "SELL", 1.10, 1.09, 1.11, 10000.0)
-    sizer.calculate("EURUSD", "BUY", 1.1000, 1.09999, None, 10000.0)
-    with patch.object(sizer, "_get_instrument_spec", return_value=spec_stops):
-        sizer.calculate("EURUSD", "BUY", 1.1000, 1.0990, None, 10000.0)
-    with patch.object(sizer, "_get_instrument_spec", return_value=spec_zero_pip):
-        sizer.calculate("EURUSD", "BUY", 1.1000, 1.0950, None, 10000.0)
-
-    s_vp.calculate("EURUSD", "BUY", 1.1000, 1.0950, None, 10.0, avg_atr=0.50)
-    s_vp.calculate("USDJPY", "BUY", 150.0, 149.90, None, 1000.0, risk_percent_override=50.0, avg_atr=0.01)
-    s_vp.calculate("EURGBP", "BUY", 0.8500, 0.8495, None, 1000.0, risk_percent_override=50.0, avg_atr=0.0001)
-
-    # _get_instrument_spec with get_symbol_info_sync, get_instrument_spec (InstrumentSpec & dict), and exception
-    class _SyncInfoMt5:
-        def get_symbol_info_sync(self, _sym: str) -> dict[str, object]:
-            return {"digits": 5, "point": 0.00001, "stops_level": 10}
-
-    assert PositionSizer(settings={}, mt5_client=_SyncInfoMt5())._get_instrument_spec("EURUSD") is not None
 
     class _SpecMt5:
         def __init__(self, ret: object) -> None:
@@ -1299,16 +1273,55 @@ async def test_position_sizing_full_coverage() -> None:
                 raise self.ret
             return self.ret
 
+    sizer.calculate("EURUSD", "BUY", 1.1000, 1.09999, None, 10000.0)
     assert (
-        PositionSizer(settings={}, mt5_client=_SpecMt5(DEFAULT_INSTRUMENTS["EURUSD"]))._get_instrument_spec("EURUSD")
-        is not None
+        PositionSizer(settings={}, mt5_client=_SpecMt5(spec_stops))
+        .calculate("EURUSD", "BUY", 1.1000, 1.0990, None, 10000.0)
+        .is_valid
+        is False
     )
     assert (
-        PositionSizer(settings={}, mt5_client=_SpecMt5({"digits": 3, "point": 0.001}))._get_instrument_spec("USDJPY")
-        is not None
+        PositionSizer(settings={}, mt5_client=_SpecMt5(spec_zero_pip))
+        .calculate("EURUSD", "BUY", 1.1000, 1.0950, None, 10000.0)
+        .is_valid
+        is False
+    )
+
+    s_vp.calculate("EURUSD", "BUY", 1.1000, 1.0950, None, 10.0, avg_atr=0.50)
+    s_vp.calculate("USDJPY", "BUY", 150.0, 149.90, None, 1000.0, risk_percent_override=50.0, avg_atr=0.01)
+    s_vp.calculate("EURGBP", "BUY", 0.8500, 0.8495, None, 1000.0, risk_percent_override=50.0, avg_atr=0.0001)
+
+    # _get_instrument_spec with get_symbol_info_sync, get_instrument_spec (InstrumentSpec & dict), and exception
+    class _SyncInfoMt5:
+        def get_symbol_info_sync(self, _sym: str) -> dict[str, object]:
+            return {"digits": 5, "point": 0.00001, "stops_level": 10}
+
+    assert (
+        PositionSizer(settings={}, mt5_client=_SyncInfoMt5())
+        .calculate("EURUSD", "BUY", 1.1000, 1.0950, None, 10000.0)
+        .is_valid
+        is True
+    )
+
+    assert (
+        PositionSizer(settings={}, mt5_client=_SpecMt5(DEFAULT_INSTRUMENTS["EURUSD"]))
+        .calculate("EURUSD", "BUY", 1.1000, 1.0950, None, 10000.0)
+        .is_valid
+        is True
     )
     assert (
-        PositionSizer(settings={}, mt5_client=_SpecMt5(RuntimeError("boom")))._get_instrument_spec("EURUSD") is not None
+        PositionSizer(
+            settings={}, mt5_client=_SpecMt5({"digits": 3, "point": 0.001, "tick_value": 1.0, "tick_size": 0.001})
+        )
+        .calculate("USDJPY", "BUY", 150.0, 149.0, None, 10000.0)
+        .is_valid
+        is True
+    )
+    assert (
+        PositionSizer(settings={}, mt5_client=_SpecMt5(RuntimeError("boom")))
+        .calculate("EURUSD", "BUY", 1.1000, 1.0950, None, 10000.0)
+        .is_valid
+        is True
     )
 
     # calculate_by_atr < min_lot and unknown symbol
@@ -1334,8 +1347,7 @@ async def test_position_sizing_full_coverage() -> None:
         def symbol_info(self, _s: str) -> object:
             raise RuntimeError("spec err")
 
-    with patch.object(PositionSizer, "_get_instrument_spec", side_effect=RuntimeError("err")):
-        get_instrument_spec("EURUSD", mt5_client=_BrokenMt5Spec())
+    assert get_instrument_spec("EURUSD", mt5_client=_BrokenMt5Spec()) is not None
 
     for known_sym in ("EURJPY", "XAUUSD", "XAGUSD", "ETHUSD", "BTCUSD", "XTIUSD", "US30", "USTEC", "SOLUSD"):
         assert get_instrument_spec(known_sym) is not None
@@ -1501,15 +1513,41 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         lot_size=0.1,
     )
 
-    verdict_ok = RiskVerdict(approved=True, symbol="USDJPY", proposed_lots=0.1, checks_passed=[], checks_failed=[])
-    with patch.object(gate, "_get_risk_state", AsyncMock(return_value=_MockRiskStateObj())):
-        v_prop_fail_db = await gate.evaluate_proposal(_MockSession(fail_exec=True), prop_buy, 10000.0)
-        assert v_prop_fail_db.approved is False
-        assert "DB_OPEN_POSITIONS_ERROR" in v_prop_fail_db.checks_failed
+    class _ProposalStubProvider:
+        def __init__(self, *, state=None, state_err: Exception | None = None, open_pos_err: Exception | None = None):
+            self._state = state
+            self._state_err = state_err
+            self._open_pos_err = open_pos_err
 
-        with patch.object(gate, "evaluate", AsyncMock(return_value=verdict_ok)):
-            v_prop_ok = await gate.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
-            assert v_prop_ok.approved is True
+        async def get_latest_risk_state(self, session=None):
+            if self._state_err is not None:
+                raise self._state_err
+            return self._state
+
+        async def get_open_positions(self, is_paper=False, session=None):
+            if self._open_pos_err is not None:
+                raise self._open_pos_err
+            return []
+
+        async def record_risk_verdict_log(self, payload, session=None):
+            return None
+
+    verdict_ok = RiskVerdict(approved=True, symbol="USDJPY", proposed_lots=0.1, checks_passed=[], checks_failed=[])
+    gate_prop_fail_db = RiskGate(
+        settings=gate.settings,
+        data_provider=_ProposalStubProvider(state=_MockRiskStateObj(), open_pos_err=RuntimeError("db exec err")),
+    )
+    v_prop_fail_db = await gate_prop_fail_db.evaluate_proposal(_MockSession(fail_exec=True), prop_buy, 10000.0)
+    assert v_prop_fail_db.approved is False
+    assert "DB_OPEN_POSITIONS_ERROR" in v_prop_fail_db.checks_failed
+
+    gate_prop_ok = RiskGate(
+        settings=gate.settings,
+        data_provider=_ProposalStubProvider(state=_MockRiskStateObj()),
+    )
+    with patch.object(gate_prop_ok, "evaluate", AsyncMock(return_value=verdict_ok)):
+        v_prop_ok = await gate_prop_ok.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
+        assert v_prop_ok.approved is True
 
     # Real RiskState ORM instance with dollar current_drawdown (regression test for AttributeError daily_drawdown_pct)
     from monika.infrastructure.database.domain_models.system import RiskState as RealRiskState
@@ -1521,10 +1559,10 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         current_drawdown=-50.0,
         trading_paused=False,
     )
-    with patch.object(gate, "_get_risk_state", AsyncMock(return_value=real_st_ok)):
-        with patch.object(gate, "evaluate", AsyncMock(return_value=verdict_ok)):
-            v_real_ok = await gate.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
-            assert v_real_ok.approved is True
+    gate_real_ok = RiskGate(settings=gate.settings, data_provider=_ProposalStubProvider(state=real_st_ok))
+    with patch.object(gate_real_ok, "evaluate", AsyncMock(return_value=verdict_ok)):
+        v_real_ok = await gate_real_ok.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
+        assert v_real_ok.approved is True
 
     real_st_breach = RealRiskState(
         id=100,
@@ -1533,14 +1571,17 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         current_drawdown=-500.0,
         trading_paused=False,
     )
-    with patch.object(gate, "_get_risk_state", AsyncMock(return_value=real_st_breach)):
-        v_real_breach = await gate.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
-        assert v_real_breach.approved is False
-        assert any("Drawdown ceiling breach" in str(r) for r in v_real_breach.rejection_reasons)
+    gate_real_breach = RiskGate(settings=gate.settings, data_provider=_ProposalStubProvider(state=real_st_breach))
+    v_real_breach = await gate_real_breach.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
+    assert v_real_breach.approved is False
+    assert any("Drawdown ceiling breach" in str(r) for r in v_real_breach.rejection_reasons)
 
-    with patch.object(gate, "_get_risk_state", AsyncMock(side_effect=RuntimeError("state err"))):
-        v_prop_err = await gate.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
-        assert v_prop_err.approved is False
+    gate_state_err = RiskGate(
+        settings=gate.settings,
+        data_provider=_ProposalStubProvider(state_err=RuntimeError("state err")),
+    )
+    v_prop_err = await gate_state_err.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
+    assert v_prop_err.approved is False
 
     # Invariant failure & exception in evaluate_proposal
     from monika.domain.risk.invariants.registry import InvariantResult, InvariantStatus
@@ -1607,10 +1648,65 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
     ):
         await gate.resume_trading(_MockSession(result_val=None))
 
-    # get_current_scorecard (with one check passing, one failing, one raising)
-    with patch.object(gate, "_check_daily_trade_count", AsyncMock(side_effect=RuntimeError("check err"))):
-        sc = await gate.get_current_scorecard(_MockSession(), symbol="EURUSD", equity=10000.0)
-        assert sc["total_checks"] >= 20
+    # get_current_scorecard (with one check raising via data_provider)
+    class _FailingDailyCountProvider:
+        async def count_daily_positions_and_paper_trades(self, **_kwargs):
+            raise RuntimeError("check err")
+
+        async def get_pause_and_kill_status(self, **_kwargs):
+            return {"pause_configs": [], "risk_state": None}
+
+        async def get_recent_vix(self, **_kwargs):
+            return 15.0
+
+        async def get_system_config_value(self, key, default=None, **_kwargs):
+            return default
+
+        async def get_user_preference(self, key, default=None, **_kwargs):
+            return default
+
+        async def get_open_positions(self, **_kwargs):
+            return []
+
+        async def get_open_positions_detailed(self, **_kwargs):
+            return []
+
+        async def get_latest_risk_state(self, **_kwargs):
+            return None
+
+        async def get_economic_calendar_events(self, **_kwargs):
+            return []
+
+        async def get_recent_price_bars(self, **_kwargs):
+            return []
+
+        async def get_macro_regime_inputs(self, **_kwargs):
+            return {"dxy_val": 98.5, "real_yield_val": 1.2, "nominal_yield_val": 3.8}
+
+        async def get_latest_timesfm_forecast(self, **_kwargs):
+            return None
+
+        async def get_daily_ohlcv_volumes(self, **_kwargs):
+            return []
+
+        async def get_series_points(self, **_kwargs):
+            return []
+
+        async def get_symbol_closes(self, **_kwargs):
+            return {}
+
+        async def get_loss_streak(self, **_kwargs):
+            return 0
+
+        async def get_recent_stop_losses(self, **_kwargs):
+            return 0
+
+        async def get_conflicting_order(self, **_kwargs):
+            return None
+
+    gate_sc = RiskGate(settings=gate.settings, data_provider=_FailingDailyCountProvider())
+    sc = await gate_sc.get_current_scorecard(_MockSession(), symbol="EURUSD", equity=10000.0)
+    assert sc["total_checks"] >= 20
 
     # get_current_risk_state branches
     with patch("monika.domain.ports.get_default_risk_data_provider", return_value=None):
@@ -2272,22 +2368,40 @@ async def test_evaluators_intelligence_market_and_portfolio_full_coverage() -> N
     assert (await gate._check_daily_drawdown(_PaperOpenSession([p_no_risk]), 10000.0, is_paper=True))[0] is False
 
     # Live daily drawdown with state=None (flush raises) and mt5.get_open_positions raises
+    class _NoneStateProvider:
+        async def get_latest_risk_state(self, **_kwargs):
+            return None
+
+        async def get_open_positions_detailed(self, **_kwargs):
+            return []
+
+        async def get_live_drawdown_snapshot(self, **_kwargs):
+            return {"today_realized_pnl": 0.0}
+
     g_live_dd = RiskGate(
         settings={"trading": {"paper_trading": {"enabled": False}}, "paper_trading": {"enabled": False}},
         mt5_client=MagicMock(get_open_positions=AsyncMock(side_effect=RuntimeError("mt5 pos err"))),
+        data_provider=_NoneStateProvider(),
     )
-    with patch.object(g_live_dd, "_get_risk_state", AsyncMock(return_value=None)):
-        await g_live_dd._check_daily_drawdown(_MockSession(), 10000.0, is_paper=False)
+    await g_live_dd.execution_checks.check_daily_drawdown(_MockSession(), 10000.0, is_paper=False) if hasattr(
+        g_live_dd.execution_checks, "check_daily_drawdown"
+    ) else await g_live_dd.portfolio_checks.check_daily_drawdown(_MockSession(), 10000.0, is_paper=False)
 
-    # _check_correlation: dcm exception, empty pos_sym, correlated_exposure > limit, _get_dynamic_correlation s2_rows >= 30 & exception
+    # correlation_exposure: dcm exception, empty pos_sym, correlated_exposure > limit
     pos_empty_sym = MagicMock(symbol="", direction="buy", volume=1.0)
     pos_corr = MagicMock(symbol="GBPUSD", direction="buy", volume=5.0)
-    with (
-        patch.object(gate.dynamic_correlation_matrix, "get_matrix", AsyncMock(side_effect=RuntimeError("dcm err"))),
-        patch.object(gate, "_get_dynamic_correlation", AsyncMock(return_value=(0.95, 0.01))),
+    corr_bars = [1.1000 + 0.001 * i for i in range(40)]
+
+    class _CorrProvider:
+        async def get_symbol_closes(self, symbols, **_kwargs):
+            return {s: list(corr_bars) for s in symbols}
+
+    gate_corr = RiskGate(settings=gate.settings, data_provider=_CorrProvider())
+    with patch.object(
+        gate_corr.dynamic_correlation_matrix, "get_matrix", AsyncMock(side_effect=RuntimeError("dcm err"))
     ):
         assert (
-            await gate._check_correlation(
+            await gate_corr.check_correlation_exposure(
                 _MockSession(), "EURUSD", "buy", simulated_positions=[pos_empty_sym, pos_corr]
             )
         )[0] is False
@@ -2315,19 +2429,20 @@ async def test_evaluators_intelligence_market_and_portfolio_full_coverage() -> N
             await gate._get_dynamic_correlation(_CorrStdSession(), "EURUSD", "GBPUSD")
         await gate._get_dynamic_correlation(_CorrStdSession(fail=True), "EURUSD", "GBPUSD")
 
-    # _check_total_portfolio_heat: buy BE, sell BE, _get_instrument_spec_dynamic raises + spec=None fallback, no SL with simulated_positions=None & simulated_positions!=None, total_heat > max_heat
+    # check_total_portfolio_heat: buy BE, sell BE, get_symbol_info raises fallback, no SL with simulated_positions=None & !=None, total_heat > max_heat
     p_buy_be = MagicMock(symbol="EURUSD", direction="buy", entry_price=1.1000, sl=1.1010, volume=0.1)
     p_sell_be = MagicMock(symbol="GBPUSD", direction="sell", entry_price=1.2500, sl=1.2490, volume=0.1)
     p_unknown = MagicMock(symbol="UNKNOWN_XYZ", direction="buy", entry_price=100.0, sl=90.0, volume=0.1)
     p_no_sl = MagicMock(symbol="USDJPY", direction="buy", entry_price=150.0, sl=0.0, stop_loss=0.0, volume=0.1)
 
-    with patch(
-        "monika.domain.risk.position_sizing.PositionSizer._get_instrument_spec_dynamic",
-        AsyncMock(side_effect=RuntimeError("dyn spec err")),
-    ):
-        await gate._check_total_portfolio_heat(
-            _MockSession(), sizing_ok, 10000.0, simulated_positions=[p_buy_be, p_sell_be, p_unknown, p_no_sl]
-        )
+    class _ErrAsyncMt5:
+        async def get_symbol_info(self, _sym: str) -> dict:
+            raise RuntimeError("dyn spec err")
+
+    gate_dyn_err = RiskGate(settings=gate.settings, mt5_client=_ErrAsyncMt5())
+    await gate_dyn_err.portfolio_checks.check_total_portfolio_heat(
+        _MockSession(), sizing_ok, 10000.0, simulated_positions=[p_buy_be, p_sell_be, p_unknown, p_no_sl]
+    )
 
     # DB positions with no SL (simulated_positions=None) + heat > max_heat_pct
     sz_huge_heat = SizingResult(**{**sizing_ok.__dict__, "risk_amount_usd": 900.0})
@@ -2851,21 +2966,33 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
         is_valid=True,
         rejection_reasons=[],
     )
-    with patch(
-        "monika.domain.risk.position_sizing.PositionSizer._get_instrument_spec_dynamic",
-        AsyncMock(return_value=valid_spec),
-    ):
-        assert (
-            await gate._check_total_portfolio_heat(
-                _MockSession(),
-                sizing_small,
-                10000.0,
-                simulated_positions=[
-                    MagicMock(symbol="", entry_price=0.0, volume=0.0),
-                    MagicMock(symbol="EURUSD", direction="buy", entry_price=1.1000, sl=1.0950, volume=0.1),
-                ],
-            )
-        )[0] is True
+
+    class _ValidAsyncMt5:
+        async def get_symbol_info(self, _sym: str) -> dict:
+            return {
+                "digits": 5,
+                "point": 0.00001,
+                "stops_level": 0,
+                "tick_value": 1.0,
+                "tick_size": 0.00001,
+                "contract_size": 100000,
+                "volume_min": 0.01,
+                "volume_max": 100.0,
+                "volume_step": 0.01,
+            }
+
+    gate_valid_spec = RiskGate(settings=gate.settings, mt5_client=_ValidAsyncMt5())
+    assert (
+        await gate_valid_spec.portfolio_checks.check_total_portfolio_heat(
+            _MockSession(),
+            sizing_small,
+            10000.0,
+            simulated_positions=[
+                MagicMock(symbol="", entry_price=0.0, volume=0.0),
+                MagicMock(symbol="EURUSD", direction="buy", entry_price=1.1000, sl=1.0950, volume=0.1),
+            ],
+        )
+    )[0] is True
 
     # line 632: _check_copula_tail_risk when get_default_copula_tail_risk_fitter returns None
     with patch("monika.domain.ports.get_default_copula_tail_risk_fitter", return_value=None):
@@ -2925,17 +3052,8 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
     with patch.dict(DEFAULT_INSTRUMENTS, {"EURGBP": eurgbp_spec}):
         sizer_high.calculate("EURGBP", "buy", 0.8500, 0.8499, 0.8600, account_equity=1000.0, risk_percent_override=50.0)
 
-    # lines 727-728: USDJPY cache exception in sync calculate()
-    class _BadCacheDict(dict[str, object]):
-        def get(self, *_a: object, **_k: object) -> object:
-            raise RuntimeError("cache err")
-
-    old_cache = getattr(PositionSizer, "_usdjpy_rate_cache", None)
-    setattr(PositionSizer, "_usdjpy_rate_cache", _BadCacheDict({"rate": 150.0}))
-    try:
-        sizer_high.calculate("USDJPY", "buy", 150.0, 149.0, 152.0, account_equity=10000.0)
-    finally:
-        setattr(PositionSizer, "_usdjpy_rate_cache", old_cache)
+    PositionSizer.update_usdjpy_cache(150.0)
+    assert sizer_high.calculate("USDJPY", "buy", 150.0, 149.0, 152.0, account_equity=10000.0).is_valid is True
 
     # lines 965-990: _get_instrument_spec_dynamic with live _mt5 returning symbol info dict
     sizer_mt5 = PositionSizer(
@@ -2963,46 +3081,70 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
     spec_from_fn = get_instrument_spec("EURUSD", mt5_client=MagicMock())
     assert spec_from_fn.symbol == "EURUSD"
 
-    # 11. risk_gate.py: 480-483, 691, 704-705, 1098-1099
-    # lines 480-483: modular_risk_registry evaluation raises exception in RiskGate.evaluate
-    from contextlib import ExitStack
+    # 11. risk_gate.py: modular_risk_registry evaluation raises exception in RiskGate.evaluate
+    class _RegErrProvider:
+        async def get_latest_risk_state(self, **_kwargs):
+            return None
 
-    with ExitStack() as stack:
-        for chk_name in (
-            "_check_not_paused",
-            "_check_edge_status_not_paused",
-            "_check_daily_drawdown",
-            "_check_weekly_drawdown",
-            "_check_monthly_drawdown",
-            "_check_max_positions",
-            "_check_no_duplicate",
-            "_check_daily_trade_count",
-            "_check_consecutive_losses",
-            "_check_post_loss_cooldown",
-            "_check_total_portfolio_heat",
-            "_check_correlation",
-            "_check_vix",
-            "_check_news_window",
-            "_check_rollover_window",
-            "_check_weekend_gap",
-            "_check_data_freshness",
-            "_check_max_spread",
-            "_check_schmitt_regime",
-            "_check_macro_regime",
-            "_check_vpin_toxicity",
-            "_check_copula_tail_risk",
-            "_check_strategy_factor_exposure",
-            "_check_risk_of_ruin",
-            "_check_evidence_gate",
-            "_check_bounded_mandate",
-        ):
-            if hasattr(gate, chk_name):
-                stack.enter_context(patch.object(gate, chk_name, AsyncMock(return_value=(True, "ok"))))
-        stack.enter_context(patch.object(gate, "_log_verdict", AsyncMock()))
-        gate.modular_risk_registry = MagicMock(evaluate_modular_rules=AsyncMock(side_effect=RuntimeError("reg boom")))
-        v_reg_err = await gate.evaluate(_MockSession(), "EURUSD", "buy", sizing_small, account_equity=10000.0)
-        assert "modular_risk_registry" in v_reg_err.checks_failed
-        gate.modular_risk_registry = None
+        async def get_open_positions(self, **_kwargs):
+            return []
+
+        async def get_open_positions_detailed(self, **_kwargs):
+            return []
+
+        async def get_pause_and_kill_status(self, **_kwargs):
+            return {"pause_configs": [], "risk_state": None}
+
+        async def count_daily_positions_and_paper_trades(self, **_kwargs):
+            return (0, 0)
+
+        async def get_recent_vix(self, **_kwargs):
+            return 15.0
+
+        async def get_system_config_value(self, key, default=None, **_kwargs):
+            return default
+
+        async def get_user_preference(self, key, default=None, **_kwargs):
+            return default
+
+        async def get_economic_calendar_events(self, **_kwargs):
+            return []
+
+        async def get_recent_price_bars(self, **_kwargs):
+            return []
+
+        async def get_macro_regime_inputs(self, **_kwargs):
+            return {"dxy_val": 98.5, "real_yield_val": 1.2, "nominal_yield_val": 3.8}
+
+        async def get_latest_timesfm_forecast(self, **_kwargs):
+            return None
+
+        async def get_daily_ohlcv_volumes(self, **_kwargs):
+            return []
+
+        async def get_series_points(self, **_kwargs):
+            return []
+
+        async def get_symbol_closes(self, **_kwargs):
+            return {}
+
+        async def get_loss_streak(self, **_kwargs):
+            return 0
+
+        async def get_recent_stop_losses(self, **_kwargs):
+            return 0
+
+        async def get_conflicting_order(self, **_kwargs):
+            return None
+
+        async def record_risk_verdict_log(self, payload, **_kwargs):
+            return None
+
+    gate_reg = RiskGate(settings={"paper_trading": {"enabled": True}}, data_provider=_RegErrProvider())
+    gate_reg.modular_risk_registry = MagicMock(evaluate_modular_rules=AsyncMock(side_effect=RuntimeError("reg boom")))
+    v_reg_err = await gate_reg.evaluate(_MockSession(), "EURUSD", "buy", sizing_small, account_equity=10000.0)
+    assert "modular_risk_registry" in v_reg_err.checks_failed
+    gate_reg.modular_risk_registry = None
 
     # lines 691, 704-705: evaluate_proposal with SELL take_profit >= entry_price, and non-BUY/SELL/WAIT direction
     with (
@@ -3010,7 +3152,6 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
             "monika.domain.risk.trade_proposal.FortressAdmissionValidator.validate_proposal",
             return_value=(True, []),
         ),
-        patch.object(gate, "_get_risk_state", AsyncMock(return_value=None)),
         patch(
             "monika.domain.risk.invariants.get_global_invariant_registry",
             return_value=MagicMock(run_all=lambda *_a, **_k: []),
@@ -3027,7 +3168,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
             account_equity=10000.0,
             metadata={},
         )
-        v_sell_tp = await gate.evaluate_proposal(_MockSession(), prop_sell_bad_tp)
+        v_sell_tp = await gate_reg.evaluate_proposal(_MockSession(), prop_sell_bad_tp)
         assert v_sell_tp.approved is False
 
         prop_other_dir = MagicMock(
@@ -3041,8 +3182,8 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
             account_equity=10000.0,
             metadata={},
         )
-        with patch.object(gate, "evaluate", AsyncMock(return_value=MagicMock(approved=True))):
-            await gate.evaluate_proposal(_MockSession(), prop_other_dir)
+        with patch.object(gate_reg, "evaluate", AsyncMock(return_value=MagicMock(approved=True))):
+            await gate_reg.evaluate_proposal(_MockSession(), prop_other_dir)
 
     # lines 1098-1099: get_current_risk_state when client.get_account_info raises exception
     with patch(

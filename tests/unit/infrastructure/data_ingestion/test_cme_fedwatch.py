@@ -1,33 +1,32 @@
-import pytest
+from contextlib import asynccontextmanager
 from unittest.mock import MagicMock, patch
+
 from monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch import FedWatchScraper
 
 
+def _make_fake_page():
+    page = MagicMock()
+    page.process_id = None
+    return page
+
+
 class TestFedWatchScraper:
-    @patch("monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch.BaseScraper._initialize_browser")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("time.sleep", return_value=None)
-    def test_fetch_probabilities_success(self, mock_sleep, mock_init):
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
+    def test_fetch_probabilities_success(self, _mock_sleep, mock_page_cls, _mock_opts):
+        mock_page = _make_fake_page()
+        mock_page_cls.return_value = mock_page
 
         scraper = FedWatchScraper()
 
-        # Mock iframe
         mock_iframe = MagicMock()
         mock_page.get_frame.return_value = mock_iframe
 
-        # Mock tabs: only return 1 tab
         mock_tab = MagicMock()
         mock_tab.text = "Sep 16, 2026"
+        mock_iframe.ele.side_effect = lambda sel, timeout=None: mock_tab if "ctrl0" in sel else None
 
-        def mock_ele(selector, timeout=None):
-            if "ctrl0" in selector:
-                return mock_tab
-            return None
-
-        mock_iframe.ele.side_effect = mock_ele
-
-        # Mock HTML
         mock_iframe.html = """
         <html>
             <table></table>
@@ -69,24 +68,28 @@ class TestFedWatchScraper:
         assert "CUT 25 bps (60.0%)" in meeting.most_likely
         assert len(meeting.probabilities) == 3
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch.BaseScraper._initialize_browser")
-    def test_fetch_probabilities_no_iframe(self, mock_init):
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
-
-        scraper = FedWatchScraper()
-
-        # Mock iframe locator to return None immediately
-        with patch.object(scraper, "_locate_quikstrike_iframe", return_value=None):
-            meetings = scraper.fetch_probabilities()
-            assert len(meetings) == 0
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch.BaseScraper._initialize_browser")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("time.sleep", return_value=None)
-    def test_fetch_probabilities_dynamic_table_detection(self, mock_sleep, mock_init):
+    def test_fetch_probabilities_no_iframe(self, _mock_sleep, mock_page_cls, _mock_opts, monkeypatch):
+        monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
+        mock_page = _make_fake_page()
+        mock_page.get_frame.return_value = None
+        mock_page_cls.return_value = mock_page
+
+        ticks = iter([0.0, 5.0, 35.0])
+        scraper = FedWatchScraper()
+        with patch("time.time", side_effect=lambda: next(ticks, 40.0)):
+            meetings = scraper.fetch_probabilities()
+        assert meetings == []
+
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    @patch("time.sleep", return_value=None)
+    def test_fetch_probabilities_dynamic_table_detection(self, _mock_sleep, mock_page_cls, _mock_opts):
         """Verify dynamic table detection works when table is at index 0 with TARGET RATE header."""
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
+        mock_page = _make_fake_page()
+        mock_page_cls.return_value = mock_page
         scraper = FedWatchScraper()
 
         mock_iframe = MagicMock()
@@ -95,7 +98,6 @@ class TestFedWatchScraper:
         mock_tab.text = "Nov 05, 2026"
         mock_iframe.ele.side_effect = lambda sel, timeout=None: mock_tab if "ctrl0" in sel else None
 
-        # Table is first table (index 0), has TARGET RATE and PROBABILITY header
         mock_iframe.html = """
         <html>
             <table>
@@ -115,12 +117,13 @@ class TestFedWatchScraper:
         assert len(meetings[0].probabilities) == 2
         assert "CUT 25 bps (80.0%)" in meetings[0].most_likely
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch.BaseScraper._initialize_browser")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("time.sleep", return_value=None)
-    def test_fetch_probabilities_dynamic_rate_fallback(self, mock_sleep, mock_init):
+    def test_fetch_probabilities_dynamic_rate_fallback(self, _mock_sleep, mock_page_cls, _mock_opts, monkeypatch):
         """Verify dynamic rate is fetched when table has no (Current) marker."""
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
+        mock_page = _make_fake_page()
+        mock_page_cls.return_value = mock_page
         scraper = FedWatchScraper()
 
         mock_iframe = MagicMock()
@@ -129,7 +132,6 @@ class TestFedWatchScraper:
         mock_tab.text = "Dec 16, 2026"
         mock_iframe.ele.side_effect = lambda sel, timeout=None: mock_tab if "ctrl0" in sel else None
 
-        # Table has no (Current)
         mock_iframe.html = """
         <html>
             <table>
@@ -139,22 +141,32 @@ class TestFedWatchScraper:
             </table>
         </html>
         """
-        # Patch fallback policy rate to 4.75% (0.0475)
-        with patch.object(scraper, "_get_fallback_policy_rate", return_value=0.0475):
-            meetings = scraper.fetch_probabilities()
-            assert len(meetings) == 1
-            assert meetings[0].meeting_date == "Dec 16, 2026"
-            assert meetings[0].current_rate_ref == 0.05
-            assert len(meetings[0].probabilities) == 2
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch.BaseScraper._initialize_browser")
+        @asynccontextmanager
+        async def _empty_session():
+            raise RuntimeError("no db in unit test")
+            yield  # pragma: no cover
+
+        monkeypatch.setenv("FED_FUNDS_RATE", "4.75")
+        with (
+            patch("monika.infrastructure.database.db.get_session", _empty_session),
+            patch("monika.core.config.settings.get_settings", return_value={}),
+        ):
+            meetings = scraper.fetch_probabilities()
+        assert len(meetings) == 1
+        assert meetings[0].meeting_date == "Dec 16, 2026"
+        assert meetings[0].current_rate_ref == 0.05
+        assert len(meetings[0].probabilities) == 2
+
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("time.sleep", return_value=None)
-    def test_fetch_probabilities_element_lost_retry(self, mock_sleep, mock_init):
+    def test_fetch_probabilities_element_lost_retry(self, _mock_sleep, mock_page_cls, _mock_opts):
         """Verify scraper gracefully retries and recovers when ElementLostError occurs during tab click."""
         from DrissionPage.errors import ElementLostError
 
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
+        mock_page = _make_fake_page()
+        mock_page_cls.return_value = mock_page
         scraper = FedWatchScraper()
 
         mock_iframe = MagicMock()
@@ -162,7 +174,14 @@ class TestFedWatchScraper:
         mock_tab = MagicMock()
         mock_tab.text = "Jan 27, 2027"
 
-        mock_tab.click.side_effect = [ElementLostError("Transient DOM refresh"), None]
+        clicks = {"count": 0}
+
+        def _click(by_js=False):
+            clicks["count"] += 1
+            if clicks["count"] == 1:
+                raise ElementLostError("Transient DOM refresh")
+
+        mock_tab.click.side_effect = _click
         mock_iframe.ele.side_effect = lambda sel, timeout=None: mock_tab if "ctrl0" in sel else None
 
         mock_iframe.html = """
@@ -181,4 +200,4 @@ class TestFedWatchScraper:
         meetings = scraper.fetch_probabilities()
         assert len(meetings) == 1
         assert meetings[0].meeting_date == "Jan 27, 2027"
-        assert mock_tab.click.call_count == 2
+        assert clicks["count"] == 2

@@ -106,8 +106,15 @@ async def test_paper_tracker_check_sl_tp_sets_full_detection_method():
     bar.high = 1.3520
     bar.close = 1.3460
 
-    with patch.object(tracker, "_is_news_environment", AsyncMock(return_value=False)):
-        result = await tracker._check_sl_tp(session, trade, [bar], "M15")
+    class _NoNewsStore:
+        async def has_high_impact_calendar_event(self, *args, **kwargs) -> bool:
+            return False
+
+        async def get_analysis_stop_loss(self, *args, **kwargs):
+            return None
+
+    tracker = PaperTracker(store=_NoNewsStore())
+    result = await tracker.fill_evaluator.check_sl_tp(session, trade, [bar], "M15")
 
     assert result is not None
     assert trade.status == "closed"
@@ -120,35 +127,51 @@ async def test_paper_tracker_check_sl_tp_sets_full_detection_method():
 async def test_paper_tracker_error_isolation_on_flush_failure():
     """Verify that if an individual trade encounters an exception during processing,
     the failure is isolated, session rolled back, and the failed trade is not included in closed list."""
-    tracker = PaperTracker()
     session = create_mock_async_session()
 
     trade_bad = PaperTradeRecord(
         id=99,
+        analysis_id=42,
         symbol="GBPUSD",
         direction="buy",
         entry_price=1.2500,
         stop_loss=1.2400,
         take_profit=1.2700,
         opened_at=datetime(2026, 8, 27, 10, 0, tzinfo=timezone.utc),
+        risk_pct=0.75,
         status="open",
     )
 
-    mock_exec = MagicMock()
-    mock_exec.scalars.return_value.all.return_value = [trade_bad]
-    session.execute.return_value = mock_exec
+    sl_bar = MagicMock()
+    sl_bar.timestamp = datetime(2026, 8, 27, 12, 0, tzinfo=timezone.utc)
+    sl_bar.low = 1.2390
+    sl_bar.high = 1.2510
+    sl_bar.close = 1.2395
 
-    # Simulate SL hit in _get_bars_since_open & _check_sl_tp
-    with (
-        patch.object(tracker, "_get_bars_since_open", AsyncMock(return_value=[MagicMock()])),
-        patch.object(
-            tracker,
-            "_check_sl_tp",
-            AsyncMock(return_value={"symbol": "GBPUSD", "exit_reason": "sl_hit", "pnl_pct": -0.75}),
-        ),
-        patch.object(tracker, "_close_linked_position", AsyncMock(side_effect=Exception("Simulated Flush Failure"))),
-    ):
-        closed = await tracker.check_and_close_trades(session)
+    class _FailingStore:
+        async def list_open_paper_trades(self, *, tx=None):
+            return [trade_bad]
+
+        async def list_bars_since(self, *args, **kwargs):
+            return [sl_bar]
+
+        async def has_high_impact_calendar_event(self, *args, **kwargs) -> bool:
+            return False
+
+        async def get_analysis_stop_loss(self, *args, **kwargs):
+            return 1.2400
+
+        async def close_linked_position_and_plans(self, *args, **kwargs):
+            raise Exception("Simulated Flush Failure")
+
+        async def rollback_tx(self, *, tx=None):
+            await session.rollback()
+
+        async def commit_tx(self, *, tx=None):
+            await session.commit()
+
+    tracker = PaperTracker(store=_FailingStore())
+    closed = await tracker.check_and_close_trades(session)
 
     # Failed trade should NOT be in closed list
     assert len(closed) == 0

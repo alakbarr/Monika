@@ -23,8 +23,7 @@ from monika.application.services.workspace_chart import CHART_WORKSPACE_PRESETS
 def _run_frontend_ts_eval(tmp_path: Path) -> dict:
     frontend_dir = Path("frontend").resolve()
     esbuild_js = frontend_dir / "node_modules" / "esbuild" / "lib" / "main.js"
-    if not esbuild_js.is_file():
-        pytest.skip("frontend/node_modules/esbuild not available")
+    assert esbuild_js.is_file(), "frontend/node_modules/esbuild/lib/main.js must be installed (npm ci)"
 
     legacy_math = (frontend_dir / "src" / "lib" / "chartIndicatorsClientMath.ts").resolve()
     assert not legacy_math.exists(), "Duplicate chartIndicatorsClientMath.ts must remain deleted (Wave 5 SSOT)"

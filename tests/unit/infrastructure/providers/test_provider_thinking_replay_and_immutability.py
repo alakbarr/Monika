@@ -62,6 +62,7 @@ async def test_gemini_streaming_thinking_block_preservation():
     provider = GeminiProvider(
         "gemini-3.7-flash",
         api_key="dummy_key",
+        free_api_keys=["dummy_key"],
         settings={"llm": {"providers": {"gemini": {"streaming": {"enabled": True}}}}},
     )
 
@@ -81,8 +82,6 @@ async def test_gemini_streaming_thinking_block_preservation():
     fake_stream_res.finish_reason = "STOP"
 
     with (
-        patch.object(provider, "_is_paid_key", return_value=True),
-        patch.object(provider, "_get_api_key", return_value="dummy_key"),
         patch("monika.infrastructure.providers.gemini_provider.get_session") as mock_get_sess,
         patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter") as mock_rl,
         patch(
@@ -125,6 +124,7 @@ async def test_gemini_multiturn_thinking_block_serialization_and_immutability():
     provider = GeminiProvider(
         "gemini-3.7-flash",
         api_key="dummy_key",
+        free_api_keys=["dummy_key"],
         settings={"llm": {"providers": {"gemini": {"streaming": {"enabled": True}}}}},
     )
 
@@ -156,8 +156,6 @@ async def test_gemini_multiturn_thinking_block_serialization_and_immutability():
         return res
 
     with (
-        patch.object(provider, "_is_paid_key", return_value=True),
-        patch.object(provider, "_get_api_key", return_value="dummy_key"),
         patch("monika.infrastructure.providers.gemini_provider.get_session") as mock_get_sess,
         patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter") as mock_rl,
         patch(
@@ -222,7 +220,7 @@ async def test_openai_first_user_immutability_and_reasoning_replay():
     messages_snapshot = copy.deepcopy(original_messages)
     captured_kwargs = {}
 
-    async def mock_create(kwargs):
+    async def mock_create(**kwargs):
         nonlocal captured_kwargs
         captured_kwargs = kwargs
         resp = MagicMock()
@@ -232,12 +230,12 @@ async def test_openai_first_user_immutability_and_reasoning_replay():
         resp.usage = None
         return resp
 
-    with patch.object(provider, "_create_chat_completion", side_effect=mock_create):
-        await provider.run_tool_agent(
-            messages=original_messages,
-            tools=[],
-            system_prompt=("Base system instruction", "Dynamic Tier 3: Market Clock 14:00"),
-        )
+    provider.client.chat.completions.create = AsyncMock(side_effect=mock_create)
+    await provider.run_tool_agent(
+        messages=original_messages,
+        tools=[],
+        system_prompt=("Base system instruction", "Dynamic Tier 3: Market Clock 14:00"),
+    )
 
     # 1. Verify caller's messages list and dictionaries were completely unmutated
     assert original_messages == messages_snapshot

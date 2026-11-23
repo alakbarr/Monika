@@ -18,6 +18,11 @@ class TestProfileLockConcurrency:
     supervisor-worker lifecycle, cross-thread timeout cleanup, and high-concurrency stress.
     """
 
+    @pytest.fixture(autouse=True)
+    def _isolated_profile_data_dir(self, tmp_path):
+        with patch("monika.core.paths.DATA_DIR", tmp_path):
+            yield
+
     def setup_method(self):
         with _PROFILE_LOCKS_GUARD:
             _PROFILE_LOCKS.clear()
@@ -26,10 +31,9 @@ class TestProfileLockConcurrency:
         with _PROFILE_LOCKS_GUARD:
             _PROFILE_LOCKS.clear()
 
-    @patch.object(BaseScraper, "_cleanup_stale_profile_locks")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_cross_thread_scraper_close_releases_profile_lock(self, mock_options, mock_page, mock_cleanup):
+    def test_cross_thread_scraper_close_releases_profile_lock(self, mock_options, mock_page):
         """
         A/B verification test:
         Worker thread A instantiates BaseScraper with profile_name="test_cross_thread".
@@ -89,10 +93,9 @@ class TestProfileLockConcurrency:
         assert not caller_thread.is_alive(), "Caller thread C deadlocked waiting for orphaned lock!"
         assert acquired_by_c == [True], "Caller thread C failed to acquire profile lock"
 
-    @patch.object(BaseScraper, "_cleanup_stale_profile_locks")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_concurrent_close_calls_are_thread_safe_and_idempotent(self, mock_options, mock_page, mock_cleanup):
+    def test_concurrent_close_calls_are_thread_safe_and_idempotent(self, mock_options, mock_page):
         """
         Verify that calling close() concurrently from 5 threads on the same scraper
         does not crash, raise unhandled exceptions, or corrupt lock state.
@@ -116,10 +119,9 @@ class TestProfileLockConcurrency:
         assert scraper.is_closed is True
         assert scraper._acquired_profile_lock is False
 
-    @patch.object(BaseScraper, "_cleanup_stale_profile_locks")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_profile_lock_timeout_fallback_to_ephemeral_profile(self, mock_options, mock_page, mock_cleanup):
+    def test_profile_lock_timeout_fallback_to_ephemeral_profile(self, mock_options, mock_page):
         """
         If a profile lock is genuinely held by another active scraper on a different thread
         and cannot be acquired within the timeout, BaseScraper must gracefully fallback to
@@ -165,10 +167,9 @@ class TestProfileLockConcurrency:
             scraper1_can_exit.set()
             t_holder.join(timeout=3.0)
 
-    @patch.object(BaseScraper, "_cleanup_stale_profile_locks")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_high_concurrency_stress_no_deadlock(self, mock_options, mock_page, mock_cleanup):
+    def test_high_concurrency_stress_no_deadlock(self, mock_options, mock_page):
         """
         High-concurrency stress test:
         12 worker threads simultaneously open, close, and cross-thread cancel
@@ -188,7 +189,6 @@ class TestProfileLockConcurrency:
                     ):
                         s = BaseScraper(headless=True, profile_name="stress_shared_profile")
                         scrapers.append(s)
-                        time.sleep(0.01)
                         s.close()
             except Exception as e:
                 errors.append((worker_id, e))

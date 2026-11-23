@@ -127,7 +127,9 @@ async def test_openai_and_openrouter_forward_kwargs_and_context_metadata() -> No
 
     prov._create_chat_completion = AsyncMock(return_value=mock_resp)
 
-    with patch.object(prov, "_save_token_usage", new_callable=AsyncMock) as mock_save:
+    with patch(
+        "monika.infrastructure.providers.base.client.save_token_usage_record", new_callable=AsyncMock
+    ) as mock_save:
         res = await prov.classify_json(
             prompt="Test prompt",
             system_prompt="Test system prompt",

@@ -11,11 +11,11 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+import monika.core.paths as core_paths
 from monika.application.agent.monitors.process_guardian import (
     GuardianRequestHandler,
     GuardianSupervisor,
-    _get_heartbeat_path,
-    _get_kill_flag_path,
+    _run_guardian_loop,
     clear_stale_heartbeat_kill_flag,
     trigger_emergency_kill,
 )
@@ -37,55 +37,76 @@ class MockSocket:
         self.wfile.write(data)
 
 
-def test_trigger_emergency_kill(tmp_path: Path):
-    with patch(
-        "monika.application.agent.monitors.process_guardian._get_kill_flag_path",
-        return_value=tmp_path / "kill_switch.flag",
-    ):
-        result = trigger_emergency_kill(source="UnitTest")
-        assert result is True
+class _StubHttpServer:
+    """Minimal stub HTTP server recording lifecycle shutdown/close calls."""
 
-        flag_file = tmp_path / "kill_switch.flag"
-        assert flag_file.exists()
-        payload = json.loads(flag_file.read_text(encoding="utf-8"))
-        assert payload["source"] == "UnitTest"
-        assert payload["active"] is True
-        assert isinstance(payload["timestamp"], (int, float))
+    def __init__(self) -> None:
+        self.timeout = 1.0
+        self.shutdown_calls = 0
+        self.close_calls = 0
+
+    def serve_forever(self) -> None:
+        return None
+
+    def shutdown(self) -> None:
+        self.shutdown_calls += 1
+
+    def server_close(self) -> None:
+        self.close_calls += 1
 
 
-def test_guardian_request_handler_status(tmp_path: Path):
+class _StubProcess:
+    """Minimal stub OS process recording terminate calls."""
+
+    def __init__(self) -> None:
+        self.terminate_calls = 0
+
+    def terminate(self) -> None:
+        self.terminate_calls += 1
+
+
+def test_trigger_emergency_kill(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
+    result = trigger_emergency_kill(source="UnitTest")
+    assert result is True
+
+    flag_file = tmp_path / "kill_switch.flag"
+    assert flag_file.exists()
+    payload = json.loads(flag_file.read_text(encoding="utf-8"))
+    assert payload["source"] == "UnitTest"
+    assert payload["active"] is True
+    assert isinstance(payload["timestamp"], (int, float))
+
+
+def test_guardian_request_handler_status(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     hb_file = tmp_path / "monika_main.hb"
     hb_file.write_text(str(time.time()), encoding="utf-8")
+
+    mock_socket = MockSocket(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+
+    GuardianRequestHandler.primary_pid = os.getpid()
+    _ = GuardianRequestHandler(mock_socket, ("127.0.0.1", 12345), None)
+
+    output = mock_socket.wfile.getvalue().decode("utf-8")
+    assert "200 OK" in output
+    assert '"status": "healthy"' in output
+    assert '"primary_alive": true' in output
+
+
+def test_guardian_request_handler_kill(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     kill_file = tmp_path / "kill_switch.flag"
 
-    with (
-        patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file),
-        patch("monika.application.agent.monitors.process_guardian._get_kill_flag_path", return_value=kill_file),
-    ):
-        mock_socket = MockSocket(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    mock_socket = MockSocket(b"POST /kill HTTP/1.1\r\nHost: localhost\r\n\r\n")
 
-        GuardianRequestHandler.primary_pid = os.getpid()
-        _ = GuardianRequestHandler(mock_socket, ("127.0.0.1", 12345), None)
+    GuardianRequestHandler.primary_pid = os.getpid()
+    _ = GuardianRequestHandler(mock_socket, ("127.0.0.1", 12345), None)
 
-        output = mock_socket.wfile.getvalue().decode("utf-8")
-        assert "200 OK" in output
-        assert '"status": "healthy"' in output
-        assert '"primary_alive": true' in output
-
-
-def test_guardian_request_handler_kill(tmp_path: Path):
-    kill_file = tmp_path / "kill_switch.flag"
-
-    with patch("monika.application.agent.monitors.process_guardian._get_kill_flag_path", return_value=kill_file):
-        mock_socket = MockSocket(b"POST /kill HTTP/1.1\r\nHost: localhost\r\n\r\n")
-
-        GuardianRequestHandler.primary_pid = os.getpid()
-        _ = GuardianRequestHandler(mock_socket, ("127.0.0.1", 12345), None)
-
-        output = mock_socket.wfile.getvalue().decode("utf-8")
-        assert "200 OK" in output
-        assert '"status": "killed"' in output
-        assert kill_file.exists()
+    output = mock_socket.wfile.getvalue().decode("utf-8")
+    assert "200 OK" in output
+    assert '"status": "killed"' in output
+    assert kill_file.exists()
 
 
 def test_guardian_request_handler_shutdown():
@@ -109,42 +130,39 @@ def test_guardian_request_handler_not_found():
     assert "404 Not Found" in output
 
 
-def test_guardian_supervisor_lifecycle(tmp_path: Path):
+def test_guardian_supervisor_lifecycle(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     hb_file = tmp_path / "monika_main.hb"
-    with patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file):
-        supervisor = GuardianSupervisor(port=9099)
-        assert supervisor.port == 9099
-        assert not supervisor._running
 
-        supervisor.start()
-        assert supervisor._running
-        assert hb_file.exists()
+    supervisor = GuardianSupervisor(port=9099)
+    assert supervisor.port == 9099
+    assert not supervisor._running
 
-        # Stop cleans up heartbeat file
-        supervisor.stop()
-        assert not supervisor._running
-        assert not hb_file.exists()
+    supervisor.start()
+    assert supervisor._running
+    assert hb_file.exists()
+
+    # Stop cleans up heartbeat file
+    supervisor.stop()
+    assert not supervisor._running
+    assert not hb_file.exists()
 
 
 def test_run_guardian_loop_catches_keyboard_interrupt():
     """Verify that _run_guardian_loop catches KeyboardInterrupt cleanly without propagating it, and closes the server."""
-    from unittest.mock import MagicMock, patch
-    from monika.application.agent.monitors.process_guardian import _run_guardian_loop
-
-    mock_server = MagicMock()
-    mock_stop_event = MagicMock()
-    mock_stop_event.is_set.side_effect = [False, False]
+    stub_server = _StubHttpServer()
+    stop_event = threading.Event()
 
     with (
-        patch("http.server.ThreadingHTTPServer", return_value=mock_server),
+        patch("http.server.ThreadingHTTPServer", return_value=stub_server),
         patch("time.sleep", side_effect=KeyboardInterrupt()),
     ):
         # Must not raise KeyboardInterrupt
-        _run_guardian_loop(primary_pid=1234, port=9099, stop_event=mock_stop_event)
+        _run_guardian_loop(primary_pid=1234, port=9099, stop_event=stop_event)
 
         # Verify server was cleanly shut down and closed in finally
-        mock_server.shutdown.assert_called_once()
-        mock_server.server_close.assert_called_once()
+        assert stub_server.shutdown_calls == 1
+        assert stub_server.close_calls == 1
 
 
 def test_guardian_supervisor_threshold_resolution():
@@ -167,7 +185,7 @@ def test_guardian_supervisor_threshold_resolution():
         assert supervisor_env.heartbeat_stale_threshold_seconds == 150.0
 
 
-def test_ab_testing_heartbeat_staleness_condition_a_vs_condition_b(tmp_path: Path):
+def test_ab_testing_heartbeat_staleness_condition_a_vs_condition_b(tmp_path: Path, monkeypatch):
     """
     A/B Testing:
     Condition A (Old Baseline - threshold 60s):
@@ -177,82 +195,53 @@ def test_ab_testing_heartbeat_staleness_condition_a_vs_condition_b(tmp_path: Pat
     Condition C (Fail-closed Safety - threshold 240s):
       At 250s lag (true stall), Guardian trips emergency kill switch and terminates primary PID.
     """
-    from unittest.mock import MagicMock
-    from monika.application.agent.monitors.process_guardian import _run_guardian_loop
-
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     hb_file = tmp_path / "monika_main.hb"
     kill_file = tmp_path / "kill_switch.flag"
 
-    mock_server = MagicMock()
-    mock_proc = MagicMock()
+    def _run_one_cycle(stale_threshold: float) -> _StubProcess:
+        stub_server = _StubHttpServer()
+        stub_proc = _StubProcess()
+        stop_event = threading.Event()
+
+        def _sleep_and_stop(_duration: float) -> None:
+            stop_event.set()
+
+        with (
+            patch("http.server.ThreadingHTTPServer", return_value=stub_server),
+            patch("psutil.pid_exists", return_value=True),
+            patch("psutil.Process", return_value=stub_proc),
+            patch("time.sleep", side_effect=_sleep_and_stop),
+        ):
+            _run_guardian_loop(port=9099, primary_pid=9999, stop_event=stop_event, stale_threshold=stale_threshold)
+        return stub_proc
 
     # --- Condition A: Threshold = 60.0s, Age = 70.0s ---
     hb_file.write_text(str(time.time() - 70.0), encoding="utf-8")
-    stop_event_a = MagicMock()
-    # Let loop run 1 cycle then stop
-    stop_event_a.is_set.side_effect = [False, True]
+    proc_a = _run_one_cycle(60.0)
+    assert kill_file.exists()
+    payload = json.loads(kill_file.read_text(encoding="utf-8"))
+    assert "HeartbeatStale" in payload["source"]
+    assert proc_a.terminate_calls == 1
 
-    with (
-        patch("http.server.ThreadingHTTPServer", return_value=mock_server),
-        patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file),
-        patch("monika.application.agent.monitors.process_guardian._get_kill_flag_path", return_value=kill_file),
-        patch("psutil.pid_exists", return_value=True),
-        patch("psutil.Process", return_value=mock_proc),
-        patch("time.sleep", return_value=None),
-    ):
-        _run_guardian_loop(port=9099, primary_pid=9999, stop_event=stop_event_a, stale_threshold=60.0)
-
-        # In Condition A, emergency kill flag must be written and proc terminated
-        assert kill_file.exists()
-        payload = json.loads(kill_file.read_text(encoding="utf-8"))
-        assert "HeartbeatStale" in payload["source"]
-        mock_proc.terminate.assert_called_once()
-
-    # Clean up for Condition B
     kill_file.unlink()
-    mock_proc.reset_mock()
 
-    # --- Condition B: Threshold = 240.0s, Age = 70.0s & 90.0s ---
+    # --- Condition B: Threshold = 240.0s, Age = 90.0s ---
     hb_file.write_text(str(time.time() - 90.0), encoding="utf-8")
-    stop_event_b = MagicMock()
-    stop_event_b.is_set.side_effect = [False, True]
-
-    with (
-        patch("http.server.ThreadingHTTPServer", return_value=mock_server),
-        patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file),
-        patch("monika.application.agent.monitors.process_guardian._get_kill_flag_path", return_value=kill_file),
-        patch("psutil.pid_exists", return_value=True),
-        patch("psutil.Process", return_value=mock_proc),
-        patch("time.sleep", return_value=None),
-    ):
-        _run_guardian_loop(port=9099, primary_pid=9999, stop_event=stop_event_b, stale_threshold=240.0)
-
-        # In Condition B, 90s delay is well within 240s: NO kill flag, NO termination
-        assert not kill_file.exists()
-        mock_proc.terminate.assert_not_called()
+    proc_b = _run_one_cycle(240.0)
+    assert not kill_file.exists()
+    assert proc_b.terminate_calls == 0
 
     # --- Condition C: Threshold = 240.0s, Age = 250.0s (True freeze) ---
     hb_file.write_text(str(time.time() - 250.0), encoding="utf-8")
-    stop_event_c = MagicMock()
-    stop_event_c.is_set.side_effect = [False, True]
-
-    with (
-        patch("http.server.ThreadingHTTPServer", return_value=mock_server),
-        patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file),
-        patch("monika.application.agent.monitors.process_guardian._get_kill_flag_path", return_value=kill_file),
-        patch("psutil.pid_exists", return_value=True),
-        patch("psutil.Process", return_value=mock_proc),
-        patch("time.sleep", return_value=None),
-    ):
-        _run_guardian_loop(port=9099, primary_pid=9999, stop_event=stop_event_c, stale_threshold=240.0)
-
-        # In Condition C, genuine freeze > 240s triggers emergency kill switch
-        assert kill_file.exists()
-        mock_proc.terminate.assert_called_once()
+    proc_c = _run_one_cycle(240.0)
+    assert kill_file.exists()
+    assert proc_c.terminate_calls == 1
 
 
-def test_clear_stale_heartbeat_kill_flag_success(tmp_path: Path):
+def test_clear_stale_heartbeat_kill_flag_success(tmp_path: Path, monkeypatch):
     """Verify that clear_stale_heartbeat_kill_flag clears and archives flags from process hangs."""
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     flag_file = tmp_path / "kill_switch.flag"
     flag_file.write_text(
         json.dumps(
@@ -265,16 +254,15 @@ def test_clear_stale_heartbeat_kill_flag_success(tmp_path: Path):
         encoding="utf-8",
     )
 
-    with patch("monika.application.agent.monitors.process_guardian._get_data_dir", return_value=tmp_path):
-        res = clear_stale_heartbeat_kill_flag(flag_file)
-        assert res is True
-        assert not flag_file.exists()
+    res = clear_stale_heartbeat_kill_flag(flag_file)
+    assert res is True
+    assert not flag_file.exists()
 
-        archive_file = tmp_path / "guardian_restart.json"
-        assert archive_file.exists()
-        data = json.loads(archive_file.read_text(encoding="utf-8"))
-        assert data["source"] == "HeartbeatStale_68s"
-        assert data["original_payload"]["active"] is True
+    archive_file = tmp_path / "guardian_restart.json"
+    assert archive_file.exists()
+    data = json.loads(archive_file.read_text(encoding="utf-8"))
+    assert data["source"] == "HeartbeatStale_68s"
+    assert data["original_payload"]["active"] is True
 
 
 def test_clear_stale_heartbeat_kill_flag_preserves_financial_kill_flags(tmp_path: Path):
@@ -305,35 +293,30 @@ def test_clear_stale_heartbeat_kill_flag_nonexistent(tmp_path: Path):
     assert clear_stale_heartbeat_kill_flag(flag_file) is False
 
 
-def test_guardian_supervisor_heals_stale_flag_on_start(tmp_path: Path):
+def test_guardian_supervisor_heals_stale_flag_on_start(tmp_path: Path, monkeypatch):
     """Verify GuardianSupervisor.start() heals stale HeartbeatStale flags before loops begin."""
-    hb_file = tmp_path / "monika_main.hb"
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     kill_file = tmp_path / "kill_switch.flag"
     kill_file.write_text(
         json.dumps({"source": "HeartbeatStale_120s", "timestamp": time.time(), "active": True}),
         encoding="utf-8",
     )
 
-    with (
-        patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file),
-        patch("monika.application.agent.monitors.process_guardian._get_kill_flag_path", return_value=kill_file),
-        patch("monika.application.agent.monitors.process_guardian._get_data_dir", return_value=tmp_path),
-    ):
-        supervisor = GuardianSupervisor(port=9099)
-        supervisor.start()
-        try:
-            assert supervisor._running
-            assert not kill_file.exists()
-            assert (tmp_path / "guardian_restart.json").exists()
-        finally:
-            supervisor.stop()
+    supervisor = GuardianSupervisor(port=9099)
+    supervisor.start()
+    try:
+        assert supervisor._running
+        assert not kill_file.exists()
+        assert (tmp_path / "guardian_restart.json").exists()
+    finally:
+        supervisor.stop()
 
 
-def test_guardian_process_sleep_resume_detection(tmp_path: Path):
+def test_guardian_process_sleep_resume_detection(tmp_path: Path, monkeypatch):
     """Verify _run_guardian_loop detects system sleep/resume and grants grace period without killing."""
-    from monika.application.agent.monitors.process_guardian import _run_guardian_loop
-
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     hb_file = tmp_path / "monika_main.hb"
+    kill_file = tmp_path / "kill_switch.flag"
     # Heartbeat from 2500 seconds ago (simulating 41.5 min sleep)
     initial_time = 1000000.0
     hb_file.write_text(str(initial_time), encoding="utf-8")
@@ -361,25 +344,22 @@ def test_guardian_process_sleep_resume_detection(tmp_path: Path):
             stop_event.set()
 
     with (
-        patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file),
-        patch("monika.application.agent.monitors.process_guardian.trigger_emergency_kill") as mock_kill,
         patch("time.time", side_effect=mock_time),
         patch("time.sleep", side_effect=mock_sleep),
-        patch("http.server.ThreadingHTTPServer"),
+        patch("http.server.ThreadingHTTPServer", return_value=_StubHttpServer()),
     ):
         _run_guardian_loop(port=9098, primary_pid=12345, stop_event=stop_event, stale_threshold=240.0)
 
-        # Emergency kill MUST NOT be triggered because system sleep was detected
-        assert not mock_kill.called
-        # Heartbeat file was re-stamped with wake time
-        new_hb = float(hb_file.read_text(encoding="utf-8").strip())
-        assert new_hb >= initial_time + 2400.0
+    # Emergency kill MUST NOT be triggered because system sleep was detected
+    assert not kill_file.exists()
+    # Heartbeat file was re-stamped with wake time
+    new_hb = float(hb_file.read_text(encoding="utf-8").strip())
+    assert new_hb >= initial_time + 2400.0
 
 
-def test_run_guardian_loop_socket_bind_error_resilience(tmp_path: Path):
+def test_run_guardian_loop_socket_bind_error_resilience(tmp_path: Path, monkeypatch):
     """Verify that if ThreadingHTTPServer fails to bind, _run_guardian_loop does not crash and continues heartbeat loop."""
-    from monika.application.agent.monitors.process_guardian import _run_guardian_loop
-
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     hb_file = tmp_path / "monika_main.hb"
     now = time.time()
     hb_file.write_text(str(now), encoding="utf-8")
@@ -394,7 +374,6 @@ def test_run_guardian_loop_socket_bind_error_resilience(tmp_path: Path):
             stop_event.set()
 
     with (
-        patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file),
         patch(
             "http.server.ThreadingHTTPServer",
             side_effect=OSError(

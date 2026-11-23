@@ -21,11 +21,16 @@ def test_tick_poller_lifecycle_and_deduplication(mock_settings):
     client = MT5Client(mock_settings)
     client._connected = True
 
+    import threading
+
     event_bus = EventBus()
     received_events: list[TickPriceEvent] = []
+    events_done = threading.Event()
 
     def on_tick(evt: TickPriceEvent):
         received_events.append(evt)
+        if len(received_events) >= 2:
+            events_done.set()
 
     event_bus.subscribe(TickPriceEvent, on_tick)
 
@@ -57,7 +62,11 @@ def test_tick_poller_lifecycle_and_deduplication(mock_settings):
         else:
             return mock_tick3
 
-    with patch("monika.infrastructure.brokers.mt5.client._get_last_tick", side_effect=fake_get_last_tick):
+    with (
+        patch("MetaTrader5.symbol_info", return_value=None),
+        patch("MetaTrader5.symbol_select", return_value=True),
+        patch("MetaTrader5.symbol_info_tick", side_effect=fake_get_last_tick),
+    ):
         # Start poller with 50ms interval
         client.start_tick_poller(
             symbols=["EURUSD"],
@@ -68,10 +77,8 @@ def test_tick_poller_lifecycle_and_deduplication(mock_settings):
         assert client._tick_poller_thread is not None
         assert client._tick_poller_thread.is_alive()
 
-        # Allow worker thread to run until both events received or timeout
-        start_t = time.time()
-        while len(received_events) < 2 and (time.time() - start_t) < 2.0:
-            time.sleep(0.02)
+        # Allow worker thread to run until both events received
+        assert events_done.wait(timeout=2.0)
 
         client.stop_tick_poller()
         assert client._tick_poller_thread is None
@@ -108,7 +115,11 @@ async def test_tick_poller_threadsafe_async(mock_settings):
 
     loop = asyncio.get_running_loop()
 
-    with patch("monika.infrastructure.brokers.mt5.client._get_last_tick", return_value=mock_tick):
+    with (
+        patch("MetaTrader5.symbol_info", return_value=None),
+        patch("MetaTrader5.symbol_select", return_value=True),
+        patch("MetaTrader5.symbol_info_tick", return_value=mock_tick),
+    ):
         client.start_tick_poller(
             symbols=["XAUUSD"],
             interval_seconds=0.05,

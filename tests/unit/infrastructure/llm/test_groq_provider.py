@@ -67,8 +67,9 @@ async def test_groq_generate_rotates_on_429():
             raise Exception("429 rate limit per minute")
         return "success"
 
-    with patch("monika.infrastructure.providers.groq_provider._groq_limiter") as mock_limiter:
-        mock_limiter.try_acquire = AsyncMock(return_value=True)
+    from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import GroqRateLimiter
+
+    with patch.object(GroqRateLimiter, "try_acquire", new=AsyncMock(return_value=True)):
         with patch.object(OpenAIProvider, "generate", side_effect=mock_super_generate):
             result = await provider.generate("test")
 
@@ -79,6 +80,8 @@ async def test_groq_generate_rotates_on_429():
 @pytest.mark.asyncio
 async def test_groq_provider_generate():
     """GroqProvider.generate() harus bisa memanggil API."""
+    from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import GroqRateLimiter
+
     provider = GroqProvider(model="groq-compound", api_key="test-key")
 
     mock_response = AsyncMock()
@@ -87,8 +90,7 @@ async def test_groq_provider_generate():
     mock_response.usage.prompt_tokens = 10
     mock_response.usage.completion_tokens = 5
 
-    with patch("monika.infrastructure.providers.groq_provider._groq_limiter") as mock_limiter:
-        mock_limiter.try_acquire = AsyncMock(return_value=True)
+    with patch.object(GroqRateLimiter, "try_acquire", new=AsyncMock(return_value=True)):
         with patch.object(OpenAIProvider, "generate", return_value="Hello from Groq"):
             result = await provider.generate("Say hello")
 
@@ -98,12 +100,12 @@ async def test_groq_provider_generate():
 @pytest.mark.asyncio
 async def test_groq_rate_limit_blocks_call():
     """Ketika rate limit tercapai, generate() harus raise RateLimitError (fail-loud)."""
+    from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import GroqRateLimiter
     from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
 
     provider = GroqProvider(model="groq-compound", api_key="test-key")
 
-    with patch("monika.infrastructure.providers.groq_provider._groq_limiter") as mock_limiter:
-        mock_limiter.try_acquire = AsyncMock(return_value=False)
+    with patch.object(GroqRateLimiter, "try_acquire", new=AsyncMock(return_value=False)):
         with pytest.raises(RateLimitError):
             await provider.generate("Say hello")
 

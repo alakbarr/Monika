@@ -127,38 +127,74 @@ class TestLLMMemoryCacheEnhancements(unittest.IsolatedAsyncioTestCase):
         from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
 
         writer = ChronicleWriter()
+        added_rows = []
+        commits = 0
 
-        mock_session = create_mock_async_session()
-        mock_result = MagicMock()
-        mock_result.scalar_one.return_value = 0  # Table is empty
-        mock_result.scalar_one_or_none.return_value = None
-        mock_session.execute.return_value = mock_result
+        class _CountResult:
+            def scalar_one(self):
+                return 0
 
-        seeded = await writer.seed_bootstrap_chronicles_if_empty(mock_session)
+            def scalar_one_or_none(self):
+                return None
+
+        class _RecordingSession:
+            async def execute(self, _stmt):
+                return _CountResult()
+
+            def add(self, obj):
+                added_rows.append(obj)
+
+            async def commit(self):
+                nonlocal commits
+                commits += 1
+
+        rec_session = _RecordingSession()
+        seeded = await writer.seed_bootstrap_chronicles_if_empty(rec_session)
         self.assertGreaterEqual(seeded, 5)
-        self.assertGreaterEqual(mock_session.add.call_count, 5)
-        mock_session.commit.assert_awaited()
+        self.assertEqual(len(added_rows), seeded)
+        self.assertEqual(commits, 2)
 
     async def test_anthropic_generate_builds_system_blocks_and_adaptive_efforts(self):
         """Pastikan Anthropic generate() memanggil _build_system_blocks dan mendukung level xhigh/max."""
         from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
 
         provider = AnthropicProvider(model="claude-sonnet-4-6", settings=self.settings, thinking_level="xhigh")
-        provider.client = AsyncMock()
-        mock_stream = AsyncMock()
-        mock_stream.get_final_message.return_value = MagicMock(content=[MagicMock(text="test output")], usage=None)
+        captured_kwargs: list[dict] = []
+        final_msg = MagicMock(content=[MagicMock(text="test output")], usage=None)
 
-        with (
-            patch.object(
-                provider, "_consume_anthropic_stream", return_value=mock_stream.get_final_message.return_value
-            ),
-            patch(
-                "monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
-                new_callable=AsyncMock,
-            ),
+        class _FakeStreamCtx:
+            def __init__(self, kw: dict):
+                self._kw = kw
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                raise StopAsyncIteration
+
+            async def get_final_message(self):
+                return final_msg
+
+        def _fake_stream(**kw):
+            captured_kwargs.append(dict(kw))
+            return _FakeStreamCtx(kw)
+
+        provider.client = MagicMock()
+        provider.client.messages = MagicMock()
+        provider.client.messages.stream = _fake_stream
+
+        with patch(
+            "monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
+            new_callable=AsyncMock,
         ):
             await provider.generate("hello", system="System instruction for cache")
-            call_kwargs = provider._consume_anthropic_stream.call_args[0][0]
+            call_kwargs = captured_kwargs[0]
 
             # Pastikan system berbentuk list of dict dengan ephemeral cache control
             self.assertIsInstance(call_kwargs["system"], list)

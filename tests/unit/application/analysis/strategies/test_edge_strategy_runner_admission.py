@@ -33,6 +33,13 @@ async def test_edge_strategy_runner_suppresses_quarantined_strategy():
     mock_res.scalar_one_or_none.return_value = None
     mock_session.execute = AsyncMock(return_value=mock_res)
 
+    routed_calls: list[dict] = []
+
+    class _RecordingGraph:
+        async def ainvoke(self, state, config=None):
+            routed_calls.append(state)
+            return state
+
     with (
         patch(
             "monika.application.scheduler.edge_strategy_runner.validate_data_freshness",
@@ -47,13 +54,13 @@ async def test_edge_strategy_runner_suppresses_quarantined_strategy():
             AsyncMock(return_value=[sig_quarantined]),
         ),
         patch("monika.application.scheduler.edge_strategy_runner.get_session") as mock_get_session,
-        patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route,
+        patch("monika.application.graph.reactive_graph.get_reactive_graph", return_value=_RecordingGraph()),
     ):
         mock_get_session.return_value.__aenter__.return_value = mock_session
         await runner.run_once()
 
         # Quarantined signal must never be routed or recorded in cooldowns
-        mock_route.assert_not_called()
+        assert routed_calls == []
         assert ("smc_fvg", "EURUSD") not in runner._signal_cooldowns
         mock_session.add.assert_not_called()
 

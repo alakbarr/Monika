@@ -4,15 +4,36 @@
 # invariants across all provider adapters, and explicit task_role attribution.
 # ==============================================================================
 
-import asyncio
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
+from monika.infrastructure.database.models import TokenUsageLog
 from monika.infrastructure.llm.context_tracker import ContextTracker
+from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.base.token_flush import TokenFlushWorkerRuntime
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
 from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
+
+
+def _make_token_capture_session():
+    saved_logs: list[TokenUsageLog] = []
+    mock_db_sess = MagicMock()
+    mock_db_sess.add = MagicMock(side_effect=saved_logs.append)
+    mock_db_sess.add_all = MagicMock(side_effect=saved_logs.extend)
+
+    async def _noop_commit():
+        return None
+
+    mock_db_sess.commit = _noop_commit
+
+    @asynccontextmanager
+    async def _fake_get_session():
+        yield mock_db_sess
+
+    return saved_logs, _fake_get_session
 
 
 def test_context_tracker_hit_rate_invariant_no_double_counting():
@@ -20,11 +41,9 @@ def test_context_tracker_hit_rate_invariant_no_double_counting():
     Hit rate must be cached_tokens / input_tokens without adding cached_tokens again."""
     tracker = ContextTracker(default_model="claude-3-5-sonnet")
 
-    # 5,000 cached out of 10,000 total prompt tokens = 50.0%
     tracker.record_usage(input_tokens=10000, output_tokens=1000, cached_tokens=5000)
     assert pytest.approx(tracker.get_cache_hit_rate(), 0.01) == 50.0
 
-    # 10,000 cached out of 10,000 total prompt tokens = 100.0%
     tracker.reset()
     tracker.record_usage(input_tokens=10000, output_tokens=1000, cached_tokens=10000)
     assert pytest.approx(tracker.get_cache_hit_rate(), 0.01) == 100.0
@@ -32,7 +51,6 @@ def test_context_tracker_hit_rate_invariant_no_double_counting():
 
 def test_deepseek_miss_tokens_not_mapped_to_cache_creation():
     """DeepSeek prompt_cache_miss_tokens represents uncached tokens, NOT cache creation tokens."""
-    # Test dictionary usage (OpenRouter/DeepSeek dict)
     usage_dict = {
         "prompt_tokens": 4000,
         "completion_tokens": 200,
@@ -45,7 +63,6 @@ def test_deepseek_miss_tokens_not_mapped_to_cache_creation():
     assert cached == 3500
     assert cache_creation == 0, f"Expected cache_creation=0 for DeepSeek, got {cache_creation}"
 
-    # Test object usage (OpenAI client object)
     usage_obj = MagicMock()
     usage_obj.prompt_tokens = 4000
     usage_obj.completion_tokens = 200
@@ -74,16 +91,19 @@ async def test_deepseek_streaming_includes_stream_options():
     )
     captured_kwargs = {}
 
-    async def mock_call(kwargs):
+    async def mock_call(**kwargs):
         captured_kwargs.update(kwargs)
         mock_resp = MagicMock()
         mock_resp.choices = [MagicMock()]
+        mock_resp.choices[0].message.content = "ok"
+        mock_resp.usage = None
         return mock_resp
 
     provider.client = MagicMock()
-    with patch.object(provider, "_call_chat_completions_with_recovery", side_effect=mock_call):
-        await provider._create_chat_completion({"messages": [{"role": "user", "content": "hi"}]})
+    provider.client.chat.completions.create = AsyncMock(side_effect=mock_call)
+    res = await provider.generate("hi")
 
+    assert res == "ok"
     assert captured_kwargs.get("stream") is True
     assert captured_kwargs.get("stream_options") == {"include_usage": True}, (
         f"stream_options missing or incorrect for deepseek: {captured_kwargs.get('stream_options')}"
@@ -112,93 +132,104 @@ async def test_anthropic_cache_creation_accounting():
     mock_response.usage.cache_creation_input_tokens = 3500
     mock_response.usage.output_tokens_details = None
 
-    saved_calls = []
-
-    async def mock_save(*args, **kwargs):
-        saved_calls.append({"args": args, "kwargs": kwargs})
-
     provider.client = MagicMock()
     provider.client.messages.create = AsyncMock(return_value=mock_response)
 
+    saved_logs, fake_get_session = _make_token_capture_session()
+    TokenFlushWorkerRuntime.reset()
     with (
-        patch.object(provider, "_save_token_usage", side_effect=mock_save),
+        patch("monika.infrastructure.database.db.get_session", fake_get_session),
         patch("monika.infrastructure.providers.anthropic_provider.ClaudeRateLimiter.acquire_session_slot", AsyncMock()),
     ):
-        await provider.classify_json("test prompt", schema={"type": "object"})
+        parsed = await provider.classify_json("test prompt", schema={"type": "object"})
+        await TokenFlushWorkerRuntime.flush_and_stop()
 
-    assert len(saved_calls) == 1
-    call = saved_calls[0]
-    # args: (model, task_name, inp, outp)
-    model, task_name, inp, outp = call["args"][:4]
-    # 50 uncached + 0 read + 3500 created = 3550 total prompt tokens
-    assert inp == 3550, f"Expected normalized input_tokens=3550 (50 uncached + 3500 cache_create), got {inp}"
-    assert call["kwargs"].get("cache_creation_tokens") == 3500
+    assert parsed == {"result": "ok"}
+    assert len(saved_logs) == 1
+    assert saved_logs[0].input_tokens == 3550
+    assert saved_logs[0].cache_creation_tokens == 3500
 
 
 def test_base_provider_infer_task_role_loose_classify_removed():
     """classify_json must NOT be misattributed to news_classification when task_role is absent."""
-    # classify_json without role should fall back to default
     assert BaseLLMClient._infer_task_role(None, "classify_json", None) == "default"
     assert BaseLLMClient._infer_task_role(None, "classify", None) == "default"
 
-    # Only explicit news_class should resolve to news_classification
     assert BaseLLMClient._infer_task_role(None, "news_classification", None) == "news_classification"
     assert BaseLLMClient._infer_task_role(None, "news_class_worker", None) == "news_classification"
 
 
 @pytest.mark.asyncio
 async def test_typesafe_provider_explicit_task_role_and_latency():
-    """TypeSafeProvider._call_openrouter_decisions path must pass task_role and execution_time_ms."""
+    """TypeSafeProvider OpenRouter decisions path must persist task_role and execution_time_ms."""
     provider = TypeSafeProvider(
-        model="luna-decision",
+        model="openai/gpt-6-luna-decisions",
+        api_key="test-or-key",
         settings={"llm": {"typesafe": {"api_key": "test"}}},
         role="stage1_shadow_check",
     )
 
-    mock_resp = MagicMock()
-    mock_resp.usage = MagicMock()
-    mock_resp.usage.input_tokens = 100
-    mock_resp.usage.output_tokens = 10
-    mock_resp.usage.cached_tokens = 0
-    mock_resp.usage.prompt_tokens_details = None
+    mock_http_resp = MagicMock()
+    mock_http_resp.status = 200
+    mock_http_resp.json = AsyncMock(
+        return_value={
+            "model": "openai/gpt-6-luna-decisions",
+            "answers": {
+                "signal": {
+                    "type": "choice",
+                    "choice": "BUY",
+                    "confidence": 0.95,
+                    "probabilities": {"BUY": 0.95, "SELL": 0.05},
+                }
+            },
+            "usage": {"input_tokens": 100, "output_tokens": 10},
+        }
+    )
 
-    saved_calls = []
+    post_cm = MagicMock()
+    post_cm.__aenter__ = AsyncMock(return_value=mock_http_resp)
+    post_cm.__aexit__ = AsyncMock(return_value=False)
 
-    async def mock_save(*args, **kwargs):
-        saved_calls.append({"args": args, "kwargs": kwargs})
+    mock_http_session = MagicMock()
+    mock_http_session.post = MagicMock(return_value=post_cm)
 
+    mock_factory = MagicMock()
+    mock_factory.get_session = AsyncMock(return_value=mock_http_session)
+
+    saved_logs, fake_get_session = _make_token_capture_session()
+    TokenFlushWorkerRuntime.reset()
     with (
-        patch.object(provider, "_call_openrouter_decisions", AsyncMock(return_value=mock_resp)),
-        patch.object(provider, "_save_token_usage", side_effect=mock_save),
         patch(
-            "monika.infrastructure.providers.typesafe_provider.parse_jev_response_to_dict", return_value={"ok": True}
+            "monika.infrastructure.providers.typesafe_provider.HttpClientFactory.get_instance",
+            return_value=mock_factory,
         ),
+        patch("monika.infrastructure.database.db.get_session", fake_get_session),
     ):
-        await provider.classify_json(
+        result = await provider.classify_json(
             prompt="test",
             state="test state",
-            schema={"type": "object", "properties": {"signal": {"type": "string"}}},
+            schema={"type": "object", "properties": {"signal": {"type": "string", "enum": ["BUY", "SELL"]}}},
         )
+        await TokenFlushWorkerRuntime.flush_and_stop()
 
-    assert len(saved_calls) == 1
-    kwargs = saved_calls[0]["kwargs"]
-    assert kwargs.get("task_role") == "stage1_shadow_check", (
-        f"Expected task_role='stage1_shadow_check', got {kwargs.get('task_role')}"
-    )
-    assert "execution_time_ms" in kwargs, f"Expected execution_time_ms in kwargs, got keys: {list(kwargs.keys())}"
+    assert result is not None
+    assert result.get("signal") == "BUY"
+    assert len(saved_logs) == 1
+    assert saved_logs[0].task_role == "stage1_shadow_check"
+    assert saved_logs[0].execution_time_ms is not None
 
 
 @pytest.mark.asyncio
 async def test_agent_harness_explicit_task_role_attribution():
-    """AgentHarness must explicitly pass task_role to _save_token_usage."""
+    """AgentHarness must explicitly pass task_role to token usage telemetry."""
     from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
-    mock_client = MagicMock()
-    mock_client.role = "stage1_fundamental"
-    mock_client.model = "gemini-3.5-flash-lite"
-    mock_client.provider_name = "gemini"
-    mock_client._save_token_usage = AsyncMock()
-
+    provider = OpenAIProvider(
+        model="gpt-4o",
+        api_key="test-key",
+        role="stage1_fundamental",
+        settings={},
+    )
     mock_resp = MagicMock()
     mock_resp.usage = MagicMock()
     mock_resp.usage.input_tokens = 100
@@ -206,15 +237,17 @@ async def test_agent_harness_explicit_task_role_attribution():
     mock_resp.usage.cached_tokens = 10
     mock_resp.usage.prompt_tokens_details = None
     mock_resp.choices = [MagicMock(message=MagicMock(content="Analysis complete.", tool_calls=None))]
-
-    mock_client.run_tool_agent = AsyncMock(return_value=mock_resp)
+    provider.client = MagicMock()
+    provider.client.chat.completions.create = AsyncMock(return_value=mock_resp)
 
     harness = AgentHarness(
-        llm_client=mock_client,
+        llm_client=provider,
         settings={"harness": {"max_turns": 1}},
     )
 
-    with patch.object(harness.compactor, "emergency_compact", side_effect=lambda msgs, **kw: msgs):
+    saved_logs, fake_get_session = _make_token_capture_session()
+    TokenFlushWorkerRuntime.reset()
+    with patch("monika.infrastructure.database.db.get_session", fake_get_session):
         res = await harness.run_agent_from_messages(
             session=None,
             system_prompt="system prompt",
@@ -222,9 +255,8 @@ async def test_agent_harness_explicit_task_role_attribution():
             stage_name="stage1_fundamental",
             tools=[],
         )
+        await TokenFlushWorkerRuntime.flush_and_stop()
 
-    assert mock_client._save_token_usage.called, "_save_token_usage was not called by AgentHarness"
-    call_kwargs = mock_client._save_token_usage.call_args.kwargs
-    assert call_kwargs.get("task_role") == "stage1_fundamental", (
-        f"Expected task_role='stage1_fundamental', got {call_kwargs.get('task_role')}"
-    )
+    assert res.get("success") is True
+    assert len(saved_logs) == 1
+    assert saved_logs[0].task_role == "stage1_fundamental"

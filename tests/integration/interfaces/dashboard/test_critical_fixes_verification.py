@@ -39,7 +39,7 @@ def test_backtest_rbac_protection(client):
         assert "operator" in res.json()["detail"].lower()
 
         # 2. Operator role CAN trigger backtest POST
-        with patch("monika.interfaces.dashboard.routes.backtest._execute_background_backtest"):
+        with patch("fastapi.BackgroundTasks.add_task"):
             res_post_ok = client.post(
                 "/api/v1/backtest/run",
                 headers={"X-API-Key": "ops_key"},

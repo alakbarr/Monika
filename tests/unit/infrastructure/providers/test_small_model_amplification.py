@@ -386,7 +386,7 @@ async def test_ollama_pseudo_tool_calling_translates_history_and_parses_xml() ->
     provider.client = MagicMock()
     captured_kwargs: list[dict] = []
 
-    async def _fake_chat_create(kwargs: dict):
+    async def _fake_chat_create(**kwargs):
         captured_kwargs.append(kwargs)
         msg = MagicMock()
         msg.content = 'Checking price now.\n<tool_call>{"name": "get_market_quote", "arguments": {"symbol": "EURUSD"}}</tool_call>'
@@ -412,12 +412,12 @@ async def test_ollama_pseudo_tool_calling_translates_history_and_parses_xml() ->
         {"role": "user", "content": "Now check EURUSD"},
     ]
 
-    with patch.object(provider, "_create_chat_completion", side_effect=_fake_chat_create):
-        resp = await provider.run_tool_agent(
-            messages=messages,
-            tools=tools,
-            system_prompt="You are Monika.",
-        )
+    provider.client.chat.completions.create = AsyncMock(side_effect=_fake_chat_create)
+    resp = await provider.run_tool_agent(
+        messages=messages,
+        tools=tools,
+        system_prompt="You are Monika.",
+    )
 
     assert len(captured_kwargs) == 1
     sent = captured_kwargs[0]

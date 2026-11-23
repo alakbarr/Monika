@@ -9,6 +9,7 @@ Unit tests for Phase 4 & Phase 5:
 
 import ast
 import json
+import os
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -200,7 +201,6 @@ def test_code_execution_rpc_parallel_connections():
 
     def mock_dispatch(tool_name: str, args: dict) -> str:
         called_tools.append((tool_name, args))
-        time.sleep(0.02)  # Tiny simulated latency
         return json.dumps({"status": "success", "tool": tool_name})
 
     server = CodeExecutionRpcServer(
@@ -319,9 +319,10 @@ def test_file_observation_cas_detection(tmp_path):
     assert ok is True
     assert err is None
 
-    # Modify file externally with different size/content
-    time.sleep(0.01)
+    # Modify file externally with different size/content and bumped mtime
+    stat_before = fpath.stat()
     fpath.write_text("initial content updated externally!", encoding="utf-8")
+    os.utime(fpath, (stat_before.st_atime, stat_before.st_mtime + 5.0))
 
     # CAS check should detect stale observation
     stale_ok, stale_err = check_file_observation(str(fpath), require_prior_read=True)

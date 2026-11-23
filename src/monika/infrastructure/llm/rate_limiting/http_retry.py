@@ -24,6 +24,12 @@ try:
 except Exception:
     _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
 
+
+def get_default_ssl_context() -> ssl.SSLContext:
+    """Return the shared default SSLContext configured with certifi CA bundle when available."""
+    return _DEFAULT_SSL_CONTEXT
+
+
 import json
 import random
 import re

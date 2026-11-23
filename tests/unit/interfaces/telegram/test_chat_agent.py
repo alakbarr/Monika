@@ -355,22 +355,28 @@ async def test_chat_agent_sticky_session_routing(mock_get_session):
     agent._build_system_prompt = AsyncMock(return_value="System Prompt")
     agent._run_tier_medium = AsyncMock(return_value={"reply": "Reply medium"})
     agent._run_tier_lite = AsyncMock(return_value={"reply": "Reply lite"})
+    agent._client_lite = MagicMock()
+    agent._client_lite.classify_json = AsyncMock(
+        side_effect=[
+            {"model_tier": "medium"},
+            {"model_tier": "light"},
+            {"model_tier": "light"},
+        ]
+    )
+    agent._client_intent = agent._client_lite
 
     # First turn: classified as medium
-    with patch.object(agent, "_classify_query_complexity", new=AsyncMock(return_value="medium")):
-        reply1, _ = await agent.handle("Pertanyaan analisis sedang")
-        assert "Reply medium" in reply1
-        assert agent._active_session_tier == "tier_medium"
+    reply1, _ = await agent.handle("Pertanyaan analisis sedang")
+    assert "Reply medium" in reply1
+    assert agent._active_session_tier == "tier_medium"
 
-    # Second turn: simple greeting ("halo").
+    # Second turn: simple greeting ("halo selamat pagi").
     # With sticky session enabled, it should STICK to tier_medium, avoiding KV cache destruction!
-    with patch.object(agent, "_classify_query_complexity", new=AsyncMock(return_value="simple")):
-        reply2, _ = await agent.handle("halo selamat pagi")
-        assert "Reply medium" in reply2  # Executed via tier_medium
-        assert agent._active_session_tier == "tier_medium"
+    reply2, _ = await agent.handle("halo selamat pagi")
+    assert "Reply medium" in reply2  # Executed via tier_medium
+    assert agent._active_session_tier == "tier_medium"
 
     # Third turn: explicit prefix override (/fast)
-    with patch.object(agent, "_classify_query_complexity", new=AsyncMock(return_value="simple")):
-        reply3, _ = await agent.handle("/fast apa kabar")
-        assert "Reply lite" in reply3
-        assert agent._active_session_tier == "tier_lite"
+    reply3, _ = await agent.handle("/fast apa kabar")
+    assert "Reply lite" in reply3
+    assert agent._active_session_tier == "tier_lite"

@@ -279,8 +279,10 @@ class TestTimesFMAlphaIntegration:
         mock_provider.get_loss_streak = AsyncMock(return_value=0)
 
         with (
-            patch.object(sizer, "_get_instrument_spec_dynamic", new=AsyncMock(return_value=mock_spec)),
-            patch.object(sizer, "_get_regime_size_multiplier", new=AsyncMock(return_value=1.0)),
+            patch(
+                "monika.domain.ports.get_default_regime_classifier",
+                return_value=lambda *_a, **_kw: {"size_multiplier": 1.0},
+            ),
             patch("monika.domain.ports.get_default_risk_data_provider", return_value=mock_provider),
             patch(
                 "monika.infrastructure.ml.timesfm_engine.TimesFMEngine.get_latest_forecast",

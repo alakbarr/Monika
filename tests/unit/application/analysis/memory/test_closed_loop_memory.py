@@ -30,8 +30,9 @@ def test_ebbinghaus_retention_decay():
 
 
 @pytest.mark.asyncio
-async def test_counterfactual_simulator_robustness_gating():
+async def test_counterfactual_simulator_robustness_gating(tmp_path):
     sim = CounterfactualSimulator()
+    sim.lifecycle.state_file = str(tmp_path / ".playbook_lifecycle.json")
 
     session = MagicMock()
     # Mock closed paper trades
@@ -49,7 +50,7 @@ async def test_counterfactual_simulator_robustness_gating():
     mock_execute.return_value = mock_res
     session.execute = mock_execute
 
-    with patch.object(sim.lifecycle, "register_playbook") as mock_reg, patch.object(sim.lifecycle, "_save_state"):
+    with patch.object(sim.lifecycle, "register_playbook") as mock_reg:
         mock_reg.return_value = MagicMock()
         res = await sim.simulate_candidate(
             session=session,

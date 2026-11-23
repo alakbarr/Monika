@@ -1,30 +1,74 @@
 import logging
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
-import numpy as np
-import pandas as pd
 import pytest
 
 from monika.application.analysis.calculators.intraday_level_optimizer import compute_optimal_levels
 from monika.application.analysis.strategies.tri_convergent_alpha import TriConvergentAlphaStrategy
+from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
+
+
+async def _seed_bullish_xauusd_h1_candles(db_session, as_of: datetime, n_bars: int = 70) -> None:
+    """Seed closed H1 OHLCV bars producing a positive Alpha Zoo composite score (> 0.35)."""
+    bars: list[PriceOHLCV] = []
+    for i in range(n_bars - 1):
+        close = 2600.0 + i * 1.1
+        open_px = close - 0.5
+        bars.append(
+            PriceOHLCV(
+                symbol="XAUUSD",
+                timeframe="H1",
+                timestamp=as_of - timedelta(hours=n_bars - i),
+                open=open_px,
+                high=close + 0.8,
+                low=open_px - 0.5,
+                close=close,
+                volume=1000.0,
+            )
+        )
+
+    prev_close = 2600.0 + (n_bars - 2) * 1.1
+    open_last = prev_close - 2.0
+    close_last = prev_close + 0.05
+    bars.append(
+        PriceOHLCV(
+            symbol="XAUUSD",
+            timeframe="H1",
+            timestamp=as_of - timedelta(hours=1),
+            open=open_last,
+            high=close_last + 6.0,
+            low=open_last - 1.0,
+            close=close_last,
+            volume=5000.0,
+        )
+    )
+    db_session.add_all(bars)
+    await db_session.commit()
 
 
 @pytest.mark.asyncio
-async def test_intraday_level_optimizer_harmonization_and_aliases(caplog):
+async def test_intraday_level_optimizer_harmonization_and_aliases(caplog, db_session):
     """Verify that compute_optimal_levels sets sl_ceiling_harmonized, provides backward-compatible
 
     aliases (stop_loss, take_profit, rr_ratio), and logs at DEBUG instead of INFO.
     """
-    mock_session = AsyncMock()
-
+    as_of = datetime(2026, 10, 7, 13, 0, tzinfo=timezone.utc)
     # Derived values matching the real-world XAUUSD scenario:
     # raw_min_sl = 36.25651 * 1.1 = 39.88216
     # sl_max = 45.32064 (< 39.88216 * 1.15 = 45.86448)
+    db_session.add(
+        TechnicalIndicator(
+            symbol="XAUUSD",
+            timeframe="H4",
+            indicator_name="ATR_14",
+            timestamp=as_of - timedelta(hours=1),
+            value_json='{"atr": 36.25651}',
+        )
+    )
+    await db_session.commit()
+
     with (
-        patch(
-            "monika.application.analysis.calculators.intraday_level_optimizer._get_atr",
-            return_value=36.25651,
-        ),
         patch(
             "monika.application.analysis.calculators.intraday_level_optimizer.compute_daily_range_context",
             return_value={
@@ -35,10 +79,6 @@ async def test_intraday_level_optimizer_harmonization_and_aliases(caplog):
                 "entry_allowed": True,
                 "volatility_regime": "normal",
             },
-        ),
-        patch(
-            "monika.application.analysis.calculators.intraday_level_optimizer._collect_zones",
-            return_value=[],
         ),
         patch(
             "monika.application.analysis.calculators.liquidity_sweep_detector.detect_liquidity_sweep",
@@ -57,11 +97,12 @@ async def test_intraday_level_optimizer_harmonization_and_aliases(caplog):
         with caplog.at_level(logging.DEBUG, logger="TradingAgent.IntradayLevelOptimizer"):
             caplog.clear()
             res = await compute_optimal_levels(
-                session=mock_session,
+                session=db_session,
                 symbol="XAUUSD",
                 direction="buy",
                 entry_price=2700.0,
                 settings=settings,
+                as_of=as_of,
             )
 
         # 1. Verify harmonization flag
@@ -91,41 +132,16 @@ async def test_intraday_level_optimizer_harmonization_and_aliases(caplog):
 
 
 @pytest.mark.asyncio
-async def test_tri_convergent_alpha_adopts_optimal_levels_without_fallback():
+async def test_tri_convergent_alpha_adopts_optimal_levels_without_fallback(db_session):
     """Verify that TriConvergentAlphaStrategy successfully consumes optimal_levels
 
     (via both standard and alias keys) without falling back to naive ATR multipliers.
     """
     strategy = TriConvergentAlphaStrategy()
-
-    # Synthesize candles that produce a bullish composite factor conviction
-    n_bars = 70
-    trend = np.linspace(2600.0, 2680.0, n_bars)
-    candles = [
-        {
-            "open": float(trend[i] - 0.5),
-            "high": float(trend[i] + 2.0),
-            "low": float(trend[i] - 1.0),
-            "close": float(trend[i] + 1.0),
-            "volume": 2000.0 + i * 50.0,
-        }
-        for i in range(n_bars)
-    ]
-
-    mock_session = AsyncMock()
+    as_of = datetime(2026, 10, 7, 13, 0, tzinfo=timezone.utc)
+    await _seed_bullish_xauusd_h1_candles(db_session, as_of)
 
     with (
-        patch.object(
-            strategy,
-            "get_historical_candles",
-            new_callable=AsyncMock,
-            return_value=candles,
-        ),
-        patch.object(
-            strategy,
-            "_compute_zoo_alpha_score",
-            return_value=(0.55, {"alpha_vw_mom": 0.8}),
-        ),
         patch(
             "monika.application.analysis.strategies.tri_convergent_alpha.get_timesfm_engine",
         ) as mock_get_tfm,
@@ -157,9 +173,10 @@ async def test_tri_convergent_alpha_adopts_optimal_levels_without_fallback():
         }
 
         signal = await strategy.evaluate(
-            session=mock_session,
+            session=db_session,
             symbol="XAUUSD",
             settings={},
+            as_of=as_of,
         )
 
         assert signal.valid is True
@@ -170,40 +187,16 @@ async def test_tri_convergent_alpha_adopts_optimal_levels_without_fallback():
 
 
 @pytest.mark.asyncio
-async def test_tri_convergent_alpha_rejects_when_level_optimizer_disallows_entry():
+async def test_tri_convergent_alpha_rejects_when_level_optimizer_disallows_entry(db_session):
     """Verify that TriConvergentAlphaStrategy returns an invalid signal when
 
     compute_optimal_levels disallows entry (e.g. insufficient room within ADR).
     """
     strategy = TriConvergentAlphaStrategy()
-
-    n_bars = 70
-    trend = np.linspace(2600.0, 2680.0, n_bars)
-    candles = [
-        {
-            "open": float(trend[i] - 0.5),
-            "high": float(trend[i] + 2.0),
-            "low": float(trend[i] - 1.0),
-            "close": float(trend[i] + 1.0),
-            "volume": 2000.0 + i * 50.0,
-        }
-        for i in range(n_bars)
-    ]
-
-    mock_session = AsyncMock()
+    as_of = datetime(2026, 10, 7, 13, 0, tzinfo=timezone.utc)
+    await _seed_bullish_xauusd_h1_candles(db_session, as_of)
 
     with (
-        patch.object(
-            strategy,
-            "get_historical_candles",
-            new_callable=AsyncMock,
-            return_value=candles,
-        ),
-        patch.object(
-            strategy,
-            "_compute_zoo_alpha_score",
-            return_value=(0.55, {"alpha_vw_mom": 0.8}),
-        ),
         patch(
             "monika.application.analysis.strategies.tri_convergent_alpha.get_timesfm_engine",
         ) as mock_get_tfm,
@@ -227,9 +220,10 @@ async def test_tri_convergent_alpha_rejects_when_level_optimizer_disallows_entry
         }
 
         signal = await strategy.evaluate(
-            session=mock_session,
+            session=db_session,
             symbol="XAUUSD",
             settings={},
+            as_of=as_of,
         )
 
         assert signal.valid is False

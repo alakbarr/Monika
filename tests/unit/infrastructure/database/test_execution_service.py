@@ -539,19 +539,32 @@ class TestExecutionService:
 
         mock_mt5 = AsyncMock()
         mock_mt5.close_all_positions.return_value = {"closed": 0, "failed": 0, "total": 0}
+        mock_mt5.get_current_price.return_value = {"bid": 1.09, "ask": 1.09}
         mock_mt5.sync_positions_from_mt5 = AsyncMock()
         svc = ExecutionService({}, mt5_client=mock_mt5, dry_run=True)
         svc.gate = AsyncMock()
 
         # Mock open paper positions in DB
-        p1 = Position(id=1, symbol="EURUSD", direction="buy", status="open", volume=0.1, is_paper=True)
-        p2 = Position(id=2, symbol="GBPUSD", direction="sell", status="open", volume=0.1, is_paper=True)
+        p1 = Position(
+            id=1,
+            symbol="EURUSD",
+            direction="buy",
+            status="open",
+            volume=0.1,
+            entry_price=1.085,
+            is_paper=True,
+        )
+        p2 = Position(
+            id=2,
+            symbol="GBPUSD",
+            direction="sell",
+            status="open",
+            volume=0.1,
+            entry_price=1.255,
+            is_paper=True,
+        )
 
-        with (
-            patch("monika.application.execution.service.emergency_manager.get_session") as mock_get_session,
-            patch.object(svc, "_close_paper_position", new_callable=AsyncMock) as mock_close_p,
-        ):
-            mock_close_p.return_value = {"success": True, "ticket": 1}
+        with patch("monika.application.execution.service.emergency_manager.get_session") as mock_get_session:
             mock_session = create_mock_async_session()
             mock_session.add = MagicMock()
 
@@ -564,9 +577,11 @@ class TestExecutionService:
                     res.scalars.return_value.all.return_value = [p1, p2]
                 elif "system_config" in q_str:
                     res.scalars.return_value.first.return_value = SystemConfig(key="kill_switch", value="true")
+                    res.scalar_one_or_none.return_value = None
                 else:
                     res.scalars.return_value.all.return_value = []
                     res.scalars.return_value.first.return_value = None
+                    res.scalar_one_or_none.return_value = None
                 return res
 
             mock_session.execute = AsyncMock(side_effect=fake_execute)
@@ -578,7 +593,8 @@ class TestExecutionService:
 
             assert res["closed"] == 2
             assert res["paper_closed"] == 2
-            assert mock_close_p.await_count == 2
+            assert p1.status == "closed"
+            assert p2.status == "closed"
             svc.gate.pause_trading.assert_awaited_once()
 
     @pytest.mark.asyncio

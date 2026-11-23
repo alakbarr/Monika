@@ -203,9 +203,18 @@ async def test_edge_strategy_runner_trend_trailing_rr_ratio():
     mock_graph = MagicMock()
     mock_graph.ainvoke = AsyncMock(return_value={})
 
+    fake_analysis_port = MagicMock()
+    fake_analysis_port.get_latest_indicator = AsyncMock(return_value={"value": {"atr": 0.0020}})
+    fake_analysis_port.get_active_smc_zones = AsyncMock(return_value={"order_blocks": [], "fvg_zones": []})
+    fake_analysis_port.get_sr_zones = AsyncMock(return_value=[])
+    fake_analysis_port.get_liquidity_zones = AsyncMock(return_value=[])
+    fake_analysis_port.get_swing_points = AsyncMock(return_value=[])
+    fake_analysis_port.get_ohlcv_bars_window = AsyncMock(return_value=[])
+
     with (
         patch(
-            "monika.application.analysis.calculators.intraday_level_optimizer._get_atr", AsyncMock(return_value=0.0020)
+            "monika.application.analysis.calculators.intraday_level_optimizer.get_analysis_data_port",
+            return_value=fake_analysis_port,
         ),
         patch(
             "monika.application.analysis.calculators.daily_range_calculator.compute_daily_range_context",

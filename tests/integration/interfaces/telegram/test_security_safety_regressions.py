@@ -245,7 +245,7 @@ async def test_cmd_orders_uses_to_thread_and_cmd_run_tracks_task() -> None:
 
     mock_get_orders = MagicMock(return_value=[])
     with (
-        patch("monika.infrastructure.brokers.mt5.client._get_orders", mock_get_orders),
+        patch("MetaTrader5.orders_get", mock_get_orders),
         patch("asyncio.to_thread", side_effect=spy_to_thread),
     ):
         await bot._cmd_orders(update, ctx)
@@ -262,7 +262,10 @@ async def test_cmd_orders_uses_to_thread_and_cmd_run_tracks_task() -> None:
 
     bot.cycle_scheduler = MagicMock()
     update_run, ctx_run = _make_tg_update()
-    with patch.object(bot, "_run_cycle_and_notify", side_effect=fake_cycle):
+    with patch(
+        "monika.interfaces.telegram.controllers.trading_overrides.run_cycle_and_notify",
+        new=lambda _bot, upd: fake_cycle(upd),
+    ):
         await bot._cmd_run(update_run, ctx_run)
         await asyncio.wait_for(started.wait(), timeout=2.0)
         assert len(bot._background_tasks) == 1

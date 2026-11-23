@@ -115,7 +115,12 @@ class TestCostTrackingAndBudgetDecoupling:
                 return mock_paid_client
             return mock_free_client
 
-        with patch.object(factory, "_create_client_instance", side_effect=mock_create_client):
+        with patch(
+            "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+            side_effect=lambda **kw: mock_create_client(
+                kw["model_name"], kw["role_config"], slot_name=None, task_role=kw.get("task_role")
+            ),
+        ):
             # 1. When budget is healthy (paused=False) -> Primary paid model is called
             with patch(
                 "monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False

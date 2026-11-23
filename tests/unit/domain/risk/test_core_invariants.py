@@ -174,6 +174,50 @@ def test_dynamic_correlation_crypto_static_fallback_warning(caplog):
 # ==============================================================================
 # 9. Decoupled RiskGate Backtest Simulation
 # ==============================================================================
+class _BacktestRiskProvider:
+    """Minimal RiskDataProvider stub for decoupled backtest simulation."""
+
+    async def get_macro_regime_inputs(self, eod_cutoff=None, session=None):
+        return {"dxy_val": 98.5, "real_yield_val": 1.2, "nominal_yield_val": 3.8}
+
+    async def get_recent_vix(self, session=None, as_of=None):
+        return 16.0
+
+    async def get_system_config_value(self, key: str, default=None, session=None):
+        return default
+
+    async def get_user_preference(self, key: str, default=None, session=None):
+        return default
+
+    async def get_latest_timesfm_forecast(
+        self, symbol: str, timeframe: str = "H1", max_age_hours: float = 8.0, session=None, as_of=None
+    ):
+        return None
+
+    async def get_economic_calendar_events(self, start_time, end_time, currencies=None, session=None):
+        return []
+
+    async def get_recent_price_bars(
+        self, symbol: str, timeframe: str = "H1", limit: int = 100, session=None, as_of=None
+    ):
+        return []
+
+    async def get_daily_ohlcv_volumes(self, *args, **kwargs):
+        return []
+
+    async def get_series_points(self, *args, **kwargs):
+        return []
+
+    async def get_symbol_closes(self, symbols, timeframe: str = "H1", limit: int = 100, session=None, as_of=None):
+        return {}
+
+    async def get_latest_risk_state(self, session=None):
+        return None
+
+    async def record_risk_verdict_log(self, payload, session=None):
+        return None
+
+
 @pytest.mark.asyncio
 async def test_risk_gate_decoupled_backtest_simulation():
     """Verify RiskGate.check with is_backtest=True respects simulated parameters without live DB queries."""
@@ -191,7 +235,7 @@ async def test_risk_gate_decoupled_backtest_simulation():
             "auto_execute_min_confluence": 7,
         }
     }
-    gate = RiskGate(settings=settings, mt5_client=None)
+    gate = RiskGate(settings=settings, mt5_client=None, data_provider=_BacktestRiskProvider())
     mock_session = create_mock_async_session()
 
     sizing = SizingResult(
@@ -216,21 +260,21 @@ async def test_risk_gate_decoupled_backtest_simulation():
     sim_positions = [{"symbol": "GBPUSD", "direction": "buy", "volume": 0.1, "entry_price": 1.3000, "sl": 1.2950}]
     sim_time = datetime(2026, 8, 28, 14, 0, tzinfo=timezone.utc)
 
-    with patch.object(gate, "_check_macro_regime", new=AsyncMock(return_value=(True, "Macro aligned (mocked)"))):
-        verdict = await gate.check(
-            session=mock_session,
-            symbol="EURUSD",
-            direction="buy",
-            sizing=sizing,
-            account_equity=10000.0,
-            as_of=sim_time,
-            simulated_positions=sim_positions,
-            simulated_equity=10000.0,
-            simulated_daily_pnl=0.0,
-            is_backtest=True,
-        )
+    verdict = await gate.check(
+        session=mock_session,
+        symbol="EURUSD",
+        direction="buy",
+        sizing=sizing,
+        account_equity=10000.0,
+        as_of=sim_time,
+        simulated_positions=sim_positions,
+        simulated_equity=10000.0,
+        simulated_daily_pnl=0.0,
+        is_backtest=True,
+    )
 
     assert verdict.approved is True
+    assert "macro_regime" in verdict.checks_passed
     assert "consecutive_losses_backtest_ok" in verdict.checks_passed or "consecutive_losses" in verdict.checks_passed
     assert "daily_trade_count" in verdict.checks_passed
     assert "max_concurrent_positions" in verdict.checks_passed

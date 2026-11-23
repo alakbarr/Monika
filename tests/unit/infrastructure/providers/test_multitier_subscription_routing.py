@@ -237,7 +237,10 @@ async def test_antigravity_provider_classify_json_propagates_429_and_403_for_fai
             return fallback_client, "stage2_per_asset_primary", True
 
         ag_client.generate_content = AsyncMock(side_effect=err_403)
-        with patch.object(wrapper, "_create_and_configure_slot_client", side_effect=_mock_slot):
+        with patch(
+            "monika.infrastructure.providers.failover.wrapper.create_and_configure_slot_client",
+            new=lambda _w, slot_name, model: _mock_slot(slot_name, model),
+        ):
             out = await wrapper.classify_json("hello", schema={"type": "object"})
             assert out.get("ok") is True
             assert out.get("_is_fallback") is True

@@ -7,19 +7,24 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import sys
 import time
+import zipfile
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from claude_agent_sdk import Transport
 
+from monika.infrastructure.database.models import TokenUsageLog
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
+from monika.infrastructure.providers.base.token_flush import TokenFlushWorkerRuntime
 from monika.infrastructure.providers.claude_agent_provider import (
     ClaudeAgentProvider,
     _build_isolated_env,
@@ -152,36 +157,67 @@ async def test_claude_agent_sdk_transport_streaming_stop_reason_and_watchdog():
             },
         ]
 
+    class _FakeWatchdog:
+        def __init__(self) -> None:
+            self.generations = 0
+
+        def advance_generation(self, count: int = 1) -> None:
+            self.generations += count
+
     transport = _FakeClaudeTransport(_script)
-    watchdog = MagicMock()
+    watchdog = _FakeWatchdog()
     deltas: list[str] = []
+
+    saved_logs: list[TokenUsageLog] = []
+    mock_db_sess = MagicMock()
+    mock_db_sess.add = MagicMock(side_effect=saved_logs.append)
+    mock_db_sess.add_all = MagicMock(side_effect=saved_logs.extend)
+
+    async def _noop_commit():
+        return None
+
+    mock_db_sess.commit = _noop_commit
+
+    @asynccontextmanager
+    async def _fake_get_session():
+        yield mock_db_sess
 
     provider = ClaudeAgentProvider(
         model="claude_agent/claude-sonnet-4-6",
-        role="trading_decision",  # HOT_PATH_ROLES allowed per D4B
+        role="trading_decision",
         transport=transport,
     )
     provider._active_watchdog = watchdog
 
-    with patch.object(ClaudeAgentProvider, "_save_token_usage", new_callable=AsyncMock) as mock_save:
-        resp_stream = await provider._run_sdk_turn(
+    TokenFlushWorkerRuntime.reset()
+    with patch("monika.infrastructure.database.db.get_session", _fake_get_session):
+        resp_stream = await provider.run_tool_agent(
             messages=[{"role": "user", "content": "Say hello"}],
+            tools=[],
+            system_prompt=None,
             on_delta=deltas.append,
         )
-        assert ClaudeAgentProvider._extract_text_from_response(resp_stream) == "Hello Monika"
-        assert deltas == ["Hello ", "Monika"]
-        assert watchdog.advance_generation.call_count >= 3
-        assert transport.closed is True
-        mock_save.assert_awaited_once()
-        kw = mock_save.call_args.kwargs
-        assert kw["is_paid"] is False
-        assert kw["exact_cost"] == 0.0
-        assert kw["cost_source"] == "claude_agent_sub"
+        await TokenFlushWorkerRuntime.flush_and_stop()
 
-    # Also verify direct _run_sdk_turn preserves stop_reason == "max_tokens"
-    provider2 = ClaudeAgentProvider(model="ca/claude-opus-4-6", transport=_FakeClaudeTransport(_script))
-    with patch.object(ClaudeAgentProvider, "_save_token_usage", new_callable=AsyncMock):
-        resp = await provider2._run_sdk_turn(messages=[{"role": "user", "content": "hi"}])
+        text_blocks = [
+            getattr(b, "text", "") for b in (resp_stream.content or []) if getattr(b, "type", None) == "text"
+        ]
+        assert "\n".join(text_blocks) == "Hello Monika"
+        assert deltas == ["Hello ", "Monika"]
+        assert watchdog.generations >= 3
+        assert transport.closed is True
+        assert len(saved_logs) == 1
+        assert saved_logs[0].is_paid is False
+        assert saved_logs[0].cost_estimate == 0.0
+        assert saved_logs[0].cost_source == "claude_agent_sub"
+
+        provider2 = ClaudeAgentProvider(model="ca/claude-opus-4-6", transport=_FakeClaudeTransport(_script))
+        resp = await provider2.run_tool_agent(
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            system_prompt=None,
+        )
+        await TokenFlushWorkerRuntime.flush_and_stop()
         assert resp.stop_reason == "max_tokens"
         assert resp.is_paid is False
 
@@ -234,7 +270,8 @@ with open({str(env_dump)!r}, "w", encoding="utf-8") as f:
     }}, f)
 
 if Path({str(hang_flag)!r}).exists():
-    time.sleep(60)
+    import threading
+    threading.Event().wait(60)
     sys.exit(0)
 
 for line in sys.stdin:
@@ -275,24 +312,53 @@ for line in sys.stdin:
         encoding="utf-8",
     )
 
-    from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
+    shim_src = shim_py.read_text(encoding="utf-8")
+    if os.name == "nt":
+        import pip._vendor.distlib.scripts as distlib_scripts
+
+        launcher = (Path(distlib_scripts.__file__).parent / "t64.exe").read_bytes()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("__main__.py", shim_src)
+        shebang = f"#!{sys.executable}\r\n".encode("utf-8")
+        shim_cli = tmp_path / "mock_claude.exe"
+        shim_cli.write_bytes(launcher + shebang + buf.getvalue())
+    else:
+        shim_cli = tmp_path / "mock_claude.sh"
+        shim_cli.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{shim_py}" "$@"\n', encoding="utf-8")
+        shim_cli.chmod(0o755)
+
+    saved_logs: list[TokenUsageLog] = []
+    mock_db_sess = MagicMock()
+    mock_db_sess.add = MagicMock(side_effect=saved_logs.append)
+    mock_db_sess.add_all = MagicMock(side_effect=saved_logs.extend)
+
+    async def _noop_commit():
+        return None
+
+    mock_db_sess.commit = _noop_commit
+
+    @asynccontextmanager
+    async def _fake_get_session():
+        yield mock_db_sess
 
     dirty = {
         "ANTHROPIC_API_KEY": "sk-ant-MUST-NOT-LEAK",
         "MT5_PASSWORD": "mt5-secret-MUST-NOT-LEAK",
         "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-shim-token",
     }
+    TokenFlushWorkerRuntime.reset()
     with (
         patch.dict(os.environ, dirty),
-        patch.object(ClaudeAgentProvider, "_save_token_usage", new_callable=AsyncMock),
-        patch.object(SubprocessCLITransport, "_build_command", return_value=[sys.executable, str(shim_py)]),
+        patch("monika.infrastructure.database.db.get_session", _fake_get_session),
     ):
         provider = ClaudeAgentProvider(
             model="claude_agent/claude-sonnet-4-6",
-            cli_path=sys.executable,
+            cli_path=str(shim_cli),
             settings={"llm": {"providers": {"claude_agent": {"timeout_seconds": 10.0}}}},
         )
         reply = await provider.generate("hello shim")
+        await TokenFlushWorkerRuntime.flush_and_stop()
         assert reply == "SHIM_OK"
 
         dumped = json.loads(env_dump.read_text(encoding="utf-8"))
@@ -301,15 +367,13 @@ for line in sys.stdin:
         assert dumped["oauth"] == "sk-ant-oat01-shim-token"
         assert "monika_claude_cwd_" in dumped["cwd"]
 
-        # Verify bounded timeout kills hanging child process tree promptly without stalling
         hang_flag.write_text("1", encoding="utf-8")
         slow_provider = ClaudeAgentProvider(
             model="claude_agent/claude-sonnet-4-6",
-            cli_path=sys.executable,
+            cli_path=str(shim_cli),
             settings={"llm": {"providers": {"claude_agent": {"timeout_seconds": 0.35}}}},
         )
         t0 = time.monotonic()
         with pytest.raises(TimeoutError):
             await slow_provider.generate("hang test")
-        # 0.35s timeout + up to 5s SDK process terminate grace (vs 60s hang)
         assert (time.monotonic() - t0) < 8.0

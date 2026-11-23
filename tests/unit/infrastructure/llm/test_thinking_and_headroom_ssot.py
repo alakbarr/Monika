@@ -62,10 +62,20 @@ async def test_llm_factory_fallback_openrouter_single_headroom_no_inflation() ->
     client = LLMFactory(settings).get_client_for_task("strategy_analyzer")
     captured_payloads: list[dict] = []
 
-    async def _fake_create_chat_completion(self, call_kwargs: dict, *args, **kwargs):
+    async def _fake_openai_sdk_create(**call_kwargs):
         captured_payloads.append(dict(call_kwargs))
         return _make_fake_openai_response("Analyzed")
 
+    class _FakeOpenAIClient:
+        def __init__(self, *args, **kwargs):
+            self.base_url = kwargs.get("base_url", "https://openrouter.ai/api/v1")
+            self.default_headers = kwargs.get("default_headers", {})
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=_fake_openai_sdk_create))
+
+        async def close(self):
+            return None
+
+    OpenRouterProvider._client_pool.clear()
     sample_tool = {
         "type": "function",
         "function": {
@@ -75,10 +85,16 @@ async def test_llm_factory_fallback_openrouter_single_headroom_no_inflation() ->
         },
     }
 
+    from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import OpenRouterRateLimiter
+
     with (
-        patch.object(OpenRouterProvider, "_create_chat_completion", _fake_create_chat_completion),
         patch(
-            "monika.infrastructure.providers.openrouter_provider._openrouter_limiter.try_acquire",
+            "openai.AsyncOpenAI",
+            side_effect=_FakeOpenAIClient,
+        ),
+        patch.object(
+            OpenRouterRateLimiter,
+            "try_acquire",
             new=AsyncMock(return_value=True),
         ),
     ):

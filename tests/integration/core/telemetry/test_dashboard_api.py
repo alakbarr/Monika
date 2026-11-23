@@ -567,23 +567,22 @@ class TestDashboardAPI:
             "reason": "Adjust drawdown limits",
         }
 
-        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "test_adm_key"}):
-            with patch("monika.interfaces.dashboard.api._get_settings_path", return_value=str(dummy_yaml)):
-                with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
-                    mock_session = create_mock_async_session()
-                    mock_session.add = MagicMock()
-                    mock_session_ctx.return_value.__aenter__.return_value = mock_session
+        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "test_adm_key", "SETTINGS_PATH": str(dummy_yaml)}):
+            with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+                mock_session = create_mock_async_session()
+                mock_session.add = MagicMock()
+                mock_session_ctx.return_value.__aenter__.return_value = mock_session
 
-                    res = client.put(
-                        "/api/v1/config/settings",
-                        headers={"X-API-Key": "test_adm_key"},
-                        json=valid_payload,
-                    )
-                    assert res.status_code == 200
-                    data = res.json()
-                    assert data["status"] == "success"
-                    assert data["reloaded"] is True
-                    assert os.path.exists(str(dummy_yaml) + ".bak")
+                res = client.put(
+                    "/api/v1/config/settings",
+                    headers={"X-API-Key": "test_adm_key"},
+                    json=valid_payload,
+                )
+                assert res.status_code == 200
+                data = res.json()
+                assert data["status"] == "success"
+                assert data["reloaded"] is True
+                assert os.path.exists(str(dummy_yaml) + ".bak")
 
     def test_put_config_settings_role_forbidden(self):
         env = {"DASHBOARD_API_KEYS": "admin:adm_key,operator:ops_key,viewer:view_key"}
@@ -710,23 +709,22 @@ class TestDashboardAPI:
             "settings": {"trading": {"risk": {"max_daily_drawdown_percent": 3.5}}},
             "reason": "Update risk limit only",
         }
-        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "test_adm_key"}):
-            with patch("monika.interfaces.dashboard.api._get_settings_path", return_value=str(dummy_yaml)):
-                with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
-                    mock_session = create_mock_async_session()
-                    mock_session.add = MagicMock()
-                    mock_session_ctx.return_value.__aenter__.return_value = mock_session
+        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "test_adm_key", "SETTINGS_PATH": str(dummy_yaml)}):
+            with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+                mock_session = create_mock_async_session()
+                mock_session.add = MagicMock()
+                mock_session_ctx.return_value.__aenter__.return_value = mock_session
 
-                    res = client.put(
-                        "/api/v1/config/settings",
-                        headers={"X-API-Key": "test_adm_key"},
-                        json=partial_payload,
-                    )
-                    assert res.status_code == 200
-                import yaml
+                res = client.put(
+                    "/api/v1/config/settings",
+                    headers={"X-API-Key": "test_adm_key"},
+                    json=partial_payload,
+                )
+                assert res.status_code == 200
+            import yaml
 
-                with open(dummy_yaml, "r", encoding="utf-8") as f:
-                    saved_data = yaml.safe_load(f)
+            with open(dummy_yaml, "r", encoding="utf-8") as f:
+                saved_data = yaml.safe_load(f)
                 # Verify custom_metadata and app_name was NOT wiped!
                 assert saved_data.get("app_name") == "TradingAgent"
                 assert saved_data.get("custom_metadata", {}).get("cluster_id") == "prod-01"

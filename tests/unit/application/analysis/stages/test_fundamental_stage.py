@@ -580,7 +580,10 @@ class TestFundamentalStage:
                 "monika.application.analysis.prefetch.stage1_prefetcher.Stage1DataBundler.prefetch_all_data",
                 AsyncMock(return_value="{}"),
             ),
-            patch.object(stage, "_run_macro_debate", AsyncMock(return_value={})),
+            patch(
+                "monika.application.analysis.stages.fundamental_debate.run_macro_debate",
+                AsyncMock(return_value={}),
+            ),
         ):
             res = await stage.run(mock_session)
 
@@ -621,7 +624,10 @@ class TestFundamentalStage:
                 "monika.application.analysis.prefetch.stage1_prefetcher.Stage1DataBundler.prefetch_all_data",
                 AsyncMock(return_value="{}"),
             ),
-            patch.object(stage, "_run_macro_debate", AsyncMock(return_value={})),
+            patch(
+                "monika.application.analysis.stages.fundamental_debate.run_macro_debate",
+                AsyncMock(return_value={}),
+            ),
         ):
             res = await stage.run(mock_session)
 

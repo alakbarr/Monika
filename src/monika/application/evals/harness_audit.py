@@ -93,6 +93,9 @@ WIRING_CHECKS: tuple[Callable[[], Awaitable[AuditResult]], ...] = (
 
 
 async def _run_check_list(checks: tuple[Callable[[], Awaitable[AuditResult]], ...]) -> AuditReport:
+    from monika.application.bootstrap import ensure_risk_ports_registered
+
+    ensure_risk_ports_registered()
     started = time.monotonic()
     results: List[AuditResult] = []
     for check in checks:

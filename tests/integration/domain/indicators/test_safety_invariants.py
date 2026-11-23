@@ -224,7 +224,10 @@ async def test_r13_mechanical_fortress_closes_bypasses_and_timeouts() -> None:
     # 5. Case-insensitive BUY vs buy correlation risk (positive corr treated as same-dir, not hedge)
     gate.correlation_limit = 1.5
     with (
-        patch.object(gate, "_get_dynamic_correlation", AsyncMock(return_value=(0.95, 0.02))),
+        patch(
+            "monika.domain.market.dynamic_correlation.get_rolling_correlation",
+            AsyncMock(return_value=(0.95, "test")),
+        ),
         patch(
             "monika.domain.risk.portfolio_correlation_gate.check_single_proposal_concentration",
             return_value=(True, "ok"),

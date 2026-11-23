@@ -85,7 +85,10 @@ async def test_position_sizer_blocks_double_compounding_and_upside_fx_creep():
         ("XTIUSD", 70.0, 68.5, 73.0),
         ("BTCUSD", 90000.0, 88500.0, 93000.0),
     ]:
-        with patch.object(sizer, "_get_regime_size_multiplier", AsyncMock(return_value=1.10)):
+        with patch(
+            "monika.domain.ports.get_default_regime_classifier",
+            return_value=lambda *_a, **_kw: {"size_multiplier": 1.10, "regime": "TREND", "composite_quality": 1.0},
+        ):
             fx_res = await sizer.calculate_with_session(
                 session=None,
                 symbol=sym,

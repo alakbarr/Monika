@@ -748,11 +748,11 @@ MARKET DATA CONTEXT:
         )
 
         # Mock reconciliation failure (returns None) -> should trigger passive note fallback
-        with patch.object(processor, "_reconcile_digest_contradictions", AsyncMock(return_value=None)):
-            digest = await processor.create_news_digest(mock_session)
-            assert digest is not None
-            assert "### CONSISTENCY CHECK (belum terselesaikan — perlakukan dengan hati-hati)" in digest
-            assert "USD is Bullish  vs  [USD Nuances] USD is Bearish" in digest
+        processor._macro_synth.generate = AsyncMock(return_value=None)
+        digest = await processor.create_news_digest(mock_session)
+        assert digest is not None
+        assert "### CONSISTENCY CHECK (belum terselesaikan — perlakukan dengan hati-hati)" in digest
+        assert "USD is Bullish  vs  [USD Nuances] USD is Bearish" in digest
 
     @pytest.mark.asyncio
     async def test_verify_high_medium_boundary_string_index(self):
@@ -986,8 +986,7 @@ MARKET DATA CONTEXT:
             ]
         )
 
-        with patch.object(processor, "_build_5day_macro_context", AsyncMock(return_value="5D_CONTEXT")):
-            count = await processor.classify_unscored_news(mock_session, hours_back=2)
+        count = await processor.classify_unscored_news(mock_session, hours_back=2)
         assert count == 1
         assert item.impact == "BREAKING"
         assert mock_session.commit.called

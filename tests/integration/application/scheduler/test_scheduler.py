@@ -1,7 +1,12 @@
-from tests.conftest import create_mock_async_session
-import pytest
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from sqlalchemy import select
+
 from monika.application.scheduler.cycle_scheduler import CycleScheduler
+from monika.infrastructure.database.models import PaperTradeRecord, SystemConfig
+from tests.conftest import create_mock_async_session
 
 
 class TestCycleScheduler:
@@ -282,45 +287,74 @@ class TestCycleScheduler:
         assert summary["reason"] == "stale_data"
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.database.db.get_session")
-    @patch(
-        "monika.application.analytics.strategy_edge_tracker.apply_disable_flags",
-        side_effect=Exception("Strategy DB Error"),
-    )
-    @patch(
-        "monika.application.calibration.cds_threshold_calibrator.run_calibration_if_due",
-        return_value={"status": "calibrated", "recommendations": ["tighten"]},
-    )
-    @patch(
-        "monika.application.analytics.adversarial_outcome_tracker.compute_adversarial_check_correlation",
-        side_effect=ImportError("Mock import error"),
-    )
-    @patch(
-        "monika.application.analytics.news_classification_tracker.compute_news_classification_calibration",
-        return_value={"over_classification_suspected": False},
-    )
-    @patch("monika.application.calibration.confidence_calibrator.apply_calibration_correction", return_value=None)
-    @patch("monika.application.analysis.memory.lesson_consolidator.consolidate_lessons_to_playbook", return_value=None)
-    async def test_run_daily_calibrations_fault_tolerance(
-        self, mock_consolidate, mock_confidence, mock_news, mock_adv, mock_cds, mock_strategy, mock_db_session, settings
-    ):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_session.execute = AsyncMock(return_value=mock_result)
-        mock_ctx = AsyncMock()
-        mock_ctx.__aenter__.return_value = mock_session
-        mock_db_session.return_value = mock_ctx
+    async def test_run_daily_calibrations_fault_tolerance(self, db_session, settings):
+        from contextlib import asynccontextmanager
 
-        scheduler = CycleScheduler(settings)
-        # Verify that an error in one calibration step (e.g. strategy error / adversarial import error)
-        # does not crash _run_daily_calibrations or prevent subsequent steps from running
-        await scheduler._run_daily_calibrations()
+        executed_steps: list[str] = []
 
-        mock_cds.assert_called_once()
-        mock_news.assert_called_once()
-        mock_confidence.assert_called_once()
+        @asynccontextmanager
+        async def _use_test_db(*args, **kwargs):
+            yield db_session
+
+        async def _fail_strategy(*args, **kwargs):
+            raise RuntimeError("Strategy DB Error")
+
+        async def _run_cds(*args, **kwargs):
+            executed_steps.append("cds")
+            return {"status": "calibrated", "recommendations": ["tighten"]}
+
+        async def _fail_adv(*args, **kwargs):
+            raise ImportError("Mock import error")
+
+        async def _run_news(*args, **kwargs):
+            executed_steps.append("news")
+            return {"over_classification_suspected": True, "by_impact": {"HIGH": 0.2}}
+
+        async def _run_confidence(*args, **kwargs):
+            executed_steps.append("confidence")
+            return None
+
+        async def _run_consolidate(*args, **kwargs):
+            executed_steps.append("consolidate")
+            return "Updated playbook"
+
+        with (
+            patch("monika.application.scheduler.cycle_scheduler.get_session", _use_test_db),
+            patch("monika.application.analytics.strategy_edge_tracker.apply_disable_flags", _fail_strategy),
+            patch("monika.application.calibration.cds_threshold_calibrator.run_calibration_if_due", _run_cds),
+            patch(
+                "monika.application.analytics.adversarial_outcome_tracker.compute_adversarial_check_correlation",
+                _fail_adv,
+            ),
+            patch(
+                "monika.application.analytics.news_classification_tracker.compute_news_classification_calibration",
+                _run_news,
+            ),
+            patch("monika.application.calibration.confidence_calibrator.apply_calibration_correction", _run_confidence),
+            patch(
+                "monika.application.analysis.memory.lesson_consolidator.consolidate_lessons_to_playbook",
+                _run_consolidate,
+            ),
+            patch(
+                "monika.application.analysis.memory.lesson_consolidator.auto_promote_high_confidence_rules",
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            scheduler = CycleScheduler(settings)
+            # Verify that an error in one calibration step (e.g. strategy error / adversarial import error)
+            # does not crash _run_daily_calibrations or prevent subsequent steps from running
+            await scheduler._run_daily_calibrations()
+
+        assert executed_steps == ["cds", "news", "confidence", "consolidate"]
+        news_cfg = (
+            await db_session.execute(select(SystemConfig).where(SystemConfig.key == "news_auto_tighten"))
+        ).scalar_one_or_none()
+        assert news_cfg is not None
+        assert news_cfg.value == "1"
+        lesson_cfg = (
+            await db_session.execute(select(SystemConfig).where(SystemConfig.key == "lesson_consolidation_last_run"))
+        ).scalar_one_or_none()
+        assert lesson_cfg is not None
 
     def test_analysis_cycle_hours_default_is_8(self):
         scheduler = CycleScheduler({})
@@ -334,9 +368,6 @@ class TestCycleScheduler:
         scheduler = CycleScheduler(settings)
         mock_session = create_mock_async_session()
         mock_result = MagicMock()
-
-        # Mock 20 records: 15 wins (tp_hit), 5 losses (sl_hit)
-        from monika.infrastructure.database.models import PaperTradeRecord
 
         records = [
             PaperTradeRecord(symbol="XAUUSD", status="closed", exit_reason="tp_hit" if i < 15 else "sl_hit")
@@ -360,20 +391,22 @@ class TestCycleScheduler:
     @pytest.mark.asyncio
     async def test_cycle_scheduler_start_logs_info_on_run_immediately(self, settings, caplog):
         import logging
-        from monika.application.scheduler.cycle_scheduler import CycleScheduler
 
         settings["trading"]["schedule"]["run_immediately_on_first_start"] = True
         scheduler = CycleScheduler(settings)
+        run_once_calls: list[bool] = []
 
-        async def fake_run_once():
-            scheduler._running = False
+        async def fake_run_once(forced: bool = False):
+            run_once_calls.append(forced)
+            scheduler.stop()
+            return {"status": "ok"}
 
-        scheduler._safe_run_once = AsyncMock(side_effect=fake_run_once)
+        scheduler.run_once = fake_run_once
 
         with caplog.at_level(logging.INFO):
             await scheduler.start()
 
-        scheduler._safe_run_once.assert_awaited_once()
+        assert len(run_once_calls) == 1
         assert any(
             "run_immediately_on_first_start=true — running one analysis cycle immediately on startup" in rec.message
             and rec.levelno == logging.INFO
@@ -386,23 +419,26 @@ class TestCycleScheduler:
     @pytest.mark.asyncio
     async def test_cycle_scheduler_start_logs_note_when_run_immediately_disabled(self, settings, caplog):
         import logging
-        from datetime import datetime, timezone
-        from unittest.mock import AsyncMock, patch
-        from monika.application.scheduler.cycle_scheduler import CycleScheduler
 
         settings["trading"]["schedule"]["run_immediately_on_first_start"] = False
         scheduler = CycleScheduler(settings)
-        scheduler._safe_run_once = AsyncMock()
+        run_once_calls: list[bool] = []
+
+        async def fake_run_once(forced: bool = False):
+            run_once_calls.append(forced)
+            return {"status": "ok"}
+
+        scheduler.run_once = fake_run_once
 
         async def fake_sleep(*args, **kwargs):
-            scheduler._running = False
+            scheduler.stop()
             return datetime.now(timezone.utc)
 
         with patch("monika.application.scheduler.wall_clock.sleep_until_next", side_effect=fake_sleep):
             with caplog.at_level(logging.INFO):
                 await scheduler.start()
 
-        scheduler._safe_run_once.assert_not_awaited()
+        assert run_once_calls == []
         assert any(
             "Note: analysis cycle is NOT run immediately on startup" in rec.message and rec.levelno == logging.INFO
             for rec in caplog.records

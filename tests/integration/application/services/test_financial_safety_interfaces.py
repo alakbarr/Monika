@@ -69,10 +69,7 @@ async def test_orders_preview_parity_across_fx_metals_crypto_and_hmac_submit_enf
     try:
         with (
             patch.dict(os.environ, {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}),
-            patch(
-                "monika.application.services.dashboard_trading_service._default_session_factory",
-                return_value=session_factory,
-            ),
+            patch("monika.infrastructure.database.db.AsyncSessionLocal", side_effect=session_factory),
         ):
             for sym, direction, vol, entry, sl, tp in cases:
                 async with session_factory() as session:
@@ -202,7 +199,7 @@ def test_put_config_settings_and_setup_submit_enforce_graduation_gate(tmp_path: 
 
     app = assemble_unified_dashboard_app()
     client = TestClient(app)
-    env = {"DASHBOARD_API_KEYS": "admin:adm_k", "DASHBOARD_API_KEY": ""}
+    env = {"DASHBOARD_API_KEYS": "admin:adm_k", "DASHBOARD_API_KEY": "", "SETTINGS_PATH": str(settings_file)}
 
     async def _fake_blocked(*args, **kwargs):
         raise PaperGraduationGateError(
@@ -213,8 +210,6 @@ def test_put_config_settings_and_setup_submit_enforce_graduation_gate(tmp_path: 
 
     with (
         patch.dict(os.environ, env),
-        patch("monika.interfaces.dashboard.routes.config._resolve_settings_path", return_value=str(settings_file)),
-        patch("monika.interfaces.dashboard.api._get_settings_path", return_value=str(settings_file)),
         patch(
             "monika.application.services.config_management_service.ConfigManagementService.update_settings",
             _fake_blocked,
@@ -284,10 +279,7 @@ async def test_modify_sl_blocks_widening_and_close_batch_filters_by_real_pnl(tmp
     try:
         with (
             patch.dict(os.environ, {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}),
-            patch(
-                "monika.application.services.dashboard_trading_service._default_session_factory",
-                return_value=session_factory,
-            ),
+            patch("monika.infrastructure.database.db.AsyncSessionLocal", side_effect=session_factory),
         ):
             # 1. Widening SL on BUY (1.0750 -> 1.0700) MUST be blocked fail-closed
             res_widen = client.post(

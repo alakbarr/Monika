@@ -99,9 +99,21 @@ def test_show_auth_status_with_online_acp_and_legacy_warning():
 
 def test_handle_auth_command_status():
     args = SimpleNamespace(auth_action="status")
-    with patch("monika.interfaces.cli.commands.auth_ctrl.show_auth_status", return_value=0) as mock_status:
+    with (
+        patch("monika.interfaces.cli.commands.auth_ctrl.get_oauth_accounts", return_value=[]),
+        patch("monika.interfaces.cli.commands.auth_ctrl.get_oauth_tokens", return_value=None),
+        patch(
+            "monika.interfaces.cli.commands.auth_ctrl.check_antigravity_bridge_health",
+            return_value={"running": False, "authenticated": False, "message": "Bridge offline"},
+        ),
+        patch(
+            "monika.interfaces.cli.commands.auth_ctrl.probe_agy_cli_auth_status",
+            return_value={"installed": True, "authenticated": False, "tier": None, "message": "unauthenticated"},
+        ),
+        patch("monika.interfaces.cli.commands.auth_ctrl.is_antigravity_installed", return_value=True),
+        patch("monika.interfaces.cli.commands.auth_ctrl.find_agy_binary", return_value=Path(r"C:\bin\agy.exe")),
+    ):
         assert handle_auth_command(args) == 0
-        mock_status.assert_called_once()
 
 
 def test_handle_auth_command_login_invalid():

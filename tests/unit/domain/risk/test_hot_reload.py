@@ -45,9 +45,10 @@ def test_risk_parameter_reloader_file_watch():
         assert not mock_gate.update_parameters.called
 
         # Modify file and bump mtime
-        time.sleep(0.05)
+        prev_mtime = os.path.getmtime(tmp_path)
         with open(tmp_path, "w") as f:
             yaml.safe_dump({"trading": {"risk": {"max_daily_drawdown_percent": 5.0, "max_concurrent_positions": 7}}}, f)
+        os.utime(tmp_path, (prev_mtime + 5.0, prev_mtime + 5.0))
 
         # Should detect change and update
         reloaded = reloader.check_and_reload()
@@ -60,9 +61,9 @@ def test_risk_parameter_reloader_file_watch():
         assert reloader.check_and_reload() is False
 
         # Modify file with invalid config (e.g. max_daily_drawdown_percent out of bounds)
-        time.sleep(0.05)
         with open(tmp_path, "w") as f:
             yaml.safe_dump({"trading": {"risk": {"max_daily_drawdown_percent": 99.0}}}, f)
+        os.utime(tmp_path, (prev_mtime + 10.0, prev_mtime + 10.0))
 
         # Should reject reload due to validation failure
         mock_gate.reset_mock()

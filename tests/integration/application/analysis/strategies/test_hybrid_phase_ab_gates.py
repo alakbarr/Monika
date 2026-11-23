@@ -341,10 +341,6 @@ async def test_stage2_submission_canonicalizes_actionable_ai_and_passes_evidence
     }
 
     with (
-        patch.object(tool, "_cross_validate_priced_in", AsyncMock(return_value=(inp["rationale"], None))),
-        patch.object(tool, "_cross_validate_directional_coherence", AsyncMock(return_value=inp["rationale"])),
-        patch.object(tool, "_validate_ssvp_and_context_drift", AsyncMock(return_value=("snap_x", 0.9))),
-        patch.object(tool, "_validate_smc_entry_proximity", AsyncMock(return_value=[])),
         patch(
             "monika.application.analysis.calculators.confluence_calculator.calculate_confluence",
             AsyncMock(return_value={"computed_score": 11}),

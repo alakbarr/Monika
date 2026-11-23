@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 import time
 from pathlib import Path
@@ -155,16 +156,17 @@ def test_hot_reload_tracks_split_risk_yaml_and_rejects_invalid_split(tmp_path: P
     assert reloader.check_and_reload() is False
 
     # Edit split risk.yaml only (settings.yaml untouched!) -> must detect and validate
-    time.sleep(0.05)
+    prev_mtime = risk_path.stat().st_mtime
     risk_path.write_text(yaml.safe_dump({"max_daily_drawdown_percent": 4.2}), encoding="utf-8")
+    os.utime(risk_path, (prev_mtime + 5.0, prev_mtime + 5.0))
     assert reloader.check_and_reload() is True
     assert len(received) == 1
     assert received[0]["trading"]["risk"]["max_daily_drawdown_percent"] == 4.2
     mock_gate.update_parameters.assert_called_once()
 
     # Invalid edit to risk.yaml fails closed and leaves previous state intact
-    time.sleep(0.05)
     risk_path.write_text(yaml.safe_dump({"unknown_split_key": 123}), encoding="utf-8")
+    os.utime(risk_path, (prev_mtime + 10.0, prev_mtime + 10.0))
     mock_gate.reset_mock()
     assert reloader.check_and_reload() is False
     mock_gate.update_parameters.assert_not_called()

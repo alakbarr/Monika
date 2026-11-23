@@ -20,8 +20,7 @@ from monika.core.native.rust_bridge import (
 
 @pytest.fixture(scope="module")
 def require_rust():
-    if not is_rust_accelerator_available():
-        pytest.skip("Rust native accelerator not available")
+    assert is_rust_accelerator_available() is True, "monika_core_rs native accelerator must be built and loadable"
 
 
 def test_align_timeframes_parity(require_rust):

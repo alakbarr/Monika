@@ -348,14 +348,23 @@ def test_acp_server_client_permission_resolution():
     import io
     import sys
 
-    fake_stdout = io.StringIO()
+    import threading
+
+    req_emitted = threading.Event()
+
+    class _SignalingStdout(io.StringIO):
+        def write(self, s: str) -> int:
+            written = super().write(s)
+            if '"request_permission"' in self.getvalue():
+                req_emitted.set()
+            return written
+
+    fake_stdout = _SignalingStdout()
     old_stdout = sys.stdout
     sys.stdout = fake_stdout
 
     try:
         # Trigger outbound request in a separate thread
-        import threading
-
         result_holder = []
 
         def worker():
@@ -370,8 +379,7 @@ def test_acp_server_client_permission_resolution():
         t = threading.Thread(target=worker)
         t.start()
 
-        # Give small tick to let thread emit request
-        time.sleep(0.05)
+        assert req_emitted.wait(timeout=2.0)
 
         # Retrieve request ID sent to stdout
         sent_req = json.loads(fake_stdout.getvalue().strip())

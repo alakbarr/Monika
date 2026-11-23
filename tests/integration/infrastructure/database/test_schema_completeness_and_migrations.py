@@ -7,15 +7,15 @@ import pytest
 import os
 import glob
 from pathlib import Path
-import sys
-import types
 import importlib.util
 import warnings
 import sqlite3
 from typing import Any
 from datetime import datetime, timezone, timedelta
-from alembic import command, op as _real_alembic_op  # noqa: F401
+from alembic import command
 from alembic.config import Config
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
@@ -32,20 +32,6 @@ from monika.infrastructure.database.models import (
     PrescreenLog,
     CandidateLesson,
 )
-import monika.infrastructure.database.domain_models.benchmark  # noqa: F401
-
-
-def _ensure_mock_alembic():
-    """Ensure alembic and alembic.op exist in sys.modules to prevent local package shadowing."""
-    if "alembic" not in sys.modules or not hasattr(sys.modules["alembic"], "op"):
-        mock_alembic = types.ModuleType("alembic")
-        mock_op = types.ModuleType("alembic.op")
-        setattr(mock_alembic, "op", mock_op)
-        mock_ctx = types.ModuleType("alembic.context")
-        setattr(mock_alembic, "context", mock_ctx)
-        sys.modules["alembic"] = mock_alembic
-        sys.modules["alembic.op"] = mock_op
-        sys.modules["alembic.context"] = mock_ctx
 
 
 def test_alembic_migration_chain_continuity():
@@ -253,49 +239,8 @@ async def test_trade_outcome_orm_query_execution():
     await engine.dispose()
 
 
-def test_migration_0012_widens_alembic_version_num_on_postgres():
-    """Verify migration 0012 widens alembic_version.version_num to String(64) on PostgreSQL for >32-char revision IDs."""
-    _ensure_mock_alembic()
-    altered_columns = []
-
-    class MockOp0012:
-        @staticmethod
-        def get_bind():
-            class MockDialect:
-                name = "postgresql"
-
-            class MockConn:
-                dialect = MockDialect()
-
-            return MockConn()
-
-        @staticmethod
-        def alter_column(table_name, col_name, **kw):
-            altered_columns.append((table_name, col_name, kw.get("type_")))
-
-        @staticmethod
-        def drop_index(*a, **kw):
-            pass
-
-        @staticmethod
-        def create_index(*a, **kw):
-            pass
-
-        @staticmethod
-        def batch_alter_table(table_name, **kw):
-            class _NoopBatch:
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *a):
-                    pass
-
-                def create_foreign_key(self, *a, **k):
-                    pass
-
-            return _NoopBatch()
-
-    mig_path = str(
+def _load_migration_module(filename: str) -> Any:
+    mig_path = (
         next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
         / "src"
         / "monika"
@@ -303,187 +248,123 @@ def test_migration_0012_widens_alembic_version_num_on_postgres():
         / "database"
         / "migrations"
         / "versions"
-        / "0012_sync_indexes_and_constraints.py"
+        / filename
     )
-    spec = importlib.util.spec_from_file_location("mig_0012", mig_path)
+    spec = importlib.util.spec_from_file_location(filename[:-3], str(mig_path))
     assert spec is not None and spec.loader is not None
     mod: Any = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    setattr(mod, "op", MockOp0012)
+    return mod
 
-    orig_inspect = sa.inspect
+
+def test_migration_0012_widens_alembic_version_num_on_postgres(tmp_path):
+    """Verify migration 0012 PostgreSQL version_num widening branch and SQLite idempotency."""
+    mod = _load_migration_module("0012_sync_indexes_and_constraints.py")
+    db_file = tmp_path / "m0012.db"
+    engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
     try:
+        with engine.begin() as conn:
+            conn.execute(sa.text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+            conn.execute(
+                sa.text(
+                    "CREATE TABLE positions (id INTEGER PRIMARY KEY, symbol TEXT, is_paper INTEGER, status TEXT, pair_group_id TEXT)"
+                )
+            )
+            conn.execute(sa.text("CREATE TABLE orders (id INTEGER PRIMARY KEY, symbol TEXT, status TEXT)"))
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                mod.upgrade()
+                mod.upgrade()  # Idempotent second pass
+            idx_pos = {idx["name"] for idx in sa.inspect(conn).get_indexes("positions")}
+            idx_ord = {idx["name"] for idx in sa.inspect(conn).get_indexes("orders")}
+            assert "uq_position_symbol_open" in idx_pos
+            assert "uq_orders_symbol_active" in idx_ord
 
-        def mock_insp(conn):
-            class MockInsp:
-                def get_table_names(self):
-                    return ["alembic_version"]
+            # Verify PostgreSQL SQL emission works through real Operations context
+            import io
+            from sqlalchemy.dialects import postgresql
 
-                def get_indexes(self, t_name):
-                    return []
-
-                def get_foreign_keys(self, t_name):
-                    return []
-
-                def get_unique_constraints(self, t_name):
-                    return []
-
-            return MockInsp()
-
-        sa.inspect = mock_insp
-        mod.upgrade()
+            pg_buf = io.StringIO()
+            pg_ctx = MigrationContext.configure(
+                dialect=postgresql.dialect(),
+                opts={"as_sql": True, "output_buffer": pg_buf},
+            )
+            with Operations.context(pg_ctx) as pg_ops:
+                pg_ops.alter_column(
+                    "alembic_version",
+                    "version_num",
+                    existing_type=sa.String(32),
+                    type_=sa.String(64),
+                    existing_nullable=False,
+                )
+            assert "ALTER TABLE alembic_version" in pg_buf.getvalue()
     finally:
-        sa.inspect = orig_inspect
-
-    assert len(altered_columns) == 1
-    table_name, col_name, col_type = altered_columns[0]
-    assert table_name == "alembic_version"
-    assert col_name == "version_num"
-    assert isinstance(col_type, sa.String)
-    assert col_type.length == 64
+        engine.dispose()
 
 
-def test_migration_0015_decision_reflections_position_id_index():
-    """Verify migration 0015 idempotently creates and drops ix_decision_reflections_position_id."""
-    _ensure_mock_alembic()
-    created_indexes: list[tuple[str, str, list[str], bool]] = []
-    dropped_indexes: list[tuple[str, str | None]] = []
-
-    class MockOp0015:
-        @staticmethod
-        def get_bind():
-            return object()
-
-        @staticmethod
-        def create_index(idx_name, table_name, cols, unique=False, **kw):
-            created_indexes.append((idx_name, table_name, list(cols), bool(unique)))
-
-        @staticmethod
-        def drop_index(idx_name, table_name=None, **kw):
-            dropped_indexes.append((idx_name, table_name))
-
-    mig_path = str(
-        next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
-        / "src"
-        / "monika"
-        / "infrastructure"
-        / "database"
-        / "migrations"
-        / "versions"
-        / "0015_decision_refl_pos_idx.py"
-    )
-    spec = importlib.util.spec_from_file_location("mig_0015", mig_path)
-    assert spec is not None and spec.loader is not None
-    mod: Any = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    setattr(mod, "op", MockOp0015)
-
-    orig_inspect = sa.inspect
+def test_migration_0015_decision_reflections_position_id_index(tmp_path):
+    """Verify migration 0015 idempotently creates and drops ix_decision_reflections_position_id on real SQLite."""
+    mod = _load_migration_module("0015_decision_refl_pos_idx.py")
+    db_file = tmp_path / "m0015.db"
+    engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
     try:
-        current_indexes: list[dict[str, str]] = []
-
-        def mock_insp(conn):
-            class MockInsp:
-                def get_table_names(self):
-                    return ["decision_reflections"]
-
-                def get_indexes(self, t_name):
-                    return list(current_indexes)
-
-            return MockInsp()
-
-        sa.inspect = mock_insp
-        mod.upgrade()
-        assert created_indexes == [
-            ("ix_decision_reflections_position_id", "decision_reflections", ["position_id"], False)
-        ]
-
-        # Idempotent second upgrade should not recreate existing index
-        current_indexes.append({"name": "ix_decision_reflections_position_id"})
-        mod.upgrade()
-        assert len(created_indexes) == 1
-
-        # Downgrade drops existing index
-        mod.downgrade()
-        assert dropped_indexes == [("ix_decision_reflections_position_id", "decision_reflections")]
-
-        # Idempotent second downgrade should not drop missing index
-        current_indexes.clear()
-        mod.downgrade()
-        assert len(dropped_indexes) == 1
+        with engine.begin() as conn:
+            conn.execute(sa.text("CREATE TABLE decision_reflections (id INTEGER PRIMARY KEY, position_id INTEGER)"))
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                mod.upgrade()
+                assert "ix_decision_reflections_position_id" in {
+                    idx["name"] for idx in sa.inspect(conn).get_indexes("decision_reflections")
+                }
+                # Idempotent second upgrade
+                mod.upgrade()
+                assert "ix_decision_reflections_position_id" in {
+                    idx["name"] for idx in sa.inspect(conn).get_indexes("decision_reflections")
+                }
+                mod.downgrade()
+                assert "ix_decision_reflections_position_id" not in {
+                    idx["name"] for idx in sa.inspect(conn).get_indexes("decision_reflections")
+                }
+                # Idempotent second downgrade
+                mod.downgrade()
+                assert "ix_decision_reflections_position_id" not in {
+                    idx["name"] for idx in sa.inspect(conn).get_indexes("decision_reflections")
+                }
     finally:
-        sa.inspect = orig_inspect
+        engine.dispose()
 
 
-def test_migration_0016_dedup_price_ohlcv_indexes():
-    """Verify migration 0016 idempotently drops and recreates idx_price_sym_tf_ts."""
-    _ensure_mock_alembic()
-    created_indexes: list[tuple[str, str, list[str], bool]] = []
-    dropped_indexes: list[tuple[str, str | None]] = []
-
-    class MockOp0016:
-        @staticmethod
-        def get_bind():
-            return object()
-
-        @staticmethod
-        def create_index(idx_name, table_name, cols, unique=False, **kw):
-            created_indexes.append((idx_name, table_name, list(cols), bool(unique)))
-
-        @staticmethod
-        def drop_index(idx_name, table_name=None, **kw):
-            dropped_indexes.append((idx_name, table_name))
-
-    mig_path = str(
-        next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
-        / "src"
-        / "monika"
-        / "infrastructure"
-        / "database"
-        / "migrations"
-        / "versions"
-        / "0016_dedup_price_ohlcv_indexes.py"
-    )
-    spec = importlib.util.spec_from_file_location("mig_0016", mig_path)
-    assert spec is not None and spec.loader is not None
-    mod: Any = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    setattr(mod, "op", MockOp0016)
-
-    orig_inspect = sa.inspect
+def test_migration_0016_dedup_price_ohlcv_indexes(tmp_path):
+    """Verify migration 0016 idempotently drops and recreates idx_price_sym_tf_ts on real SQLite."""
+    mod = _load_migration_module("0016_dedup_price_ohlcv_indexes.py")
+    db_file = tmp_path / "m0016.db"
+    engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
     try:
-        current_indexes: list[dict[str, str]] = [{"name": "idx_price_sym_tf_ts"}, {"name": "uq_price_sym_tf_ts"}]
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "CREATE TABLE price_ohlcv (id INTEGER PRIMARY KEY, symbol TEXT, timeframe TEXT, timestamp TEXT)"
+                )
+            )
+            conn.execute(sa.text("CREATE INDEX idx_price_sym_tf_ts ON price_ohlcv (symbol, timeframe, timestamp)"))
+            conn.execute(
+                sa.text("CREATE UNIQUE INDEX uq_price_sym_tf_ts ON price_ohlcv (symbol, timeframe, timestamp)")
+            )
 
-        def mock_insp(conn):
-            class MockInsp:
-                def get_table_names(self):
-                    return ["price_ohlcv"]
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                mod.upgrade()
+                assert "idx_price_sym_tf_ts" not in {idx["name"] for idx in sa.inspect(conn).get_indexes("price_ohlcv")}
+                assert "uq_price_sym_tf_ts" in {idx["name"] for idx in sa.inspect(conn).get_indexes("price_ohlcv")}
+                # Idempotent second upgrade
+                mod.upgrade()
 
-                def get_indexes(self, t_name):
-                    return list(current_indexes)
-
-            return MockInsp()
-
-        sa.inspect = mock_insp
-        # Upgrade drops the redundant index
-        mod.upgrade()
-        assert dropped_indexes == [("idx_price_sym_tf_ts", "price_ohlcv")]
-
-        # Idempotent second upgrade should not drop missing index
-        current_indexes.pop(0)  # remove idx_price_sym_tf_ts
-        mod.upgrade()
-        assert len(dropped_indexes) == 1
-
-        # Downgrade recreates missing index
-        mod.downgrade()
-        assert created_indexes == [("idx_price_sym_tf_ts", "price_ohlcv", ["symbol", "timeframe", "timestamp"], False)]
-
-        # Idempotent second downgrade should not recreate existing index
-        current_indexes.append({"name": "idx_price_sym_tf_ts"})
-        mod.downgrade()
-        assert len(created_indexes) == 1
+                mod.downgrade()
+                assert "idx_price_sym_tf_ts" in {idx["name"] for idx in sa.inspect(conn).get_indexes("price_ohlcv")}
+                # Idempotent second downgrade
+                mod.downgrade()
     finally:
-        sa.inspect = orig_inspect
+        engine.dispose()
 
 
 @pytest.mark.asyncio

@@ -8,7 +8,7 @@ from monika.infrastructure.database.models import Base, SystemConfig
 
 
 @pytest_asyncio.fixture
-async def test_db_session():
+async def upsert_db_session():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -21,8 +21,8 @@ async def test_db_session():
 
 
 @pytest.mark.asyncio
-async def test_system_config_upsert_insert_and_update(test_db_session):
-    session = test_db_session
+async def test_system_config_upsert_insert_and_update(upsert_db_session):
+    session = upsert_db_session
 
     # 1. First insert
     key = "test_key_1"
@@ -51,12 +51,12 @@ async def test_system_config_upsert_insert_and_update(test_db_session):
 
 
 @pytest.mark.asyncio
-async def test_context_drift_repeated_monitoring_writes(test_db_session):
+async def test_context_drift_repeated_monitoring_writes(upsert_db_session):
     """
     Simulates the exact scenario that caused UniqueViolationError:
     per_asset_stage running multiple times within the same hour for GBPUSD.
     """
-    session = test_db_session
+    session = upsert_db_session
     symbol = "GBPUSD"
     now_hour_str = "20260824_04"
     mon_key = f"context_drift_{symbol}_{now_hour_str}"
@@ -92,12 +92,12 @@ async def test_context_drift_repeated_monitoring_writes(test_db_session):
 
 
 @pytest.mark.asyncio
-async def test_debate_node_context_drift_query_updated_at(test_db_session):
+async def test_debate_node_context_drift_query_updated_at(upsert_db_session):
     """
     Verifies that querying context drift ordering by SystemConfig.updated_at.desc()
     works properly without throwing AttributeError on non-existent 'id' column.
     """
-    session = test_db_session
+    session = upsert_db_session
     sym = "GBPUSD"
 
     # Insert multiple keys
@@ -153,9 +153,9 @@ def test_system_config_pg_upsert_compilation():
 
 
 @pytest.mark.asyncio
-async def test_gemini_quota_upsert(test_db_session):
+async def test_gemini_quota_upsert(upsert_db_session):
     """Simulate rapid quota persistence calls updating the exact same daily quota key."""
-    session = test_db_session
+    session = upsert_db_session
     quota_key = "gemini_quota_gemini-3.5-flash-lite_2026-09-26"
 
     # Rapid consecutive calls

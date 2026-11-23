@@ -54,7 +54,7 @@ def test_unified_loop_preserves_thought_signature_end_to_end() -> None:
 
 @pytest.mark.asyncio
 async def test_gemini_run_tool_agent_serializes_thought_signature_and_merges_roles() -> None:
-    provider = GeminiProvider(api_keys=["AIzaFreeKey1", "AIzaFreeKey2"], model="gemini-3.5-flash-lite")
+    provider = GeminiProvider(free_api_keys=["AIzaFreeKey1", "AIzaFreeKey2"], model="gemini-3.5-flash-lite")
     captured_payload: dict = {}
 
     async def fake_fetch(url, method="POST", json=None, **kwargs):
@@ -93,7 +93,7 @@ async def test_gemini_run_tool_agent_serializes_thought_signature_and_merges_rol
     ]
 
     with (
-        patch.object(GeminiProvider, "_get_api_key", return_value="AIzaFreeKey1"),
+        patch.dict("os.environ", {"GEMINI_API_KEYS": "AIzaFreeKey1"}, clear=True),
         patch("monika.infrastructure.providers.gemini_provider.get_session") as mock_sess,
         patch(
             "monika.infrastructure.providers.gemini_provider.GeminiRateLimiter.try_acquire",
@@ -104,6 +104,9 @@ async def test_gemini_run_tool_agent_serializes_thought_signature_and_merges_rol
             side_effect=fake_fetch,
         ),
     ):
+        GeminiProvider.clear_cooldowns()
+        provider.paid_api_key = None
+        provider.api_key = None
         mock_sess.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
         mock_sess.return_value.__aexit__ = AsyncMock(return_value=False)
         provider.settings = {"llm": {"providers": {"gemini": {"streaming": {"enabled": False}}}}}

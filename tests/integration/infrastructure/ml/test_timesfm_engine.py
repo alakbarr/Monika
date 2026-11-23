@@ -1,5 +1,6 @@
 import pytest
 from datetime import datetime, timezone, timedelta
+from unittest.mock import patch
 from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator, TimesFMForecast
 from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
 import monika.core.primitives.clock as clock
@@ -53,13 +54,33 @@ async def _seed_test_bars(db_session, symbol="XAUUSD", count=40):
 async def test_timesfm_compute_and_save_forecast(db_session):
     await _seed_test_bars(db_session, "XAUUSD")
 
-    from unittest.mock import AsyncMock, patch
     from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
 
     mock_quantiles = {f"q{d * 10}": [2000.0 + d * 1.5] * 24 for d in range(1, 10)}
+
+    class _FakeResp:
+        status = 200
+
+        async def json(self):
+            return {"quantiles": mock_quantiles}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class _FakeHttpClient:
+        def post(self, *_args, **_kwargs):
+            return _FakeResp()
+
+    class _FakeFactory:
+        async def get_local_session(self):
+            return _FakeHttpClient()
+
     engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar"}})
     assert engine.allow_statistical_fallback is False
-    with patch.object(engine, "_predict_via_sidecar", new_callable=AsyncMock, return_value=mock_quantiles):
+    with patch("monika.infrastructure.ml.timesfm.sidecar.HttpClientFactory.get_instance", return_value=_FakeFactory()):
         forecast = await engine.compute_forecast(db_session, "XAUUSD", timeframe="H1", horizon_steps=24)
 
     assert forecast is not None
@@ -119,15 +140,35 @@ async def test_timesfm_compute_and_save_forecast(db_session):
 
 @pytest.mark.asyncio
 async def test_timesfm_sidecar_prediction(db_session):
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     await _seed_test_bars(db_session, "XAUUSD")
     engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8002"}})
     assert engine.mode == "sidecar"
 
     mock_quantiles = {f"q{d * 10}": [2000.0 + d * 0.5] * 24 for d in range(1, 10)}
-    with patch.object(engine, "_predict_via_sidecar", new_callable=AsyncMock) as mock_sidecar:
-        mock_sidecar.return_value = mock_quantiles
+
+    class _FakeResp:
+        status = 200
+
+        async def json(self):
+            return {"quantiles": mock_quantiles}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class _FakeHttpClient:
+        def post(self, *_args, **_kwargs):
+            return _FakeResp()
+
+    class _FakeFactory:
+        async def get_local_session(self):
+            return _FakeHttpClient()
+
+    with patch("monika.infrastructure.ml.timesfm.sidecar.HttpClientFactory.get_instance", return_value=_FakeFactory()):
         fc = await engine.compute_forecast(db_session, "XAUUSD", timeframe="H1", horizon_steps=24)
 
     assert fc is not None
@@ -138,16 +179,38 @@ async def test_timesfm_sidecar_prediction(db_session):
 
 @pytest.mark.asyncio
 async def test_timesfm_sidecar_fallback_when_offline(db_session):
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     await _seed_test_bars(db_session, "XAUUSD")
+
+    class _OfflineResp:
+        status = 503
+
+        async def text(self):
+            return "sidecar offline"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class _OfflineHttpClient:
+        def post(self, *_args, **_kwargs):
+            return _OfflineResp()
+
+    class _OfflineFactory:
+        async def get_local_session(self):
+            return _OfflineHttpClient()
 
     # 1. Fail-closed default: returns None when neural backend is unreachable
     engine_closed = TimesFMEngine(
         {"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8002"}}
     )
     with (
-        patch.object(engine_closed, "_predict_via_sidecar", new_callable=AsyncMock, return_value=None),
+        patch(
+            "monika.infrastructure.ml.timesfm.sidecar.HttpClientFactory.get_instance", return_value=_OfflineFactory()
+        ),
         patch.object(TimesFMEngine, "get_model", return_value=None),
     ):
         assert await engine_closed.compute_forecast(db_session, "XAUUSD", timeframe="H1", horizon_steps=24) is None
@@ -164,7 +227,9 @@ async def test_timesfm_sidecar_fallback_when_offline(db_session):
         }
     )
     with (
-        patch.object(engine_opt_in, "_predict_via_sidecar", new_callable=AsyncMock, return_value=None),
+        patch(
+            "monika.infrastructure.ml.timesfm.sidecar.HttpClientFactory.get_instance", return_value=_OfflineFactory()
+        ),
         patch.object(TimesFMEngine, "get_model", return_value=None),
     ):
         fc = await engine_opt_in.get_or_generate_forecast(db_session, "XAUUSD", timeframe="H1", horizon=24)

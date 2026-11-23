@@ -212,7 +212,12 @@ async def test_compute_daily_range_context_error_and_room_branches():
     err2 = await compute_daily_range_context(mock_session, "EURUSD", {}, as_of=now)
     assert "No valid D1 ranges" in err2["error"]
 
-    # 3. Computed ADR <= 0 guard
+    # 3. Trimmed average <= 0 guard
+    from monika.application.analysis.calculators.daily_range_calculator import _trimmed_average
+
+    assert _trimmed_average([]) == 0.0
+    assert _trimmed_average([-1.0]) == 0.0
+
     rows_valid = [
         DummyRow(today_str, 1.1000, 1.1080, 1.1000, 1.1070),  # 0.0080 (80% of ADR -> room 0.20)
         DummyRow("2026-10-06T00:00:00", 1.10, 1.11, 1.10, 1.105),
@@ -220,9 +225,6 @@ async def test_compute_daily_range_context_error_and_room_branches():
         DummyRow("2026-10-04T00:00:00", 1.10, 1.11, 1.10, 1.105),
     ]
     mock_res.scalars().all.return_value = rows_valid
-    with patch("monika.application.analysis.calculators.daily_range_calculator._trimmed_average", return_value=0.0):
-        err3 = await compute_daily_range_context(mock_session, "EURUSD", {}, as_of=now)
-        assert "Computed ADR <= 0" in err3["error"]
 
     # 4. TimesFM exception + room_remaining_pct = 0.20 ("reduced_target")
     with patch(

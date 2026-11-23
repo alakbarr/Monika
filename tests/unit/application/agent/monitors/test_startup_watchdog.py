@@ -1,10 +1,13 @@
+import threading
 import pytest
-import time
+import monika.application.agent.monitors.startup_watchdog as sw_mod
 from monika.application.agent.monitors.startup_watchdog import StartupWatchdog
 
 
-def test_watchdog_disarm_on_complete():
+def test_watchdog_disarm_on_complete(monkeypatch):
     """Verify watchdog disarms cleanly without triggering deadlock."""
+    now = [1000.0]
+    monkeypatch.setattr(sw_mod.time, "time", lambda: now[0])
     deadlock_triggered = False
 
     def on_deadlock():
@@ -15,32 +18,26 @@ def test_watchdog_disarm_on_complete():
     watchdog.start()
     assert watchdog.is_complete is False
 
-    # Mark complete immediately
+    # Mark complete immediately, advance clock past timeout, and join worker thread
     watchdog.mark_complete()
     assert watchdog.is_complete is True
-
-    # Wait past timeout to ensure deadlock was NOT called
-    time.sleep(1.2)
+    now[0] += 5.0
+    if watchdog._thread is not None:
+        watchdog._thread.join(timeout=2.0)
     assert deadlock_triggered is False
 
 
 def test_watchdog_triggers_on_timeout():
     """Verify watchdog invokes on_deadlock callback when timeout expires."""
-    deadlock_triggered = False
+    triggered = threading.Event()
 
     def on_deadlock():
-        nonlocal deadlock_triggered
-        deadlock_triggered = True
+        triggered.set()
 
-    watchdog = StartupWatchdog(timeout_seconds=0.1, on_deadlock=on_deadlock)
+    watchdog = StartupWatchdog(timeout_seconds=0.05, on_deadlock=on_deadlock)
     watchdog.start()
 
-    # Don't mark complete — wait for timeout
-    for _ in range(30):
-        if deadlock_triggered:
-            break
-        time.sleep(0.05)
-    assert deadlock_triggered is True
+    assert triggered.wait(timeout=2.0) is True
     assert watchdog.is_complete is False
 
 

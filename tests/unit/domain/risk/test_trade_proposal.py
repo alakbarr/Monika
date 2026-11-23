@@ -242,17 +242,19 @@ def test_trade_proposal_accepts_analysis_and_dynamic_attributes():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        prop2.custom_flag = True  # type: ignore[attr-defined]
+        setattr(prop2, "custom_flag", True)
 
     with pytest.raises(ValidationError):
-        TradeProposal(
-            symbol="EURUSD",
-            direction="BUY",
-            entry_price=1.0850,
-            stop_loss=1.0800,
-            take_profit=1.0950,
-            lot_size=0.1,
-            undeclared_field="nope",  # type: ignore[call-arg]
+        TradeProposal.model_validate(
+            {
+                "symbol": "EURUSD",
+                "direction": "BUY",
+                "entry_price": 1.0850,
+                "stop_loss": 1.0800,
+                "take_profit": 1.0950,
+                "lot_size": 0.1,
+                "undeclared_field": "nope",
+            }
         )
 
     prop_copied = prop2.model_copy(update={"analysis": ana})

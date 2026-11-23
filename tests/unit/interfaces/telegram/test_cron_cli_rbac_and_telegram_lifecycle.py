@@ -71,7 +71,9 @@ async def test_telegram_cmd_cron_registers_and_removes_live_unified_cron_engine(
     handler = _FakeCronAdmin()
 
     with (
-        patch("monika.application.analysis.tools.domain.cron_tool._cron_registry", isolated_registry),
+        patch.object(CronRegistry, "add_job", side_effect=isolated_registry.add_job),
+        patch.object(CronRegistry, "remove_job", side_effect=isolated_registry.remove_job),
+        patch.object(CronRegistry, "list_jobs", side_effect=isolated_registry.list_jobs),
         patch("monika.application.scheduler.unified_cron_engine.get_unified_cron_engine", return_value=engine_stub),
     ):
         await handler._cmd_cron(

@@ -1,113 +1,240 @@
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
 import pytest
-from unittest.mock import MagicMock, patch, ANY
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
+
+from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper, kill_process_tree
+
+
+class _FakeOptions:
+    def __init__(self):
+        self.local_port = None
+        self.browser_path = None
+        self.user_data_path = None
+        self.prefs = {}
+        self.timeouts = None
+        self.load_mode = None
+        self.no_imgs_flag = False
+        self.headless_val = None
+        self.user_agent = None
+        self.arguments = []
+
+    def set_local_port(self, port):
+        self.local_port = port
+
+    def set_browser_path(self, path):
+        self.browser_path = path
+
+    def set_user_data_path(self, path):
+        self.user_data_path = path
+
+    def set_pref(self, k, v):
+        self.prefs[k] = v
+
+    def set_timeouts(self, **kw):
+        self.timeouts = kw
+
+    def set_load_mode(self, mode):
+        self.load_mode = mode
+
+    def no_imgs(self, flag):
+        self.no_imgs_flag = flag
+
+    def headless(self, val):
+        self.headless_val = val
+
+    def set_user_agent(self, ua):
+        self.user_agent = ua
+
+    def set_argument(self, arg):
+        self.arguments.append(arg)
+
+
+class _FakeWait:
+    def __init__(self, displayed_result=True, error=None):
+        self.displayed_result = displayed_result
+        self.error = error
+        self.calls = []
+
+    def ele_displayed(self, selector, timeout=None):
+        self.calls.append((selector, timeout))
+        if self.error is not None:
+            raise self.error
+        return self.displayed_result
+
+
+class _FakePage:
+    def __init__(self, options=None, process_id=None, get_error=None, wait_result=True, wait_error=None):
+        self.init_options = options
+        self.process_id = process_id
+        self.get_error = get_error
+        self.visited_urls = []
+        self.wait = _FakeWait(displayed_result=wait_result, error=wait_error)
+        self.ele_calls = []
+        self.ele_return = None
+        self.html = ""
+        self.quit_calls = 0
+        self.quit_error = None
+
+    def get(self, url):
+        self.visited_urls.append(url)
+        if self.get_error is not None:
+            raise self.get_error
+
+    def ele(self, selector, timeout=None):
+        self.ele_calls.append((selector, timeout))
+        return self.ele_return
+
+    def quit(self, timeout=None, force=None):
+        self.quit_calls += 1
+        if self.quit_error is not None:
+            raise self.quit_error
 
 
 class TestBaseScraper:
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_init_headless(self, mock_options, mock_page):
-        scraper = BaseScraper(headless=True)
+    def test_init_headless(self):
+        created_opts = []
+        created_pages = []
 
-        assert scraper.headless
-        assert scraper.profile_name is None
+        def _make_opts():
+            o = _FakeOptions()
+            created_opts.append(o)
+            return o
 
-        mock_options_instance = mock_options.return_value
-        mock_options_instance.headless.assert_called_with(True)
-        assert mock_options_instance.set_user_agent.called
-        mock_options_instance.set_argument.assert_any_call("--lang=en-US,en")
-        mock_options_instance.set_argument.assert_any_call("--disable-features=Translate")
-        mock_options_instance.set_argument.assert_any_call("--disable-translate")
-        mock_options_instance.set_pref.assert_any_call("intl.accept_languages", "en-US,en")
-        mock_options_instance.set_pref.assert_any_call("translate.enabled", False)
+        def _make_page(opts):
+            p = _FakePage(options=opts)
+            created_pages.append(p)
+            return p
 
-        mock_page.assert_called_once_with(mock_options_instance)
-        assert scraper.page == mock_page.return_value
-
-    @patch.object(BaseScraper, "_cleanup_stale_profile_locks")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_init_profile(self, mock_options, mock_page, mock_cleanup):
-        scraper = BaseScraper(headless=False, profile_name="test_profile")
-
-        assert not scraper.headless
-        assert scraper.profile_name == "test_profile"
-
-        mock_options_instance = mock_options.return_value
-        mock_options_instance.headless.assert_called_with(False)
-        # Verify user data path is set
-        assert mock_options_instance.set_user_data_path.called
-        assert mock_cleanup.called
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_navigate_success(self, mock_options, mock_page):
-        scraper = BaseScraper(headless=True)
-
-        # Setup page wait mock
-        mock_wait = MagicMock()
-        mock_wait.ele_displayed.return_value = True
-        scraper.page.wait = mock_wait
-
-        res = scraper.navigate_with_fallback("http://test.com", "div.content")
-
-        assert res is True
-        scraper.page.get.assert_called_with("http://test.com")
-        mock_wait.ele_displayed.assert_called_with("div.content", timeout=30)
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_navigate_fallback(self, mock_page, monkeypatch):
-        monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "true")
-        # Allow patch of _initialize_browser to avoid calling real ChromiumPage again
-        with patch.object(BaseScraper, "_initialize_browser") as mock_init:
-            mock_first_page = MagicMock()
-            mock_first_page.get.side_effect = Exception("Connection blocked")
-
-            mock_fallback_page = MagicMock()
-            mock_fallback_page.wait.ele_displayed.return_value = True
-
-            mock_init.side_effect = [mock_first_page, mock_fallback_page]
-
+        with (
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions", side_effect=_make_opts),
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage", side_effect=_make_page),
+        ):
             scraper = BaseScraper(headless=True)
 
+        assert scraper.headless is True
+        assert scraper.profile_name is None
+        assert len(created_opts) == 1
+        opts = created_opts[0]
+        assert opts.headless_val is True
+        assert opts.user_agent and "Chrome/" in opts.user_agent
+        assert "--lang=en-US,en" in opts.arguments
+        assert "--disable-features=Translate" in opts.arguments
+        assert "--disable-translate" in opts.arguments
+        assert opts.prefs["intl.accept_languages"] == "en-US,en"
+        assert opts.prefs["translate.enabled"] is False
+        assert scraper.page is created_pages[0]
+        assert scraper.page.init_options is opts
+
+    def test_init_profile(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
+        profile_dir = tmp_path / "sessions" / "browser_profile" / "test_profile"
+        profile_dir.mkdir(parents=True)
+        stale_lock = profile_dir / "LOCK"
+        stale_lock.write_text("stale", encoding="utf-8")
+
+        created_opts = []
+
+        def _make_opts():
+            o = _FakeOptions()
+            created_opts.append(o)
+            return o
+
+        with (
+            patch("psutil.process_iter", return_value=[]),
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions", side_effect=_make_opts),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage",
+                side_effect=lambda opts: _FakePage(options=opts),
+            ),
+        ):
+            scraper = BaseScraper(headless=False, profile_name="test_profile")
+            try:
+                assert not scraper.headless
+                assert scraper.profile_name == "test_profile"
+                assert created_opts[0].headless_val is False
+                assert created_opts[0].user_data_path == str(profile_dir)
+                assert not stale_lock.exists()
+            finally:
+                scraper.close()
+
+    def test_navigate_success(self):
+        fake_page = _FakePage(wait_result=True)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions",
+                side_effect=_FakeOptions,
+            ),
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage", return_value=fake_page),
+        ):
+            scraper = BaseScraper(headless=True)
             res = scraper.navigate_with_fallback("http://test.com", "div.content")
-
-            assert res is True
-            assert not scraper.headless  # Fallback switches headless to False
-            mock_init.assert_called_with(False, port=ANY)
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_navigate_handles_searchid_keyerror_and_recovers(self, mock_options, mock_page):
-        scraper = BaseScraper(headless=True)
-
-        mock_wait = MagicMock()
-        mock_wait.ele_displayed.side_effect = KeyError("searchId")
-        scraper.page.wait = mock_wait
-
-        mock_ele = MagicMock()
-        scraper.page.ele.return_value = mock_ele
-
-        res = scraper.navigate_with_fallback("http://test.com", "div.content")
 
         assert res is True
-        scraper.page.ele.assert_called_with("div.content", timeout=2)
+        assert fake_page.visited_urls == ["http://test.com"]
+        assert fake_page.wait.calls == [("div.content", 30)]
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_navigate_handles_searchid_keyerror_and_fails_if_ele_missing(self, mock_options, mock_page):
-        scraper = BaseScraper(headless=True)
+    def test_navigate_fallback(self, monkeypatch):
+        monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "true")
+        created_opts = []
+        first_page = _FakePage(get_error=Exception("Connection blocked"))
+        fallback_page = _FakePage(wait_result=True)
+        pages = iter([first_page, fallback_page])
 
-        mock_wait = MagicMock()
-        mock_wait.ele_displayed.side_effect = KeyError("searchId")
-        scraper.page.wait = mock_wait
-        scraper.page.ele.return_value = None
-        scraper.page.html = "<html><body>No element here</body></html>"
+        def _make_opts():
+            o = _FakeOptions()
+            created_opts.append(o)
+            return o
 
-        with patch.object(scraper, "_fallback", return_value=False) as mock_fallback:
+        with (
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions", side_effect=_make_opts),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage",
+                side_effect=lambda _opts: next(pages),
+            ),
+        ):
+            scraper = BaseScraper(headless=True)
             res = scraper.navigate_with_fallback("http://test.com", "div.content")
-            assert res is False
-            mock_fallback.assert_called_once_with("http://test.com", "div.content")
+
+        assert res is True
+        assert not scraper.headless
+        assert scraper.page is fallback_page
+        assert len(created_opts) == 2
+        assert created_opts[1].headless_val is False
+
+    def test_navigate_handles_searchid_keyerror_and_recovers(self):
+        fake_page = _FakePage(wait_error=KeyError("searchId"))
+        fake_page.ele_return = MagicMock()
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions",
+                side_effect=_FakeOptions,
+            ),
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage", return_value=fake_page),
+        ):
+            scraper = BaseScraper(headless=True)
+            res = scraper.navigate_with_fallback("http://test.com", "div.content")
+
+        assert res is True
+        assert fake_page.ele_calls == [("div.content", 2)]
+
+    def test_navigate_handles_searchid_keyerror_and_fails_if_ele_missing(self, monkeypatch):
+        monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
+        fake_page = _FakePage(wait_error=KeyError("searchId"))
+        fake_page.ele_return = None
+        fake_page.html = "<html><body>No element here</body></html>"
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions",
+                side_effect=_FakeOptions,
+            ),
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage", return_value=fake_page),
+        ):
+            scraper = BaseScraper(headless=True)
+            res = scraper.navigate_with_fallback("http://test.com", "div.content")
+
+        assert res is False
+        assert fake_page.ele_calls[0] == ("div.content", 2)
 
     def test_drissionpage_cdp_search_patch_behavior(self):
         from DrissionPage._elements.none_element import NoneElement
@@ -119,31 +246,24 @@ class TestBaseScraper:
                 self._none_ele_return_value = False
 
         dummy = DummyBase()
-
-        # Save current _find_elements
         orig_method = ChromiumBase._find_elements
 
         def mock_broken_find(self, *args, **kwargs):
             raise KeyError("searchId")
 
         try:
-            # Re-wrap with test mock to simulate DrissionPage CDP failure
             ChromiumBase._find_elements = mock_broken_find
-            from monika.infrastructure.data_ingestion import scrapers
             import monika.infrastructure.data_ingestion.scrapers.base_scraper as bs_mod
 
             bs_mod._DRISSIONPAGE_SEARCH_PATCHED = False
             bs_mod._apply_drissionpage_cdp_search_patch()
 
-            # Test single element lookup (index=1) returns NoneElement
             result_single = dummy._find_elements("div.test", timeout=1, index=1)
             assert isinstance(result_single, NoneElement)
 
-            # Test multiple elements lookup (index=None) returns empty list
             result_multi = dummy._find_elements("div.test", timeout=1, index=None)
             assert result_multi == []
 
-            # Other KeyError should still raise
             def mock_other_keyerror(self, *args, **kwargs):
                 raise KeyError("other_key")
 
@@ -156,32 +276,53 @@ class TestBaseScraper:
         finally:
             ChromiumBase._find_elements = orig_method
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_close(self, mock_options, mock_page):
-        scraper = BaseScraper()
-        scraper.close()
-        scraper.page.quit.assert_called_once()
+    def test_close(self):
+        fake_page = _FakePage()
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions",
+                side_effect=_FakeOptions,
+            ),
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage", return_value=fake_page),
+        ):
+            scraper = BaseScraper()
+            scraper.close()
+            assert fake_page.quit_calls == 1
+            assert scraper.is_closed is True
 
-        # Test exception catching
-        scraper.page.quit.side_effect = Exception("Test")
-        scraper.close()  # should not raise
+            # Re-open flag to verify exception during quit() is swallowed safely
+            scraper.is_closed = False
+            fake_page.quit_error = Exception("Test")
+            scraper.close()
+            assert fake_page.quit_calls == 2
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.kill_process_tree")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_close_kills_browser_pid(self, mock_options, mock_page, mock_kill):
-        mock_page_inst = mock_page.return_value
-        mock_page_inst.process_id = 12345
-        scraper = BaseScraper()
-        assert scraper.browser_pid == 12345
-        scraper.close()
-        mock_kill.assert_called_once_with(12345)
+    def test_close_kills_browser_pid(self):
+        fake_page = _FakePage(process_id=12345)
+        killed_pids = []
+
+        def _fake_process(pid):
+            proc = MagicMock()
+            proc.children.return_value = []
+            proc.kill.side_effect = lambda: killed_pids.append(pid)
+            return proc
+
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions",
+                side_effect=_FakeOptions,
+            ),
+            patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage", return_value=fake_page),
+            patch("psutil.Process", side_effect=_fake_process),
+            patch("psutil.wait_procs", return_value=([], [])),
+        ):
+            scraper = BaseScraper()
+            assert scraper.browser_pid == 12345
+            scraper.close()
+
+        assert killed_pids == [12345]
         assert scraper.browser_pid is None
 
     def test_kill_process_tree_invalid_inputs(self):
-        from monika.infrastructure.data_ingestion.scrapers.base_scraper import kill_process_tree
-
         assert kill_process_tree(None) is False
         assert kill_process_tree(0) is False
         assert kill_process_tree(-100) is False
@@ -190,93 +331,159 @@ class TestBaseScraper:
         assert kill_process_tree("12345") is False
         assert kill_process_tree(MagicMock()) is False
 
-    @patch("psutil.wait_procs")
-    @patch("psutil.Process")
-    def test_kill_process_tree_psutil(self, mock_proc_cls, mock_wait):
-        from monika.infrastructure.data_ingestion.scrapers.base_scraper import kill_process_tree
+    def test_kill_process_tree_psutil(self):
+        killed_order = []
+        waited_batches = []
 
-        mock_parent = MagicMock()
-        mock_child1 = MagicMock()
-        mock_child2 = MagicMock()
-        mock_parent.children.return_value = [mock_child1, mock_child2]
-        mock_proc_cls.return_value = mock_parent
+        class _FakeProc:
+            def __init__(self, name, children=None):
+                self.name = name
+                self._children = children or []
 
-        res = kill_process_tree(9999)
+            def children(self, recursive=False):
+                return self._children
+
+            def kill(self):
+                killed_order.append(self.name)
+
+        child1 = _FakeProc("child1")
+        child2 = _FakeProc("child2")
+        parent = _FakeProc("parent", children=[child1, child2])
+        requested_pids = []
+
+        def _make_proc(pid):
+            requested_pids.append(pid)
+            return parent
+
+        with (
+            patch("psutil.Process", side_effect=_make_proc),
+            patch("psutil.wait_procs", side_effect=lambda procs, timeout=None: waited_batches.append(list(procs))),
+        ):
+            res = kill_process_tree(9999)
+
         assert res is True
-        mock_proc_cls.assert_called_once_with(9999)
-        mock_child1.kill.assert_called_once()
-        mock_child2.kill.assert_called_once()
-        mock_parent.kill.assert_called_once()
-        mock_wait.assert_called_once()
+        assert requested_pids == [9999]
+        assert killed_order == ["child1", "child2", "parent"]
+        assert waited_batches == [[child1, child2, parent]]
 
-    @patch("subprocess.run")
-    @patch("psutil.Process", side_effect=Exception("psutil error"))
-    def test_kill_process_tree_taskkill_fallback(self, mock_proc_cls, mock_subproc, monkeypatch):
+    def test_kill_process_tree_taskkill_fallback(self, monkeypatch):
         import platform
 
         monkeypatch.setattr(platform, "system", lambda: "Windows")
-        from monika.infrastructure.data_ingestion.scrapers.base_scraper import kill_process_tree
+        commands = []
+        with (
+            patch("psutil.Process", side_effect=Exception("psutil error")),
+            patch("subprocess.run", side_effect=lambda cmd, **kw: commands.append(cmd)),
+        ):
+            res = kill_process_tree(8888)
 
-        res = kill_process_tree(8888)
         assert res is True
-        mock_subproc.assert_called_once()
-        cmd = mock_subproc.call_args[0][0]
-        assert cmd == ["taskkill", "/F", "/T", "/PID", "8888"]
+        assert commands == [["taskkill", "/F", "/T", "/PID", "8888"]]
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.kill_process_tree")
-    @patch("psutil.process_iter")
-    def test_cleanup_stale_profile_processes(self, mock_proc_iter, mock_kill, tmp_path):
+    def test_cleanup_stale_profile_processes(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
+        profile_dir = tmp_path / "sessions" / "browser_profile" / "stale_prof"
+        profile_dir.mkdir(parents=True)
+
         fake_proc = MagicMock()
         fake_proc.pid = 7777
-        fake_proc.info = {"name": "chrome.exe", "cmdline": ["chrome.exe", f"--user-data-dir={tmp_path}"]}
-        mock_proc_iter.return_value = [fake_proc]
+        fake_proc.info = {"name": "chrome.exe", "cmdline": ["chrome.exe", f"--user-data-dir={profile_dir}"]}
+        killed_pids = []
 
-        BaseScraper._cleanup_stale_profile_locks(tmp_path)
-        mock_kill.assert_called_once_with(7777)
+        def _fake_process(pid):
+            proc = MagicMock()
+            proc.children.return_value = []
+            proc.kill.side_effect = lambda: killed_pids.append(pid)
+            return proc
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.kill_process_tree")
-    @patch("psutil.process_iter")
-    def test_cleanup_stale_profile_processes_skips_active_pids(self, mock_proc_iter, mock_kill, tmp_path):
+        with (
+            patch("psutil.process_iter", return_value=[fake_proc]),
+            patch("psutil.Process", side_effect=_fake_process),
+            patch("psutil.wait_procs", return_value=([], [])),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions",
+                side_effect=_FakeOptions,
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage",
+                side_effect=lambda opts: _FakePage(options=opts),
+            ),
+        ):
+            scraper = BaseScraper(headless=True, profile_name="stale_prof")
+            scraper.close()
+
+        assert killed_pids == [7777]
+
+    def test_cleanup_stale_profile_processes_skips_active_pids(self, tmp_path, monkeypatch):
         from monika.infrastructure.data_ingestion.scrapers.base_scraper import (
             _ACTIVE_BROWSER_PIDS,
             _PROFILE_LOCKS_GUARD,
         )
 
-        # Active direct PID
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
+        profile_dir = tmp_path / "sessions" / "browser_profile" / "active_prof"
+        profile_dir.mkdir(parents=True)
+
         fake_proc_active = MagicMock()
         fake_proc_active.pid = 9991
         fake_proc_active.ppid.return_value = 1
-        fake_proc_active.info = {"name": "chrome.exe", "cmdline": ["chrome.exe", f"--user-data-dir={tmp_path}"]}
+        fake_proc_active.info = {"name": "chrome.exe", "cmdline": ["chrome.exe", f"--user-data-dir={profile_dir}"]}
 
-        # Active child whose parent is in active PIDs
         fake_proc_child = MagicMock()
         fake_proc_child.pid = 9992
         fake_proc_child.ppid.return_value = 9991
-        fake_proc_child.info = {"name": "chrome.exe", "cmdline": ["chrome.exe", f"--user-data-dir={tmp_path}"]}
+        fake_proc_child.info = {"name": "chrome.exe", "cmdline": ["chrome.exe", f"--user-data-dir={profile_dir}"]}
 
-        mock_proc_iter.return_value = [fake_proc_active, fake_proc_child]
+        killed_pids = []
+
+        def _fake_process(pid):
+            proc = MagicMock()
+            proc.children.return_value = []
+            proc.kill.side_effect = lambda: killed_pids.append(pid)
+            return proc
 
         with _PROFILE_LOCKS_GUARD:
             _ACTIVE_BROWSER_PIDS.add(9991)
 
         try:
-            BaseScraper._cleanup_stale_profile_locks(tmp_path)
-            mock_kill.assert_not_called()
+            with (
+                patch("psutil.process_iter", return_value=[fake_proc_active, fake_proc_child]),
+                patch("psutil.Process", side_effect=_fake_process),
+                patch("psutil.wait_procs", return_value=([], [])),
+                patch(
+                    "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions",
+                    side_effect=_FakeOptions,
+                ),
+                patch(
+                    "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage",
+                    side_effect=lambda opts: _FakePage(options=opts),
+                ),
+            ):
+                scraper = BaseScraper(headless=True, profile_name="active_prof")
+                scraper.close()
+            assert killed_pids == []
         finally:
             with _PROFILE_LOCKS_GUARD:
                 _ACTIVE_BROWSER_PIDS.discard(9991)
 
-    @patch("pathlib.Path.mkdir")
-    @patch.object(BaseScraper, "_cleanup_stale_profile_locks")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_profile_lock_lifecycle(self, mock_options, mock_page, mock_cleanup, mock_mkdir):
-        scraper = BaseScraper(profile_name="sync_test_profile")
-        assert scraper._acquired_profile_lock is True
-        assert scraper._profile_lock is not None
+    def test_profile_lock_lifecycle(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
+        with (
+            patch("psutil.process_iter", return_value=[]),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions",
+                side_effect=_FakeOptions,
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage",
+                side_effect=lambda opts: _FakePage(options=opts),
+            ),
+        ):
+            scraper = BaseScraper(profile_name="sync_test_profile")
+            assert scraper._acquired_profile_lock is True
+            assert scraper._profile_lock is not None
 
-        scraper.close()
-        assert scraper._acquired_profile_lock is False
-        # Multiple close() is idempotent
-        scraper.close()
-        assert scraper._acquired_profile_lock is False
+            scraper.close()
+            assert scraper._acquired_profile_lock is False
+            scraper.close()
+            assert scraper._acquired_profile_lock is False

@@ -264,21 +264,24 @@ class TestDeterministicTriggerEngine:
         mock_ctx.__aenter__.return_value = mock_session
         mock_get_session.return_value = mock_ctx
 
-        with patch.object(checker, "_background_reanalysis", new_callable=AsyncMock) as mock_bg:
-            res = await checker.run_once()
+        res = await checker.run_once()
 
-            assert res["checked"] == 1
-            assert res["fired"] == 1
-            assert "XAUUSD" in res["symbols_reanalyzed"]
-            mock_exec_service.execute_preplanned_order.assert_awaited_once_with(
-                session=mock_session,
-                symbol="XAUUSD",
-                order_plan=preplanned,
-                trigger_id=7,
-                analysis_id=42,
-            )
-            await asyncio.sleep(0.01)
-            mock_bg.assert_called_once_with("XAUUSD")
+        assert res["checked"] == 1
+        assert res["fired"] == 1
+        assert "XAUUSD" in res["symbols_reanalyzed"]
+        mock_exec_service.execute_preplanned_order.assert_awaited_once_with(
+            session=mock_session,
+            symbol="XAUUSD",
+            order_plan=preplanned,
+            trigger_id=7,
+            analysis_id=42,
+        )
+        await asyncio.sleep(0.01)
+        if checker._background_tasks:
+            await asyncio.gather(*list(checker._background_tasks))
+        mock_per_asset.run_one.assert_awaited_once_with(
+            mock_session, "XAUUSD", bypass_prescreen=True, skip_cooldown=True
+        )
 
     @pytest.mark.asyncio
     async def test_execution_service_execute_preplanned_order_success(self):
@@ -311,7 +314,22 @@ class TestDeterministicTriggerEngine:
         mock_result.scalar.return_value = True
         mock_result.scalar_one_or_none.return_value = None
         mock_result.scalars.return_value.all.return_value = []
-        session.execute = AsyncMock(return_value=mock_result)
+        adx_indicator_res = MagicMock()
+        adx_indicator_res.scalar_one_or_none.return_value = TechnicalIndicator(
+            symbol="XAUUSD", timeframe="D1", indicator_name="ADX_14", value_json='{"adx": 32.0}'
+        )
+        adx_indicator_res.scalars.return_value.all.return_value = []
+
+        async def _route_execute(stmt, *args, **kwargs):
+            try:
+                s = str(stmt.compile(compile_kwargs={"literal_binds": True})).lower()
+            except Exception:
+                s = str(stmt).lower()
+            if "technical_indicators" in s and "adx_14" in s:
+                return adx_indicator_res
+            return mock_result
+
+        session.execute = AsyncMock(side_effect=_route_execute)
 
         order_plan = {
             "direction": "buy",

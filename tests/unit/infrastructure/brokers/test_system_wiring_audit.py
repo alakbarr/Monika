@@ -175,25 +175,31 @@ async def test_playbook_concurrency_lock():
 
 
 def test_migration_0003_downgrade():
-    """Verify migration 0003 downgrade function is reversible and callable."""
+    """Verify migration 0003 upgrade & downgrade create and drop real SQLite benchmark tables."""
     import importlib
+    import sqlalchemy as sa
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
 
     mig_mod = importlib.import_module(
         "monika.infrastructure.database.migrations.versions.0003_add_benchmark_tables_and_cache_cost_columns"
     )
-    downgrade = mig_mod.downgrade
 
-    mock_op = MagicMock()
-    mock_sa = MagicMock()
-    mock_bind = MagicMock()
-    mock_insp = MagicMock()
-    mock_insp.get_table_names.return_value = ["llm_benchmark_run", "llm_benchmark_result"]
-    mock_sa.inspect.return_value = mock_insp
-    mock_op.get_bind.return_value = mock_bind
+    engine = sa.create_engine("sqlite:///:memory:")
+    with engine.connect() as conn:
+        ctx = MigrationContext.configure(conn)
+        ops = Operations(ctx)
+        with (
+            patch.object(mig_mod, "op", ops),
+            patch.object(mig_mod, "sa", sa),
+        ):
+            mig_mod.upgrade()
+            tables_after_up = set(sa.inspect(conn).get_table_names())
+            assert "llm_benchmark_run" in tables_after_up
+            assert "llm_benchmark_result" in tables_after_up
 
-    with patch.object(mig_mod, "op", mock_op), patch.object(mig_mod, "sa", mock_sa):
-        downgrade()
-
-        # Verify tables dropped in correct dependency order
-        mock_op.drop_table.assert_any_call("llm_benchmark_result")
-        mock_op.drop_table.assert_any_call("llm_benchmark_run")
+            mig_mod.downgrade()
+            tables_after_down = set(sa.inspect(conn).get_table_names())
+            assert "llm_benchmark_result" not in tables_after_down
+            assert "llm_benchmark_run" not in tables_after_down
+    engine.dispose()

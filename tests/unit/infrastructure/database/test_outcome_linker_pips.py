@@ -251,15 +251,16 @@ async def test_process_paper_whatifs_timeframe_h1_filter():
         timeframe="H1",
         timestamp=now,
         open=1.1050,
-        high=1.1080,
+        high=1.1120,
         low=1.1040,
         close=1.1060,
         volume=100.0,
     )
 
     # Sequence of queries:
-    # 1. Main join query for reflections
+    # 1. Main join query for pending_whatifs reflections
     # 2. Target 24h bar query -> returns bar
+    # 3. Path-dependent outcome bar window -> returns bar (high=1.1120 hits TP=1.1100 without hitting SL=1.0950)
     mock_session = create_mock_async_session()
     mock_session.get.return_value = reflection
 
@@ -270,10 +271,9 @@ async def test_process_paper_whatifs_timeframe_h1_filter():
     mock_res_bar.scalar_one_or_none.return_value = bar
     mock_res_bar.scalars.return_value.all.return_value = [bar]
 
-    mock_session.execute.side_effect = [mock_res_main, mock_res_bar]
+    mock_session.execute.side_effect = [mock_res_main, mock_res_bar, mock_res_bar]
 
     with (
-        patch.object(linker, "_check_path_dependent_outcome", new_callable=AsyncMock, return_value=(False, True)),
         patch("monika.application.analysis.memory.outcome_linker.AlphaCalculator") as mock_calc_cls,
         patch.object(linker.reflector, "reflect_on_trade", new_callable=AsyncMock),
     ):
@@ -302,8 +302,9 @@ async def test_process_paper_whatifs_timeframe_h1_filter():
 @pytest.mark.asyncio
 async def test_process_paper_whatifs_wait_decision_infers_sell_bracket():
     """Verify that a WAIT decision correctly infers SELL direction when SL > entry > TP."""
-    from monika.infrastructure.database.models import DecisionReflection, AssetAnalysis
     from unittest.mock import patch
+
+    from monika.infrastructure.database.models import AssetAnalysis, DecisionReflection, PriceOHLCV
 
     linker = OutcomeLinker()
     now = datetime.now(timezone.utc)
@@ -323,17 +324,27 @@ async def test_process_paper_whatifs_wait_decision_infers_sell_bracket():
     analysis.stop_loss = 78379.8  # Higher than entry (SELL stop loss)
     analysis.take_profit = 75741.9  # Lower than entry (SELL take profit)
 
+    bar_tp = PriceOHLCV(
+        symbol=symbol,
+        timeframe="H1",
+        timestamp=now - timedelta(hours=12),
+        open=77400.0,
+        high=77600.0,
+        low=75700.0,
+        close=75800.0,
+        volume=100.0,
+    )
+
     mock_session = create_mock_async_session()
     mock_session.get.return_value = reflection
     mock_res_main = MagicMock()
     mock_res_main.all.return_value = [(reflection, analysis)]
-    mock_session.execute.side_effect = [mock_res_main]
+    mock_res_bars = MagicMock()
+    mock_res_bars.scalars.return_value.all.return_value = [bar_tp]
+    mock_session.execute.side_effect = [mock_res_main, mock_res_bars]
 
     # Path-dependent evaluation: hit TP first at 75741.9, then later reversed
     with (
-        patch.object(
-            linker, "_check_path_dependent_outcome", new_callable=AsyncMock, return_value=(False, True)
-        ) as mock_pdep,
         patch("monika.application.analysis.memory.outcome_linker.AlphaCalculator") as mock_calc_cls,
         patch.object(linker.reflector, "reflect_on_trade", new_callable=AsyncMock),
     ):
@@ -344,10 +355,6 @@ async def test_process_paper_whatifs_wait_decision_infers_sell_bracket():
         mock_calc_cls.return_value = mock_calc
 
         await linker.process_paper_whatifs(session=mock_session)
-
-        # Direction passed to path-dependent check must be -1 (SELL) inferred from bracket
-        call_direction = mock_pdep.call_args.kwargs["direction"]
-        assert call_direction == -1
 
     assert reflection.exit_reason == "tp_hit"
     assert reflection.was_profitable is True

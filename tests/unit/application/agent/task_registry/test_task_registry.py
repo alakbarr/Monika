@@ -172,7 +172,7 @@ async def test_run_with_restart_healthy_uptime_resets_counter():
         shutdown_event.set()
 
     with (
-        patch("monika.application.agent.task_registry._time.monotonic", side_effect=mock_monotonic),
+        patch("time.monotonic", side_effect=mock_monotonic),
         patch("monika.infrastructure.notifications.telegram_notifier.AgentNotifier"),
     ):
         await _run_with_restart(

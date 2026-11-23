@@ -216,8 +216,10 @@ def test_config_settings_masks_plural_secrets_including_lists(tmp_path: Path):
     app = assemble_unified_dashboard_app()
     client = TestClient(app)
     with (
-        patch.dict(os.environ, {"DASHBOARD_API_KEYS": "viewer:view_k", "DASHBOARD_API_KEY": ""}),
-        patch("monika.interfaces.dashboard.routes.config._resolve_settings_path", return_value=str(settings_file)),
+        patch.dict(
+            os.environ,
+            {"DASHBOARD_API_KEYS": "viewer:view_k", "DASHBOARD_API_KEY": "", "SETTINGS_PATH": str(settings_file)},
+        ),
         patch("monika.core.config.settings.load_settings", return_value=sample),
     ):
         res = client.get("/api/v1/config/settings", headers={"X-API-Key": "view_k"})

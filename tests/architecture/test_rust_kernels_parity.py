@@ -165,17 +165,44 @@ def test_monte_carlo_stress_tester_integration():
 def test_yang_zhang_parity():
     np.random.seed(101)
     n = 60
+    window = 14
     close = 100.0 + np.cumsum(np.random.normal(0, 1, n))
     high = close + np.random.uniform(0.5, 2.0, n)
     low = close - np.random.uniform(0.5, 2.0, n)
     open_p = close + np.random.uniform(-0.5, 0.5, n)
 
-    yz_arr = yang_zhang_f64(open_p, high, low, close, window=14)
+    yz_arr = yang_zhang_f64(open_p, high, low, close, window=window)
     assert yz_arr is not None
     assert len(yz_arr) == n
-    assert np.isnan(yz_arr[:14]).all()
-    assert (yz_arr[14:] >= 0.0).all()
-    assert (yz_arr[14:] > 0.0).any()
+    assert np.isnan(yz_arr[:window]).all()
+    assert (yz_arr[window:] >= 0.0).all()
+    assert (yz_arr[window:] > 0.0).any()
+
+    # Pure-Python/NumPy Yang-Zhang reference verification (F1-MED-04)
+    o = np.clip(open_p.astype(np.float64), 1e-6, None)
+    h = np.clip(high.astype(np.float64), 1e-6, None)
+    low_arr = np.clip(low.astype(np.float64), 1e-6, None)
+    c = np.clip(close.astype(np.float64), 1e-6, None)
+
+    log_oc = np.log(c / o)
+    log_co_prev = np.full(n, np.nan, dtype=np.float64)
+    log_co_prev[1:] = np.log(o[1:] / c[:-1])
+    log_ho = np.log(h / o)
+    log_lo = np.log(low_arr / o)
+    log_hc = np.log(h / c)
+    log_lc = np.log(low_arr / c)
+    rs_bar = log_ho * log_hc + log_lo * log_lc
+
+    k = 0.34 / (1.34 + (window + 1) / (window - 1))
+    py_yz = np.full(n, np.nan, dtype=np.float64)
+    for t in range(window, n):
+        sl = slice(t - window + 1, t + 1)
+        overnight_var = float(np.var(log_co_prev[sl], ddof=1))
+        oc_var = float(np.var(log_oc[sl], ddof=1))
+        rs_mean = float(np.mean(rs_bar[sl]))
+        py_yz[t] = float(np.sqrt(max(0.0, overnight_var + k * oc_var + (1.0 - k) * rs_mean)))
+
+    np.testing.assert_allclose(yz_arr[window:], py_yz[window:], rtol=1e-6, atol=1e-6)
 
 
 def test_stochastic_parity():

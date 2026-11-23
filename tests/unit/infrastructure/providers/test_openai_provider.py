@@ -85,10 +85,16 @@ async def test_openai_token_logging():
     provider.client = AsyncMock()
     provider.client.chat.completions.create.return_value = mock_response
 
-    with patch.object(provider, "_save_token_usage", new_callable=AsyncMock) as mock_save:
+    saved_calls = []
+
+    async def _record_save(*args, **kwargs):
+        saved_calls.append((args, kwargs))
+
+    with patch("monika.infrastructure.providers.base.client.save_token_usage_record", new=_record_save):
         res = await provider.generate("Test prompt")
         assert res == "Analysis output"
-        mock_save.assert_called_once_with("gpt-4o", "generate", 120, 45)
+        assert len(saved_calls) == 1
+        assert saved_calls[0][0] == (provider, "gpt-4o", "generate", 120, 45)
 
 
 def test_extract_and_parse_json_with_trailing_braces():
@@ -326,7 +332,7 @@ async def test_openai_run_agent_from_messages_tool_tracking():
             "monika.application.analysis.tools.tool_executor.ToolExecutor.execute", new_callable=AsyncMock
         ) as mock_exec:
             mock_exec.return_value = {"status": "ok"}
-            with patch.object(provider, "_log_tool_call", new_callable=AsyncMock):
+            with patch("monika.infrastructure.providers.base.client.log_tool_call_record", new_callable=AsyncMock):
                 res = await provider.run_agent_from_messages(
                     mock_session,
                     system_prompt="system",
@@ -440,24 +446,23 @@ async def test_openrouter_free_strips_cache_anchor_padding():
     )
     assert "=== ROLE DIRECTIVE ===" in padded_sys
 
-    with patch.object(provider, "_create_chat_completion", new_callable=AsyncMock) as mock_create:
-        choice = MagicMock()
-        choice.message = MagicMock(role="assistant", content=json.dumps({"ok": True}))
-        mock_resp = MagicMock(choices=[choice], usage=None)
-        mock_create.return_value = mock_resp
+    choice = MagicMock()
+    choice.message = MagicMock(role="assistant", content=json.dumps({"ok": True}))
+    mock_resp = MagicMock(choices=[choice], usage=None)
+    provider.client.chat.completions.create = AsyncMock(return_value=mock_resp)
 
-        await provider.generate_content(
-            system_prompt=padded_sys,
-            user_message="Audit proposal",
-            response_schema={"type": "object"},
-        )
+    await provider.generate_content(
+        system_prompt=padded_sys,
+        user_message="Audit proposal",
+        response_schema={"type": "object"},
+    )
 
-        assert mock_create.called
-        call_kwargs = mock_create.call_args[0][0]
-        sys_msg = [m for m in call_kwargs["messages"] if m["role"] == "system"][0]
-        # Must only contain the clean role directive, NOT the 21,000 char anchor
-        assert sys_msg["content"] == raw_sys
-        assert "=== CANONICAL SYSTEM GOVERNANCE" not in sys_msg["content"]
+    assert provider.client.chat.completions.create.called
+    call_kwargs = provider.client.chat.completions.create.call_args.kwargs
+    sys_msg = [m for m in call_kwargs["messages"] if m["role"] == "system"][0]
+    # Must only contain the clean role directive, NOT the 21,000 char anchor
+    assert sys_msg["content"] == raw_sys
+    assert "=== CANONICAL SYSTEM GOVERNANCE" not in sys_msg["content"]
 
 
 def test_cache_breakpoint_manager_skips_openrouter_free():

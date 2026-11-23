@@ -305,8 +305,11 @@ def test_fxssi_fetch_sync_falls_back_to_browser_on_http_failure():
     """Verify FXSSISentimentFetcher falls back to browser if HTTP fails and parses page HTML."""
     fetcher = FXSSISentimentFetcher(session=MagicMock())
 
-    # Mock HTTP failure
-    with patch.object(fetcher, "_fetch_via_http", side_effect=RuntimeError("Cloudflare blocked")):
+    # Mock HTTP failure -> falls back to browser scraper
+    with patch(
+        "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.httpx.Client",
+        side_effect=RuntimeError("Cloudflare blocked"),
+    ):
         mock_page = MagicMock()
         mock_page.html = """
         <html><body>

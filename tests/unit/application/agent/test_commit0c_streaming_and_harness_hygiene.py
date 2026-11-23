@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import select
 
 from monika.application.agent.chat.coordinator import ChatAgent
 from monika.application.agent.chat.prompt_builder import _CompiledPromptPair
@@ -14,6 +16,10 @@ from monika.application.agent.harness.turn_stop_auditor import StopAuditVerdict,
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.prompt.prompt_compiler import FourBlockCompiledPrompt, PromptSSoTParameters
 from monika.application.analysis.subagent_spawner import SubagentSpec, SubagentWorker
+from monika.application.bootstrap import ensure_infra_ports_registered
+from monika.core.container import get_container
+from monika.infrastructure.database.models import TelegramConversation
+from monika.infrastructure.database.repositories.agent_chat_repository import SqlAlchemyAgentChatRepository
 from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
@@ -319,60 +325,67 @@ async def test_subagent_worker_does_not_double_wrap_volatile_overlay() -> None:
 
 
 @pytest.mark.asyncio
-async def test_chat_coordinator_tracks_pending_action_persist_task() -> None:
+async def test_chat_coordinator_tracks_pending_action_persist_task(db_session) -> None:
     """W-10: PendingAction DB persistence task must be retained in _background_tasks until done."""
-    agent = ChatAgent(settings={}, user_id="bg_user", is_admin=True)
-    agent._background_tasks_seen = []
-
     persist_started = asyncio.Event()
     allow_finish = asyncio.Event()
 
-    async def _slow_persist(pending):
-        persist_started.set()
-        await allow_finish.wait()
+    class _SlowPersistChatRepo(SqlAlchemyAgentChatRepository):
+        def open_tx(self):
+            @asynccontextmanager
+            async def _scope():
+                yield db_session
 
-    def _fake_create_pending(proposed):
-        return SimpleNamespace(
-            action_id="act_bg_1",
-            action_type="place_order",
-            symbol="XAUUSD",
-            description="Open XAUUSD test",
-            params={"symbol": "XAUUSD"},
-        )
+            return _scope()
 
-    mock_session = MagicMock()
-    mock_session.add = MagicMock()
-    mock_session.commit = AsyncMock()
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
+        async def upsert_pending_action(self, *, tx, action_id, payload_json, description):
+            persist_started.set()
+            await allow_finish.wait()
+            await super().upsert_pending_action(
+                tx=tx, action_id=action_id, payload_json=payload_json, description=description
+            )
 
-    with (
-        patch("monika.application.agent.chat.coordinator.get_session", return_value=mock_session),
-        patch.object(agent, "_load_history", new=AsyncMock(return_value=[])),
-        patch.object(agent, "_save_message", new=AsyncMock()),
-        patch.object(agent, "_build_system_prompt", new=AsyncMock(return_value=("SYS", ""))),
-        patch.object(agent, "_resolve_tier_with_sticky", new=AsyncMock(return_value="tier_lite")),
-        patch.object(
-            agent,
-            "_run_tier_lite",
-            new=AsyncMock(
-                return_value={
-                    "reply": "Proposal ready",
-                    "tools_called": [],
-                    "proposed_action": {"action_type": "place_order", "params": {"symbol": "XAUUSD"}},
-                }
-            ),
-        ),
-        patch.object(agent, "_create_pending_action", side_effect=_fake_create_pending),
-        patch.object(agent, "_persist_pending_action", side_effect=_slow_persist),
-        patch.object(agent, "is_symbol_session_approved", return_value=False),
-    ):
-        reply, pending = await agent._handle_internal(
-            "Bagaimana risiko XAUUSD saat ini?",
-            session_id="sess_bg_1",
-            explicit_preference="tier_lite",
-        )
+    class _ProposingLiteClient:
+        provider = "gemini"
+        provider_name = "gemini"
+        model = "gemini-2.5-flash"
+        model_name = "gemini-2.5-flash"
 
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def run_tool_agent(self, messages, tools, system_prompt, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return MockResponse(
+                    content=[
+                        MockBlock(
+                            "tool_use",
+                            name="propose_action",
+                            input={
+                                "action_type": "place_order",
+                                "params": {"symbol": "XAUUSD", "direction": "buy", "volume": 0.1},
+                                "description": "Open XAUUSD test",
+                            },
+                            id="tc_pending_1",
+                        )
+                    ],
+                    stop_reason="tool_use",
+                )
+            return MockResponse(content=[MockBlock("text", text="Proposal ready")], stop_reason="end_turn")
+
+    ensure_infra_ports_registered()
+    get_container().register("agent_chat_store", _SlowPersistChatRepo())
+
+    agent = ChatAgent(settings={}, user_id="bg_user", is_admin=True)
+    agent._client_lite = _ProposingLiteClient()
+
+    reply, pending = await agent.handle(
+        "/fast Bagaimana risiko XAUUSD saat ini?",
+        session_id="sess_bg_1",
+    )
+
+    assert "Proposal ready" in reply
     assert pending is not None
     await asyncio.wait_for(persist_started.wait(), timeout=1.0)
     bg_tasks = getattr(agent, "_background_tasks", set())
@@ -385,20 +398,25 @@ async def test_chat_coordinator_tracks_pending_action_persist_task() -> None:
 @pytest.mark.asyncio
 async def test_turn_stop_auditor_and_loop_detect_fallback_wrapper_slots() -> None:
     """W-09: Proactive Turn 2 0-tool-call failover must work with FallbackClientWrapper when fallback_client is None."""
-    fallback_slot_client = MagicMock()
-    fallback_slot_client.provider = "openai"
-    fallback_slot_client.model = "gpt-4o"
+    fallback_slot_client = SimpleNamespace(provider="openai", model="gpt-4o")
 
-    wrapper_like_primary = MagicMock()
-    wrapper_like_primary.provider = "openrouter"
-    wrapper_like_primary.model = "small-free-model:free"
-    wrapper_like_primary.fallbacks = ["gpt-4o"]
-    wrapper_like_primary._active_slot = "primary"
-    wrapper_like_primary._get_client = MagicMock(return_value=fallback_slot_client)
+    class _FallbackWrapperStub:
+        provider = "openrouter"
+        model = "small-free-model:free"
+        fallbacks = ["gpt-4o"]
+        _active_slot = "primary"
 
+        def __init__(self, fb_client) -> None:
+            self.requested_slots: list[str] = []
+            self._fb_client = fb_client
+
+        def _get_client(self, slot: str):
+            self.requested_slots.append(slot)
+            return self._fb_client
+
+    wrapper_like_primary = _FallbackWrapperStub(fallback_slot_client)
     loop = UnifiedAgentLoop(llm_client=wrapper_like_primary, fallback_client=None)
-    turn_state = MagicMock()
-    turn_state.stop_gate_context = MagicMock()
+    turn_state = SimpleNamespace(stop_gate_context=SimpleNamespace(mutated_files=set()))
     msgs = [{"role": "user", "content": "Analyze market"}]
 
     verdict = await TurnStopAuditor.audit_completion_async(
@@ -418,7 +436,7 @@ async def test_turn_stop_auditor_and_loop_detect_fallback_wrapper_slots() -> Non
     )
 
     assert verdict.can_break is False
-    wrapper_like_primary._get_client.assert_called_once_with("fallback_1")
+    assert wrapper_like_primary.requested_slots == ["fallback_1"]
     assert loop.llm_client is fallback_slot_client
 
 
@@ -491,33 +509,59 @@ async def test_fallback_swap_timeout_and_legacy_tool_executor_override() -> None
 
 
 @pytest.mark.asyncio
-async def test_telegram_handle_streaming_strips_bare_tier_prefix() -> None:
-    """W-09: TelegramChatAgent._handle_streaming must strip bare /fast prefix consistently before saving."""
+async def test_telegram_handle_streaming_strips_bare_tier_prefix(db_session) -> None:
+    """W-09: TelegramChatAgent streaming flow must strip bare /fast prefix consistently before saving."""
     from monika.interfaces.telegram.chat_agent import TelegramChatAgent
 
+    class _TestChatRepo(SqlAlchemyAgentChatRepository):
+        def open_tx(self):
+            @asynccontextmanager
+            async def _scope():
+                yield db_session
+
+            return _scope()
+
+    class _StreamingLiteClient:
+        provider = "gemini"
+        provider_name = "gemini"
+        model = "gemini-2.5-flash"
+        model_name = "gemini-2.5-flash"
+
+        async def generate_content_stream(self, **kwargs):
+            yield "Ready."
+
+        async def run_tool_agent(self, messages, tools, system_prompt, **kwargs):
+            return MockResponse(content=[MockBlock("text", text="Ready.")], stop_reason="end_turn")
+
+    ensure_infra_ports_registered()
+    get_container().register("agent_chat_store", _TestChatRepo())
+
     agent = TelegramChatAgent(settings={}, user_id=999, is_admin=True)
-    saved_user_msgs: list[str] = []
+    agent._client_lite = _StreamingLiteClient()
 
-    async def _capture_save(session, role, content, session_id=None):
-        if role == "user":
-            saved_user_msgs.append(content)
+    fake_msg = SimpleNamespace(edit_text=AsyncMock())
+    fake_update = SimpleNamespace(
+        message=SimpleNamespace(text="/fast halo monika", reply_text=AsyncMock(return_value=fake_msg))
+    )
 
-    mock_session = MagicMock()
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
+    @asynccontextmanager
+    async def _db_ctx():
+        yield db_session
 
-    async def _mock_stream(*args, **kwargs):
-        yield "Ready."
+    with patch("monika.interfaces.telegram.chat_agent.get_session", side_effect=_db_ctx):
+        reply, _ = await agent.handle(fake_update, SimpleNamespace(), stream=True)
 
-    with (
-        patch("monika.interfaces.telegram.chat_agent.get_session", return_value=mock_session),
-        patch.object(agent, "_load_history", new=AsyncMock(return_value=[])),
-        patch.object(agent, "_save_message", side_effect=_capture_save),
-        patch.object(agent, "_build_system_prompt", new=AsyncMock(return_value=("SYS", ""))),
-        patch.object(agent, "_run_tier_lite_stream", side_effect=_mock_stream),
-        patch.object(agent, "_stream_response", new=AsyncMock(return_value="Ready.")),
-    ):
-        reply, _ = await agent._handle_streaming(MagicMock(), MagicMock(), "/fast halo monika")
-
-    assert reply == "Ready."
-    assert saved_user_msgs == ["halo monika"]
+    assert reply.startswith("Ready.")
+    rows = (
+        (
+            await db_session.execute(
+                select(TelegramConversation).where(
+                    TelegramConversation.telegram_user_id == "999",
+                    TelegramConversation.role == "user",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [row.message for row in rows] == ["halo monika"]

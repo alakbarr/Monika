@@ -158,8 +158,7 @@ async def test_subcommands_fail_closed_and_defaults(tmp_path):
     assert rc_sim == 2
 
     tr = TradingSubcommand()
-    with patch("monika.interfaces.cli.commands.daemon_ctrl._cmd_unsuspend", AsyncMock(return_value=2)):
-        assert await tr.execute(parse_args(["trading", "unsuspend"])) == 2
+    assert await tr.execute(parse_args(["trading", "unsuspend"])) == 2
 
     rc_cmd = RunCardSubcommand()
     assert await rc_cmd.execute(parse_args(["runcard", "verify", "--input", str(tmp_path / "missing.json")])) == 1

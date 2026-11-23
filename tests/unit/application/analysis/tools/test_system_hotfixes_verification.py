@@ -82,10 +82,25 @@ async def test_db_health_safe_get_engine():
     agent.shutdown_event.is_set.side_effect = [False, True]
     agent.shutdown_event.wait = AsyncMock()
 
-    mock_engine = MagicMock()
-    mock_conn = AsyncMock()
-    mock_engine.connect.return_value.__aenter__.return_value = mock_conn
+    executed_sql: list[str] = []
 
-    with patch("monika.infrastructure.database.db.get_engine", return_value=mock_engine):
+    class _RecordingConn:
+        async def execute(self, stmt):
+            executed_sql.append(str(stmt))
+
+    class _ConnCtx:
+        async def __aenter__(self):
+            return _RecordingConn()
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class _RecordingEngine:
+        def connect(self):
+            return _ConnCtx()
+
+    with patch("monika.infrastructure.database.db.get_engine", return_value=_RecordingEngine()):
         await run_db_health_check(agent)
-        mock_conn.execute.assert_awaited_once()
+
+    assert len(executed_sql) == 1
+    assert "SELECT 1" in executed_sql[0]

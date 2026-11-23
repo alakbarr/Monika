@@ -4,31 +4,22 @@
 #              anchored verifier prompts, and cot_precompute task roles.
 # ==============================================================================
 
-from datetime import datetime, timezone
-import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
+from monika.application.analysis.prefetch.macro_preprocessor import (
+    MacroPreprocessor,
+    clear_macro_cache,
+)
 from monika.application.analysis.prefetch.news_digest.macro_context import (
-    MacroContextMixin,
     invalidate_global_macro_context_cache,
 )
 from monika.application.analysis.prefetch.news_digest.processor import (
     NewsDigestProcessor,
 )
-from monika.application.analysis.prefetch.news_digest.classification import (
-    NewsClassificationMixin,
-)
-from monika.application.analysis.prefetch.news_digest.verification import (
-    NewsClassificationVerificationMixin,
-)
-from monika.application.analysis.prefetch.news_digest.generation import (
-    NewsDigestGenerationMixin,
-)
-from monika.application.analysis.prefetch.macro_preprocessor import (
-    MacroPreprocessor,
-)
-from monika.infrastructure.database.models import NewsItem
+from monika.infrastructure.database.models import EconomicCalendar, NewsItem
 from tests.conftest import create_mock_async_session
 
 
@@ -36,8 +27,10 @@ from tests.conftest import create_mock_async_session
 def clean_macro_singleton_cache():
     """Ensure each test runs with a clean singleton macro context cache."""
     invalidate_global_macro_context_cache()
+    clear_macro_cache()
     yield
     invalidate_global_macro_context_cache()
+    clear_macro_cache()
 
 
 def test_macro_context_cache_shared_singleton_across_instances():
@@ -130,7 +123,7 @@ ITEM_CONTENT
 
 
 @pytest.mark.asyncio
-async def test_news_classification_verifier_has_anchored_system_prompt_and_role():
+async def test_news_classification_verifier_has_anchored_system_prompt_and_role(db_session):
     """Verify second-pass breaking news verifier provides static anchored system prompt and task_role."""
     settings = {"news_classification": {}}
     processor = NewsDigestProcessor(settings)
@@ -139,6 +132,7 @@ async def test_news_classification_verifier_has_anchored_system_prompt_and_role(
         return_value=[
             {
                 "index": 1,
+                "news_id": 101,
                 "impact": "BREAKING",
                 "confidence": 0.95,
                 "surprise_magnitude": "large",
@@ -152,39 +146,33 @@ async def test_news_classification_verifier_has_anchored_system_prompt_and_role(
     processor._classification_verifier.classify_json = AsyncMock(return_value=[{"index": 1, "verdict": "CONFIRM"}])
     processor._classification_verifier.model = "gemini-3.5-flash-lite"
 
-    session = create_mock_async_session()
     now_utc = datetime.now(timezone.utc)
-
-    breaking_item = NewsItem(
-        id=101,
-        title="US CPI YoY Actual 3.4% vs 3.1% Forecast",
-        summary="Inflation prints hotter than expected across core categories.",
-        impact=None,
-        fetched_at=now_utc,
+    db_session.add_all(
+        [
+            NewsItem(
+                id=101,
+                source="reuters",
+                url="https://example.com/news/101",
+                title="US CPI YoY Actual 3.4% vs 3.1% Forecast",
+                summary="Inflation prints hotter than expected across core categories.",
+                currency_tags="USD",
+                impact=None,
+                fetched_at=now_utc,
+            ),
+            EconomicCalendar(
+                currency="USD",
+                impact="HIGH",
+                event_name="US CPI YoY",
+                event_time=now_utc - timedelta(minutes=30),
+                actual="3.4%",
+                forecast="3.1%",
+                surprise_score=25.0,
+            ),
+        ]
     )
+    await db_session.commit()
 
-    def mock_execute_side_effect(*args, **kwargs):
-        query_str = str(args[0])
-        m_res = MagicMock()
-        if "news_item" in query_str.lower() and "count" not in query_str.lower():
-            m_res.scalars().all.return_value = [breaking_item]
-            m_res.scalar_one_or_none.return_value = None
-        else:
-            m_res.scalars().all.return_value = []
-            m_res.scalar_one_or_none.return_value = None
-        return m_res
-
-    session.execute = AsyncMock(side_effect=mock_execute_side_effect)
-
-    with (
-        patch.object(processor, "_build_5day_macro_context", AsyncMock(return_value="MACRO_CONTEXT")),
-        patch.object(processor, "_get_calendar_impact_priors", AsyncMock(return_value={1: "HIGH"})),
-        patch.object(processor, "_is_duplicate_breaking_event", AsyncMock(return_value=False)),
-        patch.object(processor, "_cross_check_breaking_against_calendar", AsyncMock(return_value=True)),
-        patch.object(processor, "_cross_check_breaking_surprise_magnitude", AsyncMock(return_value=(True, "ok"))),
-        patch.object(processor, "_verify_high_medium_boundary", AsyncMock()),
-    ):
-        await processor._classify_unscored_news_locked(session, hours_back=1)
+    await processor.classify_unscored_news(db_session, hours_back=1)
 
     assert processor._classification_verifier.classify_json.called
     call_kwargs = processor._classification_verifier.classify_json.call_args.kwargs
@@ -195,30 +183,45 @@ async def test_news_classification_verifier_has_anchored_system_prompt_and_role(
 
 
 @pytest.mark.asyncio
-async def test_news_classification_escalation_has_anchored_system_prompt_and_role():
+async def test_news_classification_escalation_has_anchored_system_prompt_and_role(db_session):
     """Verify classification escalation passes anchored system prompt and task_role."""
     settings = {"news_classification": {}}
     processor = NewsDigestProcessor(settings)
+    processor._classifier = MagicMock()
+    processor._classifier.classify_json = AsyncMock(
+        return_value=[
+            {
+                "index": 1,
+                "news_id": 201,
+                "impact": "MEDIUM",
+                "confidence": 0.5,
+                "surprise_magnitude": "none",
+                "currencies": ["EUR"],
+                "sentiments": [],
+            }
+        ]
+    )
     processor._classification_escalation = MagicMock()
     processor._classification_escalation.classify_json = AsyncMock(
         return_value=[{"index": 1, "news_id": 201, "impact": "HIGH", "confidence": 0.85}]
     )
     processor._classification_escalation.model = "gemini-3.5-flash-lite"
 
-    session = create_mock_async_session()
-    now_utc = datetime(2026, 10, 28, 12, 0, tzinfo=timezone.utc)
-    cand_item = NewsItem(
-        id=201,
-        title="ECB Signals Emergency Facility Liquidity Boost",
-        summary="Policy makers prepare support measures.",
-        impact="MEDIUM",
-        fetched_at=now_utc,
+    now_utc = datetime.now(timezone.utc)
+    db_session.add(
+        NewsItem(
+            id=201,
+            source="reuters",
+            url="https://example.com/news/201",
+            title="ECB Signals Emergency Facility Liquidity Boost",
+            summary="Policy makers prepare support measures.",
+            impact=None,
+            fetched_at=now_utc,
+        )
     )
+    await db_session.commit()
 
-    candidates = [({"impact": "MEDIUM", "confidence": 0.5}, cand_item)]
-
-    with patch.object(processor, "_build_5day_macro_context", AsyncMock(return_value="MACRO_5D_CONTEXT")):
-        result = await processor._reverify_candidates(session, candidates, now_utc)
+    await processor.classify_unscored_news(db_session, hours_back=1)
 
     assert processor._classification_escalation.classify_json.called
     call_kwargs = processor._classification_escalation.classify_json.call_args.kwargs
@@ -294,11 +297,8 @@ async def test_cot_precompute_has_anchored_system_prompt_and_role_and_sorted_jso
         "AUDUSD": {"signal": "neutral", "net": 1000},
     }
 
-    with (
-        patch("monika.application.analysis.prefetch.macro_preprocessor._check_cache", return_value=None),
-        patch("monika.application.analysis.prefetch.macro_preprocessor._set_cache"),
-    ):
-        narrative = await preprocessor._synthesize_cot_narrative(cot_signals)
+    clear_macro_cache()
+    narrative = await preprocessor._synthesize_cot_narrative(cot_signals)
 
     assert narrative == "Positioning is heavily long USD."
     assert preprocessor.client.generate_content.called

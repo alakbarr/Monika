@@ -114,10 +114,8 @@ class TestChronicleCurator:
         )
 
         curator._client = MagicMock()
-        with (
-            patch("monika.core.primitives.clock.now", return_value=monday),
-            patch.object(curator, "_run_llm_synthesis", AsyncMock(return_value=mock_llm_output)),
-        ):
+        curator._client.generate = AsyncMock(return_value=mock_llm_output.model_dump_json())
+        with patch("monika.core.primitives.clock.now", return_value=monday):
             result = await curator.consolidate_matured_tactical_events(mock_session, force=False)
 
             assert result["status"] == "success"
@@ -180,10 +178,8 @@ class TestChronicleCurator:
         )
 
         curator._client = MagicMock()
-        with (
-            patch("monika.core.primitives.clock.now", return_value=monday),
-            patch.object(curator, "_run_llm_synthesis", AsyncMock(return_value=mock_llm_output)),
-        ):
+        curator._client.generate = AsyncMock(return_value=mock_llm_output.model_dump_json())
+        with patch("monika.core.primitives.clock.now", return_value=monday):
             result = await curator.consolidate_matured_tactical_events(mock_session, force=False)
 
             assert result["status"] == "success"

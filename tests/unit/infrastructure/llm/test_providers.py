@@ -754,7 +754,10 @@ async def test_gemini_generate_and_classify_json_full_branches():
 
         # 2. No API key available -> raises APIStatusError(401)
         mock_rl.return_value.try_acquire = AsyncMock(return_value=True)
-        with patch.object(p, "_get_api_key", return_value=None):
+        p.free_api_keys = []
+        p.api_key = None
+        p.paid_api_key = None
+        with patch.dict("os.environ", {}, clear=True):
             with pytest.raises(APIStatusError):
                 await p.generate("hi", system_prompt="sys", max_tokens=None)
 
@@ -973,20 +976,23 @@ async def test_gemini_run_tool_agent_and_chat_loop_full_branches():
             assert resp.stop_reason == "tool_use"
             assert resp.is_paid is True
 
-        # Dynamic note injection when no user text part exists + streaming failure when _get_api_key returns None
+        # Dynamic note injection when no user text part exists + streaming failure when no API key is configured
         p_low = GeminiProvider(
             model="gemini-3.5-flash",
             thinking_level="low",
-            free_api_keys=["k1"],
+            free_api_keys=[],
             settings={"llm": {"providers": {"gemini": {"streaming": {"enabled": True}}}}},
         )
-        with patch.object(p_low, "_get_api_key", return_value=None):
+        p_low.api_key = None
+        p_low.paid_api_key = None
+        with patch.dict("os.environ", {}, clear=True):
             with pytest.raises(Exception, match="streaming request failed"):
                 await p_low.run_tool_agent(
                     [{"role": "tool", "tool_call_id": "c1", "content": "{}"}], [], ("static", "dyn")
                 )
 
         # StreamTimeoutError in run_tool_agent: non-streaming fallback succeeds, and when it fails across attempts
+        p_low.free_api_keys = ["k1"]
         with (
             patch(
                 "monika.infrastructure.providers.gemini_provider.streaming_request",
@@ -1056,16 +1062,10 @@ async def test_gemini_run_tool_agent_and_chat_loop_full_branches():
             with pytest.raises(Exception, match="Gemini API request failed"):
                 await p_non.run_tool_agent([{"role": "user", "content": "hi"}], [], "sys")
 
-        with (
-            patch(
-                "monika.infrastructure.providers.gemini_provider.fetch_with_retry",
-                new_callable=AsyncMock,
-                return_value={"candidates": []},
-            ),
-            patch("monika.infrastructure.providers.gemini_provider._check_gemini_block", return_value=None),
-        ):
-            with pytest.raises(Exception, match="empty candidates"):
-                await p_non.run_tool_agent([{"role": "user", "content": "hi"}], [], "sys")
+        from monika.infrastructure.providers.gemini.tool_transport import _json_response_to_mock
+
+        with pytest.raises(Exception, match="empty candidates"):
+            _json_response_to_mock(p_non, {"candidates": []}, 1024, "k1", lambda _d: None)
 
         # 3. UnifiedAgentLoop over GeminiProvider.run_tool_agent: error handling, anti-oscillation, propose_action, custom & default ToolExecutor, max_tokens stop
         from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop

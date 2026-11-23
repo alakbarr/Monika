@@ -57,7 +57,12 @@ def test_outbox_mark_sent(engine):
     assert len(leased_after) == 0
 
 
-def test_outbox_lease_expiry_and_retry(engine):
+def test_outbox_lease_expiry_and_retry(engine, monkeypatch):
+    import monika.application.scheduler.cron_outbox as outbox_mod
+
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(outbox_mod.time, "time", lambda: now[0])
+
     del_id = engine.enqueue_outbox_delivery(
         job_id="job_fail",
         channel="telegram",
@@ -68,7 +73,7 @@ def test_outbox_lease_expiry_and_retry(engine):
     leased = engine.acquire_outbox_lease(batch_size=1, lease_seconds=0.1)
     assert len(leased) == 1
 
-    time.sleep(0.2)
+    now[0] += 1.0
 
     # Since lease expired, acquiring lease picks it up again
     reacquired = engine.acquire_outbox_lease(batch_size=1, lease_seconds=60.0)

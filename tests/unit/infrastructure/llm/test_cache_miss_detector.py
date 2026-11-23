@@ -31,11 +31,16 @@ def test_cache_miss_model_changed():
     assert report.prev_cached_tokens == 2000
 
 
-def test_cache_miss_ttl_expired():
-    # Cache TTL = 100ms for testing
+def test_cache_miss_ttl_expired(monkeypatch):
+    import monika.infrastructure.llm.cache_miss_detector as cmd_mod
+
+    now = [100.0]
+    monkeypatch.setattr(cmd_mod.time, "monotonic", lambda: now[0])
+
+    # Cache TTL = 50ms for testing
     detector = CacheMissDetector(cache_ttl_ms=50.0)
     detector.check(cached_tokens=2000, model="claude-3-7-sonnet", input_tokens=2500)
-    time.sleep(0.08)  # Wait > 50ms
+    now[0] += 0.2
     report = detector.check(cached_tokens=0, model="claude-3-7-sonnet", input_tokens=2500)
     assert report.missed is True
     assert report.reason == "ttl_expired"

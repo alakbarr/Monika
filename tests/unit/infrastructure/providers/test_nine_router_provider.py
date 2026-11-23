@@ -166,9 +166,9 @@ async def test_nine_router_generate_mocked(mock_settings):
     mock_resp.choices = [mock_choice]
     mock_resp.usage = mock.MagicMock(prompt_tokens=10, completion_tokens=20, total_tokens=30)
 
-    with mock.patch.object(provider, "_call_chat_completions_with_recovery", mock.AsyncMock(return_value=mock_resp)):
-        result = await provider.generate("Halo!", system="Kamu adalah AI trading.")
-        assert result == "Halo dari 9Router AI!"
+    provider.client.chat.completions.create = mock.AsyncMock(return_value=mock_resp)
+    result = await provider.generate("Halo!", system="Kamu adalah AI trading.")
+    assert result == "Halo dari 9Router AI!"
 
 
 @pytest.mark.asyncio
@@ -186,11 +186,11 @@ async def test_nine_router_classify_json_mocked(mock_settings):
 
     schema = {"type": "object", "properties": {"signal": {"type": "string"}, "confidence": {"type": "number"}}}
 
-    with mock.patch.object(provider, "_call_chat_completions_with_recovery", mock.AsyncMock(return_value=mock_resp)):
-        res = await provider.classify_json("Analisis EURUSD", schema=schema)
-        assert isinstance(res, dict)
-        assert res.get("signal") == "BUY"
-        assert res.get("confidence") == 0.88
+    provider.client.chat.completions.create = mock.AsyncMock(return_value=mock_resp)
+    res = await provider.classify_json("Analisis EURUSD", schema=schema)
+    assert isinstance(res, dict)
+    assert res.get("signal") == "BUY"
+    assert res.get("confidence") == 0.88
 
 
 @pytest.mark.asyncio
@@ -282,7 +282,8 @@ async def test_startup_checker_ninerouter_ping_finds_model(mock_settings):
             "monika.infrastructure.providers.nine_router_provider.NineRouterProvider.ensure_running", return_value=True
         ),
         mock.patch(
-            "monika.infrastructure.providers.llm_factory.LLMFactory._create_client_instance", return_value=mock_client
+            "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+            return_value=mock_client,
         ),
         mock.patch("monika.application.agent.startup_checks.logger.warning") as mock_warn,
     ):

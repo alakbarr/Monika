@@ -83,17 +83,35 @@ class TestPostReleaseAnalyzer:
 
     @pytest.mark.asyncio
     async def test_check_releases_no_events(self):
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import patch
 
-        mock_session = create_mock_async_session()
-        mock_res = MagicMock()
-        mock_res.scalars.return_value.all.return_value = []
-        mock_session.execute.return_value = mock_res
+        executed_queries: list[str] = []
 
-        with patch("monika.infrastructure.database.db.get_session") as mock_get_sess:
-            mock_get_sess.return_value.__aenter__.return_value = mock_session
+        class _EmptyResult:
+            def scalars(self):
+                return self
+
+            def all(self):
+                return []
+
+        class _RecordingSession:
+            async def execute(self, stmt):
+                executed_queries.append(str(stmt))
+                return _EmptyResult()
+
+        class _SessionCtx:
+            async def __aenter__(self):
+                return _RecordingSession()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        with patch("monika.infrastructure.database.db.get_session", return_value=_SessionCtx()):
             await self.analyzer._check_releases()
-            mock_session.execute.assert_called_once()
+
+        assert len(executed_queries) == 1
+        assert len(self.analyzer._processed_events) == 0
+        assert len(self.analyzer._background_tasks) == 0
 
     @pytest.mark.asyncio
     async def test_check_releases_with_handled_events(self):

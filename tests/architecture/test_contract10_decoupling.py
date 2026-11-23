@@ -60,4 +60,5 @@ def test_governance_and_skills_import_cleanly_without_infrastructure() -> None:
         "infra = [m for m in sys.modules if m == 'monika.infrastructure' or m.startswith('monika.infrastructure.')]\n"
         "assert infra == [], f'Infrastructure leaked into governance/skills: {infra}'\n"
     )
-    subprocess.run([sys.executable, "-c", probe], check=True)
+    res = subprocess.run([sys.executable, "-c", probe], check=True)
+    assert res.returncode == 0

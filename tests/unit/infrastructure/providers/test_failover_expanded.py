@@ -128,9 +128,12 @@ def test_extract_retry_after_headers_and_strings():
     assert extract_retry_after(Exception("Generic server error 500")) is None
 
 
-def test_endpoint_blackhole_lifecycle():
+def test_endpoint_blackhole_lifecycle(monkeypatch):
+    import monika.infrastructure.providers.circuit_breaker as cb_mod
     from monika.infrastructure.providers.llm_factory import EndpointBlackhole
-    import time
+
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(cb_mod.time, "time", lambda: now[0])
 
     EndpointBlackhole.reset()
     assert not EndpointBlackhole.is_blackholed("ollama-local")
@@ -139,6 +142,6 @@ def test_endpoint_blackhole_lifecycle():
     EndpointBlackhole.blackhole_endpoint("ollama-local", ttl_seconds=1.0)
     assert EndpointBlackhole.is_blackholed("ollama-local")
 
-    # Sleep past TTL
-    time.sleep(1.05)
+    # Advance clock past TTL
+    now[0] += 1.05
     assert not EndpointBlackhole.is_blackholed("ollama-local")

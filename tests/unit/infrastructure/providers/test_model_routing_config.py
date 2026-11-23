@@ -106,7 +106,10 @@ async def test_fallback_client_wrapper_per_model_timeout():
             return client_hang
         return client_fast
 
-    with patch.object(factory, "_create_client_instance", side_effect=mock_create_instance):
+    with patch(
+        "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+        side_effect=lambda **kw: mock_create_instance(kw["model_name"], kw["role_config"], slot_name=None),
+    ):
         # Pass small _per_model_timeout for test speed
         result = await wrapper.run_agent(
             session=MagicMock(), system_prompt="sys", user_message="user", tools=[], _per_model_timeout=0.1
@@ -220,7 +223,10 @@ async def test_future_model_run_agent_reasoning_timeout_protection():
 
     client_future.run_agent = AsyncMock(side_effect=_mock_run_agent)
 
-    with patch.object(factory, "_create_client_instance", return_value=client_future):
+    with patch(
+        "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+        return_value=client_future,
+    ):
         with patch("asyncio.wait_for", wraps=asyncio.wait_for) as mock_wait_for:
             result = await wrapper.run_agent(
                 session=MagicMock(),

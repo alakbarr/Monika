@@ -1,10 +1,22 @@
-import pytest
-from unittest.mock import MagicMock, AsyncMock, patch
 import asyncio
 from datetime import datetime, timezone
-from monika.application.main import run_startup_checks, TradingAgent, _run_with_restart
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from monika.application.main import TradingAgent, _run_with_restart, run_startup_checks
 from tests.conftest import create_mock_async_session
-import sys
+
+
+class _StubCycleScheduler:
+    """Minimal CycleScheduler stub tracking forced run_once invocations."""
+
+    def __init__(self) -> None:
+        self.run_once_calls: list[bool] = []
+
+    async def run_once(self, forced: bool = False) -> dict:
+        self.run_once_calls.append(forced)
+        return {"status": "ok"}
 
 
 class TestMain:
@@ -201,8 +213,13 @@ class TestMain:
         agent.edge_strategy_runner = MagicMock()
         agent.edge_strategy_runner.start = AsyncMock(side_effect=block_until_shutdown)
 
+        close_db_calls: list[bool] = []
+
+        async def _stub_close_db() -> None:
+            close_db_calls.append(True)
+
         with (
-            patch("monika.application.orchestrator.lifecycle.close_db", new_callable=AsyncMock) as mock_close_db,
+            patch("monika.application.orchestrator.lifecycle.close_db", side_effect=_stub_close_db),
             patch("monika.infrastructure.database.db.get_session") as mock_get_session,
         ):
             mock_session = create_mock_async_session()
@@ -212,7 +229,7 @@ class TestMain:
             await agent.start()
 
             # Ensure shutdown was called
-            mock_close_db.assert_called_once()
+            assert len(close_db_calls) == 1
             assert agent.shutdown_event.is_set()
 
     @pytest.mark.asyncio
@@ -278,8 +295,13 @@ class TestMain:
 
         asyncio.create_task(trigger_shutdown())
 
+        close_db_calls: list[bool] = []
+
+        async def _stub_close_db() -> None:
+            close_db_calls.append(True)
+
         with (
-            patch("monika.application.orchestrator.lifecycle.close_db", new_callable=AsyncMock) as mock_close_db,
+            patch("monika.application.orchestrator.lifecycle.close_db", side_effect=_stub_close_db),
             patch("monika.infrastructure.database.db.get_session") as mock_get_session,
         ):
             mock_session = create_mock_async_session()
@@ -289,7 +311,7 @@ class TestMain:
             # Must complete within 2 seconds without hanging
             await asyncio.wait_for(agent.start(), timeout=30.0)
 
-            mock_close_db.assert_called_once()
+            assert len(close_db_calls) == 1
             assert agent.shutdown_event.is_set()
             assert agent._tg_task.done()
 
@@ -320,7 +342,6 @@ class TestMain:
     @pytest.mark.asyncio
     async def test_post_restart_recovery_at_0300_no_false_cycle(self):
         from monika.infrastructure.database.models import CyclePerformance, FundamentalBrief
-        from datetime import datetime, timezone, timedelta
 
         agent = TradingAgent(
             {
@@ -338,8 +359,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
-        agent.cycle_scheduler = MagicMock()
-        agent.cycle_scheduler.run_once = AsyncMock()
+        scheduler = _StubCycleScheduler()
+        agent.cycle_scheduler = scheduler
 
         # Local time: 03:00 WIB on 2026-09-04 -> UTC 2026-09-03 20:00:00
         simulated_now = datetime(2026, 9, 3, 20, 0, 0, tzinfo=timezone.utc)
@@ -363,12 +384,11 @@ class TestMain:
                 await agent._post_restart_recovery()
             await asyncio.sleep(0.01)
 
-        agent.cycle_scheduler.run_once.assert_not_called()
+        assert scheduler.run_once_calls == []
 
     @pytest.mark.asyncio
     async def test_post_restart_recovery_at_0300_missed_2000_cycle(self):
         from monika.infrastructure.database.models import CyclePerformance, FundamentalBrief
-        from datetime import datetime, timezone, timedelta
 
         agent = TradingAgent(
             {
@@ -386,8 +406,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
-        agent.cycle_scheduler = MagicMock()
-        agent.cycle_scheduler.run_once = AsyncMock()
+        scheduler = _StubCycleScheduler()
+        agent.cycle_scheduler = scheduler
 
         # Local time: 03:00 WIB on 2026-09-04 -> UTC 2026-09-03 20:00:00
         simulated_now = datetime(2026, 9, 3, 20, 0, 0, tzinfo=timezone.utc)
@@ -411,12 +431,11 @@ class TestMain:
                 await agent._post_restart_recovery()
             await asyncio.sleep(0.01)
 
-        agent.cycle_scheduler.run_once.assert_called_once_with(forced=True)
+        assert scheduler.run_once_calls == [True]
 
     @pytest.mark.asyncio
     async def test_post_restart_recovery_at_0715_missed_0700_cycle(self):
         from monika.infrastructure.database.models import CyclePerformance, FundamentalBrief
-        from datetime import datetime, timezone, timedelta
 
         agent = TradingAgent(
             {
@@ -434,8 +453,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
-        agent.cycle_scheduler = MagicMock()
-        agent.cycle_scheduler.run_once = AsyncMock()
+        scheduler = _StubCycleScheduler()
+        agent.cycle_scheduler = scheduler
 
         # Local time: 07:15 WIB on 2026-09-04 -> UTC 2026-09-04 00:15:00
         simulated_now = datetime(2026, 9, 4, 0, 15, 0, tzinfo=timezone.utc)
@@ -459,12 +478,11 @@ class TestMain:
                 await agent._post_restart_recovery()
             await asyncio.sleep(0.01)
 
-        agent.cycle_scheduler.run_once.assert_called_once_with(forced=True)
+        assert scheduler.run_once_calls == [True]
 
     @pytest.mark.asyncio
     async def test_post_restart_recovery_at_0645_upcoming_0700_cycle(self):
         from monika.infrastructure.database.models import CyclePerformance, FundamentalBrief
-        from datetime import datetime, timezone, timedelta
 
         agent = TradingAgent(
             {
@@ -482,8 +500,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
-        agent.cycle_scheduler = MagicMock()
-        agent.cycle_scheduler.run_once = AsyncMock()
+        scheduler = _StubCycleScheduler()
+        agent.cycle_scheduler = scheduler
 
         # Local time: 06:45 WIB on 2026-09-04 -> UTC 2026-09-03 23:45:00
         simulated_now = datetime(2026, 9, 3, 23, 45, 0, tzinfo=timezone.utc)
@@ -508,13 +526,12 @@ class TestMain:
             await asyncio.sleep(0.01)
 
         # At 06:45 WIB, 07:00 WIB is 15 minutes away, previous 20:00 target was covered, no false recovery
-        agent.cycle_scheduler.run_once.assert_not_called()
+        assert scheduler.run_once_calls == []
 
     @pytest.mark.asyncio
     async def test_post_restart_recovery_missing_brief_with_last_cycle(self):
         """Verify recovery is triggered without TypeError when last_cycle exists but brief is None."""
         from monika.infrastructure.database.models import CyclePerformance
-        from datetime import datetime, timezone
 
         agent = TradingAgent(
             {
@@ -532,8 +549,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
-        agent.cycle_scheduler = MagicMock()
-        agent.cycle_scheduler.run_once = AsyncMock()
+        scheduler = _StubCycleScheduler()
+        agent.cycle_scheduler = scheduler
 
         # Local time: 03:00 WIB -> UTC 20:00
         simulated_now = datetime(2026, 9, 3, 20, 0, 0, tzinfo=timezone.utc)
@@ -553,13 +570,12 @@ class TestMain:
             await asyncio.sleep(0.01)
 
         # Must dispatch recovery because brief is missing, without TypeError crash!
-        agent.cycle_scheduler.run_once.assert_called_once_with(forced=True)
+        assert scheduler.run_once_calls == [True]
 
     @pytest.mark.asyncio
     async def test_post_restart_recovery_brief_null_generated_at(self):
         """Verify recovery is triggered when brief exists but has null generated_at."""
         from monika.infrastructure.database.models import CyclePerformance, FundamentalBrief
-        from datetime import datetime, timezone
 
         agent = TradingAgent(
             {
@@ -577,8 +593,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
-        agent.cycle_scheduler = MagicMock()
-        agent.cycle_scheduler.run_once = AsyncMock()
+        scheduler = _StubCycleScheduler()
+        agent.cycle_scheduler = scheduler
 
         simulated_now = datetime(2026, 9, 3, 20, 0, 0, tzinfo=timezone.utc)
         last_cycle = CyclePerformance(cycle_at=datetime(2026, 9, 3, 13, 2, 0, tzinfo=timezone.utc))
@@ -596,7 +612,7 @@ class TestMain:
                 await agent._post_restart_recovery()
             await asyncio.sleep(0.01)
 
-        agent.cycle_scheduler.run_once.assert_called_once_with(forced=True)
+        assert scheduler.run_once_calls == [True]
 
     @pytest.mark.asyncio
     async def test_register_signals_sighup_reload(self):

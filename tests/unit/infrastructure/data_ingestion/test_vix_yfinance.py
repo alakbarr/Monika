@@ -1,224 +1,311 @@
-from tests.conftest import create_mock_async_session
-# ==============================================================================
-# File: tests/data_sources/test_vix_yfinance.py
-# ==============================================================================
-
-import pytest
-import pandas as pd
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pandas as pd
+import pytest
+
 from monika.infrastructure.data_ingestion.sources.vix_yfinance import VIXFetcher
 from monika.infrastructure.database.models import VIXData
+from tests.conftest import create_mock_async_session
+
+
+def _make_tracking_session(existing_dates=None, scalar_one=None):
+    session = create_mock_async_session()
+    added: list[VIXData] = []
+    session.add = MagicMock(side_effect=added.append)
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = list(existing_dates or [])
+    mock_result.scalar_one_or_none.return_value = scalar_one
+    session.execute = AsyncMock(return_value=mock_result)
+    return session, added
 
 
 class TestVIXFetcher:
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_yahoo_direct")
-    async def test_fetch_tier1_success(self, mock_tier1):
+    async def test_fetch_tier1_success(self):
         """Tier 1 Yahoo Direct succeeds, saves data, no further tiers invoked."""
-        df = pd.DataFrame({"Close": [15.5]}, index=[pd.Timestamp("2024-01-01", tz="UTC")])
-        mock_tier1.return_value = df
+        session, added = _make_tracking_session()
+        called_urls: list[str] = []
+        yahoo_payload = {
+            "chart": {"result": [{"timestamp": [1704067200], "indicators": {"quote": [{"close": [15.5]}]}}]}
+        }
 
-        fetcher = VIXFetcher(AsyncMock())
-        fetcher._save = AsyncMock(return_value=1)
-        fetcher._fetch_cboe_cdn = AsyncMock()
-        fetcher._fetch_fred = AsyncMock()
-        fetcher._fetch_yfinance = AsyncMock()
+        async def _fake_fetch(url, **kwargs):
+            called_urls.append(url)
+            if "yahoo" in url:
+                return yahoo_payload
+            return None
 
-        res = await fetcher.fetch()
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry", side_effect=_fake_fetch
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download") as mock_yf,
+        ):
+            res = await fetcher.fetch()
 
         assert res == 1
-        mock_tier1.assert_awaited_once_with("10d")
-        fetcher._save.assert_awaited_once_with(df)
-        fetcher._fetch_cboe_cdn.assert_not_called()
-        fetcher._fetch_fred.assert_not_called()
-        fetcher._fetch_yfinance.assert_not_called()
+        assert len(added) == 1
+        assert isinstance(added[0], VIXData)
+        assert added[0].close == 15.5
+        assert added[0].date == datetime(2024, 1, 1, tzinfo=timezone.utc)
+        assert len(called_urls) == 1
+        assert "yahoo" in called_urls[0]
+        assert mock_yf.call_count == 0
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_yahoo_direct")
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_cboe_cdn")
-    async def test_fetch_tier2_cboe_fallback(self, mock_cboe, mock_yahoo):
+    async def test_fetch_tier2_cboe_fallback(self):
         """Tier 1 fails, Tier 2 CBOE succeeds."""
-        mock_yahoo.return_value = None
-        df_cboe = pd.DataFrame({"Close": [16.2]}, index=[pd.Timestamp("2024-01-01", tz="UTC")])
-        mock_cboe.return_value = df_cboe
+        session, added = _make_tracking_session()
+        called_urls: list[str] = []
+        cboe_csv = "DATE,OPEN,HIGH,LOW,CLOSE\n01/01/2024,16.0,16.5,15.8,16.2\n"
 
-        fetcher = VIXFetcher(AsyncMock())
-        fetcher._save = AsyncMock(return_value=1)
-        fetcher._fetch_fred = AsyncMock()
-        fetcher._fetch_yfinance = AsyncMock()
+        async def _fake_fetch(url, **kwargs):
+            called_urls.append(url)
+            if "cboe" in url:
+                return cboe_csv
+            return None
 
-        res = await fetcher.fetch(period="5d")
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry", side_effect=_fake_fetch
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download") as mock_yf,
+        ):
+            res = await fetcher.fetch(period="5d")
 
         assert res == 1
-        mock_yahoo.assert_awaited_once_with("5d")
-        mock_cboe.assert_awaited_once_with("5d")
-        fetcher._save.assert_awaited_once_with(df_cboe)
-        fetcher._fetch_fred.assert_not_called()
-        fetcher._fetch_yfinance.assert_not_called()
+        assert len(added) == 1
+        assert added[0].close == 16.2
+        assert any("cboe" in u for u in called_urls)
+        assert not any("stlouisfed" in u for u in called_urls)
+        assert mock_yf.call_count == 0
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_yahoo_direct")
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_cboe_cdn")
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_fred")
-    async def test_fetch_tier3_fred_fallback(self, mock_fred, mock_cboe, mock_yahoo):
+    async def test_fetch_tier3_fred_fallback(self):
         """Tier 1 & Tier 2 fail, Tier 3 FRED succeeds when fred_api_key is present."""
-        mock_yahoo.return_value = None
-        mock_cboe.return_value = None
-        df_fred = pd.DataFrame({"Close": [14.8]}, index=[pd.Timestamp("2024-01-01", tz="UTC")])
-        mock_fred.return_value = df_fred
+        session, added = _make_tracking_session()
+        called_urls: list[str] = []
+        fred_payload = {"observations": [{"date": "2024-01-01", "value": "14.8"}]}
 
-        fetcher = VIXFetcher(AsyncMock(), fred_api_key="mock_key")
-        fetcher._save = AsyncMock(return_value=1)
-        fetcher._fetch_yfinance = AsyncMock()
+        async def _fake_fetch(url, **kwargs):
+            called_urls.append(url)
+            if "stlouisfed" in url:
+                return fred_payload
+            return None
 
-        res = await fetcher.fetch(period="5d")
+        fetcher = VIXFetcher(session, fred_api_key="mock_key")
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry", side_effect=_fake_fetch
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download") as mock_yf,
+        ):
+            res = await fetcher.fetch(period="5d")
 
         assert res == 1
-        mock_fred.assert_awaited_once_with("5d")
-        fetcher._save.assert_awaited_once_with(df_fred)
-        fetcher._fetch_yfinance.assert_not_called()
+        assert len(added) == 1
+        assert added[0].close == 14.8
+        assert any("stlouisfed" in u for u in called_urls)
+        assert mock_yf.call_count == 0
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_yahoo_direct")
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_cboe_cdn")
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_yfinance")
-    async def test_fetch_tier4_yfinance_fallback(self, mock_yf, mock_cboe, mock_yahoo):
+    async def test_fetch_tier4_yfinance_fallback(self):
         """Tiers 1-3 fail, Tier 4 yfinance succeeds."""
-        mock_yahoo.return_value = None
-        mock_cboe.return_value = None
+        session, added = _make_tracking_session()
         df_yf = pd.DataFrame({"Close": [15.0]}, index=[pd.Timestamp("2024-01-01", tz="UTC")])
-        mock_yf.return_value = df_yf
+        captured_calls = []
 
-        fetcher = VIXFetcher(AsyncMock(), fred_api_key="")
-        fetcher._save = AsyncMock(return_value=1)
+        def _fake_download(ticker, **kwargs):
+            captured_calls.append((ticker, kwargs))
+            return df_yf
 
-        res = await fetcher.fetch()
+        fetcher = VIXFetcher(session, fred_api_key="")
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", side_effect=_fake_download),
+        ):
+            res = await fetcher.fetch()
 
         assert res == 1
-        mock_yf.assert_awaited_once_with("10d")
-        fetcher._save.assert_awaited_once_with(df_yf)
+        assert len(added) == 1
+        assert added[0].close == 15.0
+        assert captured_calls == [("^VIX", {"period": "10d", "progress": False, "auto_adjust": True, "timeout": 8})]
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_yahoo_direct")
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_cboe_cdn")
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.VIXFetcher._fetch_yfinance")
-    async def test_fetch_all_tiers_failed(self, mock_yf, mock_cboe, mock_yahoo):
+    async def test_fetch_all_tiers_failed(self):
         """All tiers fail gracefully returning 0 without raising exceptions."""
-        mock_yahoo.return_value = None
-        mock_cboe.return_value = None
-        mock_yf.return_value = None
-
-        fetcher = VIXFetcher(AsyncMock(), fred_api_key="")
-        fetcher._save = AsyncMock()
-
-        res = await fetcher.fetch()
+        session, added = _make_tracking_session()
+        fetcher = VIXFetcher(session, fred_api_key="")
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=None),
+        ):
+            res = await fetcher.fetch()
 
         assert res == 0
-        fetcher._save.assert_not_called()
+        assert added == []
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry")
-    async def test_fetch_yahoo_direct_parsing(self, mock_http):
+    async def test_fetch_yahoo_direct_parsing(self):
         """Test parsing of direct Yahoo Finance chart v8 json payload."""
-        mock_http.return_value = {
+        session, added = _make_tracking_session()
+        payload = {
             "chart": {
                 "result": [{"timestamp": [1704067200, 1704153600], "indicators": {"quote": [{"close": [14.5, 15.2]}]}}]
             }
         }
-        fetcher = VIXFetcher(AsyncMock())
-        df = await fetcher._fetch_yahoo_direct("5d")
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=payload),
+            ),
+        ):
+            res = await fetcher.fetch("5d")
 
-        assert df is not None
-        assert len(df) == 2
-        assert "Close" in df.columns
-        assert df["Close"].iloc[0] == 14.5
-        assert df["Close"].iloc[1] == 15.2
+        assert res == 2
+        assert [r.close for r in added] == [14.5, 15.2]
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry")
-    async def test_fetch_cboe_cdn_parsing(self, mock_http):
+    async def test_fetch_cboe_cdn_parsing(self):
         """Test parsing of CBOE daily price CSV."""
-        mock_http.return_value = (
-            "DATE,OPEN,HIGH,LOW,CLOSE\n09/24/2026,15.83,16.57,15.34,15.67\n09/25/2026,15.61,15.94,14.68,14.87\n"
-        )
-        fetcher = VIXFetcher(AsyncMock())
-        df = await fetcher._fetch_cboe_cdn("5d")
+        session, added = _make_tracking_session()
+        cboe_csv = "DATE,OPEN,HIGH,LOW,CLOSE\n09/24/2026,15.83,16.57,15.34,15.67\n09/25/2026,15.61,15.94,14.68,14.87\n"
 
-        assert df is not None
-        assert len(df) == 2
-        assert "Close" in df.columns
-        assert df["Close"].iloc[-1] == 14.87
+        async def _fake_fetch(url, **kwargs):
+            return cboe_csv if "cboe" in url else None
+
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry", side_effect=_fake_fetch
+            ),
+        ):
+            res = await fetcher.fetch("5d")
+
+        assert res == 2
+        assert [r.close for r in added] == [15.67, 14.87]
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry")
-    async def test_fetch_fred_parsing(self, mock_http):
+    async def test_fetch_fred_parsing(self):
         """Test parsing of FRED VIXCLS series json."""
-        mock_http.return_value = {
+        session, added = _make_tracking_session()
+        fred_payload = {
             "observations": [
                 {"date": "2026-09-25", "value": "14.87"},
                 {"date": "2026-09-24", "value": "15.67"},
-                {"date": "2026-09-23", "value": "."},  # Holiday / missing
+                {"date": "2026-09-23", "value": "."},
             ]
         }
-        fetcher = VIXFetcher(AsyncMock(), fred_api_key="mock_key")
-        df = await fetcher._fetch_fred("5d")
 
-        assert df is not None
-        assert len(df) == 2
-        assert df["Close"].iloc[0] == 14.87
-        assert df["Close"].iloc[1] == 15.67
+        async def _fake_fetch(url, **kwargs):
+            return fred_payload if "stlouisfed" in url else None
+
+        fetcher = VIXFetcher(session, fred_api_key="mock_key")
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry", side_effect=_fake_fetch
+            ),
+        ):
+            res = await fetcher.fetch("5d")
+
+        assert res == 2
+        assert sorted(r.close for r in added) == [14.87, 15.67]
 
     @pytest.mark.asyncio
     async def test_save_new(self):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []
-        mock_session.execute = AsyncMock(return_value=mock_result)
-
+        session, added = _make_tracking_session()
         df = pd.DataFrame({"Close": [20.0]}, index=[pd.Timestamp("2024-01-01")])
 
-        fetcher = VIXFetcher(mock_session)
-        res = await fetcher._save(df)
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=df),
+        ):
+            res = await fetcher.fetch("5d")
 
         assert res == 1
-        mock_session.add.assert_called_once()
-        args, _ = mock_session.add.call_args
-        assert isinstance(args[0], VIXData)
-        assert args[0].close == 20.0
-        assert args[0].date == datetime(2024, 1, 1, tzinfo=timezone.utc)
-        mock_session.commit.assert_awaited_once()
+        assert len(added) == 1
+        assert isinstance(added[0], VIXData)
+        assert added[0].close == 20.0
+        assert added[0].date == datetime(2024, 1, 1, tzinfo=timezone.utc)
 
     @pytest.mark.asyncio
     async def test_save_existing(self):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [datetime(2024, 1, 1, tzinfo=timezone.utc)]
-        mock_session.execute = AsyncMock(return_value=mock_result)
-
+        session, added = _make_tracking_session(existing_dates=[datetime(2024, 1, 1, tzinfo=timezone.utc)])
         df = pd.DataFrame({"Close": [20.0]}, index=[pd.Timestamp("2024-01-01")])
 
-        fetcher = VIXFetcher(mock_session)
-        res = await fetcher._save(df)
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=df),
+        ):
+            res = await fetcher.fetch("5d")
 
         assert res == 0
-        mock_session.add.assert_not_called()
+        assert added == []
 
     @pytest.mark.asyncio
     async def test_get_latest(self):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_result = MagicMock()
-
         row = VIXData(date=datetime(2024, 1, 1, tzinfo=timezone.utc), close=18.5)
-        mock_result.scalar_one_or_none.return_value = row
-        mock_session.execute = AsyncMock(return_value=mock_result)
+        session, _ = _make_tracking_session(scalar_one=row)
 
-        fetcher = VIXFetcher(mock_session)
+        fetcher = VIXFetcher(session)
         res = await fetcher.get_latest()
 
         assert res["close"] == 18.5
@@ -226,101 +313,136 @@ class TestVIXFetcher:
 
     @pytest.mark.asyncio
     async def test_get_latest_none(self):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_session.execute = AsyncMock(return_value=mock_result)
+        session, _ = _make_tracking_session(scalar_one=None)
 
-        fetcher = VIXFetcher(mock_session)
+        fetcher = VIXFetcher(session)
         res = await fetcher.get_latest()
 
         assert res is None
 
-    def test_download(self):
-        with patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download") as mock_download:
-            mock_download.return_value = pd.DataFrame()
-            fetcher = VIXFetcher(AsyncMock())
-            fetcher._download("5d")
-            mock_download.assert_called_once_with("^VIX", period="5d", progress=False, auto_adjust=True, timeout=8)
+    @pytest.mark.asyncio
+    async def test_download_passes_expected_yfinance_arguments(self):
+        session, added = _make_tracking_session()
+        captured_calls = []
+
+        def _fake_download(ticker, **kwargs):
+            captured_calls.append((ticker, kwargs))
+            return pd.DataFrame()
+
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", side_effect=_fake_download),
+        ):
+            res = await fetcher.fetch("5d")
+
+        assert res == 0
+        assert added == []
+        assert captured_calls == [("^VIX", {"period": "5d", "progress": False, "auto_adjust": True, "timeout": 8})]
 
     @pytest.mark.asyncio
     async def test_save_existing_via_scalars(self):
         """Verify deduplication works with SQLAlchemy scalars().all() result."""
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-
-        mock_result = MagicMock()
         existing_dt = datetime(2024, 1, 1, tzinfo=timezone.utc)
-        mock_result.scalars.return_value.all.return_value = [existing_dt]
-        mock_session.execute = AsyncMock(return_value=mock_result)
-
+        session, added = _make_tracking_session(existing_dates=[existing_dt])
         df = pd.DataFrame({"Close": [20.0]}, index=[pd.Timestamp("2024-01-01")])
 
-        fetcher = VIXFetcher(mock_session)
-        res = await fetcher._save(df)
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=df),
+        ):
+            res = await fetcher.fetch("5d")
 
         assert res == 0
-        mock_session.add.assert_not_called()
+        assert added == []
 
     @pytest.mark.asyncio
     async def test_save_partial_existing(self):
         """Verify that existing dates are skipped while new dates are inserted."""
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-
-        mock_result = MagicMock()
         existing_dt = datetime(2024, 1, 1, tzinfo=timezone.utc)
-        mock_result.scalars.return_value.all.return_value = [existing_dt]
-        mock_session.execute = AsyncMock(return_value=mock_result)
-
+        session, added = _make_tracking_session(existing_dates=[existing_dt])
         df = pd.DataFrame({"Close": [20.0, 21.5]}, index=[pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02")])
 
-        fetcher = VIXFetcher(mock_session)
-        res = await fetcher._save(df)
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=df),
+        ):
+            res = await fetcher.fetch("5d")
 
         assert res == 1
-        mock_session.add.assert_called_once()
-        saved_record = mock_session.add.call_args[0][0]
-        assert saved_record.date == datetime(2024, 1, 2, tzinfo=timezone.utc)
-        assert saved_record.close == 21.5
+        assert len(added) == 1
+        assert added[0].date == datetime(2024, 1, 2, tzinfo=timezone.utc)
+        assert added[0].close == 21.5
 
     @pytest.mark.asyncio
     async def test_save_duplicate_in_dataframe(self):
         """Verify that duplicate rows within the same DataFrame are deduplicated."""
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []
-        mock_session.execute = AsyncMock(return_value=mock_result)
-
+        session, added = _make_tracking_session()
         df = pd.DataFrame({"Close": [20.0, 20.5]}, index=[pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-01")])
 
-        fetcher = VIXFetcher(mock_session)
-        res = await fetcher._save(df)
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=df),
+        ):
+            res = await fetcher.fetch("5d")
 
         assert res == 1
-        mock_session.add.assert_called_once()
+        assert len(added) == 1
+        assert added[0].close == 20.0
 
     @pytest.mark.asyncio
     async def test_save_commit_failure_returns_zero(self):
-        """Verify that when safe_commit fails, _save returns 0."""
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []
-        mock_session.execute = AsyncMock(return_value=mock_result)
-
+        """Verify that when safe_commit fails, fetch returns 0."""
+        session, _added = _make_tracking_session()
         df = pd.DataFrame({"Close": [20.0]}, index=[pd.Timestamp("2024-01-01")])
 
-        with patch("monika.infrastructure.database.safe_ops.safe_commit", new_callable=AsyncMock) as mock_safe_commit:
-            mock_safe_commit.return_value = False
-            fetcher = VIXFetcher(mock_session)
-            res = await fetcher._save(df)
+        fetcher = VIXFetcher(session)
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=df),
+            patch("monika.infrastructure.database.safe_ops.safe_commit", new=AsyncMock(return_value=False)),
+        ):
+            res = await fetcher.fetch("5d")
 
-            assert res == 0
+        assert res == 0
 
     @pytest.mark.asyncio
     async def test_rejects_non_positive_or_non_finite_vix_values(self):
@@ -333,7 +455,21 @@ class TestVIXFetcher:
         assert _extract_float(float("inf")) is None
         assert _extract_float(18.5) == 18.5
 
-        fetcher = VIXFetcher(create_mock_async_session())
-        assert await fetcher._save_single(datetime(2026, 1, 1, tzinfo=timezone.utc), 0.0) == 0
-        assert await fetcher._save_single(datetime(2026, 1, 1, tzinfo=timezone.utc), -1.0) == 0
-        assert await fetcher._save_single(datetime(2026, 1, 1, tzinfo=timezone.utc), float("inf")) == 0
+        for bad_val in (0.0, -1.0, float("inf")):
+            session, added = _make_tracking_session()
+            df_bad = pd.DataFrame({"Close": [bad_val]}, index=[pd.Timestamp("2026-01-01", tz="UTC")])
+            fetcher = VIXFetcher(session)
+            with (
+                patch(
+                    "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                    new=AsyncMock(return_value=None),
+                ),
+                patch(
+                    "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                    new=AsyncMock(return_value=None),
+                ),
+                patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=df_bad),
+            ):
+                res = await fetcher.fetch()
+            assert res == 0
+            assert added == []

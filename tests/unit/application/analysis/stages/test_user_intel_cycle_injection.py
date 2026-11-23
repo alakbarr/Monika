@@ -113,10 +113,22 @@ class TestUserIntelCycleInjection:
             generated_at=clock.now(),
         )
 
+        mock_mem_port = MagicMock()
+        mock_mem_port.log_activity = AsyncMock()
+
         with (
-            patch.object(stage, "_log", new=AsyncMock()),
-            patch.object(stage, "_run_macro_debate", new=AsyncMock(return_value={"ran": False})),
-            patch.object(stage, "_generate_deterministic_fallback_brief", new=AsyncMock(return_value=mock_brief)),
+            patch(
+                "monika.application.analysis.stages.fundamental_stage.get_memory_store_port",
+                return_value=mock_mem_port,
+            ),
+            patch(
+                "monika.application.analysis.stages.fundamental_debate.run_macro_debate",
+                new=AsyncMock(return_value={"ran": False}),
+            ),
+            patch(
+                "monika.application.analysis.stages.fundamental_fallback.generate_deterministic_fallback_brief",
+                new=AsyncMock(return_value=mock_brief),
+            ),
             patch("monika.application.analysis.memory.chronicle_writer.get_client_for_task", return_value=mock_client),
             patch("monika.application.analysis.memory.chronicle_writer.ChronicleWriter") as mock_cw,
             patch("monika.application.analysis.stages.fundamental_stage.Stage1DataBundler") as mock_bundler_cls,

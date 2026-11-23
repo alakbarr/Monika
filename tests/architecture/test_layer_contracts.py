@@ -631,6 +631,67 @@ def test_r5_god_module_ceiling_and_zero_mixin_classes():
     assert not mixin_violations, "Forbidden *Mixin class definitions in src/monika:\n" + "\n".join(mixin_violations)
 
 
+def test_r6_test_honesty_ast_guards():
+    """Enforce PR R6.2 test honesty invariants across tests/:
+    1. ZERO private symbol patches (`patch('..._...')` / `patch.object(..., '_...')`).
+    2. ZERO `@pytest.fixture` functions named `test_*`.
+    3. ZERO bare `time.sleep(...)` calls in test code.
+    4. ZERO zero-assertion test functions.
+    """
+    tests_root = _REPO_ROOT / "tests"
+    priv_violations: list[str] = []
+    fixture_violations: list[str] = []
+    sleep_violations: list[str] = []
+    zero_assert_violations: list[str] = []
+
+    for py_file in sorted(tests_root.rglob("test_*.py")):
+        rel = py_file.relative_to(_REPO_ROOT).as_posix()
+        src_text = py_file.read_text(encoding="utf-8", errors="replace")
+        tree = ast.parse(src_text, filename=rel)
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                is_fixture = any("fixture" in ast.unparse(dec) for dec in node.decorator_list)
+                if is_fixture and node.name.startswith("test_"):
+                    fixture_violations.append(f"{rel}:{node.lineno} fixture '{node.name}' starts with test_")
+                if node.name.startswith("test_") and not is_fixture:
+                    has_assert = any(isinstance(sub, ast.Assert) for sub in ast.walk(node))
+                    has_call_assert = any(
+                        isinstance(sub, ast.Call)
+                        and any(
+                            tok in ast.unparse(sub.func) for tok in ("assert", "raises", "fail", "allclose", "testing")
+                        )
+                        for sub in ast.walk(node)
+                    )
+                    if not has_assert and not has_call_assert:
+                        zero_assert_violations.append(f"{rel}:{node.lineno} zero-assertion test '{node.name}'")
+            elif isinstance(node, ast.Call):
+                fn_str = ast.unparse(node.func)
+                if fn_str in ("patch", "mock.patch", "unittest.mock.patch"):
+                    target = node.args[0] if node.args else None
+                    if isinstance(target, ast.Constant) and isinstance(target.value, str):
+                        if "._" in target.value or target.value.startswith("_"):
+                            priv_violations.append(f"{rel}:{node.lineno} patch({target.value!r})")
+                elif fn_str in ("patch.object", "mock.patch.object", "unittest.mock.patch.object"):
+                    target = node.args[1] if len(node.args) >= 2 else None
+                    if target is None:
+                        for kw in node.keywords:
+                            if kw.arg == "attribute":
+                                target = kw.value
+                    if isinstance(target, ast.Constant) and isinstance(target.value, str):
+                        if target.value.startswith("_"):
+                            priv_violations.append(f"{rel}:{node.lineno} patch.object(..., {target.value!r})")
+                elif fn_str == "time.sleep":
+                    sleep_violations.append(f"{rel}:{node.lineno} bare time.sleep() call")
+
+    assert not priv_violations, "Forbidden private-symbol patches in tests/:\n" + "\n".join(priv_violations)
+    assert not fixture_violations, "Forbidden test_* fixture names in tests/:\n" + "\n".join(fixture_violations)
+    assert not sleep_violations, "Forbidden bare time.sleep() in tests/:\n" + "\n".join(sleep_violations)
+    assert not zero_assert_violations, "Forbidden zero-assertion test(s) in tests/:\n" + "\n".join(
+        zero_assert_violations
+    )
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     checks = (
@@ -645,6 +706,7 @@ def _run_ast_guards() -> int:
         test_runtime_hygiene_ast_ratchet_guards,
         test_domain_ports_strict_typing_and_no_global_singletons,
         test_r5_god_module_ceiling_and_zero_mixin_classes,
+        test_r6_test_honesty_ast_guards,
     )
     failed = 0
     for check in checks:

@@ -49,12 +49,15 @@ def test_ws_ticket_lifecycle_and_single_use():
     assert mgr.active_ticket_count() == 0
 
 
-def test_ws_ticket_expiration():
+def test_ws_ticket_expiration(monkeypatch):
+    import monika.core.security.http_auth as auth_mod
+
+    now = [5000.0]
+    monkeypatch.setattr(auth_mod.time, "monotonic", lambda: now[0])
     mgr = WsTicketManager(default_ttl=0.05)
 
     ticket = mgr.create_ticket(user_id="trader_alice", role="viewer")
-    # Sleep past expiration
-    time.sleep(0.08)
+    now[0] += 1.0
 
     payload = mgr.validate_and_consume(ticket)
     assert payload is None

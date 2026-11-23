@@ -136,10 +136,7 @@ async def test_skill_crystallizer_runs_skills_guard_before_write(tmp_path):
     fake_session.commit = AsyncMock()
     fake_session.rollback = AsyncMock()
 
-    with (
-        patch.object(cryst, "_synthesize_tactical_rules", new_callable=AsyncMock, return_value="- Wait for BOS"),
-        patch("monika.application.skills.skills_guard.SkillsGuard.audit_skill_directory") as mock_audit,
-    ):
+    with patch("monika.application.skills.skills_guard.SkillsGuard.audit_skill_directory") as mock_audit:
         mock_audit.return_value = SimpleNamespace(is_safe=False, findings=["malicious pattern"])
         res = await cryst._crystallize_cluster(fake_session, "EURUSD_TRENDING", reflections)
 

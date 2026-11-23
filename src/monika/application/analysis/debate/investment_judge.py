@@ -123,9 +123,9 @@ def has_degraded_or_parse_error(payload: Any) -> bool:
 async def evaluate_debate(
     client: BaseLLMClient,
     symbol: str,
-    original_context: dict,
-    bull_claim: dict,
-    bear_dissent: dict,
+    original_context: Optional[dict],
+    bull_claim: Optional[dict],
+    bear_dissent: Optional[dict],
     bull_rebuttal: Optional[dict] = None,
     fact_sheet: Optional[Any] = None,
     tool_executor: Optional[Any] = None,

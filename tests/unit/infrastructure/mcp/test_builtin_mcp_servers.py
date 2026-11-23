@@ -306,8 +306,11 @@ def test_google_sheets_validation_formula_escape_and_drive_listing(tmp_path: Pat
     )
 
     with (
-        patch.object(srv, "_get_gspread_client", return_value=MagicMock()),
-        patch.object(srv, "_get_credentials", return_value=mock_creds),
+        patch(
+            "monika.infrastructure.mcp.servers.google_sheets_server.Credentials.from_service_account_file",
+            return_value=mock_creds,
+        ),
+        patch("monika.infrastructure.mcp.servers.google_sheets_server.gspread.authorize", return_value=MagicMock()),
         patch("monika.infrastructure.mcp.servers.google_sheets_server.requests.get", return_value=mock_resp),
     ):
         listed = srv.handle_tool_call("gsheets_list_files", {"folder_id": "folder_123"})
@@ -319,8 +322,11 @@ def test_google_sheets_validation_formula_escape_and_drive_listing(tmp_path: Pat
 
     err_resp = SimpleNamespace(status_code=403, json=lambda: {})
     with (
-        patch.object(srv, "_get_gspread_client", return_value=MagicMock()),
-        patch.object(srv, "_get_credentials", return_value=mock_creds),
+        patch(
+            "monika.infrastructure.mcp.servers.google_sheets_server.Credentials.from_service_account_file",
+            return_value=mock_creds,
+        ),
+        patch("monika.infrastructure.mcp.servers.google_sheets_server.gspread.authorize", return_value=MagicMock()),
         patch("monika.infrastructure.mcp.servers.google_sheets_server.requests.get", return_value=err_resp),
     ):
         with pytest.raises(RuntimeError, match="HTTP 403"):

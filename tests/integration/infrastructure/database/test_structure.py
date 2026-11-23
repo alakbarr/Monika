@@ -159,7 +159,7 @@ from monika.infrastructure.database.models import Base, PriceOHLCV
 
 
 @pytest_asyncio.fixture
-async def test_db_session():
+async def structure_db_session():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -172,7 +172,7 @@ async def test_db_session():
 
 
 @pytest.mark.asyncio
-async def test_load_ohlcv_regression_most_recent(test_db_session):
+async def test_load_ohlcv_regression_most_recent(structure_db_session):
     now = datetime.now(timezone.utc)
     rows = []
     # Seed 600 rows (limit is 500)
@@ -183,10 +183,10 @@ async def test_load_ohlcv_regression_most_recent(test_db_session):
                 symbol="XAUUSD", timeframe="H1", timestamp=ts, open=10.0, high=12.0, low=8.0, close=11.0, volume=100
             )
         )
-    test_db_session.add_all(rows)
-    await test_db_session.commit()
+    structure_db_session.add_all(rows)
+    await structure_db_session.commit()
 
-    analyzer = MarketStructureAnalyzer(test_db_session, {})
+    analyzer = MarketStructureAnalyzer(structure_db_session, {})
     df = await analyzer._load_ohlcv("XAUUSD", "H1")
 
     assert len(df) == 500
@@ -202,7 +202,7 @@ async def test_load_ohlcv_regression_most_recent(test_db_session):
 
 
 @pytest.mark.asyncio
-async def test_analyze_end_to_end_async_thread(test_db_session):
+async def test_analyze_end_to_end_async_thread(structure_db_session):
     """Verify analyze() executes end-to-end with asyncio.to_thread without NameError or missing vars."""
     now = datetime.now(timezone.utc)
     rows = []
@@ -220,10 +220,10 @@ async def test_analyze_end_to_end_async_thread(test_db_session):
                 volume=200.0,
             )
         )
-    test_db_session.add_all(rows)
-    await test_db_session.commit()
+    structure_db_session.add_all(rows)
+    await structure_db_session.commit()
 
-    analyzer = MarketStructureAnalyzer(test_db_session, {"indicators": {"swing_window": 2}})
+    analyzer = MarketStructureAnalyzer(structure_db_session, {"indicators": {"swing_window": 2}})
     counts = await analyzer.analyze("EURUSD", "H1")
     assert isinstance(counts, dict)
     assert "swing_points" in counts
@@ -235,7 +235,7 @@ async def test_analyze_end_to_end_async_thread(test_db_session):
 
 
 @pytest.mark.asyncio
-async def test_fvg_prune_and_upsert_lifecycle_regression(test_db_session):
+async def test_fvg_prune_and_upsert_lifecycle_regression(structure_db_session):
     """
     Regression test: Verifies that deleting/pruning old or distant FVGs
     does not cause SQLAlchemy 'Instance has been deleted' InvalidRequestError during upsert.
@@ -263,8 +263,8 @@ async def test_fvg_prune_and_upsert_lifecycle_regression(test_db_session):
         formed_at=now - pd.Timedelta(hours=20),
         filled_at=None,
     )
-    test_db_session.add_all([old_fvg, unfilled_fvg])
-    await test_db_session.commit()
+    structure_db_session.add_all([old_fvg, unfilled_fvg])
+    await structure_db_session.commit()
 
     # 2. Seed OHLCV bars
     rows = []
@@ -282,11 +282,11 @@ async def test_fvg_prune_and_upsert_lifecycle_regression(test_db_session):
                 volume=500.0,
             )
         )
-    test_db_session.add_all(rows)
-    await test_db_session.commit()
+    structure_db_session.add_all(rows)
+    await structure_db_session.commit()
 
     # 3. First analysis cycle
-    analyzer = MarketStructureAnalyzer(test_db_session, {"indicators": {"swing_window": 2}})
+    analyzer = MarketStructureAnalyzer(structure_db_session, {"indicators": {"swing_window": 2}})
     counts_1 = await analyzer.analyze("USDJPY", "H4")
     assert isinstance(counts_1, dict)
 
@@ -296,7 +296,7 @@ async def test_fvg_prune_and_upsert_lifecycle_regression(test_db_session):
 
 
 @pytest.mark.asyncio
-async def test_order_block_prune_and_upsert_lifecycle_regression(test_db_session):
+async def test_order_block_prune_and_upsert_lifecycle_regression(structure_db_session):
     """
     Regression test: Verifies that pruning mitigated OrderBlocks older than 90 days
     does not cause SQLAlchemy 'Instance has been deleted' InvalidRequestError.
@@ -314,8 +314,8 @@ async def test_order_block_prune_and_upsert_lifecycle_regression(test_db_session
         formed_at=old_time - pd.Timedelta(days=5),
         mitigated_at=old_time,
     )
-    test_db_session.add(old_ob)
-    await test_db_session.commit()
+    structure_db_session.add(old_ob)
+    await structure_db_session.commit()
 
     # Seed OHLCV bars
     rows = []
@@ -333,17 +333,17 @@ async def test_order_block_prune_and_upsert_lifecycle_regression(test_db_session
                 volume=300.0,
             )
         )
-    test_db_session.add_all(rows)
-    await test_db_session.commit()
+    structure_db_session.add_all(rows)
+    await structure_db_session.commit()
 
-    analyzer = MarketStructureAnalyzer(test_db_session, {"indicators": {"swing_window": 2}})
+    analyzer = MarketStructureAnalyzer(structure_db_session, {"indicators": {"swing_window": 2}})
     counts = await analyzer.analyze("AUDUSD", "H4")
     assert isinstance(counts, dict)
     assert "order_blocks" in counts
 
 
 @pytest.mark.asyncio
-async def test_analyze_all_rollback_on_failure(test_db_session):
+async def test_analyze_all_rollback_on_failure(structure_db_session):
     """
     Regression test: Verifies that if one symbol fails during analyze_all,
     the session is cleanly rolled back and subsequent symbols execute without InFailedSqlTransaction.
@@ -364,10 +364,10 @@ async def test_analyze_all_rollback_on_failure(test_db_session):
                 volume=100.0,
             )
         )
-    test_db_session.add_all(rows)
-    await test_db_session.commit()
+    structure_db_session.add_all(rows)
+    await structure_db_session.commit()
 
-    analyzer = MarketStructureAnalyzer(test_db_session, {"indicators": {"swing_window": 2}})
+    analyzer = MarketStructureAnalyzer(structure_db_session, {"indicators": {"swing_window": 2}})
 
     original_load = analyzer._load_ohlcv
 

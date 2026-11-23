@@ -261,9 +261,16 @@ async def test_position_synchronizer_bypasses_daily_sl_pause_in_paper():
             },
         }
     }
+
+    class _RecordingGate:
+        def __init__(self) -> None:
+            self.pause_calls: list[dict] = []
+
+        async def pause_trading(self, session, reason: str, duration_hours=None) -> None:
+            self.pause_calls.append({"reason": reason, "duration_hours": duration_hours})
+
     mock_mt5 = MagicMock()
-    mock_gate = MagicMock()
-    mock_gate.pause_trading = AsyncMock()
+    recording_gate = _RecordingGate()
 
     class DummySync(PositionSynchronizerMixin):
         def __init__(self, mt5, gate, settings):
@@ -271,7 +278,7 @@ async def test_position_synchronizer_bypasses_daily_sl_pause_in_paper():
             self.gate = gate
             self.settings = settings
 
-    sync = DummySync(mock_mt5, mock_gate, settings=settings)
+    sync = DummySync(mock_mt5, recording_gate, settings=settings)
 
     mock_session = create_mock_async_session()
     # Mock 3 SL hits today
@@ -288,7 +295,7 @@ async def test_position_synchronizer_bypasses_daily_sl_pause_in_paper():
         await sync._handle_stop_loss_hit(mock_session, mock_pos)
 
     # pause_trading should NOT have been called because pause_system_on_daily_sl_limit is False
-    mock_gate.pause_trading.assert_not_called()
+    assert recording_gate.pause_calls == []
 
 
 @pytest.mark.asyncio

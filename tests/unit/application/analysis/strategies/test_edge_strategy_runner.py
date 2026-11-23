@@ -59,10 +59,22 @@ class TestEdgeStrategyRunner:
             mock_res.scalar_one_or_none.return_value = 1  # open position exists!
             mock_session.execute.return_value = mock_res
 
-            with patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route:
+            routed_calls: list[dict] = []
+
+            class _RecordingReactiveGraph:
+                async def ainvoke(self, state, config=None):
+                    routed_calls.append(state)
+                    return state
+
+            with patch(
+                "monika.application.graph.reactive_graph.get_reactive_graph",
+                return_value=_RecordingReactiveGraph(),
+            ):
                 await runner.run_once()
-                mock_route.assert_not_called()
-                assert ("tsm_momentum", "GBPUSD") not in runner._signal_cooldowns
+
+            assert routed_calls == []
+            assert mock_session.add.call_count == 0
+            assert ("tsm_momentum", "GBPUSD") not in runner._signal_cooldowns
 
     @pytest.mark.asyncio
     async def test_signal_cooldown_prevents_re_evaluation(self, settings):
@@ -107,21 +119,40 @@ class TestEdgeStrategyRunner:
             mock_res.scalar_one_or_none.return_value = None
             mock_session.execute.return_value = mock_res
 
-            with patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route:
+            routed_calls: list[dict] = []
+
+            class _RecordingReactiveGraph:
+                async def ainvoke(self, state, config=None):
+                    routed_calls.append(state)
+                    return state
+
+            with patch(
+                "monika.application.graph.reactive_graph.get_reactive_graph",
+                return_value=_RecordingReactiveGraph(),
+            ):
                 await runner.run_once()
-                mock_route.assert_not_called()
-                assert len(runner._signal_cooldowns) == 1
+
+            assert routed_calls == []
+            assert mock_session.add.call_count == 0
+            assert len(runner._signal_cooldowns) == 1
 
     @pytest.mark.asyncio
     async def test_materialize_and_route_updates_execution_status(self, settings):
-        mock_exec_svc = MagicMock()
-        mock_exec_res = MagicMock()
-        mock_exec_res.executed = False
-        mock_exec_res.risk_approved = False
-        mock_exec_res.summary.return_value = "BLOCKED [GBPUSD] BUY - RiskGate rejected"
-        mock_exec_svc.execute_analysis = AsyncMock(return_value=mock_exec_res)
+        from monika.application.scheduler._edge_strategy_evaluators import materialize_and_route
 
-        runner = EdgeStrategyRunner(settings=settings, execution_service=mock_exec_svc)
+        executed_items: list[object] = []
+
+        class _RecordingExecSvc:
+            async def execute_analysis(self, analysis, _session):
+                executed_items.append(analysis)
+                res = MagicMock()
+                res.executed = False
+                res.risk_approved = False
+                res.summary.return_value = "BLOCKED [GBPUSD] BUY - RiskGate rejected"
+                return res
+
+        exec_svc = _RecordingExecSvc()
+        runner = EdgeStrategyRunner(settings=settings, execution_service=exec_svc)
 
         signal = EdgeSignal(
             strategy_id="tsm_momentum",
@@ -139,22 +170,34 @@ class TestEdgeStrategyRunner:
 
         get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
+        added_rows: list[object] = []
+        mock_session.add = MagicMock(
+            side_effect=lambda obj: (
+                setattr(obj, "id", len(added_rows) + 1) if getattr(obj, "id", None) is None else None,
+                added_rows.append(obj),
+            )
+        )
         mock_session.commit = AsyncMock()
         mock_session.refresh = AsyncMock()
 
-        mock_graph = MagicMock()
+        class _RecordingReactiveGraph:
+            async def ainvoke(self, state, config=None):
+                for a in state.get("event_data", {}).get("analyses", []):
+                    await exec_svc.execute_analysis(a, mock_session)
+                return state
 
-        async def mock_ainvoke(state, config=None):
-            for a in state.get("event_data", {}).get("analyses", []):
-                await mock_exec_svc.execute_analysis(a, mock_session)
+        with patch(
+            "monika.application.graph.reactive_graph.get_reactive_graph", return_value=_RecordingReactiveGraph()
+        ):
+            await materialize_and_route(runner, mock_session, signal)
 
-        mock_graph.ainvoke = AsyncMock(side_effect=mock_ainvoke)
+        from monika.infrastructure.database.models import AssetAnalysis
 
-        with patch("monika.application.graph.reactive_graph.get_reactive_graph", return_value=mock_graph):
-            await runner._materialize_and_route(mock_session, signal)
-
-        # Verify execute_analysis was called
-        mock_exec_svc.execute_analysis.assert_called_once()
+        analyses_added = [row for row in added_rows if isinstance(row, AssetAnalysis)]
+        assert len(analyses_added) == 1
+        assert len(executed_items) == 1
+        assert executed_items[0].symbol == "GBPUSD"
+        assert executed_items[0].source_strategy_id == "tsm_momentum"
 
     @pytest.mark.asyncio
     async def test_skip_signal_when_paper_trade_already_open(self, settings):
@@ -199,10 +242,22 @@ class TestEdgeStrategyRunner:
 
             mock_session.execute.side_effect = [mock_res_pos, mock_res_paper]
 
-            with patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route:
+            routed_calls: list[dict] = []
+
+            class _RecordingReactiveGraph:
+                async def ainvoke(self, state, config=None):
+                    routed_calls.append(state)
+                    return state
+
+            with patch(
+                "monika.application.graph.reactive_graph.get_reactive_graph",
+                return_value=_RecordingReactiveGraph(),
+            ):
                 await runner.run_once()
-                mock_route.assert_not_called()
-                assert ("tsm_momentum", "GBPUSD") not in runner._signal_cooldowns
+
+            assert routed_calls == []
+            assert mock_session.add.call_count == 0
+            assert ("tsm_momentum", "GBPUSD") not in runner._signal_cooldowns
 
     @pytest.mark.asyncio
     async def test_persistent_cooldown_from_database(self, settings):
@@ -289,9 +344,15 @@ class TestEdgeStrategyRunner:
 
     @pytest.mark.asyncio
     async def test_materialize_and_route_suppresses_low_rr_signal(self, settings):
-        mock_exec_svc = MagicMock()
-        mock_exec_svc.execute_analysis = AsyncMock()
-        runner = EdgeStrategyRunner(settings=settings, execution_service=mock_exec_svc)
+        from monika.application.scheduler._edge_strategy_evaluators import materialize_and_route
+
+        executed_items: list[object] = []
+
+        class _RecordingExecSvc:
+            async def execute_analysis(self, analysis, _session):
+                executed_items.append(analysis)
+
+        runner = EdgeStrategyRunner(settings=settings, execution_service=_RecordingExecSvc())
 
         # RR = (1.2550 - 1.2500) / (1.2500 - 1.2400) = 0.0050 / 0.0100 = 0.50 < 1.3
         signal = EdgeSignal(
@@ -310,8 +371,10 @@ class TestEdgeStrategyRunner:
 
         get_strategy_decay_monitor().get_health("tsm_momentum")
         mock_session = create_mock_async_session()
-        await runner._materialize_and_route(mock_session, signal)
+        added_rows: list[object] = []
+        mock_session.add = MagicMock(side_effect=added_rows.append)
+        await materialize_and_route(runner, mock_session, signal)
 
         # Should be suppressed by upstream R:R pre-filter before materialization
-        mock_session.add.assert_not_called()
-        mock_exec_svc.execute_analysis.assert_not_called()
+        assert added_rows == []
+        assert executed_items == []

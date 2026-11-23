@@ -223,6 +223,10 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
         ]
     )
 
+    (sandbox_dir / ".bridge.pid").write_text("424242", encoding="utf-8")
+    mock_ps_proc = MagicMock()
+    mock_ps_proc.cmdline.return_value = ["python", "-m", "monika.infrastructure.auth.acp_server"]
+
     with (
         patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_sandbox_dir", return_value=sandbox_dir),
         patch("monika.infrastructure.auth.antigravity_bridge.find_agy_binary", return_value=fake_agy),
@@ -230,12 +234,13 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
             "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
             side_effect=lambda *a, **kw: next(health_sequence),
         ),
-        patch("monika.infrastructure.auth.antigravity_bridge._kill_tracked_bridge_pid", return_value=True) as mock_kill,
+        patch("psutil.Process", return_value=mock_ps_proc),
+        patch("monika.infrastructure.auth.antigravity_bridge.terminate_pid_tree", return_value=True) as mock_kill,
         patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen") as mock_popen,
         patch("monika.infrastructure.auth.antigravity_bridge.time.sleep"),
     ):
         assert ag_auth.ensure_antigravity_bridge_running("http://127.0.0.1:8899/v1", wait_seconds=2.0) is True
-        mock_kill.assert_called_once_with(sandbox_dir)
+        mock_kill.assert_called_once_with(424242, kill_process_group=False)
         assert mock_popen.called
         spawn_env = mock_popen.call_args.kwargs["env"]
         assert spawn_env["ANTIGRAVITY_PORT"] == "8899"
@@ -307,7 +312,7 @@ def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
         patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_gemini_dir", return_value=gem_dir),
         patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_sandbox_dir", return_value=sbx_dir),
         patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen", side_effect=_fake_popen),
-        patch("monika.infrastructure.auth.antigravity_bridge._terminate_pid_tree", return_value=True),
+        patch("monika.infrastructure.auth.antigravity_bridge.terminate_pid_tree", return_value=True),
     ):
         res = ag_auth.probe_agy_cli_auth_status(timeout=5.0)
     fake_proc.close_pipes()
@@ -758,7 +763,6 @@ def test_option3_parallel_sessions_fifo_chunks_and_safe_cancel(tmp_path: Path, m
                             },
                         }
                     )
-                    time.sleep(0.02)
             else:
                 proc.send_out(
                     {
@@ -976,9 +980,9 @@ def test_recycle_if_epoch_defers_while_active_turn_running(tmp_path: Path):
 
     worker._exit_active_turn()
     assert worker.active_turns_count() == 0
-    with patch.object(bridge_srv, "_kill_process_tree") as mock_kill:
+    with patch("monika.infrastructure.auth.acp_protocol.terminate_pid_tree") as mock_kill:
         worker.recycle_if_epoch(1)
-        mock_kill.assert_called_once_with(99999)
+        mock_kill.assert_called_once_with(99999, kill_process_group=True)
     assert worker._proc is None
     assert worker._epoch == 2
 

@@ -30,9 +30,13 @@ def temp_pairing_mgr():
     with tempfile.TemporaryDirectory() as tmpdir:
         store_file = os.path.join(tmpdir, "test_paired_users.json")
         mgr = PairingManager(store_path=store_file)
-        with patch.object(PairingManager, "_instance", mgr):
+        prev = PairingManager._instance
+        PairingManager._instance = mgr
+        try:
             yield mgr
-        reset_pairing_manager()
+        finally:
+            PairingManager._instance = prev
+            reset_pairing_manager()
 
 
 def make_mock_update(user_id: int, text: str, username: str = "testuser"):

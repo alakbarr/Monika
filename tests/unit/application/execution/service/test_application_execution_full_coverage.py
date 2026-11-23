@@ -95,6 +95,94 @@ def _make_cm_session(sess: _FakeSession) -> object:
     return _cm()
 
 
+def _make_exec_store(
+    *,
+    open_positions_count: object = None,
+    advisory_lock: bool = True,
+    skip_order_events: bool = True,
+    override_save_pos: bool = False,
+    save_pos_result: object = None,
+    save_pos_fn: object = None,
+    log_result_noop: bool = True,
+    on_emit_order_event: object = None,
+):
+    from monika.infrastructure.database.repositories.execution_order_store_repository import (
+        SqlAlchemyExecutionOrderStoreRepository,
+    )
+
+    class _ConfigurableExecutionStore(SqlAlchemyExecutionOrderStoreRepository):
+        def acquire_advisory_lock(self, key: str, *, tx=None):
+            @asynccontextmanager
+            async def _ctx():
+                yield advisory_lock
+
+            return _ctx()
+
+        async def count_open_positions(self, *, symbol=None, is_paper=None, tx=None):
+            if isinstance(open_positions_count, Exception):
+                raise open_positions_count
+            if open_positions_count is not None:
+                return int(open_positions_count)
+            return await super().count_open_positions(symbol=symbol, is_paper=is_paper, tx=tx)
+
+        async def count_active_exposure(
+            self, *, is_paper=None, use_paper_records=False, exclude_order_id=None, tx=None
+        ):
+            if isinstance(open_positions_count, Exception):
+                raise open_positions_count
+            if open_positions_count is not None:
+                return int(open_positions_count), 0
+            return await super().count_active_exposure(
+                is_paper=is_paper,
+                use_paper_records=use_paper_records,
+                exclude_order_id=exclude_order_id,
+                tx=tx,
+            )
+
+        def add_record(self, record, *, tx=None):
+            if skip_order_events:
+                return None
+            return super().add_record(record, tx=tx)
+
+        async def flush_tx(self, *, tx=None):
+            if skip_order_events:
+                return None
+            return await super().flush_tx(tx=tx)
+
+        async def emit_order_event(self, *, event_type, payload, correlation_id, actor, tx=None):
+            if on_emit_order_event is not None:
+                await on_emit_order_event(payload)
+            if skip_order_events:
+                return None
+            return await super().emit_order_event(
+                event_type=event_type, payload=payload, correlation_id=correlation_id, actor=actor, tx=tx
+            )
+
+        async def save_executed_position(self, **kwargs):
+            if save_pos_fn is not None:
+                return await save_pos_fn(**kwargs)
+            if isinstance(save_pos_result, Exception):
+                raise save_pos_result
+            if override_save_pos or save_pos_result is not None:
+                return save_pos_result
+            return await super().save_executed_position(**kwargs)
+
+        async def log_execution_result(self, *, summary_text, analysis_id, tx=None):
+            if log_result_noop:
+                return None
+            return await super().log_execution_result(summary_text=summary_text, analysis_id=analysis_id, tx=tx)
+
+    return _ConfigurableExecutionStore()
+
+
+def _install_exec_store(**kwargs):
+    from monika.core.container import get_container
+
+    store = _make_exec_store(**kwargs)
+    get_container().register_instance("execution_order_store", store)
+    return store
+
+
 @pytest.mark.asyncio
 async def test_broker_registry_effect_gate_exec_service_health_check_full_coverage() -> None:
     from monika.application.execution.broker_registry import (
@@ -450,7 +538,19 @@ async def test_order_executor_lifecycle_reconciliation_risk_eval_trade_confirm_f
 async def test_self_healing_executor_full_coverage() -> None:
     from monika.application.execution.service.self_healing_executor import MT5SelfHealingExecutor
 
-    adapter = MagicMock()
+    class _FakeHealerAdapter:
+        def __init__(self, positions=None):
+            self._positions = positions or []
+            self.submitted_calls = 0
+
+        async def get_positions(self):
+            return list(self._positions)
+
+        async def submit_order(self, *args, **kwargs):
+            self.submitted_calls += 1
+            return {"success": False, "retcode": 10016, "error": "invalid stops"}
+
+    adapter = _FakeHealerAdapter(positions=[{"symbol": "EURUSD", "comment": "c1", "ticket": 777, "price_open": 1.1000}])
     healer = MT5SelfHealingExecutor(broker_adapter=adapter)
 
     # Already successful
@@ -459,10 +559,6 @@ async def test_self_healing_executor_full_coverage() -> None:
     ] is True
 
     # Ambiguous failure reconciles in-flight position without automatic retry
-    adapter.get_positions = AsyncMock(
-        return_value=[{"symbol": "EURUSD", "comment": "c1", "ticket": 777, "price_open": 1.1000}]
-    )
-    adapter.submit_order = AsyncMock(return_value={"success": False, "retcode": 10016, "error": "invalid stops"})
     order_obj = MagicMock(symbol="EURUSD", comment="c1", client_order_id="cid_1", volume=0.1, requested_price=1.1000)
 
     res_reconciled = await healer.heal_and_reexecute(
@@ -473,16 +569,16 @@ async def test_self_healing_executor_full_coverage() -> None:
         comment="c1",
     )
     assert res_reconciled["success"] is True and res_reconciled["ticket"] == 777
-    adapter.submit_order.assert_not_awaited()
+    assert adapter.submitted_calls == 0
 
     # Non-in-flight rejection fails closed with reconciliation_required=True and zero auto-retries
-    adapter.get_positions = AsyncMock(return_value=[])
+    adapter._positions = []
     res_nonrec = await healer.heal_and_reexecute(
         order_obj, {"success": False, "retcode": 10019, "error": "no money"}, sl=1.0950, tp=1.1050, comment="c1"
     )
     assert res_nonrec["success"] is False
     assert res_nonrec["retcode"] == 10019
-    adapter.submit_order.assert_not_awaited()
+    assert adapter.submitted_calls == 0
 
     # Timeout in heal_and_reexecute
     async def _timeout_wait_for(coro: object, *args: object, **kwargs: object) -> object:
@@ -576,11 +672,10 @@ async def test_emergency_manager_full_coverage() -> None:
     )
     bar_obj = MagicMock(close=1.0950)
 
-    # 1. Partial close with _get_current_price
-    setattr(em, "_get_current_price", AsyncMock(return_value=(1.0960, False, 1.0)))
-    await em._close_paper_position(_FakeSession(), pos_paper, "user", "partial", volume=0.4)
+    # 1. Partial close via mt5.get_current_price (no _get_current_price patch)
+    em.mt5.get_current_price = AsyncMock(return_value={"bid": 1.0960, "ask": 1.0962})
+    await em.close_paper_position(_FakeSession(), pos_paper, "user", "partial", volume=0.4)
     assert pos_paper.volume == 0.6
-    delattr(em, "_get_current_price")
 
     # 2. Full close with mt5 object tick, then error fallback to last_bar, OutcomeLinker error
     em.mt5.get_current_price = AsyncMock(return_value=MagicMock(bid=0.0, ask=0.0))
@@ -589,17 +684,22 @@ async def test_emergency_manager_full_coverage() -> None:
         "monika.application.analysis.memory.outcome_linker.OutcomeLinker.process_closed_position",
         AsyncMock(side_effect=RuntimeError("linker err")),
     ):
-        res_p_close = await em._close_paper_position(sess_paper, pos_paper, "user", "manual")
+        res_p_close = await em.close_paper_position(sess_paper, pos_paper, "user", "manual")
         assert res_p_close["success"] is True
 
     # 3. Close via close_position_by_ticket when db_pos.is_paper is True
     pos_paper.status = "open"
-    with (
-        patch.object(em_mod, "get_session", return_value=_make_cm_session(_FakeSession(scalar_vals=[pos_paper]))),
-        patch.object(em, "_close_paper_position", AsyncMock(return_value={"success": True})) as mock_cpp,
+    pos_paper.volume = 1.0
+    paper_rec.status = "open"
+    em.mt5.get_current_price = AsyncMock(return_value={"bid": 1.0960, "ask": 1.0962})
+    with patch.object(
+        em_mod,
+        "get_session",
+        return_value=_make_cm_session(_FakeSession(scalar_vals=[pos_paper, paper_rec])),
     ):
-        await em.close_position_by_ticket(101, volume=0.2)
-        mock_cpp.assert_awaited_once()
+        res_tkt = await em.close_position_by_ticket(101, volume=0.2)
+        assert res_tkt["success"] is True
+        assert pos_paper.volume == 0.8
 
     # 4. Live close: broker_adapter pnl->profit mapping, partial & full close, TimeoutError, OutcomeLinker naive timestamps & error, dry_run=False equity
     pos_live = MagicMock(
@@ -705,20 +805,21 @@ async def test_emergency_manager_full_coverage() -> None:
             ]
         )
     )
-    p_db_1 = MagicMock(id=11, symbol="EURUSD", is_paper=True, pnl=-5.0)
-    p_db_2 = MagicMock(id=12, symbol="EURUSD", is_paper=True, pnl=10.0)
-    p_db_3 = MagicMock(id=13, symbol="EURUSD", is_paper=True, pnl=15.0)
+    p_db_1 = MagicMock(
+        id=11, symbol="EURUSD", is_paper=True, pnl=-5.0, analysis_id=None, direction="buy", volume=0.1, entry_price=1.10
+    )
+    p_db_2 = MagicMock(
+        id=12, symbol="EURUSD", is_paper=True, pnl=10.0, analysis_id=None, direction="buy", volume=0.1, entry_price=1.10
+    )
+    p_db_3 = MagicMock(
+        id=13, symbol="EURUSD", is_paper=True, pnl=15.0, analysis_id=None, direction="buy", volume=0.1, entry_price=1.10
+    )
 
     with (
         patch.object(
             em,
             "close_position_by_ticket",
             AsyncMock(side_effect=[{"success": True}, {"success": False, "error": "err204"}]),
-        ),
-        patch.object(
-            em,
-            "_close_paper_position",
-            AsyncMock(side_effect=[{"success": True}, {"success": False}]),
         ),
         patch.object(
             em_mod,
@@ -893,7 +994,7 @@ async def test_position_synchronizer_full_coverage() -> None:
     db_open_pos = MagicMock(mt5_ticket=301, volume=0.5)
     rel_analysis = MagicMock(id=55, confidence=0.8)
 
-    sync_sess = _FakeSession(scalar_vals=[rel_analysis] * 10)
+    sync_sess = _FakeSession(scalar_vals=[rel_analysis, 0] * 10)
     with (
         patch.object(ps_mod, "get_session", side_effect=lambda: _make_cm_session(sync_sess)),
         patch(
@@ -903,7 +1004,6 @@ async def test_position_synchronizer_full_coverage() -> None:
                 update_volume=AsyncMock(),
             ),
         ),
-        patch.object(ps, "_handle_stop_loss_hit", AsyncMock()),
         patch(
             "monika.application.analysis.memory.outcome_linker.OutcomeLinker.process_closed_position",
             AsyncMock(side_effect=RuntimeError("bg linker err")),
@@ -1164,15 +1264,24 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
     )
 
     # 1. analysis_executor.py: _restore_executed_ids_from_db, execute_by_analysis_id (not found & found), _log_result (risk_blocked, failed, exception)
+    restored_calls: list[bool] = []
+
+    async def _fake_restore(sess, cache_map, is_paper=True):
+        restored_calls.append(is_paper)
+        cache_map[(777, is_paper)] = time.time()
+        return 1
+
     with (
         patch.object(oe_mod, "get_session", return_value=_make_cm_session(_FakeSession())),
         patch(
             "monika.application.execution.service.reconciliation.ReconciliationHelper.restore_executed_ids_from_db",
-            AsyncMock(),
-        ) as mock_rest,
+            side_effect=_fake_restore,
+        ),
     ):
         await svc._restore_executed_ids_from_db()
-        mock_rest.assert_awaited_once()
+        assert len(restored_calls) == 1
+        assert (777, True) in _EXECUTED_ANALYSIS_IDS
+        _EXECUTED_ANALYSIS_IDS.clear()
 
     sess_no_an = _FakeSession()
     setattr(sess_no_an, "get", AsyncMock(return_value=None))
@@ -1347,170 +1456,179 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
     svc.dry_run = True
 
     # 2f. Post-release news exemption, invalid entry_zone JSON, USDJPY cache update, stale price abort
-    with patch.object(svc, "_get_current_price", AsyncMock(return_value=(150.0, True, 999.0))):
-        r_p_stale, _ = await svc._validate_analysis_preflight(
-            _FakeSession(scalar_vals=[None, None], rows_list=[[], [MagicMock(event_name="CPI")]]),
-            _make_analysis(id=2005, symbol="USDJPY", entry_zone="{bad_json", catalyst="post-release"),
-        )
-        assert r_p_stale is not None and r_p_stale.executed is False
+    svc.broker_adapter = None
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 150.0, "ask": 150.02, "fetched_at": time.time() - 999.0})
+    r_p_stale, _ = await svc._validate_analysis_preflight(
+        _FakeSession(scalar_vals=[None, None], rows_list=[[], [MagicMock(event_name="CPI")]]),
+        _make_analysis(id=2005, symbol="USDJPY", entry_zone="{bad_json", catalyst="post-release"),
+    )
+    assert r_p_stale is not None and r_p_stale.executed is False
 
     # USDJPY non-stale + live spread check: mt5 fallback invalid tick (bid<=0) & exception fail-closed
     svc.dry_run = False
     svc.broker_adapter = None
-    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 0.0, "ask": 0.0})
-    with patch.object(svc, "_get_current_price", AsyncMock(return_value=(150.0, False, 1.0))):
-        r_sp_zero, _ = await svc._validate_analysis_preflight(
-            _FakeSession(scalar_vals=[None, None]),
-            _make_analysis(id=2006, symbol="USDJPY", entry_zone={"price": "bad_float"}),
-        )
-        assert r_sp_zero is not None and r_sp_zero.executed is False
+    svc.mt5.get_current_price = AsyncMock(
+        side_effect=[
+            {"bid": 150.0, "ask": 150.02, "time": datetime.now(UTC)},
+            {"bid": 0.0, "ask": 0.0},
+        ]
+    )
+    r_sp_zero, _ = await svc._validate_analysis_preflight(
+        _FakeSession(scalar_vals=[None, None]),
+        _make_analysis(id=2006, symbol="USDJPY", entry_zone={"price": "bad_float"}),
+    )
+    assert r_sp_zero is not None and r_sp_zero.executed is False
 
-        svc.mt5.get_current_price = AsyncMock(side_effect=RuntimeError("spread crash"))
-        r_sp_err, _ = await svc._validate_analysis_preflight(
-            _FakeSession(scalar_vals=[None, None]),
-            _make_analysis(id=2007, symbol="USDJPY"),
-        )
-        assert r_sp_err is not None and r_sp_err.executed is False
+    svc.mt5.get_current_price = AsyncMock(
+        side_effect=[
+            {"bid": 150.0, "ask": 150.02, "time": datetime.now(UTC)},
+            RuntimeError("spread crash"),
+        ]
+    )
+    r_sp_err, _ = await svc._validate_analysis_preflight(
+        _FakeSession(scalar_vals=[None, None]),
+        _make_analysis(id=2007, symbol="USDJPY"),
+    )
+    assert r_sp_err is not None and r_sp_err.executed is False
 
     # 2g. Market price drift rejection, live account_equity<=0 abort, dry_run account_equity fallback, VIX fetch & error, risk_multiplier clamping & error, risk gate rejection, edge confidence rejection, scorecard rejection, min_verifiable confluence rejection, verify_confluence failure, adversarial hard_block & recommend_block
-    with patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.2000, False, 1.0))):
-        svc.dry_run = True
-        r_drift, _ = await svc._validate_analysis_preflight(
-            _FakeSession(scalar_vals=[None, None]),
-            _make_analysis(id=2008, entry_zone={"price": 1.1000, "order_type": "market"}),
-        )
-        assert r_drift is not None and r_drift.executed is False
+    svc.dry_run = True
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1998, "ask": 1.2000, "time": datetime.now(UTC)})
+    r_drift, _ = await svc._validate_analysis_preflight(
+        _FakeSession(scalar_vals=[None, None]),
+        _make_analysis(id=2008, entry_zone={"price": 1.1000, "order_type": "market"}),
+    )
+    assert r_drift is not None and r_drift.executed is False
 
+    svc.dry_run = False
+    svc.broker_adapter = MagicMock(
+        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1001, "time": datetime.now(UTC)}),
+        get_account_info=AsyncMock(return_value={"equity": 0.0}),
+    )
+    r_eq_live, _ = await svc._validate_analysis_preflight(
+        _FakeSession(scalar_vals=[None, None]),
+        _make_analysis(id=2009),
+        account_equity=None,
+    )
+    assert r_eq_live is not None and r_eq_live.executed is False
+
+    # Now dry_run=True with VIX row, clamped risk_multiplier, and risk gate rejection
+    svc.dry_run = True
+    _install_exec_store(log_result_noop=True)
     with (
-        patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.1000, False, 1.0))),
-        patch.object(svc, "_get_equity", AsyncMock(return_value=0.0)),
+        patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
+        patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
     ):
-        svc.dry_run = False
-        svc.broker_adapter = MagicMock(get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1001}))
-        r_eq_live, _ = await svc._validate_analysis_preflight(
-            _FakeSession(scalar_vals=[None, None]),
-            _make_analysis(id=2009),
+        r_rg_no, _ = await svc._validate_analysis_preflight(
+            _FakeSession(scalar_vals=[None, None, MagicMock(close=18.5)]),
+            _make_analysis(id=2010, risk_multiplier=0.1),
             account_equity=None,
         )
-        assert r_eq_live is not None and r_eq_live.executed is False
+        assert r_rg_no is not None and r_rg_no.risk_approved is False
 
-        # Now dry_run=True with VIX row, clamped risk_multiplier, and risk gate rejection
-        svc.dry_run = True
-        with (
-            patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
-            patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
-            patch.object(svc, "_log_result", AsyncMock()),
+    # Risk gate approved -> edge signal confidence < min_confidence
+    class _FlakyFloat:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def __float__(self) -> float:
+            self.calls += 1
+            if self.calls == 1:
+                raise ValueError("bad float")
+            return 1.0
+
+    with (
+        patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
+        patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
+    ):
+        r_conf_no, _ = await svc._validate_analysis_preflight(
+            _FakeSession(scalar_vals=[None, None, None]),
+            _make_analysis(
+                id=2011,
+                confidence=0.4,
+                decision_source="edge_registry",
+                risk_multiplier=_FlakyFloat(),
+            ),
+            account_equity=10000.0,
+        )
+        assert r_conf_no is not None and r_conf_no.executed is False
+
+        # Scorecard rejection
+        with patch(
+            "monika.application.execution.service.executors.analysis_preflight.evaluate_analysis_scorecard",
+            return_value=(False, "low expectancy"),
         ):
-            r_rg_no, _ = await svc._validate_analysis_preflight(
-                _FakeSession(scalar_vals=[None, None, MagicMock(close=18.5)]),
-                _make_analysis(id=2010, risk_multiplier=0.1),
-                account_equity=None,
-            )
-            assert r_rg_no is not None and r_rg_no.risk_approved is False
-
-        # Risk gate approved -> edge signal confidence < min_confidence
-        class _FlakyFloat:
-            def __init__(self) -> None:
-                self.calls = 0
-
-            def __float__(self) -> float:
-                self.calls += 1
-                if self.calls == 1:
-                    raise ValueError("bad float")
-                return 1.0
-
-        with (
-            patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
-            patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-        ):
-            r_conf_no, _ = await svc._validate_analysis_preflight(
+            r_sc_no, _ = await svc._validate_analysis_preflight(
                 _FakeSession(scalar_vals=[None, None, None]),
-                _make_analysis(
-                    id=2011,
-                    confidence=0.4,
-                    decision_source="edge_registry",
-                    risk_multiplier=_FlakyFloat(),
-                ),
+                _make_analysis(id=2012, confidence=0.9, decision_source="concordant"),
                 account_equity=10000.0,
             )
-            assert r_conf_no is not None and r_conf_no.executed is False
+            assert r_sc_no is not None and r_sc_no.executed is False
 
-            # Scorecard rejection
+        # Confluence score < min_verifiable
+        with patch(
+            "monika.application.execution.service.executors.analysis_preflight.evaluate_analysis_scorecard",
+            return_value=(True, "ok"),
+        ):
+            r_cf_low, _ = await svc._validate_analysis_preflight(
+                _FakeSession(scalar_vals=[None, None, None]),
+                _make_analysis(id=2013, confluence_score=1),
+                account_equity=10000.0,
+            )
+            assert r_cf_low is not None and r_cf_low.executed is False
+
+            # verify_confluence failed
             with patch(
-                "monika.application.execution.service.executors.analysis_preflight.evaluate_analysis_scorecard",
-                return_value=(False, "low expectancy"),
+                "monika.application.analysis.validators.confluence_verifier.verify_confluence",
+                AsyncMock(return_value={"verified": False, "blocking_issues": ["fake_fvg"]}),
             ):
-                r_sc_no, _ = await svc._validate_analysis_preflight(
+                r_vc_no, _ = await svc._validate_analysis_preflight(
                     _FakeSession(scalar_vals=[None, None, None]),
-                    _make_analysis(id=2012, confidence=0.9, decision_source="concordant"),
+                    _make_analysis(id=2014, confluence_score=8),
                     account_equity=10000.0,
                 )
-                assert r_sc_no is not None and r_sc_no.executed is False
+                assert r_vc_no is not None and r_vc_no.executed is False
 
-            # Confluence score < min_verifiable
-            with patch(
-                "monika.application.execution.service.executors.analysis_preflight.evaluate_analysis_scorecard",
-                return_value=(True, "ok"),
-            ):
-                r_cf_low, _ = await svc._validate_analysis_preflight(
-                    _FakeSession(scalar_vals=[None, None, None]),
-                    _make_analysis(id=2013, confluence_score=1),
-                    account_equity=10000.0,
-                )
-                assert r_cf_low is not None and r_cf_low.executed is False
-
-                # verify_confluence failed
-                with patch(
+            # Adversarial check: cached invalid JSON -> run_adversarial_check -> hard_block, then recommend_block + low quality
+            with (
+                patch(
                     "monika.application.analysis.validators.confluence_verifier.verify_confluence",
-                    AsyncMock(return_value={"verified": False, "blocking_issues": ["fake_fvg"]}),
-                ):
-                    r_vc_no, _ = await svc._validate_analysis_preflight(
-                        _FakeSession(scalar_vals=[None, None, None]),
-                        _make_analysis(id=2014, confluence_score=8),
-                        account_equity=10000.0,
-                    )
-                    assert r_vc_no is not None and r_vc_no.executed is False
+                    AsyncMock(return_value={"verified": True, "blocking_issues": []}),
+                ),
+                patch(
+                    "monika.application.analysis.validators.adversarial_check.run_adversarial_check",
+                    AsyncMock(
+                        side_effect=[
+                            {"hard_block": True, "hard_block_reason": "news trap"},
+                            {
+                                "hard_block": False,
+                                "recommend_block": True,
+                                "overall_quality": "low",
+                                "block_reason": "weak",
+                                "strongest_counter_argument": "divergence",
+                            },
+                        ]
+                    ),
+                ),
+                patch.object(
+                    oe_mod,
+                    "AgentNotifier",
+                    return_value=MagicMock(send_warning=AsyncMock(side_effect=RuntimeError("warn err"))),
+                ),
+            ):
+                r_adv_hard, _ = await svc._validate_analysis_preflight(
+                    _FakeSession(scalar_vals=[None, None, None, MagicMock(value="{bad")]),
+                    _make_analysis(id=2015),
+                    account_equity=10000.0,
+                )
+                assert r_adv_hard is not None and r_adv_hard.executed is False
 
-                # Adversarial check: cached invalid JSON -> run_adversarial_check -> hard_block, then recommend_block + low quality
-                with (
-                    patch(
-                        "monika.application.analysis.validators.confluence_verifier.verify_confluence",
-                        AsyncMock(return_value={"verified": True, "blocking_issues": []}),
-                    ),
-                    patch(
-                        "monika.application.analysis.validators.adversarial_check.run_adversarial_check",
-                        AsyncMock(
-                            side_effect=[
-                                {"hard_block": True, "hard_block_reason": "news trap"},
-                                {
-                                    "hard_block": False,
-                                    "recommend_block": True,
-                                    "overall_quality": "low",
-                                    "block_reason": "weak",
-                                    "strongest_counter_argument": "divergence",
-                                },
-                            ]
-                        ),
-                    ),
-                    patch.object(
-                        oe_mod,
-                        "AgentNotifier",
-                        return_value=MagicMock(send_warning=AsyncMock(side_effect=RuntimeError("warn err"))),
-                    ),
-                ):
-                    r_adv_hard, _ = await svc._validate_analysis_preflight(
-                        _FakeSession(scalar_vals=[None, None, None, MagicMock(value="{bad")]),
-                        _make_analysis(id=2015),
-                        account_equity=10000.0,
-                    )
-                    assert r_adv_hard is not None and r_adv_hard.executed is False
-
-                    r_adv_rec, _ = await svc._validate_analysis_preflight(
-                        _FakeSession(scalar_vals=[None, None, None, None]),
-                        _make_analysis(id=2016),
-                        account_equity=10000.0,
-                    )
-                    assert r_adv_rec is not None and r_adv_rec.executed is False
+                r_adv_rec, _ = await svc._validate_analysis_preflight(
+                    _FakeSession(scalar_vals=[None, None, None, None]),
+                    _make_analysis(id=2016),
+                    account_equity=10000.0,
+                )
+                assert r_adv_rec is not None and r_adv_rec.executed is False
 
     # 3. analysis_submission.py (_submit_and_record_order) branches
     ctx = PreflightContext(
@@ -1569,62 +1687,56 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
         )
         assert r_cnt_err1.executed is False
 
-        # 3f. Evidence verifier branches (list, json str, non-json str, cf_raw list/str, rationale fallback, failed assertion, exception)
+        # 3f. Evidence verifier branches
         svc.settings.setdefault("trading", {}).setdefault("risk", {})["confluence_verifier_enabled"] = True
         svc.evidence_verifier = MagicMock(pre_trade_assertions=AsyncMock(return_value=(False, ["missing_ob"])))
-        with patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)):
-            for an_ev in (
-                _make_analysis(id=3006, key_evidence=["ev1"]),
-                _make_analysis(id=3007, key_evidence="plain text evidence\nline2"),
-                _make_analysis(id=3008, key_evidence=None, confluence_factors_json=["cf1"]),
-                _make_analysis(id=3009, key_evidence=None, confluence_factors_json='["cf_json"]'),
-                _make_analysis(id=3010, key_evidence=None, confluence_factors_json="cf_plain\ncf2"),
-                _make_analysis(
-                    id=3011,
-                    key_evidence=None,
-                    confluence_factors_json=None,
-                    rationale="First long sentence here. Second long sentence.",
-                ),
+        _install_exec_store(open_positions_count=0, skip_order_events=True, log_result_noop=True)
+        for an_ev in (
+            _make_analysis(id=3006, key_evidence=["ev1"]),
+            _make_analysis(id=3007, key_evidence="plain text evidence\nline2"),
+            _make_analysis(id=3008, key_evidence=None, confluence_factors_json=["cf1"]),
+            _make_analysis(id=3009, key_evidence=None, confluence_factors_json='["cf_json"]'),
+            _make_analysis(id=3010, key_evidence=None, confluence_factors_json="cf_plain\ncf2"),
+            _make_analysis(
+                id=3011,
+                key_evidence=None,
+                confluence_factors_json=None,
+                rationale="First long sentence here. Second long sentence.",
+            ),
+        ):
+            with patch(
+                "monika.application.execution.service.executors.analysis_submission.extract_quant_scorecard",
+                return_value={"edge": 1},
             ):
-                with patch(
-                    "monika.application.execution.service.executors.analysis_submission.extract_quant_scorecard",
-                    return_value={"edge": 1},
-                ):
-                    r_ev_fail = await svc._submit_and_record_order(
-                        _FakeSession(scalar_vals=[None, None, 0]), an_ev, ctx
-                    )
-                    assert r_ev_fail.executed is False
+                r_ev_fail = await svc._submit_and_record_order(_FakeSession(scalar_vals=[None, None, 0]), an_ev, ctx)
+                assert r_ev_fail.executed is False
 
         # Evidence verifier exception (non-fatal) + RateThrottler rejection
         svc.evidence_verifier = MagicMock(pre_trade_assertions=AsyncMock(side_effect=RuntimeError("ev crash")))
         svc.rate_throttler = MagicMock(
             wait_and_acquire=AsyncMock(return_value=MagicMock(allowed=False, reason="rate limit"))
         )
-        with (
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-        ):
-            r_thr = await svc._submit_and_record_order(
-                _FakeSession(scalar_vals=[None, None, 0]), _make_analysis(id=3012), ctx
-            )
-            assert r_thr.executed is False
+        r_thr = await svc._submit_and_record_order(
+            _FakeSession(scalar_vals=[None, None, 0]), _make_analysis(id=3012), ctx
+        )
+        assert r_thr.executed is False
 
         # Second pre-MT5 recheck: total_exposure >= max_concurrent, and exception
         svc.rate_throttler = None
-        with patch.object(svc, "_transition_order_state", AsyncMock()):
-            r_max_c2 = await svc._submit_and_record_order(
-                _FakeSession(scalar_vals=[None, None, 0, 0, 5, 0]), _make_analysis(id=3013), ctx
-            )
-            assert r_max_c2.executed is False
+        _install_exec_store(skip_order_events=True, log_result_noop=True)
+        r_max_c2 = await svc._submit_and_record_order(
+            _FakeSession(scalar_vals=[None, None, 0, 0, 5, 0]), _make_analysis(id=3013), ctx
+        )
+        assert r_max_c2.executed is False
 
-            r_cnt_err2 = await svc._submit_and_record_order(
-                _FakeSession(scalar_vals=[None, None, 0, 0, RuntimeError("cnt2 err")]),
-                _make_analysis(id=3014),
-                ctx,
-            )
-            assert r_cnt_err2.executed is False
+        r_cnt_err2 = await svc._submit_and_record_order(
+            _FakeSession(scalar_vals=[None, None, 0, 0, RuntimeError("cnt2 err")]),
+            _make_analysis(id=3014),
+            ctx,
+        )
+        assert r_cnt_err2.executed is False
 
-        # Broker submission: EffectGate fail-closed when None, then admitted partial fill (0 < exec_vol < req_vol), slippage calculation from exec_price, probe_lots <= 0.01, atr_row JSON, zero-trust verification warning, send_execution_notification fallback
+        # Broker submission: EffectGate fail-closed when None, then admitted partial fill
         from monika.application.execution.effect_gate import EffectGate
 
         svc.effect_gate = None
@@ -1648,11 +1760,8 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
         ctx_tiny = PreflightContext(
             **{**ctx.__dict__, "sizing": SizingResult(**{**sizing_ok.__dict__, "recommended_lots": 0.01})}
         )
+        _install_exec_store(open_positions_count=0, skip_order_events=True, save_pos_result=801, log_result_noop=True)
         with (
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_save_position", AsyncMock(return_value=801)),
-            patch.object(svc, "_log_result", AsyncMock()),
             patch(
                 "monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade",
                 AsyncMock(side_effect=RuntimeError("pt err")),
@@ -1688,18 +1797,20 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
             assert r_exec_ok.executed is True
             _EXECUTED_ANALYSIS_IDS.clear()
 
-        # Orphan rollback when _save_position returns None in live mode, and close_position raises
+        # Orphan rollback when save_executed_position returns None in live mode, and close_position raises
         svc.dry_run = False
         svc.broker_adapter = MagicMock(
             submit_order=AsyncMock(return_value={"success": True, "ticket": 7002, "price": None, "volume": 0.1}),
             close_position=AsyncMock(side_effect=RuntimeError("close orphan err")),
         )
-        with (
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_save_position", AsyncMock(return_value=None)),
-            patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())),
-        ):
+        _install_exec_store(
+            open_positions_count=0,
+            skip_order_events=True,
+            override_save_pos=True,
+            save_pos_result=None,
+            log_result_noop=True,
+        )
+        with patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())):
             with pytest.raises(RuntimeError, match="Failed to persist position"):
                 await svc._submit_and_record_order(
                     _FakeSession(scalar_vals=[None, None, 0, 0, 0, 0]),
@@ -1712,15 +1823,11 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
         svc.broker_adapter = MagicMock(
             submit_order=AsyncMock(return_value={"success": False, "error": "rejected by broker"})
         )
-        with (
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_log_result", AsyncMock()),
-            patch.object(
-                oe_mod,
-                "AgentNotifier",
-                return_value=MagicMock(send_warning=AsyncMock(side_effect=RuntimeError("fail notif err"))),
-            ),
+        _install_exec_store(open_positions_count=0, skip_order_events=True, log_result_noop=True)
+        with patch.object(
+            oe_mod,
+            "AgentNotifier",
+            return_value=MagicMock(send_warning=AsyncMock(side_effect=RuntimeError("fail notif err"))),
         ):
             r_bfail = await svc._submit_and_record_order(
                 _FakeSession(scalar_vals=[None, None, 0, 0, 0, 0]),
@@ -1802,16 +1909,14 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
 
     # 1a. Live equity<=0 abort & dry_run equity fallback + lock not acquired
     svc.dry_run = False
-    with patch.object(svc, "_get_equity", AsyncMock(return_value=0.0)):
-        assert (await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", account_equity=None))[
-            "success"
-        ] is False
+    svc.broker_adapter = None
+    svc.mt5.get_account_info = AsyncMock(return_value={"equity": 0.0})
+    assert (await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", account_equity=None))[
+        "success"
+    ] is False
 
     svc.dry_run = True
-    with (
-        patch.object(svc, "_get_equity", AsyncMock(return_value=0.0)),
-        patch.object(oe_mod, "transactional_advisory_lock", side_effect=_lock_false),
-    ):
+    with patch.object(oe_mod, "transactional_advisory_lock", side_effect=_lock_false):
         assert (await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", account_equity=None))[
             "success"
         ] is False
@@ -1862,22 +1967,19 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
                 ] is False
 
             with patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)):
-                with patch.object(svc, "_count_open_positions", AsyncMock(return_value=4)):
-                    assert (await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0))[
-                        "success"
-                    ] is False
+                _install_exec_store(open_positions_count=4, skip_order_events=True)
+                assert (await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0))[
+                    "success"
+                ] is False
 
                 # 1c. Primary leg AbortRequested -> primary leg failed
                 svc.rate_throttler = MagicMock(wait_and_acquire=AsyncMock())
                 svc.effect_gate = MagicMock(admit=AsyncMock(side_effect=AbortRequested("abort leg1")))
                 svc.broker_adapter = MagicMock()
-                with (
-                    patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                    patch.object(svc, "_transition_order_state", AsyncMock()),
-                ):
-                    assert (await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0))[
-                        "success"
-                    ] is False
+                _install_exec_store(open_positions_count=0, skip_order_events=True)
+                assert (await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0))[
+                    "success"
+                ] is False
 
                 # 1d. Primary leg succeeds (dry_run without adapter), Hedge leg fails -> rollback fails -> orphan_emergency persisted
                 svc.broker_adapter = None
@@ -1891,15 +1993,11 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
                 )
                 svc.mt5.close_position = AsyncMock(return_value={"success": False, "error": "close leg1 failed"})
                 orphan_pos = MagicMock(status="open")
-                with (
-                    patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                    patch.object(svc, "_transition_order_state", AsyncMock()),
-                    patch.object(svc, "_save_position", AsyncMock(return_value=901)),
-                    patch.object(
-                        oe_mod,
-                        "AgentNotifier",
-                        return_value=MagicMock(send_critical=AsyncMock(side_effect=RuntimeError("n err"))),
-                    ),
+                _install_exec_store(open_positions_count=0, skip_order_events=True, save_pos_result=901)
+                with patch.object(
+                    oe_mod,
+                    "AgentNotifier",
+                    return_value=MagicMock(send_critical=AsyncMock(side_effect=RuntimeError("n err"))),
                 ):
                     res_pair_orph = await svc.execute_paired_analyses(
                         _FakeSession(scalar_vals=[orphan_pos]), p_an, h_an, "pg_123456", 10000.0
@@ -1909,14 +2007,10 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
 
                 # 1e. Both legs succeed (dry_run=True without adapter) + PaperTracker error, then DB save error in live mode closing both legs
                 svc.dry_run = True
-                with (
-                    patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                    patch.object(svc, "_transition_order_state", AsyncMock()),
-                    patch.object(svc, "_save_position", AsyncMock(return_value=902)),
-                    patch(
-                        "monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade",
-                        AsyncMock(side_effect=RuntimeError("pt err")),
-                    ),
+                _install_exec_store(open_positions_count=0, skip_order_events=True, save_pos_result=902)
+                with patch(
+                    "monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade",
+                    AsyncMock(side_effect=RuntimeError("pt err")),
                 ):
                     res_pair_ok = await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0)
                     assert res_pair_ok["success"] is True
@@ -1929,207 +2023,213 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
                     ]
                 )
                 svc.mt5.close_position = AsyncMock(side_effect=RuntimeError("close both failed"))
-                with (
-                    patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                    patch.object(svc, "_transition_order_state", AsyncMock()),
-                    patch.object(svc, "_save_position", AsyncMock(side_effect=RuntimeError("db pair crash"))),
-                    patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())),
-                ):
+                _install_exec_store(
+                    open_positions_count=0,
+                    skip_order_events=True,
+                    save_pos_result=RuntimeError("db pair crash"),
+                )
+                with patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())):
                     with pytest.raises(RuntimeError, match="db pair crash"):
                         await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0)
 
     # 2. preplanned_executor.py (execute_preplanned_order)
     svc.dry_run = True
+    svc.broker_adapter = None
     # 2a. decision not buy/sell
     assert (await svc.execute_preplanned_order(_FakeSession(), "EURUSD", {"decision": "wait"})).executed is False
 
     # 2b. stale price abort
-    with patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.1000, True, 999.0))):
-        assert (
-            await svc.execute_preplanned_order(
-                _FakeSession(),
-                "EURUSD",
-                {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-            )
-        ).executed is False
+    svc.mt5.get_current_price = AsyncMock(
+        return_value={"bid": 1.1000, "ask": 1.1002, "fetched_at": time.time() - 999.0}
+    )
+    assert (
+        await svc.execute_preplanned_order(
+            _FakeSession(),
+            "EURUSD",
+            {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+        )
+    ).executed is False
 
     # 2c. Live spread check unacceptable & spread exception, live equity<=0 abort, dry_run equity fallback, sizing invalid
-    with patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.1000, False, 1.0))):
-        svc.dry_run = False
-        svc.broker_adapter = None
-        svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1500})
+    svc.dry_run = False
+    svc.broker_adapter = None
+    svc.mt5.get_current_price = AsyncMock(
+        side_effect=[
+            {"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)},
+            {"bid": 1.1000, "ask": 1.1500},
+        ]
+    )
+    assert (
+        await svc.execute_preplanned_order(
+            _FakeSession(),
+            "EURUSD",
+            {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+        )
+    ).executed is False
+
+    svc.mt5.get_current_price = AsyncMock(
+        side_effect=[
+            {"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)},
+            RuntimeError("sp err"),
+        ]
+    )
+    svc.mt5.get_account_info = AsyncMock(return_value={"equity": 0.0})
+    assert (
+        await svc.execute_preplanned_order(
+            _FakeSession(),
+            "EURUSD",
+            {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+            account_equity=None,
+        )
+    ).executed is False
+
+    svc.dry_run = True
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+    svc.mt5.get_account_info = AsyncMock(return_value={"equity": 0.0})
+    with patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)):
         assert (
             await svc.execute_preplanned_order(
                 _FakeSession(),
                 "EURUSD",
                 {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+                account_equity=None,
             )
         ).executed is False
 
-        svc.mt5.get_current_price = AsyncMock(side_effect=RuntimeError("sp err"))
-        with patch.object(svc, "_get_equity", AsyncMock(return_value=0.0)):
+    # 2d. specified_lots clamping with invalid max_lot/min_lot on spec
+    bad_spec = MagicMock(max_lot="bad", min_lot="bad")
+    sizing_bad_spec = types.SimpleNamespace(**{**sizing_ok.__dict__, "_instrument_spec": bad_spec})
+    _install_exec_store(log_result_noop=True)
+    with (
+        patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad_spec)),
+        patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
+    ):
+        s_get_err = _FakeSession()
+        setattr(s_get_err, "get", AsyncMock(side_effect=RuntimeError("get err")))
+        assert (
+            await svc.execute_preplanned_order(
+                s_get_err,
+                "EURUSD",
+                {
+                    "decision": "buy",
+                    "entry_price": 1.1000,
+                    "stop_loss": 1.0950,
+                    "take_profit": 1.1100,
+                    "lot_size": 0.2,
+                    "analysis_id": 10,
+                },
+                account_equity=10000.0,
+            )
+        ).risk_approved is False
+
+    with (
+        patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
+        patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
+    ):
+        with patch.object(oe_mod, "transactional_advisory_lock", side_effect=_lock_false):
             assert (
                 await svc.execute_preplanned_order(
                     _FakeSession(),
                     "EURUSD",
                     {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                    account_equity=None,
+                    account_equity=10000.0,
                 )
             ).executed is False
 
-        svc.dry_run = True
-        with (
-            patch.object(svc, "_get_equity", AsyncMock(return_value=0.0)),
-            patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)),
-        ):
+        with patch.object(oe_mod, "transactional_advisory_lock", side_effect=_lock_true):
+            _install_exec_store(open_positions_count=RuntimeError("pos err"), skip_order_events=True)
             assert (
                 await svc.execute_preplanned_order(
                     _FakeSession(),
                     "EURUSD",
                     {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                    account_equity=None,
+                    account_equity=10000.0,
                 )
             ).executed is False
 
-        # 2d. specified_lots clamping with invalid max_lot/min_lot on spec, risk gate rejected, advisory lock false, _count_open_positions error & >= max_concurrent, throttler rejected, self-healing invoked, AbortRequested, partial fill + slippage + _save_position, failed execution
-        bad_spec = MagicMock(max_lot="bad", min_lot="bad")
-        setattr(sizing_ok, "_instrument_spec", bad_spec)
-        with (
-            patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
-            patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
-            patch.object(svc, "_log_result", AsyncMock()),
-        ):
-            s_get_err = _FakeSession()
-            setattr(s_get_err, "get", AsyncMock(side_effect=RuntimeError("get err")))
+            _install_exec_store(open_positions_count=5, skip_order_events=True)
             assert (
                 await svc.execute_preplanned_order(
-                    s_get_err,
+                    _FakeSession(),
+                    "EURUSD",
+                    {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+                    account_equity=10000.0,
+                )
+            ).executed is False
+
+            # Throttler rejected
+            svc.rate_throttler = MagicMock(
+                wait_and_acquire=AsyncMock(return_value=MagicMock(allowed=False, reason="throttled"))
+            )
+            _install_exec_store(open_positions_count=0, skip_order_events=True)
+            assert (
+                await svc.execute_preplanned_order(
+                    _FakeSession(),
+                    "EURUSD",
+                    {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+                    account_equity=10000.0,
+                )
+            ).executed is False
+
+            # AbortRequested from effect_gate
+            svc.rate_throttler = None
+            svc.broker_adapter = MagicMock()
+            svc.effect_gate = MagicMock(admit=AsyncMock(side_effect=AbortRequested("abort preplanned")))
+            _install_exec_store(open_positions_count=0, skip_order_events=True)
+            assert (
+                await svc.execute_preplanned_order(
+                    _FakeSession(),
+                    "EURUSD",
+                    {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+                    account_equity=10000.0,
+                )
+            ).executed is False
+
+            # Self-healing invoked on failure -> then partial fill success with AssetAnalysis object saved
+            from monika.application.execution.effect_gate import EffectGate
+
+            svc.effect_gate = EffectGate()
+            svc.broker_adapter = MagicMock(
+                get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+                submit_order=AsyncMock(return_value={"success": False, "error": "requote", "retcode": 10004}),
+            )
+            from monika.infrastructure.database.models import AssetAnalysis
+
+            real_an_obj = AssetAnalysis(id=55, symbol="EURUSD", decision="buy")
+            s_with_an = _FakeSession()
+            setattr(s_with_an, "get", AsyncMock(return_value=real_an_obj))
+            _install_exec_store(
+                open_positions_count=0,
+                skip_order_events=True,
+                save_pos_result=955,
+                log_result_noop=True,
+            )
+            with patch(
+                "monika.application.execution.service.self_healing_executor.MT5SelfHealingExecutor.heal_and_reexecute",
+                AsyncMock(
+                    return_value={
+                        "success": True,
+                        "ticket": 8501,
+                        "price": 1.1002,
+                        "volume": 0.05,
+                        "slippage": None,
+                    }
+                ),
+            ):
+                res_pp_ok = await svc.execute_preplanned_order(
+                    s_with_an,
                     "EURUSD",
                     {
                         "decision": "buy",
                         "entry_price": 1.1000,
                         "stop_loss": 1.0950,
                         "take_profit": 1.1100,
-                        "lot_size": 0.2,
-                        "analysis_id": 10,
+                        "analysis_id": 55,
                     },
                     account_equity=10000.0,
                 )
-            ).risk_approved is False
-
-        with (
-            patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
-            patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-        ):
-            with patch.object(oe_mod, "transactional_advisory_lock", side_effect=_lock_false):
-                assert (
-                    await svc.execute_preplanned_order(
-                        _FakeSession(),
-                        "EURUSD",
-                        {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                        account_equity=10000.0,
-                    )
-                ).executed is False
-
-            with patch.object(oe_mod, "transactional_advisory_lock", side_effect=_lock_true):
-                with patch.object(svc, "_count_open_positions", AsyncMock(side_effect=RuntimeError("pos err"))):
-                    assert (
-                        await svc.execute_preplanned_order(
-                            _FakeSession(),
-                            "EURUSD",
-                            {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                            account_equity=10000.0,
-                        )
-                    ).executed is False
-
-                with patch.object(svc, "_count_open_positions", AsyncMock(return_value=5)):
-                    assert (
-                        await svc.execute_preplanned_order(
-                            _FakeSession(),
-                            "EURUSD",
-                            {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                            account_equity=10000.0,
-                        )
-                    ).executed is False
-
-                # Throttler rejected
-                svc.rate_throttler = MagicMock(
-                    wait_and_acquire=AsyncMock(return_value=MagicMock(allowed=False, reason="throttled"))
-                )
-                with (
-                    patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                    patch.object(svc, "_transition_order_state", AsyncMock()),
-                ):
-                    assert (
-                        await svc.execute_preplanned_order(
-                            _FakeSession(),
-                            "EURUSD",
-                            {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                            account_equity=10000.0,
-                        )
-                    ).executed is False
-
-                # AbortRequested from effect_gate
-                svc.rate_throttler = None
-                svc.broker_adapter = MagicMock()
-                svc.effect_gate = MagicMock(admit=AsyncMock(side_effect=AbortRequested("abort preplanned")))
-                with (
-                    patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                    patch.object(svc, "_transition_order_state", AsyncMock()),
-                ):
-                    assert (
-                        await svc.execute_preplanned_order(
-                            _FakeSession(),
-                            "EURUSD",
-                            {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                            account_equity=10000.0,
-                        )
-                    ).executed is False
-
-                # Self-healing invoked on failure -> then partial fill success with AssetAnalysis object saved
-                from monika.application.execution.effect_gate import EffectGate
-
-                svc.effect_gate = EffectGate()
-                svc.broker_adapter = MagicMock(
-                    submit_order=AsyncMock(return_value={"success": False, "error": "requote", "retcode": 10004})
-                )
-                from monika.infrastructure.database.models import AssetAnalysis
-
-                real_an_obj = AssetAnalysis(id=55, symbol="EURUSD", decision="buy")
-                s_with_an = _FakeSession()
-                setattr(s_with_an, "get", AsyncMock(return_value=real_an_obj))
-                with (
-                    patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                    patch.object(svc, "_transition_order_state", AsyncMock()),
-                    patch.object(svc, "_save_position", AsyncMock(return_value=955)),
-                    patch.object(svc, "_log_result", AsyncMock()),
-                    patch(
-                        "monika.application.execution.service.self_healing_executor.MT5SelfHealingExecutor.heal_and_reexecute",
-                        AsyncMock(
-                            return_value={
-                                "success": True,
-                                "ticket": 8501,
-                                "price": 1.1002,
-                                "volume": 0.05,
-                                "slippage": None,
-                            }
-                        ),
-                    ),
-                ):
-                    res_pp_ok = await svc.execute_preplanned_order(
-                        s_with_an,
-                        "EURUSD",
-                        {
-                            "decision": "buy",
-                            "entry_price": 1.1000,
-                            "stop_loss": 1.0950,
-                            "take_profit": 1.1100,
-                            "analysis_id": 55,
-                        },
-                        account_equity=10000.0,
-                    )
-                    assert res_pp_ok.executed is True
-                    _EXECUTED_ANALYSIS_IDS.clear()
+                assert res_pp_ok.executed is True
+                _EXECUTED_ANALYSIS_IDS.clear()
 
     # 3. proposal_executor.py (execute_proposal)
     prop = TradeProposal(
@@ -2153,13 +2253,26 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
         assert (await svc.execute_proposal(_FakeSession(), prop)).executed is False
 
     # 3c. Plugin pre_order veto, pre_order exception, post_order exception, risk_approved=False release_lock, and executed=False mark_failed
-    fake_guard = MagicMock(
-        generate_key=MagicMock(return_value="k_1"),
-        acquire_lock=AsyncMock(return_value=(True, None)),
-        release_lock=AsyncMock(),
-        mark_completed=AsyncMock(),
-        mark_failed=AsyncMock(),
-    )
+    class _FakeGuard:
+        def __init__(self) -> None:
+            self.failed_keys: list[str] = []
+
+        def generate_key(self, **_kwargs: object) -> str:
+            return "k_1"
+
+        async def acquire_lock(self, **_kwargs: object) -> tuple[bool, None]:
+            return True, None
+
+        async def release_lock(self, key: str) -> None:
+            return None
+
+        async def mark_completed(self, key: str, ticket: int | None = None, **_kwargs: object) -> None:
+            return None
+
+        async def mark_failed(self, key: str, reason: str = "", **_kwargs: object) -> None:
+            self.failed_keys.append(key)
+
+    fake_guard = _FakeGuard()
     svc.idempotency_guard = fake_guard
 
     fake_engine_veto = MagicMock(
@@ -2168,10 +2281,6 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
     with patch("monika.application.plugins.engine.engine.get_plugin_engine", return_value=fake_engine_veto):
         assert (await svc.execute_proposal(_FakeSession(), prop)).executed is False
 
-    fake_engine_err = MagicMock(
-        emit_waterfall=AsyncMock(side_effect=RuntimeError("pre err")),
-        emit_hook=AsyncMock(side_effect=RuntimeError("post err")),
-    )
     res_unapproved = ExecutionResult(
         symbol="EURUSD",
         analysis_id=10,
@@ -2204,7 +2313,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
     ):
         await svc.execute_proposal(_FakeSession(), prop)
         await svc.execute_proposal(_FakeSession(), prop)
-        fake_guard.mark_failed.assert_awaited_once()
+        assert fake_guard.failed_keys == ["k_1"]
 
     # 4. tranche_executor.py (execute_tranche_order)
     sizing_ok.recommended_lots = 0.20
@@ -2240,11 +2349,10 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
         svc.rate_throttler = MagicMock(wait_and_acquire=AsyncMock())
         sess_tranche_fail = _FakeSession()
         setattr(sess_tranche_fail, "commit", AsyncMock(side_effect=RuntimeError("db tranche err")))
+        _install_exec_store(skip_order_events=True, save_pos_result=1)
         with (
             patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
             patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_save_position", AsyncMock(return_value=1)),
         ):
             res_tr_dbfail = await svc.execute_tranche_order(sess_tranche_fail, t_an, account_equity=10000.0)
             assert res_tr_dbfail["success"] is False
@@ -2258,11 +2366,10 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
             ]
         )
         svc.mt5.close_position = AsyncMock(side_effect=RuntimeError("rollback crash"))
+        _install_exec_store(skip_order_events=True, save_pos_result=RuntimeError("save orphan err"))
         with (
             patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
             patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_save_position", AsyncMock(side_effect=RuntimeError("save orphan err"))),
             patch.object(
                 oe_mod,
                 "AgentNotifier",
@@ -2628,28 +2735,27 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
 
     # Lines 414-418: BriefContaminationGuard raises (414-415) and brief_session.execute raises (417-418)
     svc.dry_run = True
+    svc.broker_adapter = None
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+    _install_exec_store(log_result_noop=True)
     brief_ok = MagicMock(generated_at=datetime.now(UTC) - timedelta(minutes=5))
     with (
         patch.object(
             oe_mod, "get_session", side_effect=lambda: _make_cm_session(_FakeSession(scalar_vals=[brief_ok, None]))
         ),
-        patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.1000, False, 1.0))),
         patch(
             "monika.application.protocol.brief_contamination_guard.BriefContaminationGuard.check_magnitude_based_staleness",
             AsyncMock(side_effect=RuntimeError("mag err")),
         ),
         patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)),
         patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
-        patch.object(svc, "_log_result", AsyncMock()),
     ):
         await svc._validate_analysis_preflight(_FakeSession(), _mk_an(brief_id=10), account_equity=10000.0)
 
     with (
         patch.object(oe_mod, "get_session", side_effect=lambda: _make_cm_session(_FakeSession(fail_execute=True))),
-        patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.1000, False, 1.0))),
         patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)),
         patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
-        patch.object(svc, "_log_result", AsyncMock()),
     ):
         await svc._validate_analysis_preflight(_FakeSession(), _mk_an(brief_id=10), account_equity=10000.0)
 
@@ -2663,12 +2769,10 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
 
     # Lines 586 (JPY symbol), 620, 622-623 (mt5.get_current_price returns None), 661-664 (mt5.get_current_price raises)
     svc.broker_adapter = None
-    svc.mt5.get_current_price = AsyncMock(return_value=None)
+    svc.mt5.get_current_price = AsyncMock(side_effect=[{"bid": 150.00, "ask": 150.02, "time": datetime.now(UTC)}, None])
     with (
-        patch.object(svc, "_get_current_price", AsyncMock(return_value=(150.00, False, 1.0))),
         patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)),
         patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
-        patch.object(svc, "_log_result", AsyncMock()),
     ):
         await svc._validate_analysis_preflight(
             _FakeSession(),
@@ -2676,12 +2780,12 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
             account_equity=10000.0,
         )
 
-    svc.mt5.get_current_price = AsyncMock(side_effect=RuntimeError("spread fetch err"))
+    svc.mt5.get_current_price = AsyncMock(
+        side_effect=[{"bid": 150.00, "ask": 150.02, "time": datetime.now(UTC)}, RuntimeError("spread fetch err")]
+    )
     with (
-        patch.object(svc, "_get_current_price", AsyncMock(return_value=(150.00, False, 1.0))),
         patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)),
         patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
-        patch.object(svc, "_log_result", AsyncMock()),
     ):
         await svc._validate_analysis_preflight(
             _FakeSession(),
@@ -2690,22 +2794,17 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
         )
 
     # Lines 686-687 (entry_zone price invalid float), 780-784 (not dry_run and equity <= 0), 814-815 (VIX query raises)
-    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002})
-    with (
-        patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.1000, False, 1.0))),
-        patch.object(svc, "_get_equity", AsyncMock(return_value=0.0)),
-    ):
-        r_zero_eq, _ = await svc._validate_analysis_preflight(
-            _FakeSession(), _mk_an(entry_zone={"price": "invalid_float"}), account_equity=None
-        )
-        assert r_zero_eq is not None and "live_equity_unavailable" in r_zero_eq.risk_checks_failed
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+    svc.mt5.get_account_info = AsyncMock(return_value={"equity": 0.0})
+    r_zero_eq, _ = await svc._validate_analysis_preflight(
+        _FakeSession(), _mk_an(entry_zone={"price": "invalid_float"}), account_equity=None
+    )
+    assert r_zero_eq is not None and "live_equity_unavailable" in r_zero_eq.risk_checks_failed
 
     svc.dry_run = True
     with (
-        patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.1000, False, 1.0))),
         patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)),
         patch.object(svc.gate, "check", AsyncMock(return_value=verdict_no)),
-        patch.object(svc, "_log_result", AsyncMock()),
     ):
         await svc._validate_analysis_preflight(
             _FakeSession(scalar_vals=[None, None, RuntimeError("vix err")]), _mk_an(), account_equity=10000.0
@@ -2734,11 +2833,8 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
         # Line 509: broker_adapter is None raises RuntimeError
         svc.broker_adapter = None
         svc.effect_gate = None
-        with (
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            pytest.raises(RuntimeError, match="Broker adapter is not initialized"),
-        ):
+        _install_exec_store(open_positions_count=0, skip_order_events=True, log_result_noop=True)
+        with pytest.raises(RuntimeError, match="Broker adapter is not initialized"):
             await svc._submit_and_record_order(_FakeSession(), sub_an, ctx_sub)
 
         # Lines 597 (partial fill), 721-722 (bad atr json), 793-794 (add_all raises), 809-810 (DecisionLogger raises), 835-836 (bad biases json), 865-866 (trajectory_logger raises), 883 (existing cfg), 887-888 (commit raises)
@@ -2763,11 +2859,8 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
                 raise RuntimeError("cfg commit err")
 
         setattr(sess_sub_1, "commit", _commit_fail_on_second)
+        _install_exec_store(open_positions_count=0, skip_order_events=True, save_pos_result=11, log_result_noop=True)
         with (
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_save_position", AsyncMock(return_value=11)),
-            patch.object(svc, "_log_result", AsyncMock()),
             patch("monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade", AsyncMock()),
             patch(
                 "monika.application.analysis.memory.decision_log.DecisionLogger.log_decision",
@@ -2781,7 +2874,13 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
 
         # Line 665: orphan rollback when broker_adapter becomes None after submit_order
         svc.dry_run = False
-        svc.mt5.close_position = AsyncMock(return_value={"success": True})
+        closed_tickets_mt5: list[int] = []
+
+        async def _mt5_close_rec(ticket: int) -> dict[str, object]:
+            closed_tickets_mt5.append(ticket)
+            return {"success": True}
+
+        svc.mt5.close_position = _mt5_close_rec
 
         async def _save_pos_clearing_adapter(**_k: object) -> None:
             svc.broker_adapter = None
@@ -2792,14 +2891,16 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
                 return_value={"success": True, "ticket": 7002, "price": 1.1000, "executed_volume": 0.20}
             )
         )
-        with (
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_save_position", _save_pos_clearing_adapter),
-            pytest.raises(RuntimeError, match="Failed to persist position"),
-        ):
+        _install_exec_store(
+            open_positions_count=0,
+            skip_order_events=True,
+            override_save_pos=True,
+            save_pos_fn=_save_pos_clearing_adapter,
+            log_result_noop=True,
+        )
+        with pytest.raises(RuntimeError, match="Failed to persist position"):
             await svc._submit_and_record_order(_FakeSession(), _mk_an(id=603), ctx_sub)
-        svc.mt5.close_position.assert_awaited_once_with(7002)
+        assert closed_tickets_mt5 == [7002]
 
         # 7. paired_executor.py: 257, 363, 390-398, 412, 448-449
         p_an = MagicMock(
@@ -2822,7 +2923,7 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
         )
         svc.mt5.get_symbol_info = AsyncMock(return_value={"contract_size": 100000.0})
 
-        # Lines 257, 363 & lines 448-449 (orphan primary _save_position raises)
+        # Lines 257, 363 & lines 448-449 (orphan primary save_executed_position raises)
         from monika.application.execution.effect_gate import EffectGate
 
         svc.effect_gate = EffectGate()
@@ -2836,12 +2937,15 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
             ),
             close_position=AsyncMock(return_value={"success": False, "error": "rb fail"}),
         )
+        _install_exec_store(
+            open_positions_count=0,
+            skip_order_events=True,
+            save_pos_result=RuntimeError("save orphan primary err"),
+            log_result_noop=True,
+        )
         with (
             patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
             patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_save_position", AsyncMock(side_effect=RuntimeError("save orphan primary err"))),
             patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())),
         ):
             r_pair_1 = await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0)
@@ -2865,11 +2969,10 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
             return await res if hasattr(res, "__await__") else {"success": True, "ticket": 8102}
 
         svc.effect_gate = MagicMock(admit=_admit_abort_on_second)
+        _install_exec_store(open_positions_count=0, skip_order_events=True, log_result_noop=True)
         with (
             patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
             patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
         ):
             r_pair_2 = await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0)
             assert r_pair_2["success"] is False
@@ -2880,13 +2983,8 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
         svc.effect_gate = None
         svc.dry_run = True
 
-        async def _transition_flip_dry_on_leg2(_sess: object, _ord: object, status: object, **kw: object) -> None:
-            details = kw.get("details")
-            if (
-                getattr(status, "value", status) == "submitted"
-                and isinstance(details, dict)
-                and details.get("leg") == 2
-            ):
+        async def _emit_flip_dry_on_leg2(payload: dict[str, object]) -> None:
+            if payload.get("new_state") == "submitted" and "LEG2" in str(payload.get("reason") or ""):
                 svc.dry_run = False
 
         async def _mt5_leg2_fail_flip_dry(*_a: object, **_k: object) -> dict[str, object]:
@@ -2894,17 +2992,21 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
             return {"success": False, "error": "mt5 leg2 fail"}
 
         svc.mt5.place_order = _mt5_leg2_fail_flip_dry
+        _install_exec_store(
+            open_positions_count=0,
+            skip_order_events=True,
+            log_result_noop=True,
+            on_emit_order_event=_emit_flip_dry_on_leg2,
+        )
         with (
             patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
             patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-            patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-            patch.object(svc, "_transition_order_state", side_effect=_transition_flip_dry_on_leg2),
         ):
             r_pair_3 = await svc.execute_paired_analyses(_FakeSession(), p_an, h_an, "pg_123456", 10000.0)
             assert r_pair_3["success"] is False
             assert p_an.execution_status == "rolled_back"
 
-        # 8. preplanned_executor.py: 80, 98-101, 147-148, 195-196, 217-218, 247-251, 275-285, 423-424, 613-614, 653, 693-694, 747, 762, 791, 813-829
+        # 8. preplanned_executor.py
         exec_preplanned_fn = getattr(svc, "execute_preplanned_order")
         assert (await exec_preplanned_fn(_FakeSession(), "EURUSD", "not_a_dict")).executed is False
 
@@ -2915,151 +3017,146 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
             )
         ).executed is False
 
-        with patch.object(svc, "_get_current_price", AsyncMock(return_value=(1.1000, False, 1.0))):
-            # Lines 195-196 (BUY sl_price >= current_price), 217-218 (SELL sl_price <= current_price)
-            assert (
-                await svc.execute_preplanned_order(
-                    _FakeSession(), "EURUSD", {"decision": "buy", "stop_loss": 1.1050, "take_profit": 1.1100}
-                )
-            ).executed is False
-            assert (
-                await svc.execute_preplanned_order(
-                    _FakeSession(), "EURUSD", {"decision": "sell", "stop_loss": 1.0950, "take_profit": 1.0900}
-                )
-            ).executed is False
+        svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+        # Lines 195-196 (BUY sl_price >= current_price), 217-218 (SELL sl_price <= current_price)
+        assert (
+            await svc.execute_preplanned_order(
+                _FakeSession(), "EURUSD", {"decision": "buy", "stop_loss": 1.1050, "take_profit": 1.1100}
+            )
+        ).executed is False
+        assert (
+            await svc.execute_preplanned_order(
+                _FakeSession(), "EURUSD", {"decision": "sell", "stop_loss": 1.0950, "take_profit": 1.0900}
+            )
+        ).executed is False
 
-            # Lines 247-251: percentage slippage exceeded
-            assert (
-                await svc.execute_preplanned_order(
-                    _FakeSession(),
-                    "EURUSD",
-                    {
-                        "decision": "buy",
-                        "entry_price": 1.0000,
-                        "stop_loss": 1.0950,
-                        "take_profit": 1.1100,
-                        "max_slippage_pct": 0.1,
-                    },
-                )
-            ).executed is False
+        # Lines 247-251: percentage slippage exceeded
+        assert (
+            await svc.execute_preplanned_order(
+                _FakeSession(),
+                "EURUSD",
+                {
+                    "decision": "buy",
+                    "entry_price": 1.0000,
+                    "stop_loss": 1.0950,
+                    "take_profit": 1.1100,
+                    "max_slippage_pct": 0.1,
+                },
+            )
+        ).executed is False
 
-            # Lines 275-285: pips slippage exceeded
-            assert (
-                await svc.execute_preplanned_order(
-                    _FakeSession(),
-                    "EURUSD",
-                    {
-                        "decision": "buy",
-                        "entry_price": 1.0990,
-                        "stop_loss": 1.0950,
-                        "take_profit": 1.1100,
-                        "max_slippage_pct": 50.0,
-                        "max_slippage_pips": 2.0,
-                    },
-                )
-            ).executed is False
+        # Lines 275-285: pips slippage exceeded
+        assert (
+            await svc.execute_preplanned_order(
+                _FakeSession(),
+                "EURUSD",
+                {
+                    "decision": "buy",
+                    "entry_price": 1.0990,
+                    "stop_loss": 1.0950,
+                    "take_profit": 1.1100,
+                    "max_slippage_pct": 50.0,
+                    "max_slippage_pips": 2.0,
+                },
+            )
+        ).executed is False
 
-            # Lines 423-424 (sizing.sl_distance_pips invalid float with lot_size > 0), 613-614 (TradingEventStore.emit raises), 653 (broker_adapter is None)
-            sizing_bad_pips = MagicMock(
-                symbol="EURUSD",
-                direction="BUY",
-                entry_price=1.1000,
-                stop_loss=1.0950,
-                take_profit=1.1100,
+        # Lines 423-424 (sizing.sl_distance_pips invalid float with lot_size > 0), 613-614 (TradingEventStore.emit raises), 653 (broker_adapter is None)
+        sizing_bad_pips = MagicMock(
+            symbol="EURUSD",
+            direction="BUY",
+            entry_price=1.1000,
+            stop_loss=1.0950,
+            take_profit=1.1100,
+            account_equity=10000.0,
+            risk_percent=1.0,
+            risk_amount_usd=100.0,
+            sl_distance_price=0.0050,
+            sl_distance_pips="not_a_float",
+            pip_value_per_lot=10.0,
+            raw_lots=0.10,
+            recommended_lots=0.10,
+            rr_ratio=2.0,
+            is_valid=True,
+            rejection_reasons=[],
+        )
+        svc.broker_adapter = None
+        svc.effect_gate = None
+        _install_exec_store(open_positions_count=0, skip_order_events=True, log_result_noop=True)
+        with (
+            patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad_pips)),
+            patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
+            patch(
+                "monika.infrastructure.database.event_store.TradingEventStore.emit",
+                AsyncMock(side_effect=RuntimeError("emit err")),
+            ),
+            pytest.raises(RuntimeError, match="Broker adapter is not initialized"),
+        ):
+            await svc.execute_preplanned_order(
+                _FakeSession(),
+                "EURUSD",
+                {
+                    "decision": "buy",
+                    "entry_price": 1.1000,
+                    "stop_loss": 1.0950,
+                    "take_profit": 1.1100,
+                    "lot_size": 0.15,
+                },
                 account_equity=10000.0,
-                risk_percent=1.0,
-                risk_amount_usd=100.0,
-                sl_distance_price=0.0050,
-                sl_distance_pips="not_a_float",
-                pip_value_per_lot=10.0,
-                raw_lots=0.10,
-                recommended_lots=0.10,
-                rr_ratio=2.0,
-                is_valid=True,
-                rejection_reasons=[],
             )
-            svc.broker_adapter = None
-            svc.effect_gate = None
-            with (
-                patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad_pips)),
-                patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-                patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                patch.object(svc, "_transition_order_state", AsyncMock()),
-                patch(
-                    "monika.infrastructure.database.event_store.TradingEventStore.emit",
-                    AsyncMock(side_effect=RuntimeError("emit err")),
-                ),
-                pytest.raises(RuntimeError, match="Broker adapter is not initialized"),
-            ):
-                await svc.execute_preplanned_order(
-                    _FakeSession(),
-                    "EURUSD",
-                    {
-                        "decision": "buy",
-                        "entry_price": 1.1000,
-                        "stop_loss": 1.0950,
-                        "take_profit": 1.1100,
-                        "lot_size": 0.15,
-                    },
-                    account_equity=10000.0,
-                )
 
-            # Lines 693-694 (heal_and_reexecute raises) & line 791 (mt5_result success=False -> OrderStatus.REJECTED)
-            svc.broker_adapter = MagicMock(
-                submit_order=AsyncMock(return_value={"success": False, "error": "broker rej"})
+        # Lines 693-694 (heal_and_reexecute raises) & line 791 (mt5_result success=False -> OrderStatus.REJECTED)
+        svc.broker_adapter = MagicMock(
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+            submit_order=AsyncMock(return_value={"success": False, "error": "broker rej"}),
+        )
+        from monika.application.execution.effect_gate import EffectGate
+
+        svc.effect_gate = EffectGate()
+        _install_exec_store(open_positions_count=0, skip_order_events=True, log_result_noop=True)
+        with (
+            patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
+            patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
+            patch(
+                "monika.application.execution.service.self_healing_executor.MT5SelfHealingExecutor.heal_and_reexecute",
+                AsyncMock(side_effect=RuntimeError("heal crash")),
+            ),
+        ):
+            r_prep_rej = await svc.execute_preplanned_order(
+                _FakeSession(),
+                "EURUSD",
+                {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+                account_equity=10000.0,
             )
-            from monika.application.execution.effect_gate import EffectGate
+            assert r_prep_rej.executed is False
 
-            svc.effect_gate = EffectGate()
-            with (
-                patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
-                patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-                patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                patch.object(svc, "_transition_order_state", AsyncMock()),
-                patch.object(svc, "_log_result", AsyncMock()),
-                patch(
-                    "monika.application.execution.service.self_healing_executor.MT5SelfHealingExecutor.heal_and_reexecute",
-                    AsyncMock(side_effect=RuntimeError("heal crash")),
-                ),
-            ):
-                r_prep_rej = await svc.execute_preplanned_order(
-                    _FakeSession(),
-                    "EURUSD",
-                    {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                    account_equity=10000.0,
-                )
-                assert r_prep_rej.executed is False
-
-            # Lines 747 (exec_price=None, slippage_pips=None), 762 (partial fill 0 < exec_vol < req_vol), 813-829 (eff_analysis_id=None saves Position directly)
-            svc.broker_adapter = MagicMock(
-                submit_order=AsyncMock(
-                    return_value={
-                        "success": True,
-                        "ticket": 8901,
-                        "price": None,
-                        "slippage_pips": None,
-                        "executed_volume": 0.05,
-                    }
-                )
+        # Lines 747 (exec_price=None, slippage_pips=None), 762 (partial fill 0 < exec_vol < req_vol), 813-829 (eff_analysis_id=None saves Position directly)
+        svc.broker_adapter = MagicMock(
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+            submit_order=AsyncMock(
+                return_value={
+                    "success": True,
+                    "ticket": 8901,
+                    "price": None,
+                    "slippage_pips": None,
+                    "executed_volume": 0.05,
+                }
+            ),
+        )
+        svc.effect_gate = EffectGate()
+        _install_exec_store(open_positions_count=0, skip_order_events=True, log_result_noop=True)
+        with (
+            patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
+            patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
+        ):
+            r_prep_part = await svc.execute_preplanned_order(
+                _FakeSession(),
+                "EURUSD",
+                {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
+                analysis_id=None,
+                account_equity=10000.0,
             )
-            from monika.application.execution.effect_gate import EffectGate
-
-            svc.effect_gate = EffectGate()
-            with (
-                patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
-                patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-                patch.object(svc, "_count_open_positions", AsyncMock(return_value=0)),
-                patch.object(svc, "_transition_order_state", AsyncMock()),
-                patch.object(svc, "_log_result", AsyncMock()),
-            ):
-                r_prep_part = await svc.execute_preplanned_order(
-                    _FakeSession(),
-                    "EURUSD",
-                    {"decision": "buy", "entry_price": 1.1000, "stop_loss": 1.0950, "take_profit": 1.1100},
-                    analysis_id=None,
-                    account_equity=10000.0,
-                )
-                assert r_prep_part.executed is True
+            assert r_prep_part.executed is True
 
     # 9. proposal_executor.py: 187-188 (pre_order waterfall returns (True, dict_plan))
     prop_ok = TradeProposal(
@@ -3136,10 +3233,10 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
 
         svc.dry_run = True
         svc.broker_adapter = MagicMock(submit_order=AsyncMock(side_effect=[_leg1_coro(), _leg2_coro()]))
+        _install_exec_store(skip_order_events=True, log_result_noop=True)
         with (
             patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
             patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
         ):
             r_tr_dry = await svc.execute_tranche_order(_FakeSession(), t_an2, account_equity=10000.0)
             assert r_tr_dry["success"] is False
@@ -3157,11 +3254,10 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
                 ]
             ),
         )
+        _install_exec_store(skip_order_events=True, save_pos_result=55, log_result_noop=True)
         with (
             patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
             patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
-            patch.object(svc, "_transition_order_state", AsyncMock()),
-            patch.object(svc, "_save_position", AsyncMock(return_value=55)),
             patch.object(oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock())),
         ):
             r_tr_no_close = await svc.execute_tranche_order(_FakeSession(), t_an2, account_equity=10000.0)

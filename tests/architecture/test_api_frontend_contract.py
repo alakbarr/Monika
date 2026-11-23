@@ -28,33 +28,48 @@ from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 app = assemble_unified_dashboard_app()
 
 ROOT_DIR = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
-API_TS_PATH = ROOT_DIR / "frontend" / "src" / "lib" / "api.ts"
+OPENAPI_TS_PATH = ROOT_DIR / "frontend" / "src" / "types" / "openapi.ts"
+FRONTEND_LIB_DIR = ROOT_DIR / "frontend" / "src" / "lib"
 
 
 def extract_frontend_api_paths() -> Set[tuple[str, str]]:
-    """Parse frontend/src/lib/api.ts and extract all (HTTP Method, relative URL path) tuples."""
-    if not API_TS_PATH.exists():
-        pytest.skip("frontend/src/lib/api.ts does not exist")
+    """Parse frontend OpenAPI types and typed API modules to extract (HTTP Method, URL path) tuples."""
+    assert OPENAPI_TS_PATH.is_file(), "frontend/src/types/openapi.ts must exist (run scripts/generate_openapi_types.py)"
+    lib_files = sorted(FRONTEND_LIB_DIR.glob("api*.ts"))
+    assert lib_files, "frontend/src/lib/api*.ts modules must exist"
 
-    content = API_TS_PATH.read_text(encoding="utf-8")
     calls: Set[tuple[str, str]] = set()
+    # 1. OpenAPI typed paths interface (`"/api/v1/...": { get: ...; post?: ... }`)
+    openapi_text = OPENAPI_TS_PATH.read_text(encoding="utf-8")
+    path_block_re = re.compile(r'["\'](/api/v1[^"\']*)["\']:\s*\{([^}]*)\}', re.S)
+    for raw_path, body in path_block_re.findall(openapi_text):
+        rel = raw_path.removeprefix("/api/v1") or "/"
+        norm = re.sub(r"\{[a-zA-Z0-9_]+\}", "{param}", rel).rstrip("/")
+        for verb in re.findall(r"\b(get|post|put|delete|patch)\??:", body):
+            if norm:
+                calls.add((verb.upper(), norm))
 
-    # 1. Plain strings: get<...>('/path...'), post<...>("/path...")
-    pattern_plain = re.compile(r"""(get|post|put|delete|patch)<[^>]*>\(\s*['"](/[^'"]+)['"]""")
-    for verb, m in pattern_plain.findall(content):
-        cleaned = m.split("?")[0].rstrip("/")
-        if cleaned:
-            calls.add((verb.upper(), cleaned))
-
-    # 2. Template strings: get<...>(`/path...`)
-    pattern_template = re.compile(r"""(get|post|put|delete|patch)<[^>]*>\(\s*`(/[^`\n\r]+)""")
-    for verb, raw_line in pattern_template.findall(content):
-        base = raw_line.split("?")[0]
-        base = re.sub(r"\$\{[^}]*\?.*", "", base)
-        base = re.sub(r"\$\{qs.*", "", base)
-        norm = re.sub(r"\$\{[^}]+\}", "{param}", base).rstrip("`").rstrip("/")
-        if norm:
-            calls.add((verb.upper(), norm))
+    # 2. Client call sites across frontend/src/lib/api*.ts
+    pattern_plain = re.compile(
+        r"""(apiGet|apiPost|apiPut|apiDel|get|post|put|delete|patch)<[^>]*>\(\s*['"](/[^'"]+)['"]"""
+    )
+    pattern_template = re.compile(
+        r"""(apiGet|apiPost|apiPut|apiDel|get|post|put|delete|patch)<[^>]*>\(\s*`(/[^`\n\r]+)"""
+    )
+    verb_map = {"apiGet": "GET", "apiPost": "POST", "apiPut": "PUT", "apiDel": "DELETE"}
+    for lib_file in lib_files:
+        content = lib_file.read_text(encoding="utf-8")
+        for fn_name, m in pattern_plain.findall(content):
+            cleaned = m.split("?")[0].rstrip("/")
+            if cleaned:
+                calls.add((verb_map.get(fn_name, fn_name.upper()), cleaned))
+        for fn_name, raw_line in pattern_template.findall(content):
+            base = raw_line.split("?")[0]
+            base = re.sub(r"\$\{[^}]*\?.*", "", base)
+            base = re.sub(r"\$\{qs.*", "", base)
+            norm = re.sub(r"\$\{[^}]+\}", "{param}", base).rstrip("`").rstrip("/")
+            if norm:
+                calls.add((verb_map.get(fn_name, fn_name.upper()), norm))
 
     return calls
 

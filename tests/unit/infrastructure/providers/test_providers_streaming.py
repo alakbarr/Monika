@@ -128,7 +128,7 @@ async def test_gemini_generate_calls_streaming_request():
         "monika.infrastructure.providers.gemini_provider.streaming_request", new_callable=AsyncMock
     ) as mock_stream_req:
         mock_stream_req.return_value = mock_result
-        with patch.object(provider, "_save_token_usage", new_callable=AsyncMock):
+        with patch("monika.infrastructure.providers.base.client.save_token_usage_record", new_callable=AsyncMock):
             with patch("monika.infrastructure.providers.gemini_provider.get_session"):
                 with patch(
                     "monika.infrastructure.providers.gemini_provider.GeminiRateLimiter.try_acquire", return_value=True
@@ -160,7 +160,15 @@ async def test_fallback_on_stream_timeout():
             return primary_client
         return fallback_client
 
-    with patch.object(factory, "_create_client_instance", side_effect=mock_create_instance):
+    with patch(
+        "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+        side_effect=lambda **kw: mock_create_instance(
+            kw["model_name"],
+            kw["role_config"],
+            slot_name=("primary" if kw.get("model_name") == "gemini-3.7-flash" else "fallback_1"),
+            task_role=kw.get("task_role"),
+        ),
+    ):
         result = await wrapper.classify_json("Judge the debate arguments")
 
         assert result["winner"] == "BULL"
@@ -191,7 +199,7 @@ async def test_gemini_generate_streaming_timeout_fallback_to_non_streaming():
             "monika.infrastructure.providers.gemini_provider.fetch_with_retry", new_callable=AsyncMock
         ) as mock_fetch:
             mock_fetch.return_value = mock_resp_dict
-            with patch.object(provider, "_save_token_usage", new_callable=AsyncMock):
+            with patch("monika.infrastructure.providers.base.client.save_token_usage_record", new_callable=AsyncMock):
                 with patch("monika.infrastructure.providers.gemini_provider.get_session"):
                     with patch(
                         "monika.infrastructure.providers.gemini_provider.GeminiRateLimiter.try_acquire",

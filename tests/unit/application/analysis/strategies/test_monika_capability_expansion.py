@@ -158,24 +158,30 @@ async def test_anchored_vwap_modes():
 @pytest.mark.asyncio
 async def test_optimal_levels_trade_style():
     mock_session = create_mock_async_session()
+    fake_analysis_port = MagicMock()
+    fake_analysis_port.get_latest_indicator = AsyncMock(return_value={"value": {"atr": 2.0}})
+    fake_analysis_port.get_active_smc_zones = AsyncMock(return_value={"order_blocks": [], "fvg_zones": []})
+    fake_analysis_port.get_sr_zones = AsyncMock(
+        return_value=[
+            {"price_low": 1990.0, "price_high": 1995.0, "strength": 2.0},
+            {"price_low": 2020.0, "price_high": 2025.0, "strength": 2.0},
+        ]
+    )
+    fake_analysis_port.get_liquidity_zones = AsyncMock(return_value=[])
+    fake_analysis_port.get_swing_points = AsyncMock(return_value=[])
+    fake_analysis_port.get_ohlcv_bars_window = AsyncMock(return_value=[])
+
     with (
         patch(
             "monika.application.analysis.calculators.intraday_level_optimizer.compute_daily_range_context",
             new_callable=AsyncMock,
         ) as mock_adr,
         patch(
-            "monika.application.analysis.calculators.intraday_level_optimizer._get_atr", new_callable=AsyncMock
-        ) as mock_atr,
-        patch(
-            "monika.application.analysis.calculators.intraday_level_optimizer._collect_zones", new_callable=AsyncMock
-        ) as mock_zones,
+            "monika.application.analysis.calculators.intraday_level_optimizer.get_analysis_data_port",
+            return_value=fake_analysis_port,
+        ),
     ):
         mock_adr.return_value = {"adr": 20.0, "current_range": 5.0, "status": "ok"}
-        mock_atr.return_value = 2.0
-        mock_zones.return_value = [
-            {"type": "sr_zone", "direction": None, "low": 1990.0, "high": 1995.0, "weight": 2.0},
-            {"type": "sr_zone", "direction": None, "low": 2020.0, "high": 2025.0, "weight": 2.0},
-        ]
         levels_intraday = await compute_optimal_levels(
             session=mock_session,
             symbol="XAUUSD",

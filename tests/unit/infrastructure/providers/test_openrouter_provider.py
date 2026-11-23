@@ -517,10 +517,11 @@ async def test_openrouter_upstream_fail_fast_no_key_rotation():
         )
         mock_create.side_effect = err_upstream
 
-        with patch.object(provider, "_get_client_for_key") as mock_get_client:
-            mock_client = MagicMock()
-            mock_client.chat.completions.create = mock_create
-            mock_get_client.return_value = mock_client
+        OpenRouterProvider._client_pool.clear()
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = mock_create
+        with patch("openai.AsyncOpenAI", return_value=mock_client):
+            provider.client = mock_client
 
             from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
 
@@ -533,6 +534,7 @@ async def test_openrouter_upstream_fail_fast_no_key_rotation():
             for k in ["sk-or-free-1", "sk-or-free-2", "sk-or-free-3", "sk-or-free-4"]:
                 assert (k, "z-ai/glm-5.2:free") in OpenRouterProvider._model_key_cooldowns
 
+        OpenRouterProvider._client_pool.clear()
         OpenRouterProvider.reset_cooldowns()
 
 
@@ -554,10 +556,11 @@ async def test_openrouter_502_503_service_unavailable_fail_fast():
         )
         mock_create.side_effect = err_503
 
-        with patch.object(provider, "_get_client_for_key") as mock_get_client:
-            mock_client = MagicMock()
-            mock_client.chat.completions.create = mock_create
-            mock_get_client.return_value = mock_client
+        OpenRouterProvider._client_pool.clear()
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = mock_create
+        with patch("openai.AsyncOpenAI", return_value=mock_client):
+            provider.client = mock_client
 
             from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 
@@ -566,6 +569,7 @@ async def test_openrouter_502_503_service_unavailable_fail_fast():
             assert exc_info.value.status == 503
             assert mock_create.call_count == 1
 
+        OpenRouterProvider._client_pool.clear()
         OpenRouterProvider.reset_cooldowns()
 
 

@@ -46,28 +46,33 @@ def test_record_heartbeat_and_check_feed():
 def test_circuit_breaker_manual_trip_and_reset():
     breaker = DataFeedCircuitBreaker()
     feed_name = "fred"
+    published_events = []
 
-    with patch.object(breaker, "_publish_event") as mock_pub:
+    class _RecordingBus:
+        def publish_nowait(self, event):
+            published_events.append(event)
+
+    with patch("monika.core.primitives.event_bus.get_event_bus", return_value=_RecordingBus()):
         # Trip
         tripped = breaker.trip(feed_name, reason="FRED API 500 internal server error", cooldown_seconds=600)
         assert tripped is True
         assert breaker.is_tripped() is True
         assert breaker.is_tripped(feed_name) is True
-        mock_pub.assert_called_once()
-        assert mock_pub.call_args[1]["is_active"] is True
+        assert len(published_events) == 1
+        assert published_events[0].is_active is True
 
         tripped_dict = breaker.get_tripped_feeds()
         assert feed_name in tripped_dict
         assert "FRED API 500" in tripped_dict[feed_name]["reason"]
 
         # Reset single feed
-        mock_pub.reset_mock()
+        published_events.clear()
         reset_res = breaker.reset(feed_name, reason="FRED API recovered")
         assert reset_res is True
         assert breaker.is_tripped(feed_name) is False
         assert breaker.is_tripped() is False
-        mock_pub.assert_called_once()
-        assert mock_pub.call_args[1]["is_active"] is False
+        assert len(published_events) == 1
+        assert published_events[0].is_active is False
 
 
 def test_evaluate_all_feeds_auto_trip():

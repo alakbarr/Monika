@@ -4,19 +4,20 @@ from monika.infrastructure.data_ingestion.scrapers.news.kitco_news import KitcoN
 
 
 class TestKitcoNewsScraper:
-    @patch("monika.infrastructure.data_ingestion.scrapers.news.kitco_news.BaseScraper._initialize_browser")
-    def test_fetch_news_fail(self, mock_init):
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.BaseScraper.ensure_browser")
+    def test_fetch_news_fail(self, mock_ensure):
         scraper = KitcoNewsScraper()
+        scraper.page = None
         scraper.navigate_with_fallback = MagicMock(return_value=False)
         news = scraper.fetch_news()
         assert news == []
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.news.kitco_news.BaseScraper._initialize_browser")
-    def test_fetch_news_success(self, mock_init):
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.BaseScraper.ensure_browser")
+    def test_fetch_news_success(self, mock_ensure):
         mock_page = MagicMock()
-        mock_init.return_value = mock_page
 
         scraper = KitcoNewsScraper()
+        scraper.page = mock_page
         scraper.navigate_with_fallback = MagicMock(return_value=True)
 
         # Mock articles

@@ -62,14 +62,14 @@ async def test_regime_classifier_probabilities():
     mock_res.scalar_one_or_none.return_value = None  # No VIX data
     mock_session.execute.return_value = mock_res
 
+    fake_analysis_port = MagicMock()
+    fake_analysis_port.get_latest_indicator = AsyncMock(return_value={"value": {"adx": 32.5}})
+    fake_analysis_port.get_indicator_history = AsyncMock(return_value=[{"value_json": '{"atr": 1.2}'}] * 20)
+
     with (
         patch(
-            "monika.application.analysis.calculators.technical_regime_calculator._get_latest_adx",
-            AsyncMock(return_value={"adx": 32.5}),
-        ),
-        patch(
-            "monika.application.analysis.calculators.technical_regime_calculator._get_atr_series",
-            AsyncMock(return_value=[1.2] * 20),
+            "monika.application.analysis.calculators.technical_regime_calculator.get_analysis_data_port",
+            return_value=fake_analysis_port,
         ),
         patch(
             "monika.application.analysis.calculators.technical_regime_calculator.compute_bollinger_donchian_chop",
@@ -192,6 +192,7 @@ async def test_edge_strategy_runner_ensemble_conflict_suppression():
     mon = get_strategy_decay_monitor()
     mon.get_health("tsm_momentum")
     mon.get_health("liquidity_sweep")
+    mon.get_health("gap_fade")
     runner = EdgeStrategyRunner(settings=settings, execution_service=MagicMock())
 
     sig_buy = EdgeSignal(
@@ -222,6 +223,13 @@ async def test_edge_strategy_runner_ensemble_conflict_suppression():
     mock_res.scalar_one_or_none.return_value = None  # No open position
     mock_session.execute.return_value = mock_res
 
+    routed_calls: list[dict] = []
+
+    class _RecordingReactiveGraph:
+        async def ainvoke(self, state, config=None):
+            routed_calls.append(state)
+            return state
+
     with (
         patch(
             "monika.application.scheduler.edge_strategy_runner.validate_data_freshness",
@@ -240,13 +248,18 @@ async def test_edge_strategy_runner_ensemble_conflict_suppression():
             AsyncMock(return_value=(True, "ok")),
         ),
         patch("monika.application.scheduler.edge_strategy_runner.get_session") as mock_get_session,
-        patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route,
+        patch(
+            "monika.application.graph.reactive_graph.get_reactive_graph",
+            return_value=_RecordingReactiveGraph(),
+        ),
     ):
         mock_get_session.return_value.__aenter__.return_value = mock_session
         await runner.run_once()
 
         # Conflicting signals on the same symbol (buy vs sell) must suppress all routing
-        mock_route.assert_not_called()
+        assert routed_calls == []
+        assert len(runner._signal_cooldowns) == 0
+        assert mock_session.add.call_count == 0
 
 
 @pytest.mark.asyncio
@@ -264,6 +277,8 @@ async def test_edge_strategy_runner_ensemble_concordance_boost():
     mon = get_strategy_decay_monitor()
     mon.get_health("tsm_momentum")
     mon.get_health("liquidity_sweep")
+    mon.get_health("gap_fade")
+    settings["trading"]["edge_strategy"]["macro_gate_exempt_strategies"] = ["tsm_momentum", "liquidity_sweep"]
     runner = EdgeStrategyRunner(settings=settings, execution_service=MagicMock())
 
     sig_buy1 = EdgeSignal(
@@ -290,9 +305,24 @@ async def test_edge_strategy_runner_ensemble_concordance_boost():
     )
 
     mock_session = create_mock_async_session()
+    added_rows: list[object] = []
+
+    def _record_add(obj):
+        if getattr(obj, "id", None) is None:
+            obj.id = len(added_rows) + 1
+        added_rows.append(obj)
+
+    mock_session.add = MagicMock(side_effect=_record_add)
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = None  # No open position
     mock_session.execute.return_value = mock_res
+
+    routed_states: list[dict] = []
+
+    class _RecordingReactiveGraph:
+        async def ainvoke(self, state, config=None):
+            routed_states.append(state)
+            return state
 
     with clock.frozen_time(datetime(2026, 1, 15, 12, 0, tzinfo=UTC)):
         with (
@@ -313,17 +343,21 @@ async def test_edge_strategy_runner_ensemble_concordance_boost():
                 AsyncMock(return_value=(True, "ok")),
             ),
             patch("monika.application.scheduler.edge_strategy_runner.get_session") as mock_get_session,
-            patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route,
+            patch(
+                "monika.application.graph.reactive_graph.get_reactive_graph",
+                return_value=_RecordingReactiveGraph(),
+            ),
         ):
             mock_get_session.return_value.__aenter__.return_value = mock_session
             await runner.run_once()
 
             # Concordant signals: chosen = sig_buy1, confidence boosted from 0.75 to 0.80
-            mock_route.assert_called_once()
-            routed_sig = mock_route.call_args[0][1]
-            assert routed_sig.strategy_id == "tsm_momentum"
-            assert round(routed_sig.confidence, 2) == 0.80
-            assert routed_sig.meta.get("ensemble_confirmed") is True
+            assert len(routed_states) == 1
+            analyses = routed_states[0]["event_data"]["analyses"]
+            assert len(analyses) == 1
+            assert analyses[0].source_strategy_id == "tsm_momentum"
+            assert round(sig_buy1.confidence, 2) == 0.80
+            assert sig_buy1.meta.get("ensemble_confirmed") is True
 
 
 @pytest.mark.asyncio

@@ -36,10 +36,12 @@ def test_cmd_plugin_info_found():
     dummy_plugin.status = "ACTIVE"
     dummy_plugin.config = {"foo": "bar"}
 
-    with patch("monika.interfaces.cli.plugins._create_engine") as mock_engine_fn:
+    with patch("monika.interfaces.cli.plugins.PluginEngine") as mock_engine_cls:
         mock_eng = MagicMock()
+        mock_eng.discover_entrypoints.return_value = []
+        mock_eng.discover_directory_plugins.return_value = []
         mock_eng.get_plugin.return_value = dummy_plugin
-        mock_engine_fn.return_value = mock_eng
+        mock_engine_cls.return_value = mock_eng
 
         args = MagicMock()
         args.plugin_action = "info"

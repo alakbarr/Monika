@@ -80,14 +80,37 @@ async def test_transient_concurrency_error_retry_and_rollback():
 
 @pytest.mark.asyncio
 async def test_base_provider_log_tool_call_uses_isolated_session():
-    """Verify BaseLLMClient._log_tool_call does not call commit on the caller's session."""
-    caller_session = MagicMock(spec=AsyncSession)
-    caller_session.commit = AsyncMock()
-    caller_session.add = MagicMock()
+    """Verify log_tool_call persists ActivityLog on an isolated session, never caller's session."""
 
-    isolated_session = MagicMock(spec=AsyncSession)
-    isolated_session.commit = AsyncMock()
-    isolated_session.add = MagicMock()
+    class _DummyClient(BaseLLMClient):
+        async def generate(self, prompt: str, system: str | None = None, **kwargs):
+            return ""
+
+        async def generate_content(self, *args, **kwargs):
+            return ""
+
+        async def classify_json(self, *args, **kwargs):
+            return None
+
+        async def run_agent(self, *args, **kwargs):
+            return {}
+
+        async def run_tool_agent(self, *args, **kwargs):
+            return {}
+
+    class _RecordingSession:
+        def __init__(self) -> None:
+            self.added: list[object] = []
+            self.commits = 0
+
+        def add(self, obj) -> None:
+            self.added.append(obj)
+
+        async def commit(self) -> None:
+            self.commits += 1
+
+    caller_session = _RecordingSession()
+    isolated_session = _RecordingSession()
 
     class AsyncContextManagerMock:
         async def __aenter__(self):
@@ -97,29 +120,35 @@ async def test_base_provider_log_tool_call_uses_isolated_session():
             return None
 
     with patch("monika.infrastructure.database.db.get_session", return_value=AsyncContextManagerMock()):
-        with patch.object(BaseLLMClient, "__abstractmethods__", set()):
-            provider = BaseLLMClient(model="test_model", settings={})
-            await provider._log_tool_call(caller_session, "fundamental", "get_dxy", {}, {"result": 1})
+        provider = _DummyClient(model="test_model", settings={})
+        await provider._log_tool_call(caller_session, "fundamental", "get_dxy", {}, {"result": 1})
 
     # Caller session should NOT be touched or committed
-    caller_session.commit.assert_not_called()
-    caller_session.add.assert_not_called()
+    assert caller_session.commits == 0
+    assert caller_session.added == []
 
-    # Isolated session should have added and committed the log entry
-    isolated_session.add.assert_called_once()
-    isolated_session.commit.assert_awaited_once()
+    # Isolated session should have added and committed the ActivityLog entry
+    assert len(isolated_session.added) == 1
+    assert isolated_session.commits == 1
 
 
 @pytest.mark.asyncio
 async def test_anthropic_provider_log_tool_call_uses_isolated_session():
-    """Verify AnthropicProvider._log_tool_call uses isolated session."""
-    caller_session = MagicMock(spec=AsyncSession)
-    caller_session.commit = AsyncMock()
-    caller_session.add = MagicMock()
+    """Verify AnthropicProvider uses isolated session for tool call logging."""
 
-    isolated_session = MagicMock(spec=AsyncSession)
-    isolated_session.commit = AsyncMock()
-    isolated_session.add = MagicMock()
+    class _RecordingSession:
+        def __init__(self) -> None:
+            self.added: list[object] = []
+            self.commits = 0
+
+        def add(self, obj) -> None:
+            self.added.append(obj)
+
+        async def commit(self) -> None:
+            self.commits += 1
+
+    caller_session = _RecordingSession()
+    isolated_session = _RecordingSession()
 
     class AsyncContextManagerMock:
         async def __aenter__(self):
@@ -129,14 +158,13 @@ async def test_anthropic_provider_log_tool_call_uses_isolated_session():
             return None
 
     with patch("monika.infrastructure.database.db.get_session", return_value=AsyncContextManagerMock()):
-        with patch.object(AnthropicProvider, "__init__", lambda self, *args, **kwargs: None):
-            provider = AnthropicProvider()
-            await provider._log_tool_call(caller_session, "fundamental", "get_treasury_yields", {}, {"status": "ok"})
+        provider = AnthropicProvider(model="claude-sonnet-4-6", api_key="test-key", settings={})
+        await provider._log_tool_call(caller_session, "fundamental", "get_treasury_yields", {}, {"status": "ok"})
 
-    caller_session.commit.assert_not_called()
-    caller_session.add.assert_not_called()
-    isolated_session.add.assert_called_once()
-    isolated_session.commit.assert_awaited_once()
+    assert caller_session.commits == 0
+    assert caller_session.added == []
+    assert len(isolated_session.added) == 1
+    assert isolated_session.commits == 1
 
 
 @pytest.mark.asyncio

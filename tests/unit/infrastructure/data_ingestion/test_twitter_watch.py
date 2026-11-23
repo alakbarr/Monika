@@ -1,96 +1,132 @@
-import pytest
 import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
-from pathlib import Path
+
 from monika.infrastructure.data_ingestion.scrapers.social.twitter_watch import TwitterWatchScraper
-from datetime import datetime, timezone, timedelta
+
+
+def _setup_scraper_dirs(scraper: TwitterWatchScraper, tmp_path) -> None:
+    scraper.session_dir = tmp_path
+    scraper.rotation_state_file = tmp_path / "twitter_pool_state.json"
+    scraper.quarantined_file = tmp_path / "twitter_quarantined.json"
+
+
+def _make_fake_page():
+    page = MagicMock()
+    page.process_id = None
+    page.url = "https://x.com/home"
+    page.eles.return_value = []
+    page.wait.ele_displayed.return_value = True
+    return page
 
 
 class TestTwitterWatchScraper:
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_load_cookies_success(self, mock_init, tmp_path):
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_load_cookies_success(self, mock_page_cls, _mock_opts, tmp_path):
+        injected_cookies = []
+        mock_page = _make_fake_page()
+        mock_page.set.cookies.side_effect = lambda c: injected_cookies.append(c)
+        mock_page.wait.ele_displayed.return_value = False
+        mock_page_cls.return_value = mock_page
+
+        (tmp_path / "twitter_session_1.json").write_text('[{"name": "test", "value": "1"}]', encoding="utf-8")
+
         scraper = TwitterWatchScraper()
+        _setup_scraper_dirs(scraper, tmp_path)
+        tweets = scraper.fetch_latest_tweets()
 
-        cookie_file = tmp_path / "test_cookies.json"
-        cookie_file.write_text('[{"name": "test", "value": "1"}]')
+        assert tweets == []
+        primary_batch = injected_cookies[0]
+        assert any(c.get("name") == "test" and c.get("value") == "1" for c in primary_batch)
+        assert any(c.get("name") == "lang" and c.get("value") == "en" for c in primary_batch)
 
-        cookies = scraper._load_cookies(str(cookie_file))
-        assert any(c.get("name") == "test" and c.get("value") == "1" for c in cookies)
-        assert any(c.get("name") == "lang" and c.get("value") == "en" for c in cookies)
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_load_cookies_forces_lang_en_from_id(self, mock_page_cls, _mock_opts, tmp_path):
+        injected_cookies = []
+        mock_page = _make_fake_page()
+        mock_page.set.cookies.side_effect = lambda c: injected_cookies.append(c)
+        mock_page.wait.ele_displayed.return_value = False
+        mock_page_cls.return_value = mock_page
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_load_cookies_forces_lang_en_from_id(self, mock_init, tmp_path):
+        # Dict format with lang=id
+        dict_dir = tmp_path / "dict"
+        dict_dir.mkdir()
+        (dict_dir / "twitter_session_dict.json").write_text(
+            '{"auth_token": "abc123xyz", "lang": "id"}', encoding="utf-8"
+        )
         scraper = TwitterWatchScraper()
+        _setup_scraper_dirs(scraper, dict_dir)
+        scraper.fetch_latest_tweets()
+        assert isinstance(injected_cookies[0], dict)
+        assert injected_cookies[0]["lang"] == "en"
 
-        # Test dict format with lang=id
-        dict_cookie_file = tmp_path / "dict_cookies.json"
-        dict_cookie_file.write_text('{"auth_token": "abc123xyz", "lang": "id"}')
+        # List format with lang=id
+        injected_cookies.clear()
+        list_dir = tmp_path / "list"
+        list_dir.mkdir()
+        (list_dir / "twitter_session_list.json").write_text(
+            '[{"name": "lang", "value": "id", "domain": ".x.com"}]', encoding="utf-8"
+        )
+        _setup_scraper_dirs(scraper, list_dir)
+        scraper.fetch_latest_tweets()
+        assert isinstance(injected_cookies[0], list)
+        assert injected_cookies[0][0]["value"] == "en"
 
-        cookies_dict = scraper._load_cookies(str(dict_cookie_file))
-        assert isinstance(cookies_dict, dict)
-        assert cookies_dict["lang"] == "en"
-
-        # Test list format with lang=id
-        list_cookie_file = tmp_path / "list_cookies.json"
-        list_cookie_file.write_text('[{"name": "lang", "value": "id", "domain": ".x.com"}]')
-
-        cookies_list = scraper._load_cookies(str(list_cookie_file))
-        assert isinstance(cookies_list, list)
-        assert cookies_list[0]["value"] == "en"
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_pick_session_no_sessions(self, mock_init, tmp_path):
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_pick_session_no_sessions(self, mock_page_cls, _mock_opts, tmp_path):
+        mock_page_cls.return_value = _make_fake_page()
         scraper = TwitterWatchScraper()
-        scraper.session_dir = tmp_path
+        _setup_scraper_dirs(scraper, tmp_path)
 
-        session = scraper._pick_session()
-        assert session is None
+        tweets = scraper.fetch_latest_tweets()
+        assert tweets == []
+        assert scraper.last_fetch_status == "no_articles"
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_pick_session_with_sessions(self, mock_init, tmp_path):
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_pick_session_with_sessions(self, mock_page_cls, _mock_opts, tmp_path):
+        mock_page = _make_fake_page()
+        mock_page.wait.ele_displayed.return_value = False
+        mock_page_cls.return_value = mock_page
+
         scraper = TwitterWatchScraper()
-        scraper.session_dir = tmp_path
-        scraper.rotation_state_file = tmp_path / "twitter_pool_state.json"
-        scraper.quarantined_file = tmp_path / "twitter_quarantined.json"
+        _setup_scraper_dirs(scraper, tmp_path)
 
-        # Create fake sessions
-        (tmp_path / "twitter_session_1.json").touch()
-        (tmp_path / "twitter_session_2.json").touch()
+        s1 = tmp_path / "twitter_session_1.json"
+        s2 = tmp_path / "twitter_session_2.json"
+        s1.write_text('[{"name": "s1", "value": "1"}]', encoding="utf-8")
+        s2.write_text('[{"name": "s2", "value": "2"}]', encoding="utf-8")
+        scraper.quarantined_file.write_text(json.dumps([str(s1)]), encoding="utf-8")
 
-        # Quarantine session 1
-        with open(scraper.quarantined_file, "w") as f:
-            json.dump([str(tmp_path / "twitter_session_1.json")], f)
+        scraper.fetch_latest_tweets()
+        state = json.loads(scraper.rotation_state_file.read_text(encoding="utf-8"))
+        assert str(s2) in state["used"]
+        assert str(s1) not in state["used"]
 
-        session = scraper._pick_session()
-        assert session == str(tmp_path / "twitter_session_2.json")
-
-        # rotation state updated
-        with open(scraper.rotation_state_file, "r") as f:
-            state = json.load(f)
-            assert str(tmp_path / "twitter_session_2.json") in state["used"]
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_fetch_latest_tweets_no_session(self, mock_init):
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_fetch_latest_tweets_no_session(self, mock_page_cls, _mock_opts, tmp_path):
+        mock_page_cls.return_value = _make_fake_page()
         scraper = TwitterWatchScraper()
-        scraper._pick_session = MagicMock(return_value=None)
+        _setup_scraper_dirs(scraper, tmp_path)
 
         tweets = scraper.fetch_latest_tweets()
         assert tweets == []
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_fetch_latest_tweets_success(self, mock_init):
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_fetch_latest_tweets_success(self, mock_page_cls, _mock_opts, tmp_path):
+        mock_page = _make_fake_page()
+        mock_page_cls.return_value = mock_page
+
+        (tmp_path / "twitter_session_1.json").write_text('[{"name": "test", "value": "1"}]', encoding="utf-8")
 
         scraper = TwitterWatchScraper()
-        scraper._pick_session = MagicMock(return_value="test_session.json")
-        scraper._load_cookies = MagicMock(return_value=[{"name": "test"}])
+        _setup_scraper_dirs(scraper, tmp_path)
 
-        mock_page.url = "https://x.com/home"
-        mock_page.eles.return_value = []  # no login prompt
-        mock_page.wait.ele_displayed.return_value = True  # articles found
-
-        # Mock article HTML
         mock_article = MagicMock()
         now_iso = datetime.now(timezone.utc).isoformat()
         mock_article.html = f'''
@@ -103,8 +139,6 @@ class TestTwitterWatchScraper:
         </article>
         '''
 
-        # Second call to page.eles("tag:article") returns the article, third returns empty (so it breaks loop early for testing)
-        # Actually it loops max_scrolls times, let's just make consecutive_old trigger
         old_time = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
         mock_old = MagicMock()
         mock_old.html = f'''
@@ -115,19 +149,10 @@ class TestTwitterWatchScraper:
         '''
 
         mock_page.eles.side_effect = [
-            [],  # sign in check
-            [
-                mock_article,
-                mock_old,
-                mock_old,
-                mock_old,
-                mock_old,
-                mock_old,
-                mock_old,
-            ],  # 1 good, 6 old -> consecutive_old > 5 breaks loop
+            [],
+            [mock_article, mock_old, mock_old, mock_old, mock_old, mock_old, mock_old],
         ]
 
-        # Avoid sleeping
         with patch("time.sleep"):
             tweets = scraper.fetch_latest_tweets()
 
@@ -137,68 +162,61 @@ class TestTwitterWatchScraper:
         assert tweets[0].media_urls == ["http://img.com/1.jpg"]
         assert tweets[0].url == "https://x.com/testuser/status/123456"
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_fetch_latest_tweets_exits_on_time_budget(self, mock_init):
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_fetch_latest_tweets_exits_on_time_budget(self, mock_page_cls, _mock_opts, tmp_path):
+        mock_page = _make_fake_page()
+        mock_page_cls.return_value = mock_page
+
+        (tmp_path / "twitter_session_1.json").write_text('[{"name": "test", "value": "1"}]', encoding="utf-8")
 
         scraper = TwitterWatchScraper()
-        scraper._pick_session = MagicMock(return_value="test_session.json")
-        scraper._load_cookies = MagicMock(return_value=[{"name": "test"}])
+        _setup_scraper_dirs(scraper, tmp_path)
 
-        mock_page.url = "https://x.com/home"
-        mock_page.eles.return_value = []
-        mock_page.wait.ele_displayed.return_value = True
-
-        # Simulate time budget exceeded right at the loop start
         with patch("time.monotonic", side_effect=[0.0, 70.0, 70.0]):
             tweets = scraper.fetch_latest_tweets()
             assert tweets == []
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_fetch_latest_tweets_exits_on_time_budget_in_article_loop(self, mock_init):
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_fetch_latest_tweets_exits_on_time_budget_in_article_loop(self, mock_page_cls, _mock_opts, tmp_path):
+        mock_page = _make_fake_page()
+        mock_page_cls.return_value = mock_page
+
+        (tmp_path / "twitter_session_1.json").write_text('[{"name": "test", "value": "1"}]', encoding="utf-8")
 
         scraper = TwitterWatchScraper()
-        scraper._pick_session = MagicMock(return_value="test_session.json")
-        scraper._load_cookies = MagicMock(return_value=[{"name": "test"}])
-
-        mock_page.url = "https://x.com/home"
-        mock_page.eles.return_value = []
-        mock_page.wait.ele_displayed.return_value = True
+        _setup_scraper_dirs(scraper, tmp_path)
 
         mock_article = MagicMock()
         mock_article.html = '<article><a href="/user/status/1">Link</a></article>'
         mock_page.eles.side_effect = [
-            [],  # login check
-            [mock_article, mock_article],  # articles
+            [],
+            [mock_article, mock_article],
         ]
 
-        # Call #1: start of method (0.0 -> deadline 65.0)
-        # Call #2: while loop check (10.0 < 65.0)
-        # Call #3: inside article loop (70.0 >= 65.0 -> break!)
         with patch("time.monotonic", side_effect=[0.0, 10.0, 70.0, 70.0, 70.0]):
             with patch("time.sleep"):
                 tweets = scraper.fetch_latest_tweets()
                 assert tweets == []
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.BaseScraper._initialize_browser")
-    def test_fetch_latest_tweets_rotates_and_quarantines_expired_session_after_wait(self, mock_init, tmp_path):
-        mock_page = MagicMock()
-        mock_init.return_value = mock_page
-
-        scraper = TwitterWatchScraper()
-        scraper.quarantined_file = tmp_path / "twitter_quarantined.json"
-        s1 = str(tmp_path / "twitter_session_dead.json")
-        s2 = str(tmp_path / "twitter_session_good.json")
-        scraper._pick_session = MagicMock(side_effect=[s1, s2])
-        scraper._load_cookies = MagicMock(return_value=[{"name": "auth_token", "value": "x", "domain": ".twitter.com"}])
-
-        # Session 1: initial URL ok, wait.ele_displayed False, then post-hydration check finds login prompt
-        # Session 2: initial URL ok, wait.ele_displayed True, returns 1 fresh article
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
+    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
+    def test_fetch_latest_tweets_rotates_and_quarantines_expired_session_after_wait(
+        self, mock_page_cls, _mock_opts, tmp_path
+    ):
+        mock_page = _make_fake_page()
         mock_page.url = "https://x.com/i/lists/123"
         mock_page.wait.ele_displayed.side_effect = [False, True]
+        mock_page_cls.return_value = mock_page
+
+        s1 = tmp_path / "twitter_session_dead.json"
+        s2 = tmp_path / "twitter_session_good.json"
+        s1.write_text('[{"name": "auth_token", "value": "dead", "domain": ".twitter.com"}]', encoding="utf-8")
+        s2.write_text('[{"name": "auth_token", "value": "good", "domain": ".twitter.com"}]', encoding="utf-8")
+
+        scraper = TwitterWatchScraper()
+        _setup_scraper_dirs(scraper, tmp_path)
 
         now_iso = datetime.now(timezone.utc).isoformat()
         mock_article = MagicMock()
@@ -215,11 +233,16 @@ class TestTwitterWatchScraper:
         mock_old.html = f'<article><a href="/macro/status/1">L</a><time datetime="{old_iso}"></time></article>'
 
         mock_page.eles.side_effect = [
-            [],  # s1 pre-wait login check
-            [MagicMock()],  # s1 post-wait login check -> found "Sign in to X"
-            [],  # s2 pre-wait login check
-            [mock_article] + [mock_old] * 6,  # s2 articles
+            [],
+            [MagicMock()],
+            [],
+            [mock_article] + [mock_old] * 6,
         ]
+
+        # Seed rotation state so s1 is tried first deterministically
+        scraper.rotation_state_file.write_text(
+            json.dumps({"available": [str(s1)], "used": [str(s2)]}), encoding="utf-8"
+        )
 
         with patch("time.sleep"):
             tweets = scraper.fetch_latest_tweets()
@@ -227,5 +250,5 @@ class TestTwitterWatchScraper:
         assert len(tweets) == 1
         assert tweets[0].content == "Fed update"
         quarantined = json.loads(scraper.quarantined_file.read_text(encoding="utf-8"))
-        assert s1 in quarantined
-        assert s2 not in quarantined
+        assert str(s1) in quarantined
+        assert str(s2) not in quarantined

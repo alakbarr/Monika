@@ -170,19 +170,21 @@ class TestChatAgentToolUnderstanding:
         m_bar_res = MagicMock()
         m_bar_res.scalar_one_or_none.return_value = bar
 
-        mock_session.execute = AsyncMock(side_effect=[m_trade_res, m_bar_res])
+        m_pos_res = MagicMock()
+        m_pos_res.scalars.return_value.all.return_value = []
+        m_pos_res.scalars.return_value.first.return_value = None
+        m_pos_res.scalar_one_or_none.return_value = None
+
+        mock_session.execute = AsyncMock(side_effect=[m_trade_res, m_bar_res, m_pos_res])
         mock_session.commit = AsyncMock()
 
         with patch("monika.application.agent.chat_agent.get_session") as mock_get_session:
             mock_get_session.return_value.__aenter__.return_value = mock_session
-            with patch(
-                "monika.application.analytics.paper_tracker.PaperTracker._close_linked_position", new_callable=AsyncMock
-            ):
-                result = await agent._execute_action(action)
-                assert "[OK] Paper trade #5 (XAUUSD) closed manually @ 2650.00000" in result
-                assert "Realized PnL: +1.92%" in result
-                assert trade.status == "closed"
-                assert trade.exit_price == 2650.0
+            result = await agent._execute_action(action)
+            assert "[OK] Paper trade #5 (XAUUSD) closed manually @ 2650.00000" in result
+            assert "Realized PnL: +1.92%" in result
+            assert trade.status == "closed"
+            assert trade.exit_price == 2650.0
 
     @pytest.mark.asyncio
     @patch("monika.application.agent.chat_agent.get_client_for_task")

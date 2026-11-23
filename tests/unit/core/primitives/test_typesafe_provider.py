@@ -802,23 +802,51 @@ async def test_openrouter_luna_decisions_provider():
     assert provider.model == "openai/gpt-6-luna-decisions"
     assert provider.is_openrouter is True
 
-    # Test direct system_one dispatch to _call_openrouter_decisions
-    mock_resp = SystemOneResponse(
-        model="openai/gpt-6-luna-decisions",
-        usage=Usage(input_tokens=150, output_tokens=0),
-        answers={"bias": ChoiceAnswer(choice="bullish", confidence=0.95, probabilities={"bullish": 0.95})},
+    mock_http_resp = mock.MagicMock()
+    mock_http_resp.status = 200
+    mock_http_resp.json = mock.AsyncMock(
+        return_value={
+            "model": "openai/gpt-6-luna-decisions",
+            "answers": {
+                "bias": {
+                    "type": "choice",
+                    "choice": "bullish",
+                    "confidence": 0.95,
+                    "probabilities": {"bullish": 0.95},
+                }
+            },
+            "usage": {"input_tokens": 150, "output_tokens": 0},
+        }
     )
-    with mock.patch.object(provider, "_call_openrouter_decisions", return_value=mock_resp) as mock_decide:
+    mock_post_ctx = mock.AsyncMock()
+    mock_post_ctx.__aenter__.return_value = mock_http_resp
+    mock_post_ctx.__aexit__.return_value = False
+    mock_http_session = mock.MagicMock()
+    mock_http_session.post.return_value = mock_post_ctx
+    mock_factory = mock.MagicMock()
+    mock_factory.get_session = mock.AsyncMock(return_value=mock_http_session)
+
+    with mock.patch(
+        "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
+        return_value=mock_factory,
+    ):
         res = await provider.system_one(state="Gold market state", questions={"bias": {"type": "choice"}})
         assert res.answers["bias"].choice == "bullish"
-        mock_decide.assert_awaited_once_with(
-            state="Gold market state", questions={"bias": {"type": "choice"}}, timeout=15.0
-        )
+        assert mock_http_session.post.called
+        posted_json = mock_http_session.post.call_args.kwargs["json"]
+        assert posted_json["state"] == "Gold market state"
 
+    mock_http_session.post.reset_mock()
     # Test classify_json dispatch
     with (
-        mock.patch.object(provider, "_call_openrouter_decisions", return_value=mock_resp) as mock_decide,
-        mock.patch.object(provider, "_save_token_usage") as mock_save,
+        mock.patch(
+            "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
+            return_value=mock_factory,
+        ),
+        mock.patch(
+            "monika.infrastructure.providers.base.client.save_token_usage_record",
+            new_callable=mock.AsyncMock,
+        ) as mock_save,
     ):
         res_json = await provider.classify_json(
             prompt="Gold market state",
@@ -828,5 +856,5 @@ async def test_openrouter_luna_decisions_provider():
         assert res_json["bias"] == "bullish"
         assert res_json["_confidence"] == 0.95
         assert res_json["_jev_model"] == "openai/gpt-6-luna-decisions"
-        mock_decide.assert_awaited_once()
+        assert mock_http_session.post.called
         mock_save.assert_awaited_once()

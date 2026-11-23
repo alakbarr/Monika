@@ -56,17 +56,42 @@ class MockPassStrategy(EdgeStrategy):
     # 20 profitable trades -> Sharpe > 1.5, MaxDD < 10%
     simulated_returns = [0.015, 0.02, 0.01, 0.012, 0.018, 0.022, 0.015, 0.017] * 4
 
-    with patch.object(scheduler, "_persist_candidate", new=AsyncMock()):
-        candidate = await scheduler.evaluate_and_register_candidate(
-            strategy_id="mock_pass",
-            class_name="MockPassStrategy",
-            code_str=valid_code,
-            symbol="EURUSD",
-            simulated_returns=simulated_returns,
-            concept="Momentum pullback with volatility band compression",
-            derived_from="parent_alpha_001",
-            generation=1,
-        )
+    from monika.core.container import get_container
+    from monika.infrastructure.database.repositories.scheduler_research_repository import (
+        SqlAlchemySchedulerResearchRepository,
+    )
+
+    class _FakeResearchStore(SqlAlchemySchedulerResearchRepository):
+        def open_tx(self, *, read_only: bool = False):
+            class _TxCtx:
+                async def __aenter__(self):
+                    return MagicMock()
+
+                async def __aexit__(self, *_args):
+                    return False
+
+            return _TxCtx()
+
+        async def upsert_system_config(self, **_kwargs):
+            return None
+
+        async def add_activity_log(self, **_kwargs):
+            return None
+
+        async def commit_tx(self, _tx):
+            return None
+
+    get_container().register_instance("scheduler_research_store", _FakeResearchStore())
+    candidate = await scheduler.evaluate_and_register_candidate(
+        strategy_id="mock_pass",
+        class_name="MockPassStrategy",
+        code_str=valid_code,
+        symbol="EURUSD",
+        simulated_returns=simulated_returns,
+        concept="Momentum pullback with volatility band compression",
+        derived_from="parent_alpha_001",
+        generation=1,
+    )
 
     assert candidate is not None
     assert candidate.derived_from == "parent_alpha_001"

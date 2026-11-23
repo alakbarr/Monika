@@ -65,11 +65,20 @@ async def test_edge_strategy_runner_blocks_experimental_in_live_mode_run_once():
         take_profit=2680.0,
     )
 
+    added_rows: list[object] = []
     mock_session = MagicMock()
     mock_res = MagicMock()
     mock_res.all.return_value = []
     mock_res.scalar_one_or_none.return_value = None
     mock_session.execute = AsyncMock(return_value=mock_res)
+    mock_session.add = MagicMock(side_effect=added_rows.append)
+
+    routed_calls: list[dict] = []
+
+    class _RecordingReactiveGraph:
+        async def ainvoke(self, state, config=None):
+            routed_calls.append(state)
+            return state
 
     with (
         patch(
@@ -89,11 +98,16 @@ async def test_edge_strategy_runner_blocks_experimental_in_live_mode_run_once():
             return_value=StrategyTier.EXPERIMENTAL,
         ),
         patch("monika.application.scheduler.edge_strategy_runner.get_session") as mock_get_session,
-        patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route,
+        patch(
+            "monika.application.graph.reactive_graph.get_reactive_graph",
+            return_value=_RecordingReactiveGraph(),
+        ),
     ):
         mock_get_session.return_value.__aenter__.return_value = mock_session
         await runner.run_once()
-        mock_route.assert_not_called()
+        assert routed_calls == []
+        assert added_rows == []
+        assert runner._signal_cooldowns == {}
 
 
 @pytest.mark.asyncio

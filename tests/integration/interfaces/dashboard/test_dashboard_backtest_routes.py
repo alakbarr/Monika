@@ -107,7 +107,7 @@ def test_get_backtest_run_details():
 def test_trigger_backtest_run():
     """Verify POST /api/backtest/run queues a background backtest execution."""
     with patch.dict(os.environ, {"DASHBOARD_API_KEYS": "admin:test_adm_key"}):
-        with patch("monika.interfaces.dashboard.routes.backtest._execute_background_backtest"):
+        with patch("fastapi.BackgroundTasks.add_task"):
             resp = client.post(
                 "/api/v1/backtest/run",
                 headers={"X-API-Key": "test_adm_key"},

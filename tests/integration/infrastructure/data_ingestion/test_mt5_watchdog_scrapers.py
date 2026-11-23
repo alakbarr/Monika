@@ -66,7 +66,10 @@ async def test_mt5_close_position_requote_fails_closed():
 @pytest.mark.asyncio
 async def test_mt5_in_flight_reconciliation_pending_orders():
     """Verify place_order timeout reconciliation recovers exact m:<nonce> pending orders and refuses un-nonced heuristics."""
+    from types import SimpleNamespace
+
     client = MT5Client()
+    client._broker_utc_offset_seconds = 0
     mock_pending_order = {
         "ticket": 88888,
         "symbol": "EURUSD",
@@ -78,50 +81,77 @@ async def test_mt5_in_flight_reconciliation_pending_orders():
         "tp": 1.1050,
         "comment": "",
     }
+    sym_info = SimpleNamespace(
+        volume_step=0.01,
+        volume_min=0.01,
+        volume_max=100.0,
+        trade_tick_size=0.00001,
+        digits=5,
+        filling_mode=1,
+        visible=True,
+    )
+    tick_info = SimpleNamespace(bid=1.0950, ask=1.0952)
 
-    async def _timeout_with_nonce(fn, *args, **kwargs):
-        # args[6] is broker_comment sent to _place_order ("m:<nonce> ...")
-        if len(args) > 6 and isinstance(args[6], str):
-            mock_pending_order["comment"] = args[6]
-        raise asyncio.TimeoutError("MT5 Timeout")
+    def _timeout_on_send(request):
+        mock_pending_order["comment"] = request.get("comment", "")
+        raise TimeoutError("MT5 Timeout")
 
-    with (
-        patch.object(client, "ensure_connected", new=AsyncMock(return_value=True)),
-        patch.object(client, "_run", side_effect=_timeout_with_nonce),
-        patch.object(client, "get_open_positions", new=AsyncMock(return_value=[])),
-        patch.object(client, "get_orders", new=AsyncMock(return_value=[mock_pending_order])),
-    ):
-        result = await client.place_order(
-            symbol="EURUSD",
-            direction="buy",
-            volume=0.2,
-            price=1.0950,
-            order_type="LIMIT",
-        )
+    try:
+        with (
+            patch.object(client, "ensure_connected", new=AsyncMock(return_value=True)),
+            patch("MetaTrader5.symbol_info", create=True, return_value=sym_info),
+            patch("MetaTrader5.symbol_select", create=True, return_value=True),
+            patch("MetaTrader5.symbol_info_tick", create=True, return_value=tick_info),
+            patch("MetaTrader5.order_check", create=True, return_value=None),
+            patch("MetaTrader5.TRADE_ACTION_PENDING", 5, create=True),
+            patch("MetaTrader5.ORDER_TYPE_BUY_LIMIT", 2, create=True),
+            patch("MetaTrader5.ORDER_FILLING_FOK", 1, create=True),
+            patch("MetaTrader5.ORDER_TIME_GTC", 0, create=True),
+            patch("MetaTrader5.order_send", create=True, side_effect=_timeout_on_send),
+            patch.object(client, "get_open_positions", new=AsyncMock(return_value=[])),
+            patch.object(client, "get_orders", new=AsyncMock(return_value=[mock_pending_order])),
+        ):
+            result = await client.place_order(
+                symbol="EURUSD",
+                direction="buy",
+                volume=0.2,
+                price=1.0950,
+                order_type="LIMIT",
+            )
 
-        assert result["success"] is True
-        assert result["ticket"] == 88888
-        assert result["price"] == 1.0950
+            assert result["success"] is True
+            assert result["ticket"] == 88888
+            assert result["price"] == 1.0950
+            assert result["recovered_from_timeout"] is True
 
-    # Un-nonced order with mismatched comment MUST fail closed as AMBIGUOUS_RECONCILE_REQUIRED
-    un_nonced_order = {**mock_pending_order, "ticket": 99999, "comment": "foreign_order"}
-    with (
-        patch.object(client, "ensure_connected", new=AsyncMock(return_value=True)),
-        patch.object(client, "_run", side_effect=asyncio.TimeoutError("MT5 Timeout")),
-        patch.object(client, "get_open_positions", new=AsyncMock(return_value=[])),
-        patch.object(client, "get_orders", new=AsyncMock(return_value=[un_nonced_order])),
-    ):
-        amb_result = await client.place_order(
-            symbol="EURUSD",
-            direction="buy",
-            volume=0.2,
-            price=1.0950,
-            order_type="LIMIT",
-        )
+        # Un-nonced order with mismatched comment MUST fail closed as AMBIGUOUS_RECONCILE_REQUIRED
+        un_nonced_order = {**mock_pending_order, "ticket": 99999, "comment": "foreign_order"}
+        with (
+            patch.object(client, "ensure_connected", new=AsyncMock(return_value=True)),
+            patch("MetaTrader5.symbol_info", create=True, return_value=sym_info),
+            patch("MetaTrader5.symbol_select", create=True, return_value=True),
+            patch("MetaTrader5.symbol_info_tick", create=True, return_value=tick_info),
+            patch("MetaTrader5.order_check", create=True, return_value=None),
+            patch("MetaTrader5.TRADE_ACTION_PENDING", 5, create=True),
+            patch("MetaTrader5.ORDER_TYPE_BUY_LIMIT", 2, create=True),
+            patch("MetaTrader5.ORDER_FILLING_FOK", 1, create=True),
+            patch("MetaTrader5.ORDER_TIME_GTC", 0, create=True),
+            patch("MetaTrader5.order_send", create=True, side_effect=TimeoutError("MT5 Timeout")),
+            patch.object(client, "get_open_positions", new=AsyncMock(return_value=[])),
+            patch.object(client, "get_orders", new=AsyncMock(return_value=[un_nonced_order])),
+        ):
+            amb_result = await client.place_order(
+                symbol="EURUSD",
+                direction="buy",
+                volume=0.2,
+                price=1.0950,
+                order_type="LIMIT",
+            )
 
-        assert amb_result["success"] is False
-        assert amb_result["status"] == "AMBIGUOUS_RECONCILE_REQUIRED"
-        assert result["recovered_from_timeout"] is True
+            assert amb_result["success"] is False
+            assert amb_result["status"] == "AMBIGUOUS_RECONCILE_REQUIRED"
+    finally:
+        await client.disconnect()
 
 
 @pytest.mark.asyncio

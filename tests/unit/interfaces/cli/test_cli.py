@@ -427,7 +427,10 @@ async def test_tui_dashboard_mount():
         "signals": [],
     }
     with (
-        patch.object(TradingDashboard, "_fetch_data_from_db", AsyncMock(return_value=mock_db_data)),
+        patch(
+            "monika.interfaces.cli.tui_app.controllers.data_sync.TuiDataSyncController.fetch_data_from_db",
+            AsyncMock(return_value=mock_db_data),
+        ),
         patch.object(TradingDashboard, "refresh_benchmark_table", AsyncMock()),
         patch.object(TradingDashboard, "refresh_plugins_table", AsyncMock()),
     ):
@@ -654,7 +657,10 @@ async def test_tui_command_bar_autocomplete_and_commands():
         "signals": [],
     }
     with (
-        patch.object(TradingDashboard, "_fetch_data_from_db", AsyncMock(return_value=mock_db_data)),
+        patch(
+            "monika.interfaces.cli.tui_app.controllers.data_sync.TuiDataSyncController.fetch_data_from_db",
+            AsyncMock(return_value=mock_db_data),
+        ),
         patch.object(TradingDashboard, "refresh_benchmark_table", AsyncMock()),
         patch.object(TradingDashboard, "refresh_plugins_table", AsyncMock()),
     ):
@@ -710,7 +716,10 @@ async def test_tui_ws_event_tick_preserves_position_counts():
         "signals": [],
     }
     with (
-        patch.object(TradingDashboard, "_fetch_data_from_db", AsyncMock(return_value=mock_db_data)),
+        patch(
+            "monika.interfaces.cli.tui_app.controllers.data_sync.TuiDataSyncController.fetch_data_from_db",
+            AsyncMock(return_value=mock_db_data),
+        ),
         patch.object(TradingDashboard, "refresh_benchmark_table", AsyncMock()),
         patch.object(TradingDashboard, "refresh_plugins_table", AsyncMock()),
     ):
@@ -847,26 +856,23 @@ async def test_tui_chat_auto_reconnect_on_stale_ws():
     fresh_msg = MagicMock()
     fresh_msg.type = aiohttp.WSMsgType.TEXT
     fresh_msg.data = '{"type": "complete", "text": "OK reply"}'
-    fresh_ws.receive = AsyncMock(return_value=fresh_msg)
+    fresh_ws.receive = AsyncMock(side_effect=[MagicMock(), fresh_msg])
+
+    mock_http_session = MagicMock()
+    mock_http_session.ws_connect = AsyncMock(return_value=fresh_ws)
+    mock_http_session.close = AsyncMock()
 
     with (
-        patch.object(chat_screen, "_connect_ws", AsyncMock(return_value=True)) as mock_conn,
+        patch("aiohttp.ClientSession", return_value=mock_http_session),
         patch.object(chat_screen, "query_one") as mock_query,
     ):
         mock_log = MagicMock()
         mock_query.return_value = mock_log
 
-        # Once connected, _ws becomes fresh_ws
-        async def do_connect():
-            chat_screen._ws = fresh_ws
-            return True
-
-        mock_conn.side_effect = do_connect
-
         await chat_screen._run_ws_turn("Halo Monika")
 
         assert chat_screen._ws is fresh_ws
-        assert mock_conn.await_count == 1
+        assert mock_http_session.ws_connect.await_count == 1
         assert fresh_ws.send_json.await_args is not None
         assert fresh_ws.send_json.await_args.args == ({"type": "message", "text": "Halo Monika"},)
         written_text = " ".join(str(c.args[0]) for c in mock_log.write.call_args_list if c.args)
@@ -880,10 +886,16 @@ async def test_tui_chat_fallback_to_local_on_ws_error():
 
     chat_screen = ChatScreen(api_url="http://127.0.0.1:8000")
     chat_screen._ws = None
+    local_agent = MagicMock()
+    local_agent.handle = AsyncMock(return_value=("Local fallback reply", None))
+    chat_screen._local_agent = local_agent
+
+    failing_session = MagicMock()
+    failing_session.ws_connect = AsyncMock(side_effect=ConnectionError("Dashboard offline"))
+    failing_session.close = AsyncMock()
 
     with (
-        patch.object(chat_screen, "_connect_ws", AsyncMock(return_value=False)),
-        patch.object(chat_screen, "_run_local_turn", AsyncMock()) as mock_local,
+        patch("aiohttp.ClientSession", return_value=failing_session),
         patch.object(chat_screen, "query_one") as mock_query,
     ):
         mock_query.return_value = MagicMock()
@@ -891,9 +903,9 @@ async def test_tui_chat_fallback_to_local_on_ws_error():
         await chat_screen._run_ws_turn("Test fallback")
 
         assert chat_screen._ws is None
-        assert mock_local.await_count == 1
-        assert mock_local.await_args is not None
-        assert mock_local.await_args.args == ("Test fallback",)
+        assert local_agent.handle.await_count == 1
+        assert local_agent.handle.await_args is not None
+        assert local_agent.handle.await_args.args == ("Test fallback",)
 
 
 @pytest.mark.asyncio

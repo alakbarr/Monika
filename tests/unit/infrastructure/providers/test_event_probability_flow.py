@@ -504,28 +504,48 @@ class TestSaveMarketIntelligencePendingAction:
             mock_get_client.return_value = mock_client
 
             agent = ChatAgent(settings={}, user_id=99905)
-            # Patch DB persistence to isolate unit test
-            with patch.object(agent, "_persist_pending_action", new=AsyncMock()):
-                res = await agent._run_tier_deep_research(
-                    system_prompt="Base prompt",
-                    history=[],
-                    message=exact_prompt,
-                )
+            persisted_actions: list[str] = []
 
-                assert res.get("proposed_action") is not None
-                proposed_action = res["proposed_action"]
+            from monika.core.container import get_container
+            from monika.infrastructure.database.repositories.agent_chat_repository import (
+                SqlAlchemyAgentChatRepository,
+            )
 
-                pending = agent._create_pending_action(proposed_action)
-                assert pending is not None
-                assert pending.action_type == "save_market_intelligence"
-                assert pending.params["title"] == "FOMC 3-Scenario Trading Plan"
+            class _FakeSessCtx:
+                async def __aenter__(self):
+                    return MagicMock()
 
-                # Store into agent pending actions
-                agent._pending_actions[pending.action_id] = pending
-                fetched = await agent.get_pending_action(pending.action_id)
-                assert fetched is not None
-                assert fetched.action_id == pending.action_id
-                assert fetched.action_type == "save_market_intelligence"
+                async def __aexit__(self, *_args):
+                    return False
+
+            class _FakeChatStore(SqlAlchemyAgentChatRepository):
+                def open_tx(self, *, tx_opener=None):
+                    return _FakeSessCtx()
+
+                async def upsert_pending_action(self, tx=None, action_id="", **_kwargs):
+                    persisted_actions.append(action_id)
+
+            get_container().register_instance("agent_chat_store", _FakeChatStore())
+            res = await agent._run_tier_deep_research(
+                system_prompt="Base prompt",
+                history=[],
+                message=exact_prompt,
+            )
+
+            assert res.get("proposed_action") is not None
+            proposed_action = res["proposed_action"]
+
+            pending = agent._create_pending_action(proposed_action)
+            assert pending is not None
+            assert pending.action_type == "save_market_intelligence"
+            assert pending.params["title"] == "FOMC 3-Scenario Trading Plan"
+
+            # Store into agent pending actions
+            agent._pending_actions[pending.action_id] = pending
+            fetched = await agent.get_pending_action(pending.action_id)
+            assert fetched is not None
+            assert fetched.action_id == pending.action_id
+            assert fetched.action_type == "save_market_intelligence"
 
     @pytest.mark.asyncio
     async def test_execute_action_dispatches_to_tool_save_market_intelligence(self):
@@ -672,21 +692,40 @@ class TestFullEventProbabilityEndToEndIntegration:
             assert "MANDATORY MACRO SEARCH CHECKLIST" in macro_spec.system_prompt
 
             # Step 5 & 6: Run Deep Research & capture PendingAction
-            with patch.object(agent, "_persist_pending_action", new=AsyncMock()):
-                deep_res = await agent._run_tier_deep_research(
-                    system_prompt=injected_sys,
-                    history=[],
-                    message=exact_prompt,
-                )
+            from monika.core.container import get_container
+            from monika.infrastructure.database.repositories.agent_chat_repository import (
+                SqlAlchemyAgentChatRepository,
+            )
 
-                assert "# Analisis Keputusan FOMC" in deep_res["reply"]
-                assert deep_res["proposed_action"] is not None
+            class _FakeSessCtx:
+                async def __aenter__(self):
+                    return MagicMock()
 
-                pending = agent._create_pending_action(deep_res["proposed_action"])
-                assert pending is not None
-                assert pending.action_type == "save_market_intelligence"
-                assert pending.params["directive"] == "favor_buy"
-                assert pending.params["title"] == "FOMC September 2026 3-Scenario Directive"
+                async def __aexit__(self, *_args):
+                    return False
 
-                agent._pending_actions[pending.action_id] = pending
-                assert pending.action_id in agent._pending_actions
+            class _FakeChatStore(SqlAlchemyAgentChatRepository):
+                def open_tx(self, *, tx_opener=None):
+                    return _FakeSessCtx()
+
+                async def upsert_pending_action(self, **_kwargs):
+                    return None
+
+            get_container().register_instance("agent_chat_store", _FakeChatStore())
+            deep_res = await agent._run_tier_deep_research(
+                system_prompt=injected_sys,
+                history=[],
+                message=exact_prompt,
+            )
+
+            assert "# Analisis Keputusan FOMC" in deep_res["reply"]
+            assert deep_res["proposed_action"] is not None
+
+            pending = agent._create_pending_action(deep_res["proposed_action"])
+            assert pending is not None
+            assert pending.action_type == "save_market_intelligence"
+            assert pending.params["directive"] == "favor_buy"
+            assert pending.params["title"] == "FOMC September 2026 3-Scenario Directive"
+
+            agent._pending_actions[pending.action_id] = pending
+            assert pending.action_id in agent._pending_actions

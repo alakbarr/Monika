@@ -31,7 +31,7 @@ from monika.interfaces.telegram.bot import TelegramBot
 
 
 @pytest.fixture
-async def test_db_session_factory():
+async def telegram_db_session_factory():
     """Create in-memory SQLite database for testing models and TopicManager."""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
     async with engine.begin() as conn:
@@ -213,9 +213,9 @@ class TestTopicManager:
     """Tests for TopicManager CRUD, persistence, and session isolation."""
 
     @pytest.mark.asyncio
-    async def test_topic_manager_crud(self, test_db_session_factory):
+    async def test_topic_manager_crud(self, telegram_db_session_factory):
         """Verify creating, looking up, listing, and cleaning up topic sessions."""
-        tm = TopicManager(session_factory=test_db_session_factory)
+        tm = TopicManager(session_factory=telegram_db_session_factory)
 
         # 1. Non-existent topic returns None
         s0 = await tm.get_session_for_topic(chat_id=1001, topic_id=42)
@@ -247,11 +247,11 @@ class TestTopicManager:
         assert len(await tm.list_topics_for_chat(1001)) == 1
 
     @pytest.mark.asyncio
-    async def test_chat_agent_session_isolation(self, test_db_session_factory):
+    async def test_chat_agent_session_isolation(self, telegram_db_session_factory):
         """Verify ChatAgent history is strictly isolated across different topic sessions."""
         agent = ChatAgent(settings={}, user_id=999)
 
-        async with test_db_session_factory() as session:
+        async with telegram_db_session_factory() as session:
             # Save messages in Topic A
             await agent._save_message(session, "user", "Pesan di Topik A", session_id="tg_topic_100_1")
             await agent._save_message(session, "assistant", "Jawaban Topik A", session_id="tg_topic_100_1")

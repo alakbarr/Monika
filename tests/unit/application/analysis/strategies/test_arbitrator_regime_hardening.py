@@ -108,11 +108,26 @@ async def test_arbitrator_global_exception_fails_closed():
     get_strategy_decay_monitor().get_health("incubating_test_strat")
     arb = SignalArbitrator()
     mock_session = create_mock_async_session()
-    with patch.object(arb, "_do_arbitrate", side_effect=RuntimeError("Simulated arbitrator crash")):
+    with patch(
+        "monika.application.analysis.arbitration.arbitration_concordant.compute_empirical_arbitrator_weights",
+        side_effect=RuntimeError("Simulated arbitrator crash"),
+    ):
         res = await arb.arbitrate(
             mock_session,
             symbol="EURUSD",
+            quant_signal={
+                "direction": "buy",
+                "strategy_id": "tsm_momentum",
+                "confidence": 0.80,
+                "valid": True,
+                "entry_price": 1.1000,
+                "stop_loss": 1.0950,
+                "take_profit": 1.1100,
+            },
             llm_decision={"decision": "buy", "confidence": 0.80},
+            entry_price=1.1000,
+            sl_price=1.0950,
+            tp_price=1.1100,
         )
         assert res.decision == "avoid"
         assert res.risk_multiplier == 0.0

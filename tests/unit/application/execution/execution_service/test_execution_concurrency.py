@@ -2,15 +2,39 @@
 Integration and Concurrency Tests for Transactional Advisory Lock in ExecutionService.
 """
 
-import pytest
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
-from tests.conftest import create_mock_async_session
-from monika.application.execution.execution_service import ExecutionService, ExecutionResult
+from typing import AsyncContextManager, Optional
+
+import pytest
+
+from monika.application.execution.execution_service import ExecutionService
+from monika.core.container import get_container
+from monika.infrastructure.database.models import AssetAnalysis
+from monika.infrastructure.database.repositories.execution_order_store_repository import (
+    SqlAlchemyExecutionOrderStoreRepository,
+)
+
+
+class _FakeMt5Client:
+    async def get_current_price(self, symbol: str) -> dict:
+        return {"bid": 1.0849, "ask": 1.0850, "time": datetime.now(timezone.utc)}
+
+    async def get_account_info(self) -> dict:
+        return {"equity": 10000.0, "balance": 10000.0}
+
+
+class _LockedExecutionOrderStore(SqlAlchemyExecutionOrderStoreRepository):
+    @asynccontextmanager
+    async def _blocked_lock(self):
+        yield False
+
+    def acquire_advisory_lock(self, key: str, *, tx: Optional[object] = None) -> AsyncContextManager[bool]:
+        return self._blocked_lock()
 
 
 @pytest.mark.asyncio
-async def test_execution_service_lock_contention_handling():
+async def test_execution_service_lock_contention_handling(db_session):
     """Verify that when transactional_advisory_lock fails to acquire, ExecutionResult is rejected safely."""
     service = ExecutionService(
         settings={
@@ -21,50 +45,34 @@ async def test_execution_service_lock_contention_handling():
                 }
             }
         },
-        mt5_client=MagicMock(),
+        mt5_client=_FakeMt5Client(),
         dry_run=True,
     )
+    get_container().register_instance("execution_order_store", _LockedExecutionOrderStore())
 
-    mock_session = create_mock_async_session()
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = None
-    mock_result.scalars.return_value.all.return_value = []
-    mock_session.execute.return_value = mock_result
+    analysis = AssetAnalysis(
+        id=999,
+        symbol="EURUSD",
+        decision="buy",
+        confidence=0.85,
+        take_profit=1.1000,
+        stop_loss=1.0800,
+        risk_multiplier=1.0,
+        entry_zone=None,
+        generated_at=datetime.now(timezone.utc),
+        brief_id=None,
+        priced_in_score=None,
+    )
+    db_session.add(analysis)
+    await db_session.flush()
 
-    mock_analysis = MagicMock()
-    mock_analysis.id = 999
-    mock_analysis.symbol = "EURUSD"
-    mock_analysis.decision = "buy"
-    mock_analysis.take_profit = 1.1000
-    mock_analysis.stop_loss = 1.0800
-    mock_analysis.risk_multiplier = 1.0
-    mock_analysis.entry_zone = None
-    mock_analysis.generated_at = datetime.now(timezone.utc)
-    mock_analysis.brief_id = None
-    mock_analysis.priced_in_score = None
+    result = await service.execute_analysis(
+        session=db_session,
+        analysis=analysis,
+        account_equity=10000.0,
+    )
 
-    # Mock advisory lock returning False (locked by another worker)
-    class MockLockedContext:
-        async def __aenter__(self):
-            return False
-
-        async def __aexit__(self, exc_type, exc_val, exc_tb):
-            pass
-
-    with (
-        patch(
-            "monika.application.execution.execution_service.transactional_advisory_lock",
-            return_value=MockLockedContext(),
-        ),
-        patch.object(service, "_get_current_price", AsyncMock(return_value=(1.0850, False, 1.0))),
-    ):
-        result = await service._execute_analysis_internal(
-            session=mock_session,
-            analysis=mock_analysis,
-            account_equity=10000.0,
-        )
-
-        assert result.risk_approved is False
-        assert result.executed is False
-        assert "advisory_lock_contention" in result.risk_checks_failed
-        assert "Concurrent execution locked" in result.risk_rejection_reasons[0]
+    assert result.risk_approved is False
+    assert result.executed is False
+    assert "advisory_lock_contention" in result.risk_checks_failed
+    assert "Concurrent execution locked" in result.risk_rejection_reasons[0]

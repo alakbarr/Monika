@@ -129,14 +129,14 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
             session=None,
             settings={"trading": {"risk": {"max_daily_drawdown_percent": 4.0}}},
         )
-        register_risk_data_provider_factory(lambda session=None, settings=None: audit_repo)
-        register_data_freshness_validator(_fresh_ok)
-        register_evidence_store_factory(lambda: _AuditEvidenceStore())
         gate = resolve_shared_risk_gate(
             settings={"trading": {"risk": {"max_daily_drawdown_percent": 4.0}}},
             mt5_client=None,
             data_provider=audit_repo,
         )
+        register_risk_data_provider_factory(lambda session=None, settings=None: audit_repo)
+        register_data_freshness_validator(_fresh_ok)
+        register_evidence_store_factory(lambda: _AuditEvidenceStore())
         with clock.frozen_time(market_open_ts):
             verdict_zero = await gate.evaluate_proposal(
                 _AuditSession(),
@@ -206,9 +206,15 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
             },
         )
     finally:
-        register_data_freshness_validator(orig_freshness)
-        register_evidence_store_factory(orig_evidence)
-        register_risk_data_provider_factory(orig_provider_factory)
+        from monika.application.bootstrap import ensure_risk_ports_registered
+
+        ensure_risk_ports_registered()
+        if orig_freshness is not None:
+            register_data_freshness_validator(orig_freshness)
+        if orig_evidence is not None:
+            register_evidence_store_factory(orig_evidence)
+        if orig_provider_factory is not None:
+            register_risk_data_provider_factory(orig_provider_factory)
 
 
 async def _check_coding_lsp_terminal_e2e() -> AuditResult:

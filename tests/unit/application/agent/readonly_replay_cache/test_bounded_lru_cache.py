@@ -45,24 +45,34 @@ def test_bounded_lru_cache_capacity_eviction():
     assert cache.get("d") == 4
 
 
-def test_bounded_lru_cache_ttl_expiration():
+def test_bounded_lru_cache_ttl_expiration(monkeypatch):
+    import monika.core.primitives.bounded_lru_cache as lru_mod
+
+    now = [1000.0]
+    monkeypatch.setattr(lru_mod.time, "monotonic", lambda: now[0])
+
     cache: BoundedLRUCache[str, str] = BoundedLRUCache(maxsize=5, default_ttl_seconds=0.1)
     cache.put("temp", "val")
     assert cache.get("temp") == "val"
     assert "temp" in cache
 
-    time.sleep(0.12)
+    now[0] += 0.2
     assert cache.get("temp") is None
     assert "temp" not in cache
 
 
-def test_bounded_lru_cache_reap_expired():
+def test_bounded_lru_cache_reap_expired(monkeypatch):
+    import monika.core.primitives.bounded_lru_cache as lru_mod
+
+    now = [2000.0]
+    monkeypatch.setattr(lru_mod.time, "monotonic", lambda: now[0])
+
     cache: BoundedLRUCache[str, str] = BoundedLRUCache(maxsize=10, default_ttl_seconds=0.1)
     cache.put("k1", "v1", ttl_seconds=0.05)
     cache.put("k2", "v2", ttl_seconds=0.05)
     cache.put("k3", "v3", ttl_seconds=10.0)
 
-    time.sleep(0.07)
+    now[0] += 0.2
     evicted = cache.reap_expired()
     assert evicted == 2
     assert len(cache) == 1

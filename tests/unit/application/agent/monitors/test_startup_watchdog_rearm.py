@@ -3,13 +3,19 @@ import pytest
 from monika.application.agent.monitors.startup_watchdog import StartupWatchdog
 
 
-def test_watchdog_rearm_extends_deadline():
+import monika.application.agent.monitors.startup_watchdog as sw_mod
+from monika.application.agent.monitors.startup_watchdog import StartupWatchdog
+
+
+def test_watchdog_rearm_extends_deadline(monkeypatch):
     """Verify that calling start() again updates the deadline even if already started."""
+    now = [1000.0]
+    monkeypatch.setattr(sw_mod.time, "time", lambda: now[0])
     watchdog = StartupWatchdog(timeout_seconds=5)
     watchdog.start()
     initial_deadline = watchdog._deadline
 
-    time.sleep(0.1)
+    now[0] += 1.0
     # Re-invoking start() with or without timeout_seconds should extend deadline
     watchdog.start(timeout_seconds=10)
     assert watchdog._deadline > initial_deadline

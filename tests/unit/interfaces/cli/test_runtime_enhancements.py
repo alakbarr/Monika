@@ -48,9 +48,9 @@ class TestStartupWatchdogCPUExtension:
         # Initialize watchdog with very short 0.1s timeout
         dog = StartupWatchdog(timeout_seconds=0.1, enforce_exit=False)
         dog.start()
-        # Simulate quick work and mark complete
+        # Simulate quick progress extension and mark complete
         dog.report_progress("test_phase", lease_seconds=1.0)
-        time.sleep(0.05)
+        assert dog._current_phase == "test_phase"
         dog.mark_complete()
         assert dog.is_complete is True
 

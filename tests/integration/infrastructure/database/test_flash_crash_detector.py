@@ -228,10 +228,66 @@ async def test_load_persisted_blocks_on_startup(db_session):
     assert detector.is_symbol_blocked("EURUSD") is True
 
 
+class _RecordingExecutor:
+    def __init__(self, current_price: float) -> None:
+        self._current_price = current_price
+        self.modified_calls: list[dict] = []
+
+    async def get_current_price(self, symbol: str) -> float:
+        return self._current_price
+
+    async def modify_position_sl_tp(self, **kwargs) -> dict:
+        self.modified_calls.append(kwargs)
+        return {"success": True}
+
+
+async def _seed_flash_crash_bars(db_session, now: datetime) -> None:
+    db_session.add(
+        TechnicalIndicator(
+            symbol="XAUUSD",
+            timeframe="H1",
+            indicator_name="ATR_14",
+            value_json=json.dumps({"atr": 10.0}),
+            timestamp=now - timedelta(minutes=5),
+        )
+    )
+    db_session.add(
+        PriceOHLCV(
+            symbol="XAUUSD",
+            timeframe="M15",
+            timestamp=now - timedelta(minutes=5),
+            open=2000.0,
+            high=2035.0,
+            low=2000.0,
+            close=2030.0,
+            volume=5000,
+        )
+    )
+
+
+def _flash_crash_settings() -> dict:
+    return {
+        "trading": {
+            "asset_universe": ["XAUUSD"],
+            "risk": {
+                "flash_crash": {
+                    "enabled": True,
+                    "default_atr_multiplier": 3.0,
+                    "default_min_pct_move": 1.5,
+                    "lookback_minutes": 15,
+                    "cooldown_minutes": 30,
+                    "symbol_rules": {"XAUUSD": {"atr_multiplier": 3.0, "min_pct_move": 1.5}},
+                }
+            },
+        }
+    }
+
+
 @pytest.mark.asyncio
 async def test_protect_open_positions_tightens_sl_for_profit_buy(db_session):
-    """Regression (Round 5 H-1): `entry` tidak terdefinisi membuat proteksi SL breakeven mati total."""
+    """Flash crash check tightens in-profit BUY position SL to breakeven via public check()."""
     now = datetime.now(timezone.utc)
+    await _seed_flash_crash_bars(db_session, now)
     db_session.add(
         Position(
             symbol="XAUUSD",
@@ -247,24 +303,22 @@ async def test_protect_open_positions_tightens_sl_for_profit_buy(db_session):
     )
     await db_session.commit()
 
-    mock_exec = MagicMock()
-    mock_exec.modify_position_sl_tp = AsyncMock(return_value={"success": True})
-    mock_exec.get_current_price = AsyncMock(return_value=2020.0)  # > entry -> in profit
+    rec_exec = _RecordingExecutor(current_price=2020.0)
+    detector = FlashCrashDetector(_flash_crash_settings(), execution_service=rec_exec)
+    alerts = await detector.check(db_session)
 
-    detector = FlashCrashDetector(
-        {"trading": {"risk": {"flash_crash": {"enabled": True}}}}, execution_service=mock_exec
-    )
-    await detector._protect_open_positions(db_session, "XAUUSD", now)
-
-    mock_exec.modify_position_sl_tp.assert_called_once_with(
-        ticket=111, sl=2005.0, tp=2050.0, requested_by="flash_crash_detector"
-    )
+    assert len(alerts) == 1
+    assert detector.is_symbol_blocked("XAUUSD") is True
+    assert rec_exec.modified_calls == [
+        {"ticket": 111, "sl": 2005.0, "tp": 2050.0, "requested_by": "flash_crash_detector"}
+    ]
 
 
 @pytest.mark.asyncio
 async def test_protect_open_positions_skips_losing_buy(db_session):
     """BUY losing (current < entry) tidak boleh diperketat ke breakeven."""
     now = datetime.now(timezone.utc)
+    await _seed_flash_crash_bars(db_session, now)
     db_session.add(
         Position(
             symbol="XAUUSD",
@@ -275,26 +329,24 @@ async def test_protect_open_positions_skips_losing_buy(db_session):
             tp=2050.0,
             volume=0.1,
             mt5_ticket=222,
+            is_paper=True,
         )
     )
     await db_session.commit()
 
-    mock_exec = MagicMock()
-    mock_exec.modify_position_sl_tp = AsyncMock(return_value={"success": True})
-    mock_exec.get_current_price = AsyncMock(return_value=1990.0)  # < entry -> losing
+    rec_exec = _RecordingExecutor(current_price=1990.0)
+    detector = FlashCrashDetector(_flash_crash_settings(), execution_service=rec_exec)
+    alerts = await detector.check(db_session)
 
-    detector = FlashCrashDetector(
-        {"trading": {"risk": {"flash_crash": {"enabled": True}}}}, execution_service=mock_exec
-    )
-    await detector._protect_open_positions(db_session, "XAUUSD", now)
-
-    mock_exec.modify_position_sl_tp.assert_not_called()
+    assert len(alerts) == 1
+    assert rec_exec.modified_calls == []
 
 
 @pytest.mark.asyncio
 async def test_protect_open_positions_skips_position_without_ticket(db_session):
     """Posisi tanpa mt5_ticket dilewati tanpa error."""
     now = datetime.now(timezone.utc)
+    await _seed_flash_crash_bars(db_session, now)
     db_session.add(
         Position(
             symbol="XAUUSD",
@@ -305,26 +357,24 @@ async def test_protect_open_positions_skips_position_without_ticket(db_session):
             tp=2050.0,
             volume=0.1,
             mt5_ticket=None,
+            is_paper=True,
         )
     )
     await db_session.commit()
 
-    mock_exec = MagicMock()
-    mock_exec.modify_position_sl_tp = AsyncMock(return_value={"success": True})
-    mock_exec.get_current_price = AsyncMock(return_value=2020.0)
+    rec_exec = _RecordingExecutor(current_price=2020.0)
+    detector = FlashCrashDetector(_flash_crash_settings(), execution_service=rec_exec)
+    alerts = await detector.check(db_session)
 
-    detector = FlashCrashDetector(
-        {"trading": {"risk": {"flash_crash": {"enabled": True}}}}, execution_service=mock_exec
-    )
-    await detector._protect_open_positions(db_session, "XAUUSD", now)
-
-    mock_exec.modify_position_sl_tp.assert_not_called()
+    assert len(alerts) == 1
+    assert rec_exec.modified_calls == []
 
 
 @pytest.mark.asyncio
 async def test_protect_open_positions_sells_tighten_above_entry(db_session):
     """SELL in-profit (current < entry) -> SL diperketat ke entry."""
     now = datetime.now(timezone.utc)
+    await _seed_flash_crash_bars(db_session, now)
     db_session.add(
         Position(
             symbol="XAUUSD",
@@ -340,15 +390,11 @@ async def test_protect_open_positions_sells_tighten_above_entry(db_session):
     )
     await db_session.commit()
 
-    mock_exec = MagicMock()
-    mock_exec.modify_position_sl_tp = AsyncMock(return_value={"success": True})
-    mock_exec.get_current_price = AsyncMock(return_value=2000.0)  # < entry -> profit
+    rec_exec = _RecordingExecutor(current_price=2000.0)
+    detector = FlashCrashDetector(_flash_crash_settings(), execution_service=rec_exec)
+    alerts = await detector.check(db_session)
 
-    detector = FlashCrashDetector(
-        {"trading": {"risk": {"flash_crash": {"enabled": True}}}}, execution_service=mock_exec
-    )
-    await detector._protect_open_positions(db_session, "XAUUSD", now)
-
-    mock_exec.modify_position_sl_tp.assert_called_once_with(
-        ticket=333, sl=2005.0, tp=1990.0, requested_by="flash_crash_detector"
-    )
+    assert len(alerts) == 1
+    assert rec_exec.modified_calls == [
+        {"ticket": 333, "sl": 2005.0, "tp": 1990.0, "requested_by": "flash_crash_detector"}
+    ]

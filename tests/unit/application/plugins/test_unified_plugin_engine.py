@@ -61,7 +61,7 @@ class SlowHookPlugin(TradingPlugin):
 
 
 @pytest.fixture
-def test_container():
+def engine_service_container():
     c = ServiceContainer()
     c.register("config", {"trading": {"symbols": ["EURUSD"]}})
     c.register("event_bus", EventBus())
@@ -69,8 +69,8 @@ def test_container():
 
 
 @pytest.mark.asyncio
-async def test_unified_engine_context_and_hook_wiring(test_container):
-    engine = PluginEngine(container=test_container, event_bus=test_container.get("event_bus"))
+async def test_unified_engine_context_and_hook_wiring(engine_service_container):
+    engine = PluginEngine(container=engine_service_container, event_bus=engine_service_container.get("event_bus"))
     plugin = MockManifestPlugin()
 
     # Manually assign manifest hooks & tools simulation
@@ -110,8 +110,8 @@ async def test_unified_engine_context_and_hook_wiring(test_container):
 
 
 @pytest.mark.asyncio
-async def test_protected_tool_override_rejected(test_container):
-    engine = PluginEngine(container=test_container, event_bus=test_container.get("event_bus"))
+async def test_protected_tool_override_rejected(engine_service_container):
+    engine = PluginEngine(container=engine_service_container, event_bus=engine_service_container.get("event_bus"))
     plugin = MockManifestPlugin()
 
     engine.register_plugin(plugin)
@@ -127,8 +127,8 @@ async def test_protected_tool_override_rejected(test_container):
 
 
 @pytest.mark.asyncio
-async def test_hook_timeout_isolation(test_container):
-    engine = PluginEngine(container=test_container, event_bus=test_container.get("event_bus"))
+async def test_hook_timeout_isolation(engine_service_container):
+    engine = PluginEngine(container=engine_service_container, event_bus=engine_service_container.get("event_bus"))
     plugin = SlowHookPlugin()
 
     try:
@@ -143,8 +143,8 @@ async def test_hook_timeout_isolation(test_container):
 
 
 @pytest.mark.asyncio
-async def test_prompt_section_registration_via_context(test_container):
-    engine = PluginEngine(container=test_container, event_bus=test_container.get("event_bus"))
+async def test_prompt_section_registration_via_context(engine_service_container):
+    engine = PluginEngine(container=engine_service_container, event_bus=engine_service_container.get("event_bus"))
     plugin = MockManifestPlugin()
     engine.register_plugin(plugin)
 

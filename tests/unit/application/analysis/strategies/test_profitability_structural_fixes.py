@@ -118,13 +118,22 @@ async def test_liquidity_sweep_produces_executable_bracket():
 
     from unittest.mock import patch
 
+    fake_analysis_port = MagicMock()
+    fake_analysis_port.get_latest_indicator = AsyncMock(return_value={"value": {"atr": 0.50}})
+    fake_analysis_port.get_active_smc_zones = AsyncMock(return_value={"order_blocks": [], "fvg_zones": []})
+    fake_analysis_port.get_sr_zones = AsyncMock(return_value=[])
+    fake_analysis_port.get_liquidity_zones = AsyncMock(return_value=[])
+    fake_analysis_port.get_swing_points = AsyncMock(return_value=[])
+    fake_analysis_port.get_ohlcv_bars_window = AsyncMock(return_value=[])
+
     with (
         patch(
             "monika.application.analysis.strategies.liquidity_sweep_edge.detect_liquidity_sweep", new_callable=AsyncMock
         ) as mock_detect,
         patch(
-            "monika.application.analysis.calculators.intraday_level_optimizer._get_atr", new_callable=AsyncMock
-        ) as mock_atr,
+            "monika.application.analysis.calculators.intraday_level_optimizer.get_analysis_data_port",
+            return_value=fake_analysis_port,
+        ),
     ):
         mock_detect.return_value = {
             "structure_confirmed": True,
@@ -133,7 +142,6 @@ async def test_liquidity_sweep_produces_executable_bracket():
             "sweep_price": 149.50,
             "reasons": ["sell_side sweep confirmed by ChoCH/BOS"],
         }
-        mock_atr.return_value = 0.50
 
         sig = await strat.evaluate(session=session, symbol="USDJPY", settings={})
 

@@ -2,13 +2,13 @@
 # File: tests/data_sources/test_bond_yields.py
 # ==============================================================================
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch, MagicMock
 from sqlalchemy import select
 
-from monika.infrastructure.database.models import BondYieldData
 from monika.infrastructure.data_ingestion.sources.bond_yields_fetcher import BondYieldFetcher
+from monika.infrastructure.database.models import BondYieldData
 
 
 @pytest.mark.asyncio
@@ -23,19 +23,19 @@ async def test_bond_yield_ecb_fetch(db_session):
         "YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y,B,U2,EUR,4F,G_N_A,SV_C_YM,SR_10Y,2026-08-27,2.41\n"
     )
 
-    with patch(
-        "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry", new_callable=AsyncMock
-    ) as mock_http:
-        mock_http.return_value = dummy_csv
-        with patch(
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            new=AsyncMock(return_value=dummy_csv),
+        ),
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
-            new_callable=AsyncMock,
-            return_value={},
-        ):
-            results = await fetcher.fetch()
-            assert results.get("DE_10Y") == 3
+            new=AsyncMock(return_value={}),
+        ),
+    ):
+        results = await fetcher.fetch()
+        assert results.get("DE_10Y") == 3
 
-    # Verifikasi tersimpan di DB
     rows = (
         (
             await db_session.execute(
@@ -55,19 +55,46 @@ async def test_bond_yield_fred_fetch(db_session):
     """Memastikan BondYieldFetcher dapat mengambil UK, JP, AU dari FRED API saat fallback."""
     fetcher = BondYieldFetcher(db_session, fred_api_key="test_key")
 
-    with patch.object(fetcher, "_fetch_ecb_yield", new_callable=AsyncMock, return_value=1):
-        with patch(
+    ecb_csv = (
+        "KEY,FREQ,REF_AREA,CURRENCY,PROVIDER_FM,INSTRUMENT_FM,PROVIDER_FM_ID,DATA_TYPE_FM,TIME_PERIOD,OBS_VALUE\n"
+        "YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y,B,U2,EUR,4F,G_N_A,SV_C_YM,SR_10Y,2026-08-27,2.41\n"
+    )
+    fred_json = {
+        "observations": [
+            {"date": "2026-08-26", "value": "4.10"},
+            {"date": "2026-08-27", "value": "4.15"},
+        ]
+    }
+
+    async def _fake_fetch(url, **kwargs):
+        if "ecb" in url:
+            return ecb_csv
+        return fred_json
+
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            side_effect=_fake_fetch,
+        ),
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
-            new_callable=AsyncMock,
-            return_value={},
-        ):
-            with patch.object(fetcher, "_fetch_fred_bond_series", new_callable=AsyncMock) as mock_fred:
-                mock_fred.return_value = 2
-                results = await fetcher.fetch()
-                assert results.get("DE_10Y") == 1
-                assert results.get("UK_10Y") == 2
-                assert results.get("JP_10Y") == 2
-                assert results.get("AU_10Y") == 2
+            new=AsyncMock(return_value={}),
+        ),
+    ):
+        results = await fetcher.fetch()
+
+    assert results.get("DE_10Y") == 1
+    assert results.get("UK_10Y") == 2
+    assert results.get("JP_10Y") == 2
+    assert results.get("AU_10Y") == 2
+
+    for tenor in ("DE_10Y", "UK_10Y", "JP_10Y", "AU_10Y"):
+        rows = (
+            (await db_session.execute(select(BondYieldData).where(BondYieldData.country_tenor == tenor)))
+            .scalars()
+            .all()
+        )
+        assert len(rows) >= 1
 
 
 @pytest.mark.asyncio
@@ -83,21 +110,35 @@ async def test_bond_yield_cbw_priority_over_fred(db_session):
         "AU_10Y": 4.05,
         "AU_2Y": 3.75,
     }
+    ecb_csv = (
+        "KEY,FREQ,REF_AREA,CURRENCY,PROVIDER_FM,INSTRUMENT_FM,PROVIDER_FM_ID,DATA_TYPE_FM,TIME_PERIOD,OBS_VALUE\n"
+        "YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y,B,U2,EUR,4F,G_N_A,SV_C_YM,SR_10Y,2026-08-27,2.41\n"
+    )
+    fred_calls: list[str] = []
 
-    with patch.object(fetcher, "_fetch_ecb_yield", new_callable=AsyncMock, return_value=1):
-        with patch(
+    async def _fake_fetch(url, **kwargs):
+        if "ecb" in url:
+            return ecb_csv
+        fred_calls.append(url)
+        return {"observations": []}
+
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            side_effect=_fake_fetch,
+        ),
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
-            new_callable=AsyncMock,
-            return_value=cbw_mock_data,
-        ):
-            with patch.object(fetcher, "_fetch_fred_bond_series", new_callable=AsyncMock) as mock_fred:
-                results = await fetcher.fetch()
-                assert results.get("UK_10Y") == 1
-                assert results.get("UK_2Y") == 1
-                assert results.get("JP_10Y") == 1
-                assert results.get("AU_10Y") == 1
-                # FRED tidak dipanggil karena CBW sudah mengisi
-                mock_fred.assert_not_called()
+            new=AsyncMock(return_value=cbw_mock_data),
+        ),
+    ):
+        results = await fetcher.fetch()
+
+    assert results.get("UK_10Y") == 1
+    assert results.get("UK_2Y") == 1
+    assert results.get("JP_10Y") == 1
+    assert results.get("AU_10Y") == 1
+    assert fred_calls == []
 
 
 @pytest.mark.asyncio
@@ -110,15 +151,21 @@ async def test_bond_yield_deduplication(db_session):
         "YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y,B,U2,EUR,4F,G_N_A,SV_C_YM,SR_10Y,2026-08-27,2.41\n"
     )
 
-    with patch(
-        "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry", new_callable=AsyncMock
-    ) as mock_http:
-        mock_http.return_value = dummy_csv
-        first_save = await fetcher._fetch_ecb_yield()
-        assert first_save == 1
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            new=AsyncMock(return_value=dummy_csv),
+        ),
+        patch(
+            "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
+            new=AsyncMock(return_value={}),
+        ),
+    ):
+        first_res = await fetcher.fetch()
+        assert first_res.get("DE_10Y") == 1
 
-        second_save = await fetcher._fetch_ecb_yield()
-        assert second_save == 0  # Deduplicated
+        second_res = await fetcher.fetch()
+        assert second_res.get("DE_10Y") == 0
 
     rows = (
         (await db_session.execute(select(BondYieldData).where(BondYieldData.country_tenor == "DE_10Y"))).scalars().all()
@@ -142,29 +189,31 @@ async def test_bond_yield_ecb_timeout_fallback_to_cbw(db_session):
         "AU_2Y": 3.75,
     }
 
-    # Simulasikan ECB gagal dengan TimeoutError / None
-    with patch.object(fetcher, "_fetch_ecb_yield", new_callable=AsyncMock, side_effect=TimeoutError("ECB Timeout")):
-        with patch(
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            new=AsyncMock(side_effect=TimeoutError("ECB Timeout")),
+        ),
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
-            new_callable=AsyncMock,
-            return_value=cbw_mock_data,
-        ):
-            results = await fetcher.fetch()
+            new=AsyncMock(return_value=cbw_mock_data),
+        ),
+    ):
+        results = await fetcher.fetch()
 
-            # Verifikasi semua 8 tenor berhasil diisi via CBW fallback
-            assert results.get("DE_10Y") == 1
-            assert results.get("DE_2Y") == 1
-            assert results.get("UK_10Y") == 1
-            assert results.get("UK_2Y") == 1
-            assert results.get("JP_10Y") == 1
-            assert results.get("JP_2Y") == 1
-            assert results.get("AU_10Y") == 1
-            assert results.get("AU_2Y") == 1
+    assert results.get("DE_10Y") == 1
+    assert results.get("DE_2Y") == 1
+    assert results.get("UK_10Y") == 1
+    assert results.get("UK_2Y") == 1
+    assert results.get("JP_10Y") == 1
+    assert results.get("JP_2Y") == 1
+    assert results.get("AU_10Y") == 1
+    assert results.get("AU_2Y") == 1
 
 
 @pytest.mark.asyncio
 async def test_bond_yield_ecb_500_504_error_fallback(db_session):
-    """Memastikan saat ECB mengembalikan HTTP 500 / 504 (-1), pipeline tidak crash dan jatuh ke CBW."""
+    """Memastikan saat ECB mengembalikan HTTP 500 / 504 (None), pipeline tidak crash dan jatuh ke CBW."""
     fetcher = BondYieldFetcher(db_session)
 
     cbw_mock_data = {
@@ -172,15 +221,19 @@ async def test_bond_yield_ecb_500_504_error_fallback(db_session):
         "DE_2Y": 2.20,
     }
 
-    with patch.object(fetcher, "_fetch_ecb_yield", new_callable=AsyncMock, return_value=-1):
-        with patch(
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
-            new_callable=AsyncMock,
-            return_value=cbw_mock_data,
-        ):
-            results = await fetcher.fetch()
-            assert results.get("DE_10Y") == 1
-            assert results.get("DE_2Y") == 1
+            new=AsyncMock(return_value=cbw_mock_data),
+        ),
+    ):
+        results = await fetcher.fetch()
+        assert results.get("DE_10Y") == 1
+        assert results.get("DE_2Y") == 1
 
 
 @pytest.mark.asyncio
@@ -194,18 +247,20 @@ async def test_bond_yield_ecb_budget_protection(db_session):
         "UK_10Y": 4.15,
     }
 
-    # Simulasikan TimeoutError saat budget ECB habis
-    with patch.object(fetcher, "_fetch_ecb_yield", new_callable=AsyncMock, side_effect=TimeoutError()):
-        with patch(
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            new=AsyncMock(side_effect=TimeoutError()),
+        ),
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
-            new_callable=AsyncMock,
-            return_value=cbw_mock_data,
-        ):
-            results = await fetcher.fetch()
-            # Karena ECB dibatalkan oleh timeout, CBW mengisi tanpa hambatan
-            assert results.get("DE_10Y") == 1
-            assert results.get("DE_2Y") == 1
-            assert results.get("UK_10Y") == 1
+            new=AsyncMock(return_value=cbw_mock_data),
+        ),
+    ):
+        results = await fetcher.fetch()
+        assert results.get("DE_10Y") == 1
+        assert results.get("DE_2Y") == 1
+        assert results.get("UK_10Y") == 1
 
 
 @pytest.mark.asyncio
@@ -222,20 +277,20 @@ async def test_bond_yield_ecb_combined_multi_key_fetch(db_session):
         "YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y,B,U2,EUR,4F,G_N_A,SV_C_YM,SR_2Y,2026-11-05,2.96\n"
     )
 
-    with patch(
-        "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry", new_callable=AsyncMock
-    ) as mock_http:
-        mock_http.return_value = dummy_combined_csv
-        with patch(
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            new=AsyncMock(return_value=dummy_combined_csv),
+        ),
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
-            new_callable=AsyncMock,
-            return_value={},
-        ):
-            results = await fetcher.fetch()
-            assert results.get("DE_10Y") == 2
-            assert results.get("DE_2Y") == 2
+            new=AsyncMock(return_value={}),
+        ),
+    ):
+        results = await fetcher.fetch()
+        assert results.get("DE_10Y") == 2
+        assert results.get("DE_2Y") == 2
 
-    # Verifikasi kedua tenor tersimpan di DB
     de10_rows = (
         (await db_session.execute(select(BondYieldData).where(BondYieldData.country_tenor == "DE_10Y"))).scalars().all()
     )
@@ -249,21 +304,37 @@ async def test_bond_yield_ecb_combined_multi_key_fetch(db_session):
 @pytest.mark.asyncio
 async def test_bond_yield_cache_skipping(db_session):
     """Memastikan fetcher melewati remote call ke ECB jika data masih fresh dalam cache TTL per-instance."""
-    import time
-
     fetcher = BondYieldFetcher(db_session)
-    fetcher._last_ecb_fetch_ts = time.monotonic()
+    fetcher.fred_api_key = ""
+    ecb_csv = (
+        "KEY,FREQ,REF_AREA,CURRENCY,PROVIDER_FM,INSTRUMENT_FM,PROVIDER_FM_ID,DATA_TYPE_FM,TIME_PERIOD,OBS_VALUE\n"
+        "YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y,B,U2,EUR,4F,G_N_A,SV_C_YM,SR_10Y,2026-11-05,3.29\n"
+        "YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y,B,U2,EUR,4F,G_N_A,SV_C_YM,SR_2Y,2026-11-05,2.96\n"
+    )
+    ecb_http_calls = 0
 
-    with patch.object(fetcher, "_fetch_ecb_yield", new_callable=AsyncMock) as mock_ecb:
-        with patch(
+    async def _counting_fetch(url, **kwargs):
+        nonlocal ecb_http_calls
+        ecb_http_calls += 1
+        return ecb_csv
+
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.fetch_with_retry",
+            side_effect=_counting_fetch,
+        ),
+        patch(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
-            new_callable=AsyncMock,
-            return_value={},
-        ):
-            results = await fetcher.fetch(cache_ttl_sec=3600.0)
-            # Remote ECB fetch dilewati pada instance yang sama
-            mock_ecb.assert_not_called()
-            assert results.get("DE_10Y") == 1
-            assert results.get("DE_2Y") == 1
+            new=AsyncMock(return_value={}),
+        ),
+    ):
+        first_res = await fetcher.fetch(cache_ttl_sec=3600.0)
+        assert first_res.get("DE_10Y") == 1
+        assert ecb_http_calls == 1
+
+        second_res = await fetcher.fetch(cache_ttl_sec=3600.0)
+        assert ecb_http_calls == 1
+        assert second_res.get("DE_10Y") == 1
+        assert second_res.get("DE_2Y") == 1
 
     fetcher._last_ecb_fetch_ts = 0.0

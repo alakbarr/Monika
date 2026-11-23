@@ -267,14 +267,18 @@ async def test_cli_chat_commands_paths_and_auth():
         assert put_call[0][0] == "http://127.0.0.1:8000/api/v1/config/settings"
 
     # 4. Test /cycle sends forced: True
-    with patch.object(router, "_post_api", new_callable=AsyncMock) as mock_post:
-        mock_post.return_value = (True, "Cycle queued")
+    with patch("aiohttp.ClientSession") as mock_session_cls:
+        session = MagicMock()
+        mock_session_cls.return_value.__aenter__.return_value = session
+        resp = MagicMock(status=200)
+        resp.json = AsyncMock(return_value={"message": "Cycle queued"})
+        session.post.return_value.__aenter__.return_value = resp
+
         await router.handle("/cycle EURUSD")
-        mock_post.assert_called_once()
-        call_args = mock_post.call_args
-        assert call_args[0][0] == "/api/v1/actions/trigger-cycle"
-        assert call_args[0][1]["forced"] is True
-        assert call_args[0][1]["symbol"] == "EURUSD"
+        post_call = session.post.call_args
+        assert post_call[0][0] == "http://127.0.0.1:8000/api/v1/actions/trigger-cycle"
+        assert post_call[1]["json"]["forced"] is True
+        assert post_call[1]["json"]["symbol"] == "EURUSD"
 
 
 # ==============================================================================

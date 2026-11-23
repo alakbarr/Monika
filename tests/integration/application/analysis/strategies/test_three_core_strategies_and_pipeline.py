@@ -513,6 +513,13 @@ async def test_edge_strategy_runner_parallel_metals_and_trailing_payload(db_sess
     async def _fake_eval(sess, sym, st, current_regime=None):
         return [sig_asia, sig_don] if sym == "XAUUSD" else []
 
+    routed_states: list[dict] = []
+
+    class _RecordingGraph:
+        async def ainvoke(self, state, config=None):
+            routed_states.append(state)
+            return state
+
     with (
         patch("monika.application.scheduler.edge_strategy_runner.get_session", _sess_ctx),
         patch(
@@ -527,13 +534,15 @@ async def test_edge_strategy_runner_parallel_metals_and_trailing_payload(db_sess
             "monika.application.scheduler.edge_strategy_runner.evaluate_pretrade_gate",
             AsyncMock(return_value=(True, "ok")),
         ),
-        patch.object(runner, "_materialize_and_route", AsyncMock()) as mock_route,
+        patch("monika.application.graph.reactive_graph.get_reactive_graph", return_value=_RecordingGraph()),
     ):
         await runner.run_once()
 
     # asia_brk_metals blocked by its own open Position on XAUUSD, metals_donchian_trend proceeds!
-    mock_route.assert_awaited_once()
-    assert mock_route.call_args[0][1].strategy_id == "metals_donchian_trend"
+    assert len(routed_states) == 1
+    analyses = routed_states[0]["event_data"]["analyses"]
+    assert len(analyses) == 1
+    assert analyses[0].source_strategy_id == "metals_donchian_trend"
 
 
 @pytest.mark.asyncio
@@ -674,19 +683,27 @@ async def test_technical_indicator_service_skips_ffill_on_equity_cfd(db_session)
 
 @pytest.mark.asyncio
 async def test_mt5_poll_ticks_chunks_at_48_max():
-    from monika.infrastructure.brokers.mt5.market_data import MT5MarketDataMixin
+    from types import SimpleNamespace
+    from monika.infrastructure.brokers.mt5.client import MT5Client
 
-    mixin = MT5MarketDataMixin()
-    chunks_seen: list[int] = []
+    client = MT5Client()
+    ticks_fetched: list[str] = []
 
-    async def _fake_run(fn, chunk, priority=None, timeout=None):
-        chunks_seen.append(len(chunk))
-        return [(s, {"bid": 1.0}) for s in chunk]
+    def _fake_tick(sym: str):
+        ticks_fetched.append(sym)
+        return SimpleNamespace(bid=1.0, ask=1.0, last=1.0, time=1700000000)
 
-    with patch.object(mixin, "_run", side_effect=_fake_run):
-        res = await mixin._poll_ticks([f"SYM{i}" for i in range(100)], chunk_size=120)
-    assert len(res) == 100
-    assert chunks_seen == [48, 48, 4]
+    try:
+        with (
+            patch("MetaTrader5.symbol_info", create=True, return_value=SimpleNamespace(visible=True)),
+            patch("MetaTrader5.symbol_select", create=True, return_value=True),
+            patch("MetaTrader5.symbol_info_tick", create=True, side_effect=_fake_tick),
+        ):
+            res = await client._poll_ticks([f"SYM{i}" for i in range(100)], chunk_size=120)
+        assert len(res) == 100
+        assert len(ticks_fetched) == 100
+    finally:
+        await client.disconnect()
 
 
 @pytest.mark.asyncio

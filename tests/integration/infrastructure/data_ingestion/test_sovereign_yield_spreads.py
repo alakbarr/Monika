@@ -38,17 +38,17 @@ async def test_sovereign_yield_spreads_async_calculation(db_session):
     db_session.add(BondYieldData(country_tenor="AU_10Y", date=today, yield_percent=3.80))
     await db_session.commit()
 
-    with patch.object(
-        SovereignYieldSpreads,
-        "_fetch_yahoo_chart_async",
+    yahoo_payload = {"chart": {"result": [{"meta": {"regularMarketPrice": 4.50, "chartPreviousClose": 4.40}}]}}
+    with patch(
+        "monika.infrastructure.data_ingestion.sources.sovereign_yield_spreads.fetch_with_retry",
         new_callable=AsyncMock,
-        return_value=(4.50, 4.40),  # US 10Y current=4.50, prev=4.40
+        return_value=yahoo_payload,
     ) as mock_yahoo:
         res = await SovereignYieldSpreads.get_spreads(session=db_session)
 
         # Ensure Yahoo API is called ONLY once (for US 10Y ^TNX), not for foreign tickers
         assert mock_yahoo.call_count == 1
-        assert mock_yahoo.call_args[0][0] == "^TNX"
+        assert "%5ETNX" in mock_yahoo.call_args[0][0] or "^TNX" in mock_yahoo.call_args[0][0]
 
         assert res["us_10y_yield"] == 4.50
         spreads = res["spreads"]
@@ -66,22 +66,38 @@ async def test_sovereign_yield_spreads_async_calculation(db_session):
 @pytest.mark.asyncio
 async def test_sovereign_yield_spreads_fail_closed():
     """Verify fail-closed behavior when US 10Y is unavailable."""
-    with patch.object(
-        SovereignYieldSpreads,
-        "_fetch_yahoo_chart_async",
-        new_callable=AsyncMock,
-        return_value=None,
-    ):
-        with patch.object(
-            SovereignYieldSpreads,
-            "_fetch_db_fallback",
+    empty_res = MagicMock()
+    empty_res.scalars.return_value.all.return_value = []
+    empty_sess = AsyncMock()
+    empty_sess.execute = AsyncMock(return_value=empty_res)
+
+    class _EmptySessCtx:
+        async def __aenter__(self):
+            return empty_sess
+
+        async def __aexit__(self, *_args):
+            return False
+
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.sources.sovereign_yield_spreads.fetch_with_retry",
             new_callable=AsyncMock,
             return_value=None,
-        ):
-            res = await SovereignYieldSpreads.get_spreads()
-            assert res["status"] == "error"
-            assert res["us_10y_yield"] is None
-            assert res["spreads"] == {}
+        ),
+        patch(
+            "monika.infrastructure.database.db.get_session",
+            return_value=_EmptySessCtx(),
+        ),
+        patch(
+            "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher.BondYieldFetcher.fetch",
+            new_callable=AsyncMock,
+            return_value={},
+        ),
+    ):
+        res = await SovereignYieldSpreads.get_spreads()
+        assert res["status"] == "error"
+        assert res["us_10y_yield"] is None
+        assert res["spreads"] == {}
 
 
 @pytest.mark.asyncio

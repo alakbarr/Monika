@@ -83,11 +83,33 @@ async def test_evaluate_hypothesis_qualified(mock_settings):
         ],
     }
 
+    persisted_keys: list[str] = []
+
+    from monika.core.container import get_container
+    from monika.infrastructure.database.repositories.scheduler_research_repository import (
+        SqlAlchemySchedulerResearchRepository,
+    )
+
+    class _SessionCtx:
+        async def __aenter__(self):
+            return MagicMock()
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class _FakeResearchStore(SqlAlchemySchedulerResearchRepository):
+        def open_tx(self, *, read_only: bool = False):
+            return _SessionCtx()
+
+        async def upsert_system_config(self, key: str, value: str, tx=None) -> None:
+            persisted_keys.append(key)
+
+    get_container().register_instance("scheduler_research_store", _FakeResearchStore())
+
     with (
         patch(
             "monika.application.scheduler.alpha_discovery_scheduler.IsolatedStrategyBacktestHarness"
         ) as mock_harness_cls,
-        patch.object(scheduler, "_persist_proposal", new_callable=AsyncMock) as mock_persist,
     ):
         mock_instance = MagicMock()
         mock_instance.run_walk_forward = AsyncMock(return_value=mock_harness_result)
@@ -104,7 +126,7 @@ async def test_evaluate_hypothesis_qualified(mock_settings):
         assert proposal.is_overfit is False
         assert proposal.status == "PROPOSED"
         assert len(scheduler.candidate_proposals) == 1
-        mock_persist.assert_awaited_once_with(proposal)
+        assert f"candidate_alpha_{proposal.proposal_id}" in persisted_keys
 
 
 @pytest.mark.asyncio
@@ -175,12 +197,30 @@ async def test_run_discovery_cycle(mock_settings):
         ],
     }
 
-    with (
-        patch(
-            "monika.application.scheduler.alpha_discovery_scheduler.IsolatedStrategyBacktestHarness"
-        ) as mock_harness_cls,
-        patch.object(scheduler, "_persist_proposal", new_callable=AsyncMock),
-    ):
+    from monika.core.container import get_container
+    from monika.infrastructure.database.repositories.scheduler_research_repository import (
+        SqlAlchemySchedulerResearchRepository,
+    )
+
+    class _SessionCtx:
+        async def __aenter__(self):
+            return MagicMock()
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class _FakeResearchStore(SqlAlchemySchedulerResearchRepository):
+        def open_tx(self, *, read_only: bool = False):
+            return _SessionCtx()
+
+        async def upsert_system_config(self, key: str, value: str, tx=None) -> None:
+            return None
+
+    get_container().register_instance("scheduler_research_store", _FakeResearchStore())
+
+    with patch(
+        "monika.application.scheduler.alpha_discovery_scheduler.IsolatedStrategyBacktestHarness"
+    ) as mock_harness_cls:
         mock_instance = MagicMock()
         mock_instance.run_walk_forward = AsyncMock(return_value=mock_harness_result)
         mock_instance.generate_markdown_report = MagicMock(return_value="# Report")

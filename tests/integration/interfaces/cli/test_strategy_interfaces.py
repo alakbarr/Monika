@@ -88,15 +88,17 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
     async def _db_ctx():
         yield db_session
 
-    env = {"DASHBOARD_API_KEYS": "admin:adm_k,operator:ops_k,viewer:view_k", "DASHBOARD_API_KEY": ""}
+    env = {
+        "DASHBOARD_API_KEYS": "admin:adm_k,operator:ops_k,viewer:view_k",
+        "DASHBOARD_API_KEY": "",
+        "SETTINGS_PATH": str(cfg_file),
+    }
     mock_gate = MagicMock()
     mock_gate.update_parameters = MagicMock()
     runtime_settings = yaml.safe_load(cfg_file.read_text(encoding="utf-8"))
 
     with (
         patch.dict(os.environ, env),
-        patch("monika.interfaces.dashboard.routes.config._resolve_settings_path", return_value=str(cfg_file)),
-        patch("monika.interfaces.dashboard.api._get_settings_path", return_value=str(cfg_file)),
         patch("monika.interfaces.dashboard.routes.config.broadcast_live_event", AsyncMock()),
         patch("monika.interfaces.dashboard.routes.trading_endpoints.risk.broadcast_live_event", AsyncMock()),
         patch("monika.infrastructure.database.db.AsyncSessionLocal", _db_ctx),
@@ -168,10 +170,9 @@ def test_dashboard_setup_submit_syncs_both_paper_trading_keys(tmp_path):
     cfg_file = tmp_path / "settings.yaml"
     _write_temp_settings(cfg_file, paper_enabled=True)
 
-    env = {"DASHBOARD_API_KEYS": "admin:adm_k", "DASHBOARD_API_KEY": ""}
+    env = {"DASHBOARD_API_KEYS": "admin:adm_k", "DASHBOARD_API_KEY": "", "SETTINGS_PATH": str(cfg_file)}
     with (
         patch.dict(os.environ, env),
-        patch("monika.interfaces.dashboard.api._get_settings_path", return_value=str(cfg_file)),
         patch("monika.core.config.env_file_manager.EnvFileManager.update_env_values"),
         patch("monika.core.config.profile_applicator.ProfileApplicator.detect_available_providers", return_value={}),
         patch("monika.core.config.profile_applicator.ProfileApplicator.apply_profile_to_settings"),

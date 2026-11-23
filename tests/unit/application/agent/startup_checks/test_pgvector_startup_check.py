@@ -46,9 +46,7 @@ async def test_startup_check_pgvector_present():
     mock_session_factory.return_value.__aenter__.return_value = mock_session
 
     checker = StartupChecker(settings, db_engine=mock_engine)
-    with patch(
-        "monika.application.agent.startup_checks._get_env", return_value="postgresql+asyncpg://user:pass@localhost/db"
-    ):
+    with patch.dict("os.environ", {"DATABASE_URL": "postgresql+asyncpg://user:pass@localhost/db"}):
         with patch("monika.infrastructure.database.db.AsyncSessionLocal", mock_session_factory):
             with (
                 patch(
@@ -115,9 +113,7 @@ async def test_startup_check_pgvector_missing_in_live_fails():
     mock_session_factory.return_value.__aenter__.return_value = mock_session
 
     checker = StartupChecker(settings, db_engine=mock_engine)
-    with patch(
-        "monika.application.agent.startup_checks._get_env", return_value="postgresql+asyncpg://user:pass@localhost/db"
-    ):
+    with patch.dict("os.environ", {"DATABASE_URL": "postgresql+asyncpg://user:pass@localhost/db"}):
         with patch("monika.infrastructure.database.db.AsyncSessionLocal", mock_session_factory):
             ok, warnings = await checker._check_db_schema()
 

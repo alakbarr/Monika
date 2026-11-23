@@ -101,8 +101,8 @@ class TestGeminiTokenGovernance(unittest.IsolatedAsyncioTestCase):
                 new_callable=AsyncMock,
                 return_value={"status": "recorded"},
             ),
-            patch.object(provider, "_save_token_usage", new_callable=AsyncMock),
-            patch.object(provider, "_log_tool_call", new_callable=AsyncMock),
+            patch("monika.infrastructure.providers.base.client.save_token_usage_record", new_callable=AsyncMock),
+            patch("monika.infrastructure.providers.base.client.log_tool_call_record", new_callable=AsyncMock),
         ):
             result = await provider.run_agent(
                 session=mock_session,

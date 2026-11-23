@@ -146,7 +146,9 @@ class TestHTTPRetry:
     @pytest.mark.asyncio
     @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
     async def test_fetch_with_default_and_custom_ssl(self, mock_session_cls):
-        from monika.infrastructure.llm.rate_limiting.http_retry import _DEFAULT_SSL_CONTEXT
+        import ssl
+
+        from monika.infrastructure.llm.rate_limiting.http_retry import get_default_ssl_context
 
         mock_resp = MagicMock()
         mock_resp.status = 200
@@ -164,7 +166,8 @@ class TestHTTPRetry:
         res = await fetch_with_retry("https://test-ssl.com", use_circuit_breaker=False)
         assert res == {"ssl": "ok"}
         _, kwargs = mock_session.request.call_args
-        assert kwargs.get("ssl") == _DEFAULT_SSL_CONTEXT
+        assert isinstance(kwargs.get("ssl"), ssl.SSLContext)
+        assert kwargs.get("ssl") is get_default_ssl_context()
 
         # 2. Custom explicit ssl=False override
         res_custom = await fetch_with_retry("https://test-ssl.com", ssl=False, use_circuit_breaker=False)

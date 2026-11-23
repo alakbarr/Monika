@@ -38,7 +38,10 @@ class _OpenCodeFourDialectMockServer:
         await self.runner.setup()
         site = web.TCPSite(self.runner, "127.0.0.1", 0)
         await site.start()
-        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        assert site._server is not None
+        sockets = getattr(site._server, "sockets", None)
+        assert sockets
+        port = sockets[0].getsockname()[1]
         self.base_root = f"http://127.0.0.1:{port}"
         return self
 
@@ -183,7 +186,9 @@ async def test_opencode_all_30_models_and_aliases_dispatch_to_correct_dialect(mo
     monkeypatch.setattr("openai.AsyncOpenAI", RealAsyncOpenAI)
     assert len(_OPENCODE_MODEL_SPECS) == 30
     async with _OpenCodeFourDialectMockServer() as srv:
-        with patch.object(OpenCodeProvider, "_save_token_usage", new_callable=AsyncMock) as mock_rec:
+        with patch(
+            "monika.infrastructure.providers.base.client.save_token_usage_record", new_callable=AsyncMock
+        ) as mock_rec:
             for model_id, spec in _OPENCODE_MODEL_SPECS.items():
                 provider = OpenCodeProvider(
                     model=f"opencode/{model_id}",
@@ -236,7 +241,9 @@ async def test_opencode_zen_billing_balance_and_structured_fallback(monkeypatch:
     monkeypatch.setattr("openai.AsyncOpenAI", RealAsyncOpenAI)
     async with _OpenCodeFourDialectMockServer() as srv:
         srv.zen_balance_cost = 0.0125
-        with patch.object(OpenCodeProvider, "_save_token_usage", new_callable=AsyncMock) as mock_rec:
+        with patch(
+            "monika.infrastructure.providers.base.client.save_token_usage_record", new_callable=AsyncMock
+        ) as mock_rec:
             # Paid Zen model with balance cost + no native structured_output (hy3)
             zen_provider = OpenCodeProvider(
                 model="opencode/hy3",
