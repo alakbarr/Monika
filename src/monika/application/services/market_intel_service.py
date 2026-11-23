@@ -16,12 +16,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.application.bootstrap import resolve_port
 from monika.application.services.vector_factor_service import VectorFactorService
 from monika.domain.indicators.alpha_zoo.vector_factor_engine import VectorFactorResult
-from monika.infrastructure.database.models import EconomicCalendar, PriceOHLCV
+from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
 
 logger = logging.getLogger("Monika.Application.MarketIntelService")
 
@@ -49,6 +48,12 @@ class EconomicEventDTO:
     event_time: Any = None
 
 
+def _to_float(value: object) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    return float(str(value))
+
+
 class MarketIntelService:
     """Canonical Application Service orchestrating market telemetry and Alpha Factor flows."""
 
@@ -69,42 +74,32 @@ class MarketIntelService:
     @classmethod
     async def get_recent_candles(
         cls,
-        session: AsyncSession,
+        session: object,
         symbol: str,
         timeframe: str = "H1",
         limit: int = 100,
     ) -> List[CandleDTO]:
         """Fetch latest cached OHLCV candles from persistence store as detached DTOs."""
-        stmt = (
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == symbol.upper(), PriceOHLCV.timeframe == timeframe.upper())
-            .order_by(desc(PriceOHLCV.timestamp))
-            .limit(limit)
-        )
-        result = await session.execute(stmt)
-        rows = list(result.scalars().all())
-        return list(
-            reversed(
-                [
-                    CandleDTO(
-                        symbol=r.symbol,
-                        timeframe=r.timeframe,
-                        open=float(r.open),
-                        high=float(r.high),
-                        low=float(r.low),
-                        close=float(r.close),
-                        volume=float(r.volume or 0.0),
-                        timestamp=r.timestamp,
-                    )
-                    for r in rows
-                ]
+        store = resolve_port("service_market_store", ServiceMarketStorePort)
+        rows = await store.list_ohlcv_bars(symbol, timeframe, limit=limit, tx=session)
+        return [
+            CandleDTO(
+                symbol=str(r["symbol"]),
+                timeframe=str(r["timeframe"]),
+                open=_to_float(r["open"]),
+                high=_to_float(r["high"]),
+                low=_to_float(r["low"]),
+                close=_to_float(r["close"]),
+                volume=_to_float(r["volume"]),
+                timestamp=r["timestamp"],
             )
-        )
+            for r in rows
+        ]
 
     @classmethod
     async def get_upcoming_economic_events(
         cls,
-        session: AsyncSession,
+        session: object,
         currencies: Optional[List[str]] = None,
         impact_levels: Optional[List[str]] = None,
         limit: int = 20,
@@ -114,25 +109,23 @@ class MarketIntelService:
         import monika.core.primitives.clock as clock
 
         now = as_of or clock.now()
-        stmt = select(EconomicCalendar).where(EconomicCalendar.event_time >= now)
-        if currencies:
-            upper_curr = [c.upper() for c in currencies]
-            stmt = stmt.where(EconomicCalendar.currency.in_(upper_curr))
-        if impact_levels:
-            lower_impact = [i.lower() for i in impact_levels]
-            stmt = stmt.where(EconomicCalendar.impact.in_(lower_impact))
-        stmt = stmt.order_by(EconomicCalendar.event_time.asc()).limit(limit)
-        result = await session.execute(stmt)
-        rows = list(result.scalars().all())
+        store = resolve_port("service_market_store", ServiceMarketStorePort)
+        rows = await store.list_upcoming_calendar_events(
+            as_of=now,
+            currencies=currencies,
+            impact_levels=impact_levels,
+            limit=limit,
+            tx=session,
+        )
         return [
             EconomicEventDTO(
-                event_name=r.event_name,
-                currency=r.currency,
-                impact=r.impact,
-                actual=r.actual,
-                forecast=r.forecast,
-                previous=r.previous,
-                event_time=r.event_time,
+                event_name=str(r["event_name"]),
+                currency=str(r["currency"]),
+                impact=str(r["impact"]),
+                actual=str(r["actual"]) if r["actual"] is not None else None,
+                forecast=str(r["forecast"]) if r["forecast"] is not None else None,
+                previous=str(r["previous"]) if r["previous"] is not None else None,
+                event_time=r["event_time"],
             )
             for r in rows
         ]

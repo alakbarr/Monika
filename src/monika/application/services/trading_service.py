@@ -28,19 +28,32 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Sequence, Union
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.domain.entities.position import PositionEntity
 from monika.domain.ports import UnitOfWorkPort
+from monika.domain.ports.repository import (
+    ActivityLogRepositoryPort,
+    PositionRepositoryPort,
+    SystemConfigRepositoryPort,
+)
+from monika.domain.ports.service_trading_store_port import ServiceTradingStorePort
 from monika.domain.risk.position_math import quantize_price, quantize_volume_down
 from monika.domain.risk.position_sizing import get_instrument_spec
 from monika.domain.risk.trade_proposal import TradeProposal
-from monika.infrastructure.database.repositories.activity_log_repository import ActivityLogRepository
-from monika.infrastructure.database.repositories.position_repository import PositionRepository
-from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
-from monika.infrastructure.database.repositories.trade_proposal_repository import TradeProposalRepository
 
 logger = logging.getLogger("Monika.Application.TradingService")
+
+
+def PositionRepository(session: Any) -> PositionRepositoryPort:
+    return resolve_port("service_trading_store", ServiceTradingStorePort).resolve_position_store(session)
+
+
+def ActivityLogRepository(session: Any) -> ActivityLogRepositoryPort:
+    return resolve_port("service_trading_store", ServiceTradingStorePort).resolve_activity_store(session)
+
+
+def SystemConfigRepository(session: Any) -> SystemConfigRepositoryPort:
+    return resolve_port("service_trading_store", ServiceTradingStorePort).resolve_config_store(session)
 
 
 @dataclass
@@ -221,25 +234,15 @@ class TradingService:
     async def _resolve_latest_analysis(session: Any, symbol: str) -> Any:
         if session is None or not hasattr(session, "execute"):
             return None
-        try:
-            from sqlalchemy import select
-            from monika.infrastructure.database.models import AssetAnalysis
-
-            res = await session.execute(
-                select(AssetAnalysis)
-                .where(AssetAnalysis.symbol == symbol)
-                .order_by(AssetAnalysis.generated_at.desc())
-                .limit(1)
-            )
-            row = res.scalar_one_or_none()
-            return row if isinstance(row, AssetAnalysis) else None
-        except Exception:
-            return None
+        return await resolve_port("service_trading_store", ServiceTradingStorePort).get_latest_analysis_for_symbol(
+            symbol,
+            tx=session,
+        )
 
     @classmethod
     async def preview_manual_order(
         cls,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         action: str,
         volume: float,
@@ -431,7 +434,7 @@ class TradingService:
     @classmethod
     async def submit_order(
         cls,
-        session: AsyncSession,
+        session: Any,
         symbol: str,
         action: str,
         volume: float,
@@ -822,7 +825,7 @@ class TradingService:
     @classmethod
     async def close_position(
         cls,
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[Any, UnitOfWorkPort],
         ticket: int,
         reason: str = "manual_close",
         actor: str = "operator",
@@ -913,7 +916,7 @@ class TradingService:
     @classmethod
     async def modify_position(
         cls,
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[Any, UnitOfWorkPort],
         ticket: int,
         sl: Optional[float] = None,
         tp: Optional[float] = None,
@@ -1001,7 +1004,7 @@ class TradingService:
     @classmethod
     async def close_positions_batch(
         cls,
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[Any, UnitOfWorkPort],
         tickets: Sequence[int],
         reason: str = "Batch close",
         actor: str = "operator",
@@ -1066,7 +1069,7 @@ class TradingService:
     @classmethod
     async def bulk_breakeven(
         cls,
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[Any, UnitOfWorkPort],
         symbol: Optional[str] = None,
         actor: str = "operator",
         broker_adapter: Any = None,
@@ -1125,23 +1128,19 @@ class TradingService:
                 updated += 1
 
         if not isinstance(session, UnitOfWorkPort) and hasattr(session, "add"):
-            import json as _json
-
-            from monika.infrastructure.database.models import OrderLog
-
-            for pos in succeeded_positions:
-                session.add(
-                    OrderLog(
-                        action="breakeven",
-                        symbol=getattr(pos, "symbol", symbol or "ALL"),
-                        params_json=_json.dumps(
-                            {"ticket": pos.ticket, "sl": pos.entry_price, "tp": getattr(pos, "take_profit", None)}
-                        ),
-                        requested_by=actor,
-                        approved_by="execution_service",
-                        result=_json.dumps({"success": True, "ticket": pos.ticket, "new_sl": pos.entry_price}),
-                    )
-                )
+            resolve_port("service_trading_store", ServiceTradingStorePort).record_breakeven_order_logs(
+                tx=session,
+                entries=[
+                    {
+                        "symbol": getattr(pos, "symbol", symbol or "ALL"),
+                        "ticket": pos.ticket,
+                        "sl": pos.entry_price,
+                        "tp": getattr(pos, "take_profit", None),
+                    }
+                    for pos in succeeded_positions
+                ],
+                actor=actor,
+            )
 
         await activity_repo.log_activity(
             category="TRADING",
@@ -1159,7 +1158,7 @@ class TradingService:
     @classmethod
     async def set_trailing_override(
         cls,
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[Any, UnitOfWorkPort],
         ticket: int,
         override_data: Optional[Dict[str, Any]] = None,
         reset_to_default: bool = False,
@@ -1200,7 +1199,7 @@ class TradingService:
     @classmethod
     async def emergency_kill(
         cls,
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[Any, UnitOfWorkPort],
         reason: str = "Emergency stop requested",
         actor: str = "operator",
     ) -> Dict[str, Any]:
@@ -1235,7 +1234,7 @@ class TradingService:
     @classmethod
     async def pause_trading(
         cls,
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[Any, UnitOfWorkPort],
         reason: str = "Trading paused",
         actor: str = "operator",
     ) -> Dict[str, Any]:
@@ -1260,7 +1259,7 @@ class TradingService:
     @classmethod
     async def resume_trading(
         cls,
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[Any, UnitOfWorkPort],
         actor: str = "operator",
     ) -> Dict[str, Any]:
         """Resume system trading operations and lift pause flags."""

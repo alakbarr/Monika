@@ -78,48 +78,22 @@ async def find_open_symbol_conflict(
     settings: dict[str, Any] | None,
 ) -> Any | None:
     """Check open ``Position`` and (when ``is_paper``) ``PaperTradeRecord`` for slot or netting conflicts."""
-    from sqlalchemy import select, union_all
-
+    from monika.application.bootstrap import resolve_port
     from monika.core.config.risk_defaults import DEFAULT_ALLOW_HEDGING
-    from monika.core.risk.quant_scorecard import find_conflicting_exposure_row
-    from monika.infrastructure.database.models import PaperTradeRecord, Position
+    from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 
     trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
     allow_hedging = bool(
         (trading_cfg if isinstance(trading_cfg, dict) else {}).get("allow_hedging", DEFAULT_ALLOW_HEDGING)
     )
-    pos_stmt = select(
-        Position.id,
-        Position.source_strategy_id,
-        Position.direction,
-        Position.decision_source,
-    ).where(
-        Position.symbol == symbol,
-        Position.status == "open",
-        Position.is_paper == is_paper,
-    )
-    stmt = (
-        union_all(
-            pos_stmt,
-            select(
-                PaperTradeRecord.id,
-                PaperTradeRecord.source_strategy_id,
-                PaperTradeRecord.direction,
-                PaperTradeRecord.decision_source,
-            ).where(
-                PaperTradeRecord.symbol == symbol,
-                PaperTradeRecord.status.in_(["open", "pending"]),
-            ),
-        )
-        if is_paper
-        else pos_stmt
-    )
-    res = await session.execute(stmt)
-    return find_conflicting_exposure_row(
-        res,
+    store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+    return await store.find_open_symbol_conflict(
+        symbol=symbol,
         req_slot=req_slot,
-        req_direction=direction,
+        direction=direction,
+        is_paper=is_paper,
         allow_hedging=allow_hedging,
+        tx=session,
     )
 
 

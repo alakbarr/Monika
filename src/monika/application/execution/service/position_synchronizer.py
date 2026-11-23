@@ -13,50 +13,53 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.application.bootstrap import resolve_port
+from monika.application.execution.service.base import _ExecutionServiceMixinBase
 from monika.application.execution.service.order_lifecycle_service import OrderLifecycleService
+from monika.domain.entities.order_status import OrderStatus
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+from monika.domain.ports.execution_store_port import (
+    ExecutionOrderStorePort,
+    ExecutionSyncStorePort,
+    PositionRecordView,
+)
+from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.risk.position_math import quantize_price
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
 from monika.domain.risk.risk_gate import RiskGate
-from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
-from monika.infrastructure.brokers.mt5.client import MT5Client
 
 # Standard MetaTrader 5 deal reason codes (avoids direct C-ABI module import in application layer)
 DEAL_REASON_SL = 4
 DEAL_REASON_TP = 5
 
-
-from monika.infrastructure.database.db import get_session, transactional_advisory_lock
-
-
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    Order,
-    OrderEvent,
-    OrderLog,
-    OrderStatus,
-    PaperTradeRecord,
-    Position,
-    RiskState,
-    SystemConfig,
-)
-from monika.infrastructure.database.safe_ops import safe_commit
-from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
-
 logger = logging.getLogger("TradingAgent.ExecutionService.PositionSynchronizer")
+
+
+def get_session() -> Any:
+    """Open an async persistence transaction via ExecutionOrderStorePort."""
+    return resolve_port("execution_order_store", ExecutionOrderStorePort).open_transaction()
+
+
+def transactional_advisory_lock(session: object, lock_key: str) -> Any:
+    """Acquire a named transactional advisory lock via ExecutionOrderStorePort."""
+    return resolve_port("execution_order_store", ExecutionOrderStorePort).acquire_advisory_lock(lock_key, tx=session)
+
+
+async def safe_commit(session: object, label: str = "tx") -> None:
+    """Commit transaction via ExecutionOrderStorePort with label semantics."""
+    await resolve_port("execution_order_store", ExecutionOrderStorePort).commit_tx(tx=session, label=label)
+
+
+def AgentNotifier() -> NotificationPort:
+    """Resolve NotificationPort via ServiceContainer (preserves test patch seam)."""
+    return resolve_port("notification_port", NotificationPort)
 
 
 class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
     """Mixin untuk rekonsiliasi posisi MT5 dengan database lokal dan modifikasi SL/TP."""
 
-    async def sync_positions_from_mt5(self, session: Optional[AsyncSession] = None) -> dict:
+    async def sync_positions_from_mt5(self, session: Optional[object] = None) -> dict:
         """Sinkronisasi posisi dari MT5 ke DB lokal dengan dukungan partial close."""
         if session is not None:
             return await self.mt5.sync_positions_from_mt5(session)
@@ -64,17 +67,17 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
 
     async def sync_positions(self) -> dict:
         """Sinkronisasi posisi terbuka antara MT5 dan DB lokal."""
+        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+        broker_gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
         async with get_session() as session:
             result = await self.mt5.sync_positions_from_mt5(session)
 
             # Reconcile partial close volume / lots
             try:
-                from monika.infrastructure.database.repositories.position_repository import PositionRepository
-
-                pos_repo = PositionRepository(session)
                 open_positions = await self.mt5.get_open_positions() if hasattr(self.mt5, "get_open_positions") else []
                 mt5_by_ticket = {p.get("ticket"): p for p in open_positions if isinstance(p, dict) and "ticket" in p}
-                db_open = await pos_repo.get_open_positions(is_paper=False)
+                db_open = await sync_store.list_open_positions(is_paper=False, tx=session)
                 for db_pos in db_open:
                     if db_pos.mt5_ticket and db_pos.mt5_ticket in mt5_by_ticket:
                         raw_p = mt5_by_ticket[db_pos.mt5_ticket]
@@ -84,8 +87,13 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         current_vol = float(getattr(db_pos, "volume", 0.0) or 0.0)
                         if mt5_vol != current_vol:
                             new_status = "closed" if mt5_vol == 0 else None
-                            await pos_repo.update_volume(ticket=db_pos.mt5_ticket, volume=mt5_vol, status=new_status)
-                await session.commit()
+                            await sync_store.update_position_volume_by_ticket(
+                                int(db_pos.mt5_ticket),
+                                volume=mt5_vol,
+                                status=new_status,
+                                tx=session,
+                            )
+                await order_store.commit_tx(tx=session)
             except Exception as e:
                 logger.warning(f"Error checking partial close volumes: {e}")
 
@@ -119,18 +127,15 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         if o_dt is not None and c_dt is not None:
                             holding_duration = max(0.0, (c_dt - o_dt).total_seconds() / 3600.0)
 
-                        from monika.infrastructure.database.models import AssetAnalysis, TradeOutcome
-
                         related_analysis = (
-                            await session.execute(
-                                select(AssetAnalysis)
-                                .where(AssetAnalysis.symbol == pos.symbol)
-                                .where(AssetAnalysis.generated_at <= pos.opened_at)
-                                .where(AssetAnalysis.decision.in_(["buy", "sell"]))
-                                .order_by(AssetAnalysis.generated_at.desc())
-                                .limit(1)
+                            await sync_store.find_latest_related_analysis(
+                                pos.symbol,
+                                opened_at=pos.opened_at,
+                                tx=session,
                             )
-                        ).scalar_one_or_none()
+                            if pos.opened_at is not None
+                            else None
+                        )
 
                         exit_price = getattr(pos, "_mt5_exit_price", None)
                         if not exit_price:
@@ -159,35 +164,35 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         else:
                             exit_reason_mapped = "other"
 
-                        outcome = TradeOutcome(
-                            analysis_id=related_analysis.id if related_analysis else None,
-                            position_id=pos.id,
-                            symbol=pos.symbol,
-                            direction=pos.direction,
-                            entry_price=pos.entry_price,
-                            exit_price=exit_price,
-                            stop_loss=pos.sl,
-                            take_profit=pos.tp,
-                            pnl_usd=pos.pnl,
-                            confluence_score=related_analysis.confluence_score if related_analysis else None,
-                            priced_in_score=related_analysis.priced_in_score if related_analysis else None,
-                            analysis_confidence=related_analysis.confidence if related_analysis else None,
-                            opened_at=pos.opened_at,
-                            closed_at=pos.closed_at,
-                            holding_hours=holding_duration,
-                            was_profitable=(pos.pnl or 0) > 0,
-                            exit_reason=exit_reason_mapped,
-                            was_debate_modified=bool(getattr(related_analysis, "was_debate_modified", False))
-                            if related_analysis
-                            else False,
-                            decision_source=getattr(related_analysis, "decision_source", None)
-                            if related_analysis
-                            else None,
+                        sync_store.add_trade_outcome(
+                            {
+                                "analysis_id": related_analysis.analysis_id if related_analysis else None,
+                                "position_id": pos.id,
+                                "symbol": pos.symbol,
+                                "direction": pos.direction,
+                                "entry_price": pos.entry_price,
+                                "exit_price": exit_price,
+                                "stop_loss": pos.sl,
+                                "take_profit": pos.tp,
+                                "pnl_usd": pos.pnl,
+                                "confluence_score": related_analysis.confluence_score if related_analysis else None,
+                                "priced_in_score": related_analysis.priced_in_score if related_analysis else None,
+                                "analysis_confidence": related_analysis.confidence if related_analysis else None,
+                                "opened_at": pos.opened_at,
+                                "closed_at": pos.closed_at,
+                                "holding_hours": holding_duration,
+                                "was_profitable": (pos.pnl or 0) > 0,
+                                "exit_reason": exit_reason_mapped,
+                                "was_debate_modified": related_analysis.was_debate_modified
+                                if related_analysis
+                                else False,
+                                "decision_source": related_analysis.decision_source if related_analysis else None,
+                            },
+                            tx=session,
                         )
-                        session.add(outcome)
-                        await session.commit()
+                        await order_store.commit_tx(tx=session)
 
-                        if related_analysis and related_analysis.id:
+                        if related_analysis and related_analysis.analysis_id:
                             # Non-blocking async background task to decouple reflection latency from position sync hot-path
                             async def _bg_link_outcome(an_id: int, pnl_val: float, h_hours: float, ex_reason: str):
                                 try:
@@ -206,7 +211,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
 
                             bg_task = asyncio.create_task(
                                 _bg_link_outcome(
-                                    related_analysis.id,
+                                    related_analysis.analysis_id,
                                     pos.pnl or 0.0,
                                     holding_duration or 0.0,
                                     "sl_hit"
@@ -243,19 +248,14 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                 closed_in_db = len(result["closed_positions"])
                 # Check if EA might have closed positions (heartbeat stale)
                 try:
-                    from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
-
                     mt5_common = self.settings.get("execution", {}).get("mt5_common_dir")
-                    hb_mgr = HeartbeatManager(mt5_common_path=mt5_common)
-                    ea_alive, stale_seconds = hb_mgr.check_ea_alive()
+                    ea_alive, stale_seconds = broker_gateway.health.check_watchdog_alive_for_path(mt5_common)
                     if not ea_alive and stale_seconds > 0 and closed_in_db > 0:
                         logger.critical(
                             f"EA heartbeat is stale ({stale_seconds}s)! "
                             f"{closed_in_db} positions closed outside system — EA dead-man switch may have triggered!"
                         )
                         try:
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
                             await AgentNotifier().send_critical(
                                 f"[DARURAT] <b>EA Dead-Man Switch Suspected</b>\n"
                                 f"{closed_in_db} position(s) closed outside system control.\n"
@@ -269,7 +269,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
 
             return result
 
-    async def _handle_stop_loss_hit(self, session: AsyncSession, position: Position):
+    async def _handle_stop_loss_hit(self, session: object, position: PositionRecordView):
         logger.warning(f"SL Hit detected for {position.symbol}. Ticket: {position.mt5_ticket}")
 
         # Hanya set per-symbol cooldown, TIDAK pause global
@@ -277,25 +277,8 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
 
         # Cek berapa SL hits hari ini (live + paper)
         today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0)
-        from sqlalchemy import func, select
-
-        from monika.infrastructure.database.models import PaperTradeRecord, TradeOutcome
-
-        paper_sl_hits = (
-            await session.execute(
-                select(func.count(PaperTradeRecord.id))
-                .where(PaperTradeRecord.closed_at >= today_start)
-                .where(PaperTradeRecord.exit_reason == "sl_hit")
-            )
-        ).scalar_one_or_none() or 0
-        live_sl_hits = (
-            await session.execute(
-                select(func.count(TradeOutcome.id))
-                .where(TradeOutcome.closed_at >= today_start)
-                .where(TradeOutcome.exit_reason == "sl_hit")
-            )
-        ).scalar_one_or_none() or 0
-        today_sl_hits = paper_sl_hits + live_sl_hits
+        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+        today_sl_hits = await sync_store.count_today_sl_hits(today_start=today_start, tx=session)
 
         # Pause global jika ada 3+ SL hits dalam sehari
         max_daily_sl = self.settings.get("trading", {}).get("risk", {}).get("max_daily_sl_hits", 3)
@@ -317,8 +300,6 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
 
         # Notify tanpa pause global
         try:
-            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
             await AgentNotifier().send_warning(
                 f"[PERINGATAN] <b>STOP LOSS HIT</b>\nSymbol: {position.symbol}\nTicket: {position.mt5_ticket}\nPnL: {position.pnl}\n"
                 f"Per-symbol cooldown: {cooldown_hours}h (risk gate will handle)"
@@ -350,10 +331,10 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                 logger.warning(f"Position {ticket} modification rejected: close in progress")
                 return {"success": False, "error": f"Position {ticket} is currently closing"}
 
+            sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+            order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
             async with get_session() as session:
-                db_pos = (
-                    await session.execute(select(Position).where(Position.mt5_ticket == ticket))
-                ).scalar_one_or_none()
+                db_pos = await sync_store.get_position_by_ticket(ticket, tx=session)
                 if db_pos and db_pos.status == "closed":
                     return {"success": False, "error": f"Position {ticket} already closed"}
 
@@ -393,7 +374,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         from monika.application.analytics.paper_tracker import PaperTracker
 
                         await PaperTracker(self.settings).update_paper_trade_sl(session, db_pos.analysis_id, sl)
-                    await session.commit()
+                    await order_store.commit_tx(tx=session)
                     return {"success": True, "paper": True}
 
             throttler = getattr(self, "rate_throttler", None)
@@ -417,34 +398,27 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                 result = await self.mt5.modify_position(ticket, sl=sl, tp=tp)
         async with get_session() as session:
             pos_symbol = "UNKNOWN"
+            db_pos = await sync_store.get_position_by_ticket(ticket, tx=session)
             if result.get("success"):
-                db_pos = (
-                    await session.execute(select(Position).where(Position.mt5_ticket == ticket))
-                ).scalar_one_or_none()
                 if db_pos:
                     pos_symbol = db_pos.symbol or "UNKNOWN"
                     if sl is not None:
                         db_pos.sl = sl
                     if tp is not None:
                         db_pos.tp = tp
-            else:
-                db_pos = (
-                    await session.execute(select(Position).where(Position.mt5_ticket == ticket))
-                ).scalar_one_or_none()
-                if db_pos and db_pos.symbol:
-                    pos_symbol = db_pos.symbol
+            elif db_pos and db_pos.symbol:
+                pos_symbol = db_pos.symbol
 
-            session.add(
-                OrderLog(
-                    action="modify",
-                    symbol=pos_symbol,
-                    params_json=json.dumps({"ticket": ticket, "sl": sl, "tp": tp}),
-                    requested_by=requested_by,
-                    approved_by="execution_service" if result.get("success") else "REJECTED",
-                    result=json.dumps(result),
-                )
+            sync_store.add_order_log(
+                action="modify",
+                symbol=pos_symbol,
+                params_json=json.dumps({"ticket": ticket, "sl": sl, "tp": tp}),
+                requested_by=requested_by,
+                approved_by="execution_service" if result.get("success") else "REJECTED",
+                result_json=json.dumps(result),
+                tx=session,
             )
-            await session.commit()
+            await order_store.commit_tx(tx=session)
         return result
 
     async def apply_immediate_breakeven(
@@ -458,13 +432,14 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
         Moves Stop Loss to entry price (Breakeven) on open positions.
         Used for 'secure positions' / 'amankan posisi' / 'tarik SL ke BE'.
         """
+        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
         async with get_session() as session:
-            stmt = select(Position).where(Position.status == "open")
-            if symbol:
-                stmt = stmt.where(Position.symbol == symbol.strip().upper())
-            if ticket is not None:
-                stmt = stmt.where((Position.mt5_ticket == ticket) | (Position.id == ticket))
-            positions = (await session.execute(stmt)).scalars().all()
+            positions = await sync_store.list_open_positions(
+                symbol=symbol,
+                broker_ticket_or_id=ticket,
+                tx=session,
+            )
 
             if not positions:
                 return {"success": True, "updated_count": 0, "message": "No open positions found to secure."}
@@ -537,7 +512,11 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                     if entry > 0
                     else entry
                 )
-                ticket_lock = self.get_ticket_lock(ticket_id) if hasattr(self, "get_ticket_lock") else asyncio.Lock()
+                ticket_lock = (
+                    self.get_ticket_lock(int(ticket_id))
+                    if (ticket_id is not None and hasattr(self, "get_ticket_lock"))
+                    else asyncio.Lock()
+                )
                 async with ticket_lock:
                     if hasattr(self, "_closing_tickets") and ticket_id in self._closing_tickets:
                         skipped.append(
@@ -554,17 +533,16 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                             await PaperTracker(self.settings).update_paper_trade_sl(session, ana_id, eff_be_price)
                         be_entry = {"ticket": ticket_id, "symbol": pos.symbol, "new_sl": eff_be_price, "mode": "paper"}
                         updated.append(be_entry)
-                        session.add(
-                            OrderLog(
-                                action="breakeven",
-                                symbol=pos.symbol,
-                                params_json=json.dumps(
-                                    {"ticket": ticket_id, "sl": eff_be_price, "tp": pos.tp, "mode": "paper"}
-                                ),
-                                requested_by=requested_by,
-                                approved_by="execution_service",
-                                result=json.dumps({"success": True, **be_entry}),
-                            )
+                        sync_store.add_order_log(
+                            action="breakeven",
+                            symbol=pos.symbol,
+                            params_json=json.dumps(
+                                {"ticket": ticket_id, "sl": eff_be_price, "tp": pos.tp, "mode": "paper"}
+                            ),
+                            requested_by=requested_by,
+                            approved_by="execution_service",
+                            result_json=json.dumps({"success": True, **be_entry}),
+                            tx=session,
                         )
                     else:
                         throttler = getattr(self, "rate_throttler", None)
@@ -577,17 +555,16 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                     "reason": f"Rate throttled: {throttle_verdict.reason}",
                                 }
                                 skipped.append(err_res)
-                                session.add(
-                                    OrderLog(
-                                        action="breakeven",
-                                        symbol=pos.symbol,
-                                        params_json=json.dumps(
-                                            {"ticket": pos.mt5_ticket, "sl": eff_be_price, "tp": pos.tp, "mode": "live"}
-                                        ),
-                                        requested_by=requested_by,
-                                        approved_by="REJECTED",
-                                        result=json.dumps({"success": False, **err_res}),
-                                    )
+                                sync_store.add_order_log(
+                                    action="breakeven",
+                                    symbol=pos.symbol,
+                                    params_json=json.dumps(
+                                        {"ticket": pos.mt5_ticket, "sl": eff_be_price, "tp": pos.tp, "mode": "live"}
+                                    ),
+                                    requested_by=requested_by,
+                                    approved_by="REJECTED",
+                                    result_json=json.dumps({"success": False, **err_res}),
+                                    tx=session,
                                 )
                                 continue
                         adapter = getattr(self, "broker_adapter", None)
@@ -617,22 +594,21 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                     "reason": err_txt,
                                 }
                             )
-                        session.add(
-                            OrderLog(
-                                action="breakeven",
-                                symbol=pos.symbol,
-                                params_json=json.dumps(
-                                    {"ticket": pos.mt5_ticket, "sl": eff_be_price, "tp": pos.tp, "mode": "live"}
-                                ),
-                                requested_by=requested_by,
-                                approved_by="execution_service"
-                                if (isinstance(res, dict) and res.get("success"))
-                                else "REJECTED",
-                                result=json.dumps(res if isinstance(res, dict) else {"success": bool(res)}),
-                            )
+                        sync_store.add_order_log(
+                            action="breakeven",
+                            symbol=pos.symbol,
+                            params_json=json.dumps(
+                                {"ticket": pos.mt5_ticket, "sl": eff_be_price, "tp": pos.tp, "mode": "live"}
+                            ),
+                            requested_by=requested_by,
+                            approved_by="execution_service"
+                            if (isinstance(res, dict) and res.get("success"))
+                            else "REJECTED",
+                            result_json=json.dumps(res if isinstance(res, dict) else {"success": bool(res)}),
+                            tx=session,
                         )
 
-            await session.commit()
+            await order_store.commit_tx(tx=session)
 
             return {
                 "success": True,
@@ -659,16 +635,10 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
         reconciled_count = 0
         interrupted_count = 0
 
+        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
         async with get_session() as session:
-            inflight_orders = (
-                (
-                    await session.execute(
-                        select(Order).where(Order.status.in_([OrderStatus.INTENT_COMMITTED, OrderStatus.SUBMITTED]))
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            inflight_orders = await sync_store.list_inflight_orders(tx=session)
 
             if not inflight_orders:
                 logger.info("[Recovery] No in-flight orders found. Clean state.")
@@ -754,49 +724,41 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         filled_volume=order_vol,
                     )
                     # Persist corresponding Position in database if not already existing
-                    existing_pos = None
-                    try:
-                        pos_res = await session.execute(select(Position).where(Position.mt5_ticket == ticket))
-                        existing_pos = pos_res.scalar_one_or_none() if hasattr(pos_res, "scalar_one_or_none") else None
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-
-                    if not existing_pos:
-                        order_sl = getattr(order, "stop_loss_price", None) or getattr(order, "sl", None)
-                        order_tp = getattr(order, "take_profit_price", None) or getattr(order, "tp", None)
-                        raw_params = getattr(order, "params_json", None)
-                        if (order_sl is None or order_tp is None) and raw_params:
-                            try:
-                                import json
-
-                                params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
-                                if isinstance(params, dict):
-                                    order_sl = order_sl or params.get("sl") or params.get("stop_loss")
-                                    order_tp = order_tp or params.get("tp") or params.get("take_profit")
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
-
-                        pos = Position(
-                            order_id=order.id,
-                            analysis_id=order.analysis_id,
-                            mt5_ticket=ticket,
-                            symbol=order.symbol,
-                            direction=order_dir,
-                            volume=order_vol,
-                            entry_price=fill_price,
-                            sl=order_sl,
-                            tp=order_tp,
-                            opened_at=datetime.now(timezone.utc),
-                            status="open",
-                            is_paper=bool(getattr(order, "is_paper", False)),
-                            source_strategy_id=getattr(order, "source_strategy_id", None),
-                            decision_source=getattr(order, "decision_source", None),
-                        )
-                        session.add(pos)
+                    order_sl = getattr(order, "stop_loss_price", None) or getattr(order, "sl", None)
+                    order_tp = getattr(order, "take_profit_price", None) or getattr(order, "tp", None)
+                    raw_params = getattr(order, "params_json", None)
+                    if (order_sl is None or order_tp is None) and raw_params:
                         try:
-                            await session.flush()
+                            import json
+
+                            params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
+                            if isinstance(params, dict):
+                                order_sl = order_sl or params.get("sl") or params.get("stop_loss")
+                                order_tp = order_tp or params.get("tp") or params.get("take_profit")
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
+
+                    created_pos = await sync_store.ensure_reconciled_position(
+                        {
+                            "order_id": order.id,
+                            "analysis_id": order.analysis_id,
+                            "mt5_ticket": ticket,
+                            "symbol": order.symbol,
+                            "direction": order_dir,
+                            "volume": order_vol,
+                            "entry_price": fill_price,
+                            "sl": order_sl,
+                            "tp": order_tp,
+                            "opened_at": datetime.now(timezone.utc),
+                            "status": "open",
+                            "is_paper": bool(getattr(order, "is_paper", False)),
+                            "source_strategy_id": getattr(order, "source_strategy_id", None),
+                            "decision_source": getattr(order, "decision_source", None),
+                        },
+                        broker_ticket=ticket,
+                        tx=session,
+                    )
+                    if created_pos:
                         logger.info(
                             f"[Recovery] Created and persisted Position record for ticket={ticket}, order={order.client_order_id}"
                         )
@@ -858,7 +820,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
 
-            await session.commit()
+            await order_store.commit_tx(tx=session)
 
         logger.info(
             f"[Recovery] In-flight reconciliation finished: "

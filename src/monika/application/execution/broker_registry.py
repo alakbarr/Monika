@@ -83,25 +83,23 @@ class BrokerAdapterRegistry:
 
 # Register standard built-in factories lazily
 def _register_builtins():
-    def _create_mt5(**kwargs):
-        from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+    def _gateway():
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
-        return MT5LiveAdapter(**kwargs)
+        return resolve_port("broker_gateway_port", BrokerGatewayPort)
+
+    def _create_mt5(**kwargs):
+        return _gateway().create_named_broker("mt5_live", **kwargs)
 
     def _create_simulated(**kwargs):
-        from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
-
-        return SimulatedBrokerAdapter(**kwargs)
+        return _gateway().create_named_broker("simulated", **kwargs)
 
     def _create_remote(**kwargs):
-        from monika.infrastructure.brokers.broker_adapter import MT5RemoteGatewayAdapter
-
-        return MT5RemoteGatewayAdapter(**kwargs)
+        return _gateway().create_named_broker("remote_gateway", **kwargs)
 
     def _create_ibkr(**kwargs):
-        from monika.infrastructure.brokers.ibkr_adapter import IBKRBrokerAdapter
-
-        return IBKRBrokerAdapter(**kwargs)
+        return _gateway().create_named_broker("ibkr", **kwargs)
 
     def _create_multi_account(**kwargs):
         from monika.application.execution.service.multi_account_adapter import MultiAccountBrokerAdapter

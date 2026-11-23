@@ -97,6 +97,13 @@ class ModelProviderGatewayPort(Protocol):
         """Invoke an LLM role client and return validated/repaired JSON structure."""
         ...
 
+    def resolve_voice_client_and_keys(
+        self,
+        settings: Mapping[str, object],
+    ) -> dict[str, object]:
+        """Resolve voice transcription LLM client and provider API keys."""
+        ...
+
 
 __all__ = [
     "ModelCapabilitySpec",

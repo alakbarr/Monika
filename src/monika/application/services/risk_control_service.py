@@ -18,9 +18,11 @@ from typing import Any, Callable, Dict, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from monika.application.bootstrap import resolve_port
 from monika.core import paths as core_paths
 from monika.core.config.schemas import RiskConfig, TradingAgentConfig
 from monika.core.security.estop import arm_estop, disarm_estop, is_estop_active
+from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
 logger = logging.getLogger("Monika.Application.RiskControlService")
 
@@ -163,26 +165,15 @@ class RiskControlService:
 
         db_persisted = False
         db_error: Optional[str] = None
-        if session_factory is None:
-            from monika.infrastructure.database.db import AsyncSessionLocal
-
-            session_factory = AsyncSessionLocal
-
         try:
-            from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
-
+            store = resolve_port("service_operator_store", ServiceOperatorStorePort)
             async with asyncio.timeout(db_timeout_seconds):
-                async with session_factory() as session:
-                    cfg_repo = SystemConfigRepository(session)
-                    act_repo = ActivityLogRepository(session)
-                    await cfg_repo.set_kill_switch(True)
-                    await act_repo.log_activity(
-                        category="system",
-                        description=f"Emergency kill switch activated ({actor}): {reason}",
-                        actor=actor,
-                    )
-                    await session.commit()
-                    db_persisted = True
+                await store.persist_kill_switch_activation(
+                    actor=actor,
+                    reason=reason,
+                    tx_opener=session_factory,
+                )
+                db_persisted = True
         except Exception as exc:
             db_error = str(exc)
             logger.error("[RiskControl] DB kill persistence error (non-blocking): %s", exc, exc_info=True)
@@ -388,18 +379,20 @@ class RiskControlService:
         reload_fn: Optional[Callable[[Dict[str, Any]], bool]] = None,
     ) -> Dict[str, Any]:
         """Validate, persist, and hot-reload risk parameter overrides."""
-        from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
-
-        cfg_repo = SystemConfigRepository(session)
-        act_repo = ActivityLogRepository(session)
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
 
         if reset:
             current_cfg: Dict[str, Any] = {}
             updated_fields: Dict[str, Any] = {}
-            await cfg_repo.set("risk_override", json.dumps(current_cfg), description="Dynamic risk override reset")
+            await store.set_system_config_value(
+                "risk_override",
+                json.dumps(current_cfg),
+                description="Dynamic risk override reset",
+                tx=session,
+            )
         else:
             updated_fields = RiskControlService.validate_risk_override_fields(payload_dict, base_settings=settings)
-            raw_val = await cfg_repo.get("risk_override")
+            raw_val = await store.get_system_config_value("risk_override", tx=session)
             current_cfg = {}
             if raw_val:
                 try:
@@ -409,7 +402,12 @@ class RiskControlService:
                 except Exception:
                     current_cfg = {}
             current_cfg.update(updated_fields)
-            await cfg_repo.set("risk_override", json.dumps(current_cfg), description="Dynamic risk override")
+            await store.set_system_config_value(
+                "risk_override",
+                json.dumps(current_cfg),
+                description="Dynamic risk override",
+                tx=session,
+            )
 
         if isinstance(settings, dict):
             trading_risk = settings.setdefault("trading", {}).setdefault("risk", {})
@@ -435,8 +433,7 @@ class RiskControlService:
             if reset
             else f"Risk parameters overridden by {actor}: {list(updated_fields.keys())}"
         )
-        await act_repo.log_activity(category="risk", description=reason_text, actor=actor)
-        await session.commit()
+        await store.log_activity(category="risk", description=reason_text, actor=actor, tx=session, commit=True)
 
         return {
             "status": "success",

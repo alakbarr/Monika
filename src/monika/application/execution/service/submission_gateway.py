@@ -16,18 +16,24 @@ from contextlib import asynccontextmanager
 import logging
 from typing import Any, AsyncIterator, Callable, Coroutine, Optional, Sequence, Tuple, TypeVar
 
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.service.fortress_pipeline import (
     FortressAdmissionPipeline,
 )
-from monika.infrastructure.brokers.idempotency_guard import get_idempotency_guard
-from monika.infrastructure.database.db import (
-    transactional_advisory_lock,
-    transactional_advisory_lock as _orig_db_advisory_lock,
-)
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 
 logger = logging.getLogger("TradingAgent.Execution.SubmissionGateway")
 
 T = TypeVar("T")
+
+
+def transactional_advisory_lock(session: object, lock_key: str) -> Any:
+    """Delegate transactional advisory locking through ExecutionOrderStorePort."""
+    return resolve_port("execution_order_store", ExecutionOrderStorePort).acquire_advisory_lock(lock_key, tx=session)
+
+
+_orig_db_advisory_lock = transactional_advisory_lock
 
 
 class OrderSubmissionGateway:
@@ -47,7 +53,7 @@ class OrderSubmissionGateway:
         analysis_id: Optional[int] = None,
         proposal_id: Optional[str] = None,
     ) -> Tuple[bool, str, Optional[str]]:
-        eff_guard = guard or get_idempotency_guard()
+        eff_guard = guard or resolve_port("broker_gateway_port", BrokerGatewayPort).idempotency
         return await FortressAdmissionPipeline.acquire_idempotency(
             eff_guard,
             symbol=str(symbol),
@@ -61,7 +67,7 @@ class OrderSubmissionGateway:
     async def release_idempotency(guard: Any = None, idem_key: str = "") -> None:
         if not idem_key:
             return
-        eff_guard = guard or get_idempotency_guard()
+        eff_guard = guard or resolve_port("broker_gateway_port", BrokerGatewayPort).idempotency
         if eff_guard is not None and hasattr(eff_guard, "release_lock"):
             try:
                 await eff_guard.release_lock(idem_key)

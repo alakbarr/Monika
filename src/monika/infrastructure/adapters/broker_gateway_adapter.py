@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Mapping, Optional
+from typing import Any, Mapping, Optional
 
 from monika.domain.ports.broker_gateway_port import (
     BrokerClockPort,
@@ -76,6 +76,16 @@ class InfrastructureBrokerHealthAdapter(BrokerHealthPort):
 
     def check_watchdog_alive(self, stale_threshold_seconds: Optional[float] = None) -> tuple[bool, int]:
         alive, age = self._heartbeat.check_ea_alive(stale_threshold_seconds=stale_threshold_seconds)
+        return (bool(alive), int(age))
+
+    def check_watchdog_alive_for_path(
+        self,
+        terminal_common_path: Optional[str] = None,
+        *,
+        stale_threshold_seconds: Optional[float] = None,
+    ) -> tuple[bool, int]:
+        mgr = HeartbeatManager(mt5_common_path=terminal_common_path) if terminal_common_path else self._heartbeat
+        alive, age = mgr.check_ea_alive(stale_threshold_seconds=stale_threshold_seconds)
         return (bool(alive), int(age))
 
 
@@ -229,6 +239,51 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
             initial_balance=initial_balance,
             atr_slippage_pips=atr_slippage_pips,
         )
+
+    def create_named_broker(self, name: str, **kwargs: object) -> BrokerPort:
+        key = str(name or "").strip().lower()
+        kw: dict[str, Any] = dict(kwargs)
+        if key in ("live", "mt5", "mt5_live"):
+            from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+
+            return MT5LiveAdapter(**kw)
+        if key in ("simulated", "paper"):
+            return SimulatedBrokerAdapter(**kw)
+        if key == "remote_gateway":
+            from monika.infrastructure.brokers.broker_adapter import MT5RemoteGatewayAdapter
+
+            return MT5RemoteGatewayAdapter(**kw)
+        if key in ("ibkr", "interactive_brokers"):
+            from monika.infrastructure.brokers.ibkr_adapter import IBKRBrokerAdapter
+
+            return IBKRBrokerAdapter(**kw)
+        raise ValueError(f"Unsupported named broker adapter: {name}")
+
+    def create_terminal_client(self, settings: Mapping[str, object]) -> object:
+        from monika.infrastructure.brokers.mt5.client import MT5Client
+
+        return MT5Client(settings=dict(settings))
+
+    def create_live_broker(
+        self,
+        client: object,
+        *,
+        settings: Mapping[str, object],
+        dry_run: bool = True,
+        service: Optional[object] = None,
+    ) -> BrokerPort:
+        from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+
+        client_obj: Any = client
+        return MT5LiveAdapter(client_obj, settings=dict(settings), dry_run=dry_run, service=service)
+
+    def create_rate_throttler(self, settings: Mapping[str, object]) -> OrderRateThrottlerPort:
+        return InfrastructureOrderRateThrottlerAdapter(RateThrottler(settings=dict(settings)))
+
+    def is_live_terminal_broker(self, adapter: object) -> bool:
+        from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+
+        return isinstance(adapter, MT5LiveAdapter)
 
     @property
     def clock(self) -> BrokerClockPort:

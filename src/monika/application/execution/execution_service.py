@@ -16,8 +16,9 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.service.emergency_manager import EmergencyManagerMixin
 from monika.application.execution.service.order_executor import (
     _EXECUTED_ANALYSIS_IDS,
@@ -25,18 +26,23 @@ from monika.application.execution.service.order_executor import (
     _LAST_CLEANUP_TIME,
     ExecutionResult,
     OrderExecutorMixin,
+    get_session,
+    transactional_advisory_lock,
 )
 from monika.application.execution.service.position_synchronizer import PositionSynchronizerMixin
 from monika.application.execution.service.risk_evaluator import RiskEvaluatorMixin
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort, OrderRateThrottlerPort
+from monika.domain.ports.execution import BrokerPort
 from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
 from monika.domain.risk.risk_gate import RiskGate
-from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
-from monika.infrastructure.brokers.mt5.client import MT5Client
-from monika.infrastructure.brokers.rate_throttler import RateThrottler
-from monika.infrastructure.database.db import get_session, transactional_advisory_lock
 
 logger = logging.getLogger("TradingAgent.ExecutionService")
+
+
+def RateThrottler(settings: Optional[dict] = None) -> OrderRateThrottlerPort:
+    """Resolve a configured OrderRateThrottlerPort through BrokerGatewayPort."""
+    return resolve_port("broker_gateway_port", BrokerGatewayPort).create_rate_throttler(settings or {})
 
 
 # ---------------------------------------------------------------------------
@@ -53,24 +59,28 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
     def __init__(
         self,
         settings: dict,
-        mt5_client: Optional[MT5Client] = None,
+        mt5_client: Optional[Any] = None,
         dry_run: bool = False,
-        broker_adapter: Optional[BrokerAdapter] = None,
+        broker_adapter: Optional[BrokerPort] = None,
         risk_gate: Optional[RiskGate] = None,
+        *,
+        broker_gateway: Optional[BrokerGatewayPort] = None,
     ):
         """
         Args:
             settings:       Full settings dict.
-            mt5_client:     Shared MT5Client instance.
-            dry_run:        If True, skips actual MT5 order placement.
-            broker_adapter: Standardized broker adapter interface (defaults to MT5LiveAdapter).
+            mt5_client:     Shared broker terminal client instance.
+            dry_run:        If True, skips actual live order placement.
+            broker_adapter: Standardized broker adapter interface.
             risk_gate:      Optional existing RiskGate instance.
         """
         self.settings = settings
+        gateway = resolve_port("broker_gateway_port", BrokerGatewayPort, broker_gateway)
+        self._broker_gateway = gateway
         if mt5_client is not None:
             self.mt5 = mt5_client
         else:
-            self.mt5 = MT5Client(settings=self.settings)
+            self.mt5 = gateway.create_terminal_client(self.settings)
         self.mt5_client = self.mt5  # Parity attribute alias
         self.sizer = PositionSizer(settings, mt5_client=self.mt5)
         self.gate = risk_gate if risk_gate is not None else RiskGate(settings, mt5_client=self.mt5)
@@ -81,18 +91,22 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
         if broker_adapter is not None:
             self.broker_adapter = broker_adapter
         else:
-            self.broker_adapter = MT5LiveAdapter(self.mt5, settings=self.settings, dry_run=self.dry_run, service=self)
+            self.broker_adapter = gateway.create_live_broker(
+                self.mt5,
+                settings=self.settings,
+                dry_run=self.dry_run,
+                service=self,
+            )
 
         from monika.application.benchmark.trade_trajectory_logger import TradeTrajectoryLogger
         from monika.application.execution.effect_gate import EffectGate
         from monika.domain.execution.verification_engine import EvidenceFirstVerifier
-        from monika.infrastructure.brokers.idempotency_guard import get_idempotency_guard
 
         self.evidence_verifier = EvidenceFirstVerifier(settings)
         self.trajectory_logger = TradeTrajectoryLogger()
-        self.rate_throttler = RateThrottler(settings=self.settings)
+        self.rate_throttler = gateway.create_rate_throttler(self.settings)
         self.effect_gate = EffectGate()
-        self.idempotency_guard = get_idempotency_guard()
+        self.idempotency_guard = gateway.idempotency
 
     async def aclose(self) -> None:
         """Gracefully release broker adapter, rate throttler, and in-flight execution resources."""

@@ -73,5 +73,11 @@ class InfrastructureNotificationAdapter(NotificationPort):
     async def flush_outbox(self) -> int:
         return int(await self._resolve().flush_outbox())
 
+    def create_notifier(self) -> NotifierPort:
+        return AgentNotifier()
+
+    def get_notifier_factory(self) -> object:
+        return AgentNotifier
+
 
 __all__ = ["InfrastructureNotificationAdapter"]

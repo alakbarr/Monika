@@ -64,6 +64,14 @@ class NotificationPort(Protocol):
         """Flush queued persistent outbox alerts and return delivered count."""
         ...
 
+    def create_notifier(self) -> NotifierPort:
+        """Construct a fresh concrete NotifierPort instance."""
+        ...
+
+    def get_notifier_factory(self) -> object:
+        """Return the concrete notifier class/factory for runtime diagnostics."""
+        ...
+
 
 __all__ = [
     "NotificationDeliveryResult",

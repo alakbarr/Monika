@@ -14,12 +14,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional, Union
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.core.primitives.event_bus import OrderStateChangedEvent, get_event_bus
 from monika.domain.entities.order_status import OrderStatus
-from monika.infrastructure.database.event_store import TradingEventStore
-from monika.infrastructure.database.models import Order, OrderEvent
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 
 logger = logging.getLogger("Monika.Application.Execution.OrderLifecycleService")
 
@@ -29,8 +27,8 @@ class OrderLifecycleService:
 
     @staticmethod
     async def transition_order_state(
-        session: AsyncSession,
-        order: Order,
+        session: object,
+        order: Any,
         new_status: Union[OrderStatus, str],
         reason: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
@@ -38,12 +36,13 @@ class OrderLifecycleService:
         ticket: Optional[int] = None,
         slippage_pips: Optional[float] = None,
         filled_volume: Optional[float] = None,
-    ) -> OrderEvent:
+    ) -> Any:
         """
         Record order state transition in DB (Order + OrderEvent audit trail)
         and broadcast OrderStateChangedEvent on EventBus.
         Enforces state machine rules via Order.transition_to.
         """
+        store = resolve_port("execution_order_store", ExecutionOrderStorePort)
         evt = order.transition_to(
             new_status=new_status,
             reason=reason,
@@ -56,17 +55,16 @@ class OrderLifecycleService:
         old_status_val = evt.from_status
         new_status_val = evt.to_status
 
-        session.add(evt)
+        store.add_record(evt, tx=session)
         try:
-            await session.flush()
+            await store.flush_tx(tx=session)
         except Exception as e:
             logger.error(f"[OrderLifecycle] Failed to flush order event to database: {e}")
             raise
 
         # Emit to TradingEventStore
         try:
-            await TradingEventStore.emit(
-                session=session,
+            await store.emit_order_event(
                 event_type="order.state_changed",
                 payload={
                     "order_id": order.id,
@@ -79,6 +77,7 @@ class OrderLifecycleService:
                 },
                 correlation_id=order.id,
                 actor="order_lifecycle_service",
+                tx=session,
             )
         except Exception as es_err:
             logger.error(f"[OrderLifecycle] TradingEventStore emit error: {es_err}")

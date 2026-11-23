@@ -13,16 +13,17 @@ from typing import Optional
 
 import pandas as pd
 
+from monika.application.bootstrap import resolve_port
 from monika.domain.indicators.alpha_zoo.vector_factor_engine import (
     VectorFactorEngine,
     VectorFactorResult,
     get_vector_factor_engine,
 )
-from monika.infrastructure.catalogs.alpha_catalog_loader import AlphaCatalogLoader
+from monika.domain.ports.auth_mcp_port import AlphaCatalogPort
 
 
 class VectorFactorService:
-    """Application service coordinating AlphaCatalogLoader hydration and non-blocking evaluation."""
+    """Application service coordinating AlphaCatalogPort hydration and non-blocking evaluation."""
 
     _HYDRATED: bool = False
     _LOCK = threading.Lock()
@@ -32,7 +33,7 @@ class VectorFactorService:
         """Hydrate FactorRegistry from JSON catalog once and return the VectorFactorEngine singleton."""
         with cls._LOCK:
             if not cls._HYDRATED:
-                AlphaCatalogLoader.hydrate_factor_registry()
+                resolve_port("alpha_catalog_port", AlphaCatalogPort).hydrate_factor_registry()
                 cls._HYDRATED = True
         return get_vector_factor_engine()
 

@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, Optional
 
 import yaml
 
+from monika.application.bootstrap import resolve_port
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.settings import (
     _deep_merge,
@@ -25,6 +26,7 @@ from monika.core.config.settings import (
     load_settings,
     validate_config,
 )
+from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
 logger = logging.getLogger("Monika.Application.ConfigManagementService")
 
@@ -226,9 +228,7 @@ class ConfigManagementService:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
-            from monika.infrastructure.database.cost_tracker import CostTracker
-
-            CostTracker.invalidate_cache()
+            resolve_port("service_operator_store", ServiceOperatorStorePort).invalidate_cost_tracker_cache()
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -240,22 +240,14 @@ class ConfigManagementService:
         settings: Optional[Dict[str, Any]] = None,
     ) -> PaperGraduationStatus:
         """Evaluate FR-5.3 Paper Graduation Gate using canonical get_paper_graduation_thresholds SSOT."""
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import PaperTradeRecord
-
         thresholds = get_paper_graduation_thresholds(settings)
         req_trades = thresholds.min_trades
         req_wr = thresholds.min_win_rate_pct
 
-        res = await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "closed"))
-        closed_records = list(res.scalars().all())
-        total_closed = len(closed_records)
-        wins = [
-            r
-            for r in closed_records
-            if (getattr(r, "pnl_usd", None) or 0) > 0 or (getattr(r, "pnl_pct", None) or 0) > 0
-        ]
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
+        pnl_rows = await store.list_closed_paper_trade_pnl(tx=session)
+        total_closed = len(pnl_rows)
+        wins = [row for row in pnl_rows if (row[0] or 0) > 0 or (row[1] or 0) > 0]
         win_rate_pct = round((len(wins) / total_closed) * 100.0, 2) if total_closed > 0 else 0.0
 
         passed = total_closed >= req_trades and (req_trades == 0 or win_rate_pct >= req_wr)
@@ -292,10 +284,7 @@ class ConfigManagementService:
     ) -> Dict[str, Any]:
         """Validate, enforce Paper Graduation Gate on LIVE transition, rotate backups, write atomically, and reload."""
         path_obj = Path(settings_path)
-        if session_factory is None:
-            from monika.infrastructure.database.db import AsyncSessionLocal
-
-            session_factory = AsyncSessionLocal
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
 
         async with cls._get_write_lock():
             existing_settings = await asyncio.to_thread(_read_yaml_sync, path_obj)
@@ -318,7 +307,7 @@ class ConfigManagementService:
             if not will_be_paper and was_paper:
                 # Anti-bypass: evaluate against currently persisted existing_settings,
                 # so incoming payload cannot lower min_paper_trades_before_live in the same request.
-                async with session_factory() as session:
+                async with store.open_tx(tx_opener=session_factory) as session:
                     grad_status = await cls.check_paper_graduation(session, existing_settings or None)
                 if not grad_status.passed:
                     clean_override_reason = (override_reason or "").strip()
@@ -350,25 +339,12 @@ class ConfigManagementService:
             )
 
             try:
-                from monika.infrastructure.database.models import ActivityLog
-
-                async with session_factory() as session:
-                    if override_audit_note:
-                        session.add(
-                            ActivityLog(
-                                category="SECURITY",
-                                description=override_audit_note,
-                                actor=actor,
-                            )
-                        )
-                    session.add(
-                        ActivityLog(
-                            category="system",
-                            description=f"Configuration updated ({reason})",
-                            actor=actor,
-                        )
-                    )
-                    await session.commit()
+                await store.record_config_update_audit(
+                    actor=actor,
+                    reason=reason,
+                    override_audit_note=override_audit_note,
+                    tx_opener=session_factory,
+                )
             except Exception as log_err:
                 logger.warning("[ConfigMgmt] Failed writing ActivityLog for config update: %s", log_err)
 

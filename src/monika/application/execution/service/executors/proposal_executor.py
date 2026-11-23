@@ -13,10 +13,10 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
 if TYPE_CHECKING:
     from monika.application.execution.service.order_executor import ExecutionResult
@@ -29,7 +29,7 @@ class ProposalOrderMixin(_ExecutionServiceMixinBase):
 
     async def execute_proposal(
         self,
-        session: AsyncSession,
+        session: object,
         proposal: Any,
         account_equity: Optional[float] = None,
         is_backtest: bool = False,
@@ -99,9 +99,10 @@ class ProposalOrderMixin(_ExecutionServiceMixinBase):
             )
 
         # PR-15: Acquire idempotency lock to prevent duplicate order placement
-        from monika.infrastructure.brokers.idempotency_guard import get_idempotency_guard
-
-        guard = getattr(self, "idempotency_guard", None) or get_idempotency_guard()
+        guard = (
+            getattr(self, "idempotency_guard", None)
+            or resolve_port("broker_gateway_port", BrokerGatewayPort).idempotency
+        )
         idem_key = guard.generate_key(
             symbol=proposal.symbol,
             direction=proposal.direction,

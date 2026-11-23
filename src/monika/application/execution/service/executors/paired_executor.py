@@ -20,22 +20,14 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.agent.estop import is_estop_active
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer
-from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    Order,
-    OrderStatus,
-    PaperTradeRecord,
-    Position,
-)
 
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
@@ -45,9 +37,9 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
 
     async def execute_paired_analyses(
         self,
-        session: AsyncSession,
-        primary: AssetAnalysis,
-        hedge: AssetAnalysis,
+        session: object,
+        primary: Any,
+        hedge: Any,
         pair_group_id: str,
         account_equity: Optional[float] = None,
     ) -> dict:
@@ -255,6 +247,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 return {"success": False, "reason": f"Max positions ({max_pos}) would be exceeded: {open_count}+2"}
 
             # Execute primary leg
+            order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
             adapter = getattr(self, "broker_adapter", None)
             effect_gate = getattr(self, "effect_gate", None)
 
@@ -268,7 +261,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 is_paper=self.dry_run,
             )
             order_primary.replay_policy = "never"
-            session.add(order_primary)
+            order_store.add_record(order_primary, tx=session)
             await self._transition_order_state(
                 session, order_primary, OrderStatus.PENDING_SUBMIT, reason="Paired LEG1 order initialized"
             )
@@ -279,7 +272,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 reason="Paired LEG1 order intent committed",
                 details={"pair_group_id": pair_group_id, "leg": 1},
             )
-            await session.flush()
+            await order_store.flush_tx(tx=session)
             await self._transition_order_state(
                 session,
                 order_primary,
@@ -287,7 +280,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 reason="Submitting paired LEG1 order to broker adapter",
                 details={"pair_group_id": pair_group_id, "leg": 1},
             )
-            await session.flush()
+            await order_store.flush_tx(tx=session)
 
             if hasattr(self, "rate_throttler") and self.rate_throttler:
                 await self.rate_throttler.wait_and_acquire()
@@ -361,7 +354,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 )
                 primary.execution_status = "failed"
                 primary.execution_notes = f"Primary leg failed: {result_primary.get('error')}"
-                await session.commit()
+                await order_store.commit_tx(tx=session)
                 return {"success": False, "reason": primary.execution_notes}
             else:
                 await self._transition_order_state(
@@ -385,7 +378,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 is_paper=self.dry_run,
             )
             order_hedge.replay_policy = "never"
-            session.add(order_hedge)
+            order_store.add_record(order_hedge, tx=session)
             await self._transition_order_state(
                 session, order_hedge, OrderStatus.PENDING_SUBMIT, reason="Paired LEG2 order initialized"
             )
@@ -396,7 +389,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 reason="Paired LEG2 order intent committed",
                 details={"pair_group_id": pair_group_id, "leg": 2},
             )
-            await session.flush()
+            await order_store.flush_tx(tx=session)
             await self._transition_order_state(
                 session,
                 order_hedge,
@@ -404,7 +397,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 reason="Submitting paired LEG2 order to broker adapter",
                 details={"pair_group_id": pair_group_id, "leg": 2},
             )
-            await session.flush()
+            await order_store.flush_tx(tx=session)
 
             if hasattr(self, "rate_throttler") and self.rate_throttler:
                 await self.rate_throttler.wait_and_acquire()
@@ -510,13 +503,11 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                             pair_group_id=pair_group_id,
                             auto_commit=False,
                         )
-                        primary_pos = (
-                            await session.execute(
-                                select(Position).where(Position.mt5_ticket == result_primary["ticket"])
-                            )
-                        ).scalar_one_or_none()
-                        if primary_pos:
-                            primary_pos.status = "orphan_pending_close"
+                        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+                        await order_store.mark_position_orphan_by_ticket(
+                            int(result_primary["ticket"]),
+                            tx=session,
+                        )
                     except Exception as save_orphan_err:
                         logger.error(f"Failed to persist orphan record: {save_orphan_err}")
                 else:
@@ -526,7 +517,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                     )
                 hedge.execution_status = "failed"
                 hedge.execution_notes = f"Hedge failed: {result_hedge.get('error')}"
-                await session.commit()
+                await order_store.commit_tx(tx=session)
                 return {"success": False, "reason": "Hedge leg failed, rollback processed"}
             else:
                 await self._transition_order_state(
@@ -551,7 +542,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 await self._save_position(
                     session, hedge, sizing_hedge, result_hedge, pair_group_id=pair_group_id, auto_commit=False
                 )
-                await session.commit()
+                await order_store.commit_tx(tx=session)
 
                 # Buka record paper trade untuk pelacakan (berlaku untuk dry-run & live)
                 try:

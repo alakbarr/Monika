@@ -17,27 +17,18 @@ import sys
 import time
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
 from monika.application.validation.data_validator import is_spread_acceptable
 from monika.application.execution.service.base import _ExecutionServiceMixinBase, find_open_symbol_conflict
+from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.execution.sizing_calculator import SizingCalculator
+from monika.domain.ports.execution_store_port import AnalysisGateProxy, ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
-from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
 from monika.domain.market.instrument_identity import resolve_instrument_identity
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    Order,
-    OrderStatus,
-    Position,
-    SystemConfig,
-)
-from monika.infrastructure.database.event_store import TradingEventStore
 
 if TYPE_CHECKING:
     from monika.application.execution.service.order_executor import ExecutionResult
@@ -50,7 +41,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
 
     async def execute_preplanned_order(
         self,
-        session: AsyncSession,
+        session: object,
         symbol: str,
         order_plan: dict,
         trigger_id: Optional[int] = None,
@@ -461,12 +452,11 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 3. Deterministic RiskGate Evaluation
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
         analysis_obj = None
         if eff_analysis_id:
             try:
-                res_obj = await session.get(AssetAnalysis, eff_analysis_id)
-                if isinstance(res_obj, AssetAnalysis):
-                    analysis_obj = res_obj
+                analysis_obj = await order_store.get_analysis_by_id(eff_analysis_id, require_model=True, tx=session)
             except Exception:
                 analysis_obj = None
 
@@ -486,7 +476,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
             analysis_obj, "decision_source", None
         )
 
-        analysis_for_gate = analysis_obj or AssetAnalysis(
+        analysis_for_gate = analysis_obj or AnalysisGateProxy(
             id=eff_analysis_id,
             symbol=symbol,
             decision=decision,
@@ -710,7 +700,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 decision_source=str(plan_dec_src) if isinstance(plan_dec_src, str) else None,
             )
             order.replay_policy = "never"
-            session.add(order)
+            order_store.add_record(order, tx=session)
             await self._transition_order_state(
                 session, order, OrderStatus.PENDING_SUBMIT, reason="Preplanned order initialized"
             )
@@ -721,7 +711,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 reason="Preplanned order intent committed with replay_policy=never",
                 details={"trigger_id": trigger_id, "replay_policy": "never"},
             )
-            await session.flush()
+            await order_store.flush_tx(tx=session)
             await self._transition_order_state(
                 session,
                 order,
@@ -729,13 +719,10 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 reason="Submitting preplanned order to broker adapter",
                 details={"trigger_id": trigger_id, "adapter": type(self.broker_adapter).__name__},
             )
-            await session.flush()
+            await order_store.flush_tx(tx=session)
 
             try:
-                from monika.infrastructure.database.event_store import TradingEventStore
-
-                await TradingEventStore.emit(
-                    session=session,
+                await order_store.emit_order_event(
                     event_type="order.intent",
                     payload={
                         "order_id": order.id,
@@ -748,6 +735,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                     },
                     correlation_id=order.id,
                     actor="order_executor",
+                    tx=session,
                 )
             except Exception as e:
                 logger.debug(f"Event store emit order.intent failed: {e}")
@@ -844,7 +832,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                     effect_gate.require_reconciliation(
                         f"Preplanned submit_order timeout for {symbol} ({order.client_order_id}): {timeout_err}"
                     )
-                await session.flush()
+                await order_store.flush_tx(tx=session)
                 return ExecutionResult(
                     symbol=symbol,
                     analysis_id=eff_analysis_id,
@@ -872,7 +860,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                     OrderStatus.ABORT_REQUESTED,
                     reason=f"Effect gate blocked execution: {abort_err}",
                 )
-                await session.flush()
+                await order_store.flush_tx(tx=session)
                 return ExecutionResult(
                     symbol=symbol,
                     analysis_id=eff_analysis_id,
@@ -1009,31 +997,31 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                         )
                     else:
                         # Save Position safely without invalid FK if analysis_obj is not persisted in DB
-                        pos = Position(
-                            order_id=order.id,
-                            analysis_id=None,
-                            mt5_ticket=mt5_result.get("ticket"),
-                            symbol=symbol,
-                            direction=decision,
-                            volume=sizing.recommended_lots,
-                            entry_price=mt5_result.get("price") or current_price,
-                            sl=sl_price,
-                            tp=tp_price,
-                            opened_at=clock.now(),
-                            status="open",
-                            is_paper=self.dry_run,
-                            source_strategy_id=getattr(order, "source_strategy_id", None),
-                            decision_source=getattr(order, "decision_source", None),
-                            trailing_override_json=str(eff_trailing_override_json)
-                            if eff_trailing_override_json
-                            else None,
+                        position_id = await order_store.create_position_record(
+                            {
+                                "order_id": order.id,
+                                "analysis_id": None,
+                                "mt5_ticket": mt5_result.get("ticket"),
+                                "symbol": symbol,
+                                "direction": decision,
+                                "volume": sizing.recommended_lots,
+                                "entry_price": mt5_result.get("price") or current_price,
+                                "sl": sl_price,
+                                "tp": tp_price,
+                                "opened_at": clock.now(),
+                                "status": "open",
+                                "is_paper": self.dry_run,
+                                "source_strategy_id": getattr(order, "source_strategy_id", None),
+                                "decision_source": getattr(order, "decision_source", None),
+                                "trailing_override_json": str(eff_trailing_override_json)
+                                if eff_trailing_override_json
+                                else None,
+                            },
+                            tx=session,
                         )
-                        session.add(pos)
-                        await session.flush()
-                        position_id = pos.id
-                    await session.commit()
+                    await order_store.commit_tx(tx=session)
                 else:
-                    await session.commit()
+                    await order_store.commit_tx(tx=session)
 
             exec_res = ExecutionResult(
                 symbol=symbol,

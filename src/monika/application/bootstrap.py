@@ -25,7 +25,9 @@ import selectors
 import socket
 import sys
 import time
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple, TypeVar
+
+_PortT = TypeVar("_PortT")
 
 logger = logging.getLogger("TradingAgent.Bootstrap")
 
@@ -769,10 +771,12 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
             claude_rate_limiter_cls=ClaudeRateLimiter,
         )
 
+        from monika.core.container import get_container
         from monika.domain.execution.order_creator import OrderCreator
         from monika.infrastructure.database.models import Order
 
         OrderCreator.set_order_class(Order)
+        register_canonical_ports_in_container(get_container())
     except Exception as e:
         logger.critical(f"Fatal error wiring domain infra/MCP ports at bootstrap (fail-closed): {e}")
         raise
@@ -791,6 +795,54 @@ def register_canonical_ports_in_container(container: Any) -> None:
         SqlAlchemyPersistenceAdapter,
         SqlAlchemyUnitOfWorkFactory,
     )
+    from monika.infrastructure.database.repositories.analytics_query_repository import (
+        SqlAlchemyAnalyticsQueryRepository,
+    )
+    from monika.infrastructure.database.repositories.execution_order_store_repository import (
+        SqlAlchemyExecutionOrderStoreRepository,
+    )
+    from monika.infrastructure.database.repositories.execution_sync_store_repository import (
+        SqlAlchemyExecutionSyncStoreRepository,
+    )
+    from monika.infrastructure.database.repositories.market_structure_repository import (
+        SqlAlchemyMarketStructureRepository,
+    )
+    from monika.infrastructure.database.repositories.paper_tracker_repository import (
+        SqlAlchemyPaperTrackerRepository,
+    )
+    from monika.infrastructure.database.repositories.service_benchmark_store_repository import (
+        SqlAlchemyServiceBenchmarkStoreRepository,
+    )
+    from monika.infrastructure.database.repositories.service_cli_store_repository import (
+        SqlAlchemyServiceCliStoreRepository,
+    )
+    from monika.infrastructure.database.repositories.service_dashboard_intel_repository import (
+        SqlAlchemyServiceDashboardIntelRepository,
+    )
+    from monika.infrastructure.database.repositories.service_dashboard_query_repository import (
+        SqlAlchemyServiceDashboardQueryRepository,
+    )
+    from monika.infrastructure.database.repositories.service_dashboard_trading_repository import (
+        SqlAlchemyServiceDashboardTradingRepository,
+    )
+    from monika.infrastructure.database.repositories.service_market_store_repository import (
+        SqlAlchemyServiceMarketStoreRepository,
+    )
+    from monika.infrastructure.database.repositories.service_operator_store_repository import (
+        SqlAlchemyServiceOperatorStoreRepository,
+    )
+    from monika.infrastructure.database.repositories.service_telegram_query_repository import (
+        SqlAlchemyServiceTelegramQueryRepository,
+    )
+    from monika.infrastructure.database.repositories.service_trading_store_repository import (
+        SqlAlchemyServiceTradingStoreRepository,
+    )
+    from monika.infrastructure.database.repositories.technical_indicator_repository import (
+        SqlAlchemyTechnicalIndicatorRepository,
+    )
+    from monika.infrastructure.database.repositories.token_audit_repository import (
+        SqlAlchemyTokenAuditRepository,
+    )
     from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
 
     container.register_factory("unit_of_work", lambda c: SqlAlchemyUnitOfWork())
@@ -804,6 +856,39 @@ def register_canonical_ports_in_container(container: Any) -> None:
     container.register_factory("sandbox_storage_port", lambda c: InfrastructureSandboxStorageAdapter())
     container.register_factory("auth_mcp_port", lambda c: InfrastructureAuthMcpAdapter())
     container.register_factory("alpha_catalog_port", lambda c: c.get("auth_mcp_port").alpha_catalog)
+    container.register_factory("market_structure_store", lambda c: SqlAlchemyMarketStructureRepository())
+    container.register_factory("technical_indicator_store", lambda c: SqlAlchemyTechnicalIndicatorRepository())
+    container.register_factory("token_audit_store", lambda c: SqlAlchemyTokenAuditRepository())
+    container.register_factory("analytics_query_store", lambda c: SqlAlchemyAnalyticsQueryRepository())
+    container.register_factory("paper_tracker_store", lambda c: SqlAlchemyPaperTrackerRepository())
+    container.register_factory("execution_order_store", lambda c: SqlAlchemyExecutionOrderStoreRepository())
+    container.register_factory("execution_sync_store", lambda c: SqlAlchemyExecutionSyncStoreRepository())
+    container.register_factory("service_market_store", lambda c: SqlAlchemyServiceMarketStoreRepository())
+    container.register_factory("service_benchmark_store", lambda c: SqlAlchemyServiceBenchmarkStoreRepository())
+    container.register_factory("service_operator_store", lambda c: SqlAlchemyServiceOperatorStoreRepository())
+    container.register_factory("service_cli_store", lambda c: SqlAlchemyServiceCliStoreRepository())
+    container.register_factory("service_dashboard_query_store", lambda c: SqlAlchemyServiceDashboardQueryRepository())
+    container.register_factory("service_dashboard_intel_store", lambda c: SqlAlchemyServiceDashboardIntelRepository())
+    container.register_factory(
+        "service_dashboard_trading_store", lambda c: SqlAlchemyServiceDashboardTradingRepository()
+    )
+    container.register_factory("service_trading_store", lambda c: SqlAlchemyServiceTradingStoreRepository())
+    container.register_factory("service_telegram_query_store", lambda c: SqlAlchemyServiceTelegramQueryRepository())
+
+
+def resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT] = None) -> _PortT:
+    """Resolve a strictly-typed port from explicit DI or ServiceContainer, bootstrapping lazily if reset."""
+    if explicit is not None:
+        return explicit
+    from monika.core.container import get_container
+
+    container = get_container()
+    if not container.has(name):
+        register_canonical_ports_in_container(container)
+    resolved = container.get(name)
+    if not isinstance(resolved, expected_type):
+        raise RuntimeError(f"Port '{name}' is not an instance of {expected_type.__name__}")
+    return resolved
 
 
 def ensure_risk_ports_registered(settings: dict | None = None) -> None:

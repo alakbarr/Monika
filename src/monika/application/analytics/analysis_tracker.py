@@ -9,18 +9,28 @@ Menganalisa kualitas trading (win rate) berdasarkan faktor/kondisi analisis (mis
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
+from typing import Any, Optional
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.core.container import get_container
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
-from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, SystemConfig, TradeOutcome
+from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort
 
 logger = logging.getLogger("TradingAgent.AnalysisTracker")
 
 
-async def compute_analysis_quality_report(session: AsyncSession, days_back: int = 30) -> dict:
+def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> AnalyticsQueryStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("analytics_query_store", AnalyticsQueryStorePort, store)
+
+
+async def compute_analysis_quality_report(
+    session: object,
+    days_back: int = 30,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
     """
     Hitung laporan kualitas analisis: profil win rate berdasarkan parameter konfluensi.
     Identifikasi kondisi sistematis untung/rugi.
@@ -92,33 +102,27 @@ async def compute_analysis_quality_report(session: AsyncSession, days_back: int 
     }
 
     # Save to SystemConfig for dashboard access
-    cfg_key = "analysis_quality_report"
-    existing = (await session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))).scalar_one_or_none()
-
-    if existing:
-        existing.value = json.dumps(report)
-    else:
-        session.add(SystemConfig(key=cfg_key, value=json.dumps(report)))
-    await session.commit()
+    repo = _resolve_store(store)
+    await repo.upsert_config_value("analysis_quality_report", json.dumps(report), commit=True, tx=session)
 
     return report
 
 
-async def get_adaptive_threshold_hints(session: AsyncSession) -> dict:
+async def get_adaptive_threshold_hints(
+    session: object,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
     """
     Usulkan penyesuaian threshold konfluensi dinamis per aset berdasarkan performa terkini.
     Dipanggil oleh _get_adaptive_confluence_note() di per_asset_stage.py.
     """
-    # Get the saved report
-    cfg = (
-        await session.execute(select(SystemConfig).where(SystemConfig.key == "analysis_quality_report"))
-    ).scalar_one_or_none()
-
-    if not cfg or not cfg.value:
+    raw_val = await _resolve_store(store).get_config_value("analysis_quality_report", tx=session)
+    if not raw_val:
         return {}
 
     try:
-        report = json.loads(cfg.value)
+        report = json.loads(raw_val)
     except Exception:
         return {}
 
@@ -150,20 +154,22 @@ async def get_adaptive_threshold_hints(session: AsyncSession) -> dict:
     return hints
 
 
-async def get_per_asset_bias_report(session: AsyncSession, days_back: int = 14) -> dict:
+async def get_per_asset_bias_report(
+    session: object,
+    days_back: int = 14,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
     """
     Deteksi bias terarah sistematis per aset.
     Jika satu arah terus rugi, indikasikan perlunya modifikasi sistem analisis, bukan sekadar penyesuaian threshold.
     """
-    cfg = (
-        await session.execute(select(SystemConfig).where(SystemConfig.key == "analysis_quality_report"))
-    ).scalar_one_or_none()
-
-    if not cfg or not cfg.value:
+    raw_val = await _resolve_store(store).get_config_value("analysis_quality_report", tx=session)
+    if not raw_val:
         return {"flagged_combinations": {}, "raw_data": {}}
 
     try:
-        report = json.loads(cfg.value)
+        report = json.loads(raw_val)
     except Exception:
         return {"flagged_combinations": {}, "raw_data": {}}
 
@@ -188,23 +194,22 @@ async def get_per_asset_bias_report(session: AsyncSession, days_back: int = 14) 
     return {"flagged_combinations": flagged, "raw_data": bias_report}
 
 
-async def analyze_debate_impact(session: AsyncSession, days_back: int = 30) -> dict:
+async def analyze_debate_impact(
+    session: object,
+    days_back: int = 30,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
     """
     (Phase 3): Analyzes the impact of the multi-agent debate stage.
     Compares the win rates of trades that were modified by debate vs those that were not.
     """
     since = datetime.now(UTC) - timedelta(days=days_back)
-
-    # Using the new was_debate_modified field
-    records = (
-        await session.execute(
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.closed_at >= since)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
-        )
-    ).all()
+    records = await _resolve_store(store).list_closed_trades_with_analysis(
+        closed_since=since,
+        exit_reasons=MARKET_OUTCOME_EXIT_REASONS,
+        tx=session,
+    )
 
     if not records:
         return {"insufficient_data": True}
@@ -212,13 +217,13 @@ async def analyze_debate_impact(session: AsyncSession, days_back: int = 30) -> d
     debate_modified_trades = []
     original_trades = []
 
-    for record, analysis in records:
-        if analysis and analysis.was_debate_modified:
-            debate_modified_trades.append(record)
+    for row in records:
+        if row.was_debate_modified:
+            debate_modified_trades.append(row.trade)
         else:
-            original_trades.append(record)
+            original_trades.append(row.trade)
 
-    def get_stats(trades_list):
+    def get_stats(trades_list: list[Any]) -> dict[str, Any]:
         if not trades_list:
             return {"total": 0, "win_rate": 0.0, "avg_pnl": 0.0}
         wins = sum(1 for t in trades_list if (t.pnl_pct or 0) > 0)
@@ -235,42 +240,40 @@ async def analyze_debate_impact(session: AsyncSession, days_back: int = 30) -> d
     }
 
 
-async def compute_factor_effectiveness(session: AsyncSession, days_back: int = 60) -> dict:
-    """
-    Analisa efektivitas faktor konfluensi dari confluence_factors_json.
-    """
+async def compute_factor_effectiveness(
+    session: object,
+    days_back: int = 60,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Analisa efektivitas faktor konfluensi dari confluence_factors_json."""
     since = datetime.now(UTC) - timedelta(days=days_back)
-
-    records = (
-        await session.execute(
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.closed_at >= since)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
-        )
-    ).all()
+    records = await _resolve_store(store).list_closed_trades_with_analysis(
+        closed_since=since,
+        exit_reasons=MARKET_OUTCOME_EXIT_REASONS,
+        tx=session,
+    )
 
     if not records:
         return {"insufficient_data": True, "min_required": 20}
 
-    overall_wins = sum(1 for record, _ in records if (record.pnl_pct or 0) > 0)
+    overall_wins = sum(1 for row in records if (row.trade.pnl_pct or 0) > 0)
     p0 = overall_wins / len(records)
 
-    factor_stats = {}
+    factor_stats: dict[str, dict[str, int]] = {}
 
-    for record, analysis in records:
-        if not analysis or not analysis.confluence_factors_json:
+    for row in records:
+        if not row.confluence_factors_json:
             continue
 
         try:
-            factors = json.loads(analysis.confluence_factors_json)
+            factors = json.loads(row.confluence_factors_json)
             if not isinstance(factors, list):
                 continue
         except Exception:
             continue
 
-        was_profitable = (record.pnl_pct or 0) > 0
+        was_profitable = (row.trade.pnl_pct or 0) > 0
 
         for factor in factors:
             if not isinstance(factor, str):
@@ -346,21 +349,17 @@ async def compute_factor_effectiveness(session: AsyncSession, days_back: int = 6
     }
 
 
-async def get_confluence_calibration_status(session: AsyncSession) -> dict:
-    """
-    Cek kalibrasi threshold konfluensi (misal 7/20) berdasarkan tingkat keberhasilan skor secara riil.
-
-    Returns: Rekomendasi apakah threshold perlu dinaikkan atau diturunkan.
-    """
-    records = (
-        await session.execute(
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
-            .where(AssetAnalysis.confluence_score.is_not(None))
-        )
-    ).all()
+async def get_confluence_calibration_status(
+    session: object,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Cek kalibrasi threshold konfluensi berdasarkan tingkat keberhasilan skor secara riil."""
+    records = await _resolve_store(store).list_closed_trades_with_analysis(
+        exit_reasons=MARKET_OUTCOME_EXIT_REASONS,
+        require_confluence_score=True,
+        tx=session,
+    )
 
     if len(records) < 30:
         return {
@@ -369,17 +368,15 @@ async def get_confluence_calibration_status(session: AsyncSession) -> dict:
             "message": "Need at least 30 closed trades with confluence scores to calibrate",
         }
 
-    # Group by confluence score
-    score_buckets = {}
-    for record, analysis in records:
-        if not analysis or analysis.confluence_score is None:
+    score_buckets: dict[int, dict[str, int]] = {}
+    for row in records:
+        if row.confluence_score is None:
             continue
-        score = analysis.confluence_score
-        if score not in score_buckets:
-            score_buckets[score] = {"wins": 0, "total": 0}
-        score_buckets[score]["total"] += 1
-        if (record.pnl_pct or 0) > 0:
-            score_buckets[score]["wins"] += 1
+        score = row.confluence_score
+        bucket = score_buckets.setdefault(score, {"wins": 0, "total": 0})
+        bucket["total"] += 1
+        if (row.trade.pnl_pct or 0) > 0:
+            bucket["wins"] += 1
 
     # Find the minimum score where win rate >= 40% (breakeven for 1:2 R:R)
     BREAKEVEN_WIN_RATE = 44  # ~1/(1+1.3) for the intraday-range strategy's min R:R
@@ -415,25 +412,15 @@ async def get_confluence_calibration_status(session: AsyncSession) -> dict:
     }
 
 
-async def get_direction_accuracy_report(session: AsyncSession, days_back: int = 30) -> dict:
-    """
-    Menghitung akurasi prediksi arah market (ground truth), terlepas dari hit SL/TP.
-    Berguna untuk mengukur apakah market understanding model sebenarnya bagus tapi eksekusinya salah.
-    """
+async def get_direction_accuracy_report(
+    session: object,
+    days_back: int = 30,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Menghitung akurasi prediksi arah market (ground truth), terlepas dari hit SL/TP."""
     since = datetime.now(UTC) - timedelta(days=days_back)
-
-    analyses = (
-        (
-            await session.execute(
-                select(AssetAnalysis)
-                .where(AssetAnalysis.generated_at >= since)
-                .where(AssetAnalysis.decision.in_(["buy", "sell"]))
-                .where(AssetAnalysis.direction_correct_4h.is_not(None))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    analyses = await _resolve_store(store).list_direction_samples(since=since, tx=session)
 
     if not analyses:
         return {"insufficient_data": True}
@@ -502,30 +489,22 @@ async def get_direction_accuracy_report(session: AsyncSession, days_back: int = 
     return report
 
 
-async def detect_score_inflation(session: AsyncSession, days_back: int = 30) -> dict:
-    """
-    Deteksi apakah model secara sistematis meningkatkan/menurunkan
-    confluence score dari waktu ke waktu (score drift).
-    """
+async def detect_score_inflation(
+    session: object,
+    days_back: int = 30,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Deteksi apakah model secara sistematis meningkatkan/menurunkan confluence score (score drift)."""
     since = datetime.now(UTC) - timedelta(days=days_back)
-
-    analyses = (
-        await session.execute(
-            select(AssetAnalysis.generated_at, AssetAnalysis.confluence_score)
-            .where(AssetAnalysis.generated_at >= since)
-            .where(AssetAnalysis.confluence_score.is_not(None))
-            .where(AssetAnalysis.decision.in_(["buy", "sell"]))
-            .order_by(AssetAnalysis.generated_at.asc())
-        )
-    ).all()
+    analyses = await _resolve_store(store).list_confluence_score_samples(since=since, tx=session)
 
     if len(analyses) < 20:
         return {"insufficient_data": True}
 
-    # Split in halves and compare averages
     mid = len(analyses) // 2
-    first_half_avg = sum(a.confluence_score for a in analyses[:mid]) / mid
-    second_half_avg = sum(a.confluence_score for a in analyses[mid:]) / (len(analyses) - mid)
+    first_half_avg = sum(score for _, score in analyses[:mid]) / mid
+    second_half_avg = sum(score for _, score in analyses[mid:]) / (len(analyses) - mid)
 
     drift = second_half_avg - first_half_avg
 
@@ -545,22 +524,18 @@ async def detect_score_inflation(session: AsyncSession, days_back: int = 30) -> 
     }
 
 
-async def compute_factor_weights_recommendation(session: AsyncSession, min_trades: int = 50) -> dict:
-    """
-    Berdasarkan historical paper trade data, hitung:
-    - Apakah setiap factor benar-benar predictive?
-    - Apakah ada factor yang lebih baik di-drop atau diberi bobot lebih tinggi?
-
-    Output: recommendation untuk system prompt update
-    """
-    records = (
-        await session.execute(
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
-        )
-    ).all()
+async def compute_factor_weights_recommendation(
+    session: object,
+    min_trades: int = 50,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Compute factor weight adjustment recommendations from historical closed paper trades."""
+    repo = _resolve_store(store)
+    records = await repo.list_closed_trades_with_analysis(
+        exit_reasons=MARKET_OUTCOME_EXIT_REASONS,
+        tx=session,
+    )
 
     if len(records) < min_trades:
         return {
@@ -570,7 +545,7 @@ async def compute_factor_weights_recommendation(session: AsyncSession, min_trade
             "message": f"Need at least {min_trades} closed paper trades to compute reliable recommendations",
         }
 
-    effectiveness = await compute_factor_effectiveness(session, days_back=90)
+    effectiveness = await compute_factor_effectiveness(session, days_back=90, store=repo)
 
     recommendations = {"drop_factors": [], "increase_weight": [], "decrease_weight": [], "keep_as_is": []}
 
@@ -600,11 +575,13 @@ async def compute_factor_weights_recommendation(session: AsyncSession, min_trade
     }
 
 
-async def compute_dynamic_factor_weights(session: AsyncSession) -> str:
-    """
-    Returns a dynamically generated prompt note overriding factor weights based on live win rates.
-    """
-    rec_data = await compute_factor_weights_recommendation(session)
+async def compute_dynamic_factor_weights(
+    session: object,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> str:
+    """Returns a dynamically generated prompt note overriding factor weights based on live win rates."""
+    rec_data = await compute_factor_weights_recommendation(session, store=store)
     if rec_data.get("status") != "success":
         return ""
 
@@ -627,30 +604,28 @@ async def compute_dynamic_factor_weights(session: AsyncSession) -> str:
     return "\n".join(lines)
 
 
-async def compute_model_source_performance(session: AsyncSession, days_back: int = 30) -> dict:
-    """Kelompokkan trade paper yang closed berdasarkan decision_source
-    (model LLM mana — primary/fallback — yang benar-benar menghasilkan
-    keputusan) untuk mendeteksi apakah fallback chain menghasilkan
-    keputusan berkualitas setara dengan model primer."""
+async def compute_model_source_performance(
+    session: object,
+    days_back: int = 30,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Group closed paper trades by decision_source to evaluate fallback vs primary model quality."""
     since = datetime.now(UTC) - timedelta(days=days_back)
-    records = (
-        await session.execute(
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.closed_at >= since)
-            .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
-        )
-    ).all()
-    by_source: dict[str, dict] = {}
-    for record, analysis in records:
-        source = analysis.decision_source if analysis and analysis.decision_source else "unknown"
+    records = await _resolve_store(store).list_closed_trades_with_analysis(
+        closed_since=since,
+        exit_reasons=MARKET_OUTCOME_EXIT_REASONS,
+        tx=session,
+    )
+    by_source: dict[str, dict[str, Any]] = {}
+    for row in records:
+        source = row.decision_source or "unknown"
         bucket = by_source.setdefault(source, {"wins": 0, "total": 0, "pnl_sum": 0.0})
         bucket["total"] += 1
-        bucket["pnl_sum"] += record.pnl_pct or 0.0
-        if record.exit_reason == "tp_hit":
+        bucket["pnl_sum"] += row.trade.pnl_pct or 0.0
+        if row.trade.exit_reason == "tp_hit":
             bucket["wins"] += 1
-    out = {}
+    out: dict[str, dict[str, Any]] = {}
     for source, data in by_source.items():
         if data["total"] >= 5:
             out[source] = {
@@ -665,22 +640,24 @@ async def compute_model_source_performance(session: AsyncSession, days_back: int
     }
 
 
-async def compute_and_persist_factor_point_overrides(session: AsyncSession, min_trades: int = 30) -> dict:
-    """Ubah rekomendasi kualitatif (STRONG/WEAK/NEGATIVE) menjadi delta poin numerik
-    yang benar-benar dipakai saat validasi konsistensi skor (bukan cuma teks di prompt)."""
-    rec_data = await compute_factor_weights_recommendation(session, min_trades=min_trades)
+async def compute_and_persist_factor_point_overrides(
+    session: object,
+    min_trades: int = 30,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Convert qualitative factor recommendations into numeric point deltas persisted in SystemConfig."""
+    repo = _resolve_store(store)
+    rec_data = await compute_factor_weights_recommendation(session, min_trades=min_trades, store=repo)
     if rec_data.get("status") != "success":
         return {"status": "skipped"}
-    recs = rec_data["recommendations"]
     factor_data = rec_data.get("factor_data", {})
-    overrides = {}
+    overrides: dict[str, int] = {}
     for factor, data in factor_data.items():
         win_rate = data.get("win_rate", 0)
         total = data.get("total", data.get("total_appearances", 0))
         if total < 5:
             continue
-
-        # Proporsional override
         if win_rate >= 65:
             overrides[factor] = 2
         elif win_rate >= 55:
@@ -690,14 +667,6 @@ async def compute_and_persist_factor_point_overrides(session: AsyncSession, min_
         elif win_rate < 40:
             overrides[factor] = -1
 
-    # drop_factors sudah ditangani terpisah lewat 'confluence_dropped_factors' (exclude total)
-
-    cfg_key = "dynamic_factor_point_overrides"
-    cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))).scalar_one_or_none()
     val = json.dumps({"overrides": overrides, "computed_at": datetime.now(UTC).isoformat()})
-    if cfg:
-        cfg.value = val
-    else:
-        session.add(SystemConfig(key=cfg_key, value=val))
-    await session.commit()
+    await repo.upsert_config_value("dynamic_factor_point_overrides", val, commit=True, tx=session)
     return {"status": "applied", "overrides": overrides}

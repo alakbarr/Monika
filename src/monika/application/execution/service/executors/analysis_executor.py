@@ -12,13 +12,13 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.service.executors.analysis_preflight import AnalysisPreflightMixin
 from monika.application.execution.service.executors.analysis_submission import AnalysisSubmissionMixin
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.domain.entities.order_status import OrderStatus
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import SizingResult
-from monika.infrastructure.database.models import AssetAnalysis, Order, OrderStatus
 
 if TYPE_CHECKING:
     from monika.application.execution.service.order_executor import ExecutionResult
@@ -31,8 +31,8 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
 
     async def _transition_order_state(
         self,
-        session: AsyncSession,
-        order: Order,
+        session: object,
+        order: Any,
         new_status: OrderStatus,
         reason: Optional[str] = None,
         details: Optional[dict] = None,
@@ -71,8 +71,8 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
 
     async def execute_analysis(
         self,
-        session: AsyncSession,
-        analysis: AssetAnalysis,
+        session: object,
+        analysis: Any,
         account_equity: Optional[float] = None,
         is_post_release: bool = False,
         **kwargs,
@@ -135,8 +135,8 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
 
     async def _execute_analysis_internal(
         self,
-        session: AsyncSession,
-        analysis: AssetAnalysis,
+        session: object,
+        analysis: Any,
         account_equity: Optional[float] = None,
         is_post_release: bool = False,
         **kwargs,
@@ -172,24 +172,24 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
         from monika.application.execution.service.order_executor import get_session
 
         async with get_session() as session:
-            analysis = await session.get(AssetAnalysis, analysis_id)
+            store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+            analysis = await store.get_analysis_by_id(analysis_id, tx=session)
             if analysis is None:
                 raise ValueError(f"AssetAnalysis id={analysis_id} not found")
             return await self.execute_analysis(session, analysis, account_equity)
 
     async def _save_position(
         self,
-        session: AsyncSession,
-        analysis: AssetAnalysis,
+        session: object,
+        analysis: Any,
         sizing: SizingResult,
         mt5_result: dict,
         pair_group_id: Optional[str] = None,
         auto_commit: bool = True,
         order_id: Optional[str] = None,
     ) -> Optional[int]:
-        """Create a Position record in DB after successful MT5 order via TradeAuditLogger."""
-        from monika.infrastructure.brokers.audit_logger import TradeAuditLogger
-
+        """Create a Position record in DB after successful broker order via ExecutionOrderStorePort."""
+        store = resolve_port("execution_order_store", ExecutionOrderStorePort)
         t_json = getattr(analysis, "_trailing_override_json", None)
         if not t_json:
             t_meta = getattr(analysis, "_trade_meta", None)
@@ -199,31 +199,30 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
                     import json
 
                     t_json = json.dumps(t_meta["trailing_override"])
-        return await TradeAuditLogger.save_position(
-            session=session,
+        return await store.save_executed_position(
             analysis=analysis,
             sizing=sizing,
-            mt5_result=mt5_result,
+            broker_result=mt5_result,
             dry_run=self.dry_run,
             pair_group_id=pair_group_id,
             auto_commit=auto_commit,
             order_id=order_id,
             trailing_override_json=str(t_json) if t_json else None,
+            tx=session,
         )
 
     async def _log_result(
         self,
-        session: AsyncSession,
+        session: object,
         result: ExecutionResult,
         analysis_id: Optional[int],
     ) -> None:
-        """Write execution result to ActivityLog via TradeAuditLogger."""
-        from monika.infrastructure.brokers.audit_logger import TradeAuditLogger
-
-        await TradeAuditLogger.log_result(
-            session=session,
+        """Write execution result to ActivityLog via ExecutionOrderStorePort."""
+        store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+        await store.log_execution_result(
             summary_text=result.summary(),
             analysis_id=analysis_id,
+            tx=session,
         )
         try:
             from monika.core.telemetry.metrics_exporter import metrics

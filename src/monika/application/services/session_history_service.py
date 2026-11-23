@@ -8,13 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy import desc, func, select
-
-
-def _default_session_factory() -> Any:
-    from monika.infrastructure.database.db import AsyncSessionLocal
-
-    return AsyncSessionLocal
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
 
 class SessionHistoryService:
@@ -37,73 +32,28 @@ class SessionHistoryService:
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Return recent conversation sessions with latest message in ONE SQL query."""
-        from monika.infrastructure.database.models import TelegramConversation
-
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
-            ranked = select(
-                TelegramConversation.telegram_user_id.label("uid"),
-                TelegramConversation.message.label("latest_message"),
-                TelegramConversation.role.label("latest_role"),
-                TelegramConversation.timestamp.label("ts"),
-                func.row_number()
-                .over(
-                    partition_by=TelegramConversation.telegram_user_id,
-                    order_by=[TelegramConversation.timestamp.desc(), TelegramConversation.id.desc()],
-                )
-                .label("rn"),
-                func.count(TelegramConversation.id)
-                .over(partition_by=TelegramConversation.telegram_user_id)
-                .label("message_count"),
-                func.max(TelegramConversation.timestamp)
-                .over(partition_by=TelegramConversation.telegram_user_id)
-                .label("last_active"),
-                func.min(TelegramConversation.timestamp)
-                .over(partition_by=TelegramConversation.telegram_user_id)
-                .label("first_active"),
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
+        rows = await store.list_conversation_sessions(
+            source=source,
+            limit=limit,
+            tx_opener=session_factory,
+        )
+        out: List[Dict[str, Any]] = []
+        for row in rows:
+            uid = str(row.get("uid") or "")
+            preview = str(row.get("latest_message") or "")
+            out.append(
+                {
+                    "session_id": uid,
+                    "source": cls._classify_source(uid),
+                    "message_count": int(str(row.get("message_count") or 0)),
+                    "last_active": row.get("last_active"),
+                    "first_active": row.get("first_active"),
+                    "last_message": preview[:120],
+                    "last_role": row.get("latest_role") or "assistant",
+                }
             )
-
-            if source == "dashboard":
-                ranked = ranked.where(TelegramConversation.telegram_user_id.like("dash%"))
-            elif source == "cli":
-                ranked = ranked.where(TelegramConversation.telegram_user_id.like("cli%"))
-            elif source == "telegram":
-                ranked = ranked.where(
-                    ~TelegramConversation.telegram_user_id.like("dash%"),
-                    ~TelegramConversation.telegram_user_id.like("cli%"),
-                )
-
-            ranked_sub = ranked.subquery()
-            stmt = (
-                select(
-                    ranked_sub.c.uid,
-                    ranked_sub.c.latest_message,
-                    ranked_sub.c.latest_role,
-                    ranked_sub.c.message_count,
-                    ranked_sub.c.last_active,
-                    ranked_sub.c.first_active,
-                )
-                .where(ranked_sub.c.rn == 1)
-                .order_by(desc(ranked_sub.c.last_active))
-                .limit(limit)
-            )
-            rows = (await session.execute(stmt)).all()
-            out: List[Dict[str, Any]] = []
-            for row in rows:
-                uid = str(row.uid)
-                preview = str(row.latest_message or "")
-                out.append(
-                    {
-                        "session_id": uid,
-                        "source": cls._classify_source(uid),
-                        "message_count": int(row.message_count or 0),
-                        "last_active": row.last_active.isoformat() if row.last_active else None,
-                        "first_active": row.first_active.isoformat() if row.first_active else None,
-                        "last_message": preview[:120],
-                        "last_role": row.latest_role or "assistant",
-                    }
-                )
-            return out
+        return out
 
     @staticmethod
     async def get_session_messages(
@@ -112,27 +62,15 @@ class SessionHistoryService:
         limit: int = 100,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> List[Dict[str, Any]]:
-        from monika.infrastructure.database.models import TelegramConversation
-
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
-            stmt = (
-                select(TelegramConversation)
-                .where(TelegramConversation.telegram_user_id == session_id)
-                .order_by(TelegramConversation.timestamp.asc())
-                .limit(limit)
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
+        return [
+            dict(item)
+            for item in await store.list_session_messages(
+                session_id=session_id,
+                limit=limit,
+                tx_opener=session_factory,
             )
-            msgs = (await session.execute(stmt)).scalars().all()
-            return [
-                {
-                    "id": m.id,
-                    "session_id": m.telegram_user_id,
-                    "role": m.role,
-                    "message": m.message,
-                    "timestamp": m.timestamp.isoformat() if m.timestamp else None,
-                }
-                for m in msgs
-            ]
+        ]
 
     @staticmethod
     async def list_tui_active_sessions(
@@ -140,24 +78,11 @@ class SessionHistoryService:
         limit: int = 5,
         session_getter: Optional[Callable[[], Any]] = None,
     ) -> List[Dict[str, Any]]:
-        from monika.infrastructure.database.models import TelegramConversation
-
-        if session_getter is None:
-            from monika.infrastructure.database.db import get_session
-
-            getter = get_session
-        else:
-            getter = session_getter
-
-        async with getter() as session:
-            stmt = (
-                select(
-                    TelegramConversation.telegram_user_id,
-                    func.count(TelegramConversation.id).label("cnt"),
-                )
-                .group_by(TelegramConversation.telegram_user_id)
-                .order_by(desc("cnt"))
-                .limit(limit)
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
+        return [
+            dict(item)
+            for item in await store.list_tui_active_sessions(
+                limit=limit,
+                tx_opener=session_getter,
             )
-            rows = (await session.execute(stmt)).all()
-            return [{"telegram_user_id": r.telegram_user_id, "cnt": int(r.cnt or 0)} for r in rows]
+        ]

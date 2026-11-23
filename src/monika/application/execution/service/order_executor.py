@@ -22,16 +22,36 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-import monika.infrastructure.database.db as _db_mod
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
+from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.risk.position_sizing import SizingResult
-from monika.infrastructure.database.safe_ops import safe_commit
-from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
 
-from monika.infrastructure.database.db import get_session, transactional_advisory_lock
+def get_session() -> Any:
+    """Open an async persistence transaction via ExecutionOrderStorePort."""
+    return resolve_port("execution_order_store", ExecutionOrderStorePort).open_transaction()
+
+
+_DEFAULT_GET_SESSION = get_session
+
+
+def transactional_advisory_lock(session: object, lock_key: str) -> Any:
+    """Acquire a named transactional advisory lock via ExecutionOrderStorePort."""
+    return resolve_port("execution_order_store", ExecutionOrderStorePort).acquire_advisory_lock(lock_key, tx=session)
+
+
+async def safe_commit(session: object, label: str = "tx") -> None:
+    """Commit transaction via ExecutionOrderStorePort with retry/label semantics."""
+    await resolve_port("execution_order_store", ExecutionOrderStorePort).commit_tx(tx=session, label=label)
+
+
+def AgentNotifier() -> NotificationPort:
+    """Resolve NotificationPort via ServiceContainer (preserves test patch seam)."""
+    return resolve_port("notification_port", NotificationPort)
 
 
 @dataclass

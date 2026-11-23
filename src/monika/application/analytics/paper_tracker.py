@@ -17,15 +17,19 @@ import weakref
 from datetime import datetime, timedelta, timezone, UTC
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.core.config.settings import get_paper_trading_config
+from monika.core.container import get_container
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop, parse_trailing_override
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
+from monika.domain.ports.analytics_store_port import (
+    AnalyticsQueryStorePort,
+    PaperTrackerStorePort,
+    PaperTradeView,
+)
+from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.risk.position_math import compute_risk_anchored_pnl_pct, validated_stop_distance
 from monika.domain.risk.position_sizing import get_instrument_spec
 
@@ -35,7 +39,6 @@ def _get_paper_initial_balance(settings: dict[str, Any] | None) -> float:
     return float(raw if raw is not None else 10000.0)
 
 
-from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, Position, PriceOHLCV
 from monika.application.analytics import paper_suspension
 from monika.core.analytics.paper_analytics import (
     _group_by_symbol,
@@ -60,7 +63,7 @@ def _get_paper_tracker_lock() -> asyncio.Lock:
     return lock
 
 
-def _savepoint_ctx(session: AsyncSession) -> Any:
+def _savepoint_ctx(session: object) -> Any:
     """Return an async SAVEPOINT context manager when supported by the session, else nullcontext."""
     begin_nested = getattr(session, "begin_nested", None)
     if callable(begin_nested):
@@ -76,7 +79,17 @@ class PaperTracker:
     Dipanggil setiap siklus oleh CycleScheduler.
     """
 
-    def __init__(self, settings: dict | None = None):
+    def __init__(
+        self,
+        settings: dict | None = None,
+        *,
+        store: Optional[PaperTrackerStorePort] = None,
+        analytics_store: Optional[AnalyticsQueryStorePort] = None,
+        notification_port: Optional[NotificationPort] = None,
+    ):
+        self._store = store
+        self._analytics_store = analytics_store
+        self._notification_port = notification_port
         if settings is None:
             try:
                 import yaml
@@ -93,10 +106,49 @@ class PaperTracker:
         else:
             self.settings = settings
 
+    def _get_store(self) -> PaperTrackerStorePort:
+        if self._store is not None:
+            return self._store
+        container = get_container()
+        if not container.has("paper_tracker_store"):
+            from monika.application.bootstrap import ensure_infra_ports_registered
+
+            ensure_infra_ports_registered()
+        resolved = container.get("paper_tracker_store")
+        if not isinstance(resolved, PaperTrackerStorePort):
+            raise RuntimeError("PaperTrackerStorePort is not registered in ServiceContainer")
+        return resolved
+
+    def _get_analytics_store(self) -> AnalyticsQueryStorePort:
+        if self._analytics_store is not None:
+            return self._analytics_store
+        container = get_container()
+        if not container.has("analytics_query_store"):
+            from monika.application.bootstrap import ensure_infra_ports_registered
+
+            ensure_infra_ports_registered()
+        resolved = container.get("analytics_query_store")
+        if not isinstance(resolved, AnalyticsQueryStorePort):
+            raise RuntimeError("AnalyticsQueryStorePort is not registered in ServiceContainer")
+        return resolved
+
+    def _get_notifier(self) -> NotificationPort:
+        if self._notification_port is not None:
+            return self._notification_port
+        container = get_container()
+        if not container.has("notification_port"):
+            from monika.application.bootstrap import ensure_infra_ports_registered
+
+            ensure_infra_ports_registered()
+        resolved = container.get("notification_port")
+        if not isinstance(resolved, NotificationPort):
+            raise RuntimeError("NotificationPort is not registered in ServiceContainer")
+        return resolved
+
     async def _apply_trailing_sl_update(
         self,
-        session: AsyncSession,
-        trade: PaperTradeRecord,
+        session: object,
+        trade: PaperTradeView,
         new_sl: float,
         at_ts: datetime,
     ) -> None:
@@ -114,19 +166,14 @@ class PaperTracker:
         cfg["sl_updated_at"] = at_ts.isoformat()
         trade.trailing_override_json = json.dumps(cfg)
 
-        if getattr(trade, "analysis_id", None):
-            linked_pos = (
-                await session.execute(
-                    select(Position)
-                    .where(Position.analysis_id == trade.analysis_id)
-                    .where(Position.status == "open")
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if linked_pos is not None:
-                linked_pos.sl = float(new_sl)
+        if aid is not None and aid > 0:
+            await self._get_store().update_linked_open_position_sl(
+                int(aid),
+                float(new_sl),
+                tx=session,
+            )
 
-    async def update_paper_trade_sl(self, session: AsyncSession, analysis_id: int, new_sl: float) -> None:
+    async def update_paper_trade_sl(self, session: object, analysis_id: int, new_sl: float) -> None:
         """Update the *current* stop loss for an open paper trade (used by TrailingStopManager).
 
         The entry-time anchor (``initial_stop_loss``) is never touched here: it is
@@ -135,20 +182,14 @@ class PaperTracker:
         if new_sl is None or not math.isfinite(float(new_sl)) or float(new_sl) <= 0:
             logger.error(f"[PAPER] Refusing invalid trailing SL {new_sl!r} for analysis_id {analysis_id}")
             return
-        trade = (
-            await session.execute(
-                select(PaperTradeRecord)
-                .where(PaperTradeRecord.analysis_id == analysis_id)
-                .where(PaperTradeRecord.status == "open")
-            )
-        ).scalar_one_or_none()
+        trade = await self._get_store().get_open_paper_trade_by_analysis(analysis_id, tx=session)
 
         if trade:
             now_time = clock.now()
             await self._apply_trailing_sl_update(session, trade, float(new_sl), now_time)
             logger.debug(f"[PAPER] Updated SL for analysis_id {analysis_id} to {new_sl} at {now_time}")
 
-    async def _resolve_initial_stop_loss(self, session: AsyncSession, trade: PaperTradeRecord) -> float | None:
+    async def _resolve_initial_stop_loss(self, session: object, trade: PaperTradeView) -> float | None:
         """Return the immutable entry stop, resolving it deterministically when legacy rows lack it.
 
         Never reads the mutable ``stop_loss`` column and never relies on an ORM
@@ -159,9 +200,7 @@ class PaperTracker:
             return float(trade.initial_stop_loss)
         if not trade.analysis_id:
             return None
-        resolved = (
-            await session.execute(select(AssetAnalysis.stop_loss).where(AssetAnalysis.id == trade.analysis_id))
-        ).scalar_one_or_none()
+        resolved = await self._get_store().get_analysis_stop_loss(int(trade.analysis_id), tx=session)
         if resolved is None:
             return None
         trade.initial_stop_loss = float(resolved)
@@ -169,63 +208,26 @@ class PaperTracker:
             trade.initial_risk_pct = float(trade.risk_pct)
         return trade.initial_stop_loss
 
-    async def _close_linked_position(self, session: AsyncSession, trade: PaperTradeRecord) -> None:
+    async def _close_linked_position(self, session: object, trade: Any) -> None:
         """Mirror PaperTradeRecord closure into the Position table.
         Without this, paper Position rows stay status='open' forever and
         permanently deadlock RiskGate._check_max_positions / _check_no_duplicate.
         """
         if not trade.analysis_id:
             return
-        pos = (
-            await session.execute(
-                select(Position)
-                .where(Position.analysis_id == trade.analysis_id)
-                .where(Position.status == "open")
-                .where(Position.is_paper == True)
-            )
-        ).scalar_one_or_none()
-        if pos:
-            pos.status = "closed"
-            closed_at = trade.closed_at or datetime.now(UTC)
-            if closed_at.tzinfo is None:
-                closed_at = closed_at.replace(tzinfo=UTC)
-            if pos.opened_at is not None:
-                if pos.opened_at.tzinfo is None:
-                    pos.opened_at = pos.opened_at.replace(tzinfo=UTC)
-                if closed_at < pos.opened_at:
-                    closed_at = pos.opened_at
-            pos.closed_at = closed_at
-            # Mirror the verified paper result into Position.pnl; never fabricate a
-            # number when accounting is unverifiable (fail closed, leave NULL).
-            if trade.pnl_pct is not None:
-                init_bal = _get_paper_initial_balance(self.settings)
-                pos.pnl = round(init_bal * (trade.pnl_pct / 100.0), 2)
-            else:
-                pos.pnl = None
-            pos.sl = trade.stop_loss
-            logger.debug(f"[PAPER] Linked Position id={pos.id} closed with PaperTradeRecord {trade.id}")
-
-        try:
-            from monika.infrastructure.database.models import TradePlan, TradePlanLeg
-
-            plans = (
-                (await session.execute(select(TradePlan).where(TradePlan.analysis_id == trade.analysis_id)))
-                .scalars()
-                .all()
-            )
-            for p in plans:
-                if p.status != "CLOSED":
-                    p.status = "CLOSED"
-                    legs = (
-                        (await session.execute(select(TradePlanLeg).where(TradePlanLeg.plan_id == p.id)))
-                        .scalars()
-                        .all()
-                    )
-                    for leg in legs:
-                        if leg.status in ("pending", "filled"):
-                            leg.status = "closed"
-        except Exception as tp_err:
-            logger.debug(f"[PAPER] TradePlan close sync non-fatal: {tp_err}")
+        closed_at = trade.closed_at or datetime.now(UTC)
+        pnl_usd: Optional[float] = None
+        if trade.pnl_pct is not None:
+            init_bal = _get_paper_initial_balance(self.settings)
+            pnl_usd = round(init_bal * (trade.pnl_pct / 100.0), 2)
+        await self._get_store().close_linked_position_and_plans(
+            analysis_id=int(trade.analysis_id),
+            closed_at=closed_at,
+            pnl_usd=pnl_usd,
+            stop_loss=float(trade.stop_loss),
+            tx=session,
+        )
+        logger.debug(f"[PAPER] Linked Position/Plans synced closed for PaperTradeRecord {trade.id}")
 
     # -------------------------------------------------------------------------
     # Core Operations
@@ -258,9 +260,7 @@ class PaperTracker:
         spread *= multiplier
         return spread
 
-    async def open_paper_trade(
-        self, session: AsyncSession, analysis: AssetAnalysis, risk_pct: float = 0.75, **kwargs: Any
-    ) -> None:
+    async def open_paper_trade(self, session: object, analysis: Any, risk_pct: float = 0.75, **kwargs: Any) -> None:
         """Open a paper trade respecting the entry condition type."""
         import json
 
@@ -279,35 +279,18 @@ class PaperTracker:
         entry_type = entry_cond.get("type", "market")
         stated_price = entry_cond.get("price")
 
-        # Get current market price from kwargs, last H4 bar, or other bars
+        # Get current market price from kwargs, last H4 bar, stated price, or other bars
         current_price = None
         if "entry_price" in kwargs and kwargs["entry_price"] is not None and float(kwargs["entry_price"]) > 0:
             current_price = float(kwargs["entry_price"])
         else:
-            last_bar = (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == analysis.symbol)
-                    .where(PriceOHLCV.timeframe == "H4")
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if last_bar and last_bar.close:
-                current_price = float(last_bar.close)
-            elif stated_price:
-                current_price = float(stated_price)
-            else:
-                other_bar = (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol.in_(symbol_query_aliases(analysis.symbol)))
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if other_bar and other_bar.close:
-                    current_price = float(other_bar.close)
+            current_price = await self._get_store().get_latest_price_close(
+                analysis.symbol,
+                aliases=list(symbol_query_aliases(analysis.symbol)),
+                preferred_timeframe="H4",
+                fallback_price=float(stated_price) if stated_price else None,
+                tx=session,
+            )
 
         if not current_price or current_price <= 0:
             logger.warning(f"[PAPER] No valid price for {analysis.symbol}, cannot open paper trade")
@@ -362,31 +345,32 @@ class PaperTracker:
                     t_ov_json = json.dumps(t_meta["trailing_override"])
         source_strat_id = getattr(analysis, "source_strategy_id", None) or kwargs.get("source_strategy_id")
 
-        trade = PaperTradeRecord(
-            analysis_id=analysis.id,
-            symbol=analysis.symbol,
-            direction=analysis.decision,
-            entry_price=actual_entry,  # Stated/actual fill price
-            stop_loss=analysis.stop_loss,
-            take_profit=analysis.take_profit,
-            # Immutable entry-time anchor: trailing must never rewrite realized R.
-            initial_stop_loss=analysis.stop_loss,
-            initial_risk_pct=risk_pct,
-            accounting_status="ok" if entry_anchor_ok else "invalid_initial_stop",
-            opened_at=clock.now(),
-            status="open",
-            risk_pct=risk_pct,
-            entry_condition_type=entry_type,
-            stated_entry_price=stated_price,
-            is_pending_fill=is_pending,
-            requested_lot=req_lot_float,
-            decision_source=getattr(analysis, "decision_source", None),
-            was_debate_modified=bool(getattr(analysis, "was_debate_modified", False)),
-            source_strategy_id=str(source_strat_id) if source_strat_id else None,
-            trailing_override_json=str(t_ov_json) if t_ov_json else None,
+        await self._get_store().create_paper_trade(
+            {
+                "analysis_id": analysis.id,
+                "symbol": analysis.symbol,
+                "direction": analysis.decision,
+                "entry_price": actual_entry,  # Stated/actual fill price
+                "stop_loss": analysis.stop_loss,
+                "take_profit": analysis.take_profit,
+                # Immutable entry-time anchor: trailing must never rewrite realized R.
+                "initial_stop_loss": analysis.stop_loss,
+                "initial_risk_pct": risk_pct,
+                "accounting_status": "ok" if entry_anchor_ok else "invalid_initial_stop",
+                "opened_at": clock.now(),
+                "status": "open",
+                "risk_pct": risk_pct,
+                "entry_condition_type": entry_type,
+                "stated_entry_price": stated_price,
+                "is_pending_fill": is_pending,
+                "requested_lot": req_lot_float,
+                "decision_source": getattr(analysis, "decision_source", None),
+                "was_debate_modified": bool(getattr(analysis, "was_debate_modified", False)),
+                "source_strategy_id": str(source_strat_id) if source_strat_id else None,
+                "trailing_override_json": str(t_ov_json) if t_ov_json else None,
+            },
+            tx=session,
         )
-        session.add(trade)
-        await session.commit()
 
         if is_pending:
             logger.info(
@@ -395,7 +379,7 @@ class PaperTracker:
         else:
             logger.info(f"[PAPER] Opened {analysis.symbol} {analysis.decision} @ {actual_entry:.5f} (risk={risk_pct}%)")
 
-    async def _get_bars_since_open(self, session: AsyncSession, trade: PaperTradeRecord, timeframe: str):
+    async def _get_bars_since_open(self, session: object, trade: PaperTradeView, timeframe: str):
         """Ambil bars sejak posisi dibuka, termasuk bar yang sedang aktif."""
 
         def _utc(dt: datetime | None) -> datetime | None:
@@ -444,56 +428,35 @@ class PaperTracker:
             limit = int(age_hours / 4) + 10
 
         limit = min(5000, max(50, limit))
-        time_filter = (PriceOHLCV.timestamp > sl_time) if sl_time is not None else (PriceOHLCV.timestamp >= start_time)
-
-        return list(
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol.in_(symbol_query_aliases(trade.symbol)))
-                    .where(PriceOHLCV.timeframe == timeframe)
-                    .where(time_filter)
-                    .where(PriceOHLCV.timestamp <= now_dt)
-                    .order_by(PriceOHLCV.timestamp.asc())
-                    .limit(limit)
-                )
-            )
-            .scalars()
-            .all()
+        return await self._get_store().list_bars_since(
+            list(symbol_query_aliases(trade.symbol)),
+            timeframe,
+            start_time=sl_time if sl_time is not None else start_time,
+            strict_after=sl_time is not None,
+            end_time=now_dt,
+            limit=limit,
+            tx=session,
         )
 
-    async def _is_news_environment(self, session: AsyncSession, trade: PaperTradeRecord, bar_timestamp) -> bool:
+    async def _is_news_environment(self, session: object, trade: PaperTradeView, bar_timestamp) -> bool:
         """Gunakan database EconomicCalendar untuk deteksi rilis berita High impact."""
         if bar_timestamp is None:
             return False
         try:
-            from datetime import timedelta
-
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import EconomicCalendar
-
             currencies = list(get_symbol_currencies(trade.symbol))
             if "USD" not in currencies:
                 currencies.append("USD")
-            events = (
-                await session.execute(
-                    select(EconomicCalendar)
-                    .where(EconomicCalendar.currency.in_(currencies))
-                    .where(EconomicCalendar.impact == "high")
-                    .where(EconomicCalendar.event_time >= bar_timestamp - timedelta(minutes=30))
-                    .where(EconomicCalendar.event_time <= bar_timestamp + timedelta(minutes=30))
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            return events is not None
+            return await self._get_store().has_high_impact_calendar_event(
+                currencies,
+                start_time=bar_timestamp - timedelta(minutes=30),
+                end_time=bar_timestamp + timedelta(minutes=30),
+                tx=session,
+            )
         except Exception as e:
             logger.debug(f"_is_news_environment check failed (non-fatal, assuming normal): {e}")
             return False
 
-    async def _check_sl_tp(
-        self, session: AsyncSession, trade: PaperTradeRecord, bars, timeframe: str = "H4"
-    ) -> dict | None:
+    async def _check_sl_tp(self, session: object, trade: PaperTradeView, bars, timeframe: str = "H4") -> dict | None:
         SLIPPAGE_MODEL = {
             "XAUUSD": {"normal": 0.3, "news": 4.0, "weekend_open": 8.0, "off_peak": 1.0},
             "XAGUSD": {"normal": 0.015, "news": 0.15, "weekend_open": 0.30, "off_peak": 0.04},
@@ -716,8 +679,8 @@ class PaperTracker:
 
     async def _apply_custom_mode_paper_bar_exit(
         self,
-        session: AsyncSession,
-        trade: PaperTradeRecord,
+        session: object,
+        trade: PaperTradeView,
         override_cfg: dict[str, Any],
         now: datetime,
     ) -> tuple[dict | None, bool]:
@@ -848,21 +811,12 @@ class PaperTracker:
             trail_trigger_r = float(override_cfg.get("trail_trigger_r", 1.2))
             ema_period = int(override_cfg.get("trail_ema_period", 20))
             trail_atr_mult = float(override_cfg.get("trail_atr_mult", 0.5))
-            all_h4 = list(
-                reversed(
-                    (
-                        await session.execute(
-                            select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol.in_(sym_aliases))
-                            .where(PriceOHLCV.timeframe == "H4")
-                            .where(PriceOHLCV.timestamp <= now)
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(ema_period + 60)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+            all_h4 = await self._get_store().list_recent_bars(
+                list(sym_aliases),
+                "H4",
+                as_of=now,
+                limit=ema_period + 60,
+                tx=session,
             )
             if len(all_h4) < ema_period + 2 or sl_distance is None or trade.entry_price is None:
                 return None, sl_modified
@@ -912,21 +866,12 @@ class PaperTracker:
 
             ny_tz = ZoneInfo("America/New_York")
             max_days = int(override_cfg.get("max_hold_trading_days", 4))
-            d1_bars = list(
-                reversed(
-                    (
-                        await session.execute(
-                            select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol.in_(sym_aliases))
-                            .where(PriceOHLCV.timeframe == "D1")
-                            .where(PriceOHLCV.timestamp <= now)
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(30)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+            d1_bars = await self._get_store().list_recent_bars(
+                list(sym_aliases),
+                "D1",
+                as_of=now,
+                limit=30,
+                tx=session,
             )
             if not d1_bars:
                 return None, False
@@ -968,15 +913,11 @@ class PaperTracker:
 
         return None, False
 
-    async def check_and_close_trades(self, session: AsyncSession) -> list[dict]:
+    async def check_and_close_trades(self, session: object) -> list[dict]:
         """Check and close paper trades using adaptive TF and strategy exit modes."""
         async with _get_paper_tracker_lock():
             closed = []
-            open_trades = (
-                (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
-                .scalars()
-                .all()
-            )
+            open_trades = await self._get_store().list_open_paper_trades(tx=session)
 
             now = clock.now()
             pt_cfg = self.settings.get("trading", {}).get("paper_trading") or self.settings.get("paper_trading", {})
@@ -1124,27 +1065,17 @@ class PaperTracker:
                     if opened_utc is not None:
                         age_hours = (now_utc - opened_utc).total_seconds() / 3600
                         if age_hours > effective_max_hours:
-                            last_bar = None
                             fallback_tfs = (
                                 ("D1", "H4", "H1", "M15")
                                 if custom_mode == "equity_sma5_d1"
                                 else ("M15", "H1", "H4", "D1")
                             )
-                            for fb_tf in fallback_tfs:
-                                last_bar = (
-                                    await session.execute(
-                                        select(PriceOHLCV)
-                                        .where(PriceOHLCV.symbol.in_(symbol_query_aliases(trade.symbol)))
-                                        .where(PriceOHLCV.timeframe == fb_tf)
-                                        .where(PriceOHLCV.timestamp <= now)
-                                        .order_by(PriceOHLCV.timestamp.desc())
-                                        .limit(1)
-                                    )
-                                ).scalar_one_or_none()
-                                if last_bar and last_bar.close:
-                                    break
-
-                            exit_price = float(last_bar.close) if last_bar and last_bar.close else None
+                            exit_price = await self._get_store().get_latest_bar_close_fallback(
+                                list(symbol_query_aliases(trade.symbol)),
+                                fallback_tfs,
+                                as_of=now,
+                                tx=session,
+                            )
                             initial_stop = await self._resolve_initial_stop_loss(session, trade)
                             sl_dist = validated_stop_distance(trade.direction, trade.entry_price, initial_stop)
                             risk_pct = trade.initial_risk_pct if trade.initial_risk_pct is not None else trade.risk_pct
@@ -1264,7 +1195,7 @@ class PaperTracker:
                 except Exception as e:
                     logger.error(f"[PAPER] Trade {trade.id} ({trade.symbol}) check failed, skipping this cycle: {e}")
                     try:
-                        await session.rollback()
+                        await self._get_store().rollback_tx(tx=session)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
                     # If this trade had partially appended a result before failing, remove it
@@ -1277,69 +1208,29 @@ class PaperTracker:
                 or any_sl_modified
                 or any(t.status == "closed" and t.exit_reason == "expired_limit" for t in open_trades)
             ):
-                await session.commit()
+                await self._get_store().commit_tx(tx=session)
                 if closed or any(t.status == "closed" and t.exit_reason == "expired_limit" for t in open_trades):
                     await self.check_recent_streak(session)
 
             return closed
 
-    async def _record_factor_outcomes(self, session: AsyncSession, trade: PaperTradeRecord) -> None:
+    async def _record_factor_outcomes(self, session: object, trade: PaperTradeView) -> None:
         """IMP-11: Record individual confluence factor outcomes after a trade closes."""
-        import json as _json
-
-        from monika.infrastructure.database.models import AssetAnalysis, ConfluenceFactorOutcome
-
         if not trade.analysis_id:
             return
-
         try:
-            analysis = (
-                await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == trade.analysis_id))
-            ).scalar_one_or_none()
-
-            if not analysis or not analysis.confluence_factors_json:
-                return
-
-            factors_raw = _json.loads(analysis.confluence_factors_json)
-            # Normalize: factors may be list or dict
-            if isinstance(factors_raw, list):
-                active_factors = set(factors_raw)
-            elif isinstance(factors_raw, dict):
-                active_factors = {k for k, v in factors_raw.items() if v}
-            else:
-                active_factors = set()
-
-            ALL_POSSIBLE_FACTORS = [
-                "fundamental_bias",
-                "dxy_confirms",
-                "d1_trend",
-                "rsi_neutral",
-                "near_fvg",
-                "near_order_block",
-                "in_ote_zone",
-                "near_sr_zone",
-                "cot_aligned",
-                "vix_ok",
-                "post_event_entry",
-                "session_prime",
-            ]
-
-            for factor in ALL_POSSIBLE_FACTORS:
-                outcome_row = ConfluenceFactorOutcome(
-                    paper_trade_id=trade.id,
-                    analysis_id=trade.analysis_id,
-                    symbol=trade.symbol,
-                    factor_name=factor,
-                    was_present=factor in active_factors,
-                    trade_outcome=trade.exit_reason,
-                    pnl_pct=trade.pnl_pct,
-                )
-                session.add(outcome_row)
-            # Commit handled by caller
+            await self._get_store().record_factor_outcomes(
+                paper_trade_id=trade.id,
+                analysis_id=int(trade.analysis_id),
+                symbol=trade.symbol,
+                exit_reason=trade.exit_reason,
+                pnl_pct=trade.pnl_pct,
+                tx=session,
+            )
         except Exception as e:
             logger.debug(f"_record_factor_outcomes inner error: {e}")
 
-    async def _record_decay_outcome(self, session: AsyncSession, trade: PaperTradeRecord) -> None:
+    async def _record_decay_outcome(self, session: object, trade: PaperTradeView) -> None:
         """Record paper trade outcome into StrategyDecayMonitor for edge alpha degradation tracking."""
         if not trade.analysis_id:
             return
@@ -1347,14 +1238,7 @@ class PaperTracker:
             logger.warning(f"[PAPER] Skipping decay outcome for trade {trade.id}: PnL is unverified")
             return
         try:
-            from monika.infrastructure.database.models import AssetAnalysis
-
-            analysis = await session.get(AssetAnalysis, trade.analysis_id)
-            if analysis is None:
-                res = await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == trade.analysis_id))
-                analysis = res.scalar_one_or_none()
-
-            strat_id = (getattr(analysis, "source_strategy_id", None) if analysis else None) or getattr(
+            strat_id = await self._get_store().get_analysis_strategy_id(int(trade.analysis_id), tx=session) or getattr(
                 trade, "source_strategy_id", None
             )
             if strat_id is not None:
@@ -1377,93 +1261,22 @@ class PaperTracker:
             logger.debug(f"[PAPER] StrategyDecayMonitor record error: {d_err}")
 
     async def _sync_pending_fill(
-        self, session: AsyncSession, trade: PaperTradeRecord, fill_time: datetime, fill_price: float
+        self, session: object, trade: PaperTradeView, fill_time: datetime, fill_price: float
     ) -> None:
         """Sync Order, Position, and TradePlan on pending order fill."""
         if not trade.analysis_id:
             return
         try:
-            from monika.infrastructure.database.models import Order, OrderStatus, Position, TradePlan, TradePlanLeg
-
-            # 1. Sync Order to FILLED
-            orders = (
-                (
-                    await session.execute(
-                        select(Order)
-                        .where(Order.analysis_id == trade.analysis_id)
-                        .where(Order.status.in_([OrderStatus.ACCEPTED, OrderStatus.SUBMITTED]))
-                    )
-                )
-                .scalars()
-                .all()
+            await self._get_store().sync_pending_fill(
+                trade=trade,
+                fill_time=fill_time,
+                fill_price=fill_price,
+                tx=session,
             )
-            if trade.requested_lot is None or float(trade.requested_lot) <= 0.0:
-                raise ValueError(
-                    f"Pending fill aborted (fail-closed): PaperTradeRecord id={trade.id} ({trade.symbol}) "
-                    f"has invalid requested_lot={trade.requested_lot!r}"
-                )
-            fill_lot = float(trade.requested_lot)
-
-            for o in orders:
-                o.status = OrderStatus.FILLED
-                o.executed_price = fill_price
-                o.updated_at = fill_time
-                o.filled_volume = fill_lot
-
-            # 2. Sync / create Position
-            pos = (
-                (
-                    await session.execute(
-                        select(Position)
-                        .where(Position.analysis_id == trade.analysis_id)
-                        .where(Position.status == "open")
-                    )
-                )
-                .scalars()
-                .first()
-            )
-            if not pos:
-                pos = Position(
-                    order_id=orders[0].id if orders else None,
-                    analysis_id=trade.analysis_id,
-                    mt5_ticket=orders[0].mt5_ticket if orders else None,
-                    symbol=trade.symbol,
-                    direction=trade.direction,
-                    volume=fill_lot,
-                    initial_volume=fill_lot,
-                    requested_volume=fill_lot,
-                    entry_price=fill_price,
-                    sl=trade.stop_loss,
-                    tp=trade.take_profit,
-                    slippage_pips=0.0,
-                    partially_filled=False,
-                    opened_at=fill_time,
-                    status="open",
-                    is_paper=True,
-                    source_strategy_id=getattr(trade, "source_strategy_id", None),
-                    decision_source=getattr(trade, "decision_source", None),
-                    trailing_override_json=getattr(trade, "trailing_override_json", None),
-                )
-                session.add(pos)
-
-            # 3. Sync TradePlan & TradePlanLeg
-            plans = (
-                (await session.execute(select(TradePlan).where(TradePlan.analysis_id == trade.analysis_id)))
-                .scalars()
-                .all()
-            )
-            for p in plans:
-                p.status = "CONFIRMED_SCALE_IN"
-                legs = (await session.execute(select(TradePlanLeg).where(TradePlanLeg.plan_id == p.id))).scalars().all()
-                for leg in legs:
-                    if leg.leg_type == "probe" and leg.status == "pending":
-                        leg.status = "filled"
-                        leg.actual_entry = fill_price
-                        leg.filled_at = fill_time
         except Exception as e:
             logger.debug(f"[PAPER] Pending fill sync non-fatal: {e}")
 
-    async def _try_fill_pending_order(self, session: AsyncSession, trade: PaperTradeRecord) -> bool:
+    async def _try_fill_pending_order(self, session: object, trade: PaperTradeView) -> bool:
         """Check if a pending limit order has been filled. Returns True if filled."""
         bars = await self._get_bars_since_open(session, trade, "M15")
         if not bars:
@@ -1486,7 +1299,7 @@ class PaperTracker:
                 trade.filled_at = bar.timestamp
                 logger.info(f"[PAPER] BUY LIMIT FILLED {trade.symbol} @ {stated_entry:.5f}")
                 await self._sync_pending_fill(session, trade, bar.timestamp, stated_entry)
-                await session.commit()
+                await self._get_store().commit_tx(tx=session)
                 return True
 
             # For SELL limit: price must rise to or above the limit price
@@ -1496,76 +1309,58 @@ class PaperTracker:
                 trade.filled_at = bar.timestamp
                 logger.info(f"[PAPER] SELL LIMIT FILLED {trade.symbol} @ {stated_entry:.5f}")
                 await self._sync_pending_fill(session, trade, bar.timestamp, stated_entry)
-                await session.commit()
+                await self._get_store().commit_tx(tx=session)
                 return True
 
         return False
 
-    async def get_suspended_symbols(self, session: AsyncSession) -> list[str]:
+    async def get_suspended_symbols(self, session: object) -> list[str]:
         """Return list of symbols currently suspended due to poor performance"""
         return await paper_suspension.get_suspended_symbols(session)
 
-    async def check_and_suspend_poor_performers(self, session: AsyncSession, settings: dict) -> list[str]:
+    async def check_and_suspend_poor_performers(self, session: object, settings: dict) -> list[str]:
         """Auto-suspend symbols with consecutive losses."""
         return await paper_suspension.check_and_suspend_poor_performers(session, settings)
 
     async def suspend_symbol(
-        self, session: AsyncSession, symbol: str, duration_hours: float = 24.0, reason: str = "manual_command"
+        self, session: object, symbol: str, duration_hours: float = 24.0, reason: str = "manual_command"
     ) -> dict:
         """Suspend trading untuk simbol tertentu secara manual dengan durasi waktu."""
         return await paper_suspension.suspend_symbol(session, symbol, duration_hours, reason)
 
-    async def unsuspend_symbol(self, session: AsyncSession, symbol: str) -> bool:
+    async def unsuspend_symbol(self, session: object, symbol: str) -> bool:
         """Unsuspend trading for a symbol"""
         return await paper_suspension.unsuspend_symbol(session, symbol)
 
-    async def unsuspend_all(self, session: AsyncSession) -> list[str]:
+    async def unsuspend_all(self, session: object) -> list[str]:
         """Unsuspend all symbols"""
         return await paper_suspension.unsuspend_all(session)
 
-    async def get_streak_status(self, session: AsyncSession, symbol: str, settings: Optional[dict] = None) -> dict:
+    async def get_streak_status(self, session: object, symbol: str, settings: Optional[dict] = None) -> dict:
         """Mengambil status streak loss dan suspensi untuk simbol tertentu."""
         eff_settings = settings if settings is not None else getattr(self, "settings", None)
         return await paper_suspension.get_streak_status(session, symbol, eff_settings)
 
     async def get_statistics(
         self,
-        session: AsyncSession,
+        session: object,
         days_back: int | None = None,
         symbol: str | None = None,
         strategy_ids: list[str] | set[str] | tuple[str, ...] | None = None,
     ) -> dict:
         """Hitung win rate dan statistik performa komprehensif."""
-        from datetime import timedelta
-
         now = clock.now()
-        query = (
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.accounting_status == "ok")
-            .where(PaperTradeRecord.opened_at <= now)
-            .where(PaperTradeRecord.closed_at <= now)
+        sid_list = [str(s) for s in strategy_ids if s] if strategy_ids else None
+        results = await self._get_store().list_statistics_pairs(
+            now=now,
+            days_back=days_back,
+            symbol=symbol,
+            strategy_ids=sid_list,
+            tx=session,
         )
-        if days_back is not None:
-            since = now - timedelta(days=days_back)
-            query = query.where(PaperTradeRecord.closed_at >= since)
-        if symbol is not None:
-            query = query.where(PaperTradeRecord.symbol == symbol)
-        if strategy_ids:
-            sid_list = [str(s) for s in strategy_ids if s]
-            if sid_list:
-                query = query.where(
-                    or_(
-                        PaperTradeRecord.source_strategy_id.in_(sid_list),
-                        AssetAnalysis.source_strategy_id.in_(sid_list),
-                    )
-                )
-
-        results = (await session.execute(query)).all()
         return aggregate_trade_statistics(results)
 
-    async def check_and_alert_winrate(self, session: AsyncSession, settings: dict, min_trades: int = 10) -> None:
+    async def check_and_alert_winrate(self, session: object, settings: dict, min_trades: int = 10) -> None:
         """
         Kirim alert jika win rate jatuh di bawah batas minimum (breakeven).
         Berjalan setiap kali paper trade selesai (closed).
@@ -1616,21 +1411,15 @@ class PaperTracker:
 
             logger.warning(f"Win rate alert: {win_rate:.1f}% < {alert_threshold:.1f}%")
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                await AgentNotifier().send_critical(msg)
+                await self._get_notifier().send_critical(msg)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-    async def should_regenerate_performance_notes(self, session: AsyncSession) -> tuple[bool, str]:
+    async def should_regenerate_performance_notes(self, session: object) -> tuple[bool, str]:
         """
         Returns (should_regenerate: bool, reason: str).
         Triggers on: win rate < 40% after 10+ trades, or 10+ new trades since last generation.
         """
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import SystemConfig
-
         stats = await self.get_statistics(session)
         total = stats.get("total_trades", 0)
         win_rate = stats.get("win_rate_pct", 50)
@@ -1640,36 +1429,24 @@ class PaperTracker:
             return False, f"insufficient_data ({total}/{MIN_TRADES_FOR_INITIAL} trades)"
 
         # Check autopsy patterns yang mengindikasikan systematic issue
-        autopsy_keys = (
-            (
-                await session.execute(
-                    select(SystemConfig.key)
-                    .where(SystemConfig.key.like("autopsy_%"))
-                    .where(SystemConfig.value.like('%"severity": "high"%'))
-                )
-            )
-            .scalars()
-            .all()
-        )
+        high_sev_count = await self._get_store().count_high_severity_autopsies(tx=session)
 
-        if len(autopsy_keys) >= 3:
+        if high_sev_count >= 3:
             # Ada 3+ high-severity patterns dari autopsy → regenerate
-            return (True, f"high_severity_autopsy_patterns_detected ({len(autopsy_keys)} patterns)")
+            return (True, f"high_severity_autopsy_patterns_detected ({high_sev_count} patterns)")
 
         # Check last generation time
         last_gen_key = "performance_notes_last_gen"
-        last_gen_cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == last_gen_key))
-        ).scalar_one_or_none()
+        last_gen_val = await self._get_analytics_store().get_config_value(last_gen_key, tx=session)
 
-        if not last_gen_cfg or not last_gen_cfg.value:
+        if not last_gen_val:
             return True, "first_generation"
 
         import json
 
         last_gen_data = {}
         try:
-            last_gen_data = json.loads(last_gen_cfg.value)
+            last_gen_data = json.loads(last_gen_val)
         except Exception:
             return True, "corrupted_state"
 
@@ -1702,20 +1479,8 @@ class PaperTracker:
             return True, f"5_new_trades_since_last_gen"
 
         # TAMBAHKAN: Trigger on consecutive losses (losing streak detection)
-        recent = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.status == "closed")
-                    .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                    .order_by(PaperTradeRecord.closed_at.desc())
-                    .limit(4)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if len(recent) >= 4 and all(r.exit_reason == "sl_hit" for r in recent):
+        recent_reasons = await self._get_store().list_recent_sl_tp_exit_reasons(limit=4, tx=session)
+        if len(recent_reasons) >= 4 and all(reason == "sl_hit" for reason in recent_reasons):
             return True, "4_consecutive_losses_detected"
 
         if hours_since >= 24 * 7:  # Weekly regardless (existing Monday behavior)
@@ -1723,27 +1488,18 @@ class PaperTracker:
 
         return False, "no_trigger"
 
-    async def check_recent_streak(self, session: AsyncSession, lookback: int = 5) -> dict:
+    async def check_recent_streak(self, session: object, lookback: int = 5) -> dict:
         """Deteksi losing streak mendadak."""
         return await paper_suspension.check_recent_streak(session, lookback)
 
     async def simulate_equity_curve(
         self,
-        session: AsyncSession,
+        session: object,
         starting_equity: float = 10000.0,
         as_of: datetime | None = None,
     ) -> dict:
         """Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth."""
-        from sqlalchemy import select
-
-        stmt = (
-            select(PaperTradeRecord)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.accounting_status == "ok")
-        )
-        if as_of is not None:
-            stmt = stmt.where(PaperTradeRecord.closed_at <= as_of)
-        records = (await session.execute(stmt.order_by(PaperTradeRecord.opened_at.asc()))).scalars().all()
+        records = await self._get_store().list_ok_closed_trades(as_of=as_of, tx=session)
         return calculate_equity_curve(records, starting_equity)
 
 

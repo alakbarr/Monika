@@ -121,21 +121,11 @@ class SystemStatusService:
         session: Any = None,
     ) -> Dict[str, Any]:
         """Async health check performing a real DB connectivity probe before reporting status."""
-        db_ok = True
-        try:
-            from sqlalchemy import text
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
 
-            if session is not None:
-                await session.execute(text("SELECT 1"))
-            else:
-                from monika.infrastructure.database.db import _session_factory, get_session
-
-                if _session_factory is not None:
-                    async with get_session() as db_sess:
-                        await db_sess.execute(text("SELECT 1"))
-        except Exception as db_err:
-            logger.warning("[SystemStatusService] DB probe failed (DEGRADED): %s", db_err)
-            db_ok = False
+        store = resolve_port("service_market_store", ServiceMarketStorePort)
+        db_ok = await store.probe_db_connectivity(tx=session)
         return SystemStatusService._evaluate_health_snapshot(container=container, engine=engine, db_ok=db_ok)
 
     @staticmethod

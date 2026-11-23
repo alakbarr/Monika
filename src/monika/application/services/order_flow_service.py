@@ -17,11 +17,10 @@ import logging
 from typing import Any, Optional
 
 import pandas as pd
-from sqlalchemy import select
 
+from monika.application.bootstrap import resolve_port
 from monika.domain.indicators.order_flow import OrderFlowEngine, OrderFlowSnapshot
-from monika.infrastructure.brokers.mt5_order_flow_adapter import Mt5OrderFlowAdapter
-from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
+from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
 
 logger = logging.getLogger("TradingAgent.Services.OrderFlow")
 
@@ -43,28 +42,22 @@ class OrderFlowService:
         import monika.core.primitives.clock as clock
 
         eff_as_of = clock.ensure_utc(as_of) or clock.now()
+        store = resolve_port("service_market_store", ServiceMarketStorePort)
         if mt5_client is not None:
-            adapter = Mt5OrderFlowAdapter(mt5_client=mt5_client)
-            books = await adapter.fetch_dom_books(symbol)
+            books = await store.fetch_dom_books_for_client(symbol, broker_client=mt5_client)
             if books:
                 return OrderFlowEngine.compute_dom_l2_snapshot(symbol, books, as_of=eff_as_of)
 
         if df is None and session is not None:
             try:
-                res = await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-                    .where(PriceOHLCV.timestamp <= eff_as_of)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(lookback)
-                )
-                rows = res.scalars().all()
+                rows = await store.list_ohlcv_bars(symbol, timeframe, limit=lookback, as_of=eff_as_of, tx=session)
                 if rows and len(rows) >= 2:
-                    ordered = list(reversed(rows))
                     df = pd.DataFrame(
                         {
-                            "close": [float(r.close) for r in ordered],
-                            "volume": [float(r.volume or 0.0) for r in ordered],
+                            "close": [float(r["close"]) if isinstance(r["close"], (int, float)) else 0.0 for r in rows],
+                            "volume": [
+                                float(r["volume"]) if isinstance(r["volume"], (int, float)) else 0.0 for r in rows
+                            ],
                         }
                     )
             except Exception as exc:
@@ -75,25 +68,17 @@ class OrderFlowService:
     @staticmethod
     async def fetch_latest_order_flow(session: Any, symbol: str, as_of: Optional[Any] = None) -> OrderFlowSnapshot:
         """Fetch latest point-in-time OrderFlowSnapshot from DB or compute on-the-fly."""
-        row = None
+        raw_json: Optional[str] = None
         if session is not None:
             try:
-                stmt = (
-                    select(TechnicalIndicator)
-                    .where(TechnicalIndicator.symbol == symbol)
-                    .where(TechnicalIndicator.indicator_name == "ORDER_FLOW_SNAPSHOT")
-                )
-                if as_of is not None:
-                    stmt = stmt.where(TechnicalIndicator.timestamp <= as_of)
-                stmt = stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
-                res = await session.execute(stmt)
-                row = res.scalar_one_or_none()
+                store = resolve_port("service_market_store", ServiceMarketStorePort)
+                raw_json = await store.get_latest_order_flow_json(symbol, as_of=as_of, tx=session)
             except Exception as exc:
                 logger.debug("Error fetching cached order flow for %s: %s", symbol, exc)
 
-        if row and getattr(row, "value_json", None):
+        if raw_json:
             try:
-                data = json.loads(row.value_json)
+                data = json.loads(raw_json)
                 return OrderFlowSnapshot(
                     symbol=symbol,
                     mode=data.get("mode", "SYNTHETIC_TICK_RULE"),

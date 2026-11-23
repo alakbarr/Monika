@@ -18,17 +18,19 @@ import math
 from typing import Any, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 from monika.domain.execution.broker_plugin import OrderRequest, normalize_order_request
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+from monika.domain.ports.execution import BrokerPort
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import get_instrument_spec
-from monika.infrastructure.brokers.broker_adapter import BrokerAdapter
-from monika.infrastructure.brokers.idempotency_guard import get_idempotency_guard
 
 logger = logging.getLogger("TradingAgent.MultiAccountAdapter")
 
 
-class MultiAccountBrokerAdapter(BrokerAdapter):
+class MultiAccountBrokerAdapter:
     """
     Composite broker adapter implementing 1-to-N multi-account trade replication.
     Orders sent to the master account are automatically mirrored proportionally
@@ -37,14 +39,14 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
 
     def __init__(
         self,
-        master_adapter: Optional[BrokerAdapter] = None,
-        slaves: Optional[Dict[str, BrokerAdapter]] = None,
+        master_adapter: Optional[BrokerPort] = None,
+        slaves: Optional[Dict[str, BrokerPort]] = None,
         min_lot: float = 0.01,
         max_lot: float = 50.0,
         **kwargs,
     ):
         self.master_adapter = master_adapter
-        self.slaves: Dict[str, BrokerAdapter] = slaves or {}
+        self.slaves: Dict[str, BrokerPort] = slaves or {}
         self.min_lot = min_lot
         self.max_lot = max_lot
         self.risk_gate = kwargs.get("risk_gate")
@@ -52,7 +54,7 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
         self.idempotency_guard = kwargs.get("idempotency_guard")
         self._ticket_correlations: OrderedDict[int, Dict[str, int]] = OrderedDict()
 
-    def add_slave(self, account_id: str, adapter: BrokerAdapter) -> None:
+    def add_slave(self, account_id: str, adapter: BrokerPort) -> None:
         """Register a new slave copier account adapter."""
         self.slaves[account_id] = adapter
         logger.info(f"[MultiAccount] Registered slave account: {account_id}")
@@ -63,7 +65,7 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
             del self.slaves[account_id]
             logger.info(f"[MultiAccount] Removed slave account: {account_id}")
 
-    def _ensure_master(self) -> BrokerAdapter:
+    def _ensure_master(self) -> BrokerPort:
         if self.master_adapter is None:
             raise RuntimeError("No master broker adapter configured in MultiAccountBrokerAdapter")
         return self.master_adapter
@@ -123,7 +125,7 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
         min_lot_d = max(Decimal(str(self.min_lot)), Decimal(str(spec.min_lot)))
         max_lot_d = min(Decimal(str(self.max_lot)), Decimal(str(spec.max_lot)))
 
-        guard = self.idempotency_guard or get_idempotency_guard()
+        guard = self.idempotency_guard or resolve_port("broker_gateway_port", BrokerGatewayPort).idempotency
         raw_entry_px = getattr(req, "price", None)
         entry_px_val = (
             float(raw_entry_px)
@@ -148,34 +150,24 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
             approved_by: str,
         ) -> None:
             try:
-                from monika.infrastructure.database.db import _session_factory, get_session
-                from monika.infrastructure.database.models import OrderLog
-
-                if _session_factory is None:
-                    return
-                async with get_session() as db_sess:
-                    db_sess.add(
-                        OrderLog(
-                            action="slave_copy",
-                            symbol=req.symbol,
-                            params_json=json.dumps(
-                                {
-                                    "account_id": acc_id,
-                                    "master_ticket": master_ticket,
-                                    "allocated_lot": slave_lot,
-                                    "direction": getattr(req, "direction", None) or getattr(req, "side", None),
-                                }
-                            ),
-                            requested_by="multi_account_adapter",
-                            approved_by=approved_by,
-                            result=json.dumps(res_dict),
-                        )
-                    )
-                    await db_sess.commit()
+                order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+                await order_store.record_slave_order_log(
+                    symbol=req.symbol,
+                    params_json=json.dumps(
+                        {
+                            "account_id": acc_id,
+                            "master_ticket": master_ticket,
+                            "allocated_lot": slave_lot,
+                            "direction": getattr(req, "direction", None) or getattr(req, "side", None),
+                        }
+                    ),
+                    approved_by=approved_by,
+                    result_json=json.dumps(res_dict),
+                )
             except Exception as log_err:
                 logger.debug(f"[MultiAccount] Slave OrderLog write skipped for {acc_id}: {log_err}")
 
-        async def _replicate_to_slave(acc_id: str, slave_adapter: BrokerAdapter):
+        async def _replicate_to_slave(acc_id: str, slave_adapter: BrokerPort):
             slave_idem_key = f"{base_idem_key}:slave:{acc_id}"
             lock_acquired = False
             lock_settled = False
@@ -422,7 +414,7 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
         slave_close_tasks = []
         for acc_id, slave in self.slaves.items():
 
-            async def _close_slave(slv: BrokerAdapter, aid: str) -> None:
+            async def _close_slave(slv: BrokerPort, aid: str) -> None:
                 try:
                     mapped_ticket = correlated_map.get(aid)
                     if mapped_ticket is not None:

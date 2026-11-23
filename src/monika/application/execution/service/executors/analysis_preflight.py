@@ -19,10 +19,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
@@ -37,13 +35,9 @@ from monika.core.risk.quant_scorecard import (
     is_quantitative_source,
 )
 from monika.domain.execution.sizing_calculator import SizingCalculator
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
-from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    Position,
-    SystemConfig,
-)
 
 if TYPE_CHECKING:
     from monika.application.execution.service.order_executor import ExecutionResult
@@ -75,8 +69,8 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
     async def _validate_analysis_preflight(
         self,
-        session: AsyncSession,
-        analysis: AssetAnalysis,
+        session: object,
+        analysis: Any,
         account_equity: Optional[float] = None,
         is_post_release: bool = False,
         **kwargs,
@@ -86,15 +80,26 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
         Returns (failure_result, None) if validation fails.
         Returns (None, PreflightContext) if valid and ready for execution.
         """
+        from monika.application.execution import execution_service as _exec_svc_mod
+        from monika.application.execution.service import order_executor as _oe_mod
         from monika.application.execution.service.order_executor import (
             AgentNotifier,
             ExecutionResult,
             _prune_executed_analysis_ids,
-            get_session,
             is_analysis_executed,
             mark_analysis_executed,
             transactional_advisory_lock,
         )
+
+        _default_gs = _oe_mod._DEFAULT_GET_SESSION
+        if _oe_mod.get_session is not _default_gs:
+            get_session = _oe_mod.get_session
+        elif getattr(_exec_svc_mod, "get_session", _default_gs) is not _default_gs:
+            get_session = _exec_svc_mod.get_session
+        else:
+            get_session = _oe_mod.get_session
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+        broker_gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
 
         start = clock.now()
         symbol = analysis.symbol
@@ -162,7 +167,6 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                 "execution", {}
             ).get("force_live_override", False):
                 min_paper_trades = 0
-            from monika.infrastructure.database.models import PaperTradeRecord
 
             try:
                 from monika.core.config.strategy_profiles import STRATEGY_PROFILES, StrategyProfileService
@@ -196,33 +200,13 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                     ana_strat_id in profile_strat_ids or active_mode == "quant_profile"
                 )
 
-                total_stmt = select(func.count(PaperTradeRecord.id))
-                closed_stmt = select(func.count(PaperTradeRecord.id)).where(PaperTradeRecord.status == "closed")
-                win_stmt = select(func.count(PaperTradeRecord.id)).where(
-                    PaperTradeRecord.status == "closed", PaperTradeRecord.pnl_pct > 0
+                counts = await order_store.get_paper_trade_counts(
+                    strategy_ids=profile_strat_ids if scope_to_profile else None,
+                    tx=session,
                 )
-                if scope_to_profile:
-                    total_stmt = total_stmt.where(PaperTradeRecord.source_strategy_id.in_(profile_strat_ids))
-                    closed_stmt = closed_stmt.where(PaperTradeRecord.source_strategy_id.in_(profile_strat_ids))
-                    win_stmt = win_stmt.where(PaperTradeRecord.source_strategy_id.in_(profile_strat_ids))
-
-                raw_count = (await session.execute(total_stmt)).scalar()
-                try:
-                    paper_trades_count = int(raw_count) if raw_count is not None else 0
-                except TypeError, ValueError:
-                    paper_trades_count = 0
-
-                raw_closed = (await session.execute(closed_stmt)).scalar()
-                try:
-                    closed_count = int(raw_closed) if raw_closed is not None else 0
-                except TypeError, ValueError:
-                    closed_count = 0
-
-                raw_win = (await session.execute(win_stmt)).scalar()
-                try:
-                    win_count = int(raw_win) if raw_win is not None else 0
-                except TypeError, ValueError:
-                    win_count = 0
+                paper_trades_count = counts.total
+                closed_count = counts.closed
+                win_count = counts.wins
 
                 win_rate = (float(win_count) / float(closed_count)) if closed_count > 0 else 0.0
 
@@ -339,12 +323,8 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
         # Check fundamental brief age — don't execute on outdated macro thesis
         if analysis.brief_id:
             try:
-                from sqlalchemy import select as _sel
-
-                from monika.infrastructure.database.models import FundamentalBrief
-
                 async with get_session() as brief_session:
-                    brief = await brief_session.get(FundamentalBrief, analysis.brief_id)
+                    brief = await order_store.get_brief_summary(int(analysis.brief_id), tx=brief_session)
                     if brief and brief.generated_at:
                         gen_at = brief.generated_at
                         if gen_at.tzinfo is None:
@@ -381,7 +361,6 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
                         # Check jika ada high-impact event terjadi setelah brief dibuat
                         from monika.domain.market.currency_utils import get_symbol_currencies
-                        from monika.infrastructure.database.models import EconomicCalendar
 
                         sym_currencies = get_symbol_currencies(symbol)
                         brief_created = (
@@ -391,16 +370,15 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                         )
                         # Only block if the high-impact event occurred very recently (within 30 mins) post-brief
                         recent_threshold = max(brief_created, start - timedelta(minutes=30))
-                        post_brief_events = (
-                            await brief_session.execute(
-                                _sel(EconomicCalendar)
-                                .where(EconomicCalendar.event_time > recent_threshold)
-                                .where(EconomicCalendar.event_time <= start)
-                                .where(EconomicCalendar.impact.in_(["high", "High", "HIGH"]))
-                                .where(EconomicCalendar.currency.in_(list(sym_currencies)))
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
+                        post_brief_list = await order_store.find_high_impact_events(
+                            list(sym_currencies),
+                            start_time=recent_threshold,
+                            end_time=start,
+                            strict_after=True,
+                            limit=1,
+                            tx=brief_session,
+                        )
+                        post_brief_events = post_brief_list[0] if post_brief_list else None
 
                         if post_brief_events:
                             logger.warning(
@@ -498,8 +476,6 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                 ), None
 
         # Cegah eksekusi order duplikat (Phase 5)
-        from monika.infrastructure.database.models import Position
-
         # Memory cache check to prevent race conditions (partitioned by paper vs live mode)
         _prune_executed_analysis_ids()
         eff_is_paper = bool(getattr(self, "dry_run", True))
@@ -527,8 +503,10 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
             ), None
 
         is_duplicate = (
-            await session.execute(select(Position).where(Position.analysis_id == analysis.id).limit(1))
-        ).scalar_one_or_none()
+            await order_store.has_position_for_analysis(int(analysis.id), tx=session)
+            if analysis.id is not None
+            else False
+        )
 
         # Cache-Before-Commit pattern:
         # Update mode-partitioned executed cache if position already exists in DB (duplicate).
@@ -559,7 +537,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
         # NOTE: _EXECUTED_ANALYSIS_IDS[analysis.id] TIDAK di-set di sini.
         # Validasi Koneksi MT5 (Task 1.4)
-        if not self.dry_run and isinstance(self.broker_adapter, MT5LiveAdapter):
+        if not self.dry_run and broker_gateway.is_live_terminal_broker(self.broker_adapter):
             is_connected = await self.mt5.ensure_connected()
             if not is_connected:
                 logger.error(f"Execution ABORTED for {symbol}: MT5 is not connected.")
@@ -585,24 +563,17 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
         # News Blackout Check (is_post_release must ONLY be passed explicitly by PostReleaseAnalyzer)
         from monika.domain.market.currency_utils import get_symbol_currencies
-        from monika.infrastructure.database.models import EconomicCalendar
 
         news_window_minutes = self.settings.get("trading", {}).get("risk", {}).get("news_window_minutes", 30)
         blackout_window = timedelta(minutes=news_window_minutes)
         sym_currencies = get_symbol_currencies(symbol)
 
-        upcoming = (
-            (
-                await session.execute(
-                    select(EconomicCalendar)
-                    .where(EconomicCalendar.event_time >= start - blackout_window)
-                    .where(EconomicCalendar.event_time <= start + blackout_window)
-                    .where(EconomicCalendar.impact.in_(["high", "High", "HIGH"]))
-                    .where(EconomicCalendar.currency.in_(list(sym_currencies)))
-                )
-            )
-            .scalars()
-            .all()
+        upcoming = await order_store.find_high_impact_events(
+            list(sym_currencies),
+            start_time=start - blackout_window,
+            end_time=start + blackout_window,
+            strict_after=False,
+            tx=session,
         )
 
         if upcoming and not is_post_release:
@@ -894,13 +865,9 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
         # Ambil level VIX terbaru untuk risiko dinamis
         vix_level = 18.0
         try:
-            from monika.infrastructure.database.models import VIXData
-
-            vix_row = (
-                await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-            ).scalar_one_or_none()
-            if vix_row:
-                vix_level = vix_row.close
+            vix_close = await order_store.get_latest_vix_close(tx=session)
+            if vix_close is not None:
+                vix_level = vix_close
         except Exception as e:
             logger.debug(f"Failed to fetch VIX for sizing: {e}")
 
@@ -980,7 +947,6 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                 sizing_kwargs["signal_risk_multiplier"] = signal_risk_mult
             if is_profile_quant or is_metals_quant:
                 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
-                from monika.infrastructure.database.models import PaperTradeRecord, Position
 
                 eff_is_paper = bool(getattr(self, "dry_run", True))
                 slot_decay_mult: float | None = None
@@ -991,33 +957,11 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                     if weights:
                         open_eq_count = 0
                         try:
-                            if eff_is_paper:
-                                open_rows = (
-                                    (
-                                        await session.execute(
-                                            select(PaperTradeRecord.symbol).where(
-                                                PaperTradeRecord.status == "open",
-                                                PaperTradeRecord.source_strategy_id == "connors_rsi2_equity",
-                                            )
-                                        )
-                                    )
-                                    .scalars()
-                                    .all()
-                                )
-                            else:
-                                open_rows = (
-                                    (
-                                        await session.execute(
-                                            select(Position.symbol).where(
-                                                Position.status == "open",
-                                                Position.is_paper.is_(False),
-                                                Position.source_strategy_id == "connors_rsi2_equity",
-                                            )
-                                        )
-                                    )
-                                    .scalars()
-                                    .all()
-                                )
+                            open_rows = await order_store.list_open_strategy_symbols(
+                                "connors_rsi2_equity",
+                                is_paper=eff_is_paper,
+                                tx=session,
+                            )
                             open_eq_count = sum(1 for sym_s in open_rows if is_equity_cfd_symbol(str(sym_s or "")))
                         except Exception as eq_decay_err:
                             logger.error(
@@ -1288,15 +1232,11 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
             and not is_edge_signal
             and self.settings.get("adversarial_check", {}).get("enabled", True)
         ):
-            cached_adv = (
-                await session.execute(
-                    select(SystemConfig).where(SystemConfig.key == f"adversarial_outcome_{analysis.id}")
-                )
-            ).scalar_one_or_none()
+            cached_adv_val = await order_store.get_config_value(f"adversarial_outcome_{analysis.id}", tx=session)
             adv = None
-            if cached_adv and cached_adv.value:
+            if cached_adv_val:
                 try:
-                    adv = json.loads(cached_adv.value)
+                    adv = json.loads(cached_adv_val)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             if not adv:

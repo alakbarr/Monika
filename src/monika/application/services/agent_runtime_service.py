@@ -48,10 +48,14 @@ class AgentRuntimeFacade:
 
     @staticmethod
     def resolve_llm_client(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
-        from monika.infrastructure.providers.llm_factory import get_client_for_task
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
         resolved_settings = settings if isinstance(settings, dict) else load_settings()
-        return get_client_for_task(task_role, resolved_settings)
+        return resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
+            task_role,
+            resolved_settings,
+        )
 
     @staticmethod
     def create_acp_default_loop(settings: Optional[Dict[str, Any]] = None) -> UnifiedAgentLoop:
@@ -180,7 +184,10 @@ class AgentRuntimeFacade:
         """Execute a gateway OpenAI chat-completions turn cleanly inside application layer."""
         from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
         from monika.application.analysis.tools.tool_executor import ToolExecutor
-        from monika.infrastructure.database.db import get_session
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
+
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
 
         settings = getattr(agent, "settings", {}) or {}
         is_admin = bool((metadata or {}).get("is_admin", False) or getattr(agent, "is_admin", False))
@@ -245,7 +252,8 @@ class AgentRuntimeFacade:
         )
         messages_payload = compiled.apply_to_messages(conversation_msgs[:-1], task_text=user_text)
 
-        async with get_session() as db_session:
+        async with order_store.open_transaction() as raw_session:
+            db_session: Any = raw_session
             tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_str or None)
             tool_exec.is_admin = is_admin
             if hasattr(agent, "_instrument_executor"):

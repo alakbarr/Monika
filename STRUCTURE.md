@@ -1394,12 +1394,15 @@ Monika/
 │       │   ├── ports/
 │       │   │   ├── __init__.py
 │       │   │   ├── analysis_repository.py
+│       │   │   ├── analytics_store_port.py
 │       │   │   ├── auth_mcp_port.py
 │       │   │   ├── backtest_port.py
 │       │   │   ├── benchmark_repository.py
 │       │   │   ├── broker_gateway_port.py
 │       │   │   ├── delivery_ledger_port.py
 │       │   │   ├── execution.py
+│       │   │   ├── execution_store_port.py
+│       │   │   ├── indicator_store_port.py
 │       │   │   ├── llm.py
 │       │   │   ├── llm_hooks.py
 │       │   │   ├── llm_runtime_port.py
@@ -1417,6 +1420,10 @@ Monika/
 │       │   │   ├── runtime_ports.py
 │       │   │   ├── sandbox_port.py
 │       │   │   ├── sandbox_storage_port.py
+│       │   │   ├── service_dashboard_store_port.py
+│       │   │   ├── service_market_store_port.py
+│       │   │   ├── service_operator_store_port.py
+│       │   │   ├── service_trading_store_port.py
 │       │   │   └── unit_of_work.py
 │       │   ├── risk/
 │       │   │   ├── evaluators/
@@ -1633,19 +1640,35 @@ Monika/
 │       │   │   │   ├── _risk_state_mixin.py
 │       │   │   │   ├── activity_log_repository.py
 │       │   │   │   ├── analysis_data_repository.py
+│       │   │   │   ├── analytics_query_repository.py
 │       │   │   │   ├── asset_analysis_repository.py
 │       │   │   │   ├── backtest_repository.py
 │       │   │   │   ├── benchmark_repository.py
 │       │   │   │   ├── delivery_ledger_repo.py
+│       │   │   │   ├── execution_order_store_repository.py
+│       │   │   │   ├── execution_sync_store_repository.py
 │       │   │   │   ├── harness_experience_repository.py
 │       │   │   │   ├── macro_data_repository.py
 │       │   │   │   ├── market_data_repository.py
+│       │   │   │   ├── market_structure_repository.py
 │       │   │   │   ├── memory_store_repository.py
+│       │   │   │   ├── paper_tracker_repository.py
 │       │   │   │   ├── paper_trade_repository.py
 │       │   │   │   ├── pattern_similarity_repository.py
 │       │   │   │   ├── position_repository.py
 │       │   │   │   ├── risk_repository.py
+│       │   │   │   ├── service_benchmark_store_repository.py
+│       │   │   │   ├── service_cli_store_repository.py
+│       │   │   │   ├── service_dashboard_intel_repository.py
+│       │   │   │   ├── service_dashboard_query_repository.py
+│       │   │   │   ├── service_dashboard_trading_repository.py
+│       │   │   │   ├── service_market_store_repository.py
+│       │   │   │   ├── service_operator_store_repository.py
+│       │   │   │   ├── service_telegram_query_repository.py
+│       │   │   │   ├── service_trading_store_repository.py
 │       │   │   │   ├── system_config_repository.py
+│       │   │   │   ├── technical_indicator_repository.py
+│       │   │   │   ├── token_audit_repository.py
 │       │   │   │   ├── trade_proposal_repository.py
 │       │   │   │   ├── unit_of_work.py
 │       │   │   │   └── user_preference_repository.py
@@ -2839,6 +2862,7 @@ Monika/
 │   │   ├── test_alpha_catalog_integrity.py
 │   │   ├── test_backend_frontend_parity.py
 │   │   ├── test_causality_no_lookahead.py
+│   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
 │   │   ├── test_factor_primitives.py
 │   │   ├── test_factor_primitives_polars.py
 │   │   ├── test_factor_primitives_rust_parity.py
@@ -3590,4 +3614,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3220
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3244

@@ -10,20 +10,20 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
+from monika.application.bootstrap import resolve_port
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.streaming.sanitizer import sanitize_telegram_html
-from monika.infrastructure.database.db import AsyncSessionLocal
-from monika.infrastructure.database.models import ActivityLog, TradeTrigger, UserMarketIntel
-from monika.infrastructure.database.webhook_nonce_store import SqliteWebhookNonceStore
+from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
 logger = logging.getLogger("TradingAgent.Application.WebhookSignalService")
 
 MAX_GENERIC_PAYLOAD_BYTES = 16 * 1024
 
 
-def create_webhook_nonce_store(db_path: Any) -> SqliteWebhookNonceStore:
-    """Factory creating durable SQLite WAL nonce store via infrastructure."""
-    return SqliteWebhookNonceStore(db_path)
+def create_webhook_nonce_store(db_path: Any) -> Any:
+    """Factory creating durable SQLite WAL nonce store via ServiceOperatorStorePort."""
+    store = resolve_port("service_operator_store", ServiceOperatorStorePort)
+    return store.create_webhook_nonce_store(db_path)
 
 
 class WebhookSignalService:
@@ -39,7 +39,7 @@ class WebhookSignalService:
         trading_service_cls: Optional[Any] = None,
     ) -> None:
         self._settings_getter = settings_getter
-        self._session_factory = session_factory or AsyncSessionLocal
+        self._session_factory = session_factory
         self._notifier_getter = notifier_getter
         self._broadcaster = broadcaster
         self._trading_service_cls = trading_service_cls
@@ -94,26 +94,17 @@ class WebhookSignalService:
         price_val = payload.get("price")
         sl_val = payload.get("sl")
         tp_val = payload.get("tp")
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
 
         if mode == "intel_only":
-            async with self._session_factory() as session:
-                intel = UserMarketIntel(
-                    symbol=symbol,
-                    intel_text=f"[WEBHOOK SIGNAL] {direction} {symbol} @ {price_val or 'MKT'} ({strategy}): {comment}",
-                    source="webhook",
-                    is_active=True,
-                    created_at=now,
-                    expires_at=now + timedelta(hours=6),
-                )
-                session.add(intel)
-                session.add(
-                    ActivityLog(
-                        category="webhook",
-                        description=f"Webhook intel recorded for {symbol} {direction} (mode=intel_only)",
-                        actor="webhook_ingress",
-                    )
-                )
-                await session.commit()
+            await store.record_webhook_intel(
+                symbol=symbol,
+                intel_text=f"[WEBHOOK SIGNAL] {direction} {symbol} @ {price_val or 'MKT'} ({strategy}): {comment}",
+                created_at=now,
+                expires_at=now + timedelta(hours=6),
+                audit_description=f"Webhook intel recorded for {symbol} {direction} (mode=intel_only)",
+                tx_opener=self._session_factory,
+            )
             await self._broadcast(
                 "webhook_signal",
                 {"symbol": symbol, "direction": direction, "mode": "intel_only", "timestamp": now.isoformat()},
@@ -123,7 +114,6 @@ class WebhookSignalService:
 
         # Default & canonical safe mode: create TradeTrigger pending operator/RiskGate approval
         trigger_price = float(price_val) if price_val is not None else 0.0
-        trigger_id: Optional[int] = None
         is_paper_only = bool(
             settings.get("paper_trading", {}).get("enabled", True)
             if isinstance(settings.get("paper_trading"), dict)
@@ -142,25 +132,13 @@ class WebhookSignalService:
             "approval_state": "pending_approval",
             "expires_at": (now + timedelta(hours=4)).isoformat(),
         }
-        async with self._session_factory() as session:
-            trigger = TradeTrigger(
-                asset_analysis_id=None,
-                trigger_type="webhook_signal",
-                condition_json=json.dumps(condition_payload),
-                status="pending",
-                created_at=now,
-            )
-            session.add(trigger)
-            await session.flush()
-            trigger_id = getattr(trigger, "id", None)
-            session.add(
-                ActivityLog(
-                    category="webhook",
-                    description=f"Webhook TradeTrigger #{trigger_id} created ({direction} {symbol}, pending_approval)",
-                    actor="webhook_ingress",
-                )
-            )
-            await session.commit()
+        trigger_id = await store.create_webhook_trade_trigger(
+            condition_json=json.dumps(condition_payload),
+            created_at=now,
+            direction=direction,
+            symbol=symbol,
+            tx_opener=self._session_factory,
+        )
 
         await self._broadcast(
             "trade_trigger_created",
@@ -186,6 +164,7 @@ class WebhookSignalService:
         settings = self._load_settings()
         trading_cfg = settings.get("trading", {}) if isinstance(settings.get("trading"), dict) else {}
         allow_close = bool(trading_cfg.get("webhook_allow_close_position", False))
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
 
         ticket_raw = payload.get("ticket") or (payload.get("raw_payload") or {}).get("ticket")
         closed_ok = False
@@ -195,21 +174,19 @@ class WebhookSignalService:
                 from monika.application.services.trading_service import TradingService
 
                 svc_cls = TradingService
-            async with self._session_factory() as session:
+            async with store.open_tx(tx_opener=self._session_factory) as session:
                 closed_ok = bool(await svc_cls.close_position(session, ticket=int(ticket_raw), actor="webhook_close"))
 
-        async with self._session_factory() as session:
-            session.add(
-                ActivityLog(
-                    category="webhook",
-                    description=(
-                        f"Webhook close_signal for {symbol or 'ANY'} ticket={ticket_raw} "
-                        f"(auto_close={allow_close}, closed={closed_ok})"
-                    ),
-                    actor="webhook_ingress",
-                )
-            )
-            await session.commit()
+        await store.log_activity(
+            category="webhook",
+            description=(
+                f"Webhook close_signal for {symbol or 'ANY'} ticket={ticket_raw} "
+                f"(auto_close={allow_close}, closed={closed_ok})"
+            ),
+            actor="webhook_ingress",
+            tx_opener=self._session_factory,
+            commit=True,
+        )
 
         await self._broadcast(
             "webhook_close_signal",
@@ -231,15 +208,14 @@ class WebhookSignalService:
         serialized = json.dumps(payload, default=str)[:MAX_GENERIC_PAYLOAD_BYTES]
         sanitized = redact_sensitive_text(serialized)
         now = datetime.now(timezone.utc)
-        async with self._session_factory() as session:
-            session.add(
-                ActivityLog(
-                    category="webhook",
-                    description=f"Webhook event '{event_type}': {sanitized[:300]}",
-                    actor="webhook_ingress",
-                )
-            )
-            await session.commit()
+        store = resolve_port("service_operator_store", ServiceOperatorStorePort)
+        await store.log_activity(
+            category="webhook",
+            description=f"Webhook event '{event_type}': {sanitized[:300]}",
+            actor="webhook_ingress",
+            tx_opener=self._session_factory,
+            commit=True,
+        )
         await self._broadcast(
             "webhook_event",
             {"event_type": event_type, "timestamp": now.isoformat()},

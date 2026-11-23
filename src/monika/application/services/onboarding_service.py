@@ -12,79 +12,67 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from typing import Any, AsyncGenerator, Callable, Dict, Optional
+from typing import Any, AsyncGenerator, Dict, Optional
+
+from monika.application.bootstrap import ensure_infra_ports_registered, resolve_port
+from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
 logger = logging.getLogger("TradingAgent.Application.OnboardingService")
 
 
+def _operator_store() -> ServiceOperatorStorePort:
+    return resolve_port("service_operator_store", ServiceOperatorStorePort)
+
+
 class OnboardingService:
-    """Encapsulates infrastructure DB lifecycle, MT5 probing, web/CLI setup, and sidecar startup."""
+    """Encapsulates storage lifecycle, broker probing, web/CLI setup, and sidecar startup."""
 
     @staticmethod
     def get_session() -> Any:
-        from monika.infrastructure.database.db import get_session
-
-        return get_session()
+        return _operator_store().open_tx()
 
     @staticmethod
     async def get_db() -> AsyncGenerator[Any, None]:
-        from monika.infrastructure.database.db import get_db
-
-        async for session in get_db():
+        async for session in _operator_store().stream_db_dependency():
             yield session
 
     @staticmethod
     def get_async_session_factory() -> Any:
-        from monika.infrastructure.database.db import AsyncSessionLocal
-
-        return AsyncSessionLocal
+        return _operator_store().get_tx_factory()
 
     @staticmethod
     def get_write_session() -> Any:
-        from monika.infrastructure.database.db import get_write_session
-
-        return get_write_session()
+        return _operator_store().open_write_tx()
 
     @staticmethod
     async def init_db() -> None:
-        from monika.infrastructure.database.db import init_db
-
-        await init_db()
+        await _operator_store().init_storage()
 
     @staticmethod
     async def close_db() -> None:
-        from monika.infrastructure.database.db import close_db
-
-        await close_db()
+        await _operator_store().close_storage()
 
     @staticmethod
     def get_database_models() -> Any:
-        from monika.infrastructure.database import models
-
-        return models
+        return _operator_store().get_storage_models()
 
     @staticmethod
     def get_pty_bridge_manager() -> Any:
-        from monika.infrastructure.sandboxes.pty_bridge import get_pty_bridge_manager
-
-        return get_pty_bridge_manager()
+        return _operator_store().get_pty_manager()
 
     @staticmethod
     def get_database_module() -> Any:
-        from monika.infrastructure.database import db
-
-        return db
+        return _operator_store().get_storage_backend()
 
     @staticmethod
     async def run_dashboard_startup_recovery() -> None:
         """Non-blocking TurnJournal and RepairLedger recovery on API startup."""
         try:
             from monika.application.agent.harness.turn_journal import get_turn_journal
-            from monika.infrastructure.database.repair_ledger import RepairLedger
-            from monika.infrastructure.database.session_db_wal import SessionDbWal
 
+            store = _operator_store()
             await asyncio.to_thread(get_turn_journal().recover_pending_journals)
-            await asyncio.to_thread(lambda: RepairLedger(SessionDbWal()).run_all_repairs())
+            await asyncio.to_thread(store.run_storage_repair_ledger)
         except Exception as err:
             logger.warning("[OnboardingService] Startup journal/ledger recovery skipped: %s", err)
 
@@ -95,20 +83,8 @@ class OnboardingService:
 
     @staticmethod
     async def test_database_connectivity(db_url: str) -> Optional[str]:
-        """Verify async SQLAlchemy connectivity (`SELECT 1`). Returns None on success, else error text."""
-        from sqlalchemy import text
-        from sqlalchemy.ext.asyncio import create_async_engine
-
-        engine = create_async_engine(db_url, echo=False)
-        try:
-            async with asyncio.timeout(5.0):
-                async with engine.connect() as conn:
-                    await conn.execute(text("SELECT 1"))
-            return None
-        except Exception as err:
-            return str(err)
-        finally:
-            await engine.dispose()
+        """Verify async storage connectivity (`SELECT 1`). Returns None on success, else error text."""
+        return await _operator_store().test_database_connectivity(db_url)
 
     @staticmethod
     async def run_alembic_upgrade(repo_root: Optional[Path] = None) -> tuple[bool, str]:
@@ -157,67 +133,14 @@ class OnboardingService:
     @staticmethod
     def probe_mt5_connection(account: str, password: str, server: str, path: str) -> Dict[str, Any]:
         """Probe MT5 terminal connectivity and return structured diagnostics."""
-        try:
-            from monika.infrastructure.brokers.mt5_compat import ensure_mt5_module
-
-            mt5: Any = ensure_mt5_module()
-        except Exception as err:
-            return {"ok": False, "stage": "import", "error": str(err)}
-
-        init_kwargs: Dict[str, Any] = {}
-        if path and os.path.exists(path):
-            init_kwargs["path"] = path
-
-        if not mt5.initialize(**init_kwargs):
-            return {"ok": False, "stage": "initialize", "error": str(mt5.last_error())}
-
-        try:
-            if account and password and server:
-                try:
-                    acc_num = int(account)
-                except ValueError:
-                    acc_num = 0
-                if acc_num > 0:
-                    authorized = mt5.login(login=acc_num, password=password, server=server)
-                    if not authorized:
-                        return {"ok": False, "stage": "login", "error": str(mt5.last_error())}
-
-            acc_info = mt5.account_info()
-            term_info = mt5.terminal_info()
-            if acc_info is None:
-                return {"ok": False, "stage": "account_info", "error": "terminal not logged in"}
-
-            probe_sym = "EURUSD" if mt5.symbol_info("EURUSD") else ("XAUUSD" if mt5.symbol_info("XAUUSD") else None)
-            spread_pts = None
-            digits = None
-            if probe_sym:
-                s_info = mt5.symbol_info(probe_sym)
-                if s_info:
-                    spread_pts = getattr(s_info, "spread", None)
-                    digits = getattr(s_info, "digits", None)
-
-            return {
-                "ok": True,
-                "login": getattr(acc_info, "login", None),
-                "server": getattr(acc_info, "server", None),
-                "company": getattr(acc_info, "company", ""),
-                "balance": getattr(acc_info, "balance", 0.0),
-                "currency": getattr(acc_info, "currency", "USD"),
-                "leverage": getattr(acc_info, "leverage", 100),
-                "trade_allowed": bool(getattr(term_info, "trade_allowed", False)) if term_info else False,
-                "probe_symbol": probe_sym,
-                "probe_spread": spread_pts,
-                "probe_digits": digits,
-            }
-        finally:
-            mt5.shutdown()
+        return dict(_operator_store().probe_broker_terminal_connection(account, password, server, path))
 
     @staticmethod
     def detect_available_profiles() -> Dict[str, bool]:
         from monika.core.config.profile_applicator import ProfileApplicator
-        from monika.infrastructure.auth import detect_subscription_provider_flags
 
-        return ProfileApplicator.detect_available_providers(credential_probe=detect_subscription_provider_flags)
+        store = _operator_store()
+        return ProfileApplicator.detect_available_providers(credential_probe=store.detect_subscription_provider_flags)
 
     @classmethod
     async def submit_web_setup(cls, data: Dict[str, Any], *, settings_path: str) -> Dict[str, Any]:
@@ -299,9 +222,7 @@ class OnboardingService:
 
     @staticmethod
     def configure_daemon_rate_limiters(settings: Dict[str, Any]) -> None:
-        from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import configure_from_settings
-
-        configure_from_settings(settings)
+        _operator_store().configure_llm_rate_limiters(settings)
 
     @staticmethod
     def configure_alembic_logging() -> None:
@@ -309,54 +230,22 @@ class OnboardingService:
 
     @staticmethod
     async def ensure_daemon_sidecars(settings: Dict[str, Any]) -> None:
-        try:
-            from monika.infrastructure.auth.antigravity_bridge import (
-                ensure_antigravity_bridge_running,
-                is_antigravity_needed_in_settings,
-            )
-
-            if is_antigravity_needed_in_settings(settings):
-                logger.info("[Antigravity] Ensuring local Antigravity ACP Bridge is running...")
-                await asyncio.to_thread(ensure_antigravity_bridge_running)
-        except Exception as exc:
-            logger.warning("[Antigravity] Notice while checking Antigravity Bridge: %s", exc)
-
-        try:
-            from monika.core.config.settings import get_timesfm_config
-            from monika.infrastructure.ml.timesfm_engine import ensure_timesfm_sidecar_running
-
-            tfm_cfg = get_timesfm_config(settings)
-            if tfm_cfg.get("enabled", True) and tfm_cfg.get("mode", "sidecar") == "sidecar":
-                logger.info("[TimesFM] Ensuring TimesFM 3.0 Sidecar is running...")
-                await asyncio.to_thread(
-                    ensure_timesfm_sidecar_running,
-                    sidecar_url=str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002")),
-                    device=str(tfm_cfg.get("device", "cpu")),
-                    model_id=str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")),
-                )
-        except Exception as exc:
-            logger.warning("[TimesFM] Notice while checking TimesFM Sidecar: %s", exc)
+        await _operator_store().ensure_runtime_sidecars(settings)
 
     @staticmethod
     async def run_mcp_stdio(settings: Dict[str, Any]) -> None:
-        from monika.application.bootstrap import ensure_infra_ports_registered
-        from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
-
         ensure_infra_ports_registered(settings)
-        dispatcher = MonikaMcpDispatcher(settings=settings)
-        await dispatcher.run_stdio()
+        await _operator_store().run_mcp_stdio(settings)
 
     @staticmethod
     def get_mcp_dispatcher_class() -> Any:
-        from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
-
-        return MonikaMcpDispatcher
+        return _operator_store().get_mcp_dispatcher_factory()
 
     @staticmethod
     def create_telegram_notifier() -> Any:
-        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+        from monika.domain.ports.notification_port import NotificationPort
 
-        return AgentNotifier()
+        return resolve_port("notification_port", NotificationPort).create_notifier()
 
     @staticmethod
     def build_trading_agent(*, settings: Dict[str, Any], dry_run: bool, container: Any) -> Any:

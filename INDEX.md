@@ -3732,6 +3732,74 @@
   - `get_analysis_data_port(session: Any) -> Optional[AnalysisDataPort]`
   - `get_analysis_port_registry_state() -> Dict[str, Any]`
 
+#### `analytics_store_port.py` - *Typed Domain Persistence Ports for Application Analytics & Paper Trading Tracking.*
+- **Path**: [`src/monika/domain/ports/analytics_store_port.py`](src/monika/domain/ports/analytics_store_port.py)
+- **Classes**:
+  - `class ClosedTradeSummary`: Detached closed paper trade summary for statistical analytics.
+  - `class ClosedTradeWithAnalysis`: Detached join of Closed PaperTradeRecord and optional AssetAnalysis metadata.
+  - `class AnalysisDirectionSample`: Detached directional ground-truth evaluation record.
+  - `class BriefSample`: Detached FundamentalBrief sample for Stage 1 accuracy evaluation.
+  - `class BarSnapshot`: Detached OHLCV price bar snapshot.
+  - `class NewsOutcomeRecord`: Detached NewsClassificationOutcome row.
+  - `class AutopsyContext`: Detached context needed for post-trade autopsy pattern detection.
+  - `class CandidateLessonRecord`: Detached shadow CandidateLesson row for OOS holdout evaluation.
+  - `class PaperTradeView(Protocol)`: Typed structural view over a mutable open/closed paper trade record.
+  - `class TokenAuditStorePort(Protocol)`: Typed aggregation store port for TokenAuditor.
+    - `async get_summary() -> dict[str, object]`
+    - `async get_role_breakdown() -> list[dict[str, object]]`
+    - `async get_subsystem_breakdown() -> list[dict[str, object]]`
+    - `async get_symbol_breakdown() -> list[dict[str, object]]`
+    - `async get_provider_breakdown() -> list[dict[str, object]]`
+    - `async get_recent_logs() -> list[dict[str, object]]`
+    - `async get_stage_and_slot_breakdown() -> list[dict[str, object]]`
+    - `async get_cache_performance_audit() -> dict[str, object]`
+    - `async get_cycle_cost_breakdown() -> dict[str, object]`
+  - `class AnalyticsQueryStorePort(Protocol)`: Typed query and configuration store port for analytics trackers, reviewers, and autopsy.
+    - `async get_config_value(key: str) -> Optional[str]`
+    - `async upsert_config_value(key: str, value: str) -> None`
+    - `async list_configs_by_prefix(prefix: str) -> list[tuple[str, str]]`
+    - `async prune_configs_by_prefix(prefix: str) -> int`
+    - `async list_closed_trades() -> list[ClosedTradeSummary]`
+    - `async get_closed_trade_by_analysis_id(analysis_id: int) -> Optional[ClosedTradeSummary]`
+    - `async list_closed_trades_with_analysis() -> list[ClosedTradeWithAnalysis]`
+    - `async list_direction_samples() -> list[AnalysisDirectionSample]`
+    - `async list_confluence_score_samples() -> list[tuple[datetime, int]]`
+    - `async list_recent_briefs() -> list[BriefSample]`
+    - `async list_h4_closes(symbols: Sequence[str]) -> list[tuple[str, datetime, float]]`
+    - `async get_latest_vix_close() -> Optional[float]`
+    - `async get_autopsy_context(analysis_id: int) -> Optional[AutopsyContext]`
+    - `async get_latest_symbol_close(symbol: str) -> Optional[float]`
+    - `async get_latest_h4_atr_json(symbol: str) -> Optional[str]`
+    - `async record_news_classification_outcome() -> None`
+    - `async list_pending_news_outcomes() -> list[NewsOutcomeRecord]`
+    - `async get_news_window_bar_close(symbol: str) -> Optional[float]`
+    - `async resolve_news_outcome(outcome_id: int) -> None`
+    - `async list_resolved_news_outcomes() -> list[NewsOutcomeRecord]`
+    - `async list_shadow_candidate_lessons() -> list[CandidateLessonRecord]`
+    - `async update_candidate_lesson(lesson_id: int) -> None`
+    - `async commit_tx(tx: Optional[object]) -> None`
+  - `class PaperTrackerStorePort(Protocol)`: Typed persistence port for PaperTracker open/fill/trail/close lifecycle and stats.
+    - `async update_linked_open_position_sl(analysis_id: int, new_sl: float) -> None`
+    - `async get_open_paper_trade_by_analysis(analysis_id: int) -> Optional[PaperTradeView]`
+    - `async get_analysis_stop_loss(analysis_id: int) -> Optional[float]`
+    - `async close_linked_position_and_plans() -> None`
+    - `async get_latest_price_close(symbol: str) -> Optional[float]`
+    - `async create_paper_trade(fields: Mapping[str, object]) -> None`
+    - `async list_bars_since(symbol_aliases: Sequence[str], timeframe: str) -> list[BarSnapshot]`
+    - `async has_high_impact_calendar_event(currencies: Sequence[str]) -> bool`
+    - `async list_recent_bars(symbol_aliases: Sequence[str], timeframe: str) -> list[BarSnapshot]`
+    - `async list_open_paper_trades() -> list[PaperTradeView]`
+    - `async get_latest_bar_close_fallback(symbol_aliases: Sequence[str], timeframes: Sequence[str]) -> Optional[float]`
+    - `async record_factor_outcomes() -> None`
+    - `async get_analysis_strategy_id(analysis_id: int) -> Optional[str]`
+    - `async sync_pending_fill() -> None`
+    - `async list_statistics_pairs() -> list[tuple[ClosedTradeSummary, Optional[ClosedTradeWithAnalysis]]]`
+    - `async count_high_severity_autopsies() -> int`
+    - `async list_recent_sl_tp_exit_reasons() -> list[str]`
+    - `async list_ok_closed_trades() -> list[ClosedTradeSummary]`
+    - `async commit_tx(tx: Optional[object]) -> None`
+    - `async rollback_tx(tx: Optional[object]) -> None`
+
 #### `auth_mcp_port.py` - *Canonical Domain Port #8: Auth, MCP, Graph Checkpointing, Browser, LSP, HTTP & Catalog Port.*
 - **Path**: [`src/monika/domain/ports/auth_mcp_port.py`](src/monika/domain/ports/auth_mcp_port.py)
 - **Classes**:
@@ -3792,6 +3860,7 @@
   - `class BrokerHealthSnapshot`: Typed connectivity and watchdog health state for the active broker.
   - `class BrokerClockSnapshot`: Typed broker clock offset relative to UTC.
   - `class RateLimitVerdict`: Typed verdict from the broker order rate throttler.
+    - `retry_after() -> float` - *Backward-compatible alias for retry_after_seconds.*
   - `class OrderFlowSnapshot`: Typed order-book / DOM snapshot for an instrument.
   - `class BrokerClockPort(Protocol)`: Pure domain port resolving broker server UTC offset and canonical bar timestamps.
     - `resolve_offset_seconds(settings: Optional[Mapping[str, object]]) -> int` - *Resolve broker server UTC offset in seconds.*
@@ -3799,6 +3868,7 @@
   - `class BrokerHealthPort(Protocol)`: Pure domain port probing broker terminal connectivity and EA watchdog liveness.
     - `async probe_health() -> BrokerHealthSnapshot` - *Probe broker connectivity and watchdog status.*
     - `check_watchdog_alive(stale_threshold_seconds: Optional[float]) -> tuple[bool, int]` - *Return `(is_alive, age_seconds)` from the execution watchdog.*
+    - `check_watchdog_alive_for_path(terminal_common_path: Optional[str]) -> tuple[bool, int]` - *Check execution watchdog heartbeat liveness at an explicit terminal common directory.*
   - `class OrderIdempotencyPort(Protocol)`: Pure domain port guarding against duplicate broker order submissions.
     - `generate_key() -> str` - *Compute deterministic idempotency key for an order intent.*
     - `async acquire_lock(key: str, symbol: str, direction: str) -> tuple[bool, Optional[str]]` - *Acquire exclusive submission lock for `key`; returns `(acquired, rejection_reason)`.*
@@ -3813,6 +3883,11 @@
   - `class BrokerGatewayPort(Protocol)`: Canonical gateway resolving typed broker adapters, clock, health, idempotency, throttling, and order flow.
     - `resolve_broker(settings: Mapping[str, object]) -> Optional[BrokerPort]` - *Resolve configured BrokerPort (Simulated, Live Terminal, Remote Gateway, or IBKR).*
     - `create_simulated_broker() -> BrokerPort` - *Create an isolated simulated BrokerPort for paper trading or backtesting.*
+    - `create_named_broker(name: str) -> BrokerPort` - *Instantiate a named broker adapter ('live', 'simulated', 'remote_gateway', 'ibkr').*
+    - `create_terminal_client(settings: Mapping[str, object]) -> object` - *Instantiate the default broker terminal transport client for execution services.*
+    - `create_live_broker(client: object) -> BrokerPort` - *Instantiate the live terminal BrokerPort adapter wrapping `client`.*
+    - `create_rate_throttler(settings: Mapping[str, object]) -> OrderRateThrottlerPort` - *Instantiate a configured OrderRateThrottlerPort for execution throttling.*
+    - `is_live_terminal_broker(adapter: object) -> bool` - *Return True when `adapter` is a live terminal broker adapter.*
     - `clock() -> BrokerClockPort` - *Broker clock offset resolution port.*
     - `health() -> BrokerHealthPort` - *Broker connectivity and watchdog health port.*
     - `idempotency() -> OrderIdempotencyPort` - *Order submission idempotency guard port.*
@@ -3850,6 +3925,91 @@
     - `async get_account_info() -> Dict[str, Any]` - *Return account financial status (balance, equity, margin, free_margin, leverage).*
     - `async close_position(ticket: int, lots: Optional[float]) -> Dict[str, Any]` - *Close an open position.*
     - `async close_all_positions(comment: str) -> Dict[str, Any]` - *Close all open positions on the broker.*
+
+#### `execution_store_port.py` - *Typed Domain Persistence Ports for Execution Services, Order Lifecycle & Position Sync.*
+- **Path**: [`src/monika/domain/ports/execution_store_port.py`](src/monika/domain/ports/execution_store_port.py)
+- **Classes**:
+  - `class PaperTradeCounts`: Aggregated paper trade counts for live-trading incubation gate.
+  - `class CalendarEventSummary`: Detached economic calendar event metadata for news blackout checks.
+  - `class BriefTimestampSummary`: Detached FundamentalBrief creation timestamp for staleness checks.
+  - `class RelatedAnalysisSummary`: Detached AssetAnalysis metadata linked to a naturally closed position.
+  - `class AnalysisGateProxy`: Lightweight domain proxy passed to RiskGate when preplanned order has no persisted analysis.
+  - `class PositionRecordView(Protocol)`: Typed structural view over a mutable open/closed Position record.
+  - `class PaperTradeRecordView(Protocol)`: Typed structural view over a mutable PaperTradeRecord row.
+  - `class OrderRecordView(Protocol)`: Typed structural view over an in-flight Order record.
+  - `class ExecutionOrderStorePort(Protocol)`: Typed persistence port for order admission, preflight checks, submission, and audit trails.
+    - `open_transaction() -> AsyncContextManager[object]` - *Open a scoped asynchronous persistence transaction.*
+    - `acquire_advisory_lock(key: str) -> AsyncContextManager[bool]` - *Acquire a named transactional advisory lock within `tx`.*
+    - `add_record(record: object) -> None` - *Stage a domain/ORM record onto `tx` without flushing.*
+    - `async flush_tx() -> None` - *Flush pending writes within `tx`.*
+    - `async commit_tx() -> None` - *Commit `tx` (using guarded commit semantics when `label` is provided).*
+    - `async rollback_tx() -> None` - *Rollback `tx` cleanly.*
+    - `async find_open_symbol_conflict() -> Optional[object]` - *Check open exposure for symbol/slot/netting conflicts and return conflicting row/id or None.*
+    - `async count_open_positions() -> int` - *Count open positions isolated by paper/live mode and optional symbol.*
+    - `async get_latest_m15_close(symbol: str) -> Optional[tuple[float, datetime]]` - *Return `(close, timestamp)` for the latest M15 bar at or before `as_of`.*
+    - `async get_analysis_by_id(analysis_id: int) -> Optional[object]` - *Fetch an AssetAnalysis record by primary key.*
+    - `async get_brief_summary(brief_id: int) -> Optional[BriefTimestampSummary]` - *Fetch a FundamentalBrief creation timestamp by primary key.*
+    - `async get_paper_trade_counts() -> PaperTradeCounts` - *Return `(total, closed, wins)` counts for paper incubation verification.*
+    - `async has_position_for_analysis(analysis_id: int) -> bool` - *Return True if a Position already exists for `analysis_id`.*
+    - `async find_high_impact_events(currencies: Sequence[str]) -> list[CalendarEventSummary]` - *List high-impact economic calendar events matching currencies within the time window.*
+    - `async get_latest_vix_close() -> Optional[float]` - *Return the most recent persisted VIX close value.*
+    - `async list_open_strategy_symbols(strategy_id: str) -> list[str]` - *Return symbols with open trades/positions belonging to `strategy_id`.*
+    - `async get_config_value(key: str) -> Optional[str]` - *Read a SystemConfig value by key.*
+    - `async upsert_config_value(key: str, value: str) -> None` - *Insert or update a SystemConfig key-value entry without committing.*
+    - `async count_active_exposure() -> tuple[int, int]` - *Return `(open_positions_or_paper_count, pending_orders_count)` under active mode.*
+    - `async mark_position_orphan_by_ticket(broker_ticket: int) -> bool` - *Mark a persisted Position matching `broker_ticket` as `orphan_pending_close`.*
+    - `async create_position_record(fields: Mapping[str, object]) -> Optional[int]` - *Create and flush a Position record, returning its generated primary key.*
+    - `async get_latest_h1_atr(symbol: str) -> Optional[float]` - *Read the latest persisted H1 ATR_14 indicator value for `symbol`.*
+    - `async create_trade_plan_with_legs(plan_fields: Mapping[str, object], legs_fields: Sequence[Mapping[str, object]]) -> Optional[int]` - *Create a TradePlan and its TradePlanLeg rows and commit, returning plan id.*
+    - `async save_executed_position() -> Optional[int]` - *Persist an executed Position record via the trade audit logger.*
+    - `async log_execution_result() -> None` - *Record an execution summary entry into ActivityLog.*
+    - `async emit_order_event() -> None` - *Append an immutable order lifecycle event to the trading event store.*
+    - `async record_slave_order_log() -> None` - *Persist a slave trade-copier OrderLog row if persistence is initialized.*
+    - `async get_recent_executed_analysis_ids() -> list[int]` - *Collect recently executed analysis IDs across positions, signals, and orders.*
+  - `class ExecutionSyncStorePort(Protocol)`: Typed persistence port for emergency liquidation, breakeven, and position reconciliation.
+    - `async get_position_by_ticket(broker_ticket: int) -> Optional[PositionRecordView]` - *Fetch a Position record by broker ticket.*
+    - `async list_open_positions() -> list[PositionRecordView]` - *List open Position records matching optional symbol/ticket/mode filters.*
+    - `async update_position_volume_by_ticket(broker_ticket: int) -> None` - *Update Position volume (and optional status) for `broker_ticket`.*
+    - `async get_open_paper_trade_by_analysis(analysis_id: int) -> Optional[PaperTradeRecordView]` - *Fetch an open PaperTradeRecord linked to `analysis_id`.*
+    - `async list_open_paper_trades() -> list[PaperTradeRecordView]` - *List all currently open PaperTradeRecord rows.*
+    - `async get_latest_price_close(symbol: str) -> Optional[float]` - *Return latest OHLCV close price for `symbol`.*
+    - `add_order_log() -> None` - *Stage an OrderLog audit row onto `tx`.*
+    - `add_activity_log() -> None` - *Stage an ActivityLog audit row onto `tx`.*
+    - `async clear_pause_and_kill_configs(keys: Sequence[str]) -> None` - *Set existing pause/kill SystemConfig keys to `'false'`.*
+    - `async find_latest_related_analysis(symbol: str) -> Optional[RelatedAnalysisSummary]` - *Find the latest buy/sell AssetAnalysis generated at or before `opened_at`.*
+    - `add_trade_outcome(fields: Mapping[str, object]) -> None` - *Stage a TradeOutcome record onto `tx`.*
+    - `async count_today_sl_hits() -> int` - *Return combined count of paper and live SL-hit exits since `today_start`.*
+    - `async list_inflight_orders() -> list[OrderRecordView]` - *List all Order rows stuck in INTENT_COMMITTED or SUBMITTED status.*
+    - `async ensure_reconciled_position(fields: Mapping[str, object]) -> bool` - *Create and flush a reconciled Position if none exists for `broker_ticket`; returns True if created.*
+
+#### `indicator_store_port.py` - *Typed Domain Persistence Ports for Market Structure & Technical Indicator Services.*
+- **Path**: [`src/monika/domain/ports/indicator_store_port.py`](src/monika/domain/ports/indicator_store_port.py)
+- **Classes**:
+  - `class MarketStructureStorePort(Protocol)`: Typed persistence port for market structure primitives and savepoint isolation.
+    - `isolated_savepoint(tx: Optional[object]) -> AsyncContextManager[None]` - *Enter an isolated savepoint / nested transaction scope on `tx`.*
+    - `async prune_old_data(symbol: str, timeframe: str, cutoff: datetime) -> None` - *Delete expired swing points and liquidity zones older than `cutoff`.*
+    - `async load_ohlcv(symbol: str, timeframe: str) -> Optional[pd.DataFrame]` - *Load recent OHLCV bars chronologically as a DataFrame.*
+    - `async fetch_unfilled_fvgs(symbol: str, timeframe: str) -> list[FVGData]` - *Fetch existing unfilled Fair Value Gaps as detached domain DTOs.*
+    - `async fetch_unmitigated_order_blocks(symbol: str, timeframe: str) -> list[OrderBlockData]` - *Fetch existing unmitigated Order Blocks as detached domain DTOs.*
+    - `async save_swings(symbol: str, timeframe: str, highs: pd.DataFrame, ...) -> int` - *Replace stored swing points for `(symbol, timeframe)`.*
+    - `async save_sr_zones(symbol: str, timeframe: str, zones: Sequence[Mapping[str, object]]) -> int` - *Replace stored Support/Resistance zones for `(symbol, timeframe)`.*
+    - `async save_liquidity(symbol: str, timeframe: str, zones: Sequence[LiquidityZoneData]) -> int` - *Replace stored liquidity zones for `(symbol, timeframe)`.*
+    - `async save_fvg(symbol: str, timeframe: str, zones: Sequence[FVGData]) -> int` - *Upsert Fair Value Gaps with age and distance pruning.*
+    - `async save_order_blocks(symbol: str, timeframe: str, blocks: Sequence[OrderBlockData]) -> int` - *Upsert Order Blocks with mitigation pruning.*
+    - `async save_structure_breaks(symbol: str, timeframe: str, breaks: Sequence[StructureBreakData]) -> int` - *Replace BOS/CHoCH structure breaks for `(symbol, timeframe)`.*
+    - `async commit_tx(tx: Optional[object]) -> None` - *Commit active transaction handle if present.*
+    - `async rollback_tx(tx: Optional[object]) -> None` - *Rollback active transaction handle if present.*
+    - `async get_structure_snapshot(symbol: str, timeframe: str) -> dict[str, object]` - *Load compact point-in-time market structure snapshot.*
+  - `class TechnicalIndicatorStorePort(Protocol)`: Typed persistence port for technical indicators and batch delta checks.
+    - `isolated_savepoint(tx: Optional[object]) -> AsyncContextManager[None]` - *Enter an isolated savepoint / nested transaction scope on `tx`.*
+    - `async fetch_latest_timestamps(symbols: Sequence[str], timeframes: Sequence[str]) -> tuple[dict[tuple[str, str], datetime], dict[tuple[str, str], datetime]]` - *Batch fetch latest OHLCV and indicator timestamps per `(symbol, timeframe)`.*
+    - `async load_ohlcv_raw(symbol: str, timeframe: str) -> Optional[pd.DataFrame]` - *Load raw chronological OHLCV bars from persistence up to `cutoff`.*
+    - `async save_indicators(symbol: str, timeframe: str, clean_indicators: Mapping[datetime, Sequence[Mapping[str, object]]]) -> int` - *Incrementally upsert normalized indicator rows.*
+    - `async save_order_flow_snapshot(symbol: str, timeframe: str, payload_json: str, ...) -> None` - *Persist serialized ORDER_FLOW_SNAPSHOT indicator row.*
+    - `async get_latest_indicator(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, object]]` - *Fetch latest stored indicator row at or before `cutoff`.*
+    - `async get_indicator_snapshot(symbol: str, timeframe: str) -> dict[str, object]` - *Fetch multi-bar indicator snapshot with deltas and series arrays.*
+    - `async rollback_and_expunge(tx: Optional[object]) -> None` - *Rollback and expunge dirty ORM state on `tx`.*
+    - `async expunge_tx(tx: Optional[object]) -> None` - *Expunge cached ORM state on `tx` to bound memory growth.*
 
 #### `llm.py` - *Domain LLM Port.*
 - **Path**: [`src/monika/domain/ports/llm.py`](src/monika/domain/ports/llm.py)
@@ -4031,6 +4191,7 @@
     - `get_model_capabilities(model: str) -> ModelCapabilitySpec` - *Return typed capability limits for `model`.*
     - `list_candidate_models(settings: Optional[Mapping[str, object]]) -> list[str]` - *Return ordered runtime candidate model identifiers.*
     - `async generate_structured_with_repair(task_role: str, prompt: str) -> StructuredGenerationResult` - *Invoke an LLM role client and return validated/repaired JSON structure.*
+    - `resolve_voice_client_and_keys(settings: Mapping[str, object]) -> dict[str, object]` - *Resolve voice transcription LLM client and provider API keys.*
 
 #### `notification_port.py` - *Canonical Domain Port #4: Notification & Outbound Alerting Port.*
 - **Path**: [`src/monika/domain/ports/notification_port.py`](src/monika/domain/ports/notification_port.py)
@@ -4044,6 +4205,8 @@
     - `async send_proposal(message: str) -> NotificationDeliveryResult` - *Send a trade proposal notification with optional approval reference.*
     - `async send_cycle_summary(summary: Mapping[str, object]) -> NotificationDeliveryResult` - *Dispatch a structured cycle summary report.*
     - `async flush_outbox() -> int` - *Flush queued persistent outbox alerts and return delivered count.*
+    - `create_notifier() -> NotifierPort` - *Construct a fresh concrete NotifierPort instance.*
+    - `get_notifier_factory() -> object` - *Return the concrete notifier class/factory for runtime diagnostics.*
 
 #### `notifier.py` - *Domain Notifier Port.*
 - **Path**: [`src/monika/domain/ports/notifier.py`](src/monika/domain/ports/notifier.py)
@@ -4386,6 +4549,188 @@
     - `verify_audit_chain() -> AuditChainIntegrity` - *Verify cryptographic hash-chain integrity of the audit ledger.*
     - `is_neural_forecast_sidecar_healthy() -> bool` - *Check whether the neural forecasting sidecar process is reachable.*
     - `async compute_neural_forecast(symbol: str, timeframe: str, values: Sequence[float]) -> NeuralForecastSummary` - *Compute statistical/neural quantile forecast for `values`.*
+
+#### `service_dashboard_store_port.py` - *Typed Domain Persistence Ports for Dashboard Query, Analysis, Intelligence,*
+- **Path**: [`src/monika/domain/ports/service_dashboard_store_port.py`](src/monika/domain/ports/service_dashboard_store_port.py)
+- **Classes**:
+  - `class ServiceDashboardQueryStorePort(Protocol)`: Typed store port for DashboardQueryService, MemoryQueryService, and ObservabilityQueryService.
+    - `async record_activity() -> None`
+    - `async probe_engine_health() -> bool`
+    - `async fetch_health_diagnostics_bundle() -> dict[str, object]`
+    - `async get_gemini_quota_usage() -> dict[str, dict[str, object]]`
+    - `async list_vix_history() -> list[dict[str, object]]`
+    - `async get_latest_brief() -> Optional[dict[str, object]]`
+    - `async get_overview_db_snapshot() -> dict[str, object]`
+    - `async list_recent_activity() -> list[dict[str, object]]`
+    - `async list_edge_metrics_records() -> list[dict[str, object]]`
+    - `async fetch_analysis_quality_raw() -> dict[str, object]`
+    - `async fetch_ssvp_health_configs() -> tuple[Optional[str], Optional[str]]`
+    - `async list_memory_reflections() -> list[dict[str, object]]`
+    - `async list_memory_lessons() -> list[dict[str, object]]`
+    - `async list_memory_playbooks() -> list[dict[str, object]]`
+    - `async search_memory_db_records() -> tuple[list[dict[str, object]], list[dict[str, object]]]`
+    - `get_context_tracker_summary() -> dict[str, object]`
+    - `async list_playbook_tree_rows() -> list[dict[str, object]]`
+    - `async list_prompt_cache_token_rows() -> list[dict[str, object]]`
+    - `async list_closed_paper_trade_models() -> list[object]`
+  - `class ServiceDashboardIntelStorePort(Protocol)`: Typed store port for DashboardAnalysisService and IntelligenceQueryService.
+    - `async list_analyses() -> list[dict[str, object]]`
+    - `async fetch_decision_dossier_bundle() -> Optional[dict[str, object]]`
+    - `async get_decision_distribution_rows() -> list[tuple[str, str, int]]`
+    - `async list_debate_outcomes() -> list[dict[str, object]]`
+    - `async list_broker_signals() -> list[dict[str, object]]`
+    - `async list_trade_triggers() -> list[dict[str, object]]`
+    - `async list_calendar_events() -> list[dict[str, object]]`
+    - `async list_cot_reports() -> list[dict[str, object]]`
+    - `async list_classified_news() -> list[dict[str, object]]`
+    - `async list_recent_sentiment_news() -> list[tuple[Optional[str], Optional[str]]]`
+    - `async list_tearsheet_trade_models() -> list[object]`
+    - `async fetch_fedwatch_and_cb_rows() -> tuple[list[dict[str, object]], list[dict[str, object]]]`
+    - `async fetch_yields_and_bonds_rows() -> tuple[list[dict[str, object]], list[dict[str, object]]]`
+    - `async get_config_value_by_key(key: str) -> Optional[str]`
+    - `async get_config_map_by_keys(keys: Sequence[str]) -> dict[str, str]`
+    - `async get_config_map_by_prefix(prefix: str) -> dict[str, str]`
+    - `async mark_skill_attribution_deprecated(clean_name: str, reason: str) -> None`
+  - `class ServiceDashboardTradingStorePort(Protocol)`: Typed store port for DashboardTradingService.
+    - `async list_recent_positions() -> list[object]`
+    - `async get_position_by_id(position_id: int) -> Optional[object]`
+    - `async get_position_by_ticket(ticket: int) -> Optional[object]`
+    - `async list_open_positions() -> list[object]`
+    - `async fetch_risk_overview_records() -> dict[str, object]`
+    - `async record_tactical_directive() -> None`
+    - `async get_trade_trigger_by_id(trade_id: int) -> Optional[object]`
+    - `async get_asset_analysis_by_id(trade_id: int) -> Optional[object]`
+    - `async finalize_trigger_approval() -> None`
+
+#### `service_market_store_port.py` - *Typed Domain Persistence Ports for Market, Portfolio, Workspace, Backtest & Benchmark Services.*
+- **Path**: [`src/monika/domain/ports/service_market_store_port.py`](src/monika/domain/ports/service_market_store_port.py)
+- **Classes**:
+  - `class ServiceMarketStorePort(Protocol)`: Typed store port for market data, order flow, portfolio, and chart workspace services.
+    - `async probe_db_connectivity() -> bool` - *Execute a lightweight connectivity probe (`SELECT 1`); returns True when healthy.*
+    - `async get_open_positions() -> list[PositionEntity]`
+    - `async get_closed_positions() -> list[PositionEntity]`
+    - `async get_portfolio_metrics() -> dict[str, object]`
+    - `async get_active_orders() -> list[OrderEntity]`
+    - `async get_recent_order_logs() -> list[object]`
+    - `async list_ohlcv_bars(symbol: str, timeframe: str) -> list[dict[str, object]]` - *Return chronologically ordered OHLCV bar dicts from persistence.*
+    - `async list_upcoming_calendar_events() -> list[dict[str, object]]`
+    - `async fetch_dom_books_for_client(symbol: str) -> list[object]` - *Fetch raw DOM book levels using an explicit broker client instance.*
+    - `async get_latest_order_flow_json(symbol: str) -> Optional[str]`
+    - `async get_technical_indicators_snapshot_rows(symbol: str, timeframe: str) -> tuple[dict[str, object], bool]` - *Return `(indicators_map, fetched_any)` for `(symbol, timeframe)`.*
+    - `async get_market_structure_snapshot(symbol: str, timeframe: str) -> dict[str, object]` - *Return serialized SMC order blocks, breaks, FVGs, optional liquidity zones, and TimesFM cone.*
+    - `async get_chart_workspace_bundle() -> dict[str, object]`
+    - `async resolve_chart_workspace_config(symbol: str) -> dict[str, object]`
+    - `async save_chart_workspace_preference(key: str, config: Mapping[str, object]) -> None`
+    - `async delete_chart_workspace_preference(key: str) -> None`
+    - `async load_chart_workspace_db_bundle(symbol: str) -> dict[str, object]` - *Load workspace config, optional DB candles, SMC, active positions, and latest AI proposal.*
+  - `class ServiceBenchmarkStorePort(Protocol)`: Typed store port for BacktestService and BenchmarkQueryService.
+    - `async list_backtest_runs() -> dict[str, object]`
+    - `async get_backtest_run_details() -> Optional[dict[str, object]]`
+    - `get_runtime_model_registry_bundle() -> dict[str, object]` - *Return runtime candidate model registry callables and constants.*
+    - `list_candidate_models_and_router_matrix(settings: Mapping[str, object]) -> tuple[list[str], dict[str, list[str]]]`
+    - `get_tier_models(tier: str, settings: Mapping[str, object]) -> list[str]`
+    - `async list_benchmark_runs() -> dict[str, object]`
+    - `async get_benchmark_run_detail_rows() -> Optional[dict[str, object]]`
+    - `async compare_benchmark_task() -> dict[str, object]`
+    - `async get_benchmark_quadrant() -> dict[str, object]`
+    - `async get_benchmark_leaderboard() -> dict[str, object]`
+
+#### `service_operator_store_port.py` - *Typed Domain Persistence & Runtime Ports for Operator, Config, Webhook, Session,*
+- **Path**: [`src/monika/domain/ports/service_operator_store_port.py`](src/monika/domain/ports/service_operator_store_port.py)
+- **Classes**:
+  - `class ServiceOperatorStorePort(Protocol)`: Typed store & runtime port for RiskControl, ConfigManagement, Webhook, Session, Topic, and Onboarding.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context using an optional explicit opener.*
+    - `open_write_tx() -> AsyncContextManager[object]` - *Open a write-locked async transaction context.*
+    - `get_tx_factory() -> object` - *Return the underlying async transaction factory callable.*
+    - `stream_db_dependency() -> AsyncGenerator[object, None]` - *Yield a managed DB transaction for FastAPI dependency injection.*
+    - `async init_storage() -> None`
+    - `async close_storage() -> None`
+    - `get_storage_models() -> object`
+    - `get_storage_backend() -> object`
+    - `get_pty_manager() -> object`
+    - `run_storage_repair_ledger() -> None`
+    - `async test_database_connectivity(db_url: str) -> Optional[str]`
+    - `probe_broker_terminal_connection(account: str, password: str, server: str, ...) -> dict[str, object]`
+    - `detect_subscription_provider_flags(env: Optional[dict[str, str]]) -> dict[str, bool]`
+    - `configure_llm_rate_limiters(settings: Mapping[str, object]) -> None`
+    - `async ensure_runtime_sidecars(settings: Mapping[str, object]) -> None`
+    - `async run_mcp_stdio(settings: Mapping[str, object]) -> None`
+    - `get_mcp_dispatcher_factory() -> object`
+    - `async persist_kill_switch_activation() -> None`
+    - `async get_system_config_value(key: str) -> Optional[str]`
+    - `async set_system_config_value(key: str, value: str) -> None`
+    - `async log_activity() -> None`
+    - `invalidate_cost_tracker_cache() -> None`
+    - `async list_closed_paper_trade_pnl() -> list[tuple[Optional[float], Optional[float]]]`
+    - `async record_config_update_audit() -> None`
+    - `create_webhook_nonce_store(db_path: object) -> object`
+    - `async record_webhook_intel() -> None`
+    - `async create_webhook_trade_trigger() -> Optional[int]`
+    - `async list_conversation_sessions() -> list[dict[str, object]]`
+    - `async list_session_messages() -> list[dict[str, object]]`
+    - `async list_tui_active_sessions() -> list[dict[str, object]]`
+    - `async get_topic_binding_session_id(chat_id: int, topic_id: int) -> Optional[str]`
+    - `async create_or_update_topic_binding(chat_id: int, topic_id: int, topic_name: str, ...) -> str`
+    - `async delete_topic_binding(chat_id: int, topic_id: int) -> None`
+    - `async list_topic_bindings(chat_id: int) -> list[object]`
+  - `class ServiceCliStorePort(Protocol)`: Typed store & runtime port for CliRuntimeService.
+    - `async create_db_backup(settings: Mapping[str, object]) -> dict[str, object]`
+    - `async inject_tui_steer() -> None`
+    - `async list_cli_activity_logs() -> list[dict[str, object]]`
+    - `async list_tui_active_sessions_summary() -> list[dict[str, object]]`
+    - `async get_daemon_status_raw() -> dict[str, object]`
+    - `async fetch_tui_db_snapshot_data() -> dict[str, object]`
+    - `get_context_tracker_summary() -> Optional[dict[str, object]]`
+    - `async get_latest_benchmark_results() -> dict[str, object]`
+    - `async list_benchmark_runs() -> list[dict[str, object]]`
+    - `get_auth_provider() -> object`
+
+#### `service_trading_store_port.py` - *Typed Domain Persistence & Runtime Ports for TradingService, TelegramCommandService,*
+- **Path**: [`src/monika/domain/ports/service_trading_store_port.py`](src/monika/domain/ports/service_trading_store_port.py)
+- **Classes**:
+  - `class ServiceTradingStorePort(Protocol)`: Typed store port for TradingService and TelegramCommandService.
+    - `resolve_position_store(tx: object) -> PositionRepositoryPort`
+    - `resolve_activity_store(tx: object) -> ActivityLogRepositoryPort`
+    - `resolve_config_store(tx: object) -> SystemConfigRepositoryPort`
+    - `async get_latest_analysis_for_symbol(symbol: str) -> Optional[object]`
+    - `record_breakeven_order_logs() -> None`
+    - `async get_cost_report(settings: Mapping[str, object]) -> tuple[dict[str, object], dict[str, object]]`
+    - `async clear_budget_pause() -> None`
+    - `async get_audit_trail(ticket: Optional[int]) -> dict[str, object]`
+    - `async list_tearsheet_trades_since(since: datetime) -> list[object]`
+    - `get_broker_pending_orders() -> list[dict[str, object]]`
+    - `async find_position_for_partial_close(ticket: int) -> Optional[dict[str, object]]`
+    - `async reject_trade_proposal(analysis_id_str: str) -> None`
+    - `async record_system_activity() -> None`
+    - `get_runtime_model_registry() -> object`
+    - `async create_voice_analysis_record() -> object`
+    - `async export_user_chat(user_id: str, limit: int) -> list[dict[str, str]]`
+    - `async delete_recent_user_chat_messages(user_id: str) -> int`
+    - `get_session_wal_if_exists() -> Optional[object]`
+    - `async create_db_backup(settings: Mapping[str, object]) -> dict[str, object]`
+    - `async search_memory_reflections(query: str) -> list[object]`
+    - `async list_playbook_attributions() -> list[object]`
+    - `async get_ohlcv_and_smc_data(sym: str, tf: str) -> dict[str, object]`
+    - `async list_active_market_intel() -> list[object]`
+    - `async archive_market_intel(intel_id: int, user_id_str: str) -> str`
+    - `async get_vix_and_brief_snapshot() -> tuple[Optional[float], str]`
+    - `async list_upcoming_calendar_36h(currency: Optional[str]) -> list[object]`
+  - `class ServiceTelegramQueryStorePort(Protocol)`: Typed read-only store port for TelegramQueryService.
+    - `async get_status_db_snapshot() -> dict[str, object]`
+    - `async list_open_positions() -> list[object]`
+    - `async get_latest_brief() -> Optional[object]`
+    - `async get_latest_analysis(symbol: str) -> Optional[object]`
+    - `async list_recent_activity() -> list[object]`
+    - `async get_today_risk_state() -> Optional[object]`
+    - `async get_latest_analysis_time() -> Optional[datetime]`
+    - `async list_open_trailing_positions() -> list[dict[str, object]]`
+    - `async get_fedwatch_data() -> dict[str, object]`
+    - `async get_yields_data() -> dict[str, object]`
+    - `async get_fear_greed_data() -> dict[str, object]`
+    - `async list_cot_data(market_code: Optional[str]) -> list[dict[str, object]]`
+    - `async list_vix_recent() -> list[object]`
+    - `async get_credit_report() -> dict[str, object]`
+    - `async get_weekly_report_db_bundle() -> dict[str, object]`
 
 #### `unit_of_work.py` - *Domain Unit of Work Port.*
 - **Path**: [`src/monika/domain/ports/unit_of_work.py`](src/monika/domain/ports/unit_of_work.py)
@@ -4747,6 +5092,7 @@
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
   - `ensure_infra_ports_registered(settings: dict | None) -> None`: Wire domain ports for infrastructure/llm, providers, and mcp idempotently.
   - `register_canonical_ports_in_container(container: Any) -> None`: Wire all 8 strongly-typed Canonical Domain Ports into `ServiceContainer` (zero global singletons).
+  - `resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT]) -> _PortT`: Resolve a strictly-typed port from explicit DI or ServiceContainer, bootstrapping lazily if reset.
   - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently.
   - `register_interface_overrides_builder(builder: Callable[..., dict[str, Any]]) -> None`: Register presentation-layer interface overrides factory without creating upward imports.
   - `get_registered_interface_overrides() -> dict[str, Any]`: Build interface overrides if registered, defaulting cleanly to dry_run flag.
@@ -8941,38 +9287,38 @@
 #### `adversarial_outcome_tracker.py`
 - **Path**: [`src/monika/application/analytics/adversarial_outcome_tracker.py`](src/monika/application/analytics/adversarial_outcome_tracker.py)
 - **Top-Level Functions**:
-  - `async compute_adversarial_check_correlation(session: AsyncSession, days_back: int) -> dict`: Mengecek apakah verdict adversarial_check (approve/hard_block/recommend_block)
+  - `async compute_adversarial_check_correlation(session: object, days_back: int) -> dict[str, Any]`: Check whether adversarial_check verdicts correlate with closed paper trade outcomes.
 
 #### `agent_performance_monitor.py` - *Agent Performance Monitor - tracks accuracy metrics per agent type.*
 - **Path**: [`src/monika/application/analytics/agent_performance_monitor.py`](src/monika/application/analytics/agent_performance_monitor.py)
 - **Top-Level Functions**:
-  - `async compute_agent_accuracy_report(session: AsyncSession, days_back: int, horizon_start_h: int, ...) -> dict`: Compute accuracy metrics for each agent stage.
-  - `async compute_dynamic_escalation_threshold(session: AsyncSession, base_limit: int) -> int`: Compute dynamic Opus escalation budget/limit.
-  - `async compute_agent_accuracy_report_multi_horizon(session: AsyncSession, days_back: int) -> dict`: Menggabungkan akurasi horizon pendek (4-8h, sinyal taktis) dan horizon panjang
-  - `async get_currency_confidence_ceiling(session: AsyncSession, days_back: int) -> dict`: Establish hard boundaries on confidence based on historical win rates.
+  - `async compute_agent_accuracy_report(session: object, days_back: int, horizon_start_h: int, ...) -> dict[str, Any]`: Compute accuracy metrics for Stage 1 currency bias forecasts.
+  - `async compute_dynamic_escalation_threshold(session: object, base_limit: int) -> int`: Compute dynamic escalation budget based on VIX regime and recent accuracy.
+  - `async compute_agent_accuracy_report_multi_horizon(session: object, days_back: int) -> dict[str, Any]`
+  - `async get_currency_confidence_ceiling(session: object, days_back: int) -> dict[str, float]`
 
 #### `analysis_tracker.py` - *Analysis Quality Tracker.*
 - **Path**: [`src/monika/application/analytics/analysis_tracker.py`](src/monika/application/analytics/analysis_tracker.py)
 - **Top-Level Functions**:
-  - `async compute_analysis_quality_report(session: AsyncSession, days_back: int) -> dict`: Hitung laporan kualitas analisis: profil win rate berdasarkan parameter konfluensi.
-  - `async get_adaptive_threshold_hints(session: AsyncSession) -> dict`: Usulkan penyesuaian threshold konfluensi dinamis per aset berdasarkan performa terkini.
-  - `async get_per_asset_bias_report(session: AsyncSession, days_back: int) -> dict`: Deteksi bias terarah sistematis per aset.
-  - `async analyze_debate_impact(session: AsyncSession, days_back: int) -> dict`: (Phase 3): Analyzes the impact of the multi-agent debate stage.
-  - `async compute_factor_effectiveness(session: AsyncSession, days_back: int) -> dict`: Analisa efektivitas faktor konfluensi dari confluence_factors_json.
-  - `async get_confluence_calibration_status(session: AsyncSession) -> dict`: Cek kalibrasi threshold konfluensi (misal 7/20) berdasarkan tingkat keberhasilan skor secara riil.
-  - `async get_direction_accuracy_report(session: AsyncSession, days_back: int) -> dict`: Menghitung akurasi prediksi arah market (ground truth), terlepas dari hit SL/TP.
-  - `async detect_score_inflation(session: AsyncSession, days_back: int) -> dict`: Deteksi apakah model secara sistematis meningkatkan/menurunkan
-  - `async compute_factor_weights_recommendation(session: AsyncSession, min_trades: int) -> dict`: Berdasarkan historical paper trade data, hitung:
-  - `async compute_dynamic_factor_weights(session: AsyncSession) -> str`: Returns a dynamically generated prompt note overriding factor weights based on live win rates.
-  - `async compute_model_source_performance(session: AsyncSession, days_back: int) -> dict`: Kelompokkan trade paper yang closed berdasarkan decision_source
-  - `async compute_and_persist_factor_point_overrides(session: AsyncSession, min_trades: int) -> dict`: Ubah rekomendasi kualitatif (STRONG/WEAK/NEGATIVE) menjadi delta poin numerik
+  - `async compute_analysis_quality_report(session: object, days_back: int) -> dict[str, Any]`: Hitung laporan kualitas analisis: profil win rate berdasarkan parameter konfluensi.
+  - `async get_adaptive_threshold_hints(session: object) -> dict[str, Any]`: Usulkan penyesuaian threshold konfluensi dinamis per aset berdasarkan performa terkini.
+  - `async get_per_asset_bias_report(session: object, days_back: int) -> dict[str, Any]`: Deteksi bias terarah sistematis per aset.
+  - `async analyze_debate_impact(session: object, days_back: int) -> dict[str, Any]`: (Phase 3): Analyzes the impact of the multi-agent debate stage.
+  - `async compute_factor_effectiveness(session: object, days_back: int) -> dict[str, Any]`: Analisa efektivitas faktor konfluensi dari confluence_factors_json.
+  - `async get_confluence_calibration_status(session: object) -> dict[str, Any]`: Cek kalibrasi threshold konfluensi berdasarkan tingkat keberhasilan skor secara riil.
+  - `async get_direction_accuracy_report(session: object, days_back: int) -> dict[str, Any]`: Menghitung akurasi prediksi arah market (ground truth), terlepas dari hit SL/TP.
+  - `async detect_score_inflation(session: object, days_back: int) -> dict[str, Any]`: Deteksi apakah model secara sistematis meningkatkan/menurunkan confluence score (score drift).
+  - `async compute_factor_weights_recommendation(session: object, min_trades: int) -> dict[str, Any]`: Compute factor weight adjustment recommendations from historical closed paper trades.
+  - `async compute_dynamic_factor_weights(session: object) -> str`: Returns a dynamically generated prompt note overriding factor weights based on live win rates.
+  - `async compute_model_source_performance(session: object, days_back: int) -> dict[str, Any]`: Group closed paper trades by decision_source to evaluate fallback vs primary model quality.
+  - `async compute_and_persist_factor_point_overrides(session: object, min_trades: int) -> dict[str, Any]`: Convert qualitative factor recommendations into numeric point deltas persisted in SystemConfig.
 
 #### `cds_outcome_tracker.py` - *CDS-Outcome Correlation Tracker*
 - **Path**: [`src/monika/application/analytics/cds_outcome_tracker.py`](src/monika/application/analytics/cds_outcome_tracker.py)
 - **Top-Level Functions**:
   - `is_cds_trade_win(trade: object) -> bool`: Canonical win definition shared between CDS tracker and calibrator.
-  - `async compute_cds_outcome_correlation(session: AsyncSession, days_back: int, as_of: Optional[datetime]) -> dict`: Analyze whether high CDS at analysis time correlates with poor trade outcomes.
-  - `async auto_calibrate_cds_threshold(session: AsyncSession, current_threshold: float, min_trades: int, ...) -> tuple[float, str]`: Auto-calibrate CDS threshold based on empirical outcome correlation.
+  - `async compute_cds_outcome_correlation(session: object, days_back: int, as_of: Optional[datetime]) -> dict[str, Any]`: Analyze whether high CDS at analysis time correlates with poor trade outcomes.
+  - `async auto_calibrate_cds_threshold(session: object, current_threshold: float, min_trades: int, ...) -> tuple[float, str]`: Auto-calibrate CDS threshold based on empirical outcome correlation.
 
 #### `chart_generator.py` - *Generator Grafik Candlestick Headless (PNG) menggunakan mplfinance.*
 - **Path**: [`src/monika/application/analytics/chart_generator.py`](src/monika/application/analytics/chart_generator.py)
@@ -8987,89 +9333,89 @@
 #### `edge_tracker.py` - *Edge Tracker — Statistical significance testing untuk memantau apakah sistem*
 - **Path**: [`src/monika/application/analytics/edge_tracker.py`](src/monika/application/analytics/edge_tracker.py)
 - **Top-Level Functions**:
-  - `async compute_edge_status(session: AsyncSession) -> dict`: Compute apakah sistem memiliki statistical edge.
+  - `async compute_edge_status(session: object) -> dict[str, Any]`: Compute statistical edge status ('positive_edge', 'uncertain', 'no_edge', 'insufficient_data').
 
 #### `news_classification_tracker.py`
 - **Path**: [`src/monika/application/analytics/news_classification_tracker.py`](src/monika/application/analytics/news_classification_tracker.py)
 - **Top-Level Functions**:
-  - `async snapshot_classification_for_tracking(session: AsyncSession, news_item: NewsItem) -> None`
-  - `async resolve_pending_news_outcomes(session: AsyncSession, min_age_hours: float) -> int`
-  - `async compute_and_apply_tier_calibration(session: AsyncSession, days_back: int) -> dict`: Memperluas auto-correction news classification ke tier HIGH dan MEDIUM, bukan hanya
-  - `async compute_news_classification_calibration(session: AsyncSession, days_back: int) -> dict`: Alias resmi — ini nama fungsi yang benar-benar dipanggil oleh
+  - `async snapshot_classification_for_tracking(session: object, news_item: Any) -> None`
+  - `async resolve_pending_news_outcomes(session: object, min_age_hours: float) -> int`
+  - `async compute_and_apply_tier_calibration(session: object, days_back: int) -> dict[str, Any]`
+  - `async compute_news_classification_calibration(session: object, days_back: int) -> dict[str, Any]`
 
 #### `paper_suspension.py` - *Symbol Suspension & Streak Policy Engine for Paper Trading.*
 - **Path**: [`src/monika/application/analytics/paper_suspension.py`](src/monika/application/analytics/paper_suspension.py)
 - **Top-Level Functions**:
-  - `async get_suspended_symbols(session: AsyncSession) -> list[str]`: Return list of symbols currently suspended due to poor performance (fail-closed on corruption).
-  - `async check_and_suspend_poor_performers(session: AsyncSession, settings: dict) -> list[str]`: Auto-suspend symbols with consecutive losses.
-  - `async suspend_symbol(session: AsyncSession, symbol: str, duration_hours: float, ...) -> dict`: Suspend trading untuk simbol (dan optional strategy_id) dengan durasi waktu.
-  - `async unsuspend_symbol(session: AsyncSession, symbol: str) -> bool`: Buka suspensi untuk simbol tertentu.
-  - `async unsuspend_all(session: AsyncSession) -> list[str]`: Buka suspensi untuk semua simbol.
-  - `async get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`: Mengambil status streak loss dan suspensi untuk simbol tertentu.
-  - `async check_recent_streak(session: AsyncSession, lookback: int) -> dict`: Deteksi losing streak mendadak (misal: 5 kerugian beruntun memicu alarm).
+  - `async get_suspended_symbols(session: object) -> list[str]`: Return list of symbols currently suspended due to poor performance (fail-closed on corruption).
+  - `async check_and_suspend_poor_performers(session: object, settings: dict[str, Any]) -> list[str]`: Auto-suspend symbols with consecutive losses respecting streak_loss_policy.
+  - `async suspend_symbol(session: object, symbol: str, duration_hours: float, ...) -> dict[str, Any]`: Suspend trading for a symbol (and optional strategy_id) for `duration_hours`.
+  - `async unsuspend_symbol(session: object, symbol: str) -> bool`: Unsuspend trading for a specific symbol.
+  - `async unsuspend_all(session: object) -> list[str]`: Unsuspend all symbols.
+  - `async get_streak_status(session: object, symbol: str, settings: Optional[dict[str, Any]], ...) -> dict[str, Any]`: Return consecutive loss streak and suspension state for `symbol`.
+  - `async check_recent_streak(session: object, lookback: int) -> dict[str, Any]`: Detect sudden losing streaks across recent closed paper trades.
 
 #### `paper_tracker.py` - *Paper Tracker — Melacak estimasi PnL (profit and loss) untuk mode dry_run.*
 - **Path**: [`src/monika/application/analytics/paper_tracker.py`](src/monika/application/analytics/paper_tracker.py)
 - **Classes**:
   - `class PaperTracker`: Memantau posisi paper trade terbuka & melikuidasi saat menyentuh SL/TP.
     - `__init__(settings: dict | None)`
-    - `async update_paper_trade_sl(session: AsyncSession, analysis_id: int, new_sl: float) -> None` - *Update the *current* stop loss for an open paper trade (used by TrailingStopManager).*
-    - `async open_paper_trade(session: AsyncSession, analysis: AssetAnalysis, risk_pct: float) -> None` - *Open a paper trade respecting the entry condition type.*
-    - `async check_and_close_trades(session: AsyncSession) -> list[dict]` - *Check and close paper trades using adaptive TF and strategy exit modes.*
-    - `async get_suspended_symbols(session: AsyncSession) -> list[str]` - *Return list of symbols currently suspended due to poor performance*
-    - `async check_and_suspend_poor_performers(session: AsyncSession, settings: dict) -> list[str]` - *Auto-suspend symbols with consecutive losses.*
-    - `async suspend_symbol(session: AsyncSession, symbol: str, duration_hours: float, ...) -> dict` - *Suspend trading untuk simbol tertentu secara manual dengan durasi waktu.*
-    - `async unsuspend_symbol(session: AsyncSession, symbol: str) -> bool` - *Unsuspend trading for a symbol*
-    - `async unsuspend_all(session: AsyncSession) -> list[str]` - *Unsuspend all symbols*
-    - `async get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict]) -> dict` - *Mengambil status streak loss dan suspensi untuk simbol tertentu.*
-    - `async get_statistics(session: AsyncSession, days_back: int | None, symbol: str | None, ...) -> dict` - *Hitung win rate dan statistik performa komprehensif.*
-    - `async check_and_alert_winrate(session: AsyncSession, settings: dict, min_trades: int) -> None` - *Kirim alert jika win rate jatuh di bawah batas minimum (breakeven).*
-    - `async should_regenerate_performance_notes(session: AsyncSession) -> tuple[bool, str]` - *Returns (should_regenerate: bool, reason: str).*
-    - `async check_recent_streak(session: AsyncSession, lookback: int) -> dict` - *Deteksi losing streak mendadak.*
-    - `async simulate_equity_curve(session: AsyncSession, starting_equity: float, as_of: datetime | None) -> dict` - *Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth.*
+    - `async update_paper_trade_sl(session: object, analysis_id: int, new_sl: float) -> None` - *Update the *current* stop loss for an open paper trade (used by TrailingStopManager).*
+    - `async open_paper_trade(session: object, analysis: Any, risk_pct: float) -> None` - *Open a paper trade respecting the entry condition type.*
+    - `async check_and_close_trades(session: object) -> list[dict]` - *Check and close paper trades using adaptive TF and strategy exit modes.*
+    - `async get_suspended_symbols(session: object) -> list[str]` - *Return list of symbols currently suspended due to poor performance*
+    - `async check_and_suspend_poor_performers(session: object, settings: dict) -> list[str]` - *Auto-suspend symbols with consecutive losses.*
+    - `async suspend_symbol(session: object, symbol: str, duration_hours: float, ...) -> dict` - *Suspend trading untuk simbol tertentu secara manual dengan durasi waktu.*
+    - `async unsuspend_symbol(session: object, symbol: str) -> bool` - *Unsuspend trading for a symbol*
+    - `async unsuspend_all(session: object) -> list[str]` - *Unsuspend all symbols*
+    - `async get_streak_status(session: object, symbol: str, settings: Optional[dict]) -> dict` - *Mengambil status streak loss dan suspensi untuk simbol tertentu.*
+    - `async get_statistics(session: object, days_back: int | None, symbol: str | None, ...) -> dict` - *Hitung win rate dan statistik performa komprehensif.*
+    - `async check_and_alert_winrate(session: object, settings: dict, min_trades: int) -> None` - *Kirim alert jika win rate jatuh di bawah batas minimum (breakeven).*
+    - `async should_regenerate_performance_notes(session: object) -> tuple[bool, str]` - *Returns (should_regenerate: bool, reason: str).*
+    - `async check_recent_streak(session: object, lookback: int) -> dict` - *Deteksi losing streak mendadak.*
+    - `async simulate_equity_curve(session: object, starting_equity: float, as_of: datetime | None) -> dict` - *Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth.*
 
 #### `performance_reviewer.py` - *Performance Reviewer — Peninjau performa trading mingguan.*
 - **Path**: [`src/monika/application/analytics/performance_reviewer.py`](src/monika/application/analytics/performance_reviewer.py)
 - **Top-Level Functions**:
-  - `async generate_fundamental_performance_review(session: AsyncSession) -> str | None`: Analisa akurasi Stage 1 Fundamental Bias dan hasilkan evaluasi.
-  - `async generate_weekly_review(session: AsyncSession, settings: dict) -> str | None`: Analisa riwayat paper trade 30 hari terakhir.
-  - `async analyze_failure_patterns(session: AsyncSession, records) -> list[str]`: Identify specific, actionable failure patterns.
-  - `async should_regenerate_fundamental_notes(session: AsyncSession) -> tuple[bool, str]`
-  - `async evaluate_candidate_lessons(session: AsyncSession, settings: dict | None) -> dict`: Evaluates CandidateLesson records in shadow mode against out-of-sample holdout trades.
+  - `async generate_fundamental_performance_review(session: object) -> str | None`: Analisa akurasi Stage 1 Fundamental Bias dan hasilkan evaluasi.
+  - `async generate_weekly_review(session: object, settings: dict) -> str | None`: Analisa riwayat paper trade 30 hari terakhir.
+  - `async analyze_failure_patterns(session: object, records) -> list[str]`: Identify specific, actionable failure patterns.
+  - `async should_regenerate_fundamental_notes(session: object) -> tuple[bool, str]`
+  - `async evaluate_candidate_lessons(session: object, settings: dict | None) -> dict`: Evaluates CandidateLesson records in shadow mode against out-of-sample holdout trades.
 
 #### `specialist_tracker.py`
 - **Path**: [`src/monika/application/analytics/specialist_tracker.py`](src/monika/application/analytics/specialist_tracker.py)
 - **Top-Level Functions**:
-  - `async compute_specialist_reliability(session: AsyncSession, days_back: int) -> dict`
-  - `async check_specialist_model_quality(session: AsyncSession, settings: dict) -> dict`: Rekomendasi human-in-the-loop (bukan auto-switch) untuk upgrade model specialist
+  - `async compute_specialist_reliability(session: object, days_back: int) -> dict[str, Any]`
+  - `async check_specialist_model_quality(session: object, settings: dict[str, Any]) -> dict[str, Any]`: Human-in-the-loop recommendation to upgrade specialist models with persistently low accuracy.
 
 #### `strategy_edge_tracker.py`
 - **Path**: [`src/monika/application/analytics/strategy_edge_tracker.py`](src/monika/application/analytics/strategy_edge_tracker.py)
 - **Top-Level Functions**:
-  - `async compute_strategy_pair_stats(session, settings: dict) -> dict`: Per (strategy_id, symbol): trades, win_rate, profit_factor, expectancy_R.
-  - `async apply_disable_flags(session, settings: dict) -> list[str]`: Writes SystemConfig 'strategy_disabled_{strategy_id}_{symbol}'='true' for underperformers.
+  - `async compute_strategy_pair_stats(session: object, settings: dict[str, Any]) -> dict[str, dict[str, Any]]`: Per (strategy_id, symbol): trades, win_rate, profit_factor, expectancy_R.
+  - `async apply_disable_flags(session: object, settings: dict[str, Any]) -> list[str]`: Writes SystemConfig 'strategy_disabled_{strategy_id}_{symbol}'='true' for underperformers.
 
 #### `token_auditor.py` - *Token Auditor Service — Layanan audit analitik konsumsi token AI multi-dimensi.*
 - **Path**: [`src/monika/application/analytics/token_auditor.py`](src/monika/application/analytics/token_auditor.py)
 - **Classes**:
   - `class TokenAuditor`: Layanan audit komprehensif untuk melacak dan menganalisis konsumsi token AI.
-    - `async get_summary(hours: int) -> dict[str, Any]` - *Mengembalikan ringkasan global konsumsi token dan estimasi biaya.*
-    - `async get_role_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian konsumsi token yang dikelompokkan per task role.*
-    - `async get_subsystem_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian konsumsi token per kategori subsistem.*
-    - `async get_symbol_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian konsumsi token per instrumen aset / simbol.*
-    - `async get_provider_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian utilisasi per provider & model AI.*
-    - `async get_recent_logs(limit: int) -> list[dict[str, Any]]` - *Mengambil record log token terbaru dengan metadata lengkap.*
-    - `async get_stage_and_slot_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian konsumsi token yang dikelompokkan per stage subsistem dan slot model (primary vs fallback).*
-    - `async get_cache_performance_audit(hours: int) -> dict[str, Any]` - *Audit komprehensif performa cache prompt (rasio hit cache per model dan global).*
-    - `async get_cycle_cost_breakdown(cycle_id: str | None, hours: int) -> dict[str, Any]` - *PR-21: Return hierarchical cost accumulation per cycle, per model, and per role.*
+    - `async get_summary(hours: int) -> dict[str, Any]`
+    - `async get_role_breakdown(hours: int) -> list[dict[str, Any]]`
+    - `async get_subsystem_breakdown(hours: int) -> list[dict[str, Any]]`
+    - `async get_symbol_breakdown(hours: int) -> list[dict[str, Any]]`
+    - `async get_provider_breakdown(hours: int) -> list[dict[str, Any]]`
+    - `async get_recent_logs(limit: int) -> list[dict[str, Any]]`
+    - `async get_stage_and_slot_breakdown(hours: int) -> list[dict[str, Any]]`
+    - `async get_cache_performance_audit(hours: int) -> dict[str, Any]`
+    - `async get_cycle_cost_breakdown(cycle_id: Optional[str], hours: int) -> dict[str, Any]`
 
 #### `trade_autopsy.py`
 - **Path**: [`src/monika/application/analytics/trade_autopsy.py`](src/monika/application/analytics/trade_autopsy.py)
 - **Classes**:
   - `class BehavioralDiagnosis`
 - **Top-Level Functions**:
-  - `async run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> dict`: Analyze why a trade succeeded or failed.
-  - `async summarize_recent_patterns(session: AsyncSession, hours_back: int) -> dict`: Summarize recent failure patterns from trade autopsy records.
+  - `async run_trade_autopsy(session: object, trade: Any) -> dict[str, Any]`: Analyze why a trade succeeded or failed and persist bounded autopsy patterns.
+  - `async summarize_recent_patterns(session: object, hours_back: int) -> dict[str, Any]`: Summarize recent failure patterns from trade autopsy records.
   - `calculate_disposition_effect(trades: list[Any]) -> tuple[float, str]`: Calculate ratio of average holding duration: losing trades vs winning trades.
   - `calculate_overtrading_drag(trades: list[Any], initial_equity: float) -> tuple[float, str]`: Compare daily % equity PnL on high-activity days (>= 75th percentile) vs calm days.
   - `calculate_price_anchoring(trades: list[Any]) -> tuple[float, str]`: Measure clustering around round psychological price levels using InstrumentIdentity pip_size.
@@ -9744,8 +10090,10 @@
 - **Path**: [`src/monika/application/execution/execution_service.py`](src/monika/application/execution/execution_service.py)
 - **Classes**:
   - `class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchronizerMixin, EmergencyManagerMixin)`: Mengorkestrasi seluruh jalur dari analisis AI hingga eksekusi MT5.
-    - `__init__(settings: dict, mt5_client: Optional[MT5Client], dry_run: bool, ...)` - *Args:*
+    - `__init__(settings: dict, mt5_client: Optional[Any], dry_run: bool, ...)` - *Args:*
     - `async aclose() -> None` - *Gracefully release broker adapter, rate throttler, and in-flight execution resources.*
+- **Top-Level Functions**:
+  - `RateThrottler(settings: Optional[dict]) -> OrderRateThrottlerPort`: Resolve a configured OrderRateThrottlerPort through BrokerGatewayPort.
 
 #### `health_check.py`
 - **Path**: [`src/monika/application/execution/health_check.py`](src/monika/application/execution/health_check.py)
@@ -9773,11 +10121,16 @@
   - `class EmergencyManagerMixin(_ExecutionServiceMixinBase)`: Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal.
     - `get_ticket_lock(ticket: int) -> asyncio.Lock` - *Get or create canonical per-ticket mutex lock to synchronize order actions.*
     - `async close_position_by_ticket(ticket: int, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi spesifik berdasarkan tiket MT5 (penuh atau sebagian).*
-    - `async close_paper_position(session: AsyncSession, db_pos: Position, requested_by: str, ...) -> dict` - *Public entrypoint to synthetically close a paper position.*
+    - `async close_paper_position(session: object, db_pos: PositionRecordView, requested_by: str, ...) -> dict` - *Public entrypoint to synthetically close a paper position.*
     - `async trigger_circuit_breaker(reason: str, cooldown_seconds: int) -> dict` - *Mengaktifkan karantina trading otomatis saat circuit breaker (mis. FlashCrash) terpicu.*
     - `async kill_switch(reason: str) -> dict` - *DARURAT: Tutup SEMUA posisi terbuka segera (baik MT5 live maupun DB paper/synthetic).*
-    - `async resume_trading(session: Optional[AsyncSession], requested_by: str) -> dict` - *Universal resume handler:*
+    - `async resume_trading(session: Optional[object], requested_by: str) -> dict` - *Universal resume handler:*
     - `async close_positions_batch(filter_type: str, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi secara batch dengan filter ('all', 'profit_only', 'loss_only')*
+- **Top-Level Functions**:
+  - `get_session() -> Any`: Open an async persistence transaction via ExecutionOrderStorePort.
+  - `transactional_advisory_lock(session: object, lock_key: str) -> Any`: Acquire a named transactional advisory lock via ExecutionOrderStorePort.
+  - `async safe_commit(session: object, label: str) -> None`: Commit transaction via ExecutionOrderStorePort with label semantics.
+  - `AgentNotifier() -> NotificationPort`: Resolve NotificationPort via ServiceContainer (preserves test patch seam).
 
 #### `fortress_pipeline.py` - *Unified Mechanical Fortress admission pipeline helpers.*
 - **Path**: [`src/monika/application/execution/service/fortress_pipeline.py`](src/monika/application/execution/service/fortress_pipeline.py)
@@ -9791,9 +10144,9 @@
 #### `multi_account_adapter.py` - *Multi-Account Composite Broker Adapter & Trade Copier (Async).*
 - **Path**: [`src/monika/application/execution/service/multi_account_adapter.py`](src/monika/application/execution/service/multi_account_adapter.py)
 - **Classes**:
-  - `class MultiAccountBrokerAdapter(BrokerAdapter)`: Composite broker adapter implementing 1-to-N multi-account trade replication.
-    - `__init__(master_adapter: Optional[BrokerAdapter], slaves: Optional[Dict[str, BrokerAdapter]], min_lot: float, ...)`
-    - `add_slave(account_id: str, adapter: BrokerAdapter) -> None` - *Register a new slave copier account adapter.*
+  - `class MultiAccountBrokerAdapter`: Composite broker adapter implementing 1-to-N multi-account trade replication.
+    - `__init__(master_adapter: Optional[BrokerPort], slaves: Optional[Dict[str, BrokerPort]], min_lot: float, ...)`
+    - `add_slave(account_id: str, adapter: BrokerPort) -> None` - *Register a new slave copier account adapter.*
     - `remove_slave(account_id: str) -> None` - *Remove a slave copier account adapter.*
     - `async get_tick(symbol: str) -> dict` - *Fetch tick quote from the master account adapter.*
     - `async submit_order(order: Any) -> dict` - *Execute order on master account, then replicate proportionally across all slaves.*
@@ -9815,6 +10168,10 @@
     - `reset() -> None`
   - `class OrderExecutorMixin(ProposalOrderMixin, PreplannedOrderMixin, PairedOrderMixin, TrancheOrderMixin, AnalysisOrderMixin, _ExecutionServiceMixinBase)`: Mixin untuk alur eksekusi order (analisis tunggal, berpasangan, preplanned, tranche, proposal).
 - **Top-Level Functions**:
+  - `get_session() -> Any`: Open an async persistence transaction via ExecutionOrderStorePort.
+  - `transactional_advisory_lock(session: object, lock_key: str) -> Any`: Acquire a named transactional advisory lock via ExecutionOrderStorePort.
+  - `async safe_commit(session: object, label: str) -> None`: Commit transaction via ExecutionOrderStorePort with retry/label semantics.
+  - `AgentNotifier() -> NotificationPort`: Resolve NotificationPort via ServiceContainer (preserves test patch seam).
   - `is_analysis_executed(analysis_id: Any, is_paper: bool) -> bool`: Return True if analysis_id was executed in the matching mode (or recorded as a bare legacy int key).
   - `mark_analysis_executed(analysis_id: Any, is_paper: bool, ts: Optional[float]) -> None`: Record analysis_id execution timestamp scoped strictly to its execution mode.
 
@@ -9822,28 +10179,35 @@
 - **Path**: [`src/monika/application/execution/service/order_lifecycle_service.py`](src/monika/application/execution/service/order_lifecycle_service.py)
 - **Classes**:
   - `class OrderLifecycleService`: Orchestrates order state transitions, persistence, and event broadcasting.
-    - `async transition_order_state(session: AsyncSession, order: Order, new_status: Union[OrderStatus, str], ...) -> OrderEvent` - *Record order state transition in DB (Order + OrderEvent audit trail)*
+    - `async transition_order_state(session: object, order: Any, new_status: Union[OrderStatus, str], ...) -> Any` - *Record order state transition in DB (Order + OrderEvent audit trail)*
 
 #### `position_synchronizer.py`
 - **Path**: [`src/monika/application/execution/service/position_synchronizer.py`](src/monika/application/execution/service/position_synchronizer.py)
 - **Classes**:
   - `class PositionSynchronizerMixin(_ExecutionServiceMixinBase)`: Mixin untuk rekonsiliasi posisi MT5 dengan database lokal dan modifikasi SL/TP.
-    - `async sync_positions_from_mt5(session: Optional[AsyncSession]) -> dict` - *Sinkronisasi posisi dari MT5 ke DB lokal dengan dukungan partial close.*
+    - `async sync_positions_from_mt5(session: Optional[object]) -> dict` - *Sinkronisasi posisi dari MT5 ke DB lokal dengan dukungan partial close.*
     - `async sync_positions() -> dict` - *Sinkronisasi posisi terbuka antara MT5 dan DB lokal.*
     - `async modify_position_sl_tp(ticket: int, sl: Optional[float], tp: Optional[float], ...) -> dict` - *Modifikasi SL/TP pada posisi yang terbuka (dengan penjaga SL monotonik fail-closed).*
     - `async apply_immediate_breakeven(only_profit: bool, symbol: Optional[str], requested_by: str, ...) -> dict` - *Moves Stop Loss to entry price (Breakeven) on open positions.*
     - `async reconcile_inflight_orders() -> dict` - *Reconcile in-flight orders stuck in INTENT_COMMITTED or SUBMITTED state (C-4).*
+- **Top-Level Functions**:
+  - `get_session() -> Any`: Open an async persistence transaction via ExecutionOrderStorePort.
+  - `transactional_advisory_lock(session: object, lock_key: str) -> Any`: Acquire a named transactional advisory lock via ExecutionOrderStorePort.
+  - `async safe_commit(session: object, label: str) -> None`: Commit transaction via ExecutionOrderStorePort with label semantics.
+  - `AgentNotifier() -> NotificationPort`: Resolve NotificationPort via ServiceContainer (preserves test patch seam).
 
 #### `reconciliation.py` - *Broker and DB position reconciliation helpers.*
 - **Path**: [`src/monika/application/execution/service/reconciliation.py`](src/monika/application/execution/service/reconciliation.py)
 - **Classes**:
   - `class ReconciliationHelper`: Helper for restoring executed analysis IDs and reconciling positions.
-    - `async restore_executed_ids_from_db(session: Union[AsyncSession, UnitOfWorkPort], executed_ids_dict: Dict[Any, float], limit: int, ...) -> int` - *Populate the in-memory deduplication dictionary from recent DB records*
+    - `async restore_executed_ids_from_db(session: Union[object, UnitOfWorkPort], executed_ids_dict: Dict[Any, float], limit: int, ...) -> int` - *Populate the in-memory deduplication dictionary from recent DB records*
 
 #### `risk_evaluator.py`
 - **Path**: [`src/monika/application/execution/service/risk_evaluator.py`](src/monika/application/execution/service/risk_evaluator.py)
 - **Classes**:
   - `class RiskEvaluatorMixin(_ExecutionServiceMixinBase)`: Mixin untuk evaluasi risiko, perhitungan equity/margin, dan kuota open positions.
+- **Top-Level Functions**:
+  - `get_session() -> Any`: Open an async persistence transaction via ExecutionOrderStorePort.
 
 #### `self_healing_executor.py` - *File: execution/service/self_healing_executor.py*
 - **Path**: [`src/monika/application/execution/service/self_healing_executor.py`](src/monika/application/execution/service/self_healing_executor.py)
@@ -9862,6 +10226,8 @@
     - `async acquire_symbol_locks(session: Any, symbols: Sequence[str]) -> AsyncIterator[bool]` - *Acquire transactional advisory locks in canonical lexicographical order to prevent deadlocks.*
     - `async admit_broker_effect(effect_gate: Any, effect_fn: Callable[[], Coroutine[Any, Any, T]]) -> T`
     - `is_ambiguous_result(mt5_result: Any) -> bool`
+- **Top-Level Functions**:
+  - `transactional_advisory_lock(session: object, lock_key: str) -> Any`: Delegate transactional advisory locking through ExecutionOrderStorePort.
 
 ### Folder: `src/monika/application/execution/service/executors` <a id="folder-srcmonikaapplicationexecutionserviceexecutors"></a>
 
@@ -9872,7 +10238,7 @@
 - **Path**: [`src/monika/application/execution/service/executors/analysis_executor.py`](src/monika/application/execution/service/executors/analysis_executor.py)
 - **Classes**:
   - `class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _ExecutionServiceMixinBase)`: Mixin coordinating single AssetAnalysis execution lifecycle.
-    - `async execute_analysis(session: AsyncSession, analysis: AssetAnalysis, account_equity: Optional[float], ...) -> ExecutionResult` - *Memproses satu AssetAnalysis melalui pipeline eksekusi lengkap.*
+    - `async execute_analysis(session: object, analysis: Any, account_equity: Optional[float], ...) -> ExecutionResult` - *Memproses satu AssetAnalysis melalui pipeline eksekusi lengkap.*
     - `async execute_by_analysis_id(analysis_id: int, account_equity: Optional[float]) -> ExecutionResult` - *Muat AssetAnalysis berdasarkan ID dan jalankan eksekusi.*
 
 #### `analysis_preflight.py` - *Preflight validation pass for AssetAnalysis before entering execution mutex.*
@@ -9890,25 +10256,25 @@
 - **Path**: [`src/monika/application/execution/service/executors/paired_executor.py`](src/monika/application/execution/service/executors/paired_executor.py)
 - **Classes**:
   - `class PairedOrderMixin(_ExecutionServiceMixinBase)`: Mixin providing paired two-leg analysis and spread hedging execution.
-    - `async execute_paired_analyses(session: AsyncSession, primary: AssetAnalysis, hedge: AssetAnalysis, ...) -> dict` - *Execute a paired stat-arb trade. Both legs must fill or neither does.*
+    - `async execute_paired_analyses(session: object, primary: Any, hedge: Any, ...) -> dict` - *Execute a paired stat-arb trade. Both legs must fill or neither does.*
 
 #### `preplanned_executor.py` - *Sub-second deterministic conditional trigger order execution (<100ms path).*
 - **Path**: [`src/monika/application/execution/service/executors/preplanned_executor.py`](src/monika/application/execution/service/executors/preplanned_executor.py)
 - **Classes**:
   - `class PreplannedOrderMixin(_ExecutionServiceMixinBase)`: Mixin providing fast preplanned and conditional trigger order execution.
-    - `async execute_preplanned_order(session: AsyncSession, symbol: str, order_plan: dict, ...) -> ExecutionResult` - *Sub-second deterministic conditional trigger order execution (<100ms path).*
+    - `async execute_preplanned_order(session: object, symbol: str, order_plan: dict, ...) -> ExecutionResult` - *Sub-second deterministic conditional trigger order execution (<100ms path).*
 
 #### `proposal_executor.py` - *TradeProposal financial fortress executor mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/proposal_executor.py`](src/monika/application/execution/service/executors/proposal_executor.py)
 - **Classes**:
   - `class ProposalOrderMixin(_ExecutionServiceMixinBase)`: Mixin for executing immutable TradeProposal objects through Fortress gate.
-    - `async execute_proposal(session: AsyncSession, proposal: Any, account_equity: Optional[float], ...) -> ExecutionResult` - *PR-14: Financial Fortress entrypoint executing an immutable TradeProposal.*
+    - `async execute_proposal(session: object, proposal: Any, account_equity: Optional[float], ...) -> ExecutionResult` - *PR-14: Financial Fortress entrypoint executing an immutable TradeProposal.*
 
 #### `tranche_executor.py` - *Tranche Order Execution Mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/tranche_executor.py`](src/monika/application/execution/service/executors/tranche_executor.py)
 - **Classes**:
   - `class TrancheOrderMixin(_ExecutionServiceMixinBase)`: Mixin providing multi-target tranche order scaling.
-    - `async execute_tranche_order(session: AsyncSession, analysis: AssetAnalysis, tranche_ratios: Tuple[float, float], ...) -> Dict[str, Any]` - *Execute an AssetAnalysis as a multi-leg tranche order (SOTA scale-out):*
+    - `async execute_tranche_order(session: object, analysis: Any, tranche_ratios: Tuple[float, float], ...) -> Dict[str, Any]` - *Execute an AssetAnalysis as a multi-leg tranche order (SOTA scale-out):*
 
 ### Folder: `src/monika/application/governance` <a id="folder-srcmonikaapplicationgovernance"></a>
 
@@ -10911,7 +11277,7 @@
 #### `dashboard_analysis_service.py` - *Application facade for Analysis History, Decision Dossier, Debate Outcomes, MT5 Signals & Triggers.*
 - **Path**: [`src/monika/application/services/dashboard_analysis_service.py`](src/monika/application/services/dashboard_analysis_service.py)
 - **Classes**:
-  - `class DashboardAnalysisService`: Consolidates SQLAlchemy queries for Analysis, Dossier, Distribution, Debate, Signals, and Triggers.
+  - `class DashboardAnalysisService`: Consolidates queries for Analysis, Dossier, Distribution, Debate, Signals, and Triggers.
     - `async get_analysis() -> List[Dict[str, Any]]`
     - `async get_decision_dossier() -> Optional[Dict[str, Any]]`
     - `async get_decision_distribution() -> Dict[str, Any]`
@@ -10922,7 +11288,7 @@
 #### `dashboard_query_service.py` - *Application facade for System Health, Diagnostics, Overview, Activity, and Edge Metrics.*
 - **Path**: [`src/monika/application/services/dashboard_query_service.py`](src/monika/application/services/dashboard_query_service.py)
 - **Classes**:
-  - `class DashboardQueryService`: Encapsulates DB, telemetry, and MT5 health queries for Dashboard system & overview routes.
+  - `class DashboardQueryService`: Encapsulates telemetry, DB, and MT5 health queries for Dashboard system & overview routes.
     - `async record_activity() -> None`
     - `async get_health() -> Dict[str, Any]`
     - `async get_health_diagnostics() -> Dict[str, Any]`
@@ -10942,7 +11308,7 @@
 #### `dashboard_trading_service.py` - *Application facade for Dashboard Trading, Positions, Orders, Risk & Operator Actions.*
 - **Path**: [`src/monika/application/services/dashboard_trading_service.py`](src/monika/application/services/dashboard_trading_service.py)
 - **Classes**:
-  - `class DashboardTradingService`: Encapsulates DB, PositionRepository, TradingService, and RiskGate calls for Dashboard routes.
+  - `class DashboardTradingService`: Encapsulates TradingService, RiskGate, and position store calls for Dashboard routes.
     - `async get_positions() -> List[Dict[str, Any]]`
     - `async close_position() -> tuple[int, Dict[str, Any]]`
     - `async breakeven_position() -> tuple[int, Dict[str, Any]]`
@@ -10963,7 +11329,7 @@
 #### `intelligence_query_service.py` - *Application facade for Market Intelligence, Calendar, COT, News, Skills & Tearsheet.*
 - **Path**: [`src/monika/application/services/intelligence_query_service.py`](src/monika/application/services/intelligence_query_service.py)
 - **Classes**:
-  - `class IntelligenceQueryService`: Encapsulates all SQLAlchemy & infrastructure queries for /calendar, /news, /market, /skills, /tearsheet.
+  - `class IntelligenceQueryService`: Encapsulates queries for /calendar, /news, /market, /skills, /tearsheet via typed ports.
     - `async get_calendar_events() -> List[Dict[str, Any]]`
     - `async get_upcoming_events() -> List[Dict[str, Any]]`
     - `async get_cot_reports() -> List[Dict[str, Any]]`
@@ -11010,8 +11376,8 @@
   - `class EconomicEventDTO`
   - `class MarketIntelService`: Canonical Application Service orchestrating market telemetry and Alpha Factor flows.
     - `evaluate_alpha_factors(symbol: str, df: pd.DataFrame, regime: str, ...) -> VectorFactorResult` - *Evaluate quantitative alpha factor library on asset OHLCV bars using*
-    - `async get_recent_candles(session: AsyncSession, symbol: str, timeframe: str, ...) -> List[CandleDTO]` - *Fetch latest cached OHLCV candles from persistence store as detached DTOs.*
-    - `async get_upcoming_economic_events(session: AsyncSession, currencies: Optional[List[str]], impact_levels: Optional[List[str]], ...) -> List[EconomicEventDTO]` - *Fetch upcoming economic calendar news events as detached DTOs.*
+    - `async get_recent_candles(session: object, symbol: str, timeframe: str, ...) -> List[CandleDTO]` - *Fetch latest cached OHLCV candles from persistence store as detached DTOs.*
+    - `async get_upcoming_economic_events(session: object, currencies: Optional[List[str]], impact_levels: Optional[List[str]], ...) -> List[EconomicEventDTO]` - *Fetch upcoming economic calendar news events as detached DTOs.*
 
 #### `market_snapshot_service.py`
 - **Path**: [`src/monika/application/services/market_snapshot_service.py`](src/monika/application/services/market_snapshot_service.py)
@@ -11030,11 +11396,11 @@
 #### `market_structure_service.py` - *Market Structure Application Service.*
 - **Path**: [`src/monika/application/services/market_structure_service.py`](src/monika/application/services/market_structure_service.py)
 - **Classes**:
-  - `class MarketStructureService(DomainMarketStructureAnalyzer)`: Application Service that detects and persists market structure primitives.
-    - `__init__(session: Any, settings: Optional[dict])` - *Args:*
-    - `async analyze(symbol: str, timeframe: str, force: bool) -> dict[str, int]` - *Menjalankan analisis struktur pasar (Swing, S/R, Liq, FVG, OB, BOS).*
-    - `async analyze_all(symbols: list[str], timeframes: list[str]) -> dict[str, dict[str, int]]` - *Menjalankan analisis untuk kumpulan symbol dan timeframe.*
-    - `async get_structure_snapshot(symbol: str, timeframe: str, as_of: Optional[datetime]) -> dict` - *Snapshot ringkas struktur pasar (Swings, S/R, FVG, dll).*
+  - `class MarketStructureService`: Application Service that detects and persists market structure primitives
+    - `__init__(session: Optional[object], settings: Optional[dict[str, Any]]) -> None`
+    - `async analyze(symbol: str, timeframe: str, force: bool) -> dict[str, int]` - *Run market structure analysis (Swing, S/R, Liq, FVG, OB, BOS) and persist.*
+    - `async analyze_all(symbols: list[str], timeframes: list[str]) -> dict[str, dict[str, int]]` - *Run analysis across symbol/timeframe matrix with per-pair savepoint isolation (F6-CRIT-23).*
+    - `async get_structure_snapshot(symbol: str, timeframe: str, as_of: Optional[datetime]) -> dict[str, object]`
 
 #### `market_workspace_service.py` - *Application facade for Market Data, Technical Indicators, SMC, and Chart Workspace.*
 - **Path**: [`src/monika/application/services/market_workspace_service.py`](src/monika/application/services/market_workspace_service.py)
@@ -11053,7 +11419,7 @@
 #### `memory_query_service.py` - *Application facade for Memory Browsing (Reflections, Lessons, Playbooks, Search).*
 - **Path**: [`src/monika/application/services/memory_query_service.py`](src/monika/application/services/memory_query_service.py)
 - **Classes**:
-  - `class MemoryQueryService`: Consolidates SQLAlchemy memory queries and PlaybookLedger operations.
+  - `class MemoryQueryService`: Consolidates memory queries and PlaybookLedger operations via typed domain ports.
     - `async get_reflections() -> List[Dict[str, Any]]`
     - `async get_lessons() -> List[Dict[str, Any]]`
     - `async get_playbooks() -> List[Dict[str, Any]]`
@@ -11064,7 +11430,7 @@
 #### `observability_query_service.py` - *Application facade for Observability, Traces, Playbook Tree, Tokens, and MCP Runtime.*
 - **Path**: [`src/monika/application/services/observability_query_service.py`](src/monika/application/services/observability_query_service.py)
 - **Classes**:
-  - `class ObservabilityQueryService`: Encapsulates observability DB/infrastructure queries and MCP runtime singleton.
+  - `class ObservabilityQueryService`: Encapsulates observability queries and MCP runtime singleton via typed domain ports.
     - `get_mcp_dispatcher() -> Any`
     - `reset_mcp_dispatcher() -> None`
     - `get_context_tracker_summary() -> Dict[str, Any]`
@@ -11075,7 +11441,7 @@
 #### `onboarding_service.py` - *Application facade for DB lifecycle, onboarding wizard, startup recovery, and sidecars.*
 - **Path**: [`src/monika/application/services/onboarding_service.py`](src/monika/application/services/onboarding_service.py)
 - **Classes**:
-  - `class OnboardingService`: Encapsulates infrastructure DB lifecycle, MT5 probing, web/CLI setup, and sidecar startup.
+  - `class OnboardingService`: Encapsulates storage lifecycle, broker probing, web/CLI setup, and sidecar startup.
     - `get_session() -> Any`
     - `async get_db() -> AsyncGenerator[Any, None]`
     - `get_async_session_factory() -> Any`
@@ -11087,7 +11453,7 @@
     - `get_database_module() -> Any`
     - `async run_dashboard_startup_recovery() -> None` - *Non-blocking TurnJournal and RepairLedger recovery on API startup.*
     - `build_sqlite_url(db_file: Path) -> str`
-    - `async test_database_connectivity(db_url: str) -> Optional[str]` - *Verify async SQLAlchemy connectivity (`SELECT 1`). Returns None on success, else error text.*
+    - `async test_database_connectivity(db_url: str) -> Optional[str]` - *Verify async storage connectivity (`SELECT 1`). Returns None on success, else error text.*
     - `async run_alembic_upgrade(repo_root: Optional[Path]) -> tuple[bool, str]` - *Execute `python -m alembic upgrade head` asynchronously without blocking the event loop.*
     - `run_alembic_upgrade_sync(repo_root: Optional[Path]) -> tuple[bool, str]` - *Synchronous alembic upgrade helper for interactive CLI setup.*
     - `probe_mt5_connection(account: str, password: str, server: str, ...) -> Dict[str, Any]` - *Probe MT5 terminal connectivity and return structured diagnostics.*
@@ -11133,12 +11499,14 @@
 - **Path**: [`src/monika/application/services/portfolio_service.py`](src/monika/application/services/portfolio_service.py)
 - **Classes**:
   - `class PortfolioService`: Canonical Application Service managing portfolio state and metrics.
-    - `async get_open_positions(session: AsyncSession, symbol: Optional[str], is_paper: Optional[bool]) -> List[PositionEntity]` - *Fetch all currently open positions with optional symbol and paper filter.*
-    - `async get_closed_positions(session: AsyncSession, limit: int, symbol: Optional[str], ...) -> List[PositionEntity]` - *Fetch recently closed positions with pagination and filters.*
-    - `async get_portfolio_metrics(session: AsyncSession, is_paper: Optional[bool]) -> Dict[str, Any]` - *Calculate high-level portfolio performance metrics (Win Rate, Total PnL, Volume).*
-    - `async get_active_orders(session: AsyncSession, symbol: Optional[str], limit: int) -> List[OrderEntity]` - *Fetch pending or in-flight orders.*
-    - `async get_order_logs(session: AsyncSession, limit: int, action: Optional[str]) -> Sequence[Any]` - *Fetch latest raw broker order audit logs.*
-    - `async get_portfolio_exposure(session: AsyncSession, is_paper: Optional[bool]) -> Dict[str, Any]` - *Aggregate total exposure, gross lots, net lots, and by-symbol breakdown.*
+    - `async get_open_positions(session: object, symbol: Optional[str], is_paper: Optional[bool]) -> List[PositionEntity]` - *Fetch all currently open positions with optional symbol and paper filter.*
+    - `async get_closed_positions(session: object, limit: int, symbol: Optional[str], ...) -> List[PositionEntity]` - *Fetch recently closed positions with pagination and filters.*
+    - `async get_portfolio_metrics(session: object, is_paper: Optional[bool]) -> Dict[str, Any]` - *Calculate high-level portfolio performance metrics (Win Rate, Total PnL, Volume).*
+    - `async get_active_orders(session: object, symbol: Optional[str], limit: int) -> List[OrderEntity]` - *Fetch pending or in-flight orders.*
+    - `async get_order_logs(session: object, limit: int, action: Optional[str]) -> Sequence[Any]` - *Fetch latest raw broker order audit logs.*
+    - `async get_portfolio_exposure(session: object, is_paper: Optional[bool]) -> Dict[str, Any]` - *Aggregate total exposure, gross lots, net lots, and by-symbol breakdown.*
+- **Top-Level Functions**:
+  - `PositionRepository(session: Any) -> PositionRepositoryPort`
 
 #### `risk_control_service.py`
 - **Path**: [`src/monika/application/services/risk_control_service.py`](src/monika/application/services/risk_control_service.py)
@@ -11175,18 +11543,18 @@
 #### `technical_indicator_service.py` - *Technical Indicator Application Service.*
 - **Path**: [`src/monika/application/services/technical_indicator_service.py`](src/monika/application/services/technical_indicator_service.py)
 - **Classes**:
-  - `class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator)`: Application Service that computes and persists technical indicators from OHLCV data.
-    - `get_cached_indicator(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, Any]]` - *Retrieve most recent computed indicator from in-memory hot cache.*
-    - `get_cached_history(symbol: str, timeframe: str, indicator_name: str, ...) -> list[dict[str, Any]]` - *Retrieve recent historical computed indicators from in-memory hot cache.*
-    - `update_hot_cache(symbol: str, timeframe: str, clean_indicators: dict[datetime, list[dict[str, Any]]]) -> None` - *Update in-memory hot cache with newly computed indicators.*
-    - `trim_hot_cache(max_items: int) -> int` - *Trims in-memory indicator hot cache for CompactionRegistry.*
-    - `__init__(session: Any, settings: Optional[dict])` - *Args:*
-    - `async compute_and_save(symbol: str, timeframe: str) -> int` - *Menjalankan alur lengkap: load OHLCV -> hitung -> simpan.*
-    - `async compute_all_symbols(symbols: list[str], timeframes: list[str], force: bool) -> dict[str, int]` - *Menjalankan komputasi untuk semua aset dan timeframe.*
-    - `async compute_chart_workspace_payload(symbol: str, timeframe: str, count: int, ...) -> dict[str, Any]` - *Compute indicator workspace series, pivot points, and alignment summary.*
-    - `async compute_multi_tf_workspace_summary(symbol: str, workspace_config: Optional[dict[str, Any]], timeframes: tuple[str, ...]) -> dict[str, Any]` - *Compute multi-timeframe workspace alignment, merged declared figures, and confluence summary.*
-    - `async get_latest(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict]` - *Mengambil metrik indikator terbaru untuk suatu symbol/timeframe (Hot cache first).*
-    - `async get_snapshot(symbol: str, timeframe: str, series_depth: int, ...) -> dict` - *Mengambil semua nilai indikator pada timestamp terkini dengan konteks delta, arah,*
+  - `class TechnicalIndicatorService`: Application Service computing and persisting technical indicators via composition
+    - `get_cached_indicator(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, Any]]`
+    - `get_cached_history(symbol: str, timeframe: str, indicator_name: str, ...) -> list[dict[str, Any]]`
+    - `update_hot_cache(symbol: str, timeframe: str, clean_indicators: dict[datetime, list[dict[str, Any]]]) -> None`
+    - `trim_hot_cache(max_items: int) -> int`
+    - `__init__(session: Optional[object], settings: Optional[dict[str, Any]]) -> None`
+    - `async compute_and_save(symbol: str, timeframe: str) -> int`
+    - `async compute_all_symbols(symbols: list[str], timeframes: list[str], force: bool) -> dict[str, int]` - *Compute indicators across all symbol/timeframe pairs with per-pair savepoint isolation (F6-CRIT-23).*
+    - `async compute_chart_workspace_payload(symbol: str, timeframe: str, count: int, ...) -> dict[str, Any]`
+    - `async compute_multi_tf_workspace_summary(symbol: str, workspace_config: Optional[dict[str, Any]], timeframes: tuple[str, ...]) -> dict[str, Any]`
+    - `async get_latest(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, Any]]`
+    - `async get_snapshot(symbol: str, timeframe: str, series_depth: int, ...) -> dict[str, Any]`
 
 #### `telegram_command_service.py` - *Application facade for Telegram bot commands, callbacks, admin tools, and market charts.*
 - **Path**: [`src/monika/application/services/telegram_command_service.py`](src/monika/application/services/telegram_command_service.py)
@@ -11230,7 +11598,7 @@
 #### `telegram_query_service.py` - *Application query facade for Telegram bot formatters, telemetry slips, and voice providers.*
 - **Path**: [`src/monika/application/services/telegram_query_service.py`](src/monika/application/services/telegram_query_service.py)
 - **Classes**:
-  - `class TelegramQueryService`: Encapsulates read-only DB and infrastructure queries for Telegram formatters and voice.
+  - `class TelegramQueryService`: Encapsulates read-only DB and runtime queries for Telegram formatters and voice.
     - `resolve_voice_client_and_keys(settings: Dict[str, Any]) -> Dict[str, Any]`
     - `async get_stats_data() -> Tuple[Dict[str, Any], Any]`
     - `async get_status_data(execution_service: Any) -> Dict[str, Any]`
@@ -11269,21 +11637,25 @@
     - `__init__() -> None`
     - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str` - *Generate HMAC-SHA256 signature bound to full 7-tuple order parameters.*
     - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool` - *Verify validity, non-expiration, and full 7-tuple integrity of confirmation token.*
-    - `async preview_manual_order(session: AsyncSession, symbol: str, action: str, ...) -> OrderPreviewResult` - *Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and*
-    - `async submit_order(session: AsyncSession, symbol: str, action: str, ...) -> TradeExecutionResult` - *Execute an order after verifying pre-trade confirmation token, Decimal ROUND_DOWN*
-    - `async close_position(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool` - *Close (full or partial) open position and record realization in repository.*
-    - `async modify_position(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, sl: Optional[float], ...) -> bool` - *Modify stop loss and/or take profit of an open position with monotonic SL guard & tick rounding.*
-    - `async close_positions_batch(session: Union[AsyncSession, UnitOfWorkPort], tickets: Sequence[int], reason: str, ...) -> Dict[str, Any]` - *Close multiple positions selectively in a single batch request.*
-    - `async bulk_breakeven(session: Union[AsyncSession, UnitOfWorkPort], symbol: Optional[str], actor: str, ...) -> Dict[str, Any]` - *Move Stop Loss to Entry Price across open positions and synchronize with broker.*
-    - `async set_trailing_override(session: Union[AsyncSession, UnitOfWorkPort], ticket: int, override_data: Optional[Dict[str, Any]], ...) -> Optional[PositionEntity]` - *Set or reset dynamic/static trailing stop override per position ticket.*
-    - `async emergency_kill(session: Union[AsyncSession, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]` - *Activate global emergency kill switch and persist state to database.*
-    - `async pause_trading(session: Union[AsyncSession, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]` - *Pause system trading proposals and persist state.*
-    - `async resume_trading(session: Union[AsyncSession, UnitOfWorkPort], actor: str) -> Dict[str, Any]` - *Resume system trading operations and lift pause flags.*
+    - `async preview_manual_order(session: Any, symbol: str, action: str, ...) -> OrderPreviewResult` - *Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and*
+    - `async submit_order(session: Any, symbol: str, action: str, ...) -> TradeExecutionResult` - *Execute an order after verifying pre-trade confirmation token, Decimal ROUND_DOWN*
+    - `async close_position(session: Union[Any, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool` - *Close (full or partial) open position and record realization in repository.*
+    - `async modify_position(session: Union[Any, UnitOfWorkPort], ticket: int, sl: Optional[float], ...) -> bool` - *Modify stop loss and/or take profit of an open position with monotonic SL guard & tick rounding.*
+    - `async close_positions_batch(session: Union[Any, UnitOfWorkPort], tickets: Sequence[int], reason: str, ...) -> Dict[str, Any]` - *Close multiple positions selectively in a single batch request.*
+    - `async bulk_breakeven(session: Union[Any, UnitOfWorkPort], symbol: Optional[str], actor: str, ...) -> Dict[str, Any]` - *Move Stop Loss to Entry Price across open positions and synchronize with broker.*
+    - `async set_trailing_override(session: Union[Any, UnitOfWorkPort], ticket: int, override_data: Optional[Dict[str, Any]], ...) -> Optional[PositionEntity]` - *Set or reset dynamic/static trailing stop override per position ticket.*
+    - `async emergency_kill(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]` - *Activate global emergency kill switch and persist state to database.*
+    - `async pause_trading(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]` - *Pause system trading proposals and persist state.*
+    - `async resume_trading(session: Union[Any, UnitOfWorkPort], actor: str) -> Dict[str, Any]` - *Resume system trading operations and lift pause flags.*
+- **Top-Level Functions**:
+  - `PositionRepository(session: Any) -> PositionRepositoryPort`
+  - `ActivityLogRepository(session: Any) -> ActivityLogRepositoryPort`
+  - `SystemConfigRepository(session: Any) -> SystemConfigRepositoryPort`
 
 #### `vector_factor_service.py` - *Application orchestration service for VectorFactorEngine (hydrates catalog + async thread offloading).*
 - **Path**: [`src/monika/application/services/vector_factor_service.py`](src/monika/application/services/vector_factor_service.py)
 - **Classes**:
-  - `class VectorFactorService`: Application service coordinating AlphaCatalogLoader hydration and non-blocking evaluation.
+  - `class VectorFactorService`: Application service coordinating AlphaCatalogPort hydration and non-blocking evaluation.
     - `ensure_hydrated() -> VectorFactorEngine` - *Hydrate FactorRegistry from JSON catalog once and return the VectorFactorEngine singleton.*
     - `evaluate_sync(df: pd.DataFrame, symbol: str, regime: str, ...) -> VectorFactorResult` - *Synchronous evaluation entry point after catalog hydration.*
     - `async evaluate_async(df: pd.DataFrame, symbol: str, regime: str, ...) -> Optional[VectorFactorResult]` - *Run factor evaluation on a worker thread with timeout to keep the async event loop unblocked.*
@@ -11298,7 +11670,7 @@
     - `async handle_generic_event(payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]` - *Audit-log generic verified webhook payloads up to 16 KB.*
     - `register_with_router(router: Any) -> None` - *Register canonical signal handlers onto WebhookIngressRouter.*
 - **Top-Level Functions**:
-  - `create_webhook_nonce_store(db_path: Any) -> SqliteWebhookNonceStore`: Factory creating durable SQLite WAL nonce store via infrastructure.
+  - `create_webhook_nonce_store(db_path: Any) -> Any`: Factory creating durable SQLite WAL nonce store via ServiceOperatorStorePort.
 
 ### Folder: `src/monika/application/services/pattern_similarity` <a id="folder-srcmonikaapplicationservicespatternsimilarity"></a>
 
@@ -11542,6 +11914,7 @@
     - `__init__(heartbeat_manager: Optional[HeartbeatManager]) -> None`
     - `async probe_health() -> BrokerHealthSnapshot`
     - `check_watchdog_alive(stale_threshold_seconds: Optional[float]) -> tuple[bool, int]`
+    - `check_watchdog_alive_for_path(terminal_common_path: Optional[str]) -> tuple[bool, int]`
   - `class InfrastructureOrderIdempotencyAdapter(OrderIdempotencyPort)`: Concrete OrderIdempotencyPort wrapping IdempotencyGuard.
     - `__init__(guard: Optional[IdempotencyGuard]) -> None`
     - `generate_key() -> str`
@@ -11560,6 +11933,11 @@
     - `__init__() -> None`
     - `resolve_broker(settings: Mapping[str, object]) -> Optional[BrokerPort]`
     - `create_simulated_broker() -> BrokerPort`
+    - `create_named_broker(name: str) -> BrokerPort`
+    - `create_terminal_client(settings: Mapping[str, object]) -> object`
+    - `create_live_broker(client: object) -> BrokerPort`
+    - `create_rate_throttler(settings: Mapping[str, object]) -> OrderRateThrottlerPort`
+    - `is_live_terminal_broker(adapter: object) -> bool`
     - `clock() -> BrokerClockPort`
     - `health() -> BrokerHealthPort`
     - `idempotency() -> OrderIdempotencyPort`
@@ -11600,6 +11978,7 @@
     - `get_model_capabilities(model: str) -> ModelCapabilitySpec`
     - `list_candidate_models(settings: Optional[Mapping[str, object]]) -> list[str]`
     - `async generate_structured_with_repair(task_role: str, prompt: str) -> StructuredGenerationResult`
+    - `resolve_voice_client_and_keys(settings: Mapping[str, object]) -> dict[str, object]`
 
 #### `notification_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #4 (NotificationPort).*
 - **Path**: [`src/monika/infrastructure/adapters/notification_adapter.py`](src/monika/infrastructure/adapters/notification_adapter.py)
@@ -11613,6 +11992,8 @@
     - `async send_proposal(message: str) -> NotificationDeliveryResult`
     - `async send_cycle_summary(summary: Mapping[str, object]) -> NotificationDeliveryResult`
     - `async flush_outbox() -> int`
+    - `create_notifier() -> NotifierPort`
+    - `get_notifier_factory() -> object`
 
 #### `persistence_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #1 (Persistence & UnitOfWork).*
 - **Path**: [`src/monika/infrastructure/adapters/persistence_adapter.py`](src/monika/infrastructure/adapters/persistence_adapter.py)
@@ -13311,6 +13692,34 @@
     - `async get_paper_trade_by_analysis_id(analysis_id: int) -> Optional[Dict[str, Any]]`
     - `async log_prescreen_decision(symbol: str, decision: str, reason: str, ...) -> None`
 
+#### `analytics_query_repository.py` - *SQLAlchemy implementation of AnalyticsQueryStorePort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/analytics_query_repository.py`](src/monika/infrastructure/database/repositories/analytics_query_repository.py)
+- **Classes**:
+  - `class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort)`: Concrete SQLAlchemy store for analytics trackers, performance review, and autopsy.
+    - `async get_config_value(key: str) -> Optional[str]`
+    - `async upsert_config_value(key: str, value: str) -> None`
+    - `async list_configs_by_prefix(prefix: str) -> list[tuple[str, str]]`
+    - `async prune_configs_by_prefix(prefix: str) -> int`
+    - `async list_closed_trades() -> list[ClosedTradeSummary]`
+    - `async get_closed_trade_by_analysis_id(analysis_id: int) -> Optional[ClosedTradeSummary]`
+    - `async list_closed_trades_with_analysis() -> list[ClosedTradeWithAnalysis]`
+    - `async list_direction_samples() -> list[AnalysisDirectionSample]`
+    - `async list_confluence_score_samples() -> list[tuple[datetime, int]]`
+    - `async list_recent_briefs() -> list[BriefSample]`
+    - `async list_h4_closes(symbols: Sequence[str]) -> list[tuple[str, datetime, float]]`
+    - `async get_latest_vix_close() -> Optional[float]`
+    - `async get_autopsy_context(analysis_id: int) -> Optional[AutopsyContext]`
+    - `async get_latest_symbol_close(symbol: str) -> Optional[float]`
+    - `async get_latest_h4_atr_json(symbol: str) -> Optional[str]`
+    - `async record_news_classification_outcome() -> None`
+    - `async list_pending_news_outcomes() -> list[NewsOutcomeRecord]`
+    - `async get_news_window_bar_close(symbol: str) -> Optional[float]`
+    - `async resolve_news_outcome(outcome_id: int) -> None`
+    - `async list_resolved_news_outcomes() -> list[NewsOutcomeRecord]`
+    - `async list_shadow_candidate_lessons() -> list[CandidateLessonRecord]`
+    - `async update_candidate_lesson(lesson_id: int) -> None`
+    - `async commit_tx(tx: Optional[object]) -> None`
+
 #### `asset_analysis_repository.py` - *Concrete SQLAlchemy implementation of AnalysisRepositoryPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/asset_analysis_repository.py`](src/monika/infrastructure/database/repositories/asset_analysis_repository.py)
 - **Classes**:
@@ -13359,6 +13768,58 @@
     - `async get_record(idempotency_key: str) -> Optional[DeliveryEntry]`
     - `async list_dead_letters(limit: int) -> list[DeliveryEntry]`
     - `async count_dead_letters() -> int`
+
+#### `execution_order_store_repository.py` - *Concrete SQLAlchemy implementation of `ExecutionOrderStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/execution_order_store_repository.py`](src/monika/infrastructure/database/repositories/execution_order_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort)`: Concrete SQLAlchemy repository backing ExecutionOrderStorePort.
+    - `open_transaction() -> AsyncContextManager[object]`
+    - `acquire_advisory_lock(key: str) -> AsyncContextManager[bool]`
+    - `add_record(record: object) -> None`
+    - `async flush_tx() -> None`
+    - `async commit_tx() -> None`
+    - `async rollback_tx() -> None`
+    - `async find_open_symbol_conflict() -> Optional[object]`
+    - `async count_open_positions() -> int`
+    - `async get_latest_m15_close(symbol: str) -> Optional[tuple[float, datetime]]`
+    - `async get_analysis_by_id(analysis_id: int) -> Optional[object]`
+    - `async get_brief_summary(brief_id: int) -> Optional[BriefTimestampSummary]`
+    - `async get_paper_trade_counts() -> PaperTradeCounts`
+    - `async has_position_for_analysis(analysis_id: int) -> bool`
+    - `async find_high_impact_events(currencies: Sequence[str]) -> list[CalendarEventSummary]`
+    - `async get_latest_vix_close() -> Optional[float]`
+    - `async list_open_strategy_symbols(strategy_id: str) -> list[str]`
+    - `async get_config_value(key: str) -> Optional[str]`
+    - `async upsert_config_value(key: str, value: str) -> None`
+    - `async count_active_exposure() -> tuple[int, int]`
+    - `async mark_position_orphan_by_ticket(broker_ticket: int) -> bool`
+    - `async create_position_record(fields: Mapping[str, object]) -> Optional[int]`
+    - `async get_latest_h1_atr(symbol: str) -> Optional[float]`
+    - `async create_trade_plan_with_legs(plan_fields: Mapping[str, object], legs_fields: Sequence[Mapping[str, object]]) -> Optional[int]`
+    - `async save_executed_position() -> Optional[int]`
+    - `async log_execution_result() -> None`
+    - `async emit_order_event() -> None`
+    - `async record_slave_order_log() -> None`
+    - `async get_recent_executed_analysis_ids() -> list[int]`
+
+#### `execution_sync_store_repository.py` - *Concrete SQLAlchemy implementation of `ExecutionSyncStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/execution_sync_store_repository.py`](src/monika/infrastructure/database/repositories/execution_sync_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyExecutionSyncStoreRepository(ExecutionSyncStorePort)`: Concrete SQLAlchemy repository backing ExecutionSyncStorePort.
+    - `async get_position_by_ticket(broker_ticket: int) -> Optional[PositionRecordView]`
+    - `async list_open_positions() -> list[PositionRecordView]`
+    - `async update_position_volume_by_ticket(broker_ticket: int) -> None`
+    - `async get_open_paper_trade_by_analysis(analysis_id: int) -> Optional[PaperTradeRecordView]`
+    - `async list_open_paper_trades() -> list[PaperTradeRecordView]`
+    - `async get_latest_price_close(symbol: str) -> Optional[float]`
+    - `add_order_log() -> None`
+    - `add_activity_log() -> None`
+    - `async clear_pause_and_kill_configs(keys: Sequence[str]) -> None`
+    - `async find_latest_related_analysis(symbol: str) -> Optional[RelatedAnalysisSummary]`
+    - `add_trade_outcome(fields: Mapping[str, object]) -> None`
+    - `async count_today_sl_hits() -> int`
+    - `async list_inflight_orders() -> list[OrderRecordView]`
+    - `async ensure_reconciled_position(fields: Mapping[str, object]) -> bool`
 
 #### `harness_experience_repository.py` - *Harness Experience Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/harness_experience_repository.py`](src/monika/infrastructure/database/repositories/harness_experience_repository.py)
@@ -13418,6 +13879,25 @@
     - `async get_latest_dxy(as_of: Optional[datetime]) -> Optional[float]` - *Fetch latest available DXY index close.*
     - `async get_latest_yield(tenor: str, as_of: Optional[datetime]) -> Optional[float]` - *Fetch latest treasury yield percent for specified tenor.*
 
+#### `market_structure_repository.py` - *SQLAlchemy implementation of MarketStructureStorePort with savepoint isolation.*
+- **Path**: [`src/monika/infrastructure/database/repositories/market_structure_repository.py`](src/monika/infrastructure/database/repositories/market_structure_repository.py)
+- **Classes**:
+  - `class SqlAlchemyMarketStructureRepository(MarketStructureStorePort)`: Concrete SQLAlchemy store for market structure primitives.
+    - `isolated_savepoint(tx: Optional[object]) -> AsyncContextManager[None]`
+    - `async prune_old_data(symbol: str, timeframe: str, cutoff: datetime) -> None`
+    - `async load_ohlcv(symbol: str, timeframe: str) -> Optional[pd.DataFrame]`
+    - `async fetch_unfilled_fvgs(symbol: str, timeframe: str) -> list[FVGData]`
+    - `async fetch_unmitigated_order_blocks(symbol: str, timeframe: str) -> list[OrderBlockData]`
+    - `async save_swings(symbol: str, timeframe: str, highs: pd.DataFrame, ...) -> int`
+    - `async save_sr_zones(symbol: str, timeframe: str, zones: Sequence[Mapping[str, object]]) -> int`
+    - `async save_liquidity(symbol: str, timeframe: str, zones: Sequence[LiquidityZoneData]) -> int`
+    - `async save_fvg(symbol: str, timeframe: str, zones: Sequence[FVGData]) -> int`
+    - `async save_order_blocks(symbol: str, timeframe: str, blocks: Sequence[OrderBlockData]) -> int`
+    - `async save_structure_breaks(symbol: str, timeframe: str, breaks: Sequence[StructureBreakData]) -> int`
+    - `async commit_tx(tx: Optional[object]) -> None`
+    - `async rollback_tx(tx: Optional[object]) -> None`
+    - `async get_structure_snapshot(symbol: str, timeframe: str) -> dict[str, object]`
+
 #### `memory_store_repository.py` - *SQLAlchemy 2.0 adapter implementing domain.ports.memory_store_port.MemoryStorePort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/memory_store_repository.py`](src/monika/infrastructure/database/repositories/memory_store_repository.py)
 - **Classes**:
@@ -13458,6 +13938,31 @@
     - `async index_reflection_fts(reflection_id: int, custom_text: Optional[str]) -> bool`
     - `async update_reflection_outcome_db(reflection_id: int, outcome_data: Dict[str, Any]) -> bool`
     - `async get_activity_logs_by_category(category: str, limit: int) -> List[Dict[str, Any]]`
+
+#### `paper_tracker_repository.py` - *SQLAlchemy implementation of PaperTrackerStorePort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/paper_tracker_repository.py`](src/monika/infrastructure/database/repositories/paper_tracker_repository.py)
+- **Classes**:
+  - `class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort)`: Concrete SQLAlchemy persistence store for PaperTracker.
+    - `async update_linked_open_position_sl(analysis_id: int, new_sl: float) -> None`
+    - `async get_open_paper_trade_by_analysis(analysis_id: int) -> Optional[PaperTradeView]`
+    - `async get_analysis_stop_loss(analysis_id: int) -> Optional[float]`
+    - `async close_linked_position_and_plans() -> None`
+    - `async get_latest_price_close(symbol: str) -> Optional[float]`
+    - `async create_paper_trade(fields: Mapping[str, object]) -> None`
+    - `async list_bars_since(symbol_aliases: Sequence[str], timeframe: str) -> list[BarSnapshot]`
+    - `async has_high_impact_calendar_event(currencies: Sequence[str]) -> bool`
+    - `async list_recent_bars(symbol_aliases: Sequence[str], timeframe: str) -> list[BarSnapshot]`
+    - `async list_open_paper_trades() -> list[PaperTradeView]`
+    - `async get_latest_bar_close_fallback(symbol_aliases: Sequence[str], timeframes: Sequence[str]) -> Optional[float]`
+    - `async record_factor_outcomes() -> None`
+    - `async get_analysis_strategy_id(analysis_id: int) -> Optional[str]`
+    - `async sync_pending_fill() -> None`
+    - `async list_statistics_pairs() -> list[tuple[ClosedTradeSummary, Optional[ClosedTradeWithAnalysis]]]`
+    - `async count_high_severity_autopsies() -> int`
+    - `async list_recent_sl_tp_exit_reasons() -> list[str]`
+    - `async list_ok_closed_trades() -> list[ClosedTradeSummary]`
+    - `async commit_tx(tx: Optional[object]) -> None`
+    - `async rollback_tx(tx: Optional[object]) -> None`
 
 #### `paper_trade_repository.py` - *Concrete SQLAlchemy implementation of PaperTradeRepositoryPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/paper_trade_repository.py`](src/monika/infrastructure/database/repositories/paper_trade_repository.py)
@@ -13511,6 +14016,208 @@
 - **Classes**:
   - `class SqlAlchemyRiskRepository(_RiskExposureMixin, _RiskStateMixin, _RiskMarketContextMixin, _RiskRepositoryBase, RiskRepositoryPort)`: Concrete SQLAlchemy repository fulfilling RiskRepositoryPort.
 
+#### `service_benchmark_store_repository.py` - *Concrete SQLAlchemy implementation of `ServiceBenchmarkStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_benchmark_store_repository.py`](src/monika/infrastructure/database/repositories/service_benchmark_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceBenchmarkStoreRepository(ServiceBenchmarkStorePort)`: Concrete SQLAlchemy store backing BacktestService and BenchmarkQueryService.
+    - `async list_backtest_runs() -> dict[str, object]`
+    - `async get_backtest_run_details() -> Optional[dict[str, object]]`
+    - `get_runtime_model_registry_bundle() -> dict[str, object]`
+    - `list_candidate_models_and_router_matrix(settings: Mapping[str, object]) -> tuple[list[str], dict[str, list[str]]]`
+    - `get_tier_models(tier: str, settings: Mapping[str, object]) -> list[str]`
+    - `async list_benchmark_runs() -> dict[str, object]`
+    - `async get_benchmark_run_detail_rows() -> Optional[dict[str, object]]`
+    - `async compare_benchmark_task() -> dict[str, object]`
+    - `async get_benchmark_quadrant() -> dict[str, object]`
+    - `async get_benchmark_leaderboard() -> dict[str, object]`
+
+#### `service_cli_store_repository.py` - *SQLAlchemy & infrastructure implementation of `ServiceCliStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_cli_store_repository.py`](src/monika/infrastructure/database/repositories/service_cli_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceCliStoreRepository`: Infrastructure adapter backing `ServiceCliStorePort`.
+    - `async create_db_backup(settings: Mapping[str, object]) -> dict[str, object]`
+    - `async inject_tui_steer() -> None`
+    - `async list_cli_activity_logs() -> list[dict[str, object]]`
+    - `async list_tui_active_sessions_summary() -> list[dict[str, object]]`
+    - `async get_daemon_status_raw() -> dict[str, object]`
+    - `async fetch_tui_db_snapshot_data() -> dict[str, object]`
+    - `get_context_tracker_summary() -> Optional[dict[str, object]]`
+    - `async get_latest_benchmark_results() -> dict[str, object]`
+    - `async list_benchmark_runs() -> list[dict[str, object]]`
+    - `get_auth_provider() -> object`
+
+#### `service_dashboard_intel_repository.py` - *SQLAlchemy implementation of `ServiceDashboardIntelStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_dashboard_intel_repository.py`](src/monika/infrastructure/database/repositories/service_dashboard_intel_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceDashboardIntelRepository`: SQLAlchemy adapter backing `ServiceDashboardIntelStorePort`.
+    - `async list_analyses() -> list[dict[str, object]]`
+    - `async fetch_decision_dossier_bundle() -> Optional[dict[str, object]]`
+    - `async get_decision_distribution_rows() -> list[tuple[str, str, int]]`
+    - `async list_debate_outcomes() -> list[dict[str, object]]`
+    - `async list_broker_signals() -> list[dict[str, object]]`
+    - `async list_trade_triggers() -> list[dict[str, object]]`
+    - `async list_calendar_events() -> list[dict[str, object]]`
+    - `async list_cot_reports() -> list[dict[str, object]]`
+    - `async list_classified_news() -> list[dict[str, object]]`
+    - `async list_recent_sentiment_news() -> list[tuple[Optional[str], Optional[str]]]`
+    - `async list_tearsheet_trade_models() -> list[object]`
+    - `async fetch_fedwatch_and_cb_rows() -> tuple[list[dict[str, object]], list[dict[str, object]]]`
+    - `async fetch_yields_and_bonds_rows() -> tuple[list[dict[str, object]], list[dict[str, object]]]`
+    - `async get_config_value_by_key(key: str) -> Optional[str]`
+    - `async get_config_map_by_keys(keys: Sequence[str]) -> dict[str, str]`
+    - `async get_config_map_by_prefix(prefix: str) -> dict[str, str]`
+    - `async mark_skill_attribution_deprecated(clean_name: str, reason: str) -> None`
+
+#### `service_dashboard_query_repository.py` - *SQLAlchemy implementation of `ServiceDashboardQueryStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_dashboard_query_repository.py`](src/monika/infrastructure/database/repositories/service_dashboard_query_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceDashboardQueryRepository`: SQLAlchemy adapter backing `ServiceDashboardQueryStorePort`.
+    - `async record_activity() -> None`
+    - `async probe_engine_health() -> bool`
+    - `async fetch_health_diagnostics_bundle() -> dict[str, object]`
+    - `async get_gemini_quota_usage() -> dict[str, dict[str, object]]`
+    - `async list_vix_history() -> list[dict[str, object]]`
+    - `async get_latest_brief() -> Optional[dict[str, object]]`
+    - `async get_overview_db_snapshot() -> dict[str, object]`
+    - `async list_recent_activity() -> list[dict[str, object]]`
+    - `async list_edge_metrics_records() -> list[dict[str, object]]`
+    - `async fetch_analysis_quality_raw() -> dict[str, object]`
+    - `async fetch_ssvp_health_configs() -> tuple[Optional[str], Optional[str]]`
+    - `async list_memory_reflections() -> list[dict[str, object]]`
+    - `async list_memory_lessons() -> list[dict[str, object]]`
+    - `async list_memory_playbooks() -> list[dict[str, object]]`
+    - `async search_memory_db_records() -> tuple[list[dict[str, object]], list[dict[str, object]]]`
+    - `get_context_tracker_summary() -> dict[str, object]`
+    - `async list_playbook_tree_rows() -> list[dict[str, object]]`
+    - `async list_prompt_cache_token_rows() -> list[dict[str, object]]`
+    - `async list_closed_paper_trade_models() -> list[object]`
+
+#### `service_dashboard_trading_repository.py` - *SQLAlchemy implementation of `ServiceDashboardTradingStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_dashboard_trading_repository.py`](src/monika/infrastructure/database/repositories/service_dashboard_trading_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceDashboardTradingRepository`: SQLAlchemy adapter backing `ServiceDashboardTradingStorePort`.
+    - `async list_recent_positions() -> list[object]`
+    - `async get_position_by_id(position_id: int) -> Optional[object]`
+    - `async get_position_by_ticket(ticket: int) -> Optional[object]`
+    - `async list_open_positions() -> list[object]`
+    - `async fetch_risk_overview_records() -> dict[str, object]`
+    - `async record_tactical_directive() -> None`
+    - `async get_trade_trigger_by_id(trade_id: int) -> Optional[object]`
+    - `async get_asset_analysis_by_id(trade_id: int) -> Optional[object]`
+    - `async finalize_trigger_approval() -> None`
+
+#### `service_market_store_repository.py` - *Concrete SQLAlchemy implementation of `ServiceMarketStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_market_store_repository.py`](src/monika/infrastructure/database/repositories/service_market_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceMarketStoreRepository(ServiceMarketStorePort)`: Concrete SQLAlchemy store backing market, portfolio, order flow, and workspace services.
+    - `async probe_db_connectivity() -> bool`
+    - `async get_open_positions() -> list[PositionEntity]`
+    - `async get_closed_positions() -> list[PositionEntity]`
+    - `async get_portfolio_metrics() -> dict[str, object]`
+    - `async get_active_orders() -> list[OrderEntity]`
+    - `async get_recent_order_logs() -> list[object]`
+    - `async list_ohlcv_bars(symbol: str, timeframe: str) -> list[dict[str, object]]`
+    - `async list_upcoming_calendar_events() -> list[dict[str, object]]`
+    - `async fetch_dom_books_for_client(symbol: str) -> list[object]`
+    - `async get_latest_order_flow_json(symbol: str) -> Optional[str]`
+    - `async get_technical_indicators_snapshot_rows(symbol: str, timeframe: str) -> tuple[dict[str, object], bool]`
+    - `async get_market_structure_snapshot(symbol: str, timeframe: str) -> dict[str, object]`
+    - `async get_chart_workspace_bundle() -> dict[str, object]`
+    - `async resolve_chart_workspace_config(symbol: str) -> dict[str, object]`
+    - `async save_chart_workspace_preference(key: str, config: Mapping[str, object]) -> None`
+    - `async delete_chart_workspace_preference(key: str) -> None`
+    - `async load_chart_workspace_db_bundle(symbol: str) -> dict[str, object]`
+
+#### `service_operator_store_repository.py` - *SQLAlchemy & infrastructure implementation of `ServiceOperatorStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_operator_store_repository.py`](src/monika/infrastructure/database/repositories/service_operator_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceOperatorStoreRepository`: Infrastructure adapter backing `ServiceOperatorStorePort`.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `open_write_tx() -> AsyncContextManager[object]`
+    - `get_tx_factory() -> object`
+    - `async stream_db_dependency() -> AsyncGenerator[object, None]`
+    - `async init_storage() -> None`
+    - `async close_storage() -> None`
+    - `get_storage_models() -> object`
+    - `get_storage_backend() -> object`
+    - `get_pty_manager() -> object`
+    - `run_storage_repair_ledger() -> None`
+    - `async test_database_connectivity(db_url: str) -> Optional[str]`
+    - `probe_broker_terminal_connection(account: str, password: str, server: str, ...) -> dict[str, object]`
+    - `detect_subscription_provider_flags(env: Optional[dict[str, str]]) -> dict[str, bool]`
+    - `configure_llm_rate_limiters(settings: Mapping[str, object]) -> None`
+    - `async ensure_runtime_sidecars(settings: Mapping[str, object]) -> None`
+    - `async run_mcp_stdio(settings: Mapping[str, object]) -> None`
+    - `get_mcp_dispatcher_factory() -> object`
+    - `async persist_kill_switch_activation() -> None`
+    - `async get_system_config_value(key: str) -> Optional[str]`
+    - `async set_system_config_value(key: str, value: str) -> None`
+    - `async log_activity() -> None`
+    - `invalidate_cost_tracker_cache() -> None`
+    - `async list_closed_paper_trade_pnl() -> list[tuple[Optional[float], Optional[float]]]`
+    - `async record_config_update_audit() -> None`
+    - `create_webhook_nonce_store(db_path: object) -> object`
+    - `async record_webhook_intel() -> None`
+    - `async create_webhook_trade_trigger() -> Optional[int]`
+    - `async list_conversation_sessions() -> list[dict[str, object]]`
+    - `async list_session_messages() -> list[dict[str, object]]`
+    - `async list_tui_active_sessions() -> list[dict[str, object]]`
+    - `async get_topic_binding_session_id(chat_id: int, topic_id: int) -> Optional[str]`
+    - `async create_or_update_topic_binding(chat_id: int, topic_id: int, topic_name: str, ...) -> str`
+    - `async delete_topic_binding(chat_id: int, topic_id: int) -> None`
+    - `async list_topic_bindings(chat_id: int) -> list[object]`
+
+#### `service_telegram_query_repository.py` - *SQLAlchemy & infrastructure implementation of `ServiceTelegramQueryStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_telegram_query_repository.py`](src/monika/infrastructure/database/repositories/service_telegram_query_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceTelegramQueryRepository`: Infrastructure adapter backing `ServiceTelegramQueryStorePort`.
+    - `async get_status_db_snapshot() -> dict[str, object]`
+    - `async list_open_positions() -> list[object]`
+    - `async get_latest_brief() -> Optional[object]`
+    - `async get_latest_analysis(symbol: str) -> Optional[object]`
+    - `async list_recent_activity() -> list[object]`
+    - `async get_today_risk_state() -> Optional[object]`
+    - `async get_latest_analysis_time() -> Optional[datetime]`
+    - `async list_open_trailing_positions() -> list[dict[str, object]]`
+    - `async get_fedwatch_data() -> dict[str, object]`
+    - `async get_yields_data() -> dict[str, object]`
+    - `async get_fear_greed_data() -> dict[str, object]`
+    - `async list_cot_data(market_code: Optional[str]) -> list[dict[str, object]]`
+    - `async list_vix_recent() -> list[object]`
+    - `async get_credit_report() -> dict[str, object]`
+    - `async get_weekly_report_db_bundle() -> dict[str, object]`
+
+#### `service_trading_store_repository.py` - *SQLAlchemy & infrastructure implementation of `ServiceTradingStorePort` (PR R3.2 Wave A).*
+- **Path**: [`src/monika/infrastructure/database/repositories/service_trading_store_repository.py`](src/monika/infrastructure/database/repositories/service_trading_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyServiceTradingStoreRepository`: Infrastructure adapter backing `ServiceTradingStorePort`.
+    - `resolve_position_store(tx: object) -> PositionRepositoryPort`
+    - `resolve_activity_store(tx: object) -> ActivityLogRepositoryPort`
+    - `resolve_config_store(tx: object) -> SystemConfigRepositoryPort`
+    - `async get_latest_analysis_for_symbol(symbol: str) -> Optional[object]`
+    - `record_breakeven_order_logs() -> None`
+    - `async get_cost_report(settings: Mapping[str, object]) -> tuple[dict[str, object], dict[str, object]]`
+    - `async clear_budget_pause() -> None`
+    - `async get_audit_trail(ticket: Optional[int]) -> dict[str, object]`
+    - `async list_tearsheet_trades_since(since: datetime) -> list[object]`
+    - `get_broker_pending_orders() -> list[dict[str, object]]`
+    - `async find_position_for_partial_close(ticket: int) -> Optional[dict[str, object]]`
+    - `async reject_trade_proposal(analysis_id_str: str) -> None`
+    - `async record_system_activity() -> None`
+    - `get_runtime_model_registry() -> object`
+    - `async create_voice_analysis_record() -> object`
+    - `async export_user_chat(user_id: str, limit: int) -> list[dict[str, str]]`
+    - `async delete_recent_user_chat_messages(user_id: str) -> int`
+    - `get_session_wal_if_exists() -> Optional[object]`
+    - `async create_db_backup(settings: Mapping[str, object]) -> dict[str, object]`
+    - `async search_memory_reflections(query: str) -> list[object]`
+    - `async list_playbook_attributions() -> list[object]`
+    - `async get_ohlcv_and_smc_data(sym: str, tf: str) -> dict[str, object]`
+    - `async list_active_market_intel() -> list[object]`
+    - `async archive_market_intel(intel_id: int, user_id_str: str) -> str`
+    - `async get_vix_and_brief_snapshot() -> tuple[Optional[float], str]`
+    - `async list_upcoming_calendar_36h(currency: Optional[str]) -> list[object]`
+
 #### `system_config_repository.py` - *System Config Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/system_config_repository.py`](src/monika/infrastructure/database/repositories/system_config_repository.py)
 - **Classes**:
@@ -13526,6 +14233,34 @@
     - `async set_system_paused(paused: bool) -> None` - *Pause or unpause trading operations.*
     - `async get_risk_override() -> Optional[str]` - *Fetch active risk override payload if configured.*
     - `async set_risk_override(override_json: Optional[str]) -> None` - *Set or clear dynamic risk parameter override.*
+
+#### `technical_indicator_repository.py` - *SQLAlchemy implementation of TechnicalIndicatorStorePort with savepoint isolation.*
+- **Path**: [`src/monika/infrastructure/database/repositories/technical_indicator_repository.py`](src/monika/infrastructure/database/repositories/technical_indicator_repository.py)
+- **Classes**:
+  - `class SqlAlchemyTechnicalIndicatorRepository(TechnicalIndicatorStorePort)`: Concrete SQLAlchemy store for technical indicator persistence and queries.
+    - `isolated_savepoint(tx: Optional[object]) -> AsyncContextManager[None]`
+    - `async fetch_latest_timestamps(symbols: Sequence[str], timeframes: Sequence[str]) -> tuple[dict[tuple[str, str], datetime], dict[tuple[str, str], datetime]]`
+    - `async load_ohlcv_raw(symbol: str, timeframe: str) -> Optional[pd.DataFrame]`
+    - `async save_indicators(symbol: str, timeframe: str, clean_indicators: Mapping[datetime, Sequence[Mapping[str, object]]]) -> int`
+    - `async save_order_flow_snapshot(symbol: str, timeframe: str, payload_json: str, ...) -> None`
+    - `async get_latest_indicator(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, object]]`
+    - `async get_indicator_snapshot(symbol: str, timeframe: str) -> dict[str, object]`
+    - `async rollback_and_expunge(tx: Optional[object]) -> None`
+    - `async expunge_tx(tx: Optional[object]) -> None`
+
+#### `token_audit_repository.py` - *SQLAlchemy implementation of TokenAuditStorePort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/token_audit_repository.py`](src/monika/infrastructure/database/repositories/token_audit_repository.py)
+- **Classes**:
+  - `class SqlAlchemyTokenAuditRepository(TokenAuditStorePort)`: Concrete SQLAlchemy store for TokenAuditor multi-dimensional aggregations.
+    - `async get_summary() -> dict[str, object]`
+    - `async get_role_breakdown() -> list[dict[str, object]]`
+    - `async get_subsystem_breakdown() -> list[dict[str, object]]`
+    - `async get_symbol_breakdown() -> list[dict[str, object]]`
+    - `async get_provider_breakdown() -> list[dict[str, object]]`
+    - `async get_recent_logs() -> list[dict[str, object]]`
+    - `async get_stage_and_slot_breakdown() -> list[dict[str, object]]`
+    - `async get_cache_performance_audit() -> dict[str, object]`
+    - `async get_cycle_cost_breakdown() -> dict[str, object]`
 
 #### `trade_proposal_repository.py` - *Trade Proposal Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/trade_proposal_repository.py`](src/monika/infrastructure/database/repositories/trade_proposal_repository.py)

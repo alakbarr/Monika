@@ -13,71 +13,41 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
-import monika.infrastructure.database.db as _db_mod
+from monika.application.bootstrap import resolve_port
+from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
 from monika.domain.risk.risk_gate import RiskGate
-from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
-from monika.infrastructure.brokers.mt5.client import MT5Client
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    Order,
-    OrderEvent,
-    OrderLog,
-    OrderStatus,
-    PaperTradeRecord,
-    Position,
-    RiskState,
-    SystemConfig,
-)
-from monika.infrastructure.database.safe_ops import safe_commit
-from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-
-from monika.infrastructure.database.db import get_session, transactional_advisory_lock
-
-
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
 
 logger = logging.getLogger("TradingAgent.ExecutionService.RiskEvaluator")
+
+
+def get_session() -> Any:
+    """Open an async persistence transaction via ExecutionOrderStorePort."""
+    return resolve_port("execution_order_store", ExecutionOrderStorePort).open_transaction()
 
 
 class RiskEvaluatorMixin(_ExecutionServiceMixinBase):
     """Mixin untuk evaluasi risiko, perhitungan equity/margin, dan kuota open positions."""
 
     async def _count_open_positions(
-        self, session, symbol: Optional[str] = None, is_paper: Optional[bool] = None
+        self, session: object, symbol: Optional[str] = None, is_paper: Optional[bool] = None
     ) -> int:
         """Count currently open positions in database (isolated by is_paper when known)."""
-        from sqlalchemy import func, select
-
-        from monika.infrastructure.database.models import Position
-
         try:
-            stmt = select(func.count(Position.id)).where(Position.status == "open")
             eff_is_paper = is_paper if is_paper is not None else getattr(self, "dry_run", None)
-            if eff_is_paper is not None:
-                stmt = stmt.where(Position.is_paper == bool(eff_is_paper))
-            if symbol:
-                stmt = stmt.where(Position.symbol == symbol)
-            result = await session.execute(stmt)
-            count = (
-                result.scalar_one_or_none()
-                if hasattr(result, "scalar_one_or_none")
-                else getattr(result, "scalar", lambda: 0)()
+            store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+            return await store.count_open_positions(
+                symbol=symbol,
+                is_paper=bool(eff_is_paper) if eff_is_paper is not None else None,
+                tx=session,
             )
-            if asyncio.iscoroutine(count):
-                count = await count
-            return int(count or 0)
         except Exception as e:
             logger.error(f"Count open positions error (fail-closed): {e}")
             raise
 
-    async def _get_dynamic_risk_percent(self, session: AsyncSession, symbol: str, base_risk_pct: float) -> float:
+    async def _get_dynamic_risk_percent(self, session: object, symbol: str, base_risk_pct: float) -> float:
         """
         Sesuaikan persentase risiko secara dinamis berdasarkan performa terakhir simbol.
         Menggunakan kriteria half-Kelly sebagai batas atas.
@@ -180,25 +150,15 @@ class RiskEvaluatorMixin(_ExecutionServiceMixinBase):
 
         # Fallback for paper/simulation: use last known close from DB
         async with get_session() as session:
-            from monika.infrastructure.database.models import PriceOHLCV
-
-            bar = (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == "M15")
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if bar:
-                now = clock.now()
-                bar_ts = bar.timestamp
+            now = clock.now()
+            store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+            bar_info = await store.get_latest_m15_close(symbol, as_of=now, tx=session)
+            if bar_info is not None:
+                close_price, bar_ts = bar_info
                 if bar_ts.tzinfo is None:
                     bar_ts = bar_ts.replace(tzinfo=timezone.utc)
                 age_seconds = abs((now - bar_ts).total_seconds())
-                return bar.close, True, age_seconds
+                return close_price, True, age_seconds
 
         return 0.0, True, float("inf")
 

@@ -47,6 +47,11 @@ class RateLimitVerdict:
     reason: str = ""
     retry_after_seconds: float = 0.0
 
+    @property
+    def retry_after(self) -> float:
+        """Backward-compatible alias for retry_after_seconds."""
+        return self.retry_after_seconds
+
 
 @dataclass(frozen=True)
 class OrderFlowSnapshot:
@@ -88,6 +93,15 @@ class BrokerHealthPort(Protocol):
 
     def check_watchdog_alive(self, stale_threshold_seconds: Optional[float] = None) -> tuple[bool, int]:
         """Return `(is_alive, age_seconds)` from the execution watchdog."""
+        ...
+
+    def check_watchdog_alive_for_path(
+        self,
+        terminal_common_path: Optional[str] = None,
+        *,
+        stale_threshold_seconds: Optional[float] = None,
+    ) -> tuple[bool, int]:
+        """Check execution watchdog heartbeat liveness at an explicit terminal common directory."""
         ...
 
 
@@ -179,6 +193,33 @@ class BrokerGatewayPort(Protocol):
         atr_slippage_pips: float = 0.5,
     ) -> BrokerPort:
         """Create an isolated simulated BrokerPort for paper trading or backtesting."""
+        ...
+
+    def create_named_broker(self, name: str, **kwargs: object) -> BrokerPort:
+        """Instantiate a named broker adapter ('live', 'simulated', 'remote_gateway', 'ibkr')."""
+        ...
+
+    def create_terminal_client(self, settings: Mapping[str, object]) -> object:
+        """Instantiate the default broker terminal transport client for execution services."""
+        ...
+
+    def create_live_broker(
+        self,
+        client: object,
+        *,
+        settings: Mapping[str, object],
+        dry_run: bool = True,
+        service: Optional[object] = None,
+    ) -> BrokerPort:
+        """Instantiate the live terminal BrokerPort adapter wrapping `client`."""
+        ...
+
+    def create_rate_throttler(self, settings: Mapping[str, object]) -> OrderRateThrottlerPort:
+        """Instantiate a configured OrderRateThrottlerPort for execution throttling."""
+        ...
+
+    def is_live_terminal_broker(self, adapter: object) -> bool:
+        """Return True when `adapter` is a live terminal broker adapter."""
         ...
 
     @property

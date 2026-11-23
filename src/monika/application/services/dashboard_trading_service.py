@@ -12,17 +12,24 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy import select
-
+from monika.application.bootstrap import resolve_port, resolve_shared_risk_gate
 from monika.core.serialization import fast_json
+from monika.domain.ports.service_dashboard_store_port import ServiceDashboardTradingStorePort
+from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
 logger = logging.getLogger("TradingAgent.Application.DashboardTradingService")
 
 
-def _default_session_factory() -> Any:
-    from monika.infrastructure.database.db import AsyncSessionLocal
+def _trading_store() -> ServiceDashboardTradingStorePort:
+    return resolve_port("service_dashboard_trading_store", ServiceDashboardTradingStorePort)
 
-    return AsyncSessionLocal
+
+def _op_store() -> ServiceOperatorStorePort:
+    return resolve_port("service_operator_store", ServiceOperatorStorePort)
+
+
+def _default_session_factory() -> Any:
+    return _op_store().get_tx_factory()
 
 
 def _safe_json(val: Optional[str]) -> Any:
@@ -35,7 +42,7 @@ def _safe_json(val: Optional[str]) -> Any:
 
 
 class DashboardTradingService:
-    """Encapsulates DB, PositionRepository, TradingService, and RiskGate calls for Dashboard routes."""
+    """Encapsulates TradingService, RiskGate, and position store calls for Dashboard routes."""
 
     @staticmethod
     async def get_positions(
@@ -45,58 +52,58 @@ class DashboardTradingService:
         mt5_client: Any = None,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> List[Dict[str, Any]]:
-        from monika.infrastructure.database.repositories import PositionRepository
+        positions: List[Any] = list(
+            await _trading_store().list_recent_positions(
+                limit=limit, status=status, tx_opener=session_factory or _default_session_factory()
+            )
+        )
+        current_quotes: Dict[str, dict] = {}
+        if mt5_client and status in ("open", "all"):
+            for sym in {p.symbol for p in positions if p.symbol and p.status == "open"}:
+                try:
+                    quote = await mt5_client.get_current_price(sym)
+                    if quote:
+                        current_quotes[sym] = quote
+                except Exception:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
-            positions = list(await PositionRepository(session).get_recent_positions(limit=limit, status=status))
-            current_quotes: Dict[str, dict] = {}
-            if mt5_client and status in ("open", "all"):
-                for sym in {p.symbol for p in positions if p.symbol and p.status == "open"}:
-                    try:
-                        quote = await mt5_client.get_current_price(sym)
-                        if quote:
-                            current_quotes[sym] = quote
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-
-            results = []
-            for p in positions:
-                quote = current_quotes.get(p.symbol)
-                curr_price = quote.get("bid" if (p.direction or "").lower() == "buy" else "ask") if quote else None
-                trailing_data = None
-                if p.trailing_override_json:
-                    try:
-                        trailing_data = fast_json.loads(p.trailing_override_json)
-                    except Exception:
-                        trailing_data = p.trailing_override_json
-                results.append(
-                    {
-                        "id": p.id,
-                        "mt5_ticket": p.mt5_ticket,
-                        "symbol": p.symbol,
-                        "direction": p.direction,
-                        "volume": p.volume,
-                        "initial_volume": p.initial_volume,
-                        "entry_price": p.entry_price,
-                        "price_current": curr_price,
-                        "sl": p.sl,
-                        "tp": p.tp,
-                        "opened_at": p.opened_at.isoformat() if p.opened_at else None,
-                        "closed_at": p.closed_at.isoformat() if p.closed_at else None,
-                        "status": p.status,
-                        "pnl": round(p.pnl, 2) if p.pnl is not None else None,
-                        "is_paper": bool(getattr(p, "is_paper", False)),
-                        "source_strategy_id": getattr(p, "source_strategy_id", None),
-                        "decision_source": getattr(p, "decision_source", None),
-                        "pair_group_id": p.pair_group_id,
-                        "trailing_override": trailing_data,
-                        "mae_pips": p.mae_pips,
-                        "mfe_pips": p.mfe_pips,
-                        "slippage_pips": p.slippage_pips,
-                    }
-                )
-            return results
+        results = []
+        for p in positions:
+            quote = current_quotes.get(p.symbol)
+            curr_price = quote.get("bid" if (p.direction or "").lower() == "buy" else "ask") if quote else None
+            trailing_data = None
+            if p.trailing_override_json:
+                try:
+                    trailing_data = fast_json.loads(p.trailing_override_json)
+                except Exception:
+                    trailing_data = p.trailing_override_json
+            results.append(
+                {
+                    "id": p.id,
+                    "mt5_ticket": p.mt5_ticket,
+                    "symbol": p.symbol,
+                    "direction": p.direction,
+                    "volume": p.volume,
+                    "initial_volume": p.initial_volume,
+                    "entry_price": p.entry_price,
+                    "price_current": curr_price,
+                    "sl": p.sl,
+                    "tp": p.tp,
+                    "opened_at": p.opened_at.isoformat() if p.opened_at else None,
+                    "closed_at": p.closed_at.isoformat() if p.closed_at else None,
+                    "status": p.status,
+                    "pnl": round(p.pnl, 2) if p.pnl is not None else None,
+                    "is_paper": bool(getattr(p, "is_paper", False)),
+                    "source_strategy_id": getattr(p, "source_strategy_id", None),
+                    "decision_source": getattr(p, "decision_source", None),
+                    "pair_group_id": p.pair_group_id,
+                    "trailing_override": trailing_data,
+                    "mae_pips": p.mae_pips,
+                    "mfe_pips": p.mfe_pips,
+                    "slippage_pips": p.slippage_pips,
+                }
+            )
+        return results
 
     @staticmethod
     async def close_position(
@@ -113,16 +120,15 @@ class DashboardTradingService:
         from monika.application.services.trading_service import TradingService
         from monika.domain.risk.position_math import quantize_volume_down
         from monika.domain.risk.position_sizing import get_instrument_spec
-        from monika.infrastructure.database.repositories import PositionRepository
 
         target_ticket = ticket
         target_volume = volume
-        factory = session_factory or _default_session_factory()
+        store = _trading_store()
+        op_store = _op_store()
 
-        async with factory() as session:
-            pos_repo = PositionRepository(session)
+        async with op_store.open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             if target_ticket is None and position_id is not None:
-                pos = await pos_repo.get_by_id(position_id)
+                pos: Any = await store.get_position_by_id(position_id, tx=session)
                 if not pos:
                     return 404, {"status": "error", "message": f"Position {position_id} not found."}
                 target_ticket = pos.mt5_ticket
@@ -153,7 +159,7 @@ class DashboardTradingService:
                         "body": {"status": "success", "result": res},
                     }
             elif target_ticket is not None and percentage is not None and target_volume is None:
-                pos = await pos_repo.get_by_ticket(target_ticket)
+                pos = await store.get_position_by_ticket(target_ticket, tx=session)
                 if pos and pos.volume:
                     spec = get_instrument_spec(pos.symbol) if pos.symbol else None
                     raw_vol = float(pos.volume) * (float(percentage) / 100.0)
@@ -176,7 +182,7 @@ class DashboardTradingService:
                 close_kwargs["volume"] = target_volume
             res = await exec_svc.close_position_by_ticket(**close_kwargs)
         else:
-            async with factory() as session:
+            async with op_store.open_tx(tx_opener=session_factory or _default_session_factory()) as session:
                 ok = await TradingService.close_position(
                     session=session,
                     ticket=target_ticket,
@@ -209,11 +215,9 @@ class DashboardTradingService:
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> tuple[int, Dict[str, Any]]:
         from monika.application.services.trading_service import TradingService
-        from monika.infrastructure.database.repositories import PositionRepository
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
-            pos = await PositionRepository(session).get_by_ticket(ticket, open_only=True)
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
+            pos: Any = await _trading_store().get_position_by_ticket(ticket, open_only=True, tx=session)
             if not pos:
                 return 404, {"status": "error", "message": f"Open position #{ticket} not found."}
             entry_price = float(pos.entry_price or 0.0)
@@ -269,8 +273,7 @@ class DashboardTradingService:
             return await target.apply_immediate_breakeven(
                 only_profit=only_profit, symbol=symbol, requested_by="dashboard_bulk_be"
             )
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             return await TradingService.bulk_breakeven(session=session, symbol=symbol, actor="dashboard")
 
     @staticmethod
@@ -283,8 +286,7 @@ class DashboardTradingService:
     ) -> bool:
         from monika.application.services.trading_service import TradingService
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             pos = await TradingService.set_trailing_override(
                 session=session,
                 ticket=ticket,
@@ -307,7 +309,6 @@ class DashboardTradingService:
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> tuple[int, Dict[str, Any]]:
         from monika.application.services.trading_service import TradingService
-        from monika.infrastructure.database.repositories import PositionRepository
 
         norm_filter = (filter_type or "all").strip().lower()
         norm_filter = {"profit": "profit_only", "loss": "loss_only"}.get(norm_filter, norm_filter)
@@ -317,12 +318,15 @@ class DashboardTradingService:
                 "message": f"Invalid filter_type '{filter_type}'. Expected 'all', 'profit_only', or 'loss_only'.",
             }
 
-        factory = session_factory or _default_session_factory()
+        op_store = _op_store()
         target_tickets = list(tickets or [])
         if not target_tickets:
-            async with factory() as session:
-                open_positions = await PositionRepository(session).get_open_positions(
-                    symbol=symbol.upper() if symbol else None
+            async with op_store.open_tx(tx_opener=session_factory or _default_session_factory()) as session:
+                open_positions: List[Any] = list(
+                    await _trading_store().list_open_positions(
+                        symbol=symbol.upper() if symbol else None,
+                        tx=session,
+                    )
                 )
                 live_quotes: Dict[str, dict] = {}
                 if (
@@ -378,7 +382,7 @@ class DashboardTradingService:
                 reason=reason or "Batch close via Dashboard",
             )
         else:
-            async with factory() as session:
+            async with op_store.open_tx(tx_opener=session_factory or _default_session_factory()) as session:
                 res = await TradingService.close_positions_batch(
                     session=session,
                     tickets=target_tickets,
@@ -409,8 +413,7 @@ class DashboardTradingService:
                 return (404 if "not found" in err_msg.lower() else 400), {"status": "error", "message": err_msg}
             return 200, res
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             ok = await TradingService.modify_position(
                 session=session, ticket=ticket, sl=sl, tp=tp, actor="dashboard", broker_adapter=mt5_client
             )
@@ -430,8 +433,7 @@ class DashboardTradingService:
     ) -> List[Dict[str, Any]]:
         from monika.application.services.portfolio_service import PortfolioService
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             orders = await PortfolioService.get_order_logs(session=session, limit=limit, action=action)
             orders_out = []
             for o in orders:
@@ -480,8 +482,7 @@ class DashboardTradingService:
     ) -> Dict[str, Any]:
         from monika.application.services.trading_service import TradingService
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             preview = await TradingService.preview_manual_order(
                 session=session,
                 symbol=symbol,
@@ -532,8 +533,7 @@ class DashboardTradingService:
     ) -> Any:
         from monika.application.services.trading_service import TradingService
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             return await TradingService.submit_order(
                 session=session,
                 symbol=symbol,
@@ -560,8 +560,6 @@ class DashboardTradingService:
     ) -> Dict[str, Any]:
         from monika.domain.risk.position_math import compute_proposal_risk_metrics
         from monika.domain.risk.position_sizing import get_instrument_spec
-        from monika.infrastructure.database.models import PaperTradeRecord, RiskState
-        from monika.infrastructure.database.repositories import PositionRepository
 
         cfg = settings if isinstance(settings, dict) else {}
         trading_risk = cfg.get("trading", {}).get("risk", {})
@@ -582,29 +580,22 @@ class DashboardTradingService:
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
-            today_start = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
-            risk = (
-                await session.execute(
-                    select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
-            consecutive_losses = 0
-            recent_closed = (
-                await session.execute(
-                    select(PaperTradeRecord.exit_reason, PaperTradeRecord.pnl_pct)
-                    .where(PaperTradeRecord.status == "closed")
-                    .order_by(PaperTradeRecord.closed_at.desc())
-                    .limit(10)
-                )
-            ).all()
-            for row in recent_closed:
-                if row.exit_reason == "sl_hit" or (row.pnl_pct or 0.0) < 0:
-                    consecutive_losses += 1
-                else:
-                    break
-            open_positions = list(await PositionRepository(session).get_open_positions())
+        today_start = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+        raw = await _trading_store().fetch_risk_overview_records(
+            today_start=today_start,
+            tx_opener=session_factory or _default_session_factory(),
+        )
+        risk: Any = raw.get("risk")
+        raw_closed = raw.get("recent_closed")
+        recent_closed: List[Any] = list(raw_closed) if isinstance(raw_closed, list) else []
+        raw_open = raw.get("open_positions")
+        open_positions: List[Any] = list(raw_open) if isinstance(raw_open, list) else []
+        consecutive_losses = 0
+        for exit_reason, pnl_pct in recent_closed:
+            if exit_reason == "sl_hit" or (pnl_pct or 0.0) < 0:
+                consecutive_losses += 1
+            else:
+                break
 
         active_pos_count = len(open_positions)
         equity = balance = margin_used = margin_free = margin_level_pct = margin_usage_pct = 0.0
@@ -726,13 +717,11 @@ class DashboardTradingService:
         risk_gate: Any = None,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
-        from monika.application.bootstrap import resolve_shared_risk_gate
         from monika.core.config.settings import load_settings
 
         eff_settings = settings or load_settings()
         eff_gate = risk_gate or resolve_shared_risk_gate(settings=eff_settings)
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             return dict(await eff_gate.get_current_scorecard(session=session, symbol=symbol.upper()))
 
     @staticmethod
@@ -743,8 +732,7 @@ class DashboardTradingService:
         from monika.application.services.portfolio_service import PortfolioService
         from monika.domain.risk.correlation_matrix import DynamicCorrelationMatrix
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             open_positions = await PortfolioService.get_open_positions(session)
             pos_list = [
                 {"symbol": p.symbol, "direction": p.direction, "volume": float(p.volume or 0.01)}
@@ -778,29 +766,18 @@ class DashboardTradingService:
         activity_actor: str = "operator",
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> datetime:
-        from monika.infrastructure.database.models import ActivityLog, UserMarketIntel, _utcnow
-
-        now = _utcnow()
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
-            session.add(
-                UserMarketIntel(
-                    telegram_user_id="operator_dashboard",
-                    intel_type="tactical_directive",
-                    title=title,
-                    summary=summary,
-                    directive="neutral",
-                    target_cycle=target_cycle,
-                    affected_symbols=affected_symbols,
-                    is_active=True,
-                    created_at=now,
-                )
-            )
-            if activity_category and activity_description:
-                session.add(
-                    ActivityLog(category=activity_category, description=activity_description, actor=activity_actor)
-                )
-            await session.commit()
+        now = datetime.now(timezone.utc)
+        await _trading_store().record_tactical_directive(
+            title=title,
+            summary=summary,
+            target_cycle=target_cycle,
+            affected_symbols=affected_symbols,
+            created_at=now,
+            activity_category=activity_category,
+            activity_description=activity_description,
+            activity_actor=activity_actor,
+            tx_opener=session_factory or _default_session_factory(),
+        )
         return now
 
     @staticmethod
@@ -811,8 +788,7 @@ class DashboardTradingService:
     ) -> List[str]:
         from monika.application.analytics.paper_tracker import PaperTracker
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
+        async with _op_store().open_tx(tx_opener=session_factory or _default_session_factory()) as session:
             tracker = PaperTracker()
             if not symbol or str(symbol).upper() == "ALL":
                 return list(await tracker.unsuspend_all(session))
@@ -828,13 +804,11 @@ class DashboardTradingService:
         risk_gate: Any = None,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> tuple[int, Dict[str, Any]]:
-        from monika.infrastructure.database.models import ActivityLog, AssetAnalysis, TradeTrigger
+        store = _trading_store()
+        op_store = _op_store()
 
-        factory = session_factory or _default_session_factory()
-        async with factory() as session:
-            trigger = (
-                await session.execute(select(TradeTrigger).where(TradeTrigger.id == trade_id))
-            ).scalar_one_or_none()
+        async with op_store.open_tx(tx_opener=session_factory or _default_session_factory()) as session:
+            trigger: Any = await store.get_trade_trigger_by_id(trade_id, tx=session)
             if trigger:
                 if getattr(trigger, "status", None) not in (None, "pending", "pending_approval"):
                     return 409, {
@@ -852,35 +826,30 @@ class DashboardTradingService:
                             exec_res, "mt5_error", "Rejected by RiskGate"
                         )
                         return 400, {"status": "rejected", "message": f"TradeTrigger #{trade_id} blocked: {reasons}"}
-                    trigger.status = "fired"
+                    new_status = "fired"
                     exec_res_info = {"executed": True, "ticket": getattr(exec_res, "mt5_ticket", None)}
                 else:
-                    trigger.status = "approved"
-                trigger.fired_at = datetime.now(timezone.utc)
-                session.add(
-                    ActivityLog(
-                        category="trading",
-                        description=f"TradeTrigger #{trade_id} {trigger.status} via Dashboard",
-                        actor="dashboard",
-                        related_id=trade_id,
-                    )
+                    new_status = "approved"
+                await store.finalize_trigger_approval(
+                    trigger=trigger,
+                    new_status=new_status,
+                    fired_at=datetime.now(timezone.utc),
+                    trade_id=trade_id,
+                    tx=session,
                 )
-                await session.commit()
                 return 200, {
                     "type": "TradeTrigger",
-                    "event_payload": {"trade_id": trade_id, "type": "TradeTrigger", "status": trigger.status},
+                    "event_payload": {"trade_id": trade_id, "type": "TradeTrigger", "status": new_status},
                     "body": {
                         "status": "success",
                         "type": "TradeTrigger",
                         "id": trade_id,
-                        "message": f"TradeTrigger #{trade_id} {trigger.status}.",
+                        "message": f"TradeTrigger #{trade_id} {new_status}.",
                         **exec_res_info,
                     },
                 }
 
-            analysis = (
-                await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == trade_id))
-            ).scalar_one_or_none()
+            analysis: Any = await store.get_asset_analysis_by_id(trade_id, tx=session)
 
         if not analysis:
             return 404, {"status": "error", "message": f"No pending trade or trigger found with ID {trade_id}."}
@@ -890,13 +859,12 @@ class DashboardTradingService:
                 "message": f"AssetAnalysis #{trade_id} has non-tradeable decision '{analysis.decision}'.",
             }
 
-        async with factory() as session:
-            analysis_db = (
-                await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == trade_id))
-            ).scalar_one_or_none()
+        async with op_store.open_tx(tx_opener=session_factory or _default_session_factory()) as session:
+            sess: Any = session
+            analysis_db: Any = await store.get_asset_analysis_by_id(trade_id, tx=session)
             if exec_svc and analysis_db:
                 exec_result = await exec_svc.execute_analysis(session, analysis_db)
-                await session.commit()
+                await sess.commit()
                 res_dict = {
                     "executed": exec_result.executed,
                     "ticket": exec_result.mt5_ticket,
@@ -906,7 +874,7 @@ class DashboardTradingService:
                 }
             elif analysis_db:
                 analysis_db.execution_status = "approved_manual"
-                await session.commit()
+                await sess.commit()
                 res_dict = {"executed": False, "note": "Marked approved_manual (standalone mode)"}
             else:
                 return 404, {"status": "error", "message": f"AssetAnalysis #{trade_id} missing."}

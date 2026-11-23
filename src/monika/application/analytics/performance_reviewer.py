@@ -13,13 +13,26 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.core.container import get_container
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
-from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, SystemConfig
+from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort, ClosedTradeWithAnalysis
 
 logger = logging.getLogger("TradingAgent.PerformanceReviewer")
+
+
+def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> AnalyticsQueryStorePort:
+    if store is not None:
+        return store
+    container = get_container()
+    if not container.has("analytics_query_store"):
+        from monika.application.bootstrap import ensure_infra_ports_registered
+
+        ensure_infra_ports_registered()
+    resolved = container.get("analytics_query_store")
+    if not isinstance(resolved, AnalyticsQueryStorePort):
+        raise RuntimeError("AnalyticsQueryStorePort is not registered in ServiceContainer")
+    return resolved
+
 
 from monika.core.paths import atomic_write_text, get_runtime_skills_dir, get_skills_dir
 
@@ -27,7 +40,7 @@ PERFORMANCE_NOTES_PATH = get_runtime_skills_dir() / "trading" / "performance-not
 FUNDAMENTAL_PERFORMANCE_NOTES_PATH = get_runtime_skills_dir() / "trading" / "fundamental-performance-notes" / "SKILL.md"
 
 
-async def generate_fundamental_performance_review(session: AsyncSession) -> str | None:
+async def generate_fundamental_performance_review(session: object) -> str | None:
     """
     Analisa akurasi Stage 1 Fundamental Bias dan hasilkan evaluasi.
     Buat file markdown (catatan evaluasi performa fundamental) & kembalikan kontennya.
@@ -96,27 +109,29 @@ async def generate_fundamental_performance_review(session: AsyncSession) -> str 
         return None
 
 
-async def generate_weekly_review(session: AsyncSession, settings: dict) -> str | None:
+async def generate_weekly_review(
+    session: object,
+    settings: dict,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> str | None:
     """
     Analisa riwayat paper trade 30 hari terakhir.
     Buat file markdown (catatan evaluasi performa) & kembalikan kontennya.
     """
     since = datetime.now(UTC) - timedelta(days=30)
+    repo = _resolve_store(store)
 
     from monika.application.analytics.paper_tracker import PaperTracker
 
     tracker = PaperTracker()
     stats = await tracker.get_statistics(session)
 
-    records = (
-        await session.execute(
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.closed_at >= since)
-            .order_by(PaperTradeRecord.closed_at.asc())
-        )
-    ).all()
+    records = await repo.list_closed_trades_with_analysis(
+        closed_since=since,
+        order_asc=True,
+        tx=session,
+    )
 
     if stats["total_trades"] < 10:
         return None  # Not enough data
@@ -295,7 +310,8 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
     }
 
     dow_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    for r, a in records:
+    for row in records:
+        r = row.trade
         if r.opened_at:
             dow = dow_names[r.opened_at.weekday()]
             dow_buckets[dow]["total"] += 1
@@ -373,10 +389,7 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
 
     # Phase 6 Task 1: Auto-drop NEGATIVE_PREDICTOR factors
     try:
-        import json
-
         from monika.application.analytics.analysis_tracker import compute_factor_weights_recommendation
-        from monika.infrastructure.database.models import SystemConfig
 
         weight_recs = await compute_factor_weights_recommendation(session, min_trades=30)
         if weight_recs.get("status") == "success":
@@ -384,13 +397,11 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
 
             # Retrieve history of dropped factors to track ">= 2 weeks" logic
             cfg_key = "factor_negative_weeks_count"
-            cfg_row = (
-                await session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
-            ).scalar_one_or_none()
+            cfg_val = await repo.get_config_value(cfg_key, tx=session)
 
             negative_weeks = {}
-            if cfg_row and cfg_row.value:
-                negative_weeks = json.loads(cfg_row.value)
+            if cfg_val:
+                negative_weeks = json.loads(cfg_val)
 
             # Increment count for current drop factors and apply decay
             keep_factors = weight_recs.get("recommendations", {}).get("increase_weight", []) + weight_recs.get(
@@ -419,23 +430,13 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
                     lines.append(f"- {f}")
 
             # Update DB for next week
-            if cfg_row:
-                cfg_row.value = json.dumps(new_negative_weeks)
-            else:
-                session.add(SystemConfig(key=cfg_key, value=json.dumps(new_negative_weeks)))
+            await repo.upsert_config_value(cfg_key, json.dumps(new_negative_weeks), commit=False, tx=session)
 
             # Save dropped_final so per_asset_stage.py can read it and mutate PER_ASSET_ANALYSIS_TOOLS
             final_key = "confluence_dropped_factors"
-            final_row = (
-                await session.execute(select(SystemConfig).where(SystemConfig.key == final_key))
-            ).scalar_one_or_none()
+            await repo.upsert_config_value(final_key, json.dumps(dropped_final), commit=False, tx=session)
 
-            if final_row:
-                final_row.value = json.dumps(dropped_final)
-            else:
-                session.add(SystemConfig(key=final_key, value=json.dumps(dropped_final)))
-
-            await session.commit()
+            await repo.commit_tx(tx=session)
     except Exception as e:
         logger.error(f"Factor weights recommendation failed: {e}")
 
@@ -475,16 +476,24 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
         return None
 
 
-async def analyze_failure_patterns(session: AsyncSession, records) -> list[str]:
+async def analyze_failure_patterns(session: object, records) -> list[str]:
     """Identify specific, actionable failure patterns."""
     patterns = []
 
     # Pattern 1: Losses concentrated in specific DXY trend context
     losses_in_dxy_up = []  # BUY ketika DXY trending up
-    for r, a in records:
-        if r.exit_reason == "sl_hit" and a and a.rationale:
-            if "DXY" in (a.rationale or "") and "strengthen" in (a.rationale or "").lower():
-                if a.decision == "buy":
+    for item in records:
+        if isinstance(item, ClosedTradeWithAnalysis):
+            r = item.trade
+            rationale = item.rationale or ""
+            decision = item.decision
+        else:
+            r, a = item
+            rationale = (a.rationale or "") if a else ""
+            decision = a.decision if a else None
+        if r.exit_reason == "sl_hit" and rationale:
+            if "DXY" in rationale and "strengthen" in rationale.lower():
+                if decision == "buy":
                     losses_in_dxy_up.append(r.symbol)
 
     if len(losses_in_dxy_up) >= 3:
@@ -500,25 +509,25 @@ async def analyze_failure_patterns(session: AsyncSession, records) -> list[str]:
     return patterns
 
 
-async def should_regenerate_fundamental_notes(session: AsyncSession) -> tuple[bool, str]:
-    from sqlalchemy import select
-
+async def should_regenerate_fundamental_notes(
+    session: object,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> tuple[bool, str]:
     from monika.application.analytics.agent_performance_monitor import compute_agent_accuracy_report
-    from monika.infrastructure.database.models import SystemConfig
 
+    repo = _resolve_store(store)
     report = await compute_agent_accuracy_report(session, days_back=14)
     stage1 = report.get("stage1_bias_accuracy", {})
     total_checked = stage1.get("total_checked", 0)
     if total_checked < 15:
         return (False, f"insufficient_stage1_samples ({total_checked}/15)")
     accuracy, brier = stage1.get("overall", 50), stage1.get("brier_score", 0.25)
-    cfg = (
-        await session.execute(select(SystemConfig).where(SystemConfig.key == "fundamental_notes_last_gen"))
-    ).scalar_one_or_none()
-    hours_since = 999
-    if cfg and cfg.value:
+    cfg_val = await repo.get_config_value("fundamental_notes_last_gen", tx=session)
+    hours_since = 999.0
+    if cfg_val:
         try:
-            last_time = datetime.fromisoformat(cfg.value)
+            last_time = datetime.fromisoformat(cfg_val)
             if last_time.tzinfo is None:
                 last_time = last_time.replace(tzinfo=UTC)
             hours_since = (datetime.now(UTC) - last_time).total_seconds() / 3600
@@ -533,34 +542,35 @@ async def should_regenerate_fundamental_notes(session: AsyncSession) -> tuple[bo
     return (False, "no_trigger")
 
 
-async def evaluate_candidate_lessons(session: AsyncSession, settings: dict | None = None) -> dict:
+async def evaluate_candidate_lessons(
+    session: object,
+    settings: dict | None = None,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict:
     """
     Evaluates CandidateLesson records in shadow mode against out-of-sample holdout trades.
     Promotes only candidate lessons with verified positive performance delta (N >= 30).
     """
     import monika.core.primitives.clock as clock
     from monika.application.analysis.memory.lesson_consolidator import promote_lesson_to_playbook
-    from monika.infrastructure.database.models import CandidateLesson, PaperTradeRecord
 
+    repo = _resolve_store(store)
     now = clock.now()
-    candidates = (
-        (await session.execute(select(CandidateLesson).where(CandidateLesson.status == "shadow"))).scalars().all()
-    )
+    candidates = await repo.list_shadow_candidate_lessons(tx=session)
 
     evaluated_summary = {"promoted": 0, "rejected": 0, "pending": 0}
 
     for cand in candidates:
-        post_stmt = (
-            select(PaperTradeRecord)
-            .where(PaperTradeRecord.symbol == cand.symbol)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.closed_at >= cand.proposed_at)
-            .order_by(PaperTradeRecord.closed_at.asc())
+        post_trades = await repo.list_closed_trades(
+            symbol=cand.symbol,
+            closed_gte=cand.proposed_at,
+            order_asc=True,
+            tx=session,
         )
-        post_trades = (await session.execute(post_stmt)).scalars().all()
 
         # Setup matching filter if candidate has specific condition tags or keywords
-        target_tags = getattr(cand, "condition_tags", None) or getattr(cand, "trigger_condition", None) or []
+        target_tags: object = cand.condition_tags or cand.trigger_condition or []
         if isinstance(target_tags, str):
             try:
                 target_tags = json.loads(target_tags)
@@ -568,26 +578,28 @@ async def evaluate_candidate_lessons(session: AsyncSession, settings: dict | Non
                 target_tags = [t.strip().lower() for t in target_tags.replace(";", ",").split(",") if t.strip()]
         elif isinstance(target_tags, list):
             target_tags = [str(t).lower() for t in target_tags]
+        tag_list = [str(t).lower() for t in target_tags] if isinstance(target_tags, list) else []
 
-        if target_tags and len(post_trades) >= 15:
+        if tag_list and len(post_trades) >= 15:
             matched_post = []
             for t in post_trades:
-                conf_factors = []
-                cf_raw = getattr(t, "confluence_factors_json", None) or getattr(t, "confluence_factors", None)
+                conf_factors: list[str] = []
+                cf_raw = t.confluence_factors_json
                 if isinstance(cf_raw, str):
                     try:
-                        conf_factors = [str(x).lower() for x in json.loads(cf_raw)]
+                        parsed_cf = json.loads(cf_raw)
+                        conf_factors = (
+                            [str(x).lower() for x in parsed_cf] if isinstance(parsed_cf, list) else [cf_raw.lower()]
+                        )
                     except Exception:
                         conf_factors = [cf_raw.lower()]
-                elif isinstance(cf_raw, list):
-                    conf_factors = [str(x).lower() for x in cf_raw]
 
                 matches = any(
-                    tag in str(getattr(t, "detection_method", "") or "").lower()
-                    or tag in str(getattr(t, "decision_source", "") or "").lower()
-                    or tag in str(getattr(t, "exit_reason", "") or "").lower()
+                    tag in str(t.detection_method or "").lower()
+                    or tag in str(t.decision_source or "").lower()
+                    or tag in str(t.exit_reason or "").lower()
                     or any(tag in cf for cf in conf_factors)
-                    for tag in target_tags
+                    for tag in tag_list
                 )
                 if matches:
                     matched_post.append(t)
@@ -596,11 +608,14 @@ async def evaluate_candidate_lessons(session: AsyncSession, settings: dict | Non
         else:
             eval_cohort = post_trades
 
-        cand.evaluated_trades_count = len(eval_cohort)
-
         # Require statistically meaningful minimum sample size (never promote on 3 lucky trades)
-        min_required = 15 if (target_tags and eval_cohort is not post_trades) else 25
+        min_required = 15 if (tag_list and eval_cohort is not post_trades) else 25
         if len(eval_cohort) < min_required:
+            await repo.update_candidate_lesson(
+                cand.lesson_id,
+                evaluated_trades_count=len(eval_cohort),
+                tx=session,
+            )
             evaluated_summary["pending"] += 1
             continue
 
@@ -610,40 +625,34 @@ async def evaluate_candidate_lessons(session: AsyncSession, settings: dict | Non
         post_wr = (wins / len(eval_cohort)) * 100.0
 
         # Query baseline win rate prior to proposal
-        pre_trades = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.symbol == cand.symbol)
-                    .where(PaperTradeRecord.status == "closed")
-                    .where(PaperTradeRecord.closed_at < cand.proposed_at)
-                    .order_by(PaperTradeRecord.closed_at.desc())
-                    .limit(30)
-                )
-            )
-            .scalars()
-            .all()
+        pre_trades = await repo.list_closed_trades(
+            symbol=cand.symbol,
+            closed_lt=cand.proposed_at,
+            order_asc=False,
+            limit=30,
+            tx=session,
         )
 
-        if target_tags and len(pre_trades) >= 15:
+        if tag_list and len(pre_trades) >= 15:
             matched_pre = []
             for t in pre_trades:
                 conf_factors = []
-                cf_raw = getattr(t, "confluence_factors_json", None) or getattr(t, "confluence_factors", None)
+                cf_raw = t.confluence_factors_json
                 if isinstance(cf_raw, str):
                     try:
-                        conf_factors = [str(x).lower() for x in json.loads(cf_raw)]
+                        parsed_cf = json.loads(cf_raw)
+                        conf_factors = (
+                            [str(x).lower() for x in parsed_cf] if isinstance(parsed_cf, list) else [cf_raw.lower()]
+                        )
                     except Exception:
                         conf_factors = [cf_raw.lower()]
-                elif isinstance(cf_raw, list):
-                    conf_factors = [str(x).lower() for x in cf_raw]
 
                 matches = any(
-                    tag in str(getattr(t, "detection_method", "") or "").lower()
-                    or tag in str(getattr(t, "decision_source", "") or "").lower()
-                    or tag in str(getattr(t, "exit_reason", "") or "").lower()
+                    tag in str(t.detection_method or "").lower()
+                    or tag in str(t.decision_source or "").lower()
+                    or tag in str(t.exit_reason or "").lower()
                     or any(tag in cf for cf in conf_factors)
-                    for tag in target_tags
+                    for tag in tag_list
                 )
                 if matches:
                     matched_pre.append(t)
@@ -658,25 +667,41 @@ async def evaluate_candidate_lessons(session: AsyncSession, settings: dict | Non
         pre_wr = (pre_wins / len(pre_eval_cohort) * 100.0) if pre_eval_cohort else 50.0
 
         wr_delta = round(post_wr - pre_wr, 2)
-        cand.win_rate_delta = wr_delta
 
         if post_wr >= 52.0 and wr_delta >= 3.0:
-            cand.status = "promoted"
-            cand.promoted_at = now
+            await repo.update_candidate_lesson(
+                cand.lesson_id,
+                evaluated_trades_count=len(eval_cohort),
+                win_rate_delta=wr_delta,
+                status="promoted",
+                promoted_at=now,
+                tx=session,
+            )
             await promote_lesson_to_playbook(f"### {cand.symbol}\n{cand.lesson_text}")
             logger.info(
                 f"[AdaptiveMemory] Candidate lesson promoted for {cand.symbol} with causal attribution: WR={post_wr:.1f}% (delta={wr_delta:+.1f}%)"
             )
             evaluated_summary["promoted"] += 1
         elif post_wr < 40.0 and wr_delta < -5.0:
-            cand.status = "rejected"
-            cand.rejection_reason = (
-                f"OOS win rate dropped to {post_wr:.1f}% (delta={wr_delta:+.1f}%) on causal setup cohort"
+            rejection_reason = f"OOS win rate dropped to {post_wr:.1f}% (delta={wr_delta:+.1f}%) on causal setup cohort"
+            await repo.update_candidate_lesson(
+                cand.lesson_id,
+                evaluated_trades_count=len(eval_cohort),
+                win_rate_delta=wr_delta,
+                status="rejected",
+                rejection_reason=rejection_reason,
+                tx=session,
             )
-            logger.warning(f"[AdaptiveMemory] Candidate lesson rejected for {cand.symbol}: {cand.rejection_reason}")
+            logger.warning(f"[AdaptiveMemory] Candidate lesson rejected for {cand.symbol}: {rejection_reason}")
             evaluated_summary["rejected"] += 1
         else:
+            await repo.update_candidate_lesson(
+                cand.lesson_id,
+                evaluated_trades_count=len(eval_cohort),
+                win_rate_delta=wr_delta,
+                tx=session,
+            )
             evaluated_summary["pending"] += 1
 
-    await session.commit()
+    await repo.commit_tx(tx=session)
     return evaluated_summary

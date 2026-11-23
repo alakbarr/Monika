@@ -19,11 +19,11 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.application.bootstrap import resolve_port
 from monika.domain.market.instrument_identity import resolve_instrument_identity
+from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
 from monika.domain.risk.position_sizing import get_instrument_spec
 from monika.core.container import ServiceContainer, get_container
 
@@ -164,7 +164,7 @@ class MarketDataService:
         symbol: str,
         timeframe: str = "H1",
         count: int = 100,
-        session: Optional[AsyncSession] = None,
+        session: Optional[object] = None,
         container: Optional[ServiceContainer] = None,
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
@@ -190,34 +190,21 @@ class MarketDataService:
         # 2. Try Database Cache
         if session:
             try:
-                from monika.infrastructure.database.models import PriceOHLCV
-
                 eff_now = as_of or clock.now()
-                rows = (
-                    (
-                        await session.execute(
-                            select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == timeframe)
-                            .where(PriceOHLCV.timestamp <= eff_now)
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(count)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+                store = resolve_port("service_market_store", ServiceMarketStorePort)
+                rows = await store.list_ohlcv_bars(sym, timeframe, limit=count, as_of=eff_now, tx=session)
                 if rows and len(rows) >= min(count, 30):
                     return [
                         {
-                            "time": r.timestamp.isoformat() if hasattr(r.timestamp, "isoformat") else str(r.timestamp),
-                            "open": float(r.open),
-                            "high": float(r.high),
-                            "low": float(r.low),
-                            "close": float(r.close),
-                            "volume": float(r.volume),
-                            "tick_volume": float(r.volume),
+                            "time": ts.isoformat() if isinstance((ts := r["timestamp"]), datetime) else str(ts),
+                            "open": _extract_float(r["open"]),
+                            "high": _extract_float(r["high"]),
+                            "low": _extract_float(r["low"]),
+                            "close": _extract_float(r["close"]),
+                            "volume": _extract_float(r["volume"]),
+                            "tick_volume": _extract_float(r["volume"]),
                         }
-                        for r in reversed(rows)
+                        for r in rows
                     ]
             except Exception as db_err:
                 logger.debug(f"[MarketDataService] DB fetch failed for {sym}: {db_err}")

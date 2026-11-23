@@ -4,109 +4,87 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.core.analytics.trade_metrics import is_trade_win
+from monika.core.container import get_container
 from monika.core.primitives.clock import clock, ensure_utc
-from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, SystemConfig
+from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort
 
 logger = logging.getLogger("TradingAgent.TradeAutopsy")
 MAX_AUTOPSY_ROWS = 200
 
 
-async def _prune_excess_autopsies(session: AsyncSession, max_rows: int = MAX_AUTOPSY_ROWS) -> None:
+def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> AnalyticsQueryStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("analytics_query_store", AnalyticsQueryStorePort, store)
+
+
+async def _prune_excess_autopsies(
+    session: object,
+    max_rows: int = MAX_AUTOPSY_ROWS,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> None:
     """Keep autopsy_* SystemConfig rows bounded to max_rows most recent entries."""
     try:
-        stale_keys = (
-            (
-                await session.execute(
-                    select(SystemConfig.key)
-                    .where(SystemConfig.key.like("autopsy_%"))
-                    .order_by(SystemConfig.updated_at.desc(), SystemConfig.key.desc())
-                    .offset(max_rows)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        valid_keys = [k for k in stale_keys if isinstance(k, str) and k.startswith("autopsy_")]
-        if valid_keys:
-            await session.execute(delete(SystemConfig).where(SystemConfig.key.in_(valid_keys)))
+        await _resolve_store(store).prune_configs_by_prefix("autopsy_", keep_latest=max_rows, tx=session)
     except Exception as exc:
         logger.debug(f"[AUTOPSY] Pruning skipped (non-fatal): {exc}")
 
 
-async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord, *, commit: bool = True) -> dict:
-    """
-    Analyze why a trade succeeded or failed.
-    Returns dict with patterns detected.
-    """
-    if not trade.analysis_id:
+async def run_trade_autopsy(
+    session: object,
+    trade: Any,
+    *,
+    commit: bool = True,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Analyze why a trade succeeded or failed and persist bounded autopsy patterns."""
+    if not getattr(trade, "analysis_id", None):
         return {}
 
-    analysis = (
-        await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == trade.analysis_id))
-    ).scalar_one_or_none()
+    repo = _resolve_store(store)
+    opened_utc = ensure_utc(getattr(trade, "opened_at", None))
+    opened_ref = opened_utc or getattr(trade, "opened_at", None) or datetime.now(UTC)
 
-    if not analysis:
+    ctx = await repo.get_autopsy_context(int(trade.analysis_id), opened_at=opened_ref, tx=session)
+    if ctx is None:
         return {}
 
-    patterns = []
-    from monika.application.analytics.edge_tracker import is_trade_win
-
+    patterns: list[dict[str, str]] = []
     was_loss = not is_trade_win(trade)
 
-    opened_utc = ensure_utc(trade.opened_at)
-
-    # Pattern 1: Was trade entered during high-VIX?
-    from monika.infrastructure.database.models import VIXData
-
-    vix_at_entry = (
-        await session.execute(
-            select(VIXData)
-            .where(VIXData.date <= (opened_utc or trade.opened_at))
-            .order_by(VIXData.date.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-    if vix_at_entry and vix_at_entry.close > 22 and was_loss:
+    if ctx.vix_close_at_entry is not None and ctx.vix_close_at_entry > 22 and was_loss:
         patterns.append(
             {
                 "pattern": "HIGH_VIX_LOSS",
-                "detail": f"VIX was {vix_at_entry.close:.1f} at entry → loss. Consider blocking entries when VIX > 22.",
+                "detail": f"VIX was {ctx.vix_close_at_entry:.1f} at entry → loss. Consider blocking entries when VIX > 22.",
                 "severity": "high",
             }
         )
 
-    # Pattern 2: Was brief close to expiry?
-    from monika.infrastructure.database.models import FundamentalBrief
+    brief_gen_utc = ensure_utc(ctx.brief_generated_at) if ctx.brief_generated_at else None
+    if brief_gen_utc is not None and opened_utc is not None:
+        brief_age_at_entry = (opened_utc - brief_gen_utc).total_seconds() / 3600
+        if brief_age_at_entry > 4.0 and was_loss:
+            patterns.append(
+                {
+                    "pattern": "STALE_BRIEF_LOSS",
+                    "detail": f"Brief was {brief_age_at_entry:.1f}h old at trade entry → loss.",
+                    "severity": "medium",
+                }
+            )
 
-    if analysis.brief_id:
-        brief = await session.get(FundamentalBrief, analysis.brief_id)
-        brief_gen_utc = ensure_utc(brief.generated_at) if brief else None
-        if brief_gen_utc is not None and opened_utc is not None:
-            brief_age_at_entry = (opened_utc - brief_gen_utc).total_seconds() / 3600
-            if brief_age_at_entry > 4.0 and was_loss:
-                patterns.append(
-                    {
-                        "pattern": "STALE_BRIEF_LOSS",
-                        "detail": f"Brief was {brief_age_at_entry:.1f}h old at trade entry → loss.",
-                        "severity": "medium",
-                    }
-                )
-
-    # Pattern 3: Short holding time on loss (stop hunted?)
-    if trade.holding_hours and trade.holding_hours < 2.0 and was_loss:
+    holding_hours = getattr(trade, "holding_hours", None)
+    if holding_hours and holding_hours < 2.0 and was_loss:
         patterns.append(
             {
                 "pattern": "QUICK_SL_HIT",
-                "detail": f"SL hit in {trade.holding_hours:.1f}h. Possible stop hunt or SL too tight.",
+                "detail": f"SL hit in {holding_hours:.1f}h. Possible stop hunt or SL too tight.",
                 "severity": "high",
             }
         )
 
-    # Pattern 4: Session at entry
     if opened_utc is not None:
         hour = opened_utc.hour
         if 21 <= hour <= 23 and was_loss:
@@ -118,22 +96,18 @@ async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord, *, c
                 }
             )
 
-    # Pattern 5: Confluence factors tracking across trades
-    if analysis.confluence_factors_json:
+    if ctx.confluence_factors_json:
         try:
-            factors = json.loads(analysis.confluence_factors_json)
-            # Track which factors were present in trades with win/loss attribution
-            await _update_factor_failure_stats(session, factors, trade.symbol, was_loss=was_loss)
+            factors = json.loads(ctx.confluence_factors_json)
+            await _update_factor_failure_stats(session, factors, str(trade.symbol), was_loss=was_loss, store=repo)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
     if patterns:
-        # Save patterns to SystemConfig with bounded max-200 retention
         key = f"autopsy_{trade.symbol}_{trade.id}"
-        await SystemConfig.upsert(
-            session,
-            key=key,
-            value=json.dumps(
+        await repo.upsert_config_value(
+            key,
+            json.dumps(
                 {
                     "trade_id": trade.id,
                     "patterns": patterns,
@@ -142,87 +116,72 @@ async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord, *, c
                     "analyzed_at": (ensure_utc(clock.now()) or datetime.now(UTC)).isoformat(),
                 }
             ),
+            commit=False,
+            tx=session,
         )
-        await session.flush()
-        await _prune_excess_autopsies(session, max_rows=MAX_AUTOPSY_ROWS)
+        await _prune_excess_autopsies(session, max_rows=MAX_AUTOPSY_ROWS, store=repo)
         if commit:
-            await session.commit()
+            await repo.commit_tx(session)
 
         logger.info(f"[AUTOPSY] {trade.symbol} {trade.exit_reason}: {len(patterns)} patterns detected")
 
     return {"patterns": patterns, "trade_id": trade.id}
 
 
-async def _update_factor_failure_stats(session: AsyncSession, factors: list, symbol: str, was_loss: bool = True):
+async def _update_factor_failure_stats(
+    session: object,
+    factors: list[Any],
+    symbol: str,
+    was_loss: bool = True,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> None:
     """Track which confluence factors consistently appear in winning vs losing trades."""
+    repo = _resolve_store(store)
     key = "factor_failure_stats"
-    cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
+    raw_val = await repo.get_config_value(key, tx=session)
 
-    stats = {}
-    if cfg and cfg.value:
+    stats: dict[str, dict[str, int]] = {}
+    if raw_val:
         try:
-            stats = json.loads(cfg.value)
+            stats = json.loads(raw_val)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
     for factor in factors:
         composite_key = f"{symbol}_{factor}"
-        if composite_key not in stats:
-            stats[composite_key] = {"failures": 0, "total": 0}
-        stats[composite_key]["total"] += 1
+        bucket = stats.setdefault(composite_key, {"failures": 0, "total": 0})
+        bucket["total"] += 1
         if was_loss:
-            stats[composite_key]["failures"] += 1
+            bucket["failures"] += 1
 
-    if cfg:
-        cfg.value = json.dumps(stats)
-    else:
-        session.add(SystemConfig(key=key, value=json.dumps(stats)))
+    await repo.upsert_config_value(key, json.dumps(stats), commit=False, tx=session)
 
 
-async def summarize_recent_patterns(session: AsyncSession, hours_back: int = 24) -> dict:
-    """
-    Summarize recent failure patterns from trade autopsy records.
-    Returns dict with has_critical_patterns bool and summary string.
-    """
-    from datetime import datetime, timedelta, timezone
-
-    from sqlalchemy import select
-
-    from monika.infrastructure.database.models import SystemConfig
-
+async def summarize_recent_patterns(
+    session: object,
+    hours_back: int = 24,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Summarize recent failure patterns from trade autopsy records."""
+    repo = _resolve_store(store)
     since = (ensure_utc(clock.now()) or datetime.now(UTC)) - timedelta(hours=hours_back)
     has_critical = False
-    patterns_found = []
+    patterns_found: list[str] = []
 
     try:
-        # Fetch recent autopsy records
-        recent_autopsies = (
-            (
-                await session.execute(
-                    select(SystemConfig)
-                    .where(SystemConfig.key.like("autopsy_%"))
-                    .order_by(SystemConfig.updated_at.desc())
-                    .limit(50)
-                )
-            )
-            .scalars()
-            .all()
-        )
-
-        for cfg in recent_autopsies:
-            if not cfg.value:
-                continue
+        recent_autopsies = await repo.list_configs_by_prefix("autopsy_", order_by_updated=True, limit=50, tx=session)
+        for _key, raw_val in recent_autopsies:
             try:
-                data = json.loads(cfg.value)
+                data = json.loads(raw_val)
                 analyzed_at_str = data.get("analyzed_at", "")
                 if not analyzed_at_str:
                     continue
                 analyzed_at = ensure_utc(datetime.fromisoformat(analyzed_at_str))
                 if analyzed_at is None or analyzed_at < since:
                     continue
-
-                patterns = data.get("patterns", [])
-                for p in patterns:
+                for p in data.get("patterns", []):
                     if p.get("severity") == "high":
                         has_critical = True
                         patterns_found.append(f"{p.get('pattern', 'UNKNOWN')}: {p.get('detail', '')[:100]}")

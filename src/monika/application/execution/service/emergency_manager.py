@@ -14,39 +14,40 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from sqlalchemy import desc, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
+from monika.application.bootstrap import resolve_port
+from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.domain.ports.execution_store_port import (
+    ExecutionOrderStorePort,
+    ExecutionSyncStorePort,
+    PositionRecordView,
+)
+from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.risk.position_math import quantize_volume_down
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
 from monika.domain.risk.risk_gate import RiskGate
-from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
-from monika.infrastructure.brokers.mt5.client import MT5Client
-
-
-from monika.infrastructure.database.db import get_session, transactional_advisory_lock
-
-
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    Order,
-    OrderEvent,
-    OrderLog,
-    OrderStatus,
-    PaperTradeRecord,
-    Position,
-    RiskState,
-    SystemConfig,
-)
-from monika.infrastructure.database.safe_ops import safe_commit
-from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
 
 logger = logging.getLogger("TradingAgent.ExecutionService.EmergencyManager")
+
+
+def get_session() -> Any:
+    """Open an async persistence transaction via ExecutionOrderStorePort."""
+    return resolve_port("execution_order_store", ExecutionOrderStorePort).open_transaction()
+
+
+def transactional_advisory_lock(session: object, lock_key: str) -> Any:
+    """Acquire a named transactional advisory lock via ExecutionOrderStorePort."""
+    return resolve_port("execution_order_store", ExecutionOrderStorePort).acquire_advisory_lock(lock_key, tx=session)
+
+
+async def safe_commit(session: object, label: str = "tx") -> None:
+    """Commit transaction via ExecutionOrderStorePort with label semantics."""
+    await resolve_port("execution_order_store", ExecutionOrderStorePort).commit_tx(tx=session, label=label)
+
+
+def AgentNotifier() -> NotificationPort:
+    """Resolve NotificationPort via ServiceContainer (preserves test patch seam)."""
+    return resolve_port("notification_port", NotificationPort)
 
 
 class _ReentrantAsyncLock(asyncio.Lock):
@@ -131,10 +132,10 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                 self._closing_tickets.add(ticket)
 
                 # Check DB state first — prevent redundant close if already closed
+                sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+                order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
                 async with get_session() as session:
-                    db_pos = (
-                        await session.execute(select(Position).where(Position.mt5_ticket == ticket))
-                    ).scalar_one_or_none()
+                    db_pos = await sync_store.get_position_by_ticket(ticket, tx=session)
                     if db_pos and db_pos.status == "closed":
                         logger.info(f"Position {ticket} is already marked closed in DB.")
                         return {"success": True, "already_closed": True, "ticket": ticket}
@@ -170,9 +171,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
                 async with get_session() as session:
                     # Update DB position record
-                    db_pos = (
-                        await session.execute(select(Position).where(Position.mt5_ticket == ticket))
-                    ).scalar_one_or_none()
+                    db_pos = await sync_store.get_position_by_ticket(ticket, tx=session)
 
                     if db_pos and result.get("success"):
                         is_partial = False
@@ -233,32 +232,30 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                                 logger.debug(f"OutcomeLinker failed for real trade (non-fatal): {e}")
 
                     # Log to orders_log
-                    session.add(
-                        OrderLog(
-                            action="close"
-                            if not (close_lots and db_pos and db_pos.status != "closed")
-                            else "partial_close",
-                            symbol=db_pos.symbol if db_pos else "UNKNOWN",
-                            params_json=json.dumps({"ticket": ticket, "reason": reason, "volume": close_lots}),
-                            requested_by=requested_by,
-                            approved_by="execution_service",
-                            result=json.dumps(result),
-                        )
+                    sync_store.add_order_log(
+                        action="close"
+                        if not (close_lots and db_pos and db_pos.status != "closed")
+                        else "partial_close",
+                        symbol=db_pos.symbol if db_pos else "UNKNOWN",
+                        params_json=json.dumps({"ticket": ticket, "reason": reason, "volume": close_lots}),
+                        requested_by=requested_by,
+                        approved_by="execution_service",
+                        result_json=json.dumps(result),
+                        tx=session,
                     )
 
                     # Log to activity_log
-                    session.add(
-                        ActivityLog(
-                            category="trading",
-                            description=(
-                                f"Position {ticket} closed: profit={result.get('profit')} "
-                                f"| reason={reason} | requested_by={requested_by} | volume={close_lots}"
-                            ),
-                            related_id=ticket,
-                            actor="execution_service",
-                        )
+                    sync_store.add_activity_log(
+                        category="trading",
+                        description=(
+                            f"Position {ticket} closed: profit={result.get('profit')} "
+                            f"| reason={reason} | requested_by={requested_by} | volume={close_lots}"
+                        ),
+                        related_id=ticket,
+                        actor="execution_service",
+                        tx=session,
                     )
-                    await session.commit()
+                    await order_store.commit_tx(tx=session)
 
                 if result.get("success"):
                     logger.info(f"Position {ticket} closed: profit={result.get('profit')} volume={close_lots}")
@@ -271,8 +268,8 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
     async def close_paper_position(
         self,
-        session: AsyncSession,
-        db_pos: Position,
+        session: object,
+        db_pos: PositionRecordView,
         requested_by: str,
         reason: str,
         volume: Optional[float] = None,
@@ -282,8 +279,8 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
     async def _close_paper_position(
         self,
-        session: AsyncSession,
-        db_pos: Position,
+        session: object,
+        db_pos: PositionRecordView,
         requested_by: str,
         reason: str,
         volume: Optional[float] = None,
@@ -292,7 +289,8 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         Repairs PositionGuardian / TrailingStopManager / PositionExitReviewer
         which previously silently no-op'd against fake tickets. (P1-1)
         """
-        from monika.infrastructure.database.models import PaperTradeRecord, PriceOHLCV
+        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
 
         exit_price = None
         try:
@@ -313,17 +311,13 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
             logger.debug(f"[EmergencyManager] Live price fetch failed for paper close: {p_err}")
 
         if not exit_price or exit_price <= 0:
-            last_bar = (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == db_pos.symbol)
-                    .where(PriceOHLCV.timeframe == "M15")
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            exit_price = last_bar.close if last_bar else db_pos.entry_price
+            last_close = await sync_store.get_latest_price_close(
+                db_pos.symbol,
+                timeframe="M15",
+                as_of=clock.now(),
+                tx=session,
+            )
+            exit_price = last_close if last_close is not None else db_pos.entry_price
         now = clock.now()
         is_partial = False
         if volume is not None and db_pos.volume and db_pos.volume > (float(volume) + 1e-4):
@@ -342,16 +336,10 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
         closed_paper_id: Optional[int] = None
         if db_pos.analysis_id and not is_partial:
-            paper = (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.analysis_id == db_pos.analysis_id)
-                    .where(PaperTradeRecord.status == "open")
-                )
-            ).scalar_one_or_none()
+            paper = await sync_store.get_open_paper_trade_by_analysis(int(db_pos.analysis_id), tx=session)
             if paper:
                 closed_paper_id = getattr(paper, "id", None)
-                move = (exit_price - paper.entry_price) if paper.entry_price else 0
+                move = (exit_price - paper.entry_price) if (exit_price and paper.entry_price) else 0
                 if paper.direction == "sell":
                     move = -move
                 init_sl = paper.initial_stop_loss or paper.stop_loss
@@ -379,7 +367,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                 except Exception as e:
                     logger.debug(f"OutcomeLinker failed for paper manual-close: {e}")
 
-        await session.commit()
+        await order_store.commit_tx(tx=session)
         logger.info(f"[PAPER] Position {db_pos.id} ({db_pos.symbol}) closed via {requested_by}: {reason}")
         return {
             "success": True,
@@ -398,20 +386,19 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         Mempause trading baru tanpa menutup paksa posisi yang sudah memiliki SL/breakeven.
         """
         logger.critical(f"CIRCUIT BREAKER TRIGGERED: {reason} (cooldown: {cooldown_seconds}s)")
+        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
         async with get_session() as session:
             await self.gate.pause_trading(session, f"CIRCUIT BREAKER: {reason}")
-            session.add(
-                ActivityLog(
-                    category="trading",
-                    description=f"CIRCUIT BREAKER: {reason} (cooldown: {cooldown_seconds}s)",
-                    actor="execution_service",
-                )
+            sync_store.add_activity_log(
+                category="trading",
+                description=f"CIRCUIT BREAKER: {reason} (cooldown: {cooldown_seconds}s)",
+                actor="execution_service",
+                tx=session,
             )
-            await session.commit()
+            await order_store.commit_tx(tx=session)
 
         try:
-            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
             await AgentNotifier().send_critical(
                 f" <b>CIRCUIT BREAKER ACTIVATED</b>\n"
                 f"<b>Reason:</b> {reason}\n"
@@ -435,24 +422,21 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
         async with self._kill_lock:
             logger.critical(f"KILL SWITCH ACTIVATED: {reason}")
+            sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+            order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
             if hasattr(self, "effect_gate") and self.effect_gate is not None:
                 self.effect_gate.request_abort(f"Kill switch activated: {reason}")
 
             # First, pause all new trading
             async with get_session() as session:
                 await self.gate.pause_trading(session, f"KILL SWITCH: {reason}")
-                session.add(
-                    ActivityLog(
-                        category="trading",
-                        description=f"KILL SWITCH: {reason}",
-                        actor="execution_service",
-                    )
+                sync_store.add_activity_log(
+                    category="trading",
+                    description=f"KILL SWITCH: {reason}",
+                    actor="execution_service",
+                    tx=session,
                 )
-                await session.commit()
-
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import PaperTradeRecord, Position
+                await order_store.commit_tx(tx=session)
 
             max_retries = 3
             result: Dict[str, Any] = {"closed": 0, "failed": 0, "total": 0, "errors": []}
@@ -505,9 +489,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                         await self.mt5.sync_positions_from_mt5(temp_session)
 
                     # Close all open paper/dry-run positions in DB
-                    open_db_positions = (
-                        (await temp_session.execute(select(Position).where(Position.status == "open"))).scalars().all()
-                    )
+                    open_db_positions = await sync_store.list_open_positions(tx=temp_session)
 
                     for pos in open_db_positions:
                         is_paper_pos = getattr(pos, "is_paper", False) or getattr(self, "dry_run", False)
@@ -524,18 +506,10 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                                 if ana_id is not None:
                                     closed_paper_analysis_ids.add(int(ana_id))
 
-                    await temp_session.commit()
+                    await order_store.commit_tx(tx=temp_session)
 
                     # Check remaining live broker positions in DB
-                    active_live_db = (
-                        (
-                            await temp_session.execute(
-                                select(Position).where(Position.status == "open", Position.is_paper == False)
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
+                    active_live_db = await sync_store.list_open_positions(is_paper=False, tx=temp_session)
 
                 if result.get("failed", 0) == 0 and not active_live_db:
                     break
@@ -547,13 +521,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
             # 3. Clean up any remaining orphaned PaperTradeRecord rows
             try:
                 async with get_session() as paper_session:
-                    from monika.infrastructure.database.models import PriceOHLCV
-
-                    open_papers = (
-                        (await paper_session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
-                        .scalars()
-                        .all()
-                    )
+                    open_papers = await sync_store.list_open_paper_trades(tx=paper_session)
 
                     now = clock.now()
                     for paper_rec in open_papers:
@@ -561,16 +529,11 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                             paper_rec.analysis_id is not None and paper_rec.analysis_id in closed_paper_analysis_ids
                         ):
                             continue
-                        last_bar = (
-                            await paper_session.execute(
-                                select(PriceOHLCV)
-                                .where(PriceOHLCV.symbol == paper_rec.symbol)
-                                .order_by(PriceOHLCV.timestamp.desc())
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
-
-                        exit_price = last_bar.close if last_bar else paper_rec.entry_price
+                        last_close = await sync_store.get_latest_price_close(
+                            paper_rec.symbol,
+                            tx=paper_session,
+                        )
+                        exit_price = last_close if last_close is not None else paper_rec.entry_price
                         if paper_rec.entry_price and exit_price and paper_rec.entry_price > 0:
                             move = exit_price - paper_rec.entry_price
                             if paper_rec.direction == "sell":
@@ -583,9 +546,9 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                                 sl_dist = abs(paper_rec.entry_price - paper_rec.stop_loss)
                                 pnl_pct = (move / sl_dist) * (paper_rec.risk_pct or 0.75) if sl_dist > 0 else 0.0
                             else:
-                                vol = float(paper_rec.lot_size or paper_rec.volume or 0.01)
-                                from monika.domain.risk.position_sizing import get_instrument_spec
-
+                                vol = float(
+                                    getattr(paper_rec, "lot_size", None) or getattr(paper_rec, "volume", None) or 0.01
+                                )
                                 spec = get_instrument_spec(paper_rec.symbol)
                                 c_size = spec.contract_size if spec else 100_000
                                 pnl_usd = move * vol * c_size
@@ -603,7 +566,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                         paper_rec.holding_hours = _compute_holding_hours(now, paper_rec.opened_at)
                         paper_closed_count += 1
 
-                    await paper_session.commit()
+                    await order_store.commit_tx(tx=paper_session)
                     logger.info(f"Kill switch: closed {paper_closed_count} paper trades")
             except Exception as e:
                 logger.error(f"Failed to close paper trades during kill switch (non-fatal): {e}")
@@ -620,46 +583,32 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
             # 5. Sync DB to reflect closures and de-arm kill_switch trigger flag
             async with get_session() as session:
-                session.add(
-                    ActivityLog(
-                        category="trading",
-                        description=(
-                            f"Kill switch complete: closed={total_closed} (live={live_closed_count}, "
-                            f"paper={paper_closed_count}), failed={failed_cnt}, total={total_cnt}"
-                        ),
-                        actor="execution_service",
-                    )
+                sync_store.add_activity_log(
+                    category="trading",
+                    description=(
+                        f"Kill switch complete: closed={total_closed} (live={live_closed_count}, "
+                        f"paper={paper_closed_count}), failed={failed_cnt}, total={total_cnt}"
+                    ),
+                    actor="execution_service",
+                    tx=session,
                 )
 
-                session.add(
-                    OrderLog(
-                        action="kill_switch",
-                        symbol="ALL",
-                        params_json=json.dumps({"reason": reason}),
-                        requested_by="system_or_user",
-                        approved_by="execution_service",
-                        result=json.dumps(result),
-                    )
+                sync_store.add_order_log(
+                    action="kill_switch",
+                    symbol="ALL",
+                    params_json=json.dumps({"reason": reason}),
+                    requested_by="system_or_user",
+                    approved_by="execution_service",
+                    result_json=json.dumps(result),
+                    tx=session,
                 )
 
                 # De-arm SystemConfig kill_switch so restarted agent does not loop-trigger
-                cfg_kill = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == "kill_switch"))
-                ).scalar_one_or_none()
-                if cfg_kill:
-                    cfg_kill.value = "false"
-                else:
-                    session.add(SystemConfig(key="kill_switch", value="false"))
+                await order_store.upsert_config_value("kill_switch", "false", tx=session)
 
                 # Lockout is maintained safely via manual_trading_paused
-                cfg_pause = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == "manual_trading_paused"))
-                ).scalar_one_or_none()
                 pause_val = f"true:KILL SWITCH: {reason}"
-                if cfg_pause:
-                    cfg_pause.value = pause_val
-                else:
-                    session.add(SystemConfig(key="manual_trading_paused", value=pause_val))
+                await order_store.upsert_config_value("manual_trading_paused", pause_val, tx=session)
 
                 await safe_commit(session, label="kill_switch")
 
@@ -679,8 +628,6 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                         f"Kill switch: {len(agent_positions)} positions STILL OPEN after {max_retries} retries!"
                     )
                     try:
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
                         await AgentNotifier().send_critical(
                             f"[DARURAT] KILL SWITCH INCOMPLETE\n"
                             f"{len(agent_positions)} posisi masih terbuka!\n"
@@ -692,8 +639,6 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
             logger.critical(f"Kill switch complete: {total_closed}/{total_cnt} positions closed")
 
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
                 notifier = AgentNotifier()
                 await notifier.send_critical(
                     f"[STOP] <b>KILL SWITCH COMPLETE</b>\n"
@@ -705,7 +650,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
             return result
 
-    async def resume_trading(self, session: Optional[AsyncSession] = None, requested_by: str = "operator") -> dict:
+    async def resume_trading(self, session: Optional[object] = None, requested_by: str = "operator") -> dict:
         """
         Universal resume handler:
         - Resets EffectGate to ACTIVE
@@ -743,22 +688,23 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
             except Exception as flag_err:
                 logger.error(f"[ExecutionService] Failed removing disk kill flag: {flag_err}")
 
-        async def _do_resume(sess: AsyncSession):
+        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
+
+        async def _do_resume(sess: object):
             if hasattr(self, "gate") and self.gate is not None:
                 await self.gate.resume_trading(sess, allow_clear_emergency=True, clear_disk_flag=True)
 
             # Ensure all flags are cleared in SystemConfig
-            for key in ("kill_switch", "manual_trading_paused", "trading_paused", "system_paused"):
-                cfg = (await sess.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
-                if cfg:
-                    cfg.value = "false"
+            await sync_store.clear_pause_and_kill_configs(
+                ("kill_switch", "manual_trading_paused", "trading_paused", "system_paused"),
+                tx=sess,
+            )
 
-            sess.add(
-                ActivityLog(
-                    category="trading",
-                    description=f"Trading resumed by {requested_by}: all pause & kill flags cleared, EffectGate reset.",
-                    actor=requested_by,
-                )
+            sync_store.add_activity_log(
+                category="trading",
+                description=f"Trading resumed by {requested_by}: all pause & kill flags cleared, EffectGate reset.",
+                actor=requested_by,
+                tx=sess,
             )
             await safe_commit(sess, label="universal_resume_trading")
 
@@ -817,11 +763,9 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                     errors.append(f"Ticket {ticket}: {res['error']}")
 
         # 2. Ambil posisi paper DB jika ada
+        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
         async with get_session() as session:
-            paper_query = select(Position).where(Position.status == "open")
-            if symbol:
-                paper_query = paper_query.where(Position.symbol == symbol.strip().upper())
-            db_positions = (await session.execute(paper_query)).scalars().all()
+            db_positions = await sync_store.list_open_positions(symbol=symbol, tx=session)
             for db_pos in db_positions:
                 if getattr(db_pos, "is_paper", False):
                     pnl = float(db_pos.pnl or 0.0)

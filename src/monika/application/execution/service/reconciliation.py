@@ -11,10 +11,9 @@ import logging
 import time
 from typing import Any, Dict, List, Optional, Set, Union
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.domain.ports import PositionRepositoryPort, TradeProposalRepositoryPort, UnitOfWorkPort
-from monika.infrastructure.database.repositories import PositionRepository, TradeProposalRepository
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 
 logger = logging.getLogger("TradingAgent.ExecutionService.Reconciliation")
 
@@ -24,7 +23,7 @@ class ReconciliationHelper:
 
     @staticmethod
     async def restore_executed_ids_from_db(
-        session: Union[AsyncSession, UnitOfWorkPort],
+        session: Union[object, UnitOfWorkPort],
         executed_ids_dict: Dict[Any, float],
         limit: int = 500,
         is_paper: Optional[bool] = None,
@@ -49,26 +48,16 @@ class ReconciliationHelper:
             if isinstance(session, UnitOfWorkPort):
                 pos_repo: PositionRepositoryPort = session.positions
                 trade_repo: TradeProposalRepositoryPort = session.trade_proposals
+                collected = (
+                    list(await pos_repo.get_recent_executed_analysis_ids(limit=limit))
+                    + list(await trade_repo.get_recent_executed_analysis_ids(limit=limit))
+                    + list(await pos_repo.get_recent_order_executed_analysis_ids(limit=limit))
+                )
             else:
-                pos_repo = PositionRepository(session)
-                trade_repo = TradeProposalRepository(session)
+                store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+                collected = await store.get_recent_executed_analysis_ids(limit=limit, tx=session)
 
-            # 1. From Position
-            for aid in await pos_repo.get_recent_executed_analysis_ids(limit=limit):
-                key = _cache_key(aid)
-                if aid and key not in executed_ids_dict:
-                    executed_ids_dict[key] = now_ts
-                    restored += 1
-
-            # 2. From MT5Signal
-            for aid in await trade_repo.get_recent_executed_analysis_ids(limit=limit):
-                key = _cache_key(aid)
-                if aid and key not in executed_ids_dict:
-                    executed_ids_dict[key] = now_ts
-                    restored += 1
-
-            # 3. From Order
-            for aid in await pos_repo.get_recent_order_executed_analysis_ids(limit=limit):
+            for aid in collected:
                 key = _cache_key(aid)
                 if aid and key not in executed_ids_dict:
                     executed_ids_dict[key] = now_ts

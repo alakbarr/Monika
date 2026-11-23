@@ -20,21 +20,14 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 import monika.core.primitives.clock as clock
 from monika.application.agent.estop import is_estop_active
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer, get_instrument_spec
-from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    Order,
-    OrderStatus,
-    Position,
-)
 
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
@@ -44,8 +37,8 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
 
     async def execute_tranche_order(
         self,
-        session: AsyncSession,
-        analysis: AssetAnalysis,
+        session: object,
+        analysis: Any,
         tranche_ratios: Tuple[float, float] = (0.5, 0.5),
         account_equity: Optional[float] = None,
     ) -> Dict[str, Any]:
@@ -185,9 +178,11 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
 
             max_spread_mult = self.settings.get("execution", {}).get("max_spread_multiplier", {}).get(symbol, 10.0)
 
+            order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+
             async def _submit_tranche_leg(
                 leg_num: int, lots: float, tp: Optional[float], comment_tag: str
-            ) -> Tuple[Optional[Order], dict]:
+            ) -> Tuple[Optional[Any], dict]:
                 order = OrderCreator.create_order(
                     symbol=symbol,
                     order_type="MARKET",
@@ -198,7 +193,7 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                     is_paper=self.dry_run,
                 )
                 order.replay_policy = "never"
-                session.add(order)
+                order_store.add_record(order, tx=session)
                 await self._transition_order_state(
                     session, order, OrderStatus.PENDING_SUBMIT, reason=f"Tranche leg {leg_num} initialized"
                 )
@@ -209,7 +204,7 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                     reason=f"Order intent committed for tranche leg {leg_num}",
                     details={"analysis_id": analysis.id, "group_id": tranche_group_id},
                 )
-                await session.flush()
+                await order_store.flush_tx(tx=session)
                 await self._transition_order_state(
                     session,
                     order,
@@ -217,7 +212,7 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                     reason=f"Submitting tranche leg {leg_num} to broker adapter",
                     details={"analysis_id": analysis.id, "group_id": tranche_group_id},
                 )
-                await session.flush()
+                await order_store.flush_tx(tx=session)
 
                 if hasattr(self, "rate_throttler") and self.rate_throttler:
                     await self.rate_throttler.wait_and_acquire()
@@ -304,7 +299,7 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
             # Submit Leg 1 & Leg 2 (guarded by outer canonical symbol lock)
             order_leg1, res_leg1 = await _submit_tranche_leg(1, lots_1, tp_price, "L1")
             if not res_leg1.get("success"):
-                await session.commit()
+                await order_store.commit_tx(tx=session)
                 return {"success": False, "reason": f"Leg 1 order failed: {res_leg1.get('error')}"}
 
             order_leg2, res_leg2 = await _submit_tranche_leg(2, lots_2, tp_2, "L2")
@@ -365,12 +360,12 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                             auto_commit=False,
                             order_id=order_leg1.id if order_leg1 else None,
                         )
-                        pos = (
-                            await session.execute(select(Position).where(Position.mt5_ticket == res_leg1["ticket"]))
-                        ).scalar_one_or_none()
-                        if pos:
-                            pos.status = "orphan_pending_close"
-                        await session.commit()
+                        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+                        await order_store.mark_position_orphan_by_ticket(
+                            int(res_leg1["ticket"]),
+                            tx=session,
+                        )
+                        await order_store.commit_tx(tx=session)
                     except Exception as save_orphan_err:
                         logger.error(f"Failed to persist orphan record: {save_orphan_err}")
 
@@ -380,7 +375,7 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                     analysis.execution_notes = (
                         f"Leg 2 order failed ({res_leg2.get('error')}). Leg 1 rolled back successfully."
                     )
-                    await session.commit()
+                    await order_store.commit_tx(tx=session)
                     return {"success": False, "reason": f"Leg 2 order failed: {res_leg2.get('error')}"}
 
             # Save both positions to DB with pair_group_id safely wrapped
@@ -430,10 +425,10 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                     order_id=order_leg2.id if order_leg2 else None,
                 )
 
-                await session.commit()
+                await order_store.commit_tx(tx=session)
             except Exception as db_save_err:
                 logger.critical(f"Failed to persist tranche positions to DB: {db_save_err}", exc_info=True)
-                await session.rollback()
+                await order_store.rollback_tx(tx=session)
                 adapter = getattr(self, "broker_adapter", None)
                 for leg_label, leg_res in (("L1", res_leg1), ("L2", res_leg2)):
                     ticket = leg_res.get("ticket")

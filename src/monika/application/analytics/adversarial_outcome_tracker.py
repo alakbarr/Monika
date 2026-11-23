@@ -1,57 +1,52 @@
 import json
 import logging
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
+from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from monika.core.analytics.trade_metrics import is_trade_win
+from monika.core.container import get_container
+from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort
 
 logger = logging.getLogger("TradingAgent.AdversarialOutcomeTracker")
 
 
-async def compute_adversarial_check_correlation(session: AsyncSession, days_back: int = 60) -> dict:
-    """Mengecek apakah verdict adversarial_check (approve/hard_block/recommend_block)
-    benar-benar berkorelasi dengan outcome trade — untuk kalibrasi alert_on_extreme_only."""
-    from monika.application.analytics.edge_tracker import is_trade_win
-    from monika.infrastructure.database.models import PaperTradeRecord, SystemConfig
+def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> AnalyticsQueryStorePort:
+    from monika.application.bootstrap import resolve_port
 
+    return resolve_port("analytics_query_store", AnalyticsQueryStorePort, store)
+
+
+async def compute_adversarial_check_correlation(
+    session: object,
+    days_back: int = 60,
+    *,
+    store: Optional[AnalyticsQueryStorePort] = None,
+) -> dict[str, Any]:
+    """Check whether adversarial_check verdicts correlate with closed paper trade outcomes."""
+    repo = _resolve_store(store)
     since = datetime.now(UTC) - timedelta(days=days_back)
-    rows = (
-        (
-            await session.execute(
-                select(SystemConfig)
-                .where(SystemConfig.key.like("adversarial_outcome_%"))
-                .order_by(SystemConfig.key.desc())
-            )
-        )
-        .scalars()
-        .all()
-    )
+    rows = await repo.list_configs_by_prefix("adversarial_outcome_", tx=session)
+
     flagged_wins, flagged_total, clean_wins, clean_total = 0, 0, 0, 0
-    for cfg in rows:
+    for _key, raw_val in rows:
         try:
-            if not cfg.value:
+            data = json.loads(raw_val)
+            analysis_id = data.get("analysis_id")
+            if analysis_id is None:
                 continue
-            data = json.loads(cfg.value)
-            trade = (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.analysis_id == data["analysis_id"])
-                    .where(PaperTradeRecord.status == "closed")
-                    .where(PaperTradeRecord.closed_at >= since)
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            trade = await repo.get_closed_trade_by_analysis_id(int(analysis_id), closed_since=since, tx=session)
             if not trade:
                 continue
-            is_win = is_trade_win(trade)
+            win = is_trade_win(trade)
             if data.get("recommend_block") or data.get("hard_block"):
                 flagged_total += 1
-                flagged_wins += int(is_win)
+                flagged_wins += int(win)
             else:
                 clean_total += 1
-                clean_wins += int(is_win)
+                clean_wins += int(win)
         except Exception:
             continue
+
     if flagged_total < 5 or clean_total < 5:
         return {"status": "insufficient_data"}
     flagged_wr = flagged_wins / flagged_total * 100

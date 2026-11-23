@@ -14,13 +14,18 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.position import PositionEntity
-from monika.infrastructure.database.repositories.position_repository import PositionRepository
+from monika.domain.ports.repository import PositionRepositoryPort
+from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
+from monika.domain.ports.service_trading_store_port import ServiceTradingStorePort
 
 logger = logging.getLogger("Monika.Application.PortfolioService")
+
+
+def PositionRepository(session: Any) -> PositionRepositoryPort:
+    return resolve_port("service_trading_store", ServiceTradingStorePort).resolve_position_store(session)
 
 
 class PortfolioService:
@@ -28,57 +33,56 @@ class PortfolioService:
 
     @staticmethod
     async def get_open_positions(
-        session: AsyncSession,
+        session: object,
         symbol: Optional[str] = None,
         is_paper: Optional[bool] = None,
     ) -> List[PositionEntity]:
         """Fetch all currently open positions with optional symbol and paper filter."""
-        repo = PositionRepository(session)
-        return list(await repo.get_open_positions(symbol=symbol, is_paper=is_paper))
+        store = resolve_port("service_market_store", ServiceMarketStorePort)
+        return await store.get_open_positions(symbol=symbol, is_paper=is_paper, tx=session)
 
     @staticmethod
     async def get_closed_positions(
-        session: AsyncSession,
+        session: object,
         limit: int = 50,
         symbol: Optional[str] = None,
         is_paper: Optional[bool] = None,
     ) -> List[PositionEntity]:
         """Fetch recently closed positions with pagination and filters."""
-        repo = PositionRepository(session)
-        return list(await repo.get_closed_positions(limit=limit, symbol=symbol, is_paper=is_paper))
+        store = resolve_port("service_market_store", ServiceMarketStorePort)
+        return await store.get_closed_positions(limit=limit, symbol=symbol, is_paper=is_paper, tx=session)
 
     @staticmethod
     async def get_portfolio_metrics(
-        session: AsyncSession,
+        session: object,
         is_paper: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Calculate high-level portfolio performance metrics (Win Rate, Total PnL, Volume)."""
-        repo = PositionRepository(session)
-        return await repo.get_portfolio_metrics(is_paper=is_paper)
+        store = resolve_port("service_market_store", ServiceMarketStorePort)
+        return dict(await store.get_portfolio_metrics(is_paper=is_paper, tx=session))
 
     @staticmethod
     async def get_active_orders(
-        session: AsyncSession,
+        session: object,
         symbol: Optional[str] = None,
         limit: int = 50,
     ) -> List[OrderEntity]:
         """Fetch pending or in-flight orders."""
-        repo = PositionRepository(session)
-        return list(await repo.get_active_orders(symbol=symbol, limit=limit))
+        store = resolve_port("service_market_store", ServiceMarketStorePort)
+        return await store.get_active_orders(symbol=symbol, limit=limit, tx=session)
 
     @staticmethod
     async def get_order_logs(
-        session: AsyncSession,
+        session: object,
         limit: int = 50,
         action: Optional[str] = None,
     ) -> Sequence[Any]:
         """Fetch latest raw broker order audit logs."""
-        repo = PositionRepository(session)
-        return await repo.get_recent_order_logs(limit=limit, action=action)
+        return await PositionRepository(session).get_recent_order_logs(limit=limit, action=action)
 
     @staticmethod
     async def get_portfolio_exposure(
-        session: AsyncSession,
+        session: object,
         is_paper: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Aggregate total exposure, gross lots, net lots, and by-symbol breakdown."""

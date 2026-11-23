@@ -1,0 +1,678 @@
+# ==============================================================================
+# File: infrastructure/database/repositories/service_dashboard_query_repository.py
+# ==============================================================================
+
+"""SQLAlchemy implementation of `ServiceDashboardQueryStorePort` (PR R3.2 Wave A)."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timezone
+import json
+import logging
+from typing import Any, AsyncIterator, Optional
+
+from sqlalchemy import desc, or_, select, text
+
+from monika.infrastructure.database.db import AsyncSessionLocal, get_engine
+from monika.infrastructure.database.models import (
+    ActivityLog,
+    AssetAnalysis,
+    CandidateLesson,
+    DecisionReflection,
+    FundamentalBrief,
+    PaperTradeRecord,
+    PlaybookRuleAttribution,
+    RiskState,
+    SystemConfig,
+    TokenUsageLog,
+    VIXData,
+)
+from monika.infrastructure.database.repositories import (
+    ActivityLogRepository,
+    PositionRepository,
+    SystemConfigRepository,
+)
+from monika.infrastructure.database.repositories.delivery_ledger_repo import SqlAlchemyDeliveryLedgerRepository
+
+logger = logging.getLogger("Monika.Infrastructure.ServiceDashboardQueryRepository")
+
+
+@asynccontextmanager
+async def _open_tx(*, tx: Optional[object] = None, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
+    if tx is not None:
+        yield tx
+        return
+    if callable(tx_opener):
+        opener: Any = tx_opener
+        async with opener() as session:
+            yield session
+        return
+    async with AsyncSessionLocal() as session:
+        yield session
+
+
+def _parse_iso_datetime(val: Any) -> Optional[datetime]:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, date):
+        return datetime.combine(val, datetime.min.time(), tzinfo=timezone.utc)
+    if isinstance(val, str):
+        try:
+            dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            return None
+    return None
+
+
+class SqlAlchemyServiceDashboardQueryRepository:
+    """SQLAlchemy adapter backing `ServiceDashboardQueryStorePort`."""
+
+    async def record_activity(
+        self,
+        *,
+        category: str,
+        description: str,
+        actor: str,
+        related_id: Optional[int] = None,
+        tx_opener: Optional[object] = None,
+    ) -> None:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            session.add(
+                ActivityLog(
+                    category=category,
+                    description=description,
+                    actor=actor,
+                    related_id=related_id,
+                )
+            )
+            await session.commit()
+
+    async def probe_engine_health(self) -> bool:
+        engine = get_engine()
+        try:
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+            return True
+        except Exception as exc:
+            logger.warning("DB health check failed: %s", exc)
+            return False
+
+    async def fetch_health_diagnostics_bundle(
+        self,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> dict[str, object]:
+        from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+
+        engine = get_engine()
+        db_ok = await self.probe_engine_health()
+
+        last_scraper = None
+        last_cycle = None
+        try:
+            async with engine.connect() as conn:
+                scraper_res = await conn.execute(
+                    text("SELECT MAX(timestamp) FROM activity_log WHERE category = 'scraping'")
+                )
+                last_scraper = _parse_iso_datetime(scraper_res.scalar_one_or_none())
+                cycle_res = await conn.execute(
+                    text("SELECT MAX(timestamp) FROM activity_log WHERE category = 'analysis'")
+                )
+                last_cycle = _parse_iso_datetime(cycle_res.scalar_one_or_none())
+        except Exception as exc:
+            logger.warning("ActivityLog query failed: %s", exc)
+
+        api_cost = 0.0
+        try:
+            async with engine.connect() as conn:
+                cost_res = await conn.execute(text("SELECT value FROM system_config WHERE key = 'api_costs'"))
+                cost_val = cost_res.scalar_one_or_none()
+                if cost_val:
+                    api_cost = float(json.loads(cost_val).get("total_usd_ytd", 0.0))
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+        data_freshness: dict[str, object] = {}
+        try:
+            async with engine.connect() as conn:
+                now_dt = datetime.now(timezone.utc)
+                now_ts = now_dt.timestamp()
+
+                res = await conn.execute(text("SELECT MAX(fetched_at) FROM news_items"))
+                n_dt = _parse_iso_datetime(res.scalar_one_or_none())
+                data_freshness["news_hours_old"] = round((now_ts - n_dt.timestamp()) / 3600, 1) if n_dt else None
+
+                res = await conn.execute(text("SELECT MAX(fetched_at) FROM economic_calendar"))
+                c_dt = _parse_iso_datetime(res.scalar_one_or_none())
+                data_freshness["calendar_hours_old"] = round((now_ts - c_dt.timestamp()) / 3600, 1) if c_dt else None
+
+                res = await conn.execute(text("SELECT MAX(date) FROM vix_data"))
+                v_dt = _parse_iso_datetime(res.scalar_one_or_none())
+                data_freshness["vix_days_old"] = (now_dt.date() - v_dt.date()).days if v_dt else None
+
+                res = await conn.execute(text("SELECT MAX(report_date) FROM cot_report"))
+                cot_dt = _parse_iso_datetime(res.scalar_one_or_none())
+                data_freshness["cot_days_old"] = (now_dt.date() - cot_dt.date()).days if cot_dt else None
+        except Exception as exc:
+            logger.warning("Data freshness check failed: %s", exc)
+
+        gemini_quota: dict[str, object] = {}
+        try:
+            async with _open_tx(tx_opener=tx_opener) as session:
+                limiter = GeminiRateLimiter(session)
+                gemini_quota["flash"] = await limiter.get_usage("flash")
+                gemini_quota["flash_lite"] = await limiter.get_usage("flash_lite")
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+        dead_letter_count = 0
+        try:
+            dead_letter_count = int(await SqlAlchemyDeliveryLedgerRepository().count_dead_letters())
+        except Exception:
+            dead_letter_count = 0
+
+        return {
+            "db_ok": db_ok,
+            "last_scraper": last_scraper.isoformat() if last_scraper else None,
+            "last_cycle": last_cycle.isoformat() if last_cycle else None,
+            "api_cost": api_cost,
+            "data_freshness": data_freshness,
+            "gemini_quota": gemini_quota,
+            "dead_letter_count": dead_letter_count,
+        }
+
+    async def get_gemini_quota_usage(
+        self,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> dict[str, dict[str, object]]:
+        from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+
+        async with _open_tx(tx_opener=tx_opener) as session:
+            limiter = GeminiRateLimiter(session)
+            flash_usage = dict(await limiter.get_usage("flash"))
+            lite_usage = dict(await limiter.get_usage("flash_lite"))
+            return {"flash": flash_usage, "flash_lite": lite_usage}
+
+    async def list_vix_history(
+        self,
+        *,
+        limit: int = 30,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            rows = (await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(limit))).scalars().all()
+            return [
+                {
+                    "date": (
+                        r.date.date() if hasattr(r.date, "date") and callable(getattr(r.date, "date")) else r.date
+                    ).isoformat()
+                    if r.date
+                    else None,
+                    "close": round(r.close, 2) if r.close else None,
+                }
+                for r in reversed(rows)
+            ]
+
+    async def get_latest_brief(
+        self,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> Optional[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            brief = (
+                await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
+            ).scalar_one_or_none()
+            if not brief:
+                return None
+            structured = None
+            if brief.structured_json:
+                try:
+                    structured = json.loads(brief.structured_json)
+                except Exception:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
+            return {
+                "id": brief.id,
+                "generated_at": brief.generated_at.isoformat() if brief.generated_at else None,
+                "valid_until": brief.valid_until.isoformat() if brief.valid_until else None,
+                "content_markdown": brief.content_markdown or "",
+                "structured": structured,
+            }
+
+    async def get_overview_db_snapshot(
+        self,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> dict[str, object]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            pos_repo = PositionRepository(session)
+            cfg_repo = SystemConfigRepository(session)
+            pos_count = await pos_repo.count_open_positions()
+            today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            risk = (
+                await session.execute(
+                    select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
+                )
+            ).scalar_one_or_none()
+            balance_cfg = await cfg_repo.get("account_balance") or await cfg_repo.get("initial_balance")
+            vix = (await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))).scalar_one_or_none()
+            last_analysis = (
+                await session.execute(select(AssetAnalysis).order_by(AssetAnalysis.generated_at.desc()).limit(1))
+            ).scalar_one_or_none()
+            ks_raw = await cfg_repo.get("kill_switch")
+            sys_paused_raw = await cfg_repo.get("system_paused")
+            return {
+                "pos_count": pos_count,
+                "balance_cfg": balance_cfg,
+                "risk": {
+                    "starting_balance": getattr(risk, "starting_balance", None),
+                    "daily_pnl": risk.daily_pnl,
+                    "current_drawdown": risk.current_drawdown,
+                    "trading_paused": bool(risk.trading_paused),
+                    "reason": risk.reason,
+                }
+                if risk
+                else None,
+                "vix_close": round(vix.close, 2) if vix else None,
+                "vix_date": vix.date.isoformat() if vix else None,
+                "last_analysis_at": last_analysis.generated_at.isoformat() if last_analysis else None,
+                "ks_cfg": str(ks_raw or "").strip().lower() == "true",
+                "sys_paused_cfg": str(sys_paused_raw or "").strip().lower() == "true",
+            }
+
+    async def list_recent_activity(
+        self,
+        *,
+        limit: int = 50,
+        category: Optional[str] = None,
+        offset: int = 0,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            logs = await ActivityLogRepository(session).get_recent(limit=limit, offset=offset, category=category)
+            return [
+                {
+                    "id": log.id,
+                    "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+                    "category": log.category,
+                    "description": log.description,
+                    "related_id": log.related_id,
+                    "actor": log.actor,
+                }
+                for log in logs
+            ]
+
+    async def list_edge_metrics_records(
+        self,
+        *,
+        since: datetime,
+        tx: object,
+    ) -> list[dict[str, object]]:
+        session: Any = tx
+        records = (
+            await session.execute(
+                select(PaperTradeRecord, AssetAnalysis)
+                .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
+                .where(PaperTradeRecord.closed_at >= since)
+                .where(PaperTradeRecord.status == "closed")
+                .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
+            )
+        ).all()
+        return [
+            {
+                "exit_reason": r.exit_reason,
+                "entry_price": r.entry_price,
+                "stop_loss": r.stop_loss,
+                "exit_price": r.exit_price,
+                "direction": r.direction,
+                "holding_hours": r.holding_hours,
+            }
+            for r, _a in records
+        ]
+
+    async def fetch_analysis_quality_raw(
+        self,
+        *,
+        since: datetime,
+        tx_opener: Optional[object] = None,
+    ) -> dict[str, object]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            recent_analyses = (
+                (
+                    await session.execute(
+                        select(AssetAnalysis)
+                        .where(AssetAnalysis.generated_at >= since)
+                        .where(AssetAnalysis.decision.in_(["buy", "sell"]))
+                        .where(
+                            or_(
+                                AssetAnalysis.decision_source.is_(None),
+                                AssetAnalysis.decision_source != "edge_registry",
+                            )
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            closed_trades = (
+                (
+                    await session.execute(
+                        select(PaperTradeRecord)
+                        .where(PaperTradeRecord.closed_at >= since)
+                        .where(PaperTradeRecord.status == "closed")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return {
+                "analyses": [
+                    {"confluence_score": a.confluence_score, "priced_in_score": a.priced_in_score}
+                    for a in recent_analyses
+                ],
+                "closed_exit_reasons": [t.exit_reason for t in closed_trades],
+            }
+
+    async def fetch_ssvp_health_configs(
+        self,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> tuple[Optional[str], Optional[str]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            cfg_calib = (
+                await session.execute(select(SystemConfig).where(SystemConfig.key == "cds_threshold_calibration"))
+            ).scalar_one_or_none()
+            cfg_infl = (
+                (
+                    await session.execute(
+                        select(SystemConfig).where(
+                            SystemConfig.key.in_(["score_inflation_correction_threshold", "score_inflation_report"])
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            return (
+                cfg_calib.value if cfg_calib and cfg_calib.value else None,
+                cfg_infl.value if cfg_infl and cfg_infl.value else None,
+            )
+
+    async def list_memory_reflections(
+        self,
+        *,
+        symbol: Optional[str] = None,
+        limit: int = 50,
+        profitable_only: Optional[bool] = None,
+        whatif_only: Optional[bool] = None,
+        search: Optional[str] = None,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            stmt = select(DecisionReflection).order_by(desc(DecisionReflection.id))
+            if symbol:
+                stmt = stmt.where(DecisionReflection.symbol.ilike(f"%{symbol.strip()}%"))
+            if profitable_only is True:
+                stmt = stmt.where(DecisionReflection.was_profitable.is_(True))
+            elif profitable_only is False:
+                stmt = stmt.where(DecisionReflection.was_profitable.is_(False))
+            if whatif_only is True:
+                stmt = stmt.where(DecisionReflection.is_paper_whatif.is_(True))
+            elif whatif_only is False:
+                stmt = stmt.where(DecisionReflection.is_paper_whatif.is_(False))
+            if search and search.strip():
+                term = f"%{search.strip()}%"
+                stmt = stmt.where(
+                    or_(
+                        DecisionReflection.reflection_text.ilike(term),
+                        DecisionReflection.specific_lesson.ilike(term),
+                        DecisionReflection.rationale_summary.ilike(term),
+                        DecisionReflection.next_trade_adjustment.ilike(term),
+                    )
+                )
+            reflections = (await session.execute(stmt.limit(limit))).scalars().all()
+            return [
+                {
+                    "id": r.id,
+                    "symbol": r.symbol,
+                    "decision": r.decision,
+                    "confidence": r.confidence,
+                    "confluence_score": r.confluence_score,
+                    "rationale_summary": r.rationale_summary,
+                    "outcome_pnl_usd": r.outcome_pnl_usd,
+                    "holding_hours": r.holding_hours,
+                    "exit_reason": r.exit_reason,
+                    "was_profitable": r.was_profitable,
+                    "reflection_text": r.reflection_text,
+                    "next_trade_adjustment": r.next_trade_adjustment,
+                    "specific_lesson": r.specific_lesson,
+                    "lesson_tags": r.lesson_tags,
+                    "alpha_return": r.alpha_return,
+                    "process_was_sound": r.process_was_sound,
+                    "outcome_process_classification": r.outcome_process_classification,
+                    "macro_thesis_correct": r.macro_thesis_correct,
+                    "debate_verdict": r.debate_verdict,
+                    "debate_summary": r.debate_summary,
+                    "is_paper_whatif": r.is_paper_whatif,
+                    "whatif_reason": r.whatif_reason,
+                }
+                for r in reflections
+            ]
+
+    async def list_memory_lessons(
+        self,
+        *,
+        symbol: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 50,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            stmt = select(CandidateLesson).order_by(desc(CandidateLesson.id))
+            if symbol:
+                stmt = stmt.where(CandidateLesson.symbol.ilike(f"%{symbol.strip()}%"))
+            if status:
+                stmt = stmt.where(CandidateLesson.status == status.strip().lower())
+            lessons = (await session.execute(stmt.limit(limit))).scalars().all()
+            return [
+                {
+                    "id": item.id,
+                    "symbol": item.symbol,
+                    "lesson_text": item.lesson_text,
+                    "status": item.status,
+                    "proposed_at": item.proposed_at.isoformat() if item.proposed_at else None,
+                    "evaluated_trades_count": item.evaluated_trades_count,
+                    "win_rate_delta": item.win_rate_delta,
+                    "sharpe_delta": item.sharpe_delta,
+                    "promoted_at": item.promoted_at.isoformat() if item.promoted_at else None,
+                    "rejection_reason": item.rejection_reason,
+                    "condition_tags": item.condition_tags,
+                }
+                for item in lessons
+            ]
+
+    async def list_memory_playbooks(
+        self,
+        *,
+        limit: int = 50,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            stmt = select(PlaybookRuleAttribution).order_by(desc(PlaybookRuleAttribution.id)).limit(limit)
+            records = (await session.execute(stmt)).scalars().all()
+            return [
+                {
+                    "id": p.id,
+                    "rule_hash": p.rule_hash,
+                    "symbol": p.symbol,
+                    "rule_text": p.rule_text,
+                    "status": p.status,
+                    "times_triggered": p.times_triggered,
+                    "wins_count": p.wins_count,
+                    "losses_count": p.losses_count,
+                    "total_pnl": p.total_pnl,
+                    "win_rate": p.win_rate,
+                    "last_triggered_at": p.last_triggered_at.isoformat() if p.last_triggered_at else None,
+                    "promoted_at": p.promoted_at.isoformat() if p.promoted_at else None,
+                    "deprecated_at": p.deprecated_at.isoformat() if p.deprecated_at else None,
+                    "deprecation_reason": p.deprecation_reason,
+                }
+                for p in records
+            ]
+
+    async def search_memory_db_records(
+        self,
+        *,
+        term: str,
+        limit: int = 50,
+        symbol: Optional[str] = None,
+        include_reflections: bool = True,
+        tx: object,
+    ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+        session: Any = tx
+        reflections_out: list[dict[str, object]] = []
+        lessons_out: list[dict[str, object]] = []
+
+        if include_reflections:
+            r_stmt = (
+                select(DecisionReflection)
+                .where(
+                    or_(
+                        DecisionReflection.reflection_text.ilike(term),
+                        DecisionReflection.specific_lesson.ilike(term),
+                        DecisionReflection.rationale_summary.ilike(term),
+                        DecisionReflection.next_trade_adjustment.ilike(term),
+                    )
+                )
+                .order_by(desc(DecisionReflection.id))
+                .limit(limit)
+            )
+            if symbol:
+                r_stmt = r_stmt.where(DecisionReflection.symbol.ilike(f"%{symbol.strip()}%"))
+            for r in (await session.execute(r_stmt)).scalars().all():
+                reflections_out.append(
+                    {
+                        "id": r.id,
+                        "symbol": r.symbol,
+                        "decision": r.decision,
+                        "outcome_pnl_usd": r.outcome_pnl_usd,
+                        "reflection_text": r.reflection_text,
+                        "specific_lesson": r.specific_lesson,
+                        "next_trade_adjustment": r.next_trade_adjustment,
+                        "was_profitable": r.was_profitable,
+                    }
+                )
+
+        l_stmt = (
+            select(CandidateLesson)
+            .where(
+                or_(
+                    CandidateLesson.lesson_text.ilike(term),
+                    CandidateLesson.condition_tags.ilike(term),
+                )
+            )
+            .order_by(desc(CandidateLesson.id))
+            .limit(limit)
+        )
+        if symbol:
+            l_stmt = l_stmt.where(CandidateLesson.symbol.ilike(f"%{symbol.strip()}%"))
+        for lesson in (await session.execute(l_stmt)).scalars().all():
+            lessons_out.append(
+                {
+                    "id": lesson.id,
+                    "symbol": lesson.symbol,
+                    "lesson_text": lesson.lesson_text,
+                    "status": lesson.status,
+                    "win_rate_delta": lesson.win_rate_delta,
+                }
+            )
+        return reflections_out, lessons_out
+
+    def get_context_tracker_summary(self) -> dict[str, object]:
+        from monika.infrastructure.llm.context_tracker import get_context_tracker
+
+        return dict(get_context_tracker().get_summary())
+
+    async def list_playbook_tree_rows(
+        self,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(PlaybookRuleAttribution).order_by(
+                            PlaybookRuleAttribution.symbol, PlaybookRuleAttribution.promoted_at.desc()
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return [
+                {
+                    "id": r.id,
+                    "symbol": r.symbol or "GLOBAL",
+                    "rule_hash": r.rule_hash,
+                    "status": r.status,
+                    "rule_text": r.rule_text,
+                    "times_triggered": r.times_triggered,
+                    "wins_count": r.wins_count,
+                    "losses_count": r.losses_count,
+                    "win_rate": r.win_rate,
+                    "total_pnl": r.total_pnl,
+                    "promoted_at": r.promoted_at.isoformat() if r.promoted_at else None,
+                }
+                for r in rows
+            ]
+
+    async def list_prompt_cache_token_rows(
+        self,
+        *,
+        limit: int = 200,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            rows = (
+                (await session.execute(select(TokenUsageLog).order_by(desc(TokenUsageLog.timestamp)).limit(limit)))
+                .scalars()
+                .all()
+            )
+            return [
+                {
+                    "cycle_id": r.cycle_id,
+                    "timestamp_iso": r.timestamp.isoformat() if r.timestamp else None,
+                    "timestamp_bucket": r.timestamp.strftime("%Y-%m-%d %H:%M") if r.timestamp else "default",
+                    "cached_tokens": r.cached_tokens or 0,
+                    "input_tokens": r.input_tokens or 0,
+                    "cache_creation_tokens": r.cache_creation_tokens or 0,
+                    "output_tokens": r.output_tokens or 0,
+                }
+                for r in rows
+            ]
+
+    async def list_closed_paper_trade_models(
+        self,
+        *,
+        symbol: Optional[str] = None,
+        limit: int = 200,
+        tx: object,
+    ) -> list[object]:
+        session: Any = tx
+        pt_stmt = (
+            select(PaperTradeRecord)
+            .where(PaperTradeRecord.status == "closed")
+            .order_by(PaperTradeRecord.closed_at.desc())
+            .limit(limit)
+        )
+        if symbol:
+            pt_stmt = pt_stmt.where(PaperTradeRecord.symbol == symbol.upper())
+        return list((await session.execute(pt_stmt)).scalars().all())
+
+
+__all__ = ["SqlAlchemyServiceDashboardQueryRepository"]

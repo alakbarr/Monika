@@ -18,27 +18,16 @@ import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.base import _ExecutionServiceMixinBase, find_open_symbol_conflict
+from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.execution.sizing_calculator import SizingCalculator
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer
-from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
 from monika.domain.market.instrument_identity import resolve_instrument_identity
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    Order,
-    OrderEvent,
-    OrderStatus,
-    Position,
-    SystemConfig,
-    TechnicalIndicator,
-    TradePlan,
-    TradePlanLeg,
-)
 from monika.application.analytics.paper_tracker import PaperTracker
 from monika.core.risk.quant_scorecard import (
     extract_quant_scorecard,
@@ -59,7 +48,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
 
     async def _check_concentration_recheck(
         self,
-        session: AsyncSession,
+        session: object,
         symbol: str,
         decision: str,
         is_paper_mode: bool,
@@ -88,8 +77,8 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
 
     async def _submit_and_record_order(
         self,
-        session: AsyncSession,
-        analysis: AssetAnalysis,
+        session: object,
+        analysis: Any,
         ctx: PreflightContext,
         **kwargs,
     ) -> ExecutionResult:
@@ -104,6 +93,9 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
             safe_commit,
             transactional_advisory_lock,
         )
+
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+        broker_gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
 
         start = ctx.start
         symbol = ctx.symbol
@@ -187,15 +179,11 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                     elapsed_ms=0,
                 )
             # Re-check cache duplikat dan database karena mungkin ada yang mengeksekusi selama kita di Fase 1 (Validation)
-            db_duplicate_pos = None
-            if analysis.id:
-                db_duplicate_pos = (
-                    await session.execute(select(Position).where(Position.analysis_id == analysis.id).limit(1))
-                ).scalar_one_or_none()
+            db_duplicate_pos = (
+                await order_store.has_position_for_analysis(int(analysis.id), tx=session) if analysis.id else False
+            )
 
-            if is_analysis_executed(analysis.id, bool(getattr(self, "dry_run", True))) or (
-                db_duplicate_pos is not None
-            ):
+            if is_analysis_executed(analysis.id, bool(getattr(self, "dry_run", True))) or db_duplicate_pos:
                 logger.warning(
                     f"Execution REJECTED post-lock for {symbol}: Position already executed "
                     f"while waiting for lock (analysis_id={analysis.id})."
@@ -256,40 +244,11 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         elapsed_ms=elapsed,
                     )
 
-                if is_paper_mode:
-                    from monika.infrastructure.database.models import PaperTradeRecord
-
-                    re_check_open_count = (
-                        await session.execute(
-                            select(func.count()).select_from(PaperTradeRecord).where(PaperTradeRecord.status == "open")
-                        )
-                    ).scalar_one_or_none() or 0
-                else:
-                    re_check_open_count = (
-                        await session.execute(
-                            select(func.count())
-                            .select_from(Position)
-                            .where(Position.status == "open", Position.is_paper == False)
-                        )
-                    ).scalar_one_or_none() or 0
-
-                re_check_pending_orders = (
-                    await session.execute(
-                        select(func.count())
-                        .select_from(Order)
-                        .where(
-                            Order.is_paper == is_paper_mode,
-                            Order.status.in_(
-                                [
-                                    OrderStatus.SUBMITTED,
-                                    OrderStatus.INTENT_COMMITTED,
-                                    OrderStatus.ACCEPTED,
-                                    OrderStatus.PARTIALLY_FILLED,
-                                ]
-                            ),
-                        )
-                    )
-                ).scalar_one_or_none() or 0
+                re_check_open_count, re_check_pending_orders = await order_store.count_active_exposure(
+                    is_paper=is_paper_mode,
+                    use_paper_records=True,
+                    tx=session,
+                )
                 total_recheck_count = re_check_open_count + re_check_pending_orders
 
                 max_concurrent = self.settings.get("trading", {}).get("risk", {}).get("max_concurrent_positions", 5)
@@ -482,7 +441,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                 decision_source=str(ana_decision_src) if isinstance(ana_decision_src, str) else None,
             )
             order.replay_policy = "never"
-            session.add(order)
+            order_store.add_record(order, tx=session)
             await self._transition_order_state(
                 session, order, OrderStatus.PENDING_SUBMIT, reason="Analysis order initialized"
             )
@@ -497,7 +456,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                     "replay_policy": "never",
                 },
             )
-            await session.flush()
+            await order_store.flush_tx(tx=session)
             await self._transition_order_state(
                 session,
                 order,
@@ -505,7 +464,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                 reason="Submitting analysis order to broker adapter",
                 details={"analysis_id": analysis.id, "adapter": type(self.broker_adapter).__name__},
             )
-            await session.flush()
+            await order_store.flush_tx(tx=session)
 
             throttler = getattr(self, "rate_throttler", None)
             if throttler is not None:
@@ -548,31 +507,12 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
             try:
                 # R-1: Race condition pre-MT5 position re-check under global execution mutex
                 try:
-                    re_check_open_count = (
-                        await session.execute(
-                            select(func.count())
-                            .select_from(Position)
-                            .where(Position.status == "open", Position.is_paper == is_paper_mode)
-                        )
-                    ).scalar_one_or_none() or 0
-                    re_check_pending_orders = (
-                        await session.execute(
-                            select(func.count())
-                            .select_from(Order)
-                            .where(
-                                Order.id != order.id,
-                                Order.is_paper == is_paper_mode,
-                                Order.status.in_(
-                                    [
-                                        OrderStatus.SUBMITTED,
-                                        OrderStatus.INTENT_COMMITTED,
-                                        OrderStatus.ACCEPTED,
-                                        OrderStatus.PARTIALLY_FILLED,
-                                    ]
-                                ),
-                            )
-                        )
-                    ).scalar_one_or_none() or 0
+                    re_check_open_count, re_check_pending_orders = await order_store.count_active_exposure(
+                        is_paper=is_paper_mode,
+                        use_paper_records=False,
+                        exclude_order_id=order.id,
+                        tx=session,
+                    )
                     total_exposure_count = re_check_open_count + re_check_pending_orders
                     max_concurrent = self.settings.get("trading", {}).get("risk", {}).get("max_concurrent_positions", 5)
                     if total_exposure_count >= max_concurrent:
@@ -739,7 +679,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         OrderStatus.ABORT_REQUESTED,
                         reason=f"Effect gate blocked execution: {abort_err}",
                     )
-                    await session.flush()
+                    await order_store.flush_tx(tx=session)
                     return ExecutionResult(
                         symbol=symbol,
                         analysis_id=analysis.id,
@@ -765,7 +705,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         effect_gate.require_reconciliation(
                             f"Broker submit_order timeout for {symbol} ({order.client_order_id}): {timeout_err}"
                         )
-                    await session.flush()
+                    await order_store.flush_tx(tx=session)
                     return ExecutionResult(
                         symbol=symbol,
                         analysis_id=analysis.id,
@@ -909,7 +849,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                                 raise RuntimeError(
                                     f"Failed to persist position to DB for ticket {mt5_result.get('ticket')}"
                                 )
-                            await session.commit()
+                            await order_store.commit_tx(tx=session)
                         except Exception as db_err:
                             logger.critical(
                                 f"DB save failed after MT5 order {mt5_result.get('ticket')}. CLOSING orphan position."
@@ -959,7 +899,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             )
                         except Exception as e:
                             logger.debug(f"Paper trade open (pending) failed (non-fatal): {e}")
-                        await session.commit()
+                        await order_store.commit_tx(tx=session)
 
                     # Dispatch post-trade inspection plugins on successful order acknowledgement
                     try:
@@ -996,8 +936,6 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                     )
                 else:
                     try:
-                        from monika.infrastructure.database.models import TechnicalIndicator, TradePlan, TradePlanLeg
-
                         from monika.domain.risk.position_math import round_lots_down
                         from monika.domain.risk.position_sizing import get_instrument_spec
 
@@ -1015,24 +953,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             probe_lots = round_lots_down(max(min_lot, total_lots * 0.30), lot_step)
                             runner_lots = round_lots_down(max(0.0, total_lots - probe_lots), lot_step)
 
-                        atr_val = None
-                        atr_row = (
-                            await session.execute(
-                                select(TechnicalIndicator)
-                                .where(
-                                    TechnicalIndicator.symbol == symbol,
-                                    TechnicalIndicator.timeframe == "H1",
-                                    TechnicalIndicator.indicator_name == "ATR_14",
-                                )
-                                .order_by(TechnicalIndicator.timestamp.desc())
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
-                        if atr_row:
-                            try:
-                                atr_val = float(json.loads(atr_row.value_json))
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                        atr_val = await order_store.get_latest_h1_atr(symbol, tx=session)
 
                         if not atr_val or atr_val <= 0:
                             atr_val = entry_price * 0.005
@@ -1051,59 +972,56 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         leg_actual_entry = None if is_pending else entry_price
                         leg_filled_at = None if is_pending else datetime.now(timezone.utc)
 
-                        trade_plan = TradePlan(
-                            analysis_id=analysis.id,
-                            symbol=symbol,
-                            direction=decision,
-                            status=plan_status,
-                            entry_price=entry_price,
-                            stop_loss=sl_price,
-                            take_profit=tp_price,
-                            take_profit_1=tp1_price,
-                            take_profit_2=tp2_price,
-                            total_volume=total_lots,
-                            atr_at_creation=atr_val,
-                            notes=f"Multi-phase trade plan: probe={probe_lots}L (30%), runner={runner_lots}L (70%), TP1={tp1_price}",
-                        )
-                        session.add(trade_plan)
-                        await session.flush()
-
-                        legs_to_add = []
-                        probe_leg = TradePlanLeg(
-                            plan_id=trade_plan.id,
-                            leg_type="probe",
-                            volume=probe_lots,
-                            target_entry=entry_price,
-                            actual_entry=leg_actual_entry,
-                            stop_loss=sl_price,
-                            take_profit=tp1_price,
-                            ticket_id=mt5_result.get("ticket"),
-                            position_id=position_id,
-                            status=leg_status,
-                            filled_at=leg_filled_at,
-                        )
-                        legs_to_add.append(probe_leg)
-
+                        plan_fields: dict[str, object] = {
+                            "analysis_id": analysis.id,
+                            "symbol": symbol,
+                            "direction": decision,
+                            "status": plan_status,
+                            "entry_price": entry_price,
+                            "stop_loss": sl_price,
+                            "take_profit": tp_price,
+                            "take_profit_1": tp1_price,
+                            "take_profit_2": tp2_price,
+                            "total_volume": total_lots,
+                            "atr_at_creation": atr_val,
+                            "notes": f"Multi-phase trade plan: probe={probe_lots}L (30%), runner={runner_lots}L (70%), TP1={tp1_price}",
+                        }
+                        legs_to_add: list[dict[str, object]] = [
+                            {
+                                "leg_type": "probe",
+                                "volume": probe_lots,
+                                "target_entry": entry_price,
+                                "actual_entry": leg_actual_entry,
+                                "stop_loss": sl_price,
+                                "take_profit": tp1_price,
+                                "ticket_id": mt5_result.get("ticket"),
+                                "position_id": position_id,
+                                "status": leg_status,
+                                "filled_at": leg_filled_at,
+                            }
+                        ]
                         if runner_lots > 0:
-                            runner_leg = TradePlanLeg(
-                                plan_id=trade_plan.id,
-                                leg_type="runner",
-                                volume=runner_lots,
-                                target_entry=entry_price,
-                                actual_entry=leg_actual_entry,
-                                stop_loss=sl_price,
-                                take_profit=tp2_price,
-                                ticket_id=mt5_result.get("ticket"),
-                                position_id=position_id,
-                                status=leg_status,
-                                filled_at=leg_filled_at,
+                            legs_to_add.append(
+                                {
+                                    "leg_type": "runner",
+                                    "volume": runner_lots,
+                                    "target_entry": entry_price,
+                                    "actual_entry": leg_actual_entry,
+                                    "stop_loss": sl_price,
+                                    "take_profit": tp2_price,
+                                    "ticket_id": mt5_result.get("ticket"),
+                                    "position_id": position_id,
+                                    "status": leg_status,
+                                    "filled_at": leg_filled_at,
+                                }
                             )
-                            legs_to_add.append(runner_leg)
-
-                        session.add_all(legs_to_add)
-                        await session.commit()
+                        plan_id = await order_store.create_trade_plan_with_legs(
+                            plan_fields,
+                            legs_to_add,
+                            tx=session,
+                        )
                         logger.info(
-                            f"[{symbol}] Created TradePlan #{trade_plan.id}: probe={probe_lots}L (30%), runner={runner_lots}L (70%)"
+                            f"[{symbol}] Created TradePlan #{plan_id}: probe={probe_lots}L (30%), runner={runner_lots}L (70%)"
                         )
                     except Exception as tp_err:
                         logger.debug(f"TradePlan creation non-fatal: {tp_err}")
@@ -1126,7 +1044,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
 
                 # Zero-Trust Verification & Trajectory Logging (Pilar 4 & Pilar 5)
                 try:
-                    if isinstance(self.broker_adapter, MT5LiveAdapter):
+                    if broker_gateway.is_live_terminal_broker(self.broker_adapter):
                         verif_res = await self.evidence_verifier.post_execution_reconciliation(
                             mt5_result, mt5_client=self.mt5, session=session
                         )
@@ -1183,9 +1101,6 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                 # Update timestamp eksekusi sukses terakhir
                 try:
                     exec_key = "last_successful_execution"
-                    cfg = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == exec_key))
-                    ).scalar_one_or_none()
                     exec_info = json.dumps(
                         {
                             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1194,11 +1109,8 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             "lots": sizing.recommended_lots,
                         }
                     )
-                    if cfg:
-                        cfg.value = exec_info
-                    else:
-                        session.add(SystemConfig(key=exec_key, value=exec_info))
-                    await session.commit()
+                    await order_store.upsert_config_value(exec_key, exec_info, tx=session)
+                    await order_store.commit_tx(tx=session)
                 except Exception as e:
                     logger.debug(f"Failed to update last_successful_execution (non-fatal): {e}")
 
