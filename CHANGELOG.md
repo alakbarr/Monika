@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Synchronized `jev_thinking_router` and `gemini-3.8-flash` task roles.
 - **Dual-Tier Database Modernization**:
   - Canonical SQLite (WAL mode, connection pooling) for Trial package and PostgreSQL 16+ for Production.
-  - Alembic migrations up to head `0023_harden_schema_parity_and_64bit_tickets`.
+  - Consolidated Alembic initial migration (`0001_initial_schema`, squashed from historical `0001`–`0023`).
 
 ---
 

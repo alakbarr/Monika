@@ -171,12 +171,12 @@ def test_order_creator_and_entities_propagate_strategy_attribution():
     assert pos_ent.decision_source == "quant_profile"
 
 
-def test_alembic_0022_upgrade_and_downgrade_on_disposable_sqlite(tmp_path):
-    """Run real Alembic upgrade head -> downgrade 0021 -> upgrade head against disposable temp SQLite DB."""
+def test_alembic_initial_schema_strategy_attribution_roundtrip(tmp_path):
+    """Run real Alembic upgrade head -> downgrade base -> upgrade head verifying strategy attribution columns."""
     from alembic import command
     from alembic.config import Config
 
-    db_file = tmp_path / "disposable_0022.db"
+    db_file = tmp_path / "disposable_initial_schema.db"
     cfg = Config("alembic.ini")
     cfg.attributes["configure_logger"] = False
     cfg.attributes["sqlalchemy_url"] = f"sqlite+aiosqlite:///{db_file.as_posix()}"
@@ -196,15 +196,20 @@ def test_alembic_0022_upgrade_and_downgrade_on_disposable_sqlite(tmp_path):
     assert {"source_strategy_id", "decision_source"} <= {c["name"] for c in insp.get_columns("backtest_trade")}
     sync_engine.dispose()
 
-    command.downgrade(cfg, "0021_add_harness_experience_records")
-    sync_engine.dispose()
+    command.downgrade(cfg, "base")
     sync_engine2 = create_engine(f"sqlite:///{db_file.as_posix()}")
     insp2 = inspect(sync_engine2)
-    assert "source_strategy_id" not in {c["name"] for c in insp2.get_columns("positions")}
-    assert "source_strategy_id" not in {c["name"] for c in insp2.get_columns("orders")}
+    assert "positions" not in insp2.get_table_names()
+    assert "orders" not in insp2.get_table_names()
     sync_engine2.dispose()
 
     command.upgrade(cfg, "head")
+    sync_engine3 = create_engine(f"sqlite:///{db_file.as_posix()}")
+    insp3 = inspect(sync_engine3)
+    assert {"source_strategy_id", "decision_source", "trailing_override_json"} <= {
+        c["name"] for c in insp3.get_columns("positions")
+    }
+    sync_engine3.dispose()
 
 
 def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):

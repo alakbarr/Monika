@@ -129,8 +129,8 @@ Monika supports a seamless dual-tier database strategy designed for zero-frictio
 | **Engine** | Canonical SQLite (`data/monika.db`) | PostgreSQL 16+ with connection pooling |
 | **Concurrency Mode** | Write-Ahead Logging (WAL) with busy timeout | Asyncpg + `psycopg[pool]` + Advisory Locks |
 | **Setup Overhead** | Zero-config, automatic creation in ~2 minutes | External PostgreSQL service |
-| **Migration Path** | Run `python -m monika.interfaces.cli.main upgrade` to migrate state | Seamless upgrade with Alembic migration head `0023` |
-| **Schema Mapping** | 84 mapped SQLAlchemy DeclarativeBase tables across `domain_models/` | Identical schema parity guaranteed |
+| **Migration Path** | Run `python -m monika.interfaces.cli.main upgrade` to migrate state | Seamless single-step Alembic migration (`0001_initial_schema`) |
+| **Schema Mapping** | 80 mapped SQLAlchemy DeclarativeBase tables across `domain_models/` | Identical schema parity guaranteed |
 
 ---
 

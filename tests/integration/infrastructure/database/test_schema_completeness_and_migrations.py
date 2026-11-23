@@ -66,8 +66,9 @@ def test_alembic_migration_chain_continuity():
         spec.loader.exec_module(mod)
         nodes[mod.revision] = {"file": os.path.basename(f), "down": mod.down_revision}
 
-    # Trace from root to head
-    root_rev = "t1a2b3c4d5e6"
+    # Trace from root to head (consolidated single initial schema)
+    root_rev = "0001_initial_schema"
+    assert len(nodes) == 1, f"Expected single consolidated initial migration, found {len(nodes)}: {nodes}"
     assert root_rev in nodes, f"Root revision {root_rev} not found"
     assert nodes[root_rev]["down"] is None, "Root down_revision must be None"
 
@@ -83,10 +84,8 @@ def test_alembic_migration_chain_continuity():
         curr = next_rev
 
     assert len(visited) == len(nodes), f"Broken chain! Total nodes: {len(nodes)}, Visited in sequence: {len(visited)}"
-    assert visited[0] == "t1a2b3c4d5e6", f"Expected root revision to be t1a2b3c4d5e6, got {visited[0]}"
-    assert visited[-1] == "0023_harden_schema_parity_and_64bit_tickets", (
-        f"Expected head revision to be 0023_harden_schema_parity_and_64bit_tickets, got {visited[-1]}"
-    )
+    assert visited[0] == "0001_initial_schema", f"Expected root revision to be 0001_initial_schema, got {visited[0]}"
+    assert visited[-1] == "0001_initial_schema", f"Expected head revision to be 0001_initial_schema, got {visited[-1]}"
 
 
 def _make_alembic_config(db_path) -> Config:
@@ -150,7 +149,7 @@ def test_schema_completeness_all_models(tmp_path):
             assert fk_errors == [], f"PRAGMA foreign_key_check failed: {fk_errors}"
 
             ver = raw_conn.execute("SELECT version_num FROM alembic_version").fetchone()
-            assert ver is not None and ver[0] == "0023_harden_schema_parity_and_64bit_tickets"
+            assert ver is not None and ver[0] == "0001_initial_schema"
 
             # Verify 64-bit ticket storage (> 2**32) and PARTIALLY_FILLED partial unique index enforcement
             raw_conn.execute(
@@ -160,6 +159,8 @@ def test_schema_completeness_all_models(tmp_path):
                 "VALUES ('ORD_TEST_1', 'CID_TEST_1', 'XAUUSD', 'MARKET', 'BUY', 2600.0, 0.0, 0.1, 0.0, "
                 "'PARTIALLY_FILLED', 'never', 5000000001, 1, 'strat_a', '2026-11-19T00:00:00Z', '2026-11-19T00:00:00Z')"
             )
+            stored_ticket = raw_conn.execute("SELECT mt5_ticket FROM orders WHERE id = 'ORD_TEST_1'").fetchone()
+            assert stored_ticket is not None and stored_ticket[0] == 5000000001
             with pytest.raises(sqlite3.IntegrityError):
                 raw_conn.execute(
                     "INSERT INTO orders (id, client_order_id, symbol, order_type, direction, requested_price, "
@@ -172,15 +173,7 @@ def test_schema_completeness_all_models(tmp_path):
     finally:
         sync_engine.dispose()
 
-    # 0023 downgrade must fail closed if >32-bit mt5_ticket exists
-    with pytest.raises(RuntimeError, match="32-bit"):
-        command.downgrade(cfg, "0022_add_strategy_attribution_and_slot_scope")
-
-    # Clear >32-bit ticket row and test full populated downgrade to base and re-upgrade to head
-    with sqlite3.connect(db_path) as raw_conn:
-        raw_conn.execute("UPDATE orders SET mt5_ticket = 12345 WHERE mt5_ticket = 5000000001")
-        raw_conn.commit()
-
+    # Full populated downgrade to base and re-upgrade to head with zero SQLAlchemy warnings
     with warnings.catch_warnings(record=True) as cycle_warnings:
         warnings.simplefilter("always", sa.exc.SAWarning)
         command.downgrade(cfg, "base")
@@ -257,20 +250,13 @@ def _load_migration_module(filename: str) -> Any:
     return mod
 
 
-def test_migration_0012_widens_alembic_version_num_on_postgres(tmp_path):
-    """Verify migration 0012 PostgreSQL version_num widening branch and SQLite idempotency."""
-    mod = _load_migration_module("0012_sync_indexes_and_constraints.py")
-    db_file = tmp_path / "m0012.db"
+def test_initial_schema_widens_alembic_version_num_on_postgres(tmp_path):
+    """Verify consolidated 0001_initial_schema PostgreSQL DDL emission and SQLite idempotency."""
+    mod = _load_migration_module("0001_initial_schema.py")
+    db_file = tmp_path / "m0001_pg.db"
     engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
     try:
         with engine.begin() as conn:
-            conn.execute(sa.text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
-            conn.execute(
-                sa.text(
-                    "CREATE TABLE positions (id INTEGER PRIMARY KEY, symbol TEXT, is_paper INTEGER, status TEXT, pair_group_id TEXT)"
-                )
-            )
-            conn.execute(sa.text("CREATE TABLE orders (id INTEGER PRIMARY KEY, symbol TEXT, status TEXT)"))
             ctx = MigrationContext.configure(conn)
             with Operations.context(ctx):
                 mod.upgrade()
@@ -280,36 +266,35 @@ def test_migration_0012_widens_alembic_version_num_on_postgres(tmp_path):
             assert "uq_position_symbol_open" in idx_pos
             assert "uq_orders_symbol_active" in idx_ord
 
-            # Verify PostgreSQL SQL emission works through real Operations context
-            import io
-            from sqlalchemy.dialects import postgresql
+        # Verify PostgreSQL offline SQL emission through real Operations context
+        import io
+        from sqlalchemy.dialects import postgresql
 
-            pg_buf = io.StringIO()
-            pg_ctx = MigrationContext.configure(
-                dialect=postgresql.dialect(),
-                opts={"as_sql": True, "output_buffer": pg_buf},
-            )
-            with Operations.context(pg_ctx) as pg_ops:
-                pg_ops.alter_column(
-                    "alembic_version",
-                    "version_num",
-                    existing_type=sa.String(32),
-                    type_=sa.String(64),
-                    existing_nullable=False,
-                )
-            assert "ALTER TABLE alembic_version" in pg_buf.getvalue()
+        pg_buf = io.StringIO()
+        pg_ctx = MigrationContext.configure(
+            dialect=postgresql.dialect(),
+            opts={"as_sql": True, "output_buffer": pg_buf},
+        )
+        with Operations.context(pg_ctx):
+            mod.upgrade()
+            mod.downgrade()
+        pg_sql = pg_buf.getvalue()
+        assert "ALTER TABLE alembic_version" in pg_sql
+        assert "TSVECTOR" in pg_sql
+        assert "USING gin" in pg_sql
+        assert "BIGINT" in pg_sql
+        assert "uq_orders_symbol_active" in pg_sql
     finally:
         engine.dispose()
 
 
-def test_migration_0015_decision_reflections_position_id_index(tmp_path):
-    """Verify migration 0015 idempotently creates and drops ix_decision_reflections_position_id on real SQLite."""
-    mod = _load_migration_module("0015_decision_refl_pos_idx.py")
-    db_file = tmp_path / "m0015.db"
+def test_initial_schema_decision_reflections_position_id_index(tmp_path):
+    """Verify consolidated 0001_initial_schema creates and drops ix_decision_reflections_position_id idempotently."""
+    mod = _load_migration_module("0001_initial_schema.py")
+    db_file = tmp_path / "m0001_drefl.db"
     engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
     try:
         with engine.begin() as conn:
-            conn.execute(sa.text("CREATE TABLE decision_reflections (id INTEGER PRIMARY KEY, position_id INTEGER)"))
             ctx = MigrationContext.configure(conn)
             with Operations.context(ctx):
                 mod.upgrade()
@@ -322,47 +307,27 @@ def test_migration_0015_decision_reflections_position_id_index(tmp_path):
                     idx["name"] for idx in sa.inspect(conn).get_indexes("decision_reflections")
                 }
                 mod.downgrade()
-                assert "ix_decision_reflections_position_id" not in {
-                    idx["name"] for idx in sa.inspect(conn).get_indexes("decision_reflections")
-                }
+                assert "decision_reflections" not in sa.inspect(conn).get_table_names()
                 # Idempotent second downgrade
                 mod.downgrade()
-                assert "ix_decision_reflections_position_id" not in {
-                    idx["name"] for idx in sa.inspect(conn).get_indexes("decision_reflections")
-                }
     finally:
         engine.dispose()
 
 
-def test_migration_0016_dedup_price_ohlcv_indexes(tmp_path):
-    """Verify migration 0016 idempotently drops and recreates idx_price_sym_tf_ts on real SQLite."""
-    mod = _load_migration_module("0016_dedup_price_ohlcv_indexes.py")
-    db_file = tmp_path / "m0016.db"
+def test_initial_schema_dedup_price_ohlcv_indexes(tmp_path):
+    """Verify consolidated 0001_initial_schema uses canonical uq_price_sym_tf_ts without duplicate idx_price_sym_tf_ts."""
+    mod = _load_migration_module("0001_initial_schema.py")
+    db_file = tmp_path / "m0001_ohlcv.db"
     engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
     try:
         with engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "CREATE TABLE price_ohlcv (id INTEGER PRIMARY KEY, symbol TEXT, timeframe TEXT, timestamp TEXT)"
-                )
-            )
-            conn.execute(sa.text("CREATE INDEX idx_price_sym_tf_ts ON price_ohlcv (symbol, timeframe, timestamp)"))
-            conn.execute(
-                sa.text("CREATE UNIQUE INDEX uq_price_sym_tf_ts ON price_ohlcv (symbol, timeframe, timestamp)")
-            )
-
             ctx = MigrationContext.configure(conn)
             with Operations.context(ctx):
                 mod.upgrade()
-                assert "idx_price_sym_tf_ts" not in {idx["name"] for idx in sa.inspect(conn).get_indexes("price_ohlcv")}
-                assert "uq_price_sym_tf_ts" in {idx["name"] for idx in sa.inspect(conn).get_indexes("price_ohlcv")}
-                # Idempotent second upgrade
-                mod.upgrade()
-
-                mod.downgrade()
-                assert "idx_price_sym_tf_ts" in {idx["name"] for idx in sa.inspect(conn).get_indexes("price_ohlcv")}
-                # Idempotent second downgrade
-                mod.downgrade()
+                idx_names = {idx["name"] for idx in sa.inspect(conn).get_indexes("price_ohlcv")}
+                uq_names = {uc["name"] for uc in sa.inspect(conn).get_unique_constraints("price_ohlcv")}
+                assert "idx_price_sym_tf_ts" not in idx_names
+                assert "uq_price_sym_tf_ts" in (idx_names | uq_names)
     finally:
         engine.dispose()
 

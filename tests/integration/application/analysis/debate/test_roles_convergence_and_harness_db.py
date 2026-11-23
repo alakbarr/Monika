@@ -291,8 +291,8 @@ async def test_harness_experience_repository_and_library_db_roundtrip(tmp_path: 
     await engine.dispose()
 
 
-def test_migration_0021_upgrade_downgrade_idempotent_roundtrip(tmp_path: Path) -> None:
-    """Alembic 0021 creates, inspects idempotently, and cleanly drops harness_experience_records."""
+def test_initial_schema_harness_experience_records_roundtrip(tmp_path: Path) -> None:
+    """Consolidated 0001_initial_schema creates, inspects idempotently, and cleanly drops harness_experience_records."""
     mig_path = (
         next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
         / "src"
@@ -301,40 +301,40 @@ def test_migration_0021_upgrade_downgrade_idempotent_roundtrip(tmp_path: Path) -
         / "database"
         / "migrations"
         / "versions"
-        / "0021_add_harness_experience_records.py"
+        / "0001_initial_schema.py"
     )
-    spec = importlib.util.spec_from_file_location("migration_0021_roundtrip", mig_path)
+    spec = importlib.util.spec_from_file_location("migration_initial_roundtrip", mig_path)
     assert spec is not None and spec.loader is not None
     mig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mig)
 
-    db_file = tmp_path / "mig0021.db"
+    db_file = tmp_path / "mig0001.db"
     engine = sa.create_engine(f"sqlite:///{db_file}")
     with engine.begin() as conn:
-        mig.op = Operations(MigrationContext.configure(conn))
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            mig.upgrade()
+            insp = sa.inspect(conn)
+            assert "harness_experience_records" in insp.get_table_names()
+            cols = {c["name"] for c in insp.get_columns("harness_experience_records")}
+            assert {
+                "id",
+                "domain_slug",
+                "run_id",
+                "cue",
+                "lesson",
+                "evidence_json",
+                "tree_snapshot",
+                "composite_score",
+                "created_at",
+            }.issubset(cols)
 
-        mig.upgrade()
-        insp = sa.inspect(conn)
-        assert "harness_experience_records" in insp.get_table_names()
-        cols = {c["name"] for c in insp.get_columns("harness_experience_records")}
-        assert {
-            "id",
-            "domain_slug",
-            "run_id",
-            "cue",
-            "lesson",
-            "evidence_json",
-            "tree_snapshot",
-            "composite_score",
-            "created_at",
-        }.issubset(cols)
+            # Idempotent re-run must not error
+            mig.upgrade()
 
-        # Idempotent re-run must not error
-        mig.upgrade()
+            mig.downgrade()
+            assert "harness_experience_records" not in sa.inspect(conn).get_table_names()
 
-        mig.downgrade()
-        assert "harness_experience_records" not in sa.inspect(conn).get_table_names()
-
-        mig.upgrade()
-        assert "harness_experience_records" in sa.inspect(conn).get_table_names()
+            mig.upgrade()
+            assert "harness_experience_records" in sa.inspect(conn).get_table_names()
     engine.dispose()

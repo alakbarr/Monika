@@ -1737,30 +1737,7 @@ Monika/
 │       │   │   ├── migrations/
 │       │   │   │   ├── versions/
 │       │   │   │   │   ├── 0001_initial_schema.py
-│       │   │   │   │   ├── 0002_user_prefs_and_journal.py
-│       │   │   │   │   ├── 0003_add_benchmark_tables_and_cache_cost_columns.py
-│       │   │   │   │   ├── 0004_fk_cascade_integrity.py
-│       │   │   │   │   ├── 0005_sync_missing_indexes_and_constraints.py
-│       │   │   │   │   ├── 0006_consolidate_and_numeric.py
-│       │   │   │   │   ├── 0007_sync_queue_indexes_and_nullability.py
-│       │   │   │   │   ├── 0008_create_debate_transcripts.py
-│       │   │   │   │   ├── 0009_price_ohlcv_canonical_ts.py
-│       │   │   │   │   ├── 0010_paper_trade_initial_risk.py
-│       │   │   │   │   ├── 0011_sync_indexes_constraints.py
-│       │   │   │   │   ├── 0012_sync_indexes_and_constraints.py
-│       │   │   │   │   ├── 0013_token_usage_cost_source_and_is_paid.py
-│       │   │   │   │   ├── 0014_widen_source_strategy_id.py
-│       │   │   │   │   ├── 0015_decision_refl_pos_idx.py
-│       │   │   │   │   ├── 0016_dedup_price_ohlcv_indexes.py
-│       │   │   │   │   ├── 0017_add_activity_log_composite_index.py
-│       │   │   │   │   ├── 0018_add_technical_indicators_unique_constraint.py
-│       │   │   │   │   ├── 0019_add_idempotency_in_flight.py
-│       │   │   │   │   ├── 0020_add_session_stream_index.py
-│       │   │   │   │   ├── 0021_add_harness_experience_records.py
-│       │   │   │   │   ├── 0022_add_strategy_attribution_and_slot_scope.py
-│       │   │   │   │   ├── 0023_harden_schema_parity_and_64bit_tickets.py
-│       │   │   │   │   ├── __init__.py
-│       │   │   │   │   └── c83c5e451412_sync_schema_indexes_types_and_.py
+│       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
 │       │   │   │   ├── README
@@ -3832,4 +3809,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 417 | **Total Tracked Files**: 3384
+**Total Tracked Directories**: 417 | **Total Tracked Files**: 3361

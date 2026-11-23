@@ -267,7 +267,7 @@ Every trade proposal must clear an immutable battery of **over 30 deterministic 
 - **Enforced Paper Trading:** Defaults to `paper_trading.enabled: true` to prevent accidental real-money execution.
 
 ### Persistence and Post-Trade Review
-- **Dual-Tier Database Backend:** Supports embedded canonical SQLite (WAL mode) for Trial evaluation and PostgreSQL 16+ for production, across 84 mapped tables with Alembic migrations up to head `0023_harden_schema_parity_and_64bit_tickets`.
+- **Dual-Tier Database Backend:** Supports embedded canonical SQLite (WAL mode) for Trial evaluation and PostgreSQL 16+ for production, across 80 mapped tables with a consolidated Alembic initial migration (`0001_initial_schema`).
 - **Post-Trade Reflection:** A background task reviews closed trades to note whether market movement aligned with the original thesis and crystallizes winning playbooks.
 
 ---
