@@ -51,11 +51,18 @@ def build_interface_overrides(*, is_dry_run: bool) -> Dict[str, Any]:
         )
 
     async def _dashboard_runner(agent: Any) -> None:
+        from monika.core.container import ServiceContainer, get_container as get_global_container
+
         assemble_unified_dashboard_app()
         await OnboardingService.run_dashboard_startup_recovery()
+        agent_container = getattr(agent, "container", None)
+        if not isinstance(agent_container, ServiceContainer):
+            agent_container = get_global_container()
+        dashboard_app.state.container = agent_container
         rg = getattr(agent.execution_service, "risk_gate", None)
         reloader = getattr(agent, "risk_parameter_reloader", None)
         set_dashboard_dependencies(
+            container=agent_container,
             cycle_scheduler=agent.cycle_scheduler,
             execution_service=agent.execution_service,
             mt5_client=agent.mt5_client,

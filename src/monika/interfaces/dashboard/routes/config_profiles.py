@@ -15,7 +15,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 import yaml
 
-from monika.interfaces.dashboard.routes.common import broadcast_live_event, get_dashboard_dependency
+from monika.core.container import ServiceContainer
+from monika.interfaces.dashboard.routes.common import (
+    broadcast_live_event,
+    get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
+)
 
 _SETTINGS_FILE_LOCK = asyncio.Lock()
 
@@ -77,18 +83,23 @@ def _toggle_strategy_write_sync(settings_path: Path, sid: str, enabled: bool) ->
     return load_settings(str(written))
 
 
-async def list_strategy_profiles_impl(settings_path: str) -> Dict[str, Any]:
+async def list_strategy_profiles_impl(
+    settings_path: str,
+    *,
+    container: Optional[ServiceContainer] = None,
+) -> Dict[str, Any]:
     from monika.core.config.settings import load_settings
     from monika.core.config.strategy_profiles import StrategyProfileService
 
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     try:
         settings = (
             await asyncio.to_thread(load_settings, settings_path)
             if os.path.exists(settings_path)
-            else (get_dashboard_dependency("settings") or {})
+            else (resolve_container_dependency(eff_container, "settings", get_dashboard_dependency) or {})
         )
     except Exception:
-        settings = get_dashboard_dependency("settings") or {}
+        settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency) or {}
 
     trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
     risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}

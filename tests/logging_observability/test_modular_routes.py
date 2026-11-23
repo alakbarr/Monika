@@ -55,9 +55,15 @@ def test_modular_routers_exported_and_mounted():
 
 
 def test_dependency_injection_registry():
-    """Verify dashboard dependency registration and retrieval."""
+    """Verify dashboard dependency registration and retrieval via app.state.container (zero global dict)."""
+    from monika.core.container import ServiceContainer
+    from monika.interfaces.dashboard.api import app, resolve_dashboard_container
+
     mock_obj = object()
     set_dashboard_dependencies(test_dep=mock_obj)
+    assert isinstance(app.state.container, ServiceContainer)
+    assert app.state.container.get("test_dep") is mock_obj
+    assert resolve_dashboard_container(app) is app.state.container
     assert get_dashboard_dependency("test_dep") is mock_obj
     assert get_dashboard_dependency("non_existent") is None
 

@@ -10,8 +10,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from monika.application.services.memory_query_service import MemoryQueryService
+from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
-from monika.interfaces.dashboard.routes.common import get_dashboard_dependency
+from monika.interfaces.dashboard.routes.common import (
+    _CONTAINER_DEP,
+    get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
+)
 from monika.interfaces.dashboard.schemas import (
     CandidateLessonItem,
     DecisionReflectionItem,
@@ -85,10 +91,14 @@ async def get_playbooks(limit: int = Query(50, ge=1, le=200)):
 
 
 @memory_router.post("/search", response_model=MemorySearchResponse)
-async def search_memory(payload: MemorySearchRequest):
+async def search_memory(
+    payload: MemorySearchRequest,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Unified search over reflections and lessons learned."""
     try:
-        engine = get_dashboard_dependency("session_search_engine")
+        eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+        engine = resolve_container_dependency(eff_container, "session_search_engine", get_dashboard_dependency)
         return await MemoryQueryService.search_memory(
             query=payload.query,
             limit=payload.limit,

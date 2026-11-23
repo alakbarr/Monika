@@ -18,12 +18,16 @@ from monika.application.services.dashboard_query_service import DashboardQuerySe
 from monika.application.services.dashboard_trading_service import DashboardTradingService
 from monika.application.services.onboarding_service import OnboardingService
 from monika.application.services.risk_control_service import RiskControlService
+from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
+    _CONTAINER_DEP,
     SteerRequest,
     TriggerCycleRequest,
     broadcast_live_event,
     get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
 )
 from monika.interfaces.dashboard.schemas import TradingActionResponse
 
@@ -35,10 +39,15 @@ actions_router = APIRouter()
 
 @actions_router.post("/api/v1/actions/trigger-cycle", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.OPERATOR)
-async def action_trigger_cycle(request: Request, body: Optional[TriggerCycleRequest] = None):
+async def action_trigger_cycle(
+    request: Request,
+    body: Optional[TriggerCycleRequest] = None,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Trigger the LangGraph analysis cycle immediately with optional symbol and context guidance."""
     body = body or TriggerCycleRequest()
-    cycle_sched = get_dashboard_dependency("cycle_scheduler")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    cycle_sched = resolve_container_dependency(eff_container, "cycle_scheduler", get_dashboard_dependency)
     if not cycle_sched:
         return JSONResponse(
             status_code=503, content={"status": "error", "message": "CycleScheduler is not initialized or registered."}
@@ -133,11 +142,16 @@ async def action_steer(body: SteerRequest, request: Request):
 
 @actions_router.post("/api/v1/actions/kill-symbol/{symbol}", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.ADMIN)
-async def action_kill_symbol(symbol: str, request: Request):
+async def action_kill_symbol(
+    symbol: str,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Emergency close all open positions for a single currency/symbol."""
     sym = symbol.strip().upper().replace("/", "")
-    exec_svc = get_dashboard_dependency("execution_service")
-    emergency = get_dashboard_dependency("emergency_manager") or exec_svc
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    exec_svc = resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency)
+    emergency = resolve_container_dependency(eff_container, "emergency_manager", get_dashboard_dependency) or exec_svc
 
     if emergency and hasattr(emergency, "close_positions_batch"):
         res = await emergency.close_positions_batch(
@@ -166,10 +180,11 @@ async def action_kill_symbol(symbol: str, request: Request):
 @actions_router.post("/api/v1/actions/emergency-kill", response_model=TradingActionResponse, tags=["Actions"])
 @actions_router.post("/api/v1/kill", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.ADMIN)
-async def action_emergency_kill(request: Request):
+async def action_emergency_kill(request: Request, container: ServiceContainer = _CONTAINER_DEP):
     """Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation."""
-    exec_svc = get_dashboard_dependency("execution_service")
-    guardian = get_dashboard_dependency("position_guardian")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    exec_svc = resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency)
+    guardian = resolve_container_dependency(eff_container, "position_guardian", get_dashboard_dependency)
 
     outcome = await RiskControlService.emergency_kill(
         reason="Dashboard emergency kill switch",
@@ -220,11 +235,12 @@ async def action_emergency_kill(request: Request):
 @actions_router.post("/api/v1/actions/resume-trading", response_model=TradingActionResponse, tags=["Actions"])
 @actions_router.post("/api/v1/resume", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.ADMIN)
-async def action_resume_trading(request: Request):
+async def action_resume_trading(request: Request, container: ServiceContainer = _CONTAINER_DEP):
     """Resume system trading operations, clearing kill switch, pause flags, and resetting EffectGate."""
-    exec_svc = get_dashboard_dependency("execution_service")
-    risk_gate = get_dashboard_dependency("risk_gate")
-    settings = get_dashboard_dependency("settings") or {}
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    exec_svc = resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency)
+    risk_gate = resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency)
+    settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency) or {}
     session_factory = OnboardingService.get_async_session_factory()
 
     async with session_factory() as session:
@@ -295,12 +311,17 @@ async def action_unsuspend_symbols(request: Request):
     include_in_schema=False,
 )
 @require_role(Role.OPERATOR)
-async def action_approve_trade(trade_id: int, request: Request):
+async def action_approve_trade(
+    trade_id: int,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Approve a pending trade trigger or asset analysis for order execution."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     code, res = await DashboardTradingService.approve_trade(
         trade_id=trade_id,
-        exec_svc=get_dashboard_dependency("execution_service"),
-        risk_gate=get_dashboard_dependency("risk_gate"),
+        exec_svc=resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency),
+        risk_gate=resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency),
     )
     if code != 200:
         return JSONResponse(status_code=code, content=res)

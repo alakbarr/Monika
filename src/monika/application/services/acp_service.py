@@ -11,6 +11,7 @@ to connect directly to Monika as a workspace-scoped agent.
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
@@ -30,6 +31,8 @@ logger = logging.getLogger("TradingAgent.Application.ACPService")
 
 MAX_ACP_WORKERS = 4
 MAX_AUTH_FAILURES = 5
+MAX_ACP_SESSIONS = 128
+MAX_ACP_PROMPT_CHARS = 256_000
 
 
 class AcpServer:
@@ -50,7 +53,7 @@ class AcpServer:
         self.enable_permission_prompts: bool = bool(enable_permission_prompts)
         self.is_authenticated: bool = False
         self.workspace_root: Path = Path(workspace_root or os.getcwd()).resolve()
-        self._sessions: Dict[str, Dict[str, Any]] = {}
+        self._sessions: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self._lock = threading.Lock()
         self._stdout_lock = threading.Lock()
         self._executor: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=MAX_ACP_WORKERS, thread_name_prefix="acp")
@@ -60,6 +63,12 @@ class AcpServer:
         self._next_request_id: int = 1
         self._auth_failures: int = 0
         self._auth_locked_until: float = 0.0
+
+    def __enter__(self) -> "AcpServer":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.shutdown()
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
@@ -240,6 +249,9 @@ class AcpServer:
                 "cwd": str(safe_cwd),
                 "history": [],
             }
+            self._sessions.move_to_end(session_id)
+            while len(self._sessions) > MAX_ACP_SESSIONS:
+                self._sessions.popitem(last=False)
         self.send_response(req_id, result={"session_id": session_id, "cwd": str(safe_cwd)})
 
     def _handle_load_session(self, req_id: Any, params: Dict[str, Any]) -> None:
@@ -267,6 +279,12 @@ class AcpServer:
     def _handle_prompt(self, req_id: Any, params: Dict[str, Any]) -> None:
         session_id = str(params.get("session_id") or "default")
         prompt = str(params.get("prompt") or "")
+        if len(prompt) > MAX_ACP_PROMPT_CHARS:
+            self.send_response(
+                req_id,
+                error={"code": -32602, "message": f"Prompt exceeds max length ({MAX_ACP_PROMPT_CHARS} chars)."},
+            )
+            return
 
         cancel_event = threading.Event()
         with self._lock:
@@ -276,7 +294,13 @@ class AcpServer:
             self._active_turn_locks[session_id] = cancel_event
 
         self.send_response(req_id, result={"status": "processing", "session_id": session_id})
-        self._executor.submit(self._run_prompt_worker, session_id, prompt, cancel_event)
+        try:
+            self._executor.submit(self._run_prompt_worker, session_id, prompt, cancel_event)
+        except Exception:
+            with self._lock:
+                if self._active_turn_locks.get(session_id) is cancel_event:
+                    self._active_turn_locks.pop(session_id, None)
+            self.send_notification("turn_complete", {"session_id": session_id, "status": "error"})
 
     def _run_prompt_worker(self, session_id: str, prompt: str, cancel_event: Optional[threading.Event] = None) -> None:
         try:

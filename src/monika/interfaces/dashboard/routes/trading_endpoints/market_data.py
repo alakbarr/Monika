@@ -12,8 +12,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from monika.application.services.market_workspace_service import MarketWorkspaceService
 from monika.application.services.onboarding_service import OnboardingService
+from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role
-from monika.interfaces.dashboard.routes.common import get_dashboard_dependency
+from monika.interfaces.dashboard.routes.common import (
+    _CONTAINER_DEP,
+    get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
+)
 from monika.interfaces.dashboard.schemas import (
     ChartConfigBundleResponse,
     ChartConfigDeleteResponse,
@@ -77,9 +83,11 @@ async def get_market_candles(
     symbol: str,
     timeframe: str = Query(default="H4", description="Timeframe e.g. M15, H1, H4, D1"),
     count: int = Query(default=150, ge=10, le=1000),
+    container: ServiceContainer = _CONTAINER_DEP,
 ):
     """Retrieve OHLCV candlestick bars for financial Canvas charts."""
-    mt5_client = get_dashboard_dependency("mt5_client")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    mt5_client = resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency)
     return await MarketWorkspaceService.get_market_candles(
         symbol=symbol,
         timeframe=timeframe,
@@ -149,12 +157,14 @@ async def get_chart_workspace(
     timeframe: Optional[str] = Query(default=None, description="Timeframe e.g. M15, H1, H4, D1"),
     count: int = Query(default=250, ge=10, le=1000),
     session: Any = _DB_SESSION,
+    container: ServiceContainer = _CONTAINER_DEP,
 ) -> dict[str, Any]:
     """
     Unified institutional chart workspace payload combining candles, technical indicator series,
     pivot points, alignment summary, SMC market structures, active positions, and AI proposals.
     """
-    mt5_client = get_dashboard_dependency("mt5_client")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    mt5_client = resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency)
     try:
         return await MarketWorkspaceService.get_chart_workspace(
             symbol=symbol,

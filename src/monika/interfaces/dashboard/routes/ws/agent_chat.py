@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from monika.core.container import ServiceContainer
 from monika.core.security.http_auth import (
     LOCAL_SESSION_COOKIE_NAME,
     get_ws_ticket_manager,
@@ -21,9 +22,12 @@ from monika.core.serialization import fast_json
 from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, resolve_role
 from monika.interfaces.dashboard.routes.common import (
     _active_websockets,
+    _CONTAINER_DEP,
     get_buffered_events_since,
     get_current_stream_seq,
     get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
 )
 from monika.interfaces.dashboard.routes.ws.agent_chat_turn import (
     run_chat_turn_impl as _run_chat_turn_impl,
@@ -39,7 +43,10 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.AgentChat")
 
 
 @router.websocket("/ws/agent-chat")
-async def websocket_agent_chat(websocket: WebSocket) -> None:
+async def websocket_agent_chat(
+    websocket: WebSocket,
+    container: ServiceContainer = _CONTAINER_DEP,
+) -> None:
     """Bidirectional streaming chat with Trading Agent for dashboard."""
     direct_host = websocket.client.host if websocket.client else "127.0.0.1"
     client_host, is_localhost = resolve_client_locality(direct_host, websocket.headers)
@@ -134,7 +141,8 @@ async def websocket_agent_chat(websocket: WebSocket) -> None:
 
     from monika.core.config.settings import load_settings
 
-    raw_dep_settings = get_dashboard_dependency("settings")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    raw_dep_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
     loaded_cfg: dict[str, Any] = {}
     try:
         loaded_cfg = await asyncio.to_thread(load_settings)

@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 import uvicorn
 
+from monika.core.container import get_container as get_global_container
 from monika.interfaces.dashboard.middleware import (
     mount_frontend_spa,
     resolve_frontend_dist,
@@ -40,8 +41,11 @@ from monika.interfaces.dashboard.routes import (
     all_routers,
     broadcast_live_event,
     config_router,
+    get_container,
     get_dashboard_dependency,
     observability_router,
+    resolve_container_dependency,
+    resolve_dashboard_container,
     set_dashboard_dependencies,
     system_router,
     tokens_router,
@@ -127,6 +131,8 @@ async def _run_dashboard_startup_recovery() -> None:
 
 @asynccontextmanager
 async def _dashboard_lifespan(_app: FastAPI):
+    if getattr(_app.state, "container", None) is None:
+        _app.state.container = get_global_container()
     await _run_dashboard_startup_recovery()
     yield
 
@@ -140,6 +146,7 @@ app = FastAPI(
     openapi_url=None if _disable_docs else "/openapi.json",
     lifespan=_dashboard_lifespan,
 )
+app.state.container = get_global_container()
 
 _allowed_origins = [
     o.strip() for o in os.getenv("DASHBOARD_ALLOWED_ORIGINS", "").split(",") if o.strip() and o.strip() != "*"

@@ -15,11 +15,15 @@ from monika.application.services.config_management_service import ConfigManageme
 from monika.application.services.dashboard_trading_service import DashboardTradingService
 from monika.application.services.onboarding_service import OnboardingService
 from monika.application.services.risk_control_service import RiskControlService
+from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
+    _CONTAINER_DEP,
     OverrideRiskRequest,
     broadcast_live_event,
     get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
 )
 from monika.interfaces.dashboard.schemas import (
     CorrelationMatrixResponse,
@@ -34,11 +38,12 @@ risk_router = APIRouter()
 
 
 @risk_router.get("/api/v1/risk", response_model=RiskStateResponse, tags=["Risk"])
-async def get_risk():
+async def get_risk(container: ServiceContainer = _CONTAINER_DEP):
     """State PnL hari ini, status auto-trading (paused/active), margin, dan parameter risiko."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     return await DashboardTradingService.get_risk(
-        mt5_client=get_dashboard_dependency("mt5_client"),
-        settings=get_dashboard_dependency("settings"),
+        mt5_client=resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency),
+        settings=resolve_container_dependency(eff_container, "settings", get_dashboard_dependency),
     )
 
 
@@ -46,12 +51,14 @@ async def get_risk():
 @require_role(Role.VIEWER)
 async def get_risk_scorecard(
     symbol: str = Query(default="EURUSD", description="Asset symbol to evaluate against risk gate"),
+    container: ServiceContainer = _CONTAINER_DEP,
 ):
     """Evaluate 22-point deterministic Risk Gate rules scorecard for live telemetry."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     return await DashboardTradingService.get_risk_scorecard(
         symbol=symbol,
-        settings=get_dashboard_dependency("settings"),
-        risk_gate=get_dashboard_dependency("risk_gate"),
+        settings=resolve_container_dependency(eff_container, "settings", get_dashboard_dependency),
+        risk_gate=resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency),
     )
 
 
@@ -64,7 +71,11 @@ async def get_risk_correlation_matrix():
 
 @risk_router.post("/api/v1/actions/override-risk", response_model=RiskOverrideResponse, tags=["Actions"])
 @require_role(Role.ADMIN)
-async def action_override_risk(payload: OverrideRiskRequest, request: Request):
+async def action_override_risk(
+    payload: OverrideRiskRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds."""
     payload_dict = payload.model_dump(exclude_none=True, exclude={"reason"})
     if not payload.clear_max_risk_usd_cap:
@@ -75,10 +86,13 @@ async def action_override_risk(payload: OverrideRiskRequest, request: Request):
             status_code=400, content={"status": "error", "message": "No risk fields provided to override."}
         )
 
-    settings = get_dashboard_dependency("settings")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
     reload_deps = {
-        "risk_parameter_reloader": get_dashboard_dependency("risk_parameter_reloader"),
-        "risk_gate": get_dashboard_dependency("risk_gate"),
+        "risk_parameter_reloader": resolve_container_dependency(
+            eff_container, "risk_parameter_reloader", get_dashboard_dependency
+        ),
+        "risk_gate": resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency),
         "runtime_settings": settings,
     }
     try:

@@ -11,7 +11,13 @@ from typing import List, Optional
 from fastapi import APIRouter, Query
 
 from monika.application.services.dashboard_query_service import DashboardQueryService
-from monika.interfaces.dashboard.routes.common import get_dashboard_dependency
+from monika.core.container import ServiceContainer
+from monika.interfaces.dashboard.routes.common import (
+    _CONTAINER_DEP,
+    get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
+)
 from monika.interfaces.dashboard.schemas import (
     ActivityLogItem,
     AnalysisQualityRealtimeResponse,
@@ -28,11 +34,12 @@ overview_router = APIRouter()
 
 
 @overview_router.get("/api/v1/overview", response_model=OverviewResponse, tags=["Dashboard"])
-async def get_overview():
+async def get_overview(container: ServiceContainer = _CONTAINER_DEP):
     """Data metrik ringkas untuk highlight kartu dashboard."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     return await DashboardQueryService.get_overview(
-        mt5_client=get_dashboard_dependency("mt5_client"),
-        settings=get_dashboard_dependency("settings"),
+        mt5_client=resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency),
+        settings=resolve_container_dependency(eff_container, "settings", get_dashboard_dependency),
     )
 
 

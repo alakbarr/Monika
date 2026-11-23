@@ -382,11 +382,14 @@ async def general_webhook_ingress(request: Request):
 
 def create_gateway_app() -> FastAPI:
     """Create standalone Gateway HTTP/webhook FastAPI app (no fake PTY terminal)."""
+    from monika.core.container import get_container
+
     gateway_app = FastAPI(
         title="Monika AI Trading Agent API Server",
         description="OpenAI-compatible inference and quantitative trading API server.",
         version="2.0.0",
     )
+    gateway_app.state.container = get_container()
     gateway_app.add_middleware(
         CORSMiddleware,
         allow_origins=_allowed_origins,

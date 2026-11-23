@@ -16,13 +16,17 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import (
     _get_settings_path as default_get_settings_path,
 )
 from monika.interfaces.dashboard.routes.common import (
+    _CONTAINER_DEP,
     broadcast_live_event,
     get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
 )
 from monika.interfaces.dashboard.routes.config_profiles import (
     _SETTINGS_FILE_LOCK,
@@ -83,17 +87,22 @@ class ConfigUpdateRequest(BaseModel):
     )
 
 
-def reload_runtime_components(merged_settings: Dict[str, Any]) -> bool:
+def reload_runtime_components(
+    merged_settings: Dict[str, Any],
+    *,
+    container: Optional[ServiceContainer] = None,
+) -> bool:
     """Shared hot-reload helper syncing RiskGate, reloader, ConfigManager, and dashboard runtime settings."""
     reloaded = False
-    reloader = get_dashboard_dependency("risk_parameter_reloader")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    reloader = resolve_container_dependency(eff_container, "risk_parameter_reloader", get_dashboard_dependency)
     if reloader and hasattr(reloader, "check_and_reload"):
         try:
             reloaded = bool(reloader.check_and_reload())
         except Exception as e:
             logger.warning(f"Reloader trigger failed: {e}")
 
-    risk_gate = get_dashboard_dependency("risk_gate")
+    risk_gate = resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency)
     if risk_gate and hasattr(risk_gate, "update_parameters"):
         try:
             risk_gate.update_parameters(merged_settings)
@@ -101,7 +110,7 @@ def reload_runtime_components(merged_settings: Dict[str, Any]) -> bool:
         except Exception as e:
             logger.warning(f"Risk gate parameter update failed: {e}")
 
-    runtime_settings = get_dashboard_dependency("settings")
+    runtime_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
     if runtime_settings is not None and isinstance(runtime_settings, dict):
         if runtime_settings is not merged_settings:
             runtime_settings.clear()
@@ -217,7 +226,11 @@ async def get_plugin_config_schema(plugin_id: str, request: Request):
 
 @router.put("/settings", response_model=ConfigUpdateResponse, tags=["Config"])
 @require_role(Role.ADMIN)
-async def update_config_settings(payload: ConfigUpdateRequest, request: Request):
+async def update_config_settings(
+    payload: ConfigUpdateRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Validate payload, enforce FR-5.3 Paper Graduation Gate, rotate backups, write settings.yaml, and reload."""
     from monika.application.services.config_management_service import (
         ConfigManagementService,
@@ -225,11 +238,14 @@ async def update_config_settings(payload: ConfigUpdateRequest, request: Request)
     )
     from monika.application.services.onboarding_service import OnboardingService
 
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     settings_path = _resolve_settings_path()
     reload_deps = {
-        "risk_parameter_reloader": get_dashboard_dependency("risk_parameter_reloader"),
-        "risk_gate": get_dashboard_dependency("risk_gate"),
-        "settings": get_dashboard_dependency("settings"),
+        "risk_parameter_reloader": resolve_container_dependency(
+            eff_container, "risk_parameter_reloader", get_dashboard_dependency
+        ),
+        "risk_gate": resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency),
+        "settings": resolve_container_dependency(eff_container, "settings", get_dashboard_dependency),
     }
     try:
         async with _SETTINGS_FILE_LOCK:
@@ -282,23 +298,45 @@ async def update_config_settings(payload: ConfigUpdateRequest, request: Request)
 
 @router.get("/strategy-profiles", response_model=StrategyProfilesResponse, tags=["Config"])
 @require_role(Role.VIEWER)
-async def list_strategy_profiles(request: Request):
+async def list_strategy_profiles(
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags."""
-    return await list_strategy_profiles_impl(_resolve_settings_path())
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    return await list_strategy_profiles_impl(_resolve_settings_path(), container=eff_container)
 
 
 @router.post("/strategy-profile", response_model=StrategyProfileSelectResponse, tags=["Config"])
 @require_role(Role.ADMIN)
-async def select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request):
+async def select_strategy_profile(
+    payload: StrategyProfileSelectRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Switch active strategy profile atomically while strictly preserving paper_trading.enabled."""
-    return await select_strategy_profile_impl(payload, _resolve_settings_path(), reload_runtime_components)
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    return await select_strategy_profile_impl(
+        payload,
+        _resolve_settings_path(),
+        lambda s: reload_runtime_components(s, container=eff_container),
+    )
 
 
 @router.post("/strategy-toggle", response_model=StrategyToggleResponse, tags=["Config"])
 @require_role(Role.ADMIN)
-async def toggle_strategy_state(payload: StrategyToggleRequest, request: Request):
+async def toggle_strategy_state(
+    payload: StrategyToggleRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled."""
-    return await toggle_strategy_state_impl(payload, Path(_resolve_settings_path()), reload_runtime_components)
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    return await toggle_strategy_state_impl(
+        payload,
+        Path(_resolve_settings_path()),
+        lambda s: reload_runtime_components(s, container=eff_container),
+    )
 
 
 __all__ = [

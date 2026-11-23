@@ -16,12 +16,16 @@ from fastapi.responses import JSONResponse
 
 from monika.application.services.config_management_service import is_paper_mode_enabled
 from monika.application.services.dashboard_trading_service import DashboardTradingService
+from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
+    _CONTAINER_DEP,
     ManualOrderPreviewRequest,
     ManualOrderSubmitRequest,
     broadcast_live_event,
     get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
 )
 from monika.interfaces.dashboard.schemas import (
     ManualOrderPreviewResponse,
@@ -45,7 +49,11 @@ async def get_orders(
 
 @orders_router.post("/api/v1/orders/preview", response_model=ManualOrderPreviewResponse, tags=["Trading"])
 @require_role(Role.OPERATOR)
-async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Request):
+async def preview_manual_order(
+    payload: ManualOrderPreviewRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Preview manual order metrics via TradingService (Decimal + InstrumentSpec + RiskGate + HMAC token)."""
     sym = payload.symbol.strip().upper().replace("/", "")
     direction = payload.direction.strip().lower()
@@ -59,9 +67,10 @@ async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Requ
             },
         )
 
-    mt5_client = get_dashboard_dependency("mt5_client")
-    risk_gate = get_dashboard_dependency("risk_gate")
-    settings = get_dashboard_dependency("settings")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    mt5_client = resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency)
+    risk_gate = resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency)
+    settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
     if not settings:
         try:
             from monika.core.config.settings import load_settings
@@ -106,7 +115,11 @@ async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Requ
 
 @orders_router.post("/api/v1/orders/submit", response_model=ManualOrderSubmitResponse, tags=["Trading"])
 @require_role(Role.OPERATOR)
-async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Request):
+async def submit_manual_order(
+    payload: ManualOrderSubmitRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Execute a manual trade order via TradingService with HMAC token, Paper shield, and RiskGate."""
     sym = payload.symbol.strip().upper().replace("/", "")
     direction = payload.direction.strip().lower()
@@ -121,8 +134,9 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
         )
     volume = float(raw_volume)
 
-    mt5_client = get_dashboard_dependency("mt5_client")
-    settings = get_dashboard_dependency("settings")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    mt5_client = resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency)
+    settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
     if not settings:
         try:
             from monika.core.config.settings import load_settings
@@ -131,7 +145,7 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
         except Exception:
             settings = {}
 
-    risk_gate = get_dashboard_dependency("risk_gate")
+    risk_gate = resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency)
     if not risk_gate:
         return JSONResponse(
             status_code=503,

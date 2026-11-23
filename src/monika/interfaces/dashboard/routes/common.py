@@ -4,15 +4,21 @@
 # ==============================================================================
 
 import asyncio
+from collections.abc import Iterator, MutableMapping
 import json
 import logging
 import os
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
+from fastapi import Depends
 from pydantic import BaseModel, Field
+from starlette.requests import HTTPConnection
+
+from monika.core.container import ServiceContainer, get_container as get_global_container
 
 from monika.core.serialization import fast_json
 from monika.core.streaming.live_event_hub import (
@@ -28,7 +34,84 @@ from monika.core.streaming.live_event_hub import (
 logger = logging.getLogger("TradingAgent.DashboardAPI.Routes")
 
 _start_time = time.time()
-_dependencies: Dict[str, Any] = {}
+_DASHBOARD_KEYS_SLOT = "__dashboard_container_keys__"
+
+
+def resolve_dashboard_container(app_obj: Any = None) -> ServiceContainer:
+    """Resolve app.state.container from the dashboard FastAPI app, falling back to global ServiceContainer."""
+    target_app = app_obj
+    if target_app is None:
+        api_mod = sys.modules.get("monika.interfaces.dashboard.api")
+        target_app = getattr(api_mod, "app", None) if api_mod is not None else None
+    state = getattr(target_app, "state", None) if target_app is not None else None
+    container = getattr(state, "container", None) if state is not None else None
+    if isinstance(container, ServiceContainer):
+        return container
+    resolved = get_global_container()
+    if state is not None:
+        state.container = resolved
+    return resolved
+
+
+def get_container(conn: HTTPConnection) -> ServiceContainer:
+    """FastAPI Depends() resolver providing app.state.container for HTTP and WebSocket routes."""
+    return resolve_dashboard_container(getattr(conn, "app", None))
+
+
+_CONTAINER_DEP: Any = Depends(get_container)
+
+
+class _ContainerDashboardProxy(MutableMapping[str, Any]):
+    """MutableMapping view over app.state.container (eliminates module-global state dict)."""
+
+    def _keys(self, container: ServiceContainer) -> set[str]:
+        keys = container.get(_DASHBOARD_KEYS_SLOT)
+        if not isinstance(keys, set):
+            keys = set()
+            container.register(_DASHBOARD_KEYS_SLOT, keys)
+        return keys
+
+    def __getitem__(self, key: str) -> Any:
+        c = resolve_dashboard_container()
+        if key not in self._keys(c):
+            raise KeyError(key)
+        return c.get(key)
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        c = resolve_dashboard_container()
+        self._keys(c).add(key)
+        c.register(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        c = resolve_dashboard_container()
+        keys = self._keys(c)
+        if key not in keys:
+            raise KeyError(key)
+        keys.discard(key)
+        with c._lock:
+            c._services.pop(key, None)
+            c._factories.pop(key, None)
+
+    def __iter__(self) -> Iterator[str]:
+        c = resolve_dashboard_container()
+        return iter(list(self._keys(c)))
+
+    def __len__(self) -> int:
+        c = resolve_dashboard_container()
+        return len(self._keys(c))
+
+    def clear(self) -> None:
+        c = resolve_dashboard_container()
+        keys = list(self._keys(c))
+        with c._lock:
+            for k in keys:
+                c._services.pop(k, None)
+                c._factories.pop(k, None)
+            c._services.pop(_DASHBOARD_KEYS_SLOT, None)
+            c._factories.pop(_DASHBOARD_KEYS_SLOT, None)
+
+
+_dependencies: MutableMapping[str, Any] = _ContainerDashboardProxy()
 
 
 def attach_dashboard_event_listeners(event_bus: Any) -> None:
@@ -110,9 +193,16 @@ def attach_dashboard_event_listeners(event_bus: Any) -> None:
         logger.debug(f"[Dashboard] EventBus attachment note: {e}")
 
 
-def set_dashboard_dependencies(**kwargs) -> None:
-    """Register runtime agent dependencies for interactive dashboard endpoints."""
-    _dependencies.update(kwargs)
+def set_dashboard_dependencies(container: Optional[ServiceContainer] = None, **kwargs: Any) -> None:
+    """Register runtime agent dependencies onto app.state.container for interactive dashboard endpoints."""
+    target = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    tracked = target.get(_DASHBOARD_KEYS_SLOT)
+    if not isinstance(tracked, set):
+        tracked = set()
+        target.register(_DASHBOARD_KEYS_SLOT, tracked)
+    for key, val in kwargs.items():
+        tracked.add(key)
+        target.register(key, val)
     eb = kwargs.get("event_bus")
     if eb is None and "agent" in kwargs:
         eb = getattr(kwargs["agent"], "event_bus", None)
@@ -120,9 +210,21 @@ def set_dashboard_dependencies(**kwargs) -> None:
         attach_dashboard_event_listeners(eb)
 
 
-def get_dashboard_dependency(name: str) -> Optional[Any]:
-    """Retrieve runtime agent dependency by name."""
-    return _dependencies.get(name)
+def get_dashboard_dependency(name: str, *, container: Optional[ServiceContainer] = None) -> Optional[Any]:
+    """Retrieve runtime agent dependency from app.state.container."""
+    target = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    return target.get(name)
+
+
+def resolve_container_dependency(
+    container: ServiceContainer,
+    name: str,
+    module_getter: Optional[Callable[[str], Any]] = None,
+) -> Optional[Any]:
+    """Resolve dependency via injected ServiceContainer (honoring explicit test patches on module_getter)."""
+    if module_getter is not None and module_getter is not get_dashboard_dependency:
+        return module_getter(name)
+    return container.get(name)
 
 
 def _safe_json(raw: Optional[str], default: Any = None) -> Any:

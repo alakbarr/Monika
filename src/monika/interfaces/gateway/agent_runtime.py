@@ -110,13 +110,17 @@ class GatewayAgentRuntime:
         if cache_key not in cls._agent_instances:
             from monika.application.agent.chat_agent import ChatAgent
             from monika.core.config.settings import load_settings
+            from monika.core.container import get_container
 
-            settings = load_settings()
+            container = get_container()
+            settings = container.get("settings") or load_settings()
+            exec_svc = container.get("execution_service")
             caller_id = "api_client" if norm_session == "__default__" else f"api_client:{norm_session}"
             cls._agent_instances[cache_key] = ChatAgent(
                 settings=settings,
                 user_id=caller_id,
                 is_admin=bool(is_admin),
+                execution_service=exec_svc,
             )
         cls._agent_instances.move_to_end(cache_key)
         while len(cls._agent_instances) > cls._MAX_CACHED_SESSIONS:

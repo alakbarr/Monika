@@ -14,8 +14,10 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from monika.application.services.dashboard_trading_service import DashboardTradingService
+from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
+    _CONTAINER_DEP,
     BatchCloseRequest,
     BulkBreakevenRequest,
     ClosePositionRequest,
@@ -23,6 +25,8 @@ from monika.interfaces.dashboard.routes.common import (
     TrailingOverrideRequest,
     broadcast_live_event,
     get_dashboard_dependency,
+    resolve_container_dependency,
+    resolve_dashboard_container,
 )
 from monika.interfaces.dashboard.schemas import PositionItem, TradingActionResponse
 
@@ -35,27 +39,34 @@ positions_router = APIRouter()
 async def get_positions(
     status: str = Query(default="open", description="Filter by status: open, closed, all"),
     limit: int = Query(default=50, ge=1, le=200),
+    container: ServiceContainer = _CONTAINER_DEP,
 ):
     """Daftar historis atau posisi yang masih terbuka dengan data yang diperkaya."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     return await DashboardTradingService.get_positions(
         status=status,
         limit=limit,
-        mt5_client=get_dashboard_dependency("mt5_client"),
+        mt5_client=resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency),
     )
 
 
 @positions_router.post("/api/v1/actions/close-position", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.OPERATOR)
-async def action_close_position(payload: ClosePositionRequest, request: Request):
+async def action_close_position(
+    payload: ClosePositionRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Close floating position in MT5/broker or synthetic paper trade (full or partial)."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     code, res = await DashboardTradingService.close_position(
         ticket=payload.ticket,
         position_id=payload.position_id,
         volume=payload.volume,
         percentage=payload.percentage,
         reason=payload.reason,
-        exec_svc=get_dashboard_dependency("execution_service"),
-        mt5_client=get_dashboard_dependency("mt5_client"),
+        exec_svc=resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency),
+        mt5_client=resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency),
     )
     if code != 200:
         return JSONResponse(status_code=code, content=res)
@@ -68,12 +79,17 @@ async def action_close_position(payload: ClosePositionRequest, request: Request)
 
 @positions_router.post("/api/v1/positions/{ticket}/breakeven", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.OPERATOR)
-async def action_position_breakeven(ticket: int, request: Request):
+async def action_position_breakeven(
+    ticket: int,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Move Stop Loss to Entry Price (Breakeven) for a single open position."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     code, res = await DashboardTradingService.breakeven_position(
         ticket=ticket,
-        exec_svc=get_dashboard_dependency("execution_service"),
-        mt5_client=get_dashboard_dependency("mt5_client"),
+        exec_svc=resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency),
+        mt5_client=resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency),
     )
     if code != 200:
         return JSONResponse(status_code=code, content=res)
@@ -87,13 +103,18 @@ async def action_position_breakeven(ticket: int, request: Request):
 
 @positions_router.post("/api/v1/actions/bulk-breakeven", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.OPERATOR)
-async def action_bulk_breakeven(payload: BulkBreakevenRequest, request: Request):
+async def action_bulk_breakeven(
+    payload: BulkBreakevenRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Move Stop Loss to Entry Price across profitable positions."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     res = await DashboardTradingService.bulk_breakeven(
         only_profit=payload.only_profit,
         symbol=payload.symbol,
-        exec_svc=get_dashboard_dependency("execution_service"),
-        guardian=get_dashboard_dependency("position_guardian"),
+        exec_svc=resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency),
+        guardian=resolve_container_dependency(eff_container, "position_guardian", get_dashboard_dependency),
     )
     await broadcast_live_event(
         "bulk_breakeven_applied",
@@ -138,17 +159,23 @@ async def action_trailing_override(ticket: int, payload: TrailingOverrideRequest
 
 @positions_router.post("/api/v1/actions/close-batch", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.OPERATOR)
-async def action_close_batch(payload: BatchCloseRequest, request: Request):
+async def action_close_batch(
+    payload: BatchCloseRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Close multiple positions selectively in a single batch request."""
-    exec_svc = get_dashboard_dependency("execution_service")
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    exec_svc = resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency)
     code, res = await DashboardTradingService.close_batch(
         tickets=payload.tickets,
         symbol=payload.symbol,
         filter_type=getattr(payload, "filter_type", "all") or "all",
         reason=payload.reason or "Batch close via Dashboard",
         exec_svc=exec_svc,
-        emergency=get_dashboard_dependency("emergency_manager") or exec_svc,
-        mt5_client=get_dashboard_dependency("mt5_client"),
+        emergency=resolve_container_dependency(eff_container, "emergency_manager", get_dashboard_dependency)
+        or exec_svc,
+        mt5_client=resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency),
     )
     if code != 200:
         return JSONResponse(status_code=code, content=res)
@@ -172,7 +199,12 @@ async def action_close_batch(payload: BatchCloseRequest, request: Request):
 
 @positions_router.post("/api/v1/positions/{ticket}/modify", response_model=TradingActionResponse, tags=["Actions"])
 @require_role(Role.OPERATOR)
-async def modify_position(ticket: int, payload: ModifyPositionRequest, request: Request):
+async def modify_position(
+    ticket: int,
+    payload: ModifyPositionRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
     """Modify Stop Loss and Take Profit levels of an active position (monotonic SL guard + tick rounding)."""
     if payload.sl is None and payload.tp is None:
         return JSONResponse(
@@ -187,12 +219,13 @@ async def modify_position(ticket: int, payload: ModifyPositionRequest, request: 
             status_code=422, content={"status": "validation_error", "message": "TP must be finite > 0."}
         )
 
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     code, res = await DashboardTradingService.modify_position(
         ticket=ticket,
         sl=payload.sl,
         tp=payload.tp,
-        exec_svc=get_dashboard_dependency("execution_service"),
-        mt5_client=get_dashboard_dependency("mt5_client"),
+        exec_svc=resolve_container_dependency(eff_container, "execution_service", get_dashboard_dependency),
+        mt5_client=resolve_container_dependency(eff_container, "mt5_client", get_dashboard_dependency),
     )
     if code != 200:
         return JSONResponse(status_code=code, content=res)

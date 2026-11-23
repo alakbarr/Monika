@@ -17838,9 +17838,12 @@
   - `class CrystallizeSkillRequest(BaseModel)`
   - `class HarnessCycleRequest(BaseModel)`
 - **Top-Level Functions**:
+  - `resolve_dashboard_container(app_obj: Any) -> ServiceContainer`: Resolve app.state.container from the dashboard FastAPI app, falling back to global ServiceContainer.
+  - `get_container(conn: HTTPConnection) -> ServiceContainer`: FastAPI Depends() resolver providing app.state.container for HTTP and WebSocket routes.
   - `attach_dashboard_event_listeners(event_bus: Any) -> None`: Wire EventBus events to dashboard WebSocket live broadcast.
-  - `set_dashboard_dependencies() -> None`: Register runtime agent dependencies for interactive dashboard endpoints.
-  - `get_dashboard_dependency(name: str) -> Optional[Any]`: Retrieve runtime agent dependency by name.
+  - `set_dashboard_dependencies(container: Optional[ServiceContainer]) -> None`: Register runtime agent dependencies onto app.state.container for interactive dashboard endpoints.
+  - `get_dashboard_dependency(name: str) -> Optional[Any]`: Retrieve runtime agent dependency from app.state.container.
+  - `resolve_container_dependency(container: ServiceContainer, name: str, module_getter: Optional[Callable[[str], Any]]) -> Optional[Any]`: Resolve dependency via injected ServiceContainer (honoring explicit test patches on module_getter).
 
 #### `config.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/config.py`](src/monika/interfaces/dashboard/routes/config.py)
@@ -17852,10 +17855,10 @@
   - `async get_config_schema(request: Request)`: Return Pydantic TradingAgentConfig as JSON Schema for form rendering.
   - `async get_all_plugin_config_schemas(request: Request)`: Return dictionary of plugin_id -> JSON Schema for registered plugins.
   - `async get_plugin_config_schema(plugin_id: str, request: Request)`: Return JSON Schema for a specific plugin configuration if available.
-  - `async update_config_settings(payload: ConfigUpdateRequest, request: Request)`: Validate payload, enforce FR-5.3 Paper Graduation Gate, rotate backups, write settings.yaml, and reload.
-  - `async list_strategy_profiles(request: Request)`: List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags.
-  - `async select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request)`: Switch active strategy profile atomically while strictly preserving paper_trading.enabled.
-  - `async toggle_strategy_state(payload: StrategyToggleRequest, request: Request)`: Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.
+  - `async update_config_settings(payload: ConfigUpdateRequest, request: Request, container: ServiceContainer)`: Validate payload, enforce FR-5.3 Paper Graduation Gate, rotate backups, write settings.yaml, and reload.
+  - `async list_strategy_profiles(request: Request, container: ServiceContainer)`: List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags.
+  - `async select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request, container: ServiceContainer)`: Switch active strategy profile atomically while strictly preserving paper_trading.enabled.
+  - `async toggle_strategy_state(payload: StrategyToggleRequest, request: Request, container: ServiceContainer)`: Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.
 
 #### `config_profiles.py` - *Async Strategy Profile & Strategy Toggle Implementation Helpers for Config Routes.*
 - **Path**: [`src/monika/interfaces/dashboard/routes/config_profiles.py`](src/monika/interfaces/dashboard/routes/config_profiles.py)
@@ -17919,7 +17922,7 @@
   - `async get_reflections(symbol: Optional[str], limit: int, profitable_only: Optional[bool], ...)`: Retrieve historical post-trade reflections, lessons learned, and what-if analyses.
   - `async get_lessons(symbol: Optional[str], status: Optional[str], limit: int)`: Retrieve candidate and promoted empirical trading lessons.
   - `async get_playbooks(limit: int)`: Retrieve playbook rule attributions and performance evolutions.
-  - `async search_memory(payload: MemorySearchRequest)`: Unified search over reflections and lessons learned.
+  - `async search_memory(payload: MemorySearchRequest, container: ServiceContainer)`: Unified search over reflections and lessons learned.
   - `async get_playbook_history(name: str)`: Retrieve version mutation history for a specific playbook.
   - `async rollback_playbook(name: str, request: Request, payload: Optional[PlaybookRollbackRequest])`: Roll back a playbook rule to an immediate prior or specified SHA-256 target blob.
 
@@ -18011,14 +18014,14 @@
 #### `actions.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/actions.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/actions.py)
 - **Top-Level Functions**:
-  - `async action_trigger_cycle(request: Request, body: Optional[TriggerCycleRequest])`: Trigger the LangGraph analysis cycle immediately with optional symbol and context guidance.
+  - `async action_trigger_cycle(request: Request, body: Optional[TriggerCycleRequest], container: ServiceContainer)`: Trigger the LangGraph analysis cycle immediately with optional symbol and context guidance.
   - `async action_steer(body: SteerRequest, request: Request)`: Inject operator steering instruction / directive into active or next cycle.
-  - `async action_kill_symbol(symbol: str, request: Request)`: Emergency close all open positions for a single currency/symbol.
-  - `async action_emergency_kill(request: Request)`: Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation.
-  - `async action_resume_trading(request: Request)`: Resume system trading operations, clearing kill switch, pause flags, and resetting EffectGate.
+  - `async action_kill_symbol(symbol: str, request: Request, container: ServiceContainer)`: Emergency close all open positions for a single currency/symbol.
+  - `async action_emergency_kill(request: Request, container: ServiceContainer)`: Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation.
+  - `async action_resume_trading(request: Request, container: ServiceContainer)`: Resume system trading operations, clearing kill switch, pause flags, and resetting EffectGate.
   - `async action_pause_trading(request: Request)`: Pause system trading operations.
   - `async action_unsuspend_symbols(request: Request)`: Lift trading suspension on all instruments or specific symbol.
-  - `async action_approve_trade(trade_id: int, request: Request)`: Approve a pending trade trigger or asset analysis for order execution.
+  - `async action_approve_trade(trade_id: int, request: Request, container: ServiceContainer)`: Approve a pending trade trigger or asset analysis for order execution.
 
 #### `analysis.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/analysis.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/analysis.py)
@@ -18036,7 +18039,7 @@
   - `async get_db_session() -> AsyncGenerator[Any, None]`: Yield database session for FastAPI dependency injection.
   - `async get_technical_indicators_snapshot(symbol: str, timeframe: str)`: Retrieve computed technical indicators (MA, RSI, MACD, BB, ATR) for a symbol.
   - `async get_market_structure_levels(symbol: str, timeframe: str)`: Retrieve active Order Blocks, Structure Breaks, Fair Value Gaps, and TimesFM cone.
-  - `async get_market_candles(symbol: str, timeframe: str, count: int)`: Retrieve OHLCV candlestick bars for financial Canvas charts.
+  - `async get_market_candles(symbol: str, timeframe: str, count: int, ...)`: Retrieve OHLCV candlestick bars for financial Canvas charts.
   - `async get_chart_workspace_config_bundle(request: Request, session: Any) -> dict[str, Any]`: Retrieve saved global and per-symbol chart workspace configurations with preset definitions.
   - `async save_chart_workspace_config(payload: ChartConfigSaveRequest, request: Request, session: Any) -> dict[str, Any]`: Save or update chart workspace configuration at global or per-symbol scope.
   - `async delete_chart_workspace_override(symbol: str, request: Request, session: Any) -> dict[str, Any]`: Remove symbol-specific chart workspace layout override to revert to global layout.
@@ -18046,13 +18049,13 @@
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/orders.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/orders.py)
 - **Top-Level Functions**:
   - `async get_orders(limit: int, action: Optional[str])`: Audit trail percobaan order (sukses & gagal/tolak).
-  - `async preview_manual_order(payload: ManualOrderPreviewRequest, request: Request)`: Preview manual order metrics via TradingService (Decimal + InstrumentSpec + RiskGate + HMAC token).
-  - `async submit_manual_order(payload: ManualOrderSubmitRequest, request: Request)`: Execute a manual trade order via TradingService with HMAC token, Paper shield, and RiskGate.
+  - `async preview_manual_order(payload: ManualOrderPreviewRequest, request: Request, container: ServiceContainer)`: Preview manual order metrics via TradingService (Decimal + InstrumentSpec + RiskGate + HMAC token).
+  - `async submit_manual_order(payload: ManualOrderSubmitRequest, request: Request, container: ServiceContainer)`: Execute a manual trade order via TradingService with HMAC token, Paper shield, and RiskGate.
 
 #### `overview.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/overview.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/overview.py)
 - **Top-Level Functions**:
-  - `async get_overview()`: Data metrik ringkas untuk highlight kartu dashboard.
+  - `async get_overview(container: ServiceContainer)`: Data metrik ringkas untuk highlight kartu dashboard.
   - `async get_paper_trading_stats()`: Rangkuman PnL paper trading, win rate & detail performa.
   - `async get_activity(limit: int, category: Optional[str], offset: int)`: Log aktivitas (berdukungan paginasi & filter).
   - `async get_factor_analysis()`: Mengukur seberapa akurat confluence factor vs PnL sesungguhnya.
@@ -18063,21 +18066,21 @@
 #### `positions.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/positions.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/positions.py)
 - **Top-Level Functions**:
-  - `async get_positions(status: str, limit: int)`: Daftar historis atau posisi yang masih terbuka dengan data yang diperkaya.
-  - `async action_close_position(payload: ClosePositionRequest, request: Request)`: Close floating position in MT5/broker or synthetic paper trade (full or partial).
-  - `async action_position_breakeven(ticket: int, request: Request)`: Move Stop Loss to Entry Price (Breakeven) for a single open position.
-  - `async action_bulk_breakeven(payload: BulkBreakevenRequest, request: Request)`: Move Stop Loss to Entry Price across profitable positions.
+  - `async get_positions(status: str, limit: int, container: ServiceContainer)`: Daftar historis atau posisi yang masih terbuka dengan data yang diperkaya.
+  - `async action_close_position(payload: ClosePositionRequest, request: Request, container: ServiceContainer)`: Close floating position in MT5/broker or synthetic paper trade (full or partial).
+  - `async action_position_breakeven(ticket: int, request: Request, container: ServiceContainer)`: Move Stop Loss to Entry Price (Breakeven) for a single open position.
+  - `async action_bulk_breakeven(payload: BulkBreakevenRequest, request: Request, container: ServiceContainer)`: Move Stop Loss to Entry Price across profitable positions.
   - `async action_trailing_override(ticket: int, payload: TrailingOverrideRequest, request: Request)`: Set dynamic or static trailing stop override per position ticket.
-  - `async action_close_batch(payload: BatchCloseRequest, request: Request)`: Close multiple positions selectively in a single batch request.
-  - `async modify_position(ticket: int, payload: ModifyPositionRequest, request: Request)`: Modify Stop Loss and Take Profit levels of an active position (monotonic SL guard + tick rounding).
+  - `async action_close_batch(payload: BatchCloseRequest, request: Request, container: ServiceContainer)`: Close multiple positions selectively in a single batch request.
+  - `async modify_position(ticket: int, payload: ModifyPositionRequest, request: Request, ...)`: Modify Stop Loss and Take Profit levels of an active position (monotonic SL guard + tick rounding).
 
 #### `risk.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/risk.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/risk.py)
 - **Top-Level Functions**:
-  - `async get_risk()`: State PnL hari ini, status auto-trading (paused/active), margin, dan parameter risiko.
-  - `async get_risk_scorecard(symbol: str)`: Evaluate 22-point deterministic Risk Gate rules scorecard for live telemetry.
+  - `async get_risk(container: ServiceContainer)`: State PnL hari ini, status auto-trading (paused/active), margin, dan parameter risiko.
+  - `async get_risk_scorecard(symbol: str, container: ServiceContainer)`: Evaluate 22-point deterministic Risk Gate rules scorecard for live telemetry.
   - `async get_risk_correlation_matrix()`: Compute rolling cross-asset correlation matrix and aggregate portfolio heat score.
-  - `async action_override_risk(payload: OverrideRiskRequest, request: Request)`: Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds.
+  - `async action_override_risk(payload: OverrideRiskRequest, request: Request, container: ServiceContainer)`: Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds.
 
 ### Folder: `src/monika/interfaces/dashboard/routes/ws` <a id="folder-srcmonikainterfacesdashboardroutesws"></a>
 
@@ -18087,7 +18090,7 @@
 #### `agent_chat.py` - *Agent Chat WebSocket Endpoint (/ws/agent-chat).*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/agent_chat.py`](src/monika/interfaces/dashboard/routes/ws/agent_chat.py)
 - **Top-Level Functions**:
-  - `async websocket_agent_chat(websocket: WebSocket) -> None`: Bidirectional streaming chat with Trading Agent for dashboard.
+  - `async websocket_agent_chat(websocket: WebSocket, container: ServiceContainer) -> None`: Bidirectional streaming chat with Trading Agent for dashboard.
 
 #### `agent_chat_turn.py` - *Agent Chat WebSocket Turn Execution Helper.*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/agent_chat_turn.py`](src/monika/interfaces/dashboard/routes/ws/agent_chat_turn.py)
