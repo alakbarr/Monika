@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional, Tuple, Union
 logger = logging.getLogger("TradingAgent.Agent.ErrorClassifier")
 
 
-from monika.infrastructure.credentials.error_taxonomy import (  # noqa: F401 (canonical re-export)
+from monika.core.errors.taxonomy import (
     ClassifiedError,
     FailoverReason,
 )

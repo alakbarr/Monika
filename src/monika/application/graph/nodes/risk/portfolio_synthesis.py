@@ -12,12 +12,35 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Mapping, Optional, Tuple
 
 from monika.application.graph.nodes.risk.rejection_auditor import audit_trade_rejection
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Risk.PortfolioSynthesis")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
+
+
+def get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
+
 
 PORTFOLIO_SYNTHESIS_BASE_SYSTEM_PROMPT = (
     "You are an institutional Chief Risk Officer and Portfolio Synthesis Specialist.\n"
@@ -49,11 +72,7 @@ async def ai_portfolio_synthesis(
     """
     Executes AI portfolio-level synthesis when multiple trades are proposed simultaneously.
     """
-    from sqlalchemy import select
-
     from monika.domain.market.dynamic_correlation import get_rolling_correlation
-    from monika.infrastructure.database.models import FundamentalBrief, VIXData
-    from monika.infrastructure.providers.llm_factory import get_client_for_task
 
     trade_summaries = []
     proposed_trades = []
@@ -121,17 +140,9 @@ async def ai_portfolio_synthesis(
                 f"  Summary: {item.get('summary')}"
             )
 
-    brief_stmt = select(FundamentalBrief)
-    if as_of:
-        brief_stmt = brief_stmt.where(FundamentalBrief.generated_at <= as_of)
-    brief = (
-        await session.execute(brief_stmt.order_by(FundamentalBrief.generated_at.desc()).limit(1))
-    ).scalar_one_or_none()
-
-    vix_stmt = select(VIXData)
-    if as_of:
-        vix_stmt = vix_stmt.where(VIXData.date <= as_of)
-    vix = (await session.execute(vix_stmt.order_by(VIXData.date.desc()).limit(1))).scalar_one_or_none()
+    store = _graph_store()
+    brief: Any = await store.get_latest_fundamental_brief(as_of=as_of, tx=session)
+    vix_close = await store.get_latest_vix_close(as_of=as_of, tx=session)
 
     prompt = f"""Portfolio Review: {len(actionable)} trades proposed simultaneously.
 
@@ -142,7 +153,7 @@ Macro Context:
 - Market Regime (from early cycle check): {market_regime}
 - Risk sentiment: {brief.risk_sentiment if brief else "unknown"}
 - Brief confidence: {brief.confidence if brief else "unknown"}
-- VIX: {vix.close if vix else "unknown"}
+- VIX: {vix_close if vix_close is not None else "unknown"}
 
 Operator Market Intelligence & Directives:
 {chr(10).join(intel_context) if intel_context else "- (No active operator directives)"}
@@ -232,13 +243,11 @@ async def apply_portfolio_synthesis_reduction(
     Invokes AI portfolio synthesis when >= 3 trades are proposed, applies size adjustments,
     and records paper what-ifs for trimmed positions.
     """
-    from monika.infrastructure.database.db import get_session
-    from monika.infrastructure.database.models import AssetAnalysis
-
     if len(actionable) < 3:
         return actionable, []
 
     newly_rejected: List[Dict[str, Any]] = []
+    store = _graph_store()
 
     try:
         async with get_session() as session:
@@ -266,7 +275,7 @@ async def apply_portfolio_synthesis_reduction(
                             new_mult = round(float(r.get("risk_multiplier", 1.0) or 1.0) * mult, 3)
                             r["risk_multiplier"] = new_mult
                             if analysis_id:
-                                ana = await adj_session.get(AssetAnalysis, analysis_id)
+                                ana: Any = await store.get_asset_analysis(int(analysis_id), tx=adj_session)
                                 if ana:
                                     ana.risk_multiplier = new_mult
                                     logger.info(f"[PortfolioSynthesis] {sym} risk_multiplier -> {new_mult} (persisted)")
@@ -276,7 +285,7 @@ async def apply_portfolio_synthesis_reduction(
                                     )
                             else:
                                 logger.info(f"[PortfolioSynthesis] {sym} risk_multiplier -> {new_mult} (in-memory)")
-                    await adj_session.commit()
+                    await store.commit_tx(tx=adj_session)
 
             removed_trades = [(sym, r) for sym, r in actionable if sym not in keep_symbols]
             if removed_trades:

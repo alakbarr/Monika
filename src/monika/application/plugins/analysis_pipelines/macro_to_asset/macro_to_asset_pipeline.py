@@ -15,8 +15,6 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.pipeline_plugin import AnalysisPipelinePlugin
 from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, PluginOrigin
 from monika.domain.risk.trade_proposal import TradeProposal
@@ -111,7 +109,7 @@ class MacroToAssetPipeline(AnalysisPipelinePlugin):
         return proposals
 
     async def execute_analysis_cycle(
-        self, session: AsyncSession, asset_universe: List[str], forced: bool = False, **kwargs
+        self, session: Any, asset_universe: List[str], forced: bool = False, **kwargs
     ) -> List[TradeProposal]:
         """Execute the 2-stage macro-to-asset workflow and return TradeProposal instances."""
         logger.info(

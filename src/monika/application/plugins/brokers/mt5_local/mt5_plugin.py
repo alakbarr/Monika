@@ -21,7 +21,7 @@ from monika.domain.execution.broker_plugin import (
     PositionData,
     TickData,
 )
-from monika.infrastructure.brokers.mt5.client import MT5Client
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
 logger = logging.getLogger("TradingAgent.Plugins.MT5Local")
 
@@ -40,7 +40,7 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.mt5_client: Optional[MT5Client] = None
+        self.mt5_client: Any = None
         self._dry_run: bool = False
 
     async def on_register(self, container, event_bus) -> None:
@@ -48,7 +48,11 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
             root_settings = container.get("settings") or self.config
         except Exception:
             root_settings = self.config
-        self.mt5_client = MT5Client(settings=root_settings)
+        from monika.application.bootstrap import resolve_port
+
+        self.mt5_client = resolve_port("broker_gateway_port", BrokerGatewayPort).create_terminal_client(
+            root_settings if isinstance(root_settings, dict) else {}
+        )
         container.register("broker", self)
         container.register("mt5_client", self.mt5_client)
         logger.info("[MT5LocalBrokerPlugin] Registered in DI container")

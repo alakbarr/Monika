@@ -404,22 +404,23 @@ class SessionSurface:
         pairs = list(zip(batch, offsets))
         if index_in_db and pairs:
             try:
-                from monika.infrastructure.database.db import get_session
-                from monika.infrastructure.database.models import SessionStreamIndex
+                from monika.application.bootstrap import resolve_port
+                from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
-                async with get_session() as db_sess:
-                    for ev, off in pairs:
-                        db_sess.add(
-                            SessionStreamIndex(
-                                session_id=ev.session_id,
-                                seq=ev.seq,
-                                turn_id=ev.turn_id,
-                                byte_offset=off,
-                                epoch=ev.epoch,
-                                kind=ev.kind,
-                            )
-                        )
-                    await db_sess.commit()
+                entries = [
+                    {
+                        "session_id": ev.session_id,
+                        "seq": ev.seq,
+                        "turn_id": ev.turn_id,
+                        "byte_offset": off,
+                        "epoch": ev.epoch,
+                        "kind": ev.kind,
+                    }
+                    for ev, off in pairs
+                ]
+                await resolve_port("agent_runtime_store", AgentRuntimeStorePort).record_session_stream_index_batch(
+                    entries
+                )
             except Exception:
                 import logging as _logging
 

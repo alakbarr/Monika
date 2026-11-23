@@ -1,9 +1,9 @@
 """
 Structured error classification and recovery strategy assignment (Phase 3).
-Re-exports unified taxonomy from `provider.error_taxonomy`.
+Re-exports unified taxonomy from `monika.core.errors.taxonomy`.
 """
 
-from monika.infrastructure.credentials.error_taxonomy import (
+from monika.core.errors.taxonomy import (
     ClassifiedError,
     ErrorCategory,
     ErrorClassifier,

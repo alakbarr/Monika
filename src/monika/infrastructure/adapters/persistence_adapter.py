@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 from typing import AsyncContextManager, AsyncIterator, Mapping, Optional
 
@@ -37,7 +38,7 @@ from monika.infrastructure.database.db import (
 )
 from monika.infrastructure.database.event_store import TradingEventStore
 from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
-from monika.infrastructure.database.sqlite_wal import shrink_memory
+from monika.infrastructure.database.sqlite_wal import shrink_memory, shrink_memory_sync
 from monika.infrastructure.database.webhook_nonce_store import SqliteWebhookNonceStore
 
 
@@ -68,7 +69,26 @@ class SqlAlchemyDatabaseMaintenanceAdapter(DatabaseMaintenancePort):
             return DatabaseHealthStatus(healthy=False, backend=backend, detail=str(exc))
 
     async def compact_memory(self, db_path: Optional[Path] = None) -> bool:
-        return await shrink_memory(db_path=db_path)
+        import asyncio
+
+        if db_path is not None:
+            return await shrink_memory(db_path=db_path)
+        return await asyncio.to_thread(self.compact_memory_sync, None)
+
+    def compact_memory_sync(self, db_path: Optional[Path] = None) -> bool:
+        released = False
+        try:
+            eng = get_engine()
+            if eng is not None and "sqlite" in str(eng.url):
+                with eng.sync_engine.connect() as conn:
+                    conn.exec_driver_sql("PRAGMA shrink_memory;")
+                released = True
+        except Exception as exc:
+            logging.getLogger("TradingAgent.Database.PersistenceAdapter").debug(
+                "SQLite engine PRAGMA shrink_memory skipped: %s", exc
+            )
+        wal_released = shrink_memory_sync(db_path=db_path)
+        return released or wal_released
 
     async def create_backup(
         self,

@@ -21,9 +21,28 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
+
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Risk.ProposalNotifier")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
 
 
 def _calculate_pip_factor(sym: str) -> float:
@@ -361,40 +380,26 @@ async def send_proposal_notifications(
         return
 
     try:
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import AssetAnalysis, FundamentalBrief
-        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-        notifier = AgentNotifier()
+        store = _graph_store()
+        runtime = _graph_runtime()
         for sym, r in actionable:
             analysis_id = r.get("analysis_id")
             if not analysis_id:
                 continue
 
             async with get_session() as session:
-                ana = (
-                    await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == analysis_id))
-                ).scalar_one_or_none()
+                ana: Any = await store.find_asset_analysis_by_id(int(analysis_id), tx=session)
                 if not ana:
                     continue
 
-                brief = None
+                brief: Any = None
                 if getattr(ana, "brief_id", None):
-                    brief = (
-                        await session.execute(select(FundamentalBrief).where(FundamentalBrief.id == ana.brief_id))
-                    ).scalar_one_or_none()
+                    brief = await store.get_fundamental_brief_by_id(int(ana.brief_id), tx=session)
                 if not brief:
-                    brief = (
-                        await session.execute(
-                            select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                        )
-                    ).scalar_one_or_none()
+                    brief = await store.get_latest_fundamental_brief(tx=session)
 
             msg = _format_proposal_card(sym, ana, brief, banner_notice=banner_notice)
-            keyboard = AgentNotifier.build_trade_proposal_keyboard(analysis_id)
-            await notifier.send_proposal(msg, reply_markup=keyboard)
+            await runtime.send_trade_proposal(msg, analysis_id=int(analysis_id))
 
     except Exception as e:
         logger.error(f"[ProposalNotifier] Failed to send trade proposal notification: {e}", exc_info=True)
@@ -406,30 +411,19 @@ async def send_execution_notification(ana: Any, execution_result: Any) -> None:
     after an automated trade is successfully confirmed and filled by the broker.
     """
     try:
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import FundamentalBrief
-        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-        notifier = AgentNotifier()
+        store = _graph_store()
+        runtime = _graph_runtime()
         sym = getattr(ana, "symbol", None) or getattr(execution_result, "symbol", "UNKNOWN")
 
-        brief = None
+        brief: Any = None
         async with get_session() as session:
             if getattr(ana, "brief_id", None):
-                brief = (
-                    await session.execute(select(FundamentalBrief).where(FundamentalBrief.id == ana.brief_id))
-                ).scalar_one_or_none()
+                brief = await store.get_fundamental_brief_by_id(int(ana.brief_id), tx=session)
             if not brief:
-                brief = (
-                    await session.execute(
-                        select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                    )
-                ).scalar_one_or_none()
+                brief = await store.get_latest_fundamental_brief(tx=session)
 
         msg = _format_execution_card(sym, ana, brief, execution_result)
-        await notifier.send_info(msg)
+        await runtime.send_info(msg)
     except Exception as e:
         logger.error(f"[ProposalNotifier] Failed to send execution notification: {e}", exc_info=True)
 

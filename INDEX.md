@@ -3686,6 +3686,113 @@
 #### `__init__.py` - *Monika Domain Ports & Interfaces.*
 - **Path**: [`src/monika/domain/ports/__init__.py`](src/monika/domain/ports/__init__.py)
 
+#### `agent_chat_runtime_port.py` - *Typed Domain Runtime Port for Conversational Chat Agent (PR R3.5 Slice D3).*
+- **Path**: [`src/monika/domain/ports/agent_chat_runtime_port.py`](src/monika/domain/ports/agent_chat_runtime_port.py)
+- **Classes**:
+  - `class ChatWorkspaceJournalResult`: Typed outcome of writing a trade record to the operator workspace journal.
+  - `class AgentChatRuntimePort(Protocol)`: Typed non-DB runtime boundary backing `monika.application.agent.chat`.
+    - `get_client_for_task(task_role: str, settings: Optional[Mapping[str, object]]) -> Optional[LlmPort]` - *Resolve an LLM client configured for `task_role`.*
+    - `async record_trade_to_workspace(settings: Optional[Mapping[str, object]], trade_data: Mapping[str, object]) -> ChatWorkspaceJournalResult` - *Persist a trade journal entry to configured workspace files off the event loop.*
+    - `async initialize_mcp_servers(settings: Optional[Mapping[str, object]]) -> None` - *Ensure active MCP servers are initialized and bridged.*
+    - `filter_tool_schemas_for_capacity(tools: Sequence[Mapping[str, object]]) -> list[dict[str, object]]` - *Filter tool schemas to match model context/tool capacity bounds.*
+    - `resolve_prompt_capacity_tier() -> PromptCapacityTier` - *Resolve COMPACT / STANDARD / FULL prompt capacity tier for a model.*
+    - `pad_system_prompt_to_threshold(system_prompt: str) -> str` - *Pad a lean system prompt to provider KV-cache prefix thresholds when applicable.*
+
+#### `agent_chat_store_port.py` - *Typed Domain Persistence Port for Conversational Chat Agent (PR R3.5 Slice D3).*
+- **Path**: [`src/monika/domain/ports/agent_chat_store_port.py`](src/monika/domain/ports/agent_chat_store_port.py)
+- **Classes**:
+  - `class ChatConversationMessage`: Detached persisted chat conversation turn returned for chat history loading.
+  - `class ChatOpenPositionSnapshot`: Detached open broker position snapshot for system prompt context injection.
+  - `class ChatOpenPaperTradeSnapshot`: Detached open paper trade snapshot for system prompt context injection.
+  - `class ChatRiskStateSnapshot`: Detached daily risk state snapshot for system prompt context injection.
+  - `class ChatUserPreferenceSnapshot`: Detached active operator preference record for prompt context injection.
+  - `class ChatClosedPaperTradeResult`: Outcome of closing an open paper trade, retaining opaque record handle for linked position sync.
+  - `class ChatModifiedPaperTradeResult`: Outcome of modifying stop-loss / take-profit levels on an open paper trade.
+  - `class ChatDbMutationOutcome`: Outcome of an admin-approved database mutation action.
+  - `class AgentChatStorePort(Protocol)`: Typed persistence boundary backing `monika.application.agent.chat`.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed persistence transaction scope.*
+    - `async commit_tx() -> None` - *Commit an open persistence transaction.*
+    - `async rollback_tx() -> None` - *Roll back an open persistence transaction.*
+    - `async save_conversation_message() -> None` - *Persist a single conversational turn for `user_id`.*
+    - `async list_recent_conversation_messages() -> list[ChatConversationMessage]` - *Return newest-first conversation messages for `user_id` bounded by `limit`.*
+    - `async purge_conversation_messages() -> int` - *Delete all persisted conversation messages for `user_id` and return deleted row count.*
+    - `async mark_session_wal_closed() -> None` - *Mark the WAL lifecycle session closed for `user_id` when WAL storage is active.*
+    - `async upsert_pending_action() -> None` - *Persist or update a pending operator confirmation action.*
+    - `async delete_pending_action() -> int` - *Atomically delete a persisted pending action and return deleted row count.*
+    - `async get_pending_action_payload() -> Optional[str]` - *Fetch serialized JSON payload for a persisted pending action, if present.*
+    - `async log_activity() -> None` - *Persist an operator/agent activity audit entry.*
+    - `async create_manual_order_analysis() -> object` - *Create and flush a manual order analysis record linked to the latest brief, returning opaque record handle.*
+    - `async close_open_paper_trade() -> Optional[ChatClosedPaperTradeResult]` - *Locate and mark an open paper trade closed (uncommitted so caller may sync linked positions).*
+    - `async modify_open_paper_trade_sl_tp() -> Optional[ChatModifiedPaperTradeResult]` - *Locate and update SL/TP on an open paper trade and commit.*
+    - `async cancel_trade_trigger() -> Optional[int]` - *Mark a trade trigger cancelled and return its ID, or None if not found.*
+    - `async upsert_system_config_value() -> None` - *Insert or update a runtime system configuration value and commit.*
+    - `async upsert_user_preference() -> None` - *Insert or update an active operator preference record and commit.*
+    - `async get_position_entry_price_by_ticket() -> Optional[float]` - *Look up the entry price of a persisted position by broker ticket number.*
+    - `async execute_admin_table_mutation() -> ChatDbMutationOutcome` - *Execute an audited insert/update/delete against a validated table model.*
+    - `async list_open_positions() -> list[ChatOpenPositionSnapshot]` - *Return all open broker positions for prompt context injection.*
+    - `async list_open_paper_trades() -> list[ChatOpenPaperTradeSnapshot]` - *Return all open paper trades for prompt context injection.*
+    - `async count_pending_triggers() -> int` - *Count currently pending market triggers.*
+    - `async get_latest_risk_state_since() -> Optional[ChatRiskStateSnapshot]` - *Return the most recent risk state record at or after `since`.*
+    - `async list_active_user_preferences() -> list[ChatUserPreferenceSnapshot]` - *Return all active operator preferences for prompt injection.*
+    - `async save_deep_research_intel() -> Optional[int]` - *Persist synthesized deep-research intelligence and return its record ID.*
+
+#### `agent_runtime_ops_port.py` - *Typed Domain Operations Port for Agent Runtime, Harness, Monitors, and Startup Checks*
+- **Path**: [`src/monika/domain/ports/agent_runtime_ops_port.py`](src/monika/domain/ports/agent_runtime_ops_port.py)
+- **Classes**:
+  - `class AgentRuntimeOpsPort(Protocol)`: Typed non-DB runtime operations port for agent startup checks, harness, and monitors.
+    - `resolve_prompt_capacity_tier() -> PromptCapacityTier` - *Resolve COMPACT / STANDARD / FULL prompt capacity tier for a model.*
+    - `resolve_compact_tool_budget_if_needed() -> Optional[int]` - *Return adaptive compact tool ceiling if the model requires compact capping, else None.*
+    - `compile_system_prompt_for_capacity(system_prompt: str) -> str` - *Compile a system prompt to fit the target model capacity tier.*
+    - `filter_tool_schemas_for_capacity(tools: Sequence[Mapping[str, object]]) -> list[dict[str, object]]` - *Filter and prioritize tool schemas for the target model capacity tier.*
+    - `create_context_compaction_engine() -> object` - *Instantiate a runtime context compaction engine for the given domain profile.*
+    - `get_adaptive_thinking_role_sets() -> tuple[frozenset[str], frozenset[str]]` - *Return `(budgeted_roles, zero_thinking_roles)` from the adaptive thinking allocator.*
+    - `resolve_turn_thinking_budget() -> int` - *Compute per-turn adaptive thinking token budget.*
+    - `resolve_effective_max_tokens() -> int` - *Resolve effective max output tokens preserving answer completion headroom.*
+    - `clamp_thinking_budget_to_answer_room(budget: int, max_tokens: int) -> int` - *Clamp thinking budget so visible answer headroom is preserved.*
+    - `validate_role_token_headroom(settings: Mapping[str, object]) -> dict[str, object]` - *Validate `max_tokens >= thinking_budget + min_output_reserve` across configured task roles.*
+    - `create_llm_factory(settings: Mapping[str, object]) -> object` - *Instantiate the configured LLM client factory for startup diagnostics.*
+    - `resolve_model_provider() -> str` - *Resolve the effective provider name for a configured role/slot model.*
+    - `ensure_ninerouter_running() -> bool` - *Ensure the local 9Router gateway process is running.*
+    - `ensure_antigravity_bridge_running() -> object` - *Ensure the Antigravity ACP bridge sidecar is running.*
+    - `check_antigravity_bridge_health() -> dict[str, object]` - *Probe Antigravity ACP bridge health and return status mapping.*
+    - `get_groq_model_aliases() -> dict[str, str]` - *Return configured Groq model alias mapping.*
+    - `probe_broker_library_mode() -> str` - *Verify broker runtime library availability and return mode description.*
+    - `create_broker_client(settings: Mapping[str, object]) -> object` - *Instantiate a broker client for startup connectivity probing.*
+    - `prune_browser_profile_caches() -> None` - *Prune stale browser scraper profile caches.*
+    - `create_notifier() -> NotifierPort` - *Construct a fresh concrete outbound notifier instance.*
+    - `get_spill_store_symbol(name: str) -> object` - *Resolve a canonical spill-store class or helper (`SpillRef`, `SpillStore`, etc.).*
+    - `create_spill_ref() -> object` - *Construct a canonical SpillRef instance for a spilled tool output.*
+
+#### `agent_runtime_store_port.py` - *Typed Domain Persistence Port for Agent Runtime, Harness, Monitors, and Startup Checks*
+- **Path**: [`src/monika/domain/ports/agent_runtime_store_port.py`](src/monika/domain/ports/agent_runtime_store_port.py)
+- **Classes**:
+  - `class DatabaseSchemaInspectionResult`: Typed outcome of startup database connectivity, schema, and vector-extension verification.
+  - `class SessionWalStorePort(Protocol)`: Typed structural contract for local WAL session history stores consumed by StateRewindManager.
+    - `get_connection() -> object` - *Return the underlying transactional connection handle.*
+    - `get_messages(session_id: str) -> Sequence[Mapping[str, object]]` - *Return ordered historical conversation messages for `session_id`.*
+  - `class AgentRuntimeStorePort(Protocol)`: Typed persistence port for agent runtime loops, monitors, harness state, and startup checks.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context.*
+    - `open_direct_tx() -> AsyncContextManager[object]` - *Open a direct async transaction context from the configured transaction factory.*
+    - `async commit_tx(tx: object) -> None` - *Commit an active transaction safely with retry/rollback handling.*
+    - `async ping_database() -> None` - *Execute a lightweight connectivity probe, raising on database failure.*
+    - `async inspect_database_schema() -> DatabaseSchemaInspectionResult` - *Verify database connectivity, critical tables/columns, and PostgreSQL vector extension.*
+    - `async get_system_config_value(key: str) -> Optional[str]` - *Fetch a single SystemConfig value by key.*
+    - `async get_or_init_system_config() -> str` - *Return existing SystemConfig value or atomically persist and return `default_value`.*
+    - `async upsert_system_config() -> None` - *Atomically upsert a SystemConfig key/value pair and commit.*
+    - `async delete_system_configs_by_prefix(prefix: str) -> None` - *Delete SystemConfig rows whose keys match `prefix` within an open transaction.*
+    - `async list_system_configs_by_prefix(prefix: str) -> list[tuple[str, str]]` - *Return `(key, value)` pairs for SystemConfig rows matching `prefix`.*
+    - `async delete_system_configs_by_keys(keys: Sequence[str]) -> None` - *Delete SystemConfig rows matching the specified keys within an open transaction.*
+    - `async update_system_config_values(updates: Mapping[str, str]) -> int` - *Update existing SystemConfig rows in-place within an open transaction and return updated count.*
+    - `async check_and_update_budget_status() -> dict[str, object]` - *Synchronize and return LLM cost budget status for `bucket`.*
+    - `verify_order_block_model_available() -> tuple[bool, Optional[str]]` - *Check whether the OrderBlock ORM model is importable.*
+    - `async probe_dxy_data_table() -> None` - *Execute a lightweight accessibility probe against the DXY market table.*
+    - `async record_session_stream_index_batch(entries: Sequence[Mapping[str, object]]) -> None` - *Persist a batch of session JSONL stream index offset entries.*
+    - `record_subagent_run_start() -> None` - *Insert or replace a running subagent execution record in local WAL storage.*
+    - `record_subagent_run_finish() -> None` - *Update a subagent execution record to its terminal status in local WAL storage.*
+    - `get_subagent_run() -> Optional[dict[str, object]]` - *Retrieve a persisted subagent execution record by `run_id`.*
+    - `async get_latest_close_price() -> Optional[float]` - *Return the latest OHLCV close price for `symbol` at or before `as_of`.*
+    - `async emit_trading_event() -> str` - *Append an immutable trading event inside an existing transaction.*
+
 #### `analysis_repository.py` - *Domain port for analysis market structure, OHLCV, indicators, and paper/strategy persistence.*
 - **Path**: [`src/monika/domain/ports/analysis_repository.py`](src/monika/domain/ports/analysis_repository.py)
 - **Classes**:
@@ -3902,6 +4009,29 @@
     - `throttler() -> OrderRateThrottlerPort` - *Broker API rate-limiting port.*
     - `order_flow() -> OrderFlowPort` - *Depth-of-market / order-flow inspection port.*
 
+#### `calibration_validation_store_port.py` - *Domain port for calibration and data freshness/temporal validation persistence.*
+- **Path**: [`src/monika/domain/ports/calibration_validation_store_port.py`](src/monika/domain/ports/calibration_validation_store_port.py)
+- **Classes**:
+  - `class CdsTradeOutcomeRecord`: Closed trade outcome paired with analysis CDS score for threshold calibration.
+  - `class ConfidenceOutcomeRecord`: Closed trade outcome paired with analysis confidence and regime.
+  - `class ResolvedPrescreenSkipRecord`: Resolved prescreen skip decision paired with 4h forward price.
+  - `class FreshnessChainTimestamps`: Latest timestamps across OHLCV, COT, fundamental brief, and VIX tables.
+  - `class MacroFreshnessTimestamps`: Latest timestamps across news, calendar, and macro data tables.
+  - `class CalibrationValidationStorePort(Protocol)`: Strictly typed persistence port for calibration and data validation workflows.
+    - `async get_system_config_value(key: str) -> Optional[str]` - *Fetch raw string value for `key` from SystemConfig, or None if missing.*
+    - `async upsert_system_config_value(key: str, value: str) -> None` - *Insert or update `key` in SystemConfig on `tx`.*
+    - `async bump_float_system_config(key: str) -> tuple[float, float]` - *Read float config `key`, bump by `delta` capped at `max_value`, persist, and return `(old, new)`.*
+    - `async commit_tx(tx: object) -> None` - *Commit the active transaction handle `tx`.*
+    - `async list_cds_calibration_outcomes() -> list[CdsTradeOutcomeRecord]` - *Fetch closed market-outcome trades with non-null analysis CDS scores in `[since, as_of]`.*
+    - `async list_confidence_calibration_outcomes() -> list[ConfidenceOutcomeRecord]` - *Fetch closed TP/SL paper trades joined with non-null analysis confidence values.*
+    - `async resolve_pending_prescreen_logs() -> int` - *Resolve pending prescreen logs older than `cutoff` using +4h H4 OHLCV bars.*
+    - `async list_resolved_prescreen_skips() -> list[ResolvedPrescreenSkipRecord]` - *Fetch recent resolved prescreen skip entries with non-null forward prices.*
+    - `async get_symbol_atr_pct(symbol: str) -> float` - *Return latest H4 ATR as percentage of close price (or empirical 14-bar fallback / 0.5).*
+    - `async get_temporal_freshness_chain_timestamps(symbol: str) -> FreshnessChainTimestamps` - *Fetch savepoint-isolated latest timestamps across H4 OHLCV, COT, brief, and VIX.*
+    - `async get_latest_ohlcv_timestamp(symbol: str, timeframe: str) -> Optional[datetime]` - *Return latest OHLCV timestamp <= `as_of` for `(symbol, timeframe)`.*
+    - `async get_latest_indicator_timestamp(symbol: str, timeframe: str) -> Optional[datetime]` - *Return latest TechnicalIndicator timestamp <= `as_of` for `(symbol, timeframe)`.*
+    - `async get_macro_freshness_timestamps() -> MacroFreshnessTimestamps` - *Return latest timestamps across news, economic calendar, VIX, yield, DXY, COT, and FedWatch.*
+
 #### `delivery_ledger_port.py`
 - **Path**: [`src/monika/domain/ports/delivery_ledger_port.py`](src/monika/domain/ports/delivery_ledger_port.py)
 - **Classes**:
@@ -3919,6 +4049,23 @@
 - **Top-Level Functions**:
   - `extract_flood_wait(error_str: str, default: float) -> Optional[float]`: Extract wait duration in seconds from HTTP 429 / RetryAfter errors.
   - `compute_idempotency_key(platform: str, recipient_id: str, content: str) -> str`: Compute deterministic SHA-256 idempotency key for outbound notifications.
+
+#### `diagnostics_runtime_port.py` - *Domain port for system diagnostics probes and plugin runtime infrastructure bridges.*
+- **Path**: [`src/monika/domain/ports/diagnostics_runtime_port.py`](src/monika/domain/ports/diagnostics_runtime_port.py)
+- **Classes**:
+  - `class TerminalSdkProbeResult`: Result of probing local or RPC broker terminal SDK availability.
+  - `class AuthCliDiagnosticsSnapshot`: Aggregated local CLI and OAuth subscription credential readiness.
+  - `class DatabaseDiagnosticsResult`: Result of live database connectivity, lock, and migration revision probe.
+  - `class PriceIntegrityDiagnosticsResult`: Result of checking canonical OHLCV bar grid uniqueness and schema.
+  - `class DiagnosticsRuntimePort(Protocol)`: Strictly typed runtime port for system diagnostics and plugin infrastructure hooks.
+    - `probe_broker_terminal_sdk() -> TerminalSdkProbeResult` - *Check whether native broker terminal SDK or RPC bridge is available.*
+    - `inspect_cli_auth_providers() -> AuthCliDiagnosticsSnapshot` - *Inspect Antigravity CLI, OpenCode, and Codex OAuth/CLI credential availability.*
+    - `get_configured_broker_offset_hours(settings: Mapping[str, object]) -> float` - *Return configured broker server UTC offset in hours, raising if invalid/missing.*
+    - `async probe_database_and_migrations() -> DatabaseDiagnosticsResult` - *Probe database connectivity, blocking locks, and Alembic head revision.*
+    - `async check_price_ohlcv_integrity() -> PriceIntegrityDiagnosticsResult` - *Verify `price_ohlcv` table presence, canonical timestamp column, and duplicate count.*
+    - `async count_delivery_dead_letters() -> int` - *Return count of permanently failed notification delivery records.*
+    - `async call_mcp_tool(server: str, tool: str, arguments: Mapping[str, object]) -> dict[str, object]` - *Invoke an external MCP server tool with timeout boundary.*
+    - `register_llm_provider_plugin(plugin_id: str, plugin: object) -> None` - *Register an LLM provider plugin instance in the infrastructure provider registry.*
 
 #### `execution.py` - *Domain Broker & Execution Port.*
 - **Path**: [`src/monika/domain/ports/execution.py`](src/monika/domain/ports/execution.py)
@@ -3989,6 +4136,57 @@
     - `async count_today_sl_hits() -> int` - *Return combined count of paper and live SL-hit exits since `today_start`.*
     - `async list_inflight_orders() -> list[OrderRecordView]` - *List all Order rows stuck in INTENT_COMMITTED or SUBMITTED status.*
     - `async ensure_reconciled_position(fields: Mapping[str, object]) -> bool` - *Create and flush a reconciled Position if none exists for `broker_ticket`; returns True if created.*
+
+#### `graph_runtime_port.py` - *Typed Domain Runtime Port for LangGraph Trading & Reactive Workflows*
+- **Path**: [`src/monika/domain/ports/graph_runtime_port.py`](src/monika/domain/ports/graph_runtime_port.py)
+- **Classes**:
+  - `class GraphEffectiveRoleParams`: Resolved token budget and thinking parameters for a graph agent role.
+  - `class GraphRuntimePort(Protocol)`: Canonical runtime port backing non-DB infrastructure operations in `application/graph/**`.
+    - `get_client_for_task(task_role: str, settings: Optional[Mapping[str, object]]) -> Optional[LlmPort]` - *Resolve an optional LlmPort client configured for `task_role`.*
+    - `resolve_effective_role_params() -> GraphEffectiveRoleParams` - *Resolve canonical thinking level, budget, and effective max_tokens for a role.*
+    - `resolve_stale_timeout_floor() -> float` - *Compute minimum timeout floor for reasoning/thinking LLM calls.*
+    - `record_context_usage() -> None` - *Record graph node token usage in the active context tracker.*
+    - `create_checkpoint_saver(db_path: str) -> object` - *Construct a durable local graph checkpoint saver bound to `db_path`.*
+    - `async send_info(message: str) -> None` - *Dispatch an informational operator notification.*
+    - `async send_warning(message: str) -> None` - *Dispatch a warning operator notification.*
+    - `async send_critical(message: str) -> None` - *Dispatch a critical emergency operator notification.*
+    - `async send_trade_proposal(message: str) -> None` - *Dispatch a trade proposal card with interactive approval controls.*
+
+#### `graph_store_port.py` - *Typed Domain Persistence Port for LangGraph Trading & Reactive Workflows*
+- **Path**: [`src/monika/domain/ports/graph_store_port.py`](src/monika/domain/ports/graph_store_port.py)
+- **Classes**:
+  - `class GraphPositionSnapshot`: Detached open broker position snapshot consumed by graph nodes.
+  - `class GraphRiskStateSnapshot`: Detached daily risk state snapshot consumed by debate risk evaluators.
+  - `class GraphStorePort(Protocol)`: Canonical persistence port backing `application/graph/**` workflows and nodes.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a transactional database context.*
+    - `async commit_tx() -> None` - *Commit pending changes on the active transaction.*
+    - `async rollback_tx() -> None` - *Roll back pending changes on the active transaction.*
+    - `async flush_tx() -> None` - *Flush pending changes on the active transaction without committing.*
+    - `async get_system_config_value(key: str) -> Optional[str]` - *Return stored string value for exact SystemConfig `key`, if present.*
+    - `async get_latest_system_config_value_by_prefix(key_prefix: str) -> Optional[str]` - *Return most recently updated SystemConfig value matching `key_prefix`.*
+    - `async upsert_system_config(key: str, value: str) -> None` - *Insert or update a SystemConfig key/value pair.*
+    - `async get_latest_calendar_fetch_time() -> Optional[datetime]` - *Return latest economic calendar `fetched_at` timestamp <= `as_of`.*
+    - `async has_calendar_coverage() -> bool` - *Return True if at least one calendar event exists within [window_start, window_end].*
+    - `async count_swing_points() -> int` - *Count stored SwingPoint records for `symbol` and `timeframe`.*
+    - `async list_structural_sl_levels() -> list[float]` - *Return recent structural SwingPoint and OrderBlock invalidation price levels.*
+    - `async get_latest_price_close() -> Optional[float]` - *Return latest OHLCV close price for `symbol`/`timeframe` at or before `as_of`.*
+    - `async list_recent_hlc_bars() -> list[tuple[float, float, float]]` - *Return recent `(high, low, close)` tuples ordered newest-first.*
+    - `async get_latest_vix_close() -> Optional[float]` - *Return latest VIX closing level, optionally bounded by `as_of`.*
+    - `async list_recent_dxy_closes() -> list[float]` - *Return recent DXY closing levels <= `as_of`, ordered newest-first.*
+    - `async list_active_user_market_intel() -> list[dict[str, object]]` - *Return serialized active user market intelligence directives.*
+    - `async get_latest_fundamental_brief() -> Optional[object]` - *Return latest FundamentalBrief record (optionally bounded by `as_of` and `offset`).*
+    - `async get_fundamental_brief_by_id(brief_id: object) -> Optional[object]` - *Return FundamentalBrief record matching `brief_id`, if present.*
+    - `async get_asset_analysis(analysis_id: object) -> Optional[object]` - *Load an AssetAnalysis record by primary key.*
+    - `async find_asset_analysis_by_id(analysis_id: object) -> Optional[object]` - *Query an AssetAnalysis record by ID using a select statement.*
+    - `async create_asset_analysis() -> object` - *Create, add, and flush a new AssetAnalysis record and return it.*
+    - `async count_open_positions() -> int` - *Count currently open broker positions.*
+    - `async list_open_positions() -> list[GraphPositionSnapshot]` - *Return snapshots of all currently open broker positions.*
+    - `async list_recent_closed_paper_exit_reasons() -> list[str]` - *Return recent closed paper trade exit reasons ('sl_hit'/'tp_hit') newest-first.*
+    - `async get_latest_risk_state_since() -> Optional[GraphRiskStateSnapshot]` - *Return latest RiskState snapshot with date >= `since`.*
+    - `async record_activity_log() -> None` - *Append an ActivityLog entry.*
+    - `async add_debate_transcript() -> Optional[int]` - *Persist a DebateTranscript record and optionally flush to return its ID.*
+    - `async emit_trading_event() -> None` - *Emit an event via the append-only trading event store on the active transaction.*
+    - `async log_cycle_cost() -> float` - *Record cycle token usage cost and return computed USD cost.*
 
 #### `indicator_store_port.py` - *Typed Domain Persistence Ports for Market Structure & Technical Indicator Services.*
 - **Path**: [`src/monika/domain/ports/indicator_store_port.py`](src/monika/domain/ports/indicator_store_port.py)
@@ -4262,6 +4460,7 @@
     - `async close() -> None` - *Gracefully close database pools and release file handles.*
     - `async check_health() -> DatabaseHealthStatus` - *Probe active database connectivity and report backend type.*
     - `async compact_memory(db_path: Optional[Path]) -> bool` - *Release cached embedded-database page memory off the event loop.*
+    - `compact_memory_sync(db_path: Optional[Path]) -> bool` - *Release cached embedded-database page memory synchronously for worker threads.*
     - `async create_backup(settings: Optional[Mapping[str, object]]) -> BackupOutcome` - *Execute a database backup and return its typed outcome.*
     - `async run_retention_cleanup(settings: Optional[Mapping[str, object]]) -> CleanupSummary` - *Apply data retention policies and post-cleanup maintenance.*
   - `class EventStorePort(Protocol)`: Typed append-only trading event store port.
@@ -5536,6 +5735,8 @@
 - **Path**: [`src/monika/application/main.py`](src/monika/application/main.py)
 - **Top-Level Functions**:
   - `init_process_runtime() -> None`: Explicitly initialize process runtime hardening and logging (never on import).
+  - `async init_db() -> None`: Initialize database schema via PersistencePort.
+  - `async close_db() -> None`: Close database engine pools via PersistencePort.
 
 ### Folder: `src/monika/application/agent` <a id="folder-srcmonikaapplicationagent"></a>
 
@@ -5653,7 +5854,7 @@
   - `class ConcurrencyConflictError(RuntimeError)`: Raised when the underlying session state changed while awaiting rewind.
   - `class RewindOutcome`
   - `class StateRewindManager`: Manages transactional turn rollback with concurrency fences and financial protection.
-    - `__init__(db: SessionDbWal)`
+    - `__init__(db: SessionWalStorePort)`
     - `rewind_session(session_id: str, user_ordinal: int, expected_active_ids: Optional[List[int]], ...) -> RewindOutcome` - *Rewind conversation state to just before the target user turn with concurrency checks.*
 
 #### `task_registry.py` - *File: src/monika/application/agent/task_registry.py*
@@ -5736,11 +5937,16 @@
 
 #### `__init__.py` - *Modular package for conversational chat agent and interaction management.*
 - **Path**: [`src/monika/application/agent/chat/__init__.py`](src/monika/application/agent/chat/__init__.py)
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
+  - `get_client_for_task(task_role: str, settings: Optional[dict[str, Any]]) -> Any`: Resolve an LLM task-role client via AgentChatRuntimePort.
 
 #### `action_execution.py` - *Trade action execution, order dispatcher, and database mutation execution.*
 - **Path**: [`src/monika/application/agent/chat/action_execution.py`](src/monika/application/agent/chat/action_execution.py)
 - **Classes**:
   - `class ActionExecutionMixin(_ChatAgentMixinBase)`: Mixin handling action execution and database mutations.
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
 #### `action_state.py` - *PendingAction lifecycle, session approvals, proposal confirmation, and denial circuit breaker.*
 - **Path**: [`src/monika/application/agent/chat/action_state.py`](src/monika/application/agent/chat/action_state.py)
@@ -5757,6 +5963,8 @@
     - `resume_proposals() -> str` - *Reset denial circuit breaker and re-enable action proposals.*
     - `async confirm_action(action_id: str) -> tuple[bool, str]` - *Mengeksekusi usulan aksi setelah user konfirmasi.*
     - `async reject_action(action_id: str) -> str` - *Menghapus usulan aksi setelah user menolak.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
 #### `base.py` - *Shared logging, constants, and typing infrastructure for ChatAgent mixins.*
 - **Path**: [`src/monika/application/agent/chat/base.py`](src/monika/application/agent/chat/base.py)
@@ -5781,12 +5989,17 @@
     - `pop_pending_charts() -> list[Any]` - *Ambil dan bersihkan chart PNG buffer yang tertunda dikirim.*
     - `pop_pending_files() -> list[tuple[str, Any]]` - *Ambil dan bersihkan file/dokumen yang tertunda dikirim ke user.*
     - `async handle(user_message: Union[str, Any], context: Optional[Any], typing_callback: Optional[Any], ...) -> tuple[str, Optional[PendingAction]]` - *Memproses pesan dari user dengan dukungan active turn interruption, topic isolation, dan token streaming.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
+  - `get_client_for_task(task_role: str, settings: Optional[dict[str, Any]]) -> Any`: Resolve an LLM task-role client via AgentChatRuntimePort.
 
 #### `history.py` - *Conversation history persistence, session timeout pruning, and failed turn closure.*
 - **Path**: [`src/monika/application/agent/chat/history.py`](src/monika/application/agent/chat/history.py)
 - **Classes**:
   - `class HistoryMixin(_ChatAgentMixinBase)`: Mixin managing database persistence and context window history loading.
     - `async reset_session(session_id: Optional[Union[str, int]], hard_delete: bool) -> int` - *Membersihkan atau mereset riwayat percakapan sesi dari basis data dan SessionDbWal.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
 #### `pending_actions.py` - *PendingAction data structure for human-in-the-loop action proposals.*
 - **Path**: [`src/monika/application/agent/chat/pending_actions.py`](src/monika/application/agent/chat/pending_actions.py)
@@ -5809,11 +6022,15 @@
     - `was_last_turn_streamed() -> bool` - *Returns True if the most recent turn was successfully rendered via live streaming.*
     - `was_last_turn_streamed(value: bool) -> None`
     - `set_tool_event_listener(listener: Optional[Any])` - *Register a callback for tool events ('start' and 'result').*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
 #### `tiers.py` - *Execution tier runners (lite, medium, deep, research) and model provider adapters.*
 - **Path**: [`src/monika/application/agent/chat/tiers.py`](src/monika/application/agent/chat/tiers.py)
 - **Classes**:
   - `class ExecutionTiersMixin(_ChatAgentMixinBase)`: Mixin providing multi-tier model execution strategies unified on UnifiedAgentLoop.
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
 ### Folder: `src/monika/application/agent/harness` <a id="folder-srcmonikaapplicationagentharness"></a>
 
@@ -6063,9 +6280,9 @@
 - **Path**: [`src/monika/application/agent/harness/spill_store.py`](src/monika/application/agent/harness/spill_store.py)
 - **Classes**:
   - `class SpillPolicy`: Enforces token budgets by spilling oversized tool outputs and generating head/tail excerpts.
-    - `__init__(store: SpillStore, max_inline_tokens: int, exempt_tools: frozenset[str] | None) -> None`
+    - `__init__(store: Any, max_inline_tokens: int, exempt_tools: frozenset[str] | None) -> None`
     - `estimate_tokens(content: str) -> int`
-    - `apply(session_id: str, tool_name: str, content: str) -> tuple[str, SpillRef | None]`
+    - `apply(session_id: str, tool_name: str, content: str) -> tuple[str, Any]`
 - **Top-Level Functions**:
   - `reap_expired_spills(max_age_seconds: int) -> int`: Reap and purge expired spill files older than max_age_seconds across all sessions.
 
@@ -6300,9 +6517,9 @@
     - `enqueue_steering(content: str, sender: str, mode: str) -> None` - *Queue an in-flight steering or follow-up directive.*
     - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]` - *Return mandatory submission tool for trading analysis stages.*
     - `compute_tool_signature(tool_name: str, arguments: Any) -> str` - *Compute deterministic MD5 signature for a tool call and its arguments.*
-    - `async run_loop(session: Optional[AsyncSession], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).*
-    - `async run_agent(session: Optional[AsyncSession], system_prompt: Any, user_message: Any, ...) -> AgentExecutionResult` - *Compatibility wrapper building initial user message and routing onto run_loop.*
-    - `async run_agent_from_messages(session: Optional[AsyncSession], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Compatibility wrapper routing legacy AgentHarness callers onto UnifiedAgentLoop.*
+    - `async run_loop(session: Optional[Any], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).*
+    - `async run_agent(session: Optional[Any], system_prompt: Any, user_message: Any, ...) -> AgentExecutionResult` - *Compatibility wrapper building initial user message and routing onto run_loop.*
+    - `async run_agent_from_messages(session: Optional[Any], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Compatibility wrapper routing legacy AgentHarness callers onto UnifiedAgentLoop.*
 - **Top-Level Functions**:
   - `calculate_turn_cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Calculate estimated turn cost in USD via the canonical pricing engine.
   - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
@@ -6357,6 +6574,7 @@
 #### `margin_monitor.py` - *File: src/monika/application/agent/monitors/margin_monitor.py*
 - **Path**: [`src/monika/application/agent/monitors/margin_monitor.py`](src/monika/application/agent/monitors/margin_monitor.py)
 - **Top-Level Functions**:
+  - `AgentNotifier() -> NotifierPort`: Resolve a fresh notifier via canonical NotificationPort (preserves test patch seam).
   - `async run_margin_monitor(agent: Any, alert_threshold_pct: float, poll_interval: float) -> None`: Monitors account margin level periodically.
 
 #### `memory_supervisor.py`
@@ -10275,7 +10493,7 @@
 #### `cds_threshold_calibrator.py` - *CDS Threshold Calibrator*
 - **Path**: [`src/monika/application/calibration/cds_threshold_calibrator.py`](src/monika/application/calibration/cds_threshold_calibrator.py)
 - **Top-Level Functions**:
-  - `async run_calibration_if_due(session: AsyncSession, settings: dict, as_of: Optional[datetime]) -> dict`: Run CDS threshold calibration if enough data and time have passed.
+  - `async run_calibration_if_due(session: Any, settings: dict, as_of: Optional[datetime]) -> dict`: Run CDS threshold calibration if enough data and time have passed.
 
 #### `confidence_calibrator.py`
 - **Path**: [`src/monika/application/calibration/confidence_calibrator.py`](src/monika/application/calibration/confidence_calibrator.py)
@@ -10283,15 +10501,15 @@
   - `fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: int) -> tuple[float, float]`: Fits logistic sigmoid parameters A and B using Newton-Raphson method with Platt's bayesian prior.
   - `fit_isotonic_pav(confidences: list[float], outcomes: list[int]) -> list[dict[str, float]]`: Pool-Adjacent-Violators (PAV) algorithm for non-parametric isotonic regression.
   - `calibrate_probability(raw_conf: float, platt_params: tuple[float, float] | None, pav_bins: list[dict[str, float]] | None) -> float`: Evaluates calibrated probability from raw model confidence using Platt Scaling or Isotonic PAV.
-  - `async compute_confidence_calibration(session: AsyncSession) -> dict`
-  - `async get_calibrated_confidence(session: AsyncSession, raw_conf: float, regime: str | None) -> float`: Reads saved Platt parameters from SystemConfig and returns calibrated probability.
-  - `async apply_calibration_correction(session: AsyncSession, settings: dict) -> None`
+  - `async compute_confidence_calibration(session: Any) -> dict`
+  - `async get_calibrated_confidence(session: Any, raw_conf: float, regime: str | None) -> float`: Reads saved Platt parameters from SystemConfig and returns calibrated probability.
+  - `async apply_calibration_correction(session: Any, settings: dict) -> None`
 
 #### `prescreen_calibrator.py`
 - **Path**: [`src/monika/application/calibration/prescreen_calibrator.py`](src/monika/application/calibration/prescreen_calibrator.py)
 - **Top-Level Functions**:
-  - `async resolve_pending_prescreen_logs(session) -> int`
-  - `async compute_prescreen_skip_quality(session) -> dict`
+  - `async resolve_pending_prescreen_logs(session: Any) -> int`
+  - `async compute_prescreen_skip_quality(session: Any) -> dict[str, Any]`
 
 ### Folder: `src/monika/application/diagnostics` <a id="folder-srcmonikaapplicationdiagnostics"></a>
 
@@ -10739,6 +10957,7 @@
     - `get_or_build(checkpointer: Optional[Any]) -> Any`
     - `reset() -> None`
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async event_ingestion_node(state: ReactiveState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Ingest reactive event, load market regime/VIX, and resolve actionable trades.
   - `async confluence_filter_node(state: ReactiveState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Filter candidate trades using confluence score and confidence thresholds.
   - `async fast_debate_node(state: ReactiveState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Run dialectic debate and risk persona verification on candidate trades.
@@ -10776,6 +10995,7 @@
     - `build_default_node_executor_factory(settings: Optional[Dict[str, Any]]) -> Callable[[DeskRole], Any]` - *Build a real LLM-backed desk node executor factory with fail-closed missing-symbol handling.*
     - `compile_desk_subgraph(desk_id: str, state_cls: Any, node_executor_factory: Optional[Callable[[DeskRole], Any]]) -> Any` - *Compiles the desk into a LangGraph StateGraph executable.*
 - **Top-Level Functions**:
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `resolve_desk_for_symbol(symbol: str) -> str`: Dynamically maps a traded instrument to its specialized institutional desk preset.
 
 #### `workflow.py`
@@ -10788,42 +11008,51 @@
 #### `data_node.py`
 - **Path**: [`src/monika/application/graph/nodes/data_node.py`](src/monika/application/graph/nodes/data_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async fetch_data_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Node untuk mengambil dan memvalidasi semua data (Scraping, MT5, Indikator).
 
 #### `debate_node.py`
 - **Path**: [`src/monika/application/graph/nodes/debate_node.py`](src/monika/application/graph/nodes/debate_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async debate_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Backward-compatible facade for Multi-Agent Debate.
 
 #### `execution_node.py`
 - **Path**: [`src/monika/application/graph/nodes/execution_node.py`](src/monika/application/graph/nodes/execution_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async execution_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Node untuk mengeksekusi order via ExecutionService (auto_execute).
 
 #### `fundamental_node.py`
 - **Path**: [`src/monika/application/graph/nodes/fundamental_node.py`](src/monika/application/graph/nodes/fundamental_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `normalize_bias(raw: str) -> str`: Normalize raw bias strings to canonical bullish, bearish, or neutral.
   - `async fundamental_analysis_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Node untuk menjalankan analisis fundamental (Stage 1).
 
 #### `per_asset_node.py`
 - **Path**: [`src/monika/application/graph/nodes/per_asset_node.py`](src/monika/application/graph/nodes/per_asset_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async per_asset_analysis_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Node untuk menjalankan analisis teknikal dan sentimen per aset (Stage 2).
 
 #### `plan_refinement_node.py`
 - **Path**: [`src/monika/application/graph/nodes/plan_refinement_node.py`](src/monika/application/graph/nodes/plan_refinement_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async plan_refinement_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: LangGraph Plan Refinement Node (Phase 3: Bidirectional LangGraph Re-Planning Loop).
 
 #### `reflection_node.py`
 - **Path**: [`src/monika/application/graph/nodes/reflection_node.py`](src/monika/application/graph/nodes/reflection_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async reflection_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Cross-asset reflection: reviews all decisions collectively before execution.
 
 #### `risk_gate_node.py` - *Core LangGraph RiskGate Node Orchestrator.*
 - **Path**: [`src/monika/application/graph/nodes/risk_gate_node.py`](src/monika/application/graph/nodes/risk_gate_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async risk_gate_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: LangGraph execution node for evaluating trade proposals through
 
 #### `state_pruner.py` - *Context Window Hygiene & Lossless State Archiving Pruner.*
@@ -10841,21 +11070,28 @@
 #### `bear_dissent_node.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/bear_dissent_node.py`](src/monika/application/graph/nodes/debate/bear_dissent_node.py)
 - **Top-Level Functions**:
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async bear_dissent_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Sub-agent node: Bear Dissent.
 
 #### `bull_advocate_node.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/bull_advocate_node.py`](src/monika/application/graph/nodes/debate/bull_advocate_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async bull_advocate_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Sub-agent node: Bull Advocate.
 
 #### `debate_judge_node.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/debate_judge_node.py`](src/monika/application/graph/nodes/debate/debate_judge_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async debate_judge_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Sub-agent node: Debate Judge.
 
 #### `helpers.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/helpers.py`](src/monika/application/graph/nodes/debate/helpers.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async compute_actual_risk_state(session, settings: dict, mt5_client) -> Dict[str, Any]`: Menghitung actual_risk_state (equity, daily_pnl_pct, portfolio_heat_pct).
   - `async inject_coherence_and_intel(session, sym: str, bull_thesis: str, ...) -> Tuple[str, List[Dict[str, Any]]]`: Menginjeksi CDS Context Divergence Score alert & user operator market intel ke thesis.
   - `async inject_telemetry_reliability_into_fact_sheet(session, fact_sheet: dict) -> dict`: Injects specialist trust weights and news classification accuracy into the debate FactSheet.
@@ -10865,16 +11101,21 @@
 #### `rebuttal_node.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/rebuttal_node.py`](src/monika/application/graph/nodes/debate/rebuttal_node.py)
 - **Top-Level Functions**:
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async rebuttal_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Sub-agent node: Dialectic Rebuttal.
 
 #### `risk_evaluator_node.py`
 - **Path**: [`src/monika/application/graph/nodes/debate/risk_evaluator_node.py`](src/monika/application/graph/nodes/debate/risk_evaluator_node.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async risk_evaluator_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Sub-agent node: Risk Evaluator & Portfolio Manager.
 
 #### `round_robin_risk_nodes.py` - *Round-Robin Risk Persona Nodes for AI Trading Agent (CRITICAL-02).*
 - **Path**: [`src/monika/application/graph/nodes/debate/round_robin_risk_nodes.py`](src/monika/application/graph/nodes/debate/round_robin_risk_nodes.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async conservative_risk_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Turn 1: Conservative Risk Persona (Worst-Case Downside Protection).
   - `async aggressive_risk_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Turn 2: Aggressive Risk Persona (Upside Reward & Opportunity Cost Justification).
   - `async neutral_risk_node(state: TradingState, config: Optional[RunnableConfig]) -> Dict[str, Any]`: Turn 3: Neutral Risk Persona (Objective Expected Value Synthesis).
@@ -10887,6 +11128,7 @@
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `async run_symbol_debate(symbol: str, market_data: Optional[dict[str, Any]], session: Optional[Any]) -> dict[str, Any]`
 - **Top-Level Functions**:
+  - `get_client_for_task(task_role: str, settings: Optional[dict[str, Any]]) -> Any`
   - `should_continue_debate(state: TradingState) -> str`: Evaluate whether cyclic dialectic debate should continue (CRITICAL-02).
   - `build_debate_subgraph(checkpointer: Optional[Any], node_wrapper: Optional[Any]) -> Any`: Menyusun LangGraph multi-agent debate subgraph (CRITICAL-02):
 
@@ -10903,18 +11145,22 @@
 #### `portfolio_synthesis.py` - *Executes LLM-based portfolio-level cross-asset synthesis and dynamic correlation*
 - **Path**: [`src/monika/application/graph/nodes/risk/portfolio_synthesis.py`](src/monika/application/graph/nodes/risk/portfolio_synthesis.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
+  - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
   - `async ai_portfolio_synthesis(actionable: List[Tuple[str, Dict[str, Any]]], session: Any, settings: Dict[str, Any], ...) -> Dict[str, Any]`: Executes AI portfolio-level synthesis when multiple trades are proposed simultaneously.
   - `async apply_portfolio_synthesis_reduction(actionable: List[Tuple[str, Dict[str, Any]]], scheduler: Any, state: Mapping[str, Any]) -> Tuple[List[Tuple[str, Dict[str, Any]]], List[Dict[str, Any]]]`: Invokes AI portfolio synthesis when >= 3 trades are proposed, applies size adjustments,
 
 #### `proposal_notifier.py` - *Formats and dispatches institutional trade cards to Telegram operators:*
 - **Path**: [`src/monika/application/graph/nodes/risk/proposal_notifier.py`](src/monika/application/graph/nodes/risk/proposal_notifier.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async send_proposal_notifications(actionable: List[Tuple[str, Dict[str, Any]]], banner_notice: Optional[str]) -> None`: Constructs top-down Telegram HTML cards with interactive inline buttons
   - `async send_execution_notification(ana: Any, execution_result: Any) -> None`: Constructs and dispatches an institutional execution card to Telegram operators
 
 #### `quant_arbitration.py` - *Evaluates algorithmic quant alphas from StrategyRegistry across candidate symbols*
 - **Path**: [`src/monika/application/graph/nodes/risk/quant_arbitration.py`](src/monika/application/graph/nodes/risk/quant_arbitration.py)
 - **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
   - `async run_quant_arbitration(scheduler: Any, actionable: List[Tuple[str, Dict[str, Any]]], asset_analyses: Dict[str, Any], ...) -> Tuple[List[Tuple[str, Dict[str, Any]]], List[Dict[str, Any]]]`: Applies SignalArbitrator defense, quant alpha opportunity evaluation,
 
 #### `rejection_auditor.py` - *Unified rejection logging and trajectory auditing for risk gate decisions.*
@@ -11012,7 +11258,7 @@
     - `__init__(scheduler: Optional[Any], settings: Optional[dict])`
     - `async on_register(container: Any, event_bus: Any) -> None`
     - `async on_preflight(container: Any) -> tuple[bool, List[str]]`
-    - `async execute_analysis_cycle(session: AsyncSession, asset_universe: List[str], forced: bool) -> List[TradeProposal]` - *Execute the 2-stage macro-to-asset workflow and return TradeProposal instances.*
+    - `async execute_analysis_cycle(session: Any, asset_universe: List[str], forced: bool) -> List[TradeProposal]` - *Execute the 2-stage macro-to-asset workflow and return TradeProposal instances.*
     - `get_pipeline_telemetry() -> Dict[str, Any]`
 
 ### Folder: `src/monika/application/plugins/analysis_pipelines/technical_scalping` <a id="folder-srcmonikaapplicationpluginsanalysispipelinestechnicalscalping"></a>
@@ -11027,7 +11273,7 @@
     - `__init__()`
     - `async on_register(container: Any, event_bus: Any) -> None`
     - `async on_preflight(container: Any) -> tuple[bool, List[str]]`
-    - `async execute_analysis_cycle(session: AsyncSession, asset_universe: List[str], forced: bool) -> List[TradeProposal]` - *Evaluate M5/M15 market structure and indicators to emit valid TradeProposal objects.*
+    - `async execute_analysis_cycle(session: Any, asset_universe: List[str], forced: bool) -> List[TradeProposal]` - *Evaluate M5/M15 market structure and indicators to emit valid TradeProposal objects.*
     - `get_pipeline_telemetry() -> Dict[str, Any]`
 
 ### Folder: `src/monika/application/plugins/brokers/mt5_local` <a id="folder-srcmonikaapplicationpluginsbrokersmt5local"></a>
@@ -12343,16 +12589,16 @@
 - **Path**: [`src/monika/application/validation/data_temporal_validator.py`](src/monika/application/validation/data_temporal_validator.py)
 - **Classes**:
   - `class DataTemporalValidator`: Validates temporal consistency across data sources.
-    - `async check_data_freshness_chain(session: AsyncSession, symbol: str, as_of: datetime | None) -> dict` - *Check apakah semua data yang digunakan dalam analysis chain*
-    - `async validate_and_warn(session: AsyncSession, symbol: str, as_of: datetime | None) -> str` - *Convenience method: run check and return warning string for bundle injection.*
+    - `async check_data_freshness_chain(session: Any, symbol: str, as_of: datetime | None) -> dict[str, Any]` - *Check apakah semua data yang digunakan dalam analysis chain*
+    - `async validate_and_warn(session: Any, symbol: str, as_of: datetime | None) -> str` - *Convenience method: run check and return warning string for bundle injection.*
 
 #### `data_validator.py` - *Validator Data — Cek kebaruan (freshness) data di DB sebelum analisis.*
 - **Path**: [`src/monika/application/validation/data_validator.py`](src/monika/application/validation/data_validator.py)
 - **Top-Level Functions**:
   - `is_crypto_symbol(symbol: str) -> bool`: Cek apakah simbol merupakan aset crypto 24/7.
-  - `async validate_data_freshness(session: AsyncSession, symbols: list[str], timeframes: list[str], ...) -> dict`: Cek apakah data cukup baru untuk analisis (Timeframe duration & Market hours aware).
+  - `async validate_data_freshness(session: Any, symbols: list[str], timeframes: list[str], ...) -> dict`: Cek apakah data cukup baru untuk analisis (Timeframe duration & Market hours aware).
   - `is_spread_acceptable(symbol: str, bid: float, ask: float) -> bool`: Memeriksa apakah spread dalam batas aman (maks 5x spread normal).
-  - `async check_data_coherence(session: AsyncSession, symbol: str, max_age_hours: float | None, ...) -> dict`: Pastikan semua data teknikal untuk satu simbol
+  - `async check_data_coherence(session: Any, symbol: str, max_age_hours: float | None, ...) -> dict`: Pastikan semua data teknikal untuk satu simbol
 
 ### Folder: `src/monika/infrastructure` <a id="folder-srcmonikainfrastructure"></a>
 
@@ -12363,6 +12609,45 @@
 
 #### `__init__.py` - *Concrete Infrastructure Adapters implementing the 8 Canonical Domain Ports.*
 - **Path**: [`src/monika/infrastructure/adapters/__init__.py`](src/monika/infrastructure/adapters/__init__.py)
+
+#### `agent_chat_runtime_adapter.py` - *Concrete Infrastructure Adapter for AgentChatRuntimePort (PR R3.5 Slice D3).*
+- **Path**: [`src/monika/infrastructure/adapters/agent_chat_runtime_adapter.py`](src/monika/infrastructure/adapters/agent_chat_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureAgentChatRuntimeAdapter(AgentChatRuntimePort)`: Concrete runtime adapter backing `monika.application.agent.chat`.
+    - `__init__() -> None`
+    - `get_client_for_task(task_role: str, settings: Optional[Mapping[str, object]]) -> Optional[LlmPort]`
+    - `async record_trade_to_workspace(settings: Optional[Mapping[str, object]], trade_data: Mapping[str, object]) -> ChatWorkspaceJournalResult`
+    - `async initialize_mcp_servers(settings: Optional[Mapping[str, object]]) -> None`
+    - `filter_tool_schemas_for_capacity(tools: Sequence[Mapping[str, object]]) -> list[dict[str, object]]`
+    - `resolve_prompt_capacity_tier() -> PromptCapacityTier`
+    - `pad_system_prompt_to_threshold(system_prompt: str) -> str`
+
+#### `agent_runtime_ops_adapter.py` - *Concrete Infrastructure Adapter for `AgentRuntimeOpsPort` (PR R3.5 Slice D4).*
+- **Path**: [`src/monika/infrastructure/adapters/agent_runtime_ops_adapter.py`](src/monika/infrastructure/adapters/agent_runtime_ops_adapter.py)
+- **Classes**:
+  - `class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort)`: Concrete adapter bridging non-DB agent runtime, harness, startup-check, and monitor ops.
+    - `resolve_prompt_capacity_tier() -> PromptCapacityTier`
+    - `resolve_compact_tool_budget_if_needed() -> Optional[int]`
+    - `compile_system_prompt_for_capacity(system_prompt: str) -> str`
+    - `filter_tool_schemas_for_capacity(tools: Sequence[Mapping[str, object]]) -> list[dict[str, object]]`
+    - `create_context_compaction_engine() -> object`
+    - `get_adaptive_thinking_role_sets() -> tuple[frozenset[str], frozenset[str]]`
+    - `resolve_turn_thinking_budget() -> int`
+    - `resolve_effective_max_tokens() -> int`
+    - `clamp_thinking_budget_to_answer_room(budget: int, max_tokens: int) -> int`
+    - `validate_role_token_headroom(settings: Mapping[str, object]) -> dict[str, object]`
+    - `create_llm_factory(settings: Mapping[str, object]) -> object`
+    - `resolve_model_provider() -> str`
+    - `ensure_ninerouter_running() -> bool`
+    - `ensure_antigravity_bridge_running() -> object`
+    - `check_antigravity_bridge_health() -> dict[str, object]`
+    - `get_groq_model_aliases() -> dict[str, str]`
+    - `probe_broker_library_mode() -> str`
+    - `create_broker_client(settings: Mapping[str, object]) -> object`
+    - `prune_browser_profile_caches() -> None`
+    - `create_notifier() -> NotifierPort`
+    - `get_spill_store_symbol(name: str) -> object`
+    - `create_spill_ref() -> object`
 
 #### `auth_mcp_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #8 (AuthAndMcpPort).*
 - **Path**: [`src/monika/infrastructure/adapters/auth_mcp_adapter.py`](src/monika/infrastructure/adapters/auth_mcp_adapter.py)
@@ -12429,6 +12714,34 @@
     - `idempotency() -> OrderIdempotencyPort`
     - `throttler() -> OrderRateThrottlerPort`
     - `order_flow() -> OrderFlowPort`
+
+#### `diagnostics_runtime_adapter.py` - *Infrastructure adapter implementing `DiagnosticsRuntimePort`.*
+- **Path**: [`src/monika/infrastructure/adapters/diagnostics_runtime_adapter.py`](src/monika/infrastructure/adapters/diagnostics_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort)`: Concrete diagnostics and plugin infrastructure runtime adapter.
+    - `probe_broker_terminal_sdk() -> TerminalSdkProbeResult`
+    - `inspect_cli_auth_providers() -> AuthCliDiagnosticsSnapshot`
+    - `get_configured_broker_offset_hours(settings: Mapping[str, object]) -> float`
+    - `async probe_database_and_migrations() -> DatabaseDiagnosticsResult`
+    - `async check_price_ohlcv_integrity() -> PriceIntegrityDiagnosticsResult`
+    - `async count_delivery_dead_letters() -> int`
+    - `async call_mcp_tool(server: str, tool: str, arguments: Mapping[str, object]) -> dict[str, object]`
+    - `register_llm_provider_plugin(plugin_id: str, plugin: object) -> None`
+
+#### `graph_runtime_adapter.py` - *Concrete Infrastructure Adapter for GraphRuntimePort (PR R3.5 Slice D2).*
+- **Path**: [`src/monika/infrastructure/adapters/graph_runtime_adapter.py`](src/monika/infrastructure/adapters/graph_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureGraphRuntimeAdapter(GraphRuntimePort)`: Concrete runtime adapter wrapping non-DB infrastructure helpers for graph nodes.
+    - `__init__() -> None`
+    - `get_client_for_task(task_role: str, settings: Optional[Mapping[str, object]]) -> Optional[LlmPort]`
+    - `resolve_effective_role_params() -> GraphEffectiveRoleParams`
+    - `resolve_stale_timeout_floor() -> float`
+    - `record_context_usage() -> None`
+    - `create_checkpoint_saver(db_path: str) -> object`
+    - `async send_info(message: str) -> None`
+    - `async send_warning(message: str) -> None`
+    - `async send_critical(message: str) -> None`
+    - `async send_trade_proposal(message: str) -> None`
 
 #### `llm_runtime_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #6 (LlmRuntimePort).*
 - **Path**: [`src/monika/infrastructure/adapters/llm_runtime_adapter.py`](src/monika/infrastructure/adapters/llm_runtime_adapter.py)
@@ -12497,6 +12810,7 @@
     - `async close() -> None`
     - `async check_health() -> DatabaseHealthStatus`
     - `async compact_memory(db_path: Optional[Path]) -> bool`
+    - `compact_memory_sync(db_path: Optional[Path]) -> bool`
     - `async create_backup(settings: Optional[Mapping[str, object]]) -> BackupOutcome`
     - `async run_retention_cleanup(settings: Optional[Mapping[str, object]]) -> CleanupSummary`
   - `class SqlAlchemyEventStoreAdapter(EventStorePort)`: Concrete EventStorePort encapsulating session handling around TradingEventStore.
@@ -14181,6 +14495,23 @@
 #### `__init__.py` - *Monika Database Repositories.*
 - **Path**: [`src/monika/infrastructure/database/repositories/__init__.py`](src/monika/infrastructure/database/repositories/__init__.py)
 
+#### `_graph_repository_helpers.py` - *Query helper functions delegated to by `SqlAlchemyGraphRepository` (PR R3.5 Slice D2).*
+- **Path**: [`src/monika/infrastructure/database/repositories/_graph_repository_helpers.py`](src/monika/infrastructure/database/repositories/_graph_repository_helpers.py)
+- **Top-Level Functions**:
+  - `as_optional_float(value: object) -> Optional[float]`
+  - `as_optional_int(value: object) -> Optional[int]`
+  - `async fetch_calendar_fetch_time() -> Optional[datetime]`
+  - `async check_calendar_coverage() -> bool`
+  - `async fetch_structural_sl_levels() -> list[float]`
+  - `async fetch_latest_price_close() -> Optional[float]`
+  - `async fetch_recent_hlc_bars() -> list[tuple[float, float, float]]`
+  - `async fetch_latest_vix_close() -> Optional[float]`
+  - `async fetch_recent_dxy_closes() -> list[float]`
+  - `async fetch_active_user_market_intel() -> list[dict[str, object]]`
+  - `async fetch_open_positions() -> list[GraphPositionSnapshot]`
+  - `async fetch_recent_closed_paper_exit_reasons() -> list[str]`
+  - `async fetch_latest_risk_state_since() -> Optional[GraphRiskStateSnapshot]`
+
 #### `_risk_base.py` - *Shared internal base helpers for RiskRepository mixins.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_base.py`](src/monika/infrastructure/database/repositories/_risk_base.py)
 
@@ -14210,6 +14541,62 @@
     - `async log_activity(category: str, description: str, actor: str, ...) -> ActivityLog` - *Create and persist an activity log entry.*
     - `async get_recent(limit: int, offset: int, category: Optional[str], ...) -> Sequence[ActivityLog]` - *Fetch latest activity log records with optional filtering.*
     - `async count_by_category(category: str) -> int` - *Count total log entries in a given category.*
+
+#### `agent_chat_repository.py` - *SQLAlchemy Concrete Repository for AgentChatStorePort (PR R3.5 Slice D3).*
+- **Path**: [`src/monika/infrastructure/database/repositories/agent_chat_repository.py`](src/monika/infrastructure/database/repositories/agent_chat_repository.py)
+- **Classes**:
+  - `class SqlAlchemyAgentChatRepository(AgentChatStorePort)`: Concrete SQLAlchemy store backing `monika.application.agent.chat`.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async commit_tx() -> None`
+    - `async rollback_tx() -> None`
+    - `async save_conversation_message() -> None`
+    - `async list_recent_conversation_messages() -> list[ChatConversationMessage]`
+    - `async purge_conversation_messages() -> int`
+    - `async mark_session_wal_closed() -> None`
+    - `async upsert_pending_action() -> None`
+    - `async delete_pending_action() -> int`
+    - `async get_pending_action_payload() -> Optional[str]`
+    - `async log_activity() -> None`
+    - `async create_manual_order_analysis() -> object`
+    - `async close_open_paper_trade() -> Optional[ChatClosedPaperTradeResult]`
+    - `async modify_open_paper_trade_sl_tp() -> Optional[ChatModifiedPaperTradeResult]`
+    - `async cancel_trade_trigger() -> Optional[int]`
+    - `async upsert_system_config_value() -> None`
+    - `async upsert_user_preference() -> None`
+    - `async get_position_entry_price_by_ticket() -> Optional[float]`
+    - `async execute_admin_table_mutation() -> ChatDbMutationOutcome`
+    - `async list_open_positions() -> list[ChatOpenPositionSnapshot]`
+    - `async list_open_paper_trades() -> list[ChatOpenPaperTradeSnapshot]`
+    - `async count_pending_triggers() -> int`
+    - `async get_latest_risk_state_since() -> Optional[ChatRiskStateSnapshot]`
+    - `async list_active_user_preferences() -> list[ChatUserPreferenceSnapshot]`
+    - `async save_deep_research_intel() -> Optional[int]`
+
+#### `agent_runtime_repository.py` - *SQLAlchemy & SQLite WAL implementation of `AgentRuntimeStorePort` (PR R3.5 Slice D4).*
+- **Path**: [`src/monika/infrastructure/database/repositories/agent_runtime_repository.py`](src/monika/infrastructure/database/repositories/agent_runtime_repository.py)
+- **Classes**:
+  - `class SqlAlchemyAgentRuntimeRepository`: Concrete persistence repository backing `AgentRuntimeStorePort`.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async open_direct_tx() -> AsyncIterator[object]`
+    - `async commit_tx(tx: object) -> None`
+    - `async ping_database() -> None`
+    - `async inspect_database_schema() -> DatabaseSchemaInspectionResult`
+    - `async get_system_config_value(key: str) -> Optional[str]`
+    - `async get_or_init_system_config() -> str`
+    - `async upsert_system_config() -> None`
+    - `async delete_system_configs_by_prefix(prefix: str) -> None`
+    - `async list_system_configs_by_prefix(prefix: str) -> list[tuple[str, str]]`
+    - `async delete_system_configs_by_keys(keys: Sequence[str]) -> None`
+    - `async update_system_config_values(updates: Mapping[str, str]) -> int`
+    - `async check_and_update_budget_status() -> dict[str, object]`
+    - `verify_order_block_model_available() -> tuple[bool, Optional[str]]`
+    - `async probe_dxy_data_table() -> None`
+    - `async record_session_stream_index_batch(entries: Sequence[Mapping[str, object]]) -> None`
+    - `record_subagent_run_start() -> None`
+    - `record_subagent_run_finish() -> None`
+    - `get_subagent_run() -> Optional[dict[str, object]]`
+    - `async get_latest_close_price() -> Optional[float]`
+    - `async emit_trading_event() -> str`
 
 #### `analysis_data_repository.py` - *SQLAlchemy 2.0 adapter implementing domain.ports.analysis_repository.AnalysisDataPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/analysis_data_repository.py`](src/monika/infrastructure/database/repositories/analysis_data_repository.py)
@@ -14317,6 +14704,24 @@
     - `async save_benchmark_result(payload: Dict[str, Any]) -> None`
     - `async get_benchmark_results(run_id: str, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
 
+#### `calibration_validation_repository.py` - *SQLAlchemy repository implementing `CalibrationValidationStorePort`.*
+- **Path**: [`src/monika/infrastructure/database/repositories/calibration_validation_repository.py`](src/monika/infrastructure/database/repositories/calibration_validation_repository.py)
+- **Classes**:
+  - `class SqlAlchemyCalibrationValidationRepository(CalibrationValidationStorePort)`: Concrete SQLAlchemy store for calibration and temporal/freshness validation workflows.
+    - `async get_system_config_value(key: str) -> Optional[str]`
+    - `async upsert_system_config_value(key: str, value: str) -> None`
+    - `async bump_float_system_config(key: str) -> tuple[float, float]`
+    - `async commit_tx(tx: object) -> None`
+    - `async list_cds_calibration_outcomes() -> list[CdsTradeOutcomeRecord]`
+    - `async list_confidence_calibration_outcomes() -> list[ConfidenceOutcomeRecord]`
+    - `async resolve_pending_prescreen_logs() -> int`
+    - `async list_resolved_prescreen_skips() -> list[ResolvedPrescreenSkipRecord]`
+    - `async get_symbol_atr_pct(symbol: str) -> float`
+    - `async get_temporal_freshness_chain_timestamps(symbol: str) -> FreshnessChainTimestamps`
+    - `async get_latest_ohlcv_timestamp(symbol: str, timeframe: str) -> Optional[datetime]`
+    - `async get_latest_indicator_timestamp(symbol: str, timeframe: str) -> Optional[datetime]`
+    - `async get_macro_freshness_timestamps() -> MacroFreshnessTimestamps`
+
 #### `delivery_ledger_repo.py`
 - **Path**: [`src/monika/infrastructure/database/repositories/delivery_ledger_repo.py`](src/monika/infrastructure/database/repositories/delivery_ledger_repo.py)
 - **Classes**:
@@ -14384,6 +14789,40 @@
     - `async count_today_sl_hits() -> int`
     - `async list_inflight_orders() -> list[OrderRecordView]`
     - `async ensure_reconciled_position(fields: Mapping[str, object]) -> bool`
+
+#### `graph_repository.py` - *SQLAlchemy Concrete Repository for GraphStorePort (PR R3.5 Slice D2).*
+- **Path**: [`src/monika/infrastructure/database/repositories/graph_repository.py`](src/monika/infrastructure/database/repositories/graph_repository.py)
+- **Classes**:
+  - `class SqlAlchemyGraphRepository(GraphStorePort)`: Concrete SQLAlchemy store backing `application/graph/**` nodes and workflows.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async commit_tx() -> None`
+    - `async rollback_tx() -> None`
+    - `async flush_tx() -> None`
+    - `async get_system_config_value(key: str) -> Optional[str]`
+    - `async get_latest_system_config_value_by_prefix(key_prefix: str) -> Optional[str]`
+    - `async upsert_system_config(key: str, value: str) -> None`
+    - `async get_latest_calendar_fetch_time() -> Optional[datetime]`
+    - `async has_calendar_coverage() -> bool`
+    - `async count_swing_points() -> int`
+    - `async list_structural_sl_levels() -> list[float]`
+    - `async get_latest_price_close() -> Optional[float]`
+    - `async list_recent_hlc_bars() -> list[tuple[float, float, float]]`
+    - `async get_latest_vix_close() -> Optional[float]`
+    - `async list_recent_dxy_closes() -> list[float]`
+    - `async list_active_user_market_intel() -> list[dict[str, object]]`
+    - `async get_latest_fundamental_brief() -> Optional[object]`
+    - `async get_fundamental_brief_by_id(brief_id: object) -> Optional[object]`
+    - `async get_asset_analysis(analysis_id: object) -> Optional[object]`
+    - `async find_asset_analysis_by_id(analysis_id: object) -> Optional[object]`
+    - `async create_asset_analysis() -> object`
+    - `async count_open_positions() -> int`
+    - `async list_open_positions() -> list[GraphPositionSnapshot]`
+    - `async list_recent_closed_paper_exit_reasons() -> list[str]`
+    - `async get_latest_risk_state_since() -> Optional[GraphRiskStateSnapshot]`
+    - `async record_activity_log() -> None`
+    - `async add_debate_transcript() -> Optional[int]`
+    - `async emit_trading_event() -> None`
+    - `async log_cycle_cost() -> float`
 
 #### `harness_experience_repository.py` - *Harness Experience Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/harness_experience_repository.py`](src/monika/infrastructure/database/repositories/harness_experience_repository.py)

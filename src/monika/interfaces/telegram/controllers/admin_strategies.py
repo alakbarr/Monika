@@ -5,7 +5,6 @@ Strategy Registry Inspection & Strategy Profile Switching Controllers for Telegr
 from __future__ import annotations
 
 import html
-import importlib
 import logging
 from typing import Any
 
@@ -24,7 +23,9 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
     if not bot._is_authorized(update):
         return await bot._reject_unauthorized(update)
 
-    importlib.import_module("monika.application.analysis.strategies")
+    import monika.application.analysis.strategies as _strategies_pkg
+
+    _ = _strategies_pkg
     from monika.application.analysis.strategies.registry import StrategyRegistry
     from monika.application.services.telegram_command_service import TelegramCommandService
     from monika.core.config.settings import load_settings

@@ -483,9 +483,12 @@ class PluginEngine:
         # 2. LLM Provider Plugins
         if cat == PluginCategory.LLM_PROVIDER or hasattr(plugin, "create_client"):
             try:
-                from monika.infrastructure.providers.provider_registry import ProviderRegistry
+                from monika.application.bootstrap import resolve_port
+                from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-                ProviderRegistry.register(plugin.metadata.id, plugin)
+                resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).register_llm_provider_plugin(
+                    plugin.metadata.id, plugin
+                )
             except Exception as e:
                 logger.debug(f"[PluginEngine] LLM provider domain dispatch note: {e}")
 

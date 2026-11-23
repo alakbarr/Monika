@@ -15,7 +15,7 @@ Menerapkan musyawarah konsensus berantai (round-robin) antar persona risiko:
 import asyncio
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
 
 from langchain_core.runnables.config import RunnableConfig
 
@@ -40,16 +40,35 @@ from monika.application.graph.nodes.debate.helpers import (
     sync_facade_patches,
 )
 from monika.application.graph.state import TradingState
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import AssetAnalysis
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Debate.RoundRobinRisk")
 
 
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
+
+
+def get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
+
+
 async def _build_strict_context(
     s_inner, sym: str, r: dict, state: TradingState, scheduler
-) -> Tuple[Optional[AssetAnalysis], Optional[dict], Optional[dict]]:
+) -> Tuple[Optional[Any], Optional[dict], Optional[dict]]:
     """Helper untuk membangun strict risk context per simbol."""
     analysis_id = r.get("analysis_id")
     deb = state.get("debate_states", {}).get(sym, {})
@@ -59,7 +78,7 @@ async def _build_strict_context(
     settings = scheduler.settings if scheduler else {}
     mt5_client = getattr(scheduler, "_mt5", None) if scheduler else None
 
-    ana = await s_inner.get(AssetAnalysis, analysis_id)
+    ana: Any = await _graph_store().get_asset_analysis(analysis_id, tx=s_inner)
     if not ana:
         return None, None, None
 
@@ -353,7 +372,7 @@ async def portfolio_judge_node(state: TradingState, config: Optional[RunnableCon
                     if pm_decision.get("approval") == True:
                         r["risk_multiplier"] = pm_decision.get("recommended_risk_multiplier", 1.0)
                         ana.risk_multiplier = r["risk_multiplier"]
-                        await session.commit()
+                        await _graph_store().commit_tx(tx=session)
                         survived_item = (sym, r)
                         logger.info(f"[PortfolioJudge] Approved {sym} (Multiplier: {r['risk_multiplier']})")
                     else:

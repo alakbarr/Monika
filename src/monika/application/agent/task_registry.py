@@ -126,9 +126,10 @@ def mark_clean_shutdown():
 
 async def _safe_notify_warning(msg: str) -> None:
     try:
-        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
-        notifier = AgentNotifier()
+        notifier = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).create_notifier()
         await asyncio.wait_for(notifier.send_warning(msg), timeout=3.0)
     except Exception as notify_err:
         logger.debug(f"Gagal mengirim warning Telegram: {notify_err}")
@@ -136,9 +137,10 @@ async def _safe_notify_warning(msg: str) -> None:
 
 async def _safe_notify_critical(msg: str) -> None:
     try:
-        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
-        notifier = AgentNotifier()
+        notifier = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).create_notifier()
         await asyncio.wait_for(notifier.send_critical(msg), timeout=3.0)
     except Exception as notify_err:
         logger.error(f"Gagal mengirim notifikasi fatal Telegram: {notify_err}")

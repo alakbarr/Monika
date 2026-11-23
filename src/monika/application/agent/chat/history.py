@@ -8,22 +8,21 @@ Conversation history persistence, session timeout pruning, and failed turn closu
 
 from __future__ import annotations
 
-import json
 import re
-from monika.infrastructure.database.db import get_session
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Union
+from datetime import datetime, timezone
+from typing import Any, AsyncContextManager, Optional, Union
 
-from sqlalchemy import delete, select, cast, String
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import TelegramConversation
-from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
+from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_store, logger
 from monika.application.agent.chat.constants import (
     HISTORY_WINDOW,
     MAX_HISTORY_CHARS,
     SESSION_TIMEOUT_HOURS,
 )
+
+
+def get_session() -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via AgentChatStorePort."""
+    return _get_chat_store().open_tx()
 
 
 class HistoryMixin(_ChatAgentMixinBase):
@@ -45,76 +44,49 @@ class HistoryMixin(_ChatAgentMixinBase):
         except Exception as e:
             logger.warning(f"[ChatAgent] Failed to close durable failed turn: {e}")
 
-    async def _save_message(
-        self, session: AsyncSession, role: str, message: str, session_id: Optional[str] = None
-    ) -> None:
+    async def _save_message(self, session: Any, role: str, message: str, session_id: Optional[str] = None) -> None:
         """Simpan obrolan ke DB."""
         try:
             uid_str = str(session_id) if session_id else str(self.user_id)
-            session.add(
-                TelegramConversation(
-                    telegram_user_id=uid_str,  # DB field is String
-                    role=role,
-                    message=message[:16000],
-                )
+            await _get_chat_store().save_conversation_message(
+                tx=session,
+                user_id=uid_str,
+                role=role,
+                message=message,
             )
-            await session.commit()
         except Exception as e:
             logger.debug(f"Save message failed (non-fatal): {e}")
 
     async def reset_session(self, session_id: Optional[Union[str, int]] = None, hard_delete: bool = True) -> int:
         """Membersihkan atau mereset riwayat percakapan sesi dari basis data dan SessionDbWal."""
-        import asyncio
-
         uid_str = str(session_id) if session_id is not None else str(self.user_id)
         deleted_count = 0
         try:
             async with get_session() as session:
                 if hard_delete:
-                    stmt = delete(TelegramConversation).where(
-                        TelegramConversation.telegram_user_id == cast(uid_str, String)
+                    deleted_count = await _get_chat_store().purge_conversation_messages(
+                        tx=session,
+                        user_id=uid_str,
                     )
-                    res = await session.execute(stmt)
-                    deleted_count = int(getattr(res, "rowcount", 0) or 0)
-                    await session.commit()
                     logger.info(f"[ChatAgent] Purged {deleted_count} messages for session '{uid_str}' from database.")
         except Exception as e:
             logger.error(f"[ChatAgent] Failed resetting session '{uid_str}' in database: {e}")
 
         # Close/reset in SessionDbWal & SessionLifecycle if active
         try:
-            from monika.infrastructure.database.session_db_wal import DEFAULT_SESSION_DB_PATH, get_session_db_wal
-            from monika.infrastructure.database.session_lifecycle import SessionLifecycleManager
-
-            if DEFAULT_SESSION_DB_PATH.exists():
-
-                def _close_wal():
-                    wal_db = get_session_db_wal()
-                    lifecycle = SessionLifecycleManager(wal_db)
-                    lifecycle.mark_session_closed(uid_str, reason="user_reset")
-
-                await asyncio.to_thread(_close_wal)
+            await _get_chat_store().mark_session_wal_closed(user_id=uid_str, reason="user_reset")
         except Exception as wal_err:
             logger.debug(f"[ChatAgent] SessionDbWal reset notification skipped: {wal_err}")
 
         return deleted_count
 
-    async def _load_history(self, session: AsyncSession, session_id: Optional[str] = None) -> list[dict]:
+    async def _load_history(self, session: Any, session_id: Optional[str] = None) -> list[dict]:
         """Muat obrolan terakhir dalam format message list dengan session timeout dan truncation terbaru."""
-        from sqlalchemy import String, cast
-
         uid_str = str(session_id) if session_id else str(self.user_id)
-        rows = (
-            (
-                await session.execute(
-                    select(TelegramConversation)
-                    .filter(TelegramConversation.telegram_user_id == cast(uid_str, String))
-                    .order_by(TelegramConversation.timestamp.desc())
-                    .limit(HISTORY_WINDOW)
-                )
-            )
-            .scalars()
-            .all()
+        rows = await _get_chat_store().list_recent_conversation_messages(
+            tx=session,
+            user_id=uid_str,
+            limit=HISTORY_WINDOW,
         )
 
         if not rows:

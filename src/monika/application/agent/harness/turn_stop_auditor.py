@@ -88,15 +88,15 @@ class TurnStopAuditor:
         if not model_name and not provider_name:
             return None
 
-        from monika.infrastructure.llm.prompt_tiers import (
-            PromptCapacityTier,
-            resolve_prompt_capacity_tier,
-        )
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+        from monika.domain.ports.runtime_ports import PromptCapacityTier
 
-        tier = resolve_prompt_capacity_tier(
+        harness_settings = getattr(harness, "settings", None)
+        tier = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).resolve_prompt_capacity_tier(
             model_name=model_name,
             provider_name=provider_name,
-            settings=getattr(harness, "settings", None),
+            settings=harness_settings if isinstance(harness_settings, dict) else None,
         )
         if tier != PromptCapacityTier.COMPACT:
             return None

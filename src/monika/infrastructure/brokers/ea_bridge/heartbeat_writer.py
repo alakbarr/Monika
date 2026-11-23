@@ -183,10 +183,10 @@ class HeartbeatManager:
     def get_watchdog(self, check_interval_seconds: float = 15.0) -> Any:
         """PR-16: Returns an active EAWatchdog instance bound to this manager."""
         if self._watchdog_factory is None:
-            import importlib
-
             try:
-                importlib.import_module("monika.infrastructure.brokers.ea_bridge.watchdog")
+                import monika.infrastructure.brokers.ea_bridge.watchdog as _ea_watchdog
+
+                _ = _ea_watchdog
             except ImportError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 

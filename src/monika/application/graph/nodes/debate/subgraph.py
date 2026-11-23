@@ -10,8 +10,6 @@ from typing import Any, Optional
 from monika.application.analysis.debate.bear_analyst import generate_bear_dissent, generate_bear_rebuttal
 from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy, generate_bull_rebuttal
 from monika.application.analysis.debate.investment_judge import evaluate_debate
-from monika.infrastructure.providers.llm_factory import get_client_for_task
-
 from monika.application.graph.nodes.debate.bear_dissent_node import bear_dissent_node
 from monika.application.graph.nodes.debate.bull_advocate_node import bull_advocate_node
 from monika.application.graph.nodes.debate.debate_judge_node import debate_judge_node
@@ -23,8 +21,27 @@ from monika.application.graph.nodes.debate.round_robin_risk_nodes import (
     portfolio_judge_node,
 )
 from monika.application.graph.state import TradingState
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Debate.Subgraph")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_client_for_task(task_role: str, settings: Optional[dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
+
 
 try:
     from langgraph.checkpoint.memory import MemorySaver
@@ -411,10 +428,8 @@ class DebateOrchestrator:
         transcript_id = None
         if session is not None:
             try:
-                from monika.infrastructure.database.models import DebateTranscript
-
                 cycle_id = str(data.get("cycle_id") or f"deb_{clean_symbol}")
-                t_record = DebateTranscript(
+                transcript_id = await _graph_store().add_debate_transcript(
                     cycle_id=cycle_id,
                     symbol=clean_symbol,
                     timeframe=str(data.get("timeframe", "H1")),
@@ -434,10 +449,9 @@ class DebateOrchestrator:
                         **({"bull_rebuttal": bull_rebuttal} if bull_rebuttal else {}),
                         **({"bear_rebuttal": bear_rebuttal} if bear_rebuttal else {}),
                     },
+                    tx=session,
+                    flush=True,
                 )
-                session.add(t_record)
-                await session.flush()
-                transcript_id = t_record.id
                 logger.info(f"[{clean_symbol}] Persisted debate transcript (id={transcript_id}).")
             except Exception as e:
                 logger.warning(f"[{clean_symbol}] Failed to persist debate transcript to DB: {e}")

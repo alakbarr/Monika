@@ -251,11 +251,15 @@ class PluginContext:
         Execute an MCP tool via Monika's MCP client with error and timeout boundaries.
         """
         try:
-            from monika.infrastructure.mcp.client import McpClientManager
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-            manager = McpClientManager.get_instance()
-            if manager:
-                return await manager.call_tool(server, tool, arguments or {}, timeout=timeout)
+            return await resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).call_mcp_tool(
+                server,
+                tool,
+                arguments or {},
+                timeout=timeout,
+            )
         except Exception as e:
             self._logger.warning(f"call_mcp error for {server}/{tool}: {e}")
         return {"ok": False, "error": f"MCP tool {server}/{tool} unavailable."}

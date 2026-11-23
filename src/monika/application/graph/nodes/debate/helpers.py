@@ -8,39 +8,45 @@ import logging
 import re
 import sys
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import AssetAnalysis, Position, RiskState, SystemConfig
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Debate.Helpers")
 
 
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
+
+
+def get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
+
+
 async def _get_recent_sl_streak(session, symbol: str) -> int:
-    from sqlalchemy import select
-
-    from monika.infrastructure.database.models import PaperTradeRecord
-
-    recent = (
-        (
-            await session.execute(
-                select(PaperTradeRecord)
-                .where(PaperTradeRecord.symbol == symbol)
-                .where(PaperTradeRecord.status == "closed")
-                .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                .order_by(PaperTradeRecord.closed_at.desc())
-                .limit(5)
-            )
-        )
-        .scalars()
-        .all()
+    recent_reasons = await _graph_store().list_recent_closed_paper_exit_reasons(
+        symbol=symbol,
+        limit=5,
+        tx=session,
     )
     streak = 0
-    for r in recent:
-        if r.exit_reason == "sl_hit":
+    for reason in recent_reasons:
+        if reason == "sl_hit":
             streak += 1
         else:
             break
@@ -48,12 +54,9 @@ async def _get_recent_sl_streak(session, symbol: str) -> int:
 
 
 async def _get_correlated_exposure_summary(session, symbol: str) -> List[str]:
-    from sqlalchemy import select
-
     from monika.domain.market.dynamic_correlation import get_rolling_correlation
-    from monika.infrastructure.database.models import Position
 
-    open_positions = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+    open_positions = await _graph_store().list_open_positions(tx=session)
     summary = []
     for pos in open_positions:
         if pos.symbol == symbol:
@@ -91,64 +94,18 @@ async def _verify_sl_beyond_structure(
     # 1. Try structural verification via DB SwingPoint & OrderBlock
     if hasattr(session, "execute"):
         try:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import OrderBlock, SwingPoint
-
-            if dec == "buy":
-                swing_stmt = (
-                    select(SwingPoint.price)
-                    .where(SwingPoint.symbol == symbol)
-                    .where(SwingPoint.type.in_(["low", "SWING_LOW", "LL", "HL"]))
-                    .where(SwingPoint.timestamp <= now)
-                    .order_by(SwingPoint.timestamp.desc())
-                    .limit(5)
-                )
-                swing_lows = (await session.execute(swing_stmt)).scalars().all()
-
-                ob_stmt = (
-                    select(OrderBlock.price_low)
-                    .where(OrderBlock.symbol == symbol)
-                    .where(OrderBlock.direction.in_(["bullish", "BULLISH", "demand", "DEMAND"]))
-                    .where(OrderBlock.formed_at <= now)
-                    .order_by(OrderBlock.formed_at.desc())
-                    .limit(5)
-                )
-                ob_lows = (await session.execute(ob_stmt)).scalars().all()
-
-                struct_points = [float(p) for p in swing_lows if p is not None] + [
-                    float(p) for p in ob_lows if p is not None
-                ]
-                if struct_points:
-                    buffer = (0.10 * eff_atr) if eff_atr > 0 else 0.0
+            struct_points = await _graph_store().list_structural_sl_levels(
+                symbol=symbol,
+                direction=dec,
+                as_of=now,
+                limit=5,
+                tx=session,
+            )
+            if struct_points:
+                buffer = (0.10 * eff_atr) if eff_atr > 0 else 0.0
+                if dec == "buy":
                     return any(sl_price <= (pt + buffer) for pt in struct_points)
-
-            elif dec == "sell":
-                swing_stmt = (
-                    select(SwingPoint.price)
-                    .where(SwingPoint.symbol == symbol)
-                    .where(SwingPoint.type.in_(["high", "SWING_HIGH", "HH", "LH"]))
-                    .where(SwingPoint.timestamp <= now)
-                    .order_by(SwingPoint.timestamp.desc())
-                    .limit(5)
-                )
-                swing_highs = (await session.execute(swing_stmt)).scalars().all()
-
-                ob_stmt = (
-                    select(OrderBlock.price_high)
-                    .where(OrderBlock.symbol == symbol)
-                    .where(OrderBlock.direction.in_(["bearish", "BEARISH", "supply", "SUPPLY"]))
-                    .where(OrderBlock.formed_at <= now)
-                    .order_by(OrderBlock.formed_at.desc())
-                    .limit(5)
-                )
-                ob_highs = (await session.execute(ob_stmt)).scalars().all()
-
-                struct_points = [float(p) for p in swing_highs if p is not None] + [
-                    float(p) for p in ob_highs if p is not None
-                ]
-                if struct_points:
-                    buffer = (0.10 * eff_atr) if eff_atr > 0 else 0.0
+                if dec == "sell":
                     return any(sl_price >= (pt - buffer) for pt in struct_points)
         except Exception as e:
             logger.debug(f"[{symbol}] Error querying structural points for SL verification: {e}")
@@ -296,15 +253,10 @@ def _apply_deterministic_risk_clamp(pm_decision: dict, risk_stances: dict, actua
 
 async def compute_actual_risk_state(session, settings: dict, mt5_client=None) -> Dict[str, Any]:
     """Menghitung actual_risk_state (equity, daily_pnl_pct, portfolio_heat_pct)."""
-    from sqlalchemy import select
-
+    store = _graph_store()
     today_start = clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    risk_state_obj = (
-        await session.execute(
-            select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
-        )
-    ).scalar_one_or_none()
-    open_pos_rows = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+    risk_state_obj = await store.get_latest_risk_state_since(since=today_start, tx=session)
+    open_pos_rows = await store.list_open_positions(tx=session)
     open_pos = len(open_pos_rows)
 
     equity = 10000.0
@@ -316,7 +268,7 @@ async def compute_actual_risk_state(session, settings: dict, mt5_client=None) ->
         except Exception as e:
             logger.debug(f"[DebateHelpers] Gagal ambil equity live, pakai fallback {equity}: {e}")
 
-    daily_pnl = getattr(risk_state_obj, "daily_pnl", 0.0) if risk_state_obj else 0.0
+    daily_pnl = risk_state_obj.daily_pnl if risk_state_obj else 0.0
     daily_pnl_pct = round((float(daily_pnl) / equity) * 100, 3) if equity > 0 else 0.0
 
     portfolio_heat_pct = 0.0
@@ -326,8 +278,8 @@ async def compute_actual_risk_state(session, settings: dict, mt5_client=None) ->
         sizer = PositionSizer(settings, mt5_client=mt5_client)
         heat_usd = 0.0
         for pos in open_pos_rows:
-            if pos.entry_price and pos.sl:
-                sl_distance = abs(pos.entry_price - pos.sl)
+            if pos.entry_price and pos.stop_loss:
+                sl_distance = abs(pos.entry_price - pos.stop_loss)
                 spec = await sizer._get_instrument_spec_dynamic(session, pos.symbol)
                 if spec and spec.pip_size > 0 and spec.pip_value_per_lot > 0:
                     sl_distance_pips = sl_distance / spec.pip_size
@@ -337,7 +289,7 @@ async def compute_actual_risk_state(session, settings: dict, mt5_client=None) ->
         logger.debug(f"[DebateHelpers] Perhitungan heat riil gagal, fallback estimasi: {e}")
         portfolio_heat_pct = float(open_pos) * 1.5
 
-    curr_dd = float(getattr(risk_state_obj, "current_drawdown", 0.0)) if risk_state_obj else 0.0
+    curr_dd = float(risk_state_obj.current_drawdown) if risk_state_obj else 0.0
     return {
         "daily_pnl_pct": daily_pnl_pct,
         "open_positions": open_pos,
@@ -353,19 +305,10 @@ async def inject_coherence_and_intel(
     # 1. CDS Alert
     try:
         mon_key = f"context_drift_{sym}"
-        from sqlalchemy import select
+        drift_val = await _graph_store().get_latest_system_config_value_by_prefix(mon_key, tx=session)
 
-        drift_cfgs = (
-            await session.execute(
-                select(SystemConfig)
-                .where(SystemConfig.key.like(f"{mon_key}%"))
-                .order_by(SystemConfig.updated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-        if drift_cfgs and drift_cfgs.value:
-            drift_data = json.loads(drift_cfgs.value)
+        if drift_val:
+            drift_data = json.loads(drift_val)
             drift_ts = datetime.fromisoformat(drift_data.get("timestamp"))
             if drift_ts.tzinfo is None:
                 drift_ts = drift_ts.replace(tzinfo=timezone.utc)
@@ -438,15 +381,9 @@ async def inject_telemetry_reliability_into_fact_sheet(session, fact_sheet: dict
 
     # 2. News Classification Directives & Accuracy
     try:
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import SystemConfig
-
-        cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == "news_tier_calibration_directives"))
-        ).scalar_one_or_none()
-        if cfg and cfg.value:
-            data = json.loads(cfg.value)
+        cfg_val = await _graph_store().get_system_config_value("news_tier_calibration_directives", tx=session)
+        if cfg_val:
+            data = json.loads(cfg_val)
             fact_sheet["news_calibration_directives"] = data.get("directives", [])
     except Exception as e:
         logger.debug(f"Failed to fetch news calibration directives for FactSheet: {e}")
@@ -473,15 +410,13 @@ def resolve_debate_timeout(settings: Optional[Dict[str, Any]] = None, client: An
 
     if client is not None:
         try:
-            from monika.infrastructure.providers.capabilities import resolve_stale_timeout_floor
-
             model_name = getattr(client, "model", None)
             thinking_level = getattr(client, "thinking_level", None)
             thinking_budget = getattr(client, "thinking_budget", None)
             caps = getattr(client, "capabilities", None)
             supports_native_thinking = getattr(caps, "supports_native_thinking", False) if caps else False
 
-            floor = resolve_stale_timeout_floor(
+            floor = _graph_runtime().resolve_stale_timeout_floor(
                 model_name=model_name,
                 default_timeout=configured,
                 thinking_level=thinking_level,

@@ -69,12 +69,10 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                             )
                             continue
                         try:
-                            from sqlalchemy import select as _sel
+                            from monika.application.bootstrap import resolve_port
+                            from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
-                            from monika.infrastructure.database.db import get_session
-                            from monika.infrastructure.database.models import SystemConfig
-                            from monika.infrastructure.database.safe_ops import atomic_upsert_system_config, safe_commit
-
+                            runtime_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)
                             now_utc = datetime.now(timezone.utc)
                             today_str = now_utc.strftime("%Y-%m-%d")
                             balance_key = f"mt5_balance_start_{today_str}"
@@ -83,20 +81,12 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                                 starting_balance = cached_start_balance_val
                                 starting_balance_dec = Decimal(str(starting_balance))
                             else:
-                                async with get_session() as cfg_session:
-                                    balance_cfg = (
-                                        await cfg_session.execute(
-                                            _sel(SystemConfig).where(SystemConfig.key == balance_key)
-                                        )
-                                    ).scalar_one_or_none()
-                                    if not balance_cfg or balance_cfg.value is None:
-                                        await atomic_upsert_system_config(
-                                            cfg_session, key=balance_key, value=str(balance_dec)
-                                        )
-                                        await safe_commit(cfg_session, label="drawdown_monitor_start_balance")
-                                        starting_balance_dec = balance_dec
-                                    else:
-                                        starting_balance_dec = Decimal(str(balance_cfg.value))
+                                start_val = await runtime_store.get_or_init_system_config(
+                                    key=balance_key,
+                                    default_value=str(balance_dec),
+                                    commit_label="drawdown_monitor_start_balance",
+                                )
+                                starting_balance_dec = Decimal(str(start_val))
                                 starting_balance = float(starting_balance_dec)
                                 cached_start_balance_date = today_str
                                 cached_start_balance_val = starting_balance
@@ -139,9 +129,11 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
 
                                 state_key = "mt5_real_risk_state"
                                 state_json = fast_json.dumps(real_state)
-                                async with get_session() as cfg_session:
-                                    await atomic_upsert_system_config(cfg_session, key=state_key, value=state_json)
-                                    await safe_commit(cfg_session, label="drawdown_monitor_risk_state")
+                                await runtime_store.upsert_system_config(
+                                    key=state_key,
+                                    value=state_json,
+                                    commit_label="drawdown_monitor_risk_state",
+                                )
                                 last_saved_balance = balance
                                 last_saved_equity = equity
                                 last_saved_date = today_str

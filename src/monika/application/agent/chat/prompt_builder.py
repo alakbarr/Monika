@@ -12,11 +12,8 @@ import re
 from typing import Any, Dict, List, Optional, Union
 
 from datetime import datetime, timezone
-from sqlalchemy import select
-from monika.infrastructure.database.models import Position, RiskState
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
+from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_store, logger
 
 
 class _CompiledPromptPair(tuple):
@@ -488,7 +485,7 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
 
     async def _build_system_prompt(
         self,
-        session: AsyncSession,
+        session: Any,
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
@@ -644,28 +641,24 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
         dynamic_lines.append(f"## Current Session Snapshot ({now})")
 
         try:
-            open_pos = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+            store = _get_chat_store()
+            open_pos = await store.list_open_positions(tx=session)
             if open_pos:
                 dynamic_lines.append("## Current Open Live Positions (MT5)")
                 for p in open_pos:
                     dynamic_lines.append(
                         f"- {p.symbol} {p.direction.upper()} {p.volume}lots "
-                        f"@ {p.entry_price} | SL={p.sl} | TP={p.tp} | ticket={p.mt5_ticket}"
+                        f"@ {p.entry_price} | SL={p.sl} | TP={p.tp} | ticket={p.broker_ticket}"
                     )
             else:
                 dynamic_lines.append("## Current Open Live Positions (MT5): None.")
 
             # Paper Trading status snapshot
             from monika.application.analytics.paper_tracker import PaperTracker
-            from monika.infrastructure.database.models import PaperTradeRecord, TradeTrigger, UserPreference
 
             tracker = PaperTracker(self.settings)
             p_stats = await tracker.get_statistics(session)
-            open_paper = (
-                (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
-                .scalars()
-                .all()
-            )
+            open_paper = await store.list_open_paper_trades(tx=session)
 
             dynamic_lines.append("\n## Paper Trading & Portfolio Snapshot")
             mode_label = (
@@ -679,24 +672,18 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
                 dynamic_lines.append(f"- Active Open Paper Trades ({len(open_paper)}):")
                 for op in open_paper:
                     dynamic_lines.append(
-                        f"  * #{op.id} {op.symbol} {op.direction.upper()} @ {op.entry_price} | SL={op.stop_loss} | TP={op.take_profit}"
+                        f"  * #{op.trade_id} {op.symbol} {op.direction.upper()} @ {op.entry_price} | SL={op.stop_loss} | TP={op.take_profit}"
                     )
             else:
                 dynamic_lines.append("- Active Open Paper Trades: None")
 
             # Pending triggers
-            pending_triggers = (
-                (await session.execute(select(TradeTrigger).where(TradeTrigger.status == "pending"))).scalars().all()
-            )
-            dynamic_lines.append(f"- Pending Market Triggers: {len(pending_triggers)} active")
+            pending_trigger_count = await store.count_pending_triggers(tx=session)
+            dynamic_lines.append(f"- Pending Market Triggers: {pending_trigger_count} active")
 
             # Risk state
             today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-            risk = (
-                await session.execute(
-                    select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
+            risk = await store.get_latest_risk_state_since(tx=session, since=today_start)
             if risk:
                 status = "PAUSED" if risk.trading_paused else "ACTIVE"
                 dynamic_lines.append(
@@ -716,16 +703,11 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
 
             # Active Operator Preferences from UserPreference table
             try:
-                prefs = (
-                    (await session.execute(select(UserPreference).where(UserPreference.is_active == True)))
-                    .scalars()
-                    .all()
-                )
+                prefs = await store.list_active_user_preferences(tx=session)
                 if prefs:
                     dynamic_lines.append("\n## Active Operator Preferences & Constraints (MANDATORY)")
                     for pr in prefs:
-                        pref_key = getattr(pr, "key", getattr(pr, "preference_key", "preference"))
-                        dynamic_lines.append(f"- [{pr.category.upper()}] {pref_key}: {pr.value_json}")
+                        dynamic_lines.append(f"- [{pr.category.upper()}] {pr.key}: {pr.value_json}")
             except Exception as e:
                 logger.debug(f"UserPreference injection failed: {e}")
 

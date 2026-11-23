@@ -17,7 +17,15 @@ import math
 import re
 from typing import Any, Dict, Optional, Tuple
 
+from monika.domain.ports.graph_store_port import GraphStorePort
+
 logger = logging.getLogger("TradingAgent.Graph.Risk.LevelSynthesizer")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
 
 
 def _safe_num(val: Any, default: float = 0.0) -> float:
@@ -47,10 +55,7 @@ async def resolve_and_repair_levels(
     and falls back to ATR percentage heuristics if necessary.
     Synchronizes results back into `r` dictionary and `ana` DB record.
     """
-    from sqlalchemy import select
-
     import monika.core.primitives.clock as clock
-    from monika.infrastructure.database.models import PriceOHLCV
 
     dec_u = str(r.get("decision", "")).upper()
     entry_p = _safe_num(r.get("entry_price"))
@@ -83,16 +88,12 @@ async def resolve_and_repair_levels(
 
     if entry_p <= 0.0:
         try:
-            bar_close = (
-                await session.execute(
-                    select(PriceOHLCV.close)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == "M15")
-                    .where(PriceOHLCV.timestamp <= clock.now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            bar_close = await _graph_store().get_latest_price_close(
+                symbol=symbol,
+                timeframe="M15",
+                as_of=clock.now(),
+                tx=session,
+            )
             if bar_close and float(bar_close) > 0.0:
                 entry_p = float(bar_close)
         except Exception:
@@ -177,15 +178,12 @@ async def resolve_and_repair_levels(
                     logging.getLogger("monika.suppressed").debug("suppressed")
             if atr_val <= 0.0 and session is not None:
                 try:
-                    bars = (
-                        await session.execute(
-                            select(PriceOHLCV.high, PriceOHLCV.low, PriceOHLCV.close)
-                            .where(PriceOHLCV.symbol == symbol)
-                            .where(PriceOHLCV.timeframe == "M15")
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(15)
-                        )
-                    ).all()
+                    bars = await _graph_store().list_recent_hlc_bars(
+                        symbol=symbol,
+                        timeframe="M15",
+                        limit=15,
+                        tx=session,
+                    )
                     if len(bars) >= 2:
                         tr_list = []
                         for i in range(len(bars) - 1):

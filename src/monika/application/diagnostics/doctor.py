@@ -191,23 +191,22 @@ class SystemDoctor:
                 details="Install Node.js LTS if running the local web dashboard.",
             )
 
-        # Check MetaTrader5 Python package or Linux RPC bridge
+        # Check MetaTrader5 Python package or Linux RPC bridge via DiagnosticsRuntimePort
         try:
-            from monika.infrastructure.brokers.mt5_compat import (
-                ensure_mt5_module,
-                is_mt5linux_available,
-                is_native_mt5_available,
-            )
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-            mt5 = ensure_mt5_module()
-            if is_native_mt5_available():
+            sdk_probe = resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).probe_broker_terminal_sdk()
+            if sdk_probe.error:
+                raise RuntimeError(sdk_probe.error)
+            if sdk_probe.native_available:
                 self._record(
                     "Dependencies",
                     "MetaTrader5-Pkg",
                     "OK",
-                    f"MetaTrader5 native Python package installed (v{getattr(mt5, '__version__', 'unknown')}).",
+                    f"MetaTrader5 native Python package installed (v{sdk_probe.version}).",
                 )
-            elif is_mt5linux_available():
+            elif sdk_probe.rpc_bridge_available:
                 self._record(
                     "Dependencies", "MetaTrader5-Pkg", "OK", "MetaTrader5 Linux RPC bridge (mt5linux) available."
                 )
@@ -346,50 +345,47 @@ class SystemDoctor:
         try:
             import subprocess
 
+            from monika.application.bootstrap import resolve_port
             from monika.core.security.credential_vault import vault
-            from monika.infrastructure.auth import (
-                check_antigravity_bridge_health,
-                find_agy_binary,
-                get_codex_cli_auth_path,
-                get_oauth_tokens,
-                probe_agy_cli_auth_status,
-            )
+            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-            agy_bin = find_agy_binary()
-            if agy_bin:
-                agy_health = check_antigravity_bridge_health(timeout=0.6)
-                if agy_health.get("healthy"):
+            auth_snap = resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).inspect_cli_auth_providers()
+
+            if auth_snap.agy_binary:
+                if auth_snap.agy_bridge_healthy:
                     self._record(
                         "Credentials",
                         "ANTIGRAVITY_CLI",
                         "OK",
-                        f"Official Antigravity CLI ({agy_bin}) & ACP Bridge active (tier={agy_health.get('tier')}).",
+                        f"Official Antigravity CLI ({auth_snap.agy_binary}) & ACP Bridge active (tier={auth_snap.agy_bridge_tier}).",
+                    )
+                    active_count += 1
+                elif auth_snap.agy_cli_authenticated:
+                    self._record(
+                        "Credentials",
+                        "ANTIGRAVITY_CLI",
+                        "OK",
+                        f"Official Antigravity CLI authenticated (tier={auth_snap.agy_cli_tier}); "
+                        "local ACP bridge idle (auto-starts on run).",
                     )
                     active_count += 1
                 else:
-                    cli_probe = probe_agy_cli_auth_status(timeout=6.0)
-                    if cli_probe.get("authenticated"):
-                        self._record(
-                            "Credentials",
-                            "ANTIGRAVITY_CLI",
-                            "OK",
-                            f"Official Antigravity CLI authenticated (tier={cli_probe.get('tier')}); "
-                            "local ACP bridge idle (auto-starts on run).",
-                        )
-                        active_count += 1
-                    else:
-                        self._record(
-                            "Credentials",
-                            "ANTIGRAVITY_CLI",
-                            "INFO",
-                            f"Antigravity CLI found at {agy_bin}; session not authenticated ({cli_probe.get('message')}).",
-                        )
+                    self._record(
+                        "Credentials",
+                        "ANTIGRAVITY_CLI",
+                        "INFO",
+                        f"Antigravity CLI found at {auth_snap.agy_binary}; session not authenticated ({auth_snap.agy_cli_message}).",
+                    )
 
-            if os.getenv("OPENCODE_API_KEY") or vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"):
+            if (
+                os.getenv("OPENCODE_API_KEY")
+                or vault.get_secret("OPENCODE_API_KEY")
+                or auth_snap.opencode_oauth_configured
+            ):
                 self._record("Credentials", "OPENCODE_API_KEY", "OK", "OpenCode Go/Zen credentials configured.")
                 active_count += 1
 
-            if os.getenv("CODEX_ACCESS_TOKEN") or get_oauth_tokens("codex") or Path(get_codex_cli_auth_path()).exists():
+            if os.getenv("CODEX_ACCESS_TOKEN") or auth_snap.codex_oauth_configured or auth_snap.codex_cli_auth_exists:
                 self._record("Credentials", "CODEX_OAUTH", "OK", "ChatGPT Codex subscription credentials available.")
                 active_count += 1
 
@@ -469,9 +465,12 @@ class SystemDoctor:
 
         # Broker UTC Offset resolver configuration
         try:
-            from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-            offset_hours = BrokerTimeResolver.get_configured_offset_hours(settings)
+            offset_hours = resolve_port(
+                "diagnostics_runtime_port", DiagnosticsRuntimePort
+            ).get_configured_broker_offset_hours(settings)
             self._record(
                 "MT5",
                 "BROKER_UTC_OFFSET",
@@ -490,52 +489,54 @@ class SystemDoctor:
     async def check_database_migrations(self) -> None:
         """Verify database connectivity, active DBA transaction locks, and schema migrations."""
         try:
-            from monika.infrastructure.database.db import get_session, init_db
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-            async with asyncio.timeout(5.0):
-                await init_db()
-                async with get_session() as session:
-                    from sqlalchemy import text
+            db_diag = await resolve_port(
+                "diagnostics_runtime_port", DiagnosticsRuntimePort
+            ).probe_database_and_migrations()
+            if not db_diag.connected:
+                self._record(
+                    "Database",
+                    db_diag.backend_label,
+                    "FAIL",
+                    f"Database connection failed: {db_diag.error or 'unknown error'}",
+                )
+                if self.fix:
+                    self._record(
+                        "Database",
+                        "AutoFix",
+                        "WARN",
+                        "Automatic DB migrations are disabled for safety. Run 'alembic upgrade head' manually.",
+                    )
+                return
 
-                    await session.execute(text("SELECT 1"))
+            if db_diag.blocked_transactions is not None:
+                if db_diag.blocked_transactions > 0:
+                    self._record(
+                        "Database",
+                        "PostgreSQL-Locks",
+                        "WARN",
+                        f"Detected {db_diag.blocked_transactions} blocked transaction(s) in PostgreSQL.",
+                    )
+                else:
+                    self._record("Database", "PostgreSQL-Locks", "OK", "No deadlocks or blocked transactions detected.")
 
-                    # Check for active blocking locks in PostgreSQL
-                    try:
-                        lock_res = await session.execute(
-                            text("""
-                            SELECT pid, usename, pg_blocking_pids(pid) AS blocked_by, query
-                            FROM pg_stat_activity
-                            WHERE cardinality(pg_blocking_pids(pid)) > 0;
-                        """)
-                        )
-                        blocked_rows = lock_res.fetchall()
-                        if blocked_rows:
-                            self._record(
-                                "Database",
-                                "PostgreSQL-Locks",
-                                "WARN",
-                                f"Detected {len(blocked_rows)} blocked transaction(s) in PostgreSQL.",
-                            )
-                        else:
-                            self._record(
-                                "Database", "PostgreSQL-Locks", "OK", "No deadlocks or blocked transactions detected."
-                            )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+            if db_diag.alembic_table_missing:
+                self._record("Database", "Alembic-Version", "WARN", "alembic_version table not initialized.")
+            elif db_diag.alembic_version:
+                self._record(
+                    "Database", "Alembic-Version", "OK", f"Current migration head revision: {db_diag.alembic_version}"
+                )
+            else:
+                self._record("Database", "Alembic-Version", "WARN", "alembic_version table is empty.")
 
-                    # Check Alembic version table
-                    try:
-                        alembic_res = await session.execute(text("SELECT version_num FROM alembic_version;"))
-                        ver = alembic_res.scalar_one_or_none()
-                        if ver:
-                            self._record("Database", "Alembic-Version", "OK", f"Current migration head revision: {ver}")
-                        else:
-                            self._record("Database", "Alembic-Version", "WARN", "alembic_version table is empty.")
-                    except Exception:
-                        self._record("Database", "Alembic-Version", "WARN", "alembic_version table not initialized.")
-
-            db_type_label = "SQLite" if "sqlite" in os.getenv("DATABASE_URL", "") else "PostgreSQL"
-            self._record("Database", db_type_label, "OK", f"{db_type_label} connection successful (SELECT 1 passed).")
+            self._record(
+                "Database",
+                db_diag.backend_label,
+                "OK",
+                f"{db_diag.backend_label} connection successful (SELECT 1 passed).",
+            )
         except Exception as e:
             db_type_label = "SQLite" if "sqlite" in os.getenv("DATABASE_URL", "") else "PostgreSQL"
             self._record("Database", db_type_label, "FAIL", f"Database connection failed: {str(e)[:150]}")
@@ -735,85 +736,59 @@ class SystemDoctor:
     async def check_price_data_integrity(self) -> None:
         """Verify that price_ohlcv has 0 duplicate bars and canonical timestamps."""
         try:
-            from sqlalchemy import inspect, text
-            from monika.infrastructure.database.db import get_session
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-            async with asyncio.timeout(5.0):
-                async with get_session() as session:
-                    bind = session.get_bind()
-                    dialect = getattr(getattr(bind, "dialect", None), "name", "postgresql")
-                    if dialect == "sqlite":
-                        tbl_res = await session.execute(
-                            text("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='price_ohlcv'")
-                        )
-                        exists = tbl_res.scalar() or 0
-                        if not exists:
-                            self._record("DataIntegrity", "price_ohlcv", "INFO", "price_ohlcv table not yet created.")
-                            return
-                        col_res = await session.execute(text("PRAGMA table_info(price_ohlcv)"))
-                        col_exists = any(row[1] == "canonical_timestamp" for row in col_res.fetchall())
-                    else:
-                        tbl_check = text(
-                            "SELECT count(*) FROM information_schema.tables WHERE table_name = 'price_ohlcv'"
-                        )
-                        exists = (await session.execute(tbl_check)).scalar() or 0
-                        if not exists:
-                            self._record("DataIntegrity", "price_ohlcv", "INFO", "price_ohlcv table not yet created.")
-                            return
-                        col_check = text(
-                            "SELECT count(*) FROM information_schema.columns "
-                            "WHERE table_name = 'price_ohlcv' AND column_name = 'canonical_timestamp'"
-                        )
-                        col_exists = bool((await session.execute(col_check)).scalar() or 0)
-                    if not col_exists:
-                        self._record(
-                            "DataIntegrity",
-                            "price_ohlcv",
-                            "FAIL",
-                            "canonical_timestamp column missing in price_ohlcv.",
-                            details="Run scripts/repair_price_ohlcv.py --execute to repair.",
-                        )
-                        return
-
-                dup_check = text(
-                    """
-                    SELECT count(*) FROM (
-                        SELECT symbol, timeframe, canonical_timestamp
-                        FROM price_ohlcv
-                        WHERE canonical_timestamp IS NOT NULL
-                        GROUP BY symbol, timeframe, canonical_timestamp
-                        HAVING count(*) > 1
-                    ) sub
-                    """
+            integrity = await resolve_port(
+                "diagnostics_runtime_port", DiagnosticsRuntimePort
+            ).check_price_ohlcv_integrity()
+            if integrity.error:
+                self._record(
+                    "DataIntegrity",
+                    "price_ohlcv",
+                    "WARN",
+                    f"Could not verify price data integrity: {integrity.error}",
                 )
-                dup_count = (await session.execute(dup_check)).scalar() or 0
-                if dup_count == 0:
-                    self._record(
-                        "DataIntegrity",
-                        "price_ohlcv",
-                        "OK",
-                        "Canonical bar grid clean: 0 duplicate bars in price_ohlcv.",
-                    )
-                else:
-                    self._record(
-                        "DataIntegrity",
-                        "price_ohlcv",
-                        "FAIL",
-                        f"Detected {dup_count} duplicate timestamp groups in price_ohlcv.",
-                        details="Run scripts/repair_price_ohlcv.py --execute to repair.",
-                    )
+                return
+            if not integrity.table_exists:
+                self._record("DataIntegrity", "price_ohlcv", "INFO", "price_ohlcv table not yet created.")
+                return
+            if not integrity.canonical_column_exists:
+                self._record(
+                    "DataIntegrity",
+                    "price_ohlcv",
+                    "FAIL",
+                    "canonical_timestamp column missing in price_ohlcv.",
+                    details="Run scripts/repair_price_ohlcv.py --execute to repair.",
+                )
+                return
+            if integrity.duplicate_groups == 0:
+                self._record(
+                    "DataIntegrity",
+                    "price_ohlcv",
+                    "OK",
+                    "Canonical bar grid clean: 0 duplicate bars in price_ohlcv.",
+                )
+            else:
+                self._record(
+                    "DataIntegrity",
+                    "price_ohlcv",
+                    "FAIL",
+                    f"Detected {integrity.duplicate_groups} duplicate timestamp groups in price_ohlcv.",
+                    details="Run scripts/repair_price_ohlcv.py --execute to repair.",
+                )
         except Exception as e:
             self._record("DataIntegrity", "price_ohlcv", "WARN", f"Could not verify price data integrity: {e}")
 
     async def check_delivery_dead_letters(self) -> None:
         """Non-blocking diagnostic check for notification delivery dead-letter queue."""
         try:
-            from monika.infrastructure.database.repositories.delivery_ledger_repo import (
-                SqlAlchemyDeliveryLedgerRepository,
-            )
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-            async with asyncio.timeout(3.0):
-                dead_count = await SqlAlchemyDeliveryLedgerRepository().count_dead_letters()
+            dead_count = await resolve_port(
+                "diagnostics_runtime_port", DiagnosticsRuntimePort
+            ).count_delivery_dead_letters()
             if dead_count > 0:
                 self._record(
                     "Notifications",

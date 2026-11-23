@@ -1,26 +1,44 @@
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, AsyncContextManager, Dict, Optional
 
 from langchain_core.runnables.config import RunnableConfig
-from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import StrategyTier
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.graph.state import TradingState
+from monika.application.validation.data_validator import is_equity_market_closed
 from monika.core.risk.quant_scorecard import (
     AI_DISCRETIONARY_SLOT,
     extract_quant_scorecard,
     is_concordant_source,
     is_quantitative_source,
 )
-from monika.application.validation.data_validator import is_equity_market_closed
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
-from monika.infrastructure.database.db import get_session
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.ExecutionNode")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
+
+
 _QUANT_PROFILE_STRATS = frozenset(
     {"connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend", "london_gold_breakout"}
 )
@@ -71,16 +89,12 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
 
         # [NEW] Check override
         try:
-            from monika.infrastructure.database.models import SystemConfig
-
             async with get_session() as session:
-                cfg = (
-                    await session.execute(
-                        select(SystemConfig).where(SystemConfig.key == "auto_execute_min_confidence_override")
-                    )
-                ).scalar_one_or_none()
-                if cfg and cfg.value:
-                    min_confidence = float(cfg.value)
+                cfg_val = await _graph_store().get_system_config_value(
+                    "auto_execute_min_confidence_override", tx=session
+                )
+                if cfg_val:
+                    min_confidence = float(cfg_val)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -176,9 +190,7 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                 else:
                     logger.error("MT5 returned zero or null equity. Auto-execute BLOCKED this cycle.")
                     try:
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                        await AgentNotifier().send_warning(
+                        await _graph_runtime().send_warning(
                             "[PERINGATAN] <b>Auto-Execute BLOCKED</b>\nMT5 could not verify account equity."
                         )
                     except Exception:
@@ -254,25 +266,18 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                 )
 
                 async with get_session() as session:
-                    from monika.infrastructure.database.models import AssetAnalysis
-
-                    ana = (
-                        await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == analysis_id))
-                    ).scalar_one_or_none()
+                    store = _graph_store()
+                    ana: Any = await store.find_asset_analysis_by_id(analysis_id, tx=session)
 
                     if ana:
                         if scheduler.settings.get("adversarial_check", {}).get("enabled", True):
-                            from monika.infrastructure.database.models import SystemConfig
+                            cached_val = await store.get_system_config_value(
+                                f"adversarial_outcome_{analysis_id}", tx=session
+                            )
 
-                            cached = (
-                                await session.execute(
-                                    select(SystemConfig).where(SystemConfig.key == f"adversarial_outcome_{analysis_id}")
-                                )
-                            ).scalar_one_or_none()
-
-                            if cached and cached.value:
+                            if cached_val:
                                 try:
-                                    adversarial_result = json.loads(cached.value)
+                                    adversarial_result = json.loads(cached_val)
                                     if adversarial_result.get("hard_block"):
                                         logger.warning(
                                             f"[AdversarialCheck] HARD BLOCK {sym} (cached): {adversarial_result.get('hard_block_reason', 'unknown')}"
@@ -280,16 +285,12 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                                         exec_results[sym] = f"hard_blocked_adversarial_cached"
                                         continue
 
-                                    alert_on_extreme_cfg = (
-                                        await session.execute(
-                                            select(SystemConfig).where(
-                                                SystemConfig.key == "adversarial_alert_on_extreme_only_override"
-                                            )
-                                        )
-                                    ).scalar_one_or_none()
+                                    alert_on_extreme_val = await store.get_system_config_value(
+                                        "adversarial_alert_on_extreme_only_override", tx=session
+                                    )
                                     alert_on_extreme = (
-                                        (alert_on_extreme_cfg.value == "true")
-                                        if alert_on_extreme_cfg
+                                        (alert_on_extreme_val == "true")
+                                        if alert_on_extreme_val is not None
                                         else scheduler.settings.get("adversarial_check", {}).get(
                                             "alert_on_extreme_only", True
                                         )
@@ -537,16 +538,14 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                             exec_results[sym] = f"error: {str(e)[:100]}"
                             exec_stats["failed"] += 1
                             try:
-                                await session.rollback()
-                                ana = (
-                                    await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == analysis_id))
-                                ).scalar_one_or_none()
+                                await store.rollback_tx(tx=session)
+                                ana = await store.find_asset_analysis_by_id(analysis_id, tx=session)
                                 if ana:
                                     ana.execution_status = "failed"
                             except Exception as rb_err:
                                 logger.debug(f"Rollback failed: {rb_err}")
 
-                        await session.commit()
+                        await store.commit_tx(tx=session)
                     else:
                         logger.warning(f"Analysis {analysis_id} not found for execution")
 
@@ -555,8 +554,6 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
 
     # Hitung API Cost
     try:
-        from monika.infrastructure.database.cost_tracker import CostTracker
-
         stage1_in = summary.get("fundamental", {}).get("input_tokens", 0)
         stage1_out = summary.get("fundamental", {}).get("output_tokens", 0)
         stage2_in = sum(r.get("input_tokens", 0) for r in summary.get("per_asset", {}).values() if isinstance(r, dict))
@@ -578,14 +575,14 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
         cycle_id_val = state.get("cycle_id")
 
         async with get_session() as session:
-            cost_usd = await CostTracker.log_cycle_cost(
-                session,
-                stage1_in,
-                stage1_out,
-                stage2_in,
-                stage2_out,
+            cost_usd = await _graph_store().log_cycle_cost(
+                stage1_in=stage1_in,
+                stage1_out=stage1_out,
+                stage2_in=stage2_in,
+                stage2_out=stage2_out,
                 settings=scheduler.settings,
                 cycle_id=cycle_id_val,
+                tx=session,
             )
             summary["api_cost_usd"] = cost_usd
     except Exception as e:

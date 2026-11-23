@@ -12,12 +12,23 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Mapping, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Mapping, Tuple
 
 from monika.application.graph.nodes.risk.level_synthesizer import resolve_and_repair_levels
 from monika.core.risk.quant_scorecard import attach_quant_scorecard, build_quant_scorecard
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Risk.QuantArbitration")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
 
 
 async def run_quant_arbitration(
@@ -30,8 +41,6 @@ async def run_quant_arbitration(
     Applies SignalArbitrator defense, quant alpha opportunity evaluation,
     and market regime scaling to candidate trade proposals.
     """
-    from sqlalchemy import select
-
     from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
     from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
     from monika.application.analysis.strategies.base_strategy import QUARANTINED_STRATEGY_IDS, StrategyTier
@@ -39,8 +48,6 @@ async def run_quant_arbitration(
     from monika.application.analysis.strategies.pretrade_gate import TOXIC_PAIRS, TOXIC_STRATEGIES
     from monika.application.analysis.strategies.registry import StrategyRegistry
     from monika.domain.ports import get_default_evidence_store
-    from monika.infrastructure.database.db import get_session
-    from monika.infrastructure.database.models import AssetAnalysis, VIXData
 
     decision_mode = str(
         (getattr(scheduler, "settings", {}) or {}).get("trading", {}).get("decision_mode") or ""
@@ -97,14 +104,13 @@ async def run_quant_arbitration(
             r_copy["decision"] = "wait"
         candidate_map[sym] = (r_copy, False)
 
+    store = _graph_store()
     async with get_session() as session:
         vix_val = 15.0
         try:
-            vix_row = (
-                await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-            ).scalar_one_or_none()
-            if vix_row and vix_row.close:
-                vix_val = float(vix_row.close)
+            vix_close = await store.get_latest_vix_close(tx=session)
+            if vix_close:
+                vix_val = float(vix_close)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -277,7 +283,7 @@ async def run_quant_arbitration(
                         )
 
                 analysis_id = r.get("analysis_id")
-                ana = await session.get(AssetAnalysis, analysis_id) if analysis_id else None
+                ana: Any = await store.get_asset_analysis(int(analysis_id), tx=session) if analysis_id else None
 
                 # When a WAIT symbol is legitimately promoted to BUY/SELL by a live-ready Quant strategy
                 # and has no analysis_id yet, create a new AssetAnalysis record in DB so execution_node won't fail.
@@ -287,25 +293,23 @@ async def run_quant_arbitration(
                     val_sl = r.get("stop_loss")
                     val_tp = r.get("take_profit")
                     val_ep = r.get("entry_price")
-                    ana = AssetAnalysis(
+                    ana = await store.create_asset_analysis(
                         symbol=sym,
                         brief_id=brief_id,
                         decision=str(r.get("decision", "wait")).lower(),
                         confidence=float(r.get("confidence", 0.7) or 0.7),
                         risk_multiplier=float(r.get("risk_multiplier", 1.0) or 1.0),
+                        entry_price=float(val_ep) if val_ep is not None else None,
                         stop_loss=float(val_sl) if val_sl is not None else None,
                         take_profit=float(val_tp) if val_tp is not None else None,
                         decision_source=r.get("decision_source", f"quant_{strat_id}"),
                         source_strategy_id=r.get("source_strategy_id", strat_id),
                         arbitration_reason=arb_res.arbitration_reason or r.get("arbitration_reason", ""),
-                        market_regime_at_analysis=regime_dict.get("regime")
-                        if isinstance(regime_dict, dict)
-                        else str(regime_dict or ""),
+                        market_regime_at_analysis=str(
+                            (regime_dict.get("regime") if isinstance(regime_dict, dict) else regime_dict) or ""
+                        ),
+                        tx=session,
                     )
-                    if val_ep is not None:
-                        ana.entry_price = float(val_ep)
-                    session.add(ana)
-                    await session.flush()
                     if ana.id is None:
                         logger.error(
                             f"[QuantArbitration] Database flush failed to generate ID for {sym} — failing closed."
@@ -363,7 +367,7 @@ async def run_quant_arbitration(
                         attach_quant_scorecard(ana, scorecard)
                         r["quant_scorecard"] = scorecard
 
-                    await session.commit()
+                    await store.commit_tx(tx=session)
                     logger.info(
                         f"[QuantArbitration] Persisted arbitrated trade {sym} ({ana.decision.upper()}) to AssetAnalysis #{ana.id}"
                     )

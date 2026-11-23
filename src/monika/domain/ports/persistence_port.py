@@ -89,6 +89,10 @@ class DatabaseMaintenancePort(Protocol):
         """Release cached embedded-database page memory off the event loop."""
         ...
 
+    def compact_memory_sync(self, db_path: Optional[Path] = None) -> bool:
+        """Release cached embedded-database page memory synchronously for worker threads."""
+        ...
+
     async def create_backup(
         self,
         settings: Optional[Mapping[str, object]] = None,

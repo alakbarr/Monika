@@ -20,20 +20,28 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
 
 from langchain_core.runnables.config import RunnableConfig
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.execution.execution_service import ExecutionService
 from monika.application.graph.state import TradingState, merge_dicts, merge_lists
 from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, is_quantitative_source
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import ActivityLog, AssetAnalysis, SystemConfig, TradeTrigger
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.ReactiveGraph")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
+
 
 try:
     from langgraph.checkpoint.memory import MemorySaver
@@ -127,13 +135,7 @@ async def event_ingestion_node(state: ReactiveState, config: Optional[RunnableCo
     if not market_regime:
         try:
             async with get_session() as session:
-                from monika.infrastructure.database.models import FundamentalBrief
-
-                row = (
-                    await session.execute(
-                        select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                    )
-                ).scalar_one_or_none()
+                row: Any = await _graph_store().get_latest_fundamental_brief(tx=session)
                 market_regime = (
                     (
                         row.macro_regime
@@ -184,13 +186,9 @@ async def confluence_filter_node(state: ReactiveState, config: Optional[Runnable
     # Check database dynamic override
     try:
         async with get_session() as session:
-            cfg = (
-                await session.execute(
-                    select(SystemConfig).where(SystemConfig.key == "auto_execute_min_confidence_override")
-                )
-            ).scalar_one_or_none()
-            if cfg and cfg.value:
-                min_confidence = float(cfg.value)
+            cfg_val = await _graph_store().get_system_config_value("auto_execute_min_confidence_override", tx=session)
+            if cfg_val:
+                min_confidence = float(cfg_val)
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -205,7 +203,7 @@ async def confluence_filter_node(state: ReactiveState, config: Optional[Runnable
                 filtered.append((sym, r))
                 continue
 
-            ana = await session.get(AssetAnalysis, analysis_id)
+            ana: Any = await _graph_store().get_asset_analysis(analysis_id, tx=session)
             if not ana:
                 logger.warning(
                     f"[ReactiveGraph:ConfluenceFilter] AssetAnalysis {analysis_id} not found for {sym} — failing closed."
@@ -432,7 +430,8 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
     analyses_to_execute = [ana for ana in raw_analyses if getattr(ana, "symbol", "") in actionable_symbols]
     session_override = configurable.get("session") or event_data.get("session")
 
-    async def _do_execution(session: AsyncSession):
+    async def _do_execution(session: Any):
+        store = _graph_store()
         # 1. Handle paired hedge order from edge strategy runner
         if len(raw_analyses) == 2 and hasattr(exec_svc, "execute_paired_analyses"):
             if len(analyses_to_execute) == 2:
@@ -452,7 +451,7 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
                     for ana in analyses_to_execute:
                         ana.execution_status = "proposed"
                         ana.execution_notes = "Auto-execute disabled in settings; paired proposal recorded."
-                    await session.commit()
+                    await store.commit_tx(tx=session)
                     execution_results["paired"] = "proposed"
             else:
                 logger.warning(
@@ -475,7 +474,7 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
                     else:
                         ana_target.execution_status = "failed"
                     ana_target.execution_notes = exec_summary
-                    await session.commit()
+                    await store.commit_tx(tx=session)
                 except Exception as e:
                     logger.error(f"[ReactiveGraph:Execution] Analysis execution failed: {e}")
                     execution_results[ana_target.symbol] = f"error: {e}"
@@ -483,7 +482,7 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
                 logger.info(f"[ReactiveGraph:Execution] auto_execute=false. Proposal logged for {ana_target.symbol}.")
                 ana_target.execution_status = "proposed"
                 ana_target.execution_notes = "Auto-execute disabled in settings; proposal recorded."
-                await session.commit()
+                await store.commit_tx(tx=session)
                 execution_results[ana_target.symbol] = "proposed"
         else:
             # 2. Standard per-symbol execution from actionable_trades
@@ -491,7 +490,7 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
                 analysis_id = r.get("analysis_id")
                 if not analysis_id:
                     continue
-                ana = await session.get(AssetAnalysis, analysis_id)
+                ana: Any = await store.get_asset_analysis(analysis_id, tx=session)
                 if not ana:
                     continue
                 _attach_trade_metadata(ana, r)
@@ -509,19 +508,19 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
                         else:
                             ana.execution_status = "failed"
                         ana.execution_notes = exec_summary
-                        await session.commit()
+                        await store.commit_tx(tx=session)
                         logger.info(f"[ReactiveGraph:Execution] {sym} -> {ana.execution_status}: {exec_summary}")
                     except Exception as e:
                         logger.error(f"[ReactiveGraph:Execution] Failed executing {sym}: {e}", exc_info=True)
                         ana.execution_status = "failed"
                         ana.execution_notes = str(e)
-                        await session.commit()
+                        await store.commit_tx(tx=session)
                         execution_results[sym] = f"error: {e}"
                 else:
                     logger.info(f"[ReactiveGraph:Execution] auto_execute=false. Proposal logged for {sym}.")
                     ana.execution_status = "proposed"
                     ana.execution_notes = "Auto-execute disabled in settings; proposal recorded."
-                    await session.commit()
+                    await store.commit_tx(tx=session)
                     execution_results[sym] = "proposed"
 
     if session_override:
@@ -547,14 +546,14 @@ async def reactive_checkpoint_node(state: ReactiveState, config: Optional[Runnab
 
     try:
         async with get_session() as session:
-            act = ActivityLog(
+            await _graph_store().record_activity_log(
                 timestamp=clock.now(),
                 category="trading",
                 actor="reactive_graph",
                 description=f"Reactive execution completed for '{event_type}'. Results: {json.dumps(exec_res)}",
+                tx=session,
+                commit=True,
             )
-            session.add(act)
-            await session.commit()
     except Exception as e:
         logger.warning(f"[ReactiveGraph:Checkpoint] Could not persist activity log: {e}")
 

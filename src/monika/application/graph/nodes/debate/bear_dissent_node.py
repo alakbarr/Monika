@@ -15,9 +15,19 @@ from monika.application.graph.nodes.debate.helpers import (
     sync_facade_patches,
 )
 from monika.application.graph.state import TradingState
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
 
 logger = logging.getLogger("TradingAgent.Graph.Debate.BearDissentNode")
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
 
 
 async def bear_dissent_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:

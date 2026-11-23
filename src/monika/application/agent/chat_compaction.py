@@ -16,7 +16,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
-from monika.infrastructure.llm.prompt_compressor import estimate_tokens
+from monika.core.primitives import estimate_tokens
 
 logger = logging.getLogger("Monika.Application.ChatCompaction")
 

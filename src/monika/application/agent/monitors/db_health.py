@@ -12,21 +12,17 @@ logger = logging.getLogger("TradingAgent.DBHealth")
 
 async def run_db_health_check(agent: Any) -> None:
     """Monitor Database connection pool health."""
+    from monika.application.bootstrap import resolve_port
+    from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
+    from monika.domain.ports.notification_port import NotificationPort
+
     while not agent.shutdown_event.is_set():
         try:
-            from sqlalchemy import text
-
-            from monika.infrastructure.database.db import get_engine
-
-            eng = get_engine()
-            async with eng.connect() as conn:
-                await conn.execute(text("SELECT 1"))
+            await resolve_port("agent_runtime_store", AgentRuntimeStorePort).ping_database()
         except Exception as e:
             logger.error(f"Database health check failed: {e}")
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                await AgentNotifier().send_critical(
+                await resolve_port("notification_port", NotificationPort).send_critical(
                     f"[DARURAT] <b>CRITICAL: Database Health Check Failed!</b>\n"
                     f"PostgreSQL connection pool query <code>SELECT 1</code> error:\n"
                     f"<code>{e}</code>\n"

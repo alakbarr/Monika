@@ -22,7 +22,7 @@ from __future__ import annotations
 import copy
 import logging
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, AsyncContextManager, Dict, List, Optional
 
 from langchain_core.runnables.config import RunnableConfig
 
@@ -34,15 +34,26 @@ from monika.application.graph.nodes.risk.portfolio_synthesis import (
     apply_portfolio_synthesis_reduction,
 )
 from monika.application.graph.nodes.risk.proposal_notifier import send_proposal_notifications
-from monika.core.risk.quant_scorecard import is_ai_discretionary_source
-from monika.domain.risk.invariants.state_immutability_invariant import StateFreezeGuard
 from monika.application.graph.nodes.risk.quant_arbitration import run_quant_arbitration
 from monika.application.graph.nodes.risk.rejection_auditor import audit_trade_rejection
 from monika.application.graph.state import TradingState
+from monika.core.risk.quant_scorecard import is_ai_discretionary_source
+from monika.domain.ports.graph_store_port import GraphStorePort
+from monika.domain.risk.invariants.state_immutability_invariant import StateFreezeGuard
 
 logger = logging.getLogger("TradingAgent.Graph.RiskGateNode")
 
 __all__ = ["risk_gate_node", "_safe_num", "_ai_portfolio_synthesis"]
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
 
 
 async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
@@ -100,7 +111,6 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
     try:
         from monika.core.config.settings import get_paper_trading_config
         from monika.domain.risk.portfolio_correlation_gate import filter_correlated_proposals
-        from monika.infrastructure.database.db import get_session
 
         sched_settings = getattr(scheduler, "settings", None) if scheduler is not None else None
         eff_is_paper = None
@@ -144,11 +154,8 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
     if actionable:
         try:
             from monika.application.bootstrap import resolve_shared_risk_gate
-            from monika.domain.risk.trade_proposal import TradeProposal
-            from monika.infrastructure.database.db import get_session as _gs_rg
-            from monika.infrastructure.database.models import AssetAnalysis
-
             from monika.core.config.settings import get_paper_trading_config
+            from monika.domain.risk.trade_proposal import TradeProposal
 
             mt5_client = (
                 getattr(scheduler, "mt5", None)
@@ -202,10 +209,11 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                         "rejection_feedback": None,
                     }
 
-            async with _gs_rg() as rg_session:
+            async with get_session() as rg_session:
+                store = _graph_store()
                 for sym, r in actionable:
                     analysis_id = r.get("analysis_id")
-                    ana = await rg_session.get(AssetAnalysis, analysis_id) if analysis_id else None
+                    ana: Any = await store.get_asset_analysis(int(analysis_id), tx=rg_session) if analysis_id else None
 
                     dec = str(r.get("decision") or (ana.decision if ana else "WAIT")).upper()
                     if dec in ("BUY", "SELL"):
@@ -408,7 +416,6 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
     if actionable:
         try:
             from monika.application.analysis.validators.precommit_gate import TradePreCommitGate
-            from monika.infrastructure.database.db import get_session as _gs_pre
 
             precommit_settings = (
                 scheduler.settings
@@ -418,7 +425,7 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
             precommit_gate = TradePreCommitGate(precommit_settings)
             precommit_approved = []
 
-            async with _gs_pre() as pre_session:
+            async with get_session() as pre_session:
                 for sym, r in actionable:
                     passed, failures = await precommit_gate.verify_precommit(pre_session, r, sym)
                     if passed:

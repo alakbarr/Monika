@@ -12,11 +12,10 @@ import asyncio
 import contextlib
 import re
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
-from monika.infrastructure.database.db import get_session
 from monika.application.agent.chat.pending_actions import PendingAction
-from typing import Any, Optional
+from typing import Any, AsyncContextManager, Optional
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
+from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
 from monika.core.security.tool_classification import (
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
@@ -25,6 +24,11 @@ from monika.core.security.tool_classification import (
 )
 
 _FILE_WRITE_TOOLS = FILE_WRITE_TOOLS
+
+
+def get_session() -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via AgentChatStorePort."""
+    return _get_chat_store().open_tx()
 
 
 class StreamingMixin(_ChatAgentMixinBase):
@@ -289,11 +293,9 @@ class StreamingMixin(_ChatAgentMixinBase):
         if getattr(self, "_mcp_synced", False):
             return
         try:
-            from monika.infrastructure.mcp.client import McpClientManager
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
-            mgr = McpClientManager.get_instance(self.settings)
-            await mgr.initialize_servers()
+            await _get_chat_runtime().initialize_mcp_servers(self.settings)
             mcp_tool_defs = []
             for name, entry in unified_tool_registry._tools.items():
                 if name.startswith("mcp_"):

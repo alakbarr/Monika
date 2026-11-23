@@ -34,6 +34,13 @@ from monika.application.graph.nodes.state_pruner import (
 )
 from monika.application.graph.state import TradingState
 from monika.core.telemetry.tracing.spans import node_span
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
 
 
 def _extract_tokens_from_result(node_name: str, res: Any) -> tuple[int, int]:
@@ -253,10 +260,8 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
             dur_s = time.time() - t0
             inp, out = _extract_tokens_from_result(node_name, res)
             try:
-                from monika.infrastructure.llm.context_tracker import get_context_tracker
-
                 if inp or out:
-                    get_context_tracker().record_usage(input_tokens=inp, output_tokens=out, step=node_name)
+                    _graph_runtime().record_context_usage(input_tokens=inp, output_tokens=out, step=node_name)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
             emit_analysis_event(
@@ -316,10 +321,8 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
             dur_s = time.time() - t0
             inp, out = _extract_tokens_from_result(node_name, res)
             try:
-                from monika.infrastructure.llm.context_tracker import get_context_tracker
-
                 if inp or out:
-                    get_context_tracker().record_usage(input_tokens=inp, output_tokens=out, step=node_name)
+                    _graph_runtime().record_context_usage(input_tokens=inp, output_tokens=out, step=node_name)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
             emit_analysis_event(
@@ -370,10 +373,9 @@ def build_trading_graph(db_url: Optional[str] = None, checkpointer: Optional[Any
         if checkpointer is None:
             try:
                 from monika.core.paths import get_checkpoints_db_path
-                from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 
                 sqlite_cp_path = str(get_checkpoints_db_path())
-                checkpointer = SqliteCheckpointSaver(db_path=sqlite_cp_path)
+                checkpointer = _graph_runtime().create_checkpoint_saver(sqlite_cp_path)
                 logger.info(f"LangGraph: Resilient SqliteCheckpointSaver created at {sqlite_cp_path}")
             except Exception as e:
                 logger.warning(f"SqliteCheckpointSaver init failed: {e}, using MemorySaver fallback")

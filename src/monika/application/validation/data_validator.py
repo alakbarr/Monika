@@ -5,10 +5,8 @@
 """Validator Data — Cek kebaruan (freshness) data di DB sebelum analisis."""
 
 import logging
-from datetime import datetime, timedelta, UTC
-
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Optional
 
 from monika.core.validation.market_calendar import (
     _NY_TZ,
@@ -21,9 +19,16 @@ from monika.core.validation.market_calendar import (
     is_forex_market_closed,
     is_market_reopen_window,
 )
-from monika.infrastructure.database.models import FundamentalBrief, NewsItem, PriceOHLCV
+from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
 
 logger = logging.getLogger("TradingAgent.DataValidator")
+
+
+def _resolve_store(store: Optional[CalibrationValidationStorePort] = None) -> CalibrationValidationStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("calibration_validation_store", CalibrationValidationStorePort, store)
+
 
 DEFAULT_OHLCV_AGE = {"M15": 1.0, "H1": 3.0, "H4": 8.0, "D1": 48.0, "W1": 192.0}
 DEFAULT_IND_AGE = {"H1": 3.0, "H4": 8.0, "D1": 48.0, "W1": 192.0}
@@ -65,7 +70,7 @@ def is_crypto_symbol(symbol: str) -> bool:
 
 
 async def validate_data_freshness(
-    session: AsyncSession,
+    session: Any,
     symbols: list[str],
     timeframes: list[str],
     max_ohlcv_age_hours: dict | None = None,
@@ -75,11 +80,14 @@ async def validate_data_freshness(
     max_macro_age_days: dict | None = None,
     require_macro_data: bool = False,
     log_warning: bool = True,
+    *,
+    store: Optional[CalibrationValidationStorePort] = None,
 ) -> dict:
     """
     Cek apakah data cukup baru untuk analisis (Timeframe duration & Market hours aware).
     Returns: {"ready": bool, "warnings": list, "errors": list, "checked_at": str}
     """
+    repo = _resolve_store(store)
     warnings = []
     errors = []
     from monika.core.primitives import clock
@@ -108,17 +116,7 @@ async def validate_data_freshness(
         sym_tfs = ["D1"] if (is_eq and "D1" in timeframes) else timeframes
         for tf in sym_tfs:
             tf_max_age = ohlcv_thresholds.get(tf, DEFAULT_OHLCV_AGE.get(tf, 8.0))
-            ts_col = func.coalesce(PriceOHLCV.canonical_timestamp, PriceOHLCV.timestamp)
-            latest = (
-                await session.execute(
-                    select(ts_col)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == tf)
-                    .where(PriceOHLCV.timestamp <= now)
-                    .order_by(ts_col.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            latest = await repo.get_latest_ohlcv_timestamp(symbol, tf, as_of=now, use_canonical=True, tx=session)
 
             if latest is None:
                 errors.append(f"No OHLCV data for {symbol}/{tf}")
@@ -151,8 +149,6 @@ async def validate_data_freshness(
                     errors.append(f"{symbol}/{tf} OHLCV is {age_hours:.1f}h old (stale)")
 
     # Check Indicator freshness
-    from monika.infrastructure.database.models import TechnicalIndicator
-
     for symbol in symbols:
         is_crypto = is_crypto_symbol(symbol)
         is_eq = is_equity_cfd_symbol(symbol)
@@ -161,16 +157,7 @@ async def validate_data_freshness(
             if tf == "M15":
                 continue  # M15 only used for OHLCV paper trade tracking, no indicators
             tf_ind_max_age = ind_thresholds.get(tf, DEFAULT_IND_AGE.get(tf, 8.0))
-            latest_ind = (
-                await session.execute(
-                    select(TechnicalIndicator.timestamp)
-                    .where(TechnicalIndicator.symbol == symbol)
-                    .where(TechnicalIndicator.timeframe == tf)
-                    .where(TechnicalIndicator.timestamp <= now)
-                    .order_by(TechnicalIndicator.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            latest_ind = await repo.get_latest_indicator_timestamp(symbol, tf, as_of=now, tx=session)
 
             if latest_ind is None:
                 errors.append(f"No TechnicalIndicator data for {symbol}/{tf}")
@@ -199,10 +186,9 @@ async def validate_data_freshness(
                 if ind_age_hours > effective_ind_max_age:
                     errors.append(f"{symbol}/{tf} Indicator is {ind_age_hours:.1f}h old (stale)")
 
-    # Check news freshness
-    latest_news = (
-        await session.execute(select(func.max(NewsItem.fetched_at)).where(NewsItem.fetched_at <= now))
-    ).scalar_one_or_none()
+    # Check news & macro data freshness
+    macro_ts = await repo.get_macro_freshness_timestamps(as_of=now, eod_cutoff=eod_cutoff, tx=session)
+    latest_news = macro_ts.latest_news
 
     if latest_news is None:
         errors.append("No news items in database")
@@ -214,22 +200,8 @@ async def validate_data_freshness(
         if news_age > eff_max_news_age:
             warnings.append(f"Latest news is {news_age:.1f}h old")
 
-    # Check macro data freshness
-    from datetime import date
-
-    from monika.infrastructure.database.models import (
-        COTReport,
-        DXYData,
-        EconomicCalendar,
-        FedWatchProbability,
-        TreasuryYield,
-        VIXData,
-    )
-
     cal_max_days = 2.0 if require_macro_data else (max_calendar_age_hours / 24.0)
-    latest_cal = (
-        await session.execute(select(func.max(EconomicCalendar.event_time)).where(EconomicCalendar.event_time <= now))
-    ).scalar_one_or_none()
+    latest_cal = macro_ts.latest_calendar
     if latest_cal is not None:
         if latest_cal.tzinfo is None:
             latest_cal = latest_cal.replace(tzinfo=UTC)
@@ -250,9 +222,7 @@ async def validate_data_freshness(
     # 1. VIX Data
     vix_cfg_limit = float(macro_thresholds.get("vix", 4.5))
     eff_vix_max_days = vix_cfg_limit if is_weekend_or_monday else min(vix_cfg_limit, 3.0)
-    latest_vix = (
-        await session.execute(select(func.max(VIXData.date)).where(VIXData.date <= eod_cutoff))
-    ).scalar_one_or_none()
+    latest_vix = macro_ts.latest_vix
     if latest_vix is not None:
         vix_dt = (
             datetime.combine(latest_vix, datetime.min.time(), tzinfo=UTC)
@@ -274,9 +244,7 @@ async def validate_data_freshness(
     # 2. Treasury Yields
     yield_cfg_limit = float(macro_thresholds.get("treasury_yield", 4.5))
     eff_yield_max = yield_cfg_limit if is_weekend_or_monday else min(yield_cfg_limit, 3.0)
-    latest_yield = (
-        await session.execute(select(func.max(TreasuryYield.date)).where(TreasuryYield.date <= eod_cutoff))
-    ).scalar_one_or_none()
+    latest_yield = macro_ts.latest_yield
     if latest_yield is not None:
         y_dt = (
             datetime.combine(latest_yield, datetime.min.time(), tzinfo=UTC)
@@ -298,9 +266,7 @@ async def validate_data_freshness(
     # 3. DXY
     dxy_cfg_limit = float(macro_thresholds.get("dxy", 4.5))
     eff_dxy_max = dxy_cfg_limit if is_weekend_or_monday else min(dxy_cfg_limit, 3.0)
-    latest_dxy = (
-        await session.execute(select(func.max(DXYData.date)).where(DXYData.date <= eod_cutoff))
-    ).scalar_one_or_none()
+    latest_dxy = macro_ts.latest_dxy
     if latest_dxy is not None:
         d_dt = (
             datetime.combine(latest_dxy, datetime.min.time(), tzinfo=UTC)
@@ -321,9 +287,7 @@ async def validate_data_freshness(
 
     # 4. COT Report (Weekly CFTC)
     cot_max_days = float(macro_thresholds.get("cot", 11.0))
-    latest_cot = (
-        await session.execute(select(func.max(COTReport.report_date)).where(COTReport.report_date <= now.date()))
-    ).scalar_one_or_none()
+    latest_cot = macro_ts.latest_cot
     if latest_cot is not None:
         cot_dt = (
             datetime.combine(latest_cot, datetime.min.time(), tzinfo=UTC)
@@ -340,11 +304,7 @@ async def validate_data_freshness(
 
     # 5. FedWatch Probabilities
     fedwatch_max_days = float(macro_thresholds.get("fedwatch", 7.0))
-    latest_fedwatch = (
-        await session.execute(
-            select(func.max(FedWatchProbability.fetched_at)).where(FedWatchProbability.fetched_at <= now)
-        )
-    ).scalar_one_or_none()
+    latest_fedwatch = macro_ts.latest_fedwatch
     if latest_fedwatch is not None:
         if latest_fedwatch.tzinfo is None:
             latest_fedwatch = latest_fedwatch.replace(tzinfo=UTC)
@@ -438,22 +398,22 @@ def is_spread_acceptable(symbol: str, bid: float, ask: float) -> bool:
 
 
 async def check_data_coherence(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
     max_age_hours: float | None = None,
     max_ohlcv_age_hours: dict | None = None,
     max_indicator_age_hours: dict | None = None,
+    *,
+    store: Optional[CalibrationValidationStorePort] = None,
 ) -> dict:
     """
     Pastikan semua data teknikal untuk satu simbol
     memiliki timestamp yang coherent (tidak ada yang terlalu stale)
     dengan batas usia berbasis timeframe (D1: 32h, H4: 8h).
     """
-    from sqlalchemy import select
-
     from monika.core.primitives.clock import now as get_clock_now
-    from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
 
+    repo = _resolve_store(store)
     now = get_clock_now()
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
@@ -488,28 +448,10 @@ async def check_data_coherence(
         effective_ind_max = tf_ind_max + max(weekend_d1_allowance, weekend_htf_allowance)
 
         # Check OHLCV
-        latest_price = (
-            await session.execute(
-                select(PriceOHLCV.timestamp)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe == tf)
-                .where(PriceOHLCV.timestamp <= now)
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        latest_price = await repo.get_latest_ohlcv_timestamp(symbol, tf, as_of=now, use_canonical=False, tx=session)
 
         # Check Indicators
-        latest_ind = (
-            await session.execute(
-                select(TechnicalIndicator.timestamp)
-                .where(TechnicalIndicator.symbol == symbol)
-                .where(TechnicalIndicator.timeframe == tf)
-                .where(TechnicalIndicator.timestamp <= now)
-                .order_by(TechnicalIndicator.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        latest_ind = await repo.get_latest_indicator_timestamp(symbol, tf, as_of=now, tx=session)
 
         if latest_price and latest_ind:
             if latest_price.tzinfo is None:

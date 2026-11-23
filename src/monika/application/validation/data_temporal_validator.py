@@ -4,20 +4,20 @@ Lightweight knowledge graph alternative untuk memvalidasi konsistensi
 timestamp antar data sources dalam analysis chain.
 """
 
+from __future__ import annotations
+
 import contextlib
 import logging
 from datetime import UTC, datetime
-from typing import Any
-
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, Optional
 
 from monika.core.primitives.clock import clock, ensure_utc
+from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
 
 logger = logging.getLogger("TradingAgent.DataTemporalValidator")
 
 
-def _savepoint(session: AsyncSession) -> Any:
+def _savepoint(session: Any) -> Any:
     """Use nested SAVEPOINT when supported so read failures never abort caller transactions."""
     begin_nested = getattr(session, "begin_nested", None)
     if callable(begin_nested):
@@ -25,6 +25,12 @@ def _savepoint(session: AsyncSession) -> Any:
         if hasattr(ctx, "__aenter__"):
             return ctx
     return contextlib.nullcontext()
+
+
+def _resolve_store(store: Optional[CalibrationValidationStorePort] = None) -> CalibrationValidationStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("calibration_validation_store", CalibrationValidationStorePort, store)
 
 
 class DataTemporalValidator:
@@ -35,88 +41,35 @@ class DataTemporalValidator:
     """
 
     @staticmethod
-    async def check_data_freshness_chain(session: AsyncSession, symbol: str, as_of: datetime | None = None) -> dict:
+    async def check_data_freshness_chain(
+        session: Any,
+        symbol: str,
+        as_of: datetime | None = None,
+        *,
+        store: Optional[CalibrationValidationStorePort] = None,
+    ) -> dict[str, Any]:
         """
         Check apakah semua data yang digunakan dalam analysis chain
         memiliki temporal consistency.
 
         Returns dict dengan gap analysis dan recommendations.
         """
-        from monika.infrastructure.database.models import COTReport, FundamentalBrief, PriceOHLCV, VIXData
-
+        repo = _resolve_store(store)
         now = ensure_utc(as_of) or clock.now()
-        gaps = []
-        timestamps = {}
+        gaps: list[str] = []
 
-        # OHLCV H4
-        try:
-            async with _savepoint(session):
-                ts_col = func.coalesce(PriceOHLCV.canonical_timestamp, PriceOHLCV.timestamp)
-                h4_ts = (
-                    await session.execute(
-                        select(ts_col)
-                        .where(PriceOHLCV.symbol == symbol)
-                        .where(PriceOHLCV.timeframe == "H4")
-                        .where(ts_col <= now)
-                        .order_by(ts_col.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-            timestamps["h4_ohlcv"] = h4_ts
-        except Exception as e:
-            logger.debug(f"H4 OHLCV timestamp fetch failed: {e}")
-            h4_ts = None
-            timestamps["h4_ohlcv"] = None
+        chain = await repo.get_temporal_freshness_chain_timestamps(symbol, as_of=now, tx=session)
+        h4_ts = chain.h4_ohlcv
+        cot_ts = chain.cot
+        brief_ts = chain.fundamental_brief
+        vix_ts = chain.vix
 
-        # COT Report
-        try:
-            async with _savepoint(session):
-                cot_date = now.date()
-                cot_ts = (
-                    await session.execute(
-                        select(COTReport.report_date)
-                        .where(COTReport.report_date <= cot_date)
-                        .order_by(COTReport.report_date.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-            timestamps["cot"] = cot_ts
-        except Exception as e:
-            logger.debug(f"COT timestamp fetch failed: {e}")
-            cot_ts = None
-            timestamps["cot"] = None
-
-        # Fundamental Brief
-        try:
-            async with _savepoint(session):
-                brief_ts = (
-                    await session.execute(
-                        select(FundamentalBrief.generated_at)
-                        .where(FundamentalBrief.generated_at <= now)
-                        .order_by(FundamentalBrief.generated_at.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-            timestamps["fundamental_brief"] = brief_ts
-        except Exception as e:
-            logger.debug(f"FundamentalBrief timestamp fetch failed: {e}")
-            brief_ts = None
-            timestamps["fundamental_brief"] = None
-
-        # VIX
-        try:
-            async with _savepoint(session):
-                vix_date = now.date()
-                vix_ts = (
-                    await session.execute(
-                        select(VIXData.date).where(VIXData.date <= vix_date).order_by(VIXData.date.desc()).limit(1)
-                    )
-                ).scalar_one_or_none()
-            timestamps["vix"] = vix_ts
-        except Exception as e:
-            logger.debug(f"VIX timestamp fetch failed: {e}")
-            vix_ts = None
-            timestamps["vix"] = None
+        timestamps: dict[str, Any] = {
+            "h4_ohlcv": h4_ts,
+            "cot": cot_ts,
+            "fundamental_brief": brief_ts,
+            "vix": vix_ts,
+        }
 
         # Use H4 as reference
         reference = h4_ts
@@ -135,17 +88,17 @@ class DataTemporalValidator:
         if hasattr(reference, "tzinfo") and reference.tzinfo is None:
             reference = reference.replace(tzinfo=UTC)
 
-        h4_age_hours = (now - reference).total_seconds() / 3600
+        h4_age_hours = (now - reference).total_seconds() / 3600.0
 
         # COT: acceptable if < 14 days from H4 reference
         if cot_ts:
             cot_aware = (
                 cot_ts
-                if (hasattr(cot_ts, "tzinfo") and cot_ts.tzinfo)
+                if (isinstance(cot_ts, datetime) and cot_ts.tzinfo)
                 else (datetime(cot_ts.year, cot_ts.month, cot_ts.day, tzinfo=UTC) if hasattr(cot_ts, "year") else None)
             )
             if cot_aware:
-                cot_age_days = (reference - cot_aware).total_seconds() / 86400
+                cot_age_days = (reference - cot_aware).total_seconds() / 86400.0
                 if cot_age_days > 14:
                     gaps.append(
                         f"COT data {cot_age_days:.0f} days before H4 data — institutional positioning may be stale"
@@ -156,7 +109,7 @@ class DataTemporalValidator:
             brief_aware = (
                 brief_ts if (hasattr(brief_ts, "tzinfo") and brief_ts.tzinfo) else brief_ts.replace(tzinfo=UTC)
             )
-            brief_age_hours = (now - brief_aware).total_seconds() / 3600
+            brief_age_hours = (now - brief_aware).total_seconds() / 3600.0
             if brief_age_hours > max(h4_age_hours * 2, 6.0):
                 gaps.append(
                     f"Fundamental brief ({brief_age_hours:.1f}h old) is much older than H4 data "
@@ -186,13 +139,19 @@ class DataTemporalValidator:
         }
 
     @staticmethod
-    async def validate_and_warn(session: AsyncSession, symbol: str, as_of: datetime | None = None) -> str:
+    async def validate_and_warn(
+        session: Any,
+        symbol: str,
+        as_of: datetime | None = None,
+        *,
+        store: Optional[CalibrationValidationStorePort] = None,
+    ) -> str:
         """
         Convenience method: run check and return warning string for bundle injection.
         Returns empty string if coherent, warning text if gaps found.
         """
         try:
-            result = await DataTemporalValidator.check_data_freshness_chain(session, symbol, as_of=as_of)
+            result = await DataTemporalValidator.check_data_freshness_chain(session, symbol, as_of=as_of, store=store)
             if not result["coherent"]:
                 warning_lines = ["[PERINGATAN] TEMPORAL DATA COHERENCE WARNINGS:"]
                 for gap in result["gaps"]:

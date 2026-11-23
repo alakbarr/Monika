@@ -1393,15 +1393,23 @@ Monika/
 │       │   │   └── usd_strength_proxy.py
 │       │   ├── ports/
 │       │   │   ├── __init__.py
+│       │   │   ├── agent_chat_runtime_port.py
+│       │   │   ├── agent_chat_store_port.py
+│       │   │   ├── agent_runtime_ops_port.py
+│       │   │   ├── agent_runtime_store_port.py
 │       │   │   ├── analysis_repository.py
 │       │   │   ├── analytics_store_port.py
 │       │   │   ├── auth_mcp_port.py
 │       │   │   ├── backtest_port.py
 │       │   │   ├── benchmark_repository.py
 │       │   │   ├── broker_gateway_port.py
+│       │   │   ├── calibration_validation_store_port.py
 │       │   │   ├── delivery_ledger_port.py
+│       │   │   ├── diagnostics_runtime_port.py
 │       │   │   ├── execution.py
 │       │   │   ├── execution_store_port.py
+│       │   │   ├── graph_runtime_port.py
+│       │   │   ├── graph_store_port.py
 │       │   │   ├── indicator_store_port.py
 │       │   │   ├── llm.py
 │       │   │   ├── llm_hooks.py
@@ -1475,8 +1483,12 @@ Monika/
 │       ├── infrastructure/
 │       │   ├── adapters/
 │       │   │   ├── __init__.py
+│       │   │   ├── agent_chat_runtime_adapter.py
+│       │   │   ├── agent_runtime_ops_adapter.py
 │       │   │   ├── auth_mcp_adapter.py
 │       │   │   ├── broker_gateway_adapter.py
+│       │   │   ├── diagnostics_runtime_adapter.py
+│       │   │   ├── graph_runtime_adapter.py
 │       │   │   ├── llm_runtime_adapter.py
 │       │   │   ├── market_data_feed_adapter.py
 │       │   │   ├── model_provider_adapter.py
@@ -1655,6 +1667,7 @@ Monika/
 │       │   │   │   └── script.py.mako
 │       │   │   ├── repositories/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _graph_repository_helpers.py
 │       │   │   │   ├── _risk_base.py
 │       │   │   │   ├── _risk_exposure_mixin.py
 │       │   │   │   ├── _risk_market_context_mixin.py
@@ -1663,14 +1676,18 @@ Monika/
 │       │   │   │   ├── _tool_submission_market_queries.py
 │       │   │   │   ├── _tool_submission_queries.py
 │       │   │   │   ├── activity_log_repository.py
+│       │   │   │   ├── agent_chat_repository.py
+│       │   │   │   ├── agent_runtime_repository.py
 │       │   │   │   ├── analysis_data_repository.py
 │       │   │   │   ├── analytics_query_repository.py
 │       │   │   │   ├── asset_analysis_repository.py
 │       │   │   │   ├── backtest_repository.py
 │       │   │   │   ├── benchmark_repository.py
+│       │   │   │   ├── calibration_validation_repository.py
 │       │   │   │   ├── delivery_ledger_repo.py
 │       │   │   │   ├── execution_order_store_repository.py
 │       │   │   │   ├── execution_sync_store_repository.py
+│       │   │   │   ├── graph_repository.py
 │       │   │   │   ├── harness_experience_repository.py
 │       │   │   │   ├── macro_data_repository.py
 │       │   │   │   ├── market_data_repository.py
@@ -3652,4 +3669,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3282
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3299

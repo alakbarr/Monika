@@ -9,7 +9,15 @@ import asyncio
 import logging
 from typing import Any, Optional
 
-from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.notification_port import NotificationPort
+from monika.domain.ports.notifier import NotifierPort
+
+
+def AgentNotifier() -> NotifierPort:
+    """Resolve a fresh notifier via canonical NotificationPort (preserves test patch seam)."""
+    return resolve_port("notification_port", NotificationPort).create_notifier()
+
 
 logger = logging.getLogger("TradingAgent.MarginMonitor")
 

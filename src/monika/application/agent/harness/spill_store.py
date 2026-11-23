@@ -9,14 +9,26 @@ Provides creation-time output spill storage and truncation policy:
 from __future__ import annotations
 
 import math
+from typing import Any
 
+from monika.application.bootstrap import resolve_port
 from monika.core.security.log_redactor import redact_sensitive_text
-from monika.infrastructure.storage.spill_store import (
-    SpillRef,
-    SpillStore,
-    encode_safe_segment,
-    get_default_spill_dir,
+from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+from monika.domain.ports.sandbox_storage_port import SandboxAndStoragePort
+
+_SPILL_STORE_EXPORTS: frozenset[str] = frozenset(
+    {"SpillRef", "SpillStore", "encode_safe_segment", "get_default_spill_dir"}
 )
+
+
+def _get_agent_runtime_ops() -> AgentRuntimeOpsPort:
+    return resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _SPILL_STORE_EXPORTS:
+        return _get_agent_runtime_ops().get_spill_store_symbol(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class SpillPolicy:
@@ -26,7 +38,7 @@ class SpillPolicy:
 
     def __init__(
         self,
-        store: SpillStore,
+        store: Any,
         max_inline_tokens: int = 8000,
         exempt_tools: frozenset[str] | None = None,
     ) -> None:
@@ -40,7 +52,7 @@ class SpillPolicy:
     def estimate_tokens(self, content: str) -> int:
         return math.ceil(len(content) / 4) + 4
 
-    def apply(self, session_id: str, tool_name: str, content: str) -> tuple[str, SpillRef | None]:
+    def apply(self, session_id: str, tool_name: str, content: str) -> tuple[str, Any]:
         redacted = redact_sensitive_text(content)
         est_tokens = self.estimate_tokens(redacted)
         if est_tokens <= self.max_inline_tokens or tool_name in self.exempt_tools:
@@ -85,7 +97,7 @@ class SpillPolicy:
         )
         combined_text = f"{head_text}{self.GAP}{tail_text}{footer}"
 
-        final_ref = SpillRef(
+        final_ref = _get_agent_runtime_ops().create_spill_ref(
             locator=spill_ref.locator,
             bytes_total=bytes_total,
             omitted_bytes=omitted_bytes,
@@ -96,7 +108,6 @@ class SpillPolicy:
 
 def reap_expired_spills(max_age_seconds: int = 86400) -> int:
     """Reap and purge expired spill files older than max_age_seconds across all sessions."""
-    from monika.infrastructure.storage.spill_store import get_spill_store
-
-    store = get_spill_store()
-    return store.cleanup_expired(max_age_seconds=max_age_seconds)
+    return resolve_port("sandbox_storage_port", SandboxAndStoragePort).cleanup_expired_spills(
+        max_age_seconds=max_age_seconds
+    )

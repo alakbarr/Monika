@@ -16,7 +16,8 @@ import threading
 from typing import Any, AsyncIterator, Awaitable, Dict, Optional, TypeVar
 import uuid
 
-from monika.infrastructure.database.sqlite_wal import open_wal_connection
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
 logger = logging.getLogger("TradingAgent.SubagentCoordinator")
 
@@ -145,19 +146,14 @@ class SubagentCoordinator:
         rid = run_id or f"sub_{uuid.uuid4().hex[:12]}"
         now = datetime.now(UTC).isoformat()
         try:
-            conn = open_wal_connection(self.db_path)
-            try:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO subagent_runs
-                    (run_id, parent_session_id, role_name, depth, status, created_at, updated_at, result_summary, error)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)
-                    """,
-                    (rid, tree_key, role_name, int(depth), "running", now, now),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            resolve_port("agent_runtime_store", AgentRuntimeStorePort).record_subagent_run_start(
+                db_path=self.db_path,
+                run_id=rid,
+                parent_session_id=tree_key,
+                role_name=role_name,
+                depth=int(depth),
+                now_iso=now,
+            )
         except Exception as exc:
             logger.debug(f"[SubagentCoordinator] Failed to record run start '{rid}': {exc}")
         return rid
@@ -174,31 +170,25 @@ class SubagentCoordinator:
         summary = result_summary[:500] if result_summary else None
         err = error[:500] if error else None
         try:
-            conn = open_wal_connection(self.db_path)
-            try:
-                conn.execute(
-                    """
-                    UPDATE subagent_runs
-                    SET status = ?, updated_at = ?, result_summary = ?, error = ?
-                    WHERE run_id = ?
-                    """,
-                    (status, now, summary, err, run_id),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            resolve_port("agent_runtime_store", AgentRuntimeStorePort).record_subagent_run_finish(
+                db_path=self.db_path,
+                run_id=run_id,
+                status=status,
+                now_iso=now,
+                result_summary=summary,
+                error=err,
+            )
         except Exception as exc:
             logger.debug(f"[SubagentCoordinator] Failed to record run finish '{run_id}': {exc}")
 
     def get_run(self, run_id: str) -> Optional[dict[str, Any]]:
         """Fetch a persisted `subagent_runs` row by `run_id`."""
         try:
-            conn = open_wal_connection(self.db_path)
-            try:
-                row = conn.execute("SELECT * FROM subagent_runs WHERE run_id = ?", (run_id,)).fetchone()
-                return dict(row) if row is not None else None
-            finally:
-                conn.close()
+            row = resolve_port("agent_runtime_store", AgentRuntimeStorePort).get_subagent_run(
+                db_path=self.db_path,
+                run_id=run_id,
+            )
+            return dict(row) if row is not None else None
         except Exception:
             return None
 

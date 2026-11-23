@@ -10,17 +10,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.db import get_session
 import uuid
-from monika.infrastructure.database.models import ActivityLog, TelegramConversation
-from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
+from datetime import datetime, timedelta, timezone
+from typing import Any, AsyncContextManager, Optional
+
+from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_store, logger
 from monika.application.agent.chat.pending_actions import PendingAction
+
+
+def get_session() -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via AgentChatStorePort."""
+    return _get_chat_store().open_tx()
 
 
 class ActionStateMixin(_ChatAgentMixinBase):
@@ -53,16 +53,13 @@ class ActionStateMixin(_ChatAgentMixinBase):
     async def _persist_pending_action(self, action: PendingAction):
         """Save pending action to SystemConfig table in DB."""
         try:
-            from monika.infrastructure.database.models import SystemConfig
-
             async with get_session() as session:
-                await SystemConfig.upsert(
-                    session,
-                    key=f"pending_action:{action.action_id}",
-                    value=json.dumps(action.to_dict()),
+                await _get_chat_store().upsert_pending_action(
+                    tx=session,
+                    action_id=action.action_id,
+                    payload_json=json.dumps(action.to_dict()),
                     description=f"Telegram pending action: {action.action_type}",
                 )
-                await session.commit()
                 action.is_persisted = True
         except Exception as e:
             logger.debug(f"[ChatAgent] Could not persist pending action {action.action_id}: {e}")
@@ -70,13 +67,8 @@ class ActionStateMixin(_ChatAgentMixinBase):
     async def _delete_persisted_pending_action(self, action_id: str) -> None:
         """Remove persisted pending action from SystemConfig table."""
         try:
-            from sqlalchemy import delete
-
-            from monika.infrastructure.database.models import SystemConfig
-
             async with get_session() as session:
-                await session.execute(delete(SystemConfig).where(SystemConfig.key == f"pending_action:{action_id}"))
-                await session.commit()
+                await _get_chat_store().delete_pending_action(tx=session, action_id=action_id)
         except Exception as e:
             logger.debug(f"[ChatAgent] Could not delete persisted pending action {action_id}: {e}")
 
@@ -86,17 +78,9 @@ class ActionStateMixin(_ChatAgentMixinBase):
         Returns True only if this caller was the one that deleted the row (atomic claim).
         """
         try:
-            from sqlalchemy import delete
-
-            from monika.infrastructure.database.models import SystemConfig
-
             async with get_session() as session:
-                res = await session.execute(
-                    delete(SystemConfig).where(SystemConfig.key == f"pending_action:{action_id}")
-                )
-                await session.commit()
-                rowcount = getattr(res, "rowcount", 0)
-                return bool(rowcount and rowcount > 0)
+                deleted = await _get_chat_store().delete_pending_action(tx=session, action_id=action_id)
+                return deleted > 0
         except Exception as e:
             logger.debug(f"[ChatAgent] Could not atomically claim pending action {action_id}: {e}")
             return False
@@ -107,25 +91,16 @@ class ActionStateMixin(_ChatAgentMixinBase):
         if action:
             return action
         try:
-            from sqlalchemy import delete, select
-
-            from monika.infrastructure.database.models import SystemConfig
-
             async with get_session() as session:
-                cfg = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == f"pending_action:{action_id}"))
-                ).scalar_one_or_none()
-                if cfg and cfg.value:
-                    data = json.loads(cfg.value)
+                store = _get_chat_store()
+                payload = await store.get_pending_action_payload(tx=session, action_id=action_id)
+                if payload:
+                    data = json.loads(payload)
                     restored = PendingAction.from_dict(data)
                     if not restored.is_expired():
                         self._pending_actions[action_id] = restored
                         return restored
-                    else:
-                        await session.execute(
-                            delete(SystemConfig).where(SystemConfig.key == f"pending_action:{action_id}")
-                        )
-                        await session.commit()
+                    await store.delete_pending_action(tx=session, action_id=action_id)
         except Exception as e:
             logger.debug(f"[ChatAgent] Could not restore pending action {action_id}: {e}")
         return None
@@ -213,14 +188,12 @@ class ActionStateMixin(_ChatAgentMixinBase):
             result_msg = await self._execute_action(action)
             is_success = not result_msg.startswith("[GAGAL]") and not result_msg.startswith("[ERROR]")
             async with get_session() as session:
-                session.add(
-                    ActivityLog(
-                        category="trading",
-                        description=f"Telegram user {self.user_id} CONFIRMED: {action.description} → {result_msg}",
-                        actor="telegram_chat_agent",
-                    )
+                await _get_chat_store().log_activity(
+                    tx=session,
+                    category="trading",
+                    description=f"Telegram user {self.user_id} CONFIRMED: {action.description} → {result_msg}",
+                    actor="telegram_chat_agent",
                 )
-                await session.commit()
             return is_success, result_msg
         except Exception as e:
             logger.error(f"Action execution failed: {e}")
@@ -247,14 +220,12 @@ class ActionStateMixin(_ChatAgentMixinBase):
             notice = f"Action rejected: {action.description}"
 
         async with get_session() as session:
-            session.add(
-                ActivityLog(
-                    category="trading",
-                    description=f"Telegram user {self.user_id} REJECTED: {action.description} (consecutive_denials={self._consecutive_denials})",
-                    actor="telegram_chat_agent",
-                )
+            await _get_chat_store().log_activity(
+                tx=session,
+                category="trading",
+                description=f"Telegram user {self.user_id} REJECTED: {action.description} (consecutive_denials={self._consecutive_denials})",
+                actor="telegram_chat_agent",
             )
-            await session.commit()
         return notice
 
     def _create_pending_action(self, proposed: dict) -> Optional[PendingAction]:

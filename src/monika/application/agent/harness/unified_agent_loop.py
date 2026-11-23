@@ -36,8 +36,6 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.core.security.terminal_guard import (
     SecurityViolationError,
     assert_safe_read_path,
@@ -323,7 +321,8 @@ class UnifiedAgentLoop:
         from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner
         from monika.application.agent.harness.stall_guard import StallGuard
         from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
-        from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         self.empty_response_guard = EmptyResponseGuard()
         self.guardrail_controller = guardrail_controller or ToolGuardrailController(settings=self.settings)
@@ -331,7 +330,9 @@ class UnifiedAgentLoop:
             warning_threshold=int(self.settings.get("stall_warning_threshold", 10)),
             force_terminate_threshold=int(self.settings.get("stall_terminate_threshold", 15)),
         )
-        self.compactor = ContextCompactionEngine(self.settings, domain_profile=self.domain_profile)
+        self.compactor: Any = resolve_port(
+            "agent_runtime_ops_port", AgentRuntimeOpsPort
+        ).create_context_compaction_engine(settings=self.settings, domain_profile=self.domain_profile)
         self.verification_ledger = VerificationEvidenceLedger()
         self.physical_deliverable_gate = PhysicalDeliverableGate()
         self.general_tool_pruner = GeneralToolPruner()
@@ -670,23 +671,21 @@ class UnifiedAgentLoop:
         active_tools: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         """Recompile system prompt and prune active tools to match swapped client capacity."""
-        from monika.infrastructure.llm.prompt_tiers import (
-            PromptCapacityTier,
-            compile_system_prompt_for_capacity,
-            filter_tool_schemas_for_capacity,
-            resolve_prompt_capacity_tier,
-        )
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+        runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
 
         tgt_prov = self._get_client_str_attr(target_client, "provider", "provider_name", default="")
         tgt_model = self._get_client_str_attr(target_client, "model", "model_name", default="")
-        target_tier = resolve_prompt_capacity_tier(
+        target_tier = runtime_ops.resolve_prompt_capacity_tier(
             model_name=tgt_model,
             provider_name=tgt_prov,
             settings=self.settings,
         )
 
         if isinstance(self._surface_node_0, str) and self._surface_node_0.strip():
-            self._surface_node_0 = compile_system_prompt_for_capacity(
+            self._surface_node_0 = runtime_ops.compile_system_prompt_for_capacity(
                 self._surface_node_0,
                 model_name=tgt_model,
                 provider_name=tgt_prov,
@@ -699,7 +698,7 @@ class UnifiedAgentLoop:
                 if evt.event_type == "system/message" and isinstance(evt.message, dict):
                     sys_txt = evt.message.get("content")
                     if isinstance(sys_txt, str) and sys_txt.strip():
-                        compacted = compile_system_prompt_for_capacity(
+                        compacted = runtime_ops.compile_system_prompt_for_capacity(
                             sys_txt,
                             model_name=tgt_model,
                             provider_name=tgt_prov,
@@ -712,7 +711,7 @@ class UnifiedAgentLoop:
 
         tools_target = active_tools if active_tools is not None else getattr(self, "_active_tools_ref", None)
         if isinstance(tools_target, list) and tools_target:
-            pruned = filter_tool_schemas_for_capacity(
+            pruned = runtime_ops.filter_tool_schemas_for_capacity(
                 tools_target,
                 model_name=tgt_model,
                 provider_name=tgt_prov,
@@ -1017,30 +1016,21 @@ class UnifiedAgentLoop:
         if not candidates:
             return []
         try:
-            from monika.infrastructure.llm.prompt_tiers import (
-                PromptCapacityTier,
-                _STRICT_EIGHT_TOOL_TAG_RE,
-                resolve_adaptive_compact_tool_budget,
-                resolve_prompt_capacity_tier,
-            )
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
             model_name_cap = self._get_client_str_attr(self.llm_client, "model", default="")
             provider_name_cap = self._get_client_str_attr(self.llm_client, "provider", default="")
-            tier = resolve_prompt_capacity_tier(
+            explicit_cfg = (self.settings or {}).get("max_compact_tools") if isinstance(self.settings, dict) else None
+            max_compact = resolve_port(
+                "agent_runtime_ops_port", AgentRuntimeOpsPort
+            ).resolve_compact_tool_budget_if_needed(
                 model_name=model_name_cap,
                 provider_name=provider_name_cap,
                 settings=self.settings,
+                explicit_cap=int(explicit_cfg) if explicit_cfg is not None else None,
             )
-            if tier == PromptCapacityTier.COMPACT or bool(_STRICT_EIGHT_TOOL_TAG_RE.search(model_name_cap.lower())):
-                explicit_cfg = (
-                    (self.settings or {}).get("max_compact_tools") if isinstance(self.settings, dict) else None
-                )
-                max_compact = resolve_adaptive_compact_tool_budget(
-                    model_name=model_name_cap,
-                    provider_name=provider_name_cap,
-                    settings=self.settings,
-                    explicit_cap=int(explicit_cfg) if explicit_cfg is not None else None,
-                )
+            if max_compact is not None:
                 slots_left = max(0, max_compact - current_active_count)
                 return candidates[:slots_left]
         except Exception as exc:
@@ -1097,30 +1087,18 @@ class UnifiedAgentLoop:
 
         max_cap: Optional[int] = None
         try:
-            from monika.infrastructure.llm.prompt_tiers import (
-                PromptCapacityTier,
-                _STRICT_EIGHT_TOOL_TAG_RE,
-                resolve_adaptive_compact_tool_budget,
-                resolve_prompt_capacity_tier,
-            )
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
             model_name_cap = self._get_client_str_attr(self.llm_client, "model", default="")
             provider_name_cap = self._get_client_str_attr(self.llm_client, "provider", default="")
-            tier = resolve_prompt_capacity_tier(
+            explicit_cfg = (self.settings or {}).get("max_compact_tools") if isinstance(self.settings, dict) else None
+            max_cap = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).resolve_compact_tool_budget_if_needed(
                 model_name=model_name_cap,
                 provider_name=provider_name_cap,
                 settings=self.settings,
+                explicit_cap=int(explicit_cfg) if explicit_cfg is not None else None,
             )
-            if tier == PromptCapacityTier.COMPACT or bool(_STRICT_EIGHT_TOOL_TAG_RE.search(model_name_cap.lower())):
-                explicit_cfg = (
-                    (self.settings or {}).get("max_compact_tools") if isinstance(self.settings, dict) else None
-                )
-                max_cap = resolve_adaptive_compact_tool_budget(
-                    model_name=model_name_cap,
-                    provider_name=provider_name_cap,
-                    settings=self.settings,
-                    explicit_cap=int(explicit_cfg) if explicit_cfg is not None else None,
-                )
         except Exception as exc:
             logger.debug(f"[UnifiedAgentLoop] Dynamic LRU tier resolution skipped: {exc}")
 
@@ -1232,18 +1210,17 @@ class UnifiedAgentLoop:
         if id(client) not in touched_snapshots:
             touched_snapshots[id(client)] = (client, self._capture_client_thinking_state(client))
 
-        from monika.infrastructure.llm.adaptive_thinking import (
-            clamp_thinking_budget_to_answer_room,
-            resolve_turn_thinking_budget,
-        )
-        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+        runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
 
         eff_base = (
             "none"
             if lvl_clean in ("none", "off") and not escalation_steps
             else ("medium" if lvl_clean in ("none", "off") else lvl_clean)
         )
-        raw_budget = resolve_turn_thinking_budget(
+        raw_budget = runtime_ops.resolve_turn_thinking_budget(
             turn=turns,
             called_tools=called_tools,
             base_thinking=eff_base,
@@ -1286,7 +1263,7 @@ class UnifiedAgentLoop:
             and not isinstance(client_tb, bool)
             and client_tb > 0
         )
-        max_tok = resolve_effective_max_tokens(
+        max_tok = runtime_ops.resolve_effective_max_tokens(
             model_name=model_name,
             provider_name=prov_name,
             requested_max_tokens=req_max_tok,
@@ -1296,7 +1273,7 @@ class UnifiedAgentLoop:
             min_answer_headroom=min_reserve,
             max_tokens_includes_thinking=includes_thinking,
         )
-        clamped = clamp_thinking_budget_to_answer_room(raw_budget, max_tok, min_answer_tokens=min_reserve)
+        clamped = runtime_ops.clamp_thinking_budget_to_answer_room(raw_budget, max_tok, min_answer_tokens=min_reserve)
         if clamped > 0 or lvl_clean not in ("none", "off"):
             set_fn(clamped)
             return clamped
@@ -1669,7 +1646,7 @@ class UnifiedAgentLoop:
         call_id: str,
         tool_name: str,
         arguments: Dict[str, Any],
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
         interrupted_tracker: Optional[List[Dict[str, Any]]] = None,
         loop_executor: Optional[Any] = None,
     ) -> ToolCallOutcome:
@@ -1736,21 +1713,17 @@ class UnifiedAgentLoop:
                             recalc_session = getattr(active_exec, "session", None)
                             recalc_entry = prop_entry_f
                             if recalc_entry is None and recalc_session is not None:
-                                from sqlalchemy import select
+                                from monika.application.bootstrap import resolve_port
                                 from monika.core.primitives.clock import now as get_clock_now
-                                from monika.infrastructure.database.models import PriceOHLCV
+                                from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
-                                last_bar = (
-                                    await recalc_session.execute(
-                                        select(PriceOHLCV)
-                                        .where(PriceOHLCV.symbol == target_sym)
-                                        .where(PriceOHLCV.timestamp <= get_clock_now())
-                                        .order_by(PriceOHLCV.timestamp.desc())
-                                        .limit(1)
-                                    )
-                                ).scalar_one_or_none()
-                                if last_bar:
-                                    recalc_entry = float(last_bar.close)
+                                recalc_entry = await resolve_port(
+                                    "agent_runtime_store", AgentRuntimeStorePort
+                                ).get_latest_close_price(
+                                    tx=recalc_session,
+                                    symbol=target_sym,
+                                    as_of=get_clock_now(),
+                                )
 
                             if target_sym and recalc_entry is not None:
                                 sizing_res = await calculate_lot_size(
@@ -2479,7 +2452,7 @@ class UnifiedAgentLoop:
         self,
         call: PlannedToolCall,
         recovery: ToolCallRecovery,
-        session: Optional[AsyncSession],
+        session: Optional[Any],
         turns: int,
         effective_max_turns: int,
         effective_approval_cb: Optional[Callable[[str, str, Dict[str, Any]], Any]],
@@ -2873,7 +2846,7 @@ class UnifiedAgentLoop:
 
     async def run_loop(
         self,
-        session: Optional[AsyncSession],
+        session: Optional[Any],
         system_prompt: Any,
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
@@ -3531,10 +3504,11 @@ class UnifiedAgentLoop:
 
                 if session is not None:
                     try:
-                        from monika.infrastructure.database.event_store import TradingEventStore
+                        from monika.application.bootstrap import resolve_port
+                        from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
-                        await TradingEventStore.emit(
-                            session=session,
+                        await resolve_port("agent_runtime_store", AgentRuntimeStorePort).emit_trading_event(
+                            tx=session,
                             event_type="agent.turn.pre_execute",
                             payload={"turn_index": turns, "tool_calls": tool_calls},
                             correlation_id=cycle_id or "system",
@@ -3937,7 +3911,7 @@ class UnifiedAgentLoop:
 
     async def run_agent(
         self,
-        session: Optional[AsyncSession],
+        session: Optional[Any],
         system_prompt: Any,
         user_message: Any,
         tools: List[Dict[str, Any]],
@@ -3990,7 +3964,7 @@ class UnifiedAgentLoop:
 
     async def run_agent_from_messages(
         self,
-        session: Optional[AsyncSession],
+        session: Optional[Any],
         system_prompt: Any,
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],

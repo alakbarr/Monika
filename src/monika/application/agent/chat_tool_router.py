@@ -833,26 +833,17 @@ class ChatToolRouter:
 
         adaptive_cap: Optional[int] = max(1, int(max_tools)) if max_tools is not None else None
         if adaptive_cap is None and (model_name or provider_name):
-            from monika.infrastructure.llm.prompt_tiers import (
-                PromptCapacityTier,
-                _STRICT_EIGHT_TOOL_TAG_RE,
-                resolve_adaptive_compact_tool_budget,
-                resolve_prompt_capacity_tier,
-            )
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
             settings_obj = getattr(self, "settings", None)
-            clean_mod = str(model_name or "").strip().lower()
-            tier = resolve_prompt_capacity_tier(
+            adaptive_cap = resolve_port(
+                "agent_runtime_ops_port", AgentRuntimeOpsPort
+            ).resolve_compact_tool_budget_if_needed(
                 model_name=model_name or "",
                 provider_name=provider_name or "",
-                settings=settings_obj,
+                settings=settings_obj if isinstance(settings_obj, dict) else None,
             )
-            if tier == PromptCapacityTier.COMPACT or bool(_STRICT_EIGHT_TOOL_TAG_RE.search(clean_mod)):
-                adaptive_cap = resolve_adaptive_compact_tool_budget(
-                    model_name=model_name or "",
-                    provider_name=provider_name or "",
-                    settings=settings_obj,
-                )
 
         if adaptive_cap is not None and len(selected) > adaptive_cap:
             eff_domain = self._infer_intent_domain(selected, explicit_domain=domain)

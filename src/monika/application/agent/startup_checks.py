@@ -163,13 +163,14 @@ class StartupChecker:
                                         break
                             if role_val:
                                 used_roles.add(role_val)
+                from monika.application.bootstrap import resolve_port
                 from monika.core.config.profile_applicator import ALL_TASK_ROLES
                 from monika.core.config.role_profiles import (
                     LEGACY_ROLE_ALIASES,
                     _ZERO_THINKING_SET,
                     validate_all_role_profiles,
                 )
-                from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
+                from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
                 missing_roles = {
                     r
@@ -188,8 +189,11 @@ class StartupChecker:
                 try:
                     validate_all_role_profiles()
                     canonical_set = set(ALL_TASK_ROLES)
-                    budget_keys = set(PerSymbolAdaptiveThinkingAllocator.ROLE_BASE_BUDGETS.keys())
-                    zero_keys = set(PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES)
+                    budget_roles, zero_roles = resolve_port(
+                        "agent_runtime_ops_port", AgentRuntimeOpsPort
+                    ).get_adaptive_thinking_role_sets()
+                    budget_keys = set(budget_roles)
+                    zero_keys = set(zero_roles)
                     overlap = sorted(budget_keys & zero_keys)
                     uncovered = sorted(canonical_set - (budget_keys | zero_keys))
                     stale_budget_keys = sorted(budget_keys - canonical_set)
@@ -346,9 +350,11 @@ class StartupChecker:
 
         try:
             from monika.application.analytics.paper_tracker import PaperTracker
-            from monika.infrastructure.database.db import AsyncSessionLocal
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
-            async with AsyncSessionLocal() as session:
+            async with resolve_port("agent_runtime_store", AgentRuntimeStorePort).open_direct_tx() as raw_session:
+                session: Any = raw_session
                 tracker = PaperTracker(self.settings)
                 stats = await tracker.get_statistics(session)
                 paper_trades = stats.get("total_trades", 0)
@@ -389,204 +395,104 @@ class StartupChecker:
 
     async def _check_db_schema(self) -> Tuple[bool, List[str]]:
         ok = True
-        warnings = []
+        warnings: List[str] = []
         try:
-            from sqlalchemy import text
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
-            from monika.infrastructure.database.db import engine, get_engine
+            runtime_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)
+            critical_tables = [
+                "news_items",
+                "economic_calendar",
+                "asset_analysis",
+                "fundamental_briefs",
+                "paper_trade_records",
+                "trade_outcomes",
+                "positions",
+                "risk_state",
+                "system_config",
+                "decision_reflections",
+                "prescreen_log",
+                "candidate_lessons",
+            ]
+            inspection = await runtime_store.inspect_database_schema(
+                critical_tables=critical_tables,
+                fallback_url=str(_get_env("DATABASE_URL", "")),
+                read_only=self.read_only,
+                environment=str(self.settings.get("environment", "")),
+                engine_override=self.db_engine,
+            )
+            if not inspection.connected:
+                logger.error(f"  [FAIL] Database: {inspection.error}")
+                return False, warnings
 
-            eng = self.db_engine or engine or get_engine()
-            eng_url = getattr(eng, "url", None)
-            if eng_url is not None and hasattr(eng_url, "render_as_string"):
-                render_fn = getattr(eng_url, "render_as_string")
-                rendered = render_fn(hide_password=True)
-                eng_url = rendered if isinstance(rendered, (str, bytes)) else None
-            elif not isinstance(eng_url, (str, bytes)):
-                eng_url = None
-            db_url = eng_url or _get_env("DATABASE_URL", "")
-            db_type = "SQLite" if "sqlite" in str(db_url).lower() else "PostgreSQL"
-            logger.info(f"Database: {db_type} ({str(db_url).split('@')[-1] if '@' in str(db_url) else 'local'})")
-
-            if "sqlite" in str(db_url).lower():
+            logger.info(f"Database: {inspection.db_type} ({inspection.db_display})")
+            if inspection.db_type == "SQLite":
                 logger.info("  [OK] Using SQLite local database (Zero-Config paper trading sandbox).")
                 if self.settings.get("environment") == "live":
                     logger.critical("CRITICAL: SQLite is not safe for live trading! Migrate to PostgreSQL.")
-                    ok = False
+            logger.info("  [OK] Database connection")
 
-            async with eng.connect() as conn:
-                await conn.execute(text("SELECT 1"))
-                logger.info("  [OK] Database connection")
+            if inspection.missing_tables:
+                logger.error(
+                    f"  [FAIL] Missing tables in database: {list(inspection.missing_tables)}. "
+                    "Run 'alembic upgrade head'."
+                )
+            elif inspection.missing_columns:
+                for col_msg in inspection.missing_columns:
+                    logger.error(f"  [FAIL] {col_msg}")
+            elif inspection.verified_table_count > 0:
+                if inspection.db_type == "PostgreSQL":
+                    logger.info(f"  [OK] All {inspection.verified_table_count} critical tables and columns verified")
+                else:
+                    logger.info(f"  [OK] All {inspection.verified_table_count} critical tables verified")
 
-                try:
-                    from monika.infrastructure.database.models import Base
+            if inspection.has_pgvector is True:
+                logger.info("  [OK] pgvector extension verified")
+            elif inspection.has_pgvector is False:
+                msg = "pgvector extension not installed in PostgreSQL. Required for vector semantic memory search."
+                if self.settings.get("environment") == "live":
+                    logger.error(f"  [FAIL] {msg}")
+                else:
+                    logger.warning(f"  [WARN] {msg}")
 
-                    critical_tables = [
-                        "news_items",
-                        "economic_calendar",
-                        "asset_analysis",
-                        "fundamental_briefs",
-                        "paper_trade_records",
-                        "trade_outcomes",
-                        "positions",
-                        "risk_state",
-                        "system_config",
-                        "decision_reflections",
-                        "prescreen_log",
-                        "candidate_lessons",
-                    ]
-
-                    if "postgresql" in str(db_url).lower():
-                        res_tables = await conn.execute(
-                            text("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
-                        )
-                        existing_tables = {row[0] for row in res_tables}
-                        missing_tables = [t for t in critical_tables if t not in existing_tables]
-
-                        if missing_tables and not self.read_only:
-                            logger.warning(
-                                f"  [WARN] Missing tables in database: {missing_tables}. Attempting auto-migration..."
-                            )
-                            try:
-                                import subprocess
-                                from monika.core.paths import get_repo_root
-
-                                repo_root = str(get_repo_root())
-                                res_mig = await asyncio.to_thread(
-                                    subprocess.run,
-                                    [sys.executable, "-m", "alembic", "upgrade", "head"],
-                                    cwd=repo_root,
-                                    capture_output=True,
-                                    text=True,
-                                    timeout=60,
-                                )
-                                if res_mig.returncode == 0:
-                                    logger.info("  [OK] Alembic auto-migration completed successfully.")
-                                    res_tables_retry = await conn.execute(
-                                        text(
-                                            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
-                                        )
-                                    )
-                                    existing_tables = {row[0] for row in res_tables_retry}
-                                    missing_tables = [t for t in critical_tables if t not in existing_tables]
-                                else:
-                                    logger.warning(
-                                        f"  [WARN] Alembic auto-migration returned non-zero: {res_mig.stderr or res_mig.stdout}"
-                                    )
-                            except Exception as mig_err:
-                                logger.warning(f"  [WARN] Auto-migration execution failed: {mig_err}")
-
-                        if missing_tables:
-                            logger.error(
-                                f"  [FAIL] Missing tables in database: {missing_tables}. Run 'alembic upgrade head'."
-                            )
-                            ok = False
-                        else:
-                            res_cols = await conn.execute(
-                                text(
-                                    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'"
-                                )
-                            )
-                            existing_cols: Dict[str, Set[str]] = {}
-                            for row in res_cols:
-                                existing_cols.setdefault(row[0], set()).add(row[1])
-
-                            schema_gap_found = False
-                            for t in critical_tables:
-                                if t in Base.metadata.tables:
-                                    expected_cols = set(Base.metadata.tables[t].columns.keys())
-                                    actual_cols = existing_cols.get(t, set())
-                                    missing_cols = expected_cols - actual_cols
-                                    if missing_cols:
-                                        msg = (
-                                            f"Schema mismatch on table '{t}': missing column(s) {missing_cols}. "
-                                            f"Please apply migrations via 'alembic upgrade head'."
-                                        )
-                                        logger.error(f"  [FAIL] {msg}")
-                                        warnings.append(msg)
-                                        schema_gap_found = True
-
-                            if schema_gap_found:
-                                ok = False
-                            else:
-                                logger.info(f"  [OK] All {len(critical_tables)} critical tables and columns verified")
-
-                            # M-6: Check pgvector extension availability for episodic memory search
-                            try:
-                                res_ext = await conn.execute(
-                                    text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
-                                )
-                                has_pgvector = bool(res_ext.scalar())
-                                if has_pgvector:
-                                    logger.info("  [OK] pgvector extension verified")
-                                else:
-                                    msg = "pgvector extension not installed in PostgreSQL. Required for vector semantic memory search."
-                                    if self.settings.get("environment") == "live":
-                                        logger.error(f"  [FAIL] {msg}")
-                                        ok = False
-                                    else:
-                                        logger.warning(f"  [WARN] {msg}")
-                                        warnings.append(msg)
-                            except Exception as ext_err:
-                                logger.debug(f"pgvector check query failed: {ext_err}")
-                    else:
-                        logger.info(f"  [OK] All {len(critical_tables)} critical tables verified")
-                except Exception as e:
-                    logger.warning(f"  [WARN] Schema check failed: {e}")
-                finally:
-                    try:
-                        await conn.rollback()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+            warnings.extend(inspection.warnings)
+            if not inspection.ok:
+                ok = False
 
             try:
-                from sqlalchemy import delete, select
+                import json
 
-                from monika.infrastructure.database.db import AsyncSessionLocal
-                from monika.infrastructure.database.models import SystemConfig
-                from monika.infrastructure.database.safe_ops import safe_commit
+                from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
+                from monika.core.paths import get_runtime_strategies_dir, get_static_strategies_dir
 
-                async with AsyncSessionLocal() as startup_session:
-                    await startup_session.execute(
-                        delete(SystemConfig).where(SystemConfig.key.like("pending_specialist_biases_%"))
+                async with runtime_store.open_direct_tx() as startup_session:
+                    await runtime_store.delete_system_configs_by_prefix(
+                        "pending_specialist_biases_",
+                        tx=startup_session,
                     )
-                    # Auto-cleanup legacy blacklisted stub synthesized strategies from SystemConfig
-                    res_stubs = await startup_session.execute(
-                        select(SystemConfig).where(SystemConfig.key.like("synthesized_strategy_%"))
+                    synth_entries = await runtime_store.list_system_configs_by_prefix(
+                        "synthesized_strategy_",
+                        tx=startup_session,
                     )
-                    stub_keys = []
-                    for r in res_stubs.scalars().all():
-                        if r and r.value and 'direction="buy"' in r.value and "confidence=0.82" in r.value:
-                            stub_keys.append(r.key)
+                    stub_keys = [
+                        key for key, val in synth_entries if 'direction="buy"' in val and "confidence=0.82" in val
+                    ]
                     if stub_keys:
-                        await startup_session.execute(delete(SystemConfig).where(SystemConfig.key.in_(stub_keys)))
+                        await runtime_store.delete_system_configs_by_keys(stub_keys, tx=startup_session)
                         logger.info(
                             f"  [OK] Cleaned up {len(stub_keys)} legacy blacklisted stub synthesized strategies from SystemConfig"
                         )
 
-                    # Pre-boot integrity verification of synthesized strategies
-                    import json
-
-                    from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
-
-                    synth_rows = (
-                        (
-                            await startup_session.execute(
-                                select(SystemConfig).where(SystemConfig.key.like("synthesized_strategy_%"))
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
-                    healed_boot_count = 0
-                    from monika.core.paths import get_runtime_strategies_dir, get_static_strategies_dir
-
+                    stub_key_set = set(stub_keys)
                     synth_dir = get_runtime_strategies_dir()
                     static_synth_dir = get_static_strategies_dir()
-                    for sr in synth_rows:
-                        if not sr or not sr.value:
+                    healed_updates: Dict[str, str] = {}
+                    for key, val in synth_entries:
+                        if key in stub_key_set:
                             continue
                         try:
-                            sdata = json.loads(sr.value)
+                            sdata = json.loads(val)
                             scode = sdata.get("python_code", "")
                             s_id = sdata.get("strategy_id", "")
                             sanitized = StrategySynthesisScheduler.sanitize_strategy_code(scode)
@@ -602,30 +508,35 @@ class StartupChecker:
                                     d_sanitized = StrategySynthesisScheduler.sanitize_strategy_code(dcode)
                                     if StrategySynthesisScheduler._lint_check_code(d_sanitized)[0]:
                                         sdata["python_code"] = dcode
-                                        sr.value = json.dumps(sdata)
-                                        healed_boot_count += 1
+                                        healed_updates[key] = json.dumps(sdata)
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
+
+                    healed_boot_count = await runtime_store.update_system_config_values(
+                        healed_updates,
+                        tx=startup_session,
+                    )
                     if healed_boot_count > 0:
                         logger.info(
                             f"  [OK] Pre-boot reconciled {healed_boot_count} synthesized strategies in SystemConfig from disk"
                         )
 
-                    await safe_commit(startup_session, label="startup_specialist_biases")
+                    await runtime_store.commit_tx(startup_session, label="startup_specialist_biases")
                 logger.info("  [OK] Cleaned up temporary specialist biases from previous runs")
             except Exception as e:
                 logger.warning(f"  [WARN] Startup specialist biases cleanup failed (non-fatal): {e}")
 
             try:
-                from monika.infrastructure.database.cost_tracker import CostTracker
-                from monika.infrastructure.database.db import AsyncSessionLocal
-
-                async with AsyncSessionLocal() as budget_session:
-                    b_stat = await CostTracker.check_and_update_budget_status(
-                        budget_session, self.settings, bucket="trading"
+                async with runtime_store.open_direct_tx() as budget_session:
+                    b_stat = await runtime_store.check_and_update_budget_status(
+                        tx=budget_session,
+                        settings=self.settings,
+                        bucket="trading",
                     )
-                    g_stat = await CostTracker.check_and_update_budget_status(
-                        budget_session, self.settings, bucket="general"
+                    g_stat = await runtime_store.check_and_update_budget_status(
+                        tx=budget_session,
+                        settings=self.settings,
+                        bucket="general",
                     )
                     logger.info(
                         f"  [OK] AI Budget Status: Trading MTD ${b_stat['mtd_cost']:.4f}/${b_stat['monthly_budget']:.2f} "
@@ -637,9 +548,9 @@ class StartupChecker:
 
             try:
                 from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
-                from monika.infrastructure.database.db import AsyncSessionLocal
 
-                async with AsyncSessionLocal() as chronicle_session:
+                async with runtime_store.open_direct_tx() as raw_chronicle_session:
+                    chronicle_session: Any = raw_chronicle_session
                     c_writer = ChronicleWriter(self.settings)
                     synced = await c_writer.sync_macro_reality_from_file(chronicle_session)
                     logger.info(f"  [OK] Macro reality synchronized ({synced} active structural regimes verified)")
@@ -672,10 +583,13 @@ class StartupChecker:
         providers_cfg = self.settings.get("llm", {}).get("providers", {})
         model_catalog = self.settings.get("llm", {}).get("model_catalog", {})
 
-        try:
-            from monika.infrastructure.providers.llm_factory import LLMFactory
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
-            factory = LLMFactory(self.settings)
+        runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
+
+        try:
+            factory: Any = runtime_ops.create_llm_factory(self.settings)
 
             ping_candidates: List[Tuple[str, str]] = []
             for provider_name, config in providers_cfg.items():
@@ -740,21 +654,14 @@ class StartupChecker:
                 try:
                     if prov_name in ("ninerouter", "9router", "nine_router"):
                         try:
-                            from monika.infrastructure.providers.nine_router_provider import NineRouterProvider
-
-                            NineRouterProvider.ensure_running()
+                            runtime_ops.ensure_ninerouter_running()
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
 
                     if prov_name in ("antigravity", "agy", "antigravity_bridge"):
-                        from monika.infrastructure.auth.antigravity_bridge import (
-                            check_antigravity_bridge_health,
-                            ensure_antigravity_bridge_running,
-                        )
-
                         async with asyncio.timeout(ping_timeout):
-                            await asyncio.to_thread(ensure_antigravity_bridge_running)
-                            health = await asyncio.to_thread(check_antigravity_bridge_health)
+                            await asyncio.to_thread(runtime_ops.ensure_antigravity_bridge_running)
+                            health = await asyncio.to_thread(runtime_ops.check_antigravity_bridge_health)
                         if health.get("healthy"):
                             logger.info(
                                 f"  [OK] {prov_name} ACP Bridge ready (tier={health.get('tier')}, transport={health.get('transport')})"
@@ -800,7 +707,7 @@ class StartupChecker:
 
         # Groq model alias check
         try:
-            from monika.infrastructure.providers.groq_provider import GROQ_MODEL_ALIASES
+            groq_model_aliases = runtime_ops.get_groq_model_aliases()
 
             if providers_cfg.get("groq", {}).get("enabled", False) and any(_get_env(k) for k in ["GROQ_API_KEYS"]):
                 import httpx
@@ -816,7 +723,7 @@ class StartupChecker:
                             )
                             if resp.status_code == 200:
                                 available_ids = {m["id"] for m in resp.json().get("data", [])}
-                                for alias, groq_id in GROQ_MODEL_ALIASES.items():
+                                for alias, groq_id in groq_model_aliases.items():
                                     if groq_id not in available_ids:
                                         logger.warning(
                                             f'  [WARN] Groq alias "{alias}" maps to "{groq_id}" which is NOT in Groq model list.'
@@ -851,22 +758,13 @@ class StartupChecker:
         ok = True
         warnings = []
         try:
-            from monika.infrastructure.brokers.mt5_compat import (
-                ensure_mt5_module,
-                is_mt5linux_available,
-                is_native_mt5_available,
-            )
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
-            mt5 = ensure_mt5_module()
-            mode_desc = (
-                "native Windows"
-                if is_native_mt5_available()
-                else ("Linux RPC bridge" if is_mt5linux_available() else "fallback")
-            )
+            runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
+            mode_desc = runtime_ops.probe_broker_library_mode()
             logger.info(f"  [OK] MetaTrader5 library available ({mode_desc})")
-            from monika.infrastructure.brokers.mt5.client import MT5Client
-
-            test_client = self.mt5_client or MT5Client(self.settings)
+            test_client: Any = self.mt5_client or runtime_ops.create_broker_client(self.settings)
             if await test_client.connect():
                 logger.info("  [OK] MetaTrader5 connection validated")
                 xti_cfg = self.settings.get("trading", {}).get("edge_strategy", {}).get("xti_pairs_readiness", {})
@@ -900,9 +798,12 @@ class StartupChecker:
             from monika.application.analysis.tools.registry import default_tool_registry
             from monika.application.analysis.tools.tool_executor import ToolExecutor
             from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
-            from monika.infrastructure.database.db import AsyncSessionLocal
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
-            async with AsyncSessionLocal() as session:
+            runtime_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)
+            async with runtime_store.open_direct_tx() as raw_session:
+                session: Any = raw_session
                 executor = ToolExecutor(session)
 
             # Trigger full handler registration (decorators + module-level ToolDefinition lists)
@@ -952,22 +853,15 @@ class StartupChecker:
             else:
                 logger.info(f"  [OK] All {len(ALL_TOOLS)} tool schemas resolve to a handler")
 
-            try:
-                from monika.infrastructure.database.models import OrderBlock
-
+            ob_ok, ob_err = runtime_store.verify_order_block_model_available()
+            if ob_ok:
                 logger.info("  [OK] OrderBlock model importable")
-            except ImportError as e:
-                logger.error(f"  [FAIL] OrderBlock import: {e}")
+            else:
+                logger.error(f"  [FAIL] OrderBlock import: {ob_err}")
                 ok = False
 
             try:
-                from sqlalchemy import text
-
-                from monika.infrastructure.database.db import engine, get_engine
-
-                eng = self.db_engine or engine or get_engine()
-                async with eng.connect() as conn:
-                    await conn.execute(text("SELECT 1 FROM dxy_data LIMIT 1"))
+                await runtime_store.probe_dxy_data_table(engine_override=self.db_engine)
                 logger.info("  [OK] DXYData table accessible")
             except Exception as e:
                 logger.warning(f"  [WARN] DXYData check: {e} (may be empty)")
@@ -1016,12 +910,13 @@ class StartupChecker:
             "deep_research",
         ]
         task_roles_cfg = self.settings.get("llm", {}).get("task_roles", {})
+        from monika.application.bootstrap import resolve_port
         from monika.core.config.role_profiles import ROLE_CAPABILITY_PROFILES
-        from monika.infrastructure.providers.llm_factory import LLMFactory
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         tool_bearing_roles = {r for r, prof in ROLE_CAPABILITY_PROFILES.items() if prof.allowed_tool_categories}
 
-        resolver = LLMFactory(self.settings)
+        runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
         for role in critical_roles:
             role_cfg = task_roles_cfg.get(role, {})
             slots = ["primary"] + [f"fallback_{i}" for i in range(1, 9)]
@@ -1038,7 +933,12 @@ class StartupChecker:
                     ok = False
                     continue
                 if role in tool_bearing_roles:
-                    provider = resolver._resolve_provider(model_name, role_cfg, slot)
+                    provider = runtime_ops.resolve_model_provider(
+                        settings=self.settings,
+                        model_name=model_name,
+                        role_cfg=role_cfg,
+                        slot=slot,
+                    )
                     cat_entry = catalog.get(model_name) or catalog.get(clean_name) or {}
                     explicit_tools = cat_entry.get("supports_tool_calling") if isinstance(cat_entry, dict) else None
                     if explicit_tools is False:
@@ -1070,17 +970,23 @@ class StartupChecker:
 
     def _check_token_headroom(self, strict: Optional[bool] = None) -> Tuple[bool, List[str]]:
         """Verify max_tokens >= thinking_budget + min_output_reserve invariant across task_roles."""
-        from monika.infrastructure.providers.capabilities import validate_role_token_headroom
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
-        report = validate_role_token_headroom(self.settings)
+        report = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).validate_role_token_headroom(self.settings)
         ok = bool(report.get("ok", True))
         warnings: List[str] = []
 
-        for err in report.get("errors", []):
+        raw_errors = report.get("errors", [])
+        errors_list = list(raw_errors) if isinstance(raw_errors, (list, tuple)) else []
+        for err in errors_list:
             logger.error(f"[STARTUP CHECK FAIL] {err}")
             ok = False
 
-        conflicts = report.get("conflicts", [])
+        raw_conflicts = report.get("conflicts", [])
+        conflicts = (
+            [c for c in raw_conflicts if isinstance(c, dict)] if isinstance(raw_conflicts, (list, tuple)) else []
+        )
         llm_cfg = self.settings.get("llm", {}) if isinstance(self.settings, dict) else {}
         strict_flag = (
             strict
@@ -1091,7 +997,7 @@ class StartupChecker:
         )
         if conflicts:
             sample = ", ".join(
-                f"{c['role']}[{c['slot']}] (max_tokens={c['max_tokens']} < thinking={c['thinking_budget']}+{c['min_output_reserve']})"
+                f"{c.get('role')}[{c.get('slot')}] (max_tokens={c.get('max_tokens')} < thinking={c.get('thinking_budget')}+{c.get('min_output_reserve')})"
                 for c in conflicts[:5]
             )
             msg = (

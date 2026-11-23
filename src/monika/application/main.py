@@ -90,7 +90,23 @@ from monika.application.agent.task_registry import (
 )
 from monika.core.config.settings import load_all_config, load_settings
 from monika.core.telemetry.activity_logger import ActivityLogger
-from monika.infrastructure.database.db import close_db, init_db
+
+
+async def init_db() -> None:
+    """Initialize database schema via PersistencePort."""
+    from monika.application.bootstrap import resolve_port
+    from monika.domain.ports.persistence_port import PersistencePort
+
+    await resolve_port("persistence_port", PersistencePort).maintenance.initialize()
+
+
+async def close_db() -> None:
+    """Close database engine pools via PersistencePort."""
+    from monika.application.bootstrap import resolve_port
+    from monika.domain.ports.persistence_port import PersistencePort
+
+    await resolve_port("persistence_port", PersistencePort).maintenance.close()
+
 
 # ---------------------------------------------------------------------------
 # Modular orchestrator components

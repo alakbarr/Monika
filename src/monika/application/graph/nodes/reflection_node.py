@@ -1,13 +1,24 @@
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, AsyncContextManager, Dict, List, Optional
 
 from langchain_core.runnables.config import RunnableConfig
 
 import monika.core.primitives.clock as clock
 from monika.application.graph.state import TradingState
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.ReflectionNode")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
 
 
 async def reflection_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
@@ -47,20 +58,8 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
         "ETHUSD": ("ETH", "USD"),
     }
     try:
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import FundamentalBrief
-
         async with get_session() as session:
-            brief_row = (
-                await session.execute(
-                    select(FundamentalBrief)
-                    .where(FundamentalBrief.generated_at <= now_dt)
-                    .order_by(FundamentalBrief.generated_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            brief_row: Any = await _graph_store().get_latest_fundamental_brief(as_of=now_dt, tx=session)
 
         if brief_row and brief_row.structured_json:
             import json
@@ -236,22 +235,13 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
     # constraining trade concurrency to 1 trade under fail-safe posture.
     vix_value = None
     try:
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import VIXData
-
         now_dt = clock.now()
         eod_cutoff = clock.get_eod_cutoff(now_dt)
         async with get_session() as session:
-            vix_row = (
-                await session.execute(
-                    select(VIXData).where(VIXData.date <= eod_cutoff).order_by(VIXData.date.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
+            vix_close = await _graph_store().get_latest_vix_close(as_of=eod_cutoff, tx=session)
 
-        if vix_row and vix_row.close is not None:
-            vix_value = vix_row.close
+        if vix_close is not None:
+            vix_value = vix_close
         else:
             # VIX data tidak ada di DB — gunakan defensive default (25.0)
             vix_value = 25.0

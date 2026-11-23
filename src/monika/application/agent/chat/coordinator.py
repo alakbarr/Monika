@@ -11,11 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from monika.infrastructure.database.models import ActivityLog
 from datetime import datetime, timezone
-from typing import Any, List, Optional, Tuple, Union
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, AsyncContextManager, Optional, Union
 
 from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import (
@@ -23,9 +20,7 @@ from monika.application.analysis.tools.tools_definitions import (
     PROPOSE_ACTION,
     SAVE_MARKET_INTELLIGENCE,
 )
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.providers.llm_factory import get_client_for_task
-from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
+from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
 from monika.application.agent.chat.constants import (
     TELEGRAM_MAX_CHARS,
     _sanitize_chat_format,
@@ -38,6 +33,16 @@ from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
 from monika.application.agent.chat.streaming import StreamingMixin
 from monika.application.agent.chat.tiers import ExecutionTiersMixin
 from monika.application.agent.chat.history import HistoryMixin
+
+
+def get_session() -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via AgentChatStorePort."""
+    return _get_chat_store().open_tx()
+
+
+def get_client_for_task(task_role: str, settings: Optional[dict[str, Any]] = None) -> Any:
+    """Resolve an LLM task-role client via AgentChatRuntimePort."""
+    return _get_chat_runtime().get_client_for_task(task_role, settings=settings)
 
 
 class ChatAgent(
@@ -966,14 +971,12 @@ class ChatAgent(
                     display_text += f"\n\n[BERHASIL] *Auto-Executed (Session Approval Active for {action_sym.upper()})*:\n{auto_res}"
                     try:
                         async with get_session() as session:
-                            session.add(
-                                ActivityLog(
-                                    category="trading",
-                                    description=f"Telegram user {self.user_id} AUTO-EXECUTED (Session Approved): {pending.description} → {auto_res}",
-                                    actor="telegram_chat_agent",
-                                )
+                            await _get_chat_store().log_activity(
+                                tx=session,
+                                category="trading",
+                                description=f"Telegram user {self.user_id} AUTO-EXECUTED (Session Approved): {pending.description} → {auto_res}",
+                                actor="telegram_chat_agent",
                             )
-                            await session.commit()
                     except Exception as log_err:
                         logger.debug(f"[ChatAgent] Failed to log auto-execution to ActivityLog: {log_err}")
                 except Exception as exec_err:

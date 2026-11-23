@@ -13,12 +13,26 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, AsyncGenerator, Dict, List, Optional, Set, Tuple, Union
 
+from monika.domain.ports.agent_chat_runtime_port import AgentChatRuntimePort
+from monika.domain.ports.agent_chat_store_port import AgentChatStorePort
+
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
     from monika.application.agent.chat_tool_router import ChatToolRouter
     from monika.application.agent.chat.pending_actions import PendingAction
 
 logger = logging.getLogger("TradingAgent.ChatAgent")
+
+
+def _get_chat_store() -> AgentChatStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("agent_chat_store", AgentChatStorePort)
+
+
+def _get_chat_runtime() -> AgentChatRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("agent_chat_runtime_port", AgentChatRuntimePort)
 
 
 class _ChatAgentMixinBase:
@@ -111,7 +125,7 @@ class _ChatAgentMixinBase:
         def _format_user_message_payload(self, user_msg: str, image_bytes: Optional[bytes] = None) -> Any: ...
         async def _build_system_prompt(
             self,
-            session: AsyncSession,
+            session: Any,
             *,
             domain_profile: str = "trading",
             task_role: Optional[str] = None,
@@ -179,7 +193,7 @@ class _ChatAgentMixinBase:
             *,
             domain_profile: str = "trading",
             task_role: Optional[str] = None,
-            session: Optional[AsyncSession] = None,
+            session: Optional[Any] = None,
         ) -> dict: ...
         async def _run_tier_lite(
             self,
@@ -191,7 +205,7 @@ class _ChatAgentMixinBase:
             *,
             domain_profile: str = "trading",
             task_role: Optional[str] = None,
-            session: Optional[AsyncSession] = None,
+            session: Optional[Any] = None,
         ) -> dict: ...
         async def _run_tier_medium(
             self,
@@ -203,7 +217,7 @@ class _ChatAgentMixinBase:
             *,
             domain_profile: str = "trading",
             task_role: Optional[str] = None,
-            session: Optional[AsyncSession] = None,
+            session: Optional[Any] = None,
         ) -> dict: ...
         async def _run_tier_deep(
             self,
@@ -215,7 +229,7 @@ class _ChatAgentMixinBase:
             *,
             domain_profile: str = "trading",
             task_role: Optional[str] = None,
-            session: Optional[AsyncSession] = None,
+            session: Optional[Any] = None,
         ) -> dict: ...
         def _run_tier_lite_stream(
             self,
@@ -272,6 +286,6 @@ class _ChatAgentMixinBase:
             self, session_id: Optional[str] = None, reason: str = "Turn aborted before completion"
         ) -> None: ...
         async def _save_message(
-            self, session: AsyncSession, role: str, message: str, session_id: Optional[str] = None
+            self, session: Any, role: str, message: str, session_id: Optional[str] = None
         ) -> None: ...
-        async def _load_history(self, session: AsyncSession, session_id: Optional[str] = None) -> list[dict]: ...
+        async def _load_history(self, session: Any, session_id: Optional[str] = None) -> list[dict]: ...

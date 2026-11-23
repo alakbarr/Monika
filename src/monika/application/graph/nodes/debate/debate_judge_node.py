@@ -5,7 +5,7 @@
 import asyncio
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
 
 from langchain_core.runnables.config import RunnableConfig
 
@@ -17,11 +17,30 @@ from monika.application.graph.nodes.debate.helpers import (
     sync_facade_patches,
 )
 from monika.application.graph.state import TradingState
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import AssetAnalysis
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Debate.DebateJudgeNode")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
+
+
+def get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
 
 
 async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
@@ -155,7 +174,8 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                     ) + f" [DESK CAUTION (Risk halved): {caution_reasons}]"
 
                 async with get_session() as session:
-                    ana = await session.get(AssetAnalysis, analysis_id)
+                    store = _graph_store()
+                    ana: Any = await store.get_asset_analysis(analysis_id, tx=session)
                     if ana:
                         ana.debate_bull_thesis = json.dumps(verified_bull_claim) if verified_bull_claim else None
                         ana.debate_bear_dissent = json.dumps(bear_dissent) if bear_dissent else None
@@ -210,10 +230,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 r["risk_multiplier"] = new_rm
 
                         try:
-                            from monika.infrastructure.database.event_store import TradingEventStore
-
-                            await TradingEventStore.emit(
-                                session=session,
+                            await store.emit_trading_event(
                                 event_type="analysis.debate.verdict",
                                 payload={
                                     "symbol": sym,
@@ -223,6 +240,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 },
                                 correlation_id=state.get("cycle_id", f"debate_{analysis_id}"),
                                 actor="debate_judge",
+                                tx=session,
                             )
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
@@ -356,10 +374,8 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 verdict["confluence_score"] = hydrated_conf
 
                         try:
-                            from monika.infrastructure.database.models import DebateTranscript
-
                             c_id = str(state.get("cycle_id") or f"cycle_{analysis_id}")
-                            transcript_rec = DebateTranscript(
+                            await store.add_debate_transcript(
                                 cycle_id=c_id,
                                 symbol=sym,
                                 timeframe=str(getattr(ana, "timeframe", "H1") or "H1"),
@@ -375,12 +391,13 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                     "bull_rebuttal": bull_rebuttal,
                                     "was_modified": getattr(ana, "was_debate_modified", False),
                                 },
+                                tx=session,
+                                flush=False,
                             )
-                            session.add(transcript_rec)
                         except Exception as dt_err:
                             logger.debug(f"[{sym}] Non-fatal error persisting DebateTranscript: {dt_err}")
 
-                        await session.commit()
+                        await store.commit_tx(tx=session)
                         if final_dec in ("avoid", "wait"):
                             logger.warning(f"Investment Judge Rejected {sym} ({final_dec}): {verdict.get('reason')}")
                             judge_reason_full = str(verdict.get("reason", ""))
@@ -404,7 +421,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                             ana.decision = "wait"
                             if isinstance(r, dict):
                                 r["decision"] = "wait"
-                            await session.commit()
+                            await store.commit_tx(tx=session)
                             return sym, None, verdict
 
                         if final_dec in ("buy", "sell"):
@@ -571,7 +588,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                     if isinstance(r, dict) and not r.get("entry_price"):
                                         r["entry_price"] = float(entry_px)
 
-                            await session.commit()
+                            await store.commit_tx(tx=session)
 
                     return sym, (sym, r), verdict
             except Exception as e:

@@ -8,23 +8,17 @@ Trade action execution, order dispatcher, and database mutation execution.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Union
+from typing import Any, AsyncContextManager, Dict, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    Position,
-    RiskState,
-)
-from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
+from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
 from monika.application.agent.chat.pending_actions import PendingAction
+
+
+def get_session() -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via AgentChatStorePort."""
+    return _get_chat_store().open_tx()
 
 
 class ActionExecutionMixin(_ChatAgentMixinBase):
@@ -47,7 +41,6 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
 
             async with get_session() as session:
                 from monika.application.analysis.tools.tool_executor import ToolExecutor
-                from monika.infrastructure.database.models import AssetAnalysis, FundamentalBrief
 
                 executor = ToolExecutor(session, settings=self.settings)
                 self._instrument_executor(executor)
@@ -92,31 +85,25 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                     elif direction == "sell" and proposed_entry <= curr_price:
                         return f"[GAGAL] Sell Limit entry ({proposed_entry:.5f}) harus berada di atas harga pasar saat ini ({curr_price:.5f})."
 
-                brief = (
-                    await session.execute(
-                        select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                    )
-                ).scalar_one_or_none()
-
-                analysis = AssetAnalysis(
+                sl_val = params.get("stop_loss")
+                tp_val = params.get("take_profit")
+                analysis = await _get_chat_store().create_manual_order_analysis(
+                    tx=session,
                     symbol=symbol,
+                    direction=direction,
                     generated_at=datetime.now(timezone.utc),
-                    brief_id=brief.id if brief else None,
-                    decision=direction,
-                    confidence=params.get("confidence", 0.7),
-                    entry_zone=json.dumps(
+                    confidence=float(params.get("confidence", 0.7)),
+                    entry_zone_json=json.dumps(
                         {
                             "type": params.get("order_type", "market"),
                             "price": params.get("entry_price"),
                         }
                     ),
-                    stop_loss=params.get("stop_loss"),
-                    take_profit=params.get("take_profit"),
-                    rationale=params.get("rationale", "Proposed via Telegram chat (Structural Validation Passed)"),
-                    reevaluation_trigger=json.dumps({"type": "time", "detail": "Re-evaluate in 6h"}),
+                    stop_loss=float(sl_val) if sl_val is not None else None,
+                    take_profit=float(tp_val) if tp_val is not None else None,
+                    rationale=str(params.get("rationale", "Proposed via Telegram chat (Structural Validation Passed)")),
+                    reevaluation_trigger_json=json.dumps({"type": "time", "detail": "Re-evaluate in 6h"}),
                 )
-                session.add(analysis)
-                await session.flush()
 
                 result = await svc.execute_analysis(
                     session,
@@ -134,10 +121,7 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                     f"Ticket: {result.mt5_ticket}"
                 )
                 try:
-                    from monika.infrastructure.storage.journal_helper import record_trade_to_workspace
-
-                    j_res = await asyncio.to_thread(
-                        record_trade_to_workspace,
+                    j_res = await _get_chat_runtime().record_trade_to_workspace(
                         self.settings,
                         {
                             "symbol": result.symbol,
@@ -151,10 +135,10 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                             "status": "OPEN",
                         },
                     )
-                    if j_res.get("obsidian_path"):
-                        msg += f"\n Obsidian: `{j_res['obsidian_path']}`"
-                    if j_res.get("excel_path"):
-                        msg += f"\n[LAPORAN] Spreadsheet: `{j_res['excel_path']}`"
+                    if j_res.obsidian_path:
+                        msg += f"\n Obsidian: `{j_res.obsidian_path}`"
+                    if j_res.excel_path:
+                        msg += f"\n[LAPORAN] Spreadsheet: `{j_res.excel_path}`"
                 except Exception as je:
                     logger.debug(f"[WorkspaceJournal] auto-journal failed: {je}")
                 return msg
@@ -178,10 +162,7 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
             if result.get("success"):
                 msg = f"[OK] Position #{ticket} closed. Profit: {result.get('profit', 'N/A')}"
                 try:
-                    from monika.infrastructure.storage.journal_helper import record_trade_to_workspace
-
-                    j_res = await asyncio.to_thread(
-                        record_trade_to_workspace,
+                    j_res = await _get_chat_runtime().record_trade_to_workspace(
                         self.settings,
                         {
                             "symbol": params.get("symbol", "POSITION"),
@@ -193,10 +174,10 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                             "thesis": params.get("reason", "Manual close via Telegram"),
                         },
                     )
-                    if j_res.get("obsidian_path"):
-                        msg += f"\n Obsidian: `{j_res['obsidian_path']}`"
-                    if j_res.get("excel_path"):
-                        msg += f"\n[LAPORAN] Spreadsheet: `{j_res['excel_path']}`"
+                    if j_res.obsidian_path:
+                        msg += f"\n Obsidian: `{j_res.obsidian_path}`"
+                    if j_res.excel_path:
+                        msg += f"\n[LAPORAN] Spreadsheet: `{j_res.excel_path}`"
                 except Exception as je:
                     logger.debug(f"[WorkspaceJournal] auto-journal failed: {je}")
                 return msg
@@ -244,71 +225,43 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
         elif action.action_type == "close_paper_trade":
             import monika.core.primitives.clock as clock
             from monika.application.analytics.paper_tracker import PaperTracker
-            from monika.infrastructure.database.models import PaperTradeRecord, PriceOHLCV
 
             trade_id = params.get("trade_id") or params.get("ticket") or params.get("id")
             symbol = params.get("symbol")
+            parsed_trade_id: Optional[int] = None
+            if trade_id:
+                try:
+                    parsed_trade_id = int(trade_id)
+                except ValueError:
+                    logger.debug("Invalid paper trade_id=%r; ignoring numeric filter", trade_id)
             async with get_session() as session:
-                q = select(PaperTradeRecord).where(PaperTradeRecord.status == "open")
-                if trade_id:
-                    try:
-                        q = q.where(PaperTradeRecord.id == int(trade_id))
-                    except ValueError:
-                        import logging as _logging
-
-                        _logging.getLogger("monika.suppressed").debug("suppressed")
-                elif symbol:
-                    q = q.where(PaperTradeRecord.symbol == symbol.upper().replace("/", ""))
-                trade = (await session.execute(q)).scalars().first()
-                if not trade:
+                store = _get_chat_store()
+                closed = await store.close_open_paper_trade(
+                    tx=session,
+                    trade_id=parsed_trade_id,
+                    symbol=None if trade_id else (str(symbol) if symbol else None),
+                    closed_at=clock.now(),
+                )
+                if closed is None:
                     return f"[ERROR] Open paper trade not found for id={trade_id} / symbol={symbol}."
 
-                last_bar = (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == trade.symbol)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                exit_p = last_bar.close if last_bar else trade.entry_price
-
-                pnl_pct = 0.0
-                if trade.entry_price and exit_p:
-                    if trade.direction == "buy":
-                        pnl_pct = ((exit_p - trade.entry_price) / trade.entry_price) * 100.0
-                    else:
-                        pnl_pct = ((trade.entry_price - exit_p) / trade.entry_price) * 100.0
-
-                closed_at = clock.now()
-                trade.status = "closed"
-                trade.exit_price = exit_p
-                trade.exit_reason = "manual_chat_close"
-                trade.closed_at = closed_at
-                trade.pnl_pct = round(pnl_pct, 4)
-                if trade.opened_at:
-                    trade.holding_hours = round((closed_at - trade.opened_at).total_seconds() / 3600.0, 2)
-
                 tracker = PaperTracker(self.settings)
-                await tracker._close_linked_position(session, trade)
-                await session.commit()
-                msg = f"[OK] Paper trade #{trade.id} ({trade.symbol}) closed manually @ {exit_p:.5f}. Realized PnL: {pnl_pct:+.2f}%"
+                await tracker._close_linked_position(session, closed.record)
+                await store.commit_tx(tx=session)
+                msg = f"[OK] Paper trade #{closed.trade_id} ({closed.symbol}) closed manually @ {closed.exit_price:.5f}. Realized PnL: {closed.pnl_pct:+.2f}%"
                 try:
-                    from monika.infrastructure.storage.journal_helper import record_trade_to_workspace
-
-                    await asyncio.to_thread(
-                        record_trade_to_workspace,
+                    await _get_chat_runtime().record_trade_to_workspace(
                         self.settings,
                         {
-                            "symbol": trade.symbol,
-                            "action": f"CLOSE_{trade.direction.upper()}",
-                            "ticket": f"PAPER-{trade.id}",
-                            "volume": getattr(trade, "lots", 0.01),
-                            "entry_price": trade.entry_price,
-                            "price": exit_p,
-                            "pnl_pct": pnl_pct,
+                            "symbol": closed.symbol,
+                            "action": f"CLOSE_{closed.direction.upper()}",
+                            "ticket": f"PAPER-{closed.trade_id}",
+                            "volume": closed.lots,
+                            "entry_price": closed.entry_price,
+                            "price": closed.exit_price,
+                            "pnl_pct": closed.pnl_pct,
                             "status": "CLOSED",
-                            "thesis": f"Paper trade closed manually. Realized PnL: {pnl_pct:+.2f}%",
+                            "thesis": f"Paper trade closed manually. Realized PnL: {closed.pnl_pct:+.2f}%",
                         },
                     )
                 except Exception as je:
@@ -316,36 +269,29 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                 return msg
 
         elif action.action_type == "modify_paper_sl_tp":
-            from monika.infrastructure.database.models import PaperTradeRecord
-
             trade_id = params.get("trade_id") or params.get("id")
             symbol = params.get("symbol")
             sl = params.get("sl")
             tp = params.get("tp")
+            parsed_trade_id = None
+            if trade_id:
+                try:
+                    parsed_trade_id = int(trade_id)
+                except ValueError:
+                    logger.debug("Invalid paper trade_id=%r; ignoring numeric filter", trade_id)
             async with get_session() as session:
-                q = select(PaperTradeRecord).where(PaperTradeRecord.status == "open")
-                if trade_id:
-                    try:
-                        q = q.where(PaperTradeRecord.id == int(trade_id))
-                    except ValueError:
-                        import logging as _logging
-
-                        _logging.getLogger("monika.suppressed").debug("suppressed")
-                elif symbol:
-                    q = q.where(PaperTradeRecord.symbol == symbol.upper().replace("/", ""))
-                trade = (await session.execute(q)).scalars().first()
-                if not trade:
-                    return f"[ERROR] Open paper trade not found."
-                if sl is not None:
-                    trade.stop_loss = float(sl)
-                if tp is not None:
-                    trade.take_profit = float(tp)
-                await session.commit()
-                return f"[OK] Paper trade #{trade.id} ({trade.symbol}) modified: SL={trade.stop_loss}, TP={trade.take_profit}"
+                modified = await _get_chat_store().modify_open_paper_trade_sl_tp(
+                    tx=session,
+                    trade_id=parsed_trade_id,
+                    symbol=None if trade_id else (str(symbol) if symbol else None),
+                    stop_loss=float(sl) if sl is not None else None,
+                    take_profit=float(tp) if tp is not None else None,
+                )
+                if modified is None:
+                    return "[ERROR] Open paper trade not found."
+                return f"[OK] Paper trade #{modified.trade_id} ({modified.symbol}) modified: SL={modified.stop_loss}, TP={modified.take_profit}"
 
         elif action.action_type == "cancel_trigger":
-            from monika.infrastructure.database.models import TradeTrigger
-
             trigger_id = params.get("trigger_id") or params.get("id")
             if not trigger_id:
                 return "[ERROR] Trigger ID required."
@@ -354,14 +300,10 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
             except ValueError:
                 return f"[ERROR] Invalid trigger ID format: {trigger_id}"
             async with get_session() as session:
-                trigger = (
-                    await session.execute(select(TradeTrigger).where(TradeTrigger.id == trig_id_int))
-                ).scalar_one_or_none()
-                if not trigger:
+                cancelled_id = await _get_chat_store().cancel_trade_trigger(tx=session, trigger_id=trig_id_int)
+                if cancelled_id is None:
                     return f"[ERROR] Trigger #{trigger_id} not found."
-                trigger.status = "cancelled"
-                await session.commit()
-                return f"[OK] Trigger #{trigger.id} cancelled."
+                return f"[OK] Trigger #{cancelled_id} cancelled."
 
         elif action.action_type == "pause_trading":
             from monika.application.bootstrap import resolve_shared_risk_gate
@@ -464,21 +406,16 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                 return f"[ERROR] Failed to set trailing stop: {res.get('error') or res.get('message')}"
 
         elif action.action_type == "update_config":
-            from monika.infrastructure.database.models import SystemConfig
-
             key = params.get("key") or params.get("parameter")
             value = params.get("value")
             if not key or value is None:
                 return "[ERROR] Parameter 'key' and 'value' required for update_config."
             async with get_session() as session:
-                cfg = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == str(key)))
-                ).scalar_one_or_none()
-                if cfg:
-                    cfg.value = str(value)
-                else:
-                    session.add(SystemConfig(key=str(key), value=str(value)))
-                await session.commit()
+                await _get_chat_store().upsert_system_config_value(
+                    tx=session,
+                    key=str(key),
+                    value=str(value),
+                )
                 try:
                     from monika.application.bootstrap import resolve_shared_risk_gate
 
@@ -492,37 +429,19 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                 return f"[OK] Configuration '{key}' updated to '{value}'."
 
         elif action.action_type == "update_user_preference":
-            from monika.infrastructure.database.models import UserPreference
-
             user_id = str(self.user_id)
             cat = str(params.get("category") or "general")
             key = str(params.get("key") or "preference")
             val = params.get("value")
             val_json = json.dumps(val) if not isinstance(val, str) else val
             async with get_session() as session:
-                pref = (
-                    await session.execute(
-                        select(UserPreference).where(
-                            UserPreference.user_id == user_id,
-                            UserPreference.category == cat,
-                            UserPreference.key == key,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if pref:
-                    pref.value_json = val_json
-                    pref.is_active = True
-                else:
-                    session.add(
-                        UserPreference(
-                            user_id=user_id,
-                            category=cat,
-                            key=key,
-                            value_json=val_json,
-                            is_active=True,
-                        )
-                    )
-                await session.commit()
+                await _get_chat_store().upsert_user_preference(
+                    tx=session,
+                    user_id=user_id,
+                    category=cat,
+                    key=key,
+                    value_json=val_json,
+                )
                 return f"[OK] User preference updated: [{cat}] {key} = {val_json}"
 
         elif action.action_type == "db_mutation":
@@ -606,8 +525,6 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                 return f"[PLAN MODE EXITED]\n{res}"
 
         elif action.action_type == "partial_close_and_breakeven":
-            from monika.infrastructure.database.models import Position
-
             raw_ticket = params.get("ticket")
             if raw_ticket is None:
                 return "[ERROR] Ticket number missing for partial_close_and_breakeven."
@@ -626,13 +543,11 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
             if not close_res.get("success"):
                 return f"[ERROR] Partial close failed: {close_res.get('error')}"
 
-            entry_price = None
             async with get_session() as session:
-                pos = (
-                    await session.execute(select(Position).where(Position.mt5_ticket == ticket))
-                ).scalar_one_or_none()
-                if pos:
-                    entry_price = getattr(pos, "entry_price", None) or getattr(pos, "price_open", None)
+                entry_price = await _get_chat_store().get_position_entry_price_by_ticket(
+                    tx=session,
+                    broker_ticket=ticket,
+                )
             if entry_price is None and hasattr(svc, "mt5") and svc.mt5:
                 mt5_positions = await svc.mt5.get_open_positions()
                 for p in mt5_positions:
@@ -655,14 +570,8 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
         if not getattr(self, "is_admin", False):
             return "[GAGAL] Eksekusi ditolak: Hanya Admin yang dapat memodifikasi database."
 
-        from datetime import date
-
-        from sqlalchemy import BigInteger, Integer
-        from sqlalchemy import inspect as sqla_inspect
-
         from monika.application.analysis.tools.handlers.db_tools import get_table_model_map
         from monika.application.analysis.tools.tool_guardrails import DATABASE_IMMUTABLE_TABLES
-        from monika.infrastructure.database.models import ActivityLog
 
         table_name = str(params.get("table_name", "")).strip().lower()
         operation = str(params.get("operation", "")).strip().lower()
@@ -677,117 +586,16 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
             return f"[GAGAL] Tabel '{table_name}' tidak ditemukan dalam skema database."
 
         model_cls = table_map[table_name]
+        payload = data if isinstance(data, dict) else {}
 
         async with get_session() as session:
-            try:
-                # 1. Update operation
-                if operation == "update":
-                    if not target_id:
-                        return "[GAGAL] Target ID wajib diisi untuk operasi UPDATE."
-
-                    pk_cols = list(sqla_inspect(model_cls).primary_key)
-                    if pk_cols and isinstance(pk_cols[0].type, (Integer, BigInteger)):
-                        try:
-                            target_id = int(target_id)
-                        except ValueError, TypeError:
-                            import logging as _logging
-
-                            _logging.getLogger("monika.suppressed").debug("suppressed")
-
-                    row = await session.get(model_cls, target_id)
-                    if not row:
-                        return f"[GAGAL] Rekaman ID #{target_id} tidak ditemukan di tabel '{table_name}'."
-
-                    pre_state = {}
-                    updated_fields = {}
-                    for k, v in data.items():
-                        if hasattr(model_cls, k):
-                            pre_state[k] = getattr(row, k, None)
-                            setattr(row, k, v)
-                            updated_fields[k] = v
-
-                    await session.commit()
-
-                    session.add(
-                        ActivityLog(
-                            category="database",
-                            description=f"Telegram Admin {self.user_id} UPDATED {table_name} #{target_id}: {pre_state} -> {updated_fields}",
-                            actor="telegram_admin",
-                        )
-                    )
-                    await session.commit()
-                    return (
-                        f"[OK] Berhasil mengupdate tabel *{table_name}* (ID: #{target_id})!\n"
-                        f"• Perubahan: `{json.dumps(updated_fields)}`"
-                    )
-
-                # 2. Insert operation
-                elif operation == "insert":
-                    if not isinstance(data, dict) or not data:
-                        return "[GAGAL] Data dictionary wajib diisi untuk operasi INSERT."
-
-                    valid_fields = {k: v for k, v in data.items() if hasattr(model_cls, k)}
-                    new_row = model_cls(**valid_fields)
-                    session.add(new_row)
-                    await session.commit()
-                    await session.refresh(new_row)
-
-                    new_id = getattr(new_row, "id", None) or getattr(new_row, "key", "OK")
-                    session.add(
-                        ActivityLog(
-                            category="database",
-                            description=f"Telegram Admin {self.user_id} INSERTED into {table_name} (ID: #{new_id}): {valid_fields}",
-                            actor="telegram_admin",
-                        )
-                    )
-                    await session.commit()
-                    return (
-                        f"[OK] Berhasil menambahkan rekaman baru ke tabel *{table_name}* (ID: #{new_id})!\n"
-                        f"• Data: `{json.dumps(valid_fields)}`"
-                    )
-
-                # 3. Delete operation
-                elif operation == "delete":
-                    if not target_id:
-                        return "[GAGAL] Target ID wajib diisi untuk operasi DELETE."
-
-                    pk_cols = list(sqla_inspect(model_cls).primary_key)
-                    if pk_cols and isinstance(pk_cols[0].type, (Integer, BigInteger)):
-                        try:
-                            target_id = int(target_id)
-                        except ValueError, TypeError:
-                            import logging as _logging
-
-                            _logging.getLogger("monika.suppressed").debug("suppressed")
-
-                    row = await session.get(model_cls, target_id)
-                    if not row:
-                        return f"[GAGAL] Rekaman ID #{target_id} tidak ditemukan di tabel '{table_name}'."
-
-                    pre_state = {}
-                    for col in sqla_inspect(model_cls).columns:
-                        val = getattr(row, col.name, None)
-                        if isinstance(val, (datetime, date)):
-                            val = val.isoformat()
-                        pre_state[col.name] = val
-
-                    await session.delete(row)
-                    await session.commit()
-
-                    session.add(
-                        ActivityLog(
-                            category="database",
-                            description=f"Telegram Admin {self.user_id} DELETED from {table_name} #{target_id}: {pre_state}",
-                            actor="telegram_admin",
-                        )
-                    )
-                    await session.commit()
-                    return f" Berhasil menghapus rekaman #{target_id} dari tabel *{table_name}*."
-
-                else:
-                    return f"[GAGAL] Operasi database '{operation}' tidak didukung. Pilihan: insert, update, delete."
-
-            except Exception as e:
-                await session.rollback()
-                logger.error(f"[ChatAgent] Database mutation failed: {e}", exc_info=True)
-                return f"[GAGAL] Gagal memodifikasi database: {str(e)}"
+            outcome = await _get_chat_store().execute_admin_table_mutation(
+                tx=session,
+                table_name=table_name,
+                operation=operation,
+                target_id=target_id,
+                data=payload,
+                admin_user_id=str(self.user_id),
+                model_cls=model_cls,
+            )
+            return outcome.message

@@ -1,14 +1,31 @@
 import inspect
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, AsyncContextManager, Dict, Optional
 
 from langchain_core.runnables.config import RunnableConfig
 
 import monika.core.primitives.clock as clock
 from monika.application.graph.state import TradingState
-from monika.infrastructure.database.db import get_session
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.PerAssetNode")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
 
 
 async def per_asset_analysis_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
@@ -66,15 +83,9 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
     symbols_override = weekend_symbols_override or scheduler.asset_universe
 
     if auto_execute and is_outside_active_hours and is_weekday:
-        from sqlalchemy import func, select
-
-        from monika.infrastructure.database.db import get_session as _gs_pos
-        from monika.infrastructure.database.models import Position
-
-        async with _gs_pos() as session:
-            open_count = (
-                await session.execute(select(func.count(Position.id)).where(Position.status == "open"))
-            ).scalar_one_or_none() or 0
+        store = _graph_store()
+        async with get_session() as session:
+            open_count = await store.count_open_positions(tx=session)
 
         # Check Asian session assets (Tokyo 00:00 - 09:00 UTC) and 24/7 crypto
         ASIA_SESSION_SYMBOLS = {"USDJPY", "AUDUSD", "NZDUSD", "AUDJPY", "BTCUSD", "ETHUSD"}
@@ -88,17 +99,8 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
         if asian_crypto_eligible:
             open_symbols = []
             if open_count > 0:
-                async with _gs_pos() as session:
-                    open_symbols = list(
-                        set(
-                            [
-                                p.symbol
-                                for p in (await session.execute(select(Position).where(Position.status == "open")))
-                                .scalars()
-                                .all()
-                            ]
-                        )
-                    )
+                async with get_session() as session:
+                    open_symbols = list({p.symbol for p in await store.list_open_positions(tx=session)})
             symbols_override = list(set(asian_crypto_eligible + open_symbols))
             logger.info(
                 f"[PerAsset] Active hours gate: Asian/Crypto session assets eligible ({symbols_override}). Proceeding with analysis."
@@ -117,17 +119,8 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
             logger.info(
                 f"[PerAsset] Outside active hours but {open_count} open positions. Running limited analysis for position management only."
             )
-            async with _gs_pos() as session:
-                open_symbols = list(
-                    set(
-                        [
-                            p.symbol
-                            for p in (await session.execute(select(Position).where(Position.status == "open")))
-                            .scalars()
-                            .all()
-                        ]
-                    )
-                )
+            async with get_session() as session:
+                open_symbols = list({p.symbol for p in await store.list_open_positions(tx=session)})
             symbols_override = [s for s in symbols_override if s in open_symbols]
 
     symbols_to_analyze_fresh = [s for s in symbols_override if s not in stale_assets]
@@ -146,8 +139,6 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
         if suspended_symbols:
             logger.warning(f"Skipping suspended symbols in Stage 2: {suspended_symbols}")
 
-    from monika.infrastructure.database.db import get_session as _gs
-
     per_symbol_contexts = state.get("ssvp_per_symbol_contexts", {})
     ssvp_context = state.get("ssvp_reconciliation_context", "")
     if ssvp_context or per_symbol_contexts:
@@ -164,7 +155,7 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
             skip_cooldown = is_ad_hoc or is_forced
 
             raw_res = run_all_fn(
-                session_factory=_gs,
+                session_factory=get_session,
                 symbols=symbols_to_analyze,
                 extra_context=f"Market Regime: {state.get('market_regime', 'normal')}",
                 per_symbol_contexts=per_symbol_contexts,
@@ -254,9 +245,7 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
         ]
         if unexpected_errors and len(unexpected_errors) >= 2:
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                await AgentNotifier().send_warning(
+                await _graph_runtime().send_warning(
                     f"[PERINGATAN] <b>Analysis Errors</b>\n"
                     f"{len(unexpected_errors)} symbols had unexpected errors:\n"
                     + "\n".join(
@@ -274,22 +263,10 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
         try:
             import json as _j
 
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.db import get_session as _gs2
-            from monika.infrastructure.database.models import SystemConfig
-
-            async with _gs2() as cfg_session:
+            async with get_session() as cfg_session:
                 failed_key = "last_cycle_failed_analyses"
                 failed_data = _j.dumps({"cycle_at": clock.now().isoformat(), "failed": error_symbols})
-                cfg = (
-                    await cfg_session.execute(select(SystemConfig).where(SystemConfig.key == failed_key))
-                ).scalar_one_or_none()
-                if cfg:
-                    cfg.value = failed_data
-                else:
-                    cfg_session.add(SystemConfig(key=failed_key, value=failed_data))
-                await cfg_session.commit()
+                await _graph_store().upsert_system_config(failed_key, failed_data, tx=cfg_session, commit=True)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -330,9 +307,7 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
         elapsed_s = float(state.get("summary", {}).get("elapsed_total_s") or 3600.0)
         cycle_start = clock.now() - timedelta(seconds=elapsed_s)
 
-        from monika.infrastructure.database.db import get_session as _gs_snap
-
-        async with _gs_snap() as snap_session:
+        async with get_session() as snap_session:
             split_warning = await detect_context_version_split(snap_session, cycle_start)
 
         if split_warning:
@@ -343,9 +318,7 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
             # Add warning to all actionable trades from this cycle
             if actionable:
                 try:
-                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                    await AgentNotifier().send_warning(
+                    await _graph_runtime().send_warning(
                         f"[PERINGATAN] <b>Context Version Split</b>\n{split_warning}\n"
                         f"Actionable trades this cycle: {[sym for sym, _ in actionable]}\n"
                         f"Recommend manual review before execution."

@@ -18,7 +18,9 @@ from monika.application.agent.chat.constants import (
     _sanitize_telegram_format_impl,
 )
 from monika.application.agent.chat.pending_actions import PendingAction
-from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
+from typing import Any, AsyncContextManager, Optional
+
+from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
 from monika.application.agent.chat.action_state import ActionStateMixin
 from monika.application.agent.chat.action_execution import ActionExecutionMixin
 from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
@@ -27,8 +29,16 @@ from monika.application.agent.chat.tiers import ExecutionTiersMixin
 from monika.application.agent.chat.history import HistoryMixin
 from monika.application.agent.chat.coordinator import ChatAgent
 
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+
+def get_session() -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via AgentChatStorePort."""
+    return _get_chat_store().open_tx()
+
+
+def get_client_for_task(task_role: str, settings: Optional[dict[str, Any]] = None) -> Any:
+    """Resolve an LLM task-role client via AgentChatRuntimePort."""
+    return _get_chat_runtime().get_client_for_task(task_role, settings=settings)
+
 
 __all__ = [
     "ActionExecutionMixin",

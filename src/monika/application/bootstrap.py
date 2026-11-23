@@ -798,6 +798,18 @@ def register_canonical_ports_in_container(container: Any) -> None:
         SqlAlchemyPersistenceAdapter,
         SqlAlchemyUnitOfWorkFactory,
     )
+    from monika.infrastructure.adapters.agent_chat_runtime_adapter import (
+        InfrastructureAgentChatRuntimeAdapter,
+    )
+    from monika.infrastructure.adapters.agent_runtime_ops_adapter import (
+        InfrastructureAgentRuntimeOpsAdapter,
+    )
+    from monika.infrastructure.adapters.diagnostics_runtime_adapter import (
+        InfrastructureDiagnosticsRuntimeAdapter,
+    )
+    from monika.infrastructure.adapters.graph_runtime_adapter import (
+        InfrastructureGraphRuntimeAdapter,
+    )
     from monika.infrastructure.adapters.scheduler_ingestion_adapter import (
         InfrastructureSchedulerIngestionAdapter,
     )
@@ -813,14 +825,26 @@ def register_canonical_ports_in_container(container: Any) -> None:
     from monika.infrastructure.adapters.tool_trade_intel_runtime_adapter import (
         InfrastructureToolTradeIntelRuntimeAdapter,
     )
+    from monika.infrastructure.database.repositories.agent_chat_repository import (
+        SqlAlchemyAgentChatRepository,
+    )
+    from monika.infrastructure.database.repositories.agent_runtime_repository import (
+        SqlAlchemyAgentRuntimeRepository,
+    )
     from monika.infrastructure.database.repositories.analytics_query_repository import (
         SqlAlchemyAnalyticsQueryRepository,
+    )
+    from monika.infrastructure.database.repositories.calibration_validation_repository import (
+        SqlAlchemyCalibrationValidationRepository,
     )
     from monika.infrastructure.database.repositories.execution_order_store_repository import (
         SqlAlchemyExecutionOrderStoreRepository,
     )
     from monika.infrastructure.database.repositories.execution_sync_store_repository import (
         SqlAlchemyExecutionSyncStoreRepository,
+    )
+    from monika.infrastructure.database.repositories.graph_repository import (
+        SqlAlchemyGraphRepository,
     )
     from monika.infrastructure.database.repositories.market_structure_repository import (
         SqlAlchemyMarketStructureRepository,
@@ -944,6 +968,14 @@ def register_canonical_ports_in_container(container: Any) -> None:
     container.register_factory("tool_market_runtime_port", lambda c: InfrastructureToolMarketRuntimeAdapter())
     container.register_factory("tool_trade_intel_store", lambda c: SqlAlchemyToolTradeIntelRepository())
     container.register_factory("tool_trade_intel_runtime_port", lambda c: InfrastructureToolTradeIntelRuntimeAdapter())
+    container.register_factory("calibration_validation_store", lambda c: SqlAlchemyCalibrationValidationRepository())
+    container.register_factory("diagnostics_runtime_port", lambda c: InfrastructureDiagnosticsRuntimeAdapter())
+    container.register_factory("agent_runtime_store", lambda c: SqlAlchemyAgentRuntimeRepository())
+    container.register_factory("agent_runtime_ops_port", lambda c: InfrastructureAgentRuntimeOpsAdapter())
+    container.register_factory("agent_chat_store", lambda c: SqlAlchemyAgentChatRepository())
+    container.register_factory("agent_chat_runtime_port", lambda c: InfrastructureAgentChatRuntimeAdapter())
+    container.register_factory("graph_store", lambda c: SqlAlchemyGraphRepository())
+    container.register_factory("graph_runtime_port", lambda c: InfrastructureGraphRuntimeAdapter())
 
 
 def resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT] = None) -> _PortT:

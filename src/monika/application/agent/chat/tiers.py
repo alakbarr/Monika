@@ -10,19 +10,23 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncGenerator, Dict, List, Optional
+from typing import Any, AsyncContextManager, AsyncGenerator, Dict, List, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.tools.tools_definitions import (
     OPERATOR_INTERACTIVE_TOOLS,
     PROPOSE_ACTION,
     SAVE_MARKET_INTELLIGENCE,
 )
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import UserMarketIntel
+from monika.domain.ports.runtime_ports import PromptCapacityTier
 
-from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
+from monika.application.agent.chat.base import _ChatAgentMixinBase, _get_chat_runtime, _get_chat_store, logger
+
+
+def get_session() -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via AgentChatStorePort."""
+    return _get_chat_store().open_tx()
+
 
 TIER_LITE_TOOL_NAMES: tuple[str, ...] = (
     "get_account_info",
@@ -156,9 +160,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             )
         raw_fb = list(fallback_tools or TIER_LITE_TOOLS)
         if model_name or provider_name:
-            from monika.infrastructure.llm.prompt_tiers import filter_tool_schemas_for_capacity
-
-            filtered = filter_tool_schemas_for_capacity(
+            filtered = _get_chat_runtime().filter_tool_schemas_for_capacity(
                 raw_fb,
                 model_name=model_name or "",
                 provider_name=provider_name or "",
@@ -181,7 +183,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         task_role: str,
         domain_profile: str = "trading",
         max_turns: int = 8,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Run a conversational tier turn on UnifiedAgentLoop (or temporary legacy mock bridge)."""
         has_unified = any(
@@ -263,7 +265,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
     ) -> dict:
         """
         SOTA 2026 Coordinator-Worker Dynamic Deep Research:
@@ -446,30 +448,19 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         # without polluting the chat turn with unprompted action confirmation buttons.
         if is_trading_research and self._is_macro_event_query(message):
             try:
-                from datetime import datetime, timedelta, timezone
-
-                from monika.infrastructure.database.models import UserMarketIntel
-
                 clean_title = message.strip().replace("\n", " ")[:120]
                 reply_raw = synth_response.get("reply", "")
                 summary_text = reply_raw[:600] if len(reply_raw) > 600 else reply_raw
                 async with get_session() as intel_session:
-                    intel_record = UserMarketIntel(
-                        telegram_user_id=str(self.user_id),
-                        intel_type="deep_research",
+                    intel_id = await _get_chat_store().save_deep_research_intel(
+                        tx=intel_session,
+                        user_id=str(self.user_id),
                         title=f"Macro Event Analysis: {clean_title}",
                         summary=summary_text,
                         full_content=reply_raw,
-                        affected_symbols="ALL",
-                        directive="scenario_watch",
-                        target_cycle="next_cycle_only",
                         expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
                     )
-                    intel_session.add(intel_record)
-                    await intel_session.commit()
-                    logger.info(
-                        f"[DeepResearch] Background auto-saved research to user_market_intel #{intel_record.id}"
-                    )
+                    logger.info(f"[DeepResearch] Background auto-saved research to user_market_intel #{intel_id}")
             except Exception as persist_err:
                 logger.debug(f"[DeepResearch] Background persistence error: {persist_err}")
 
@@ -498,11 +489,9 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
     ) -> dict:
         """Lite tier path using dynamic routed tools (<=16) and UnifiedAgentLoop."""
-        from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-
         client = self._client_lite
         resolved_role = task_role or "chat_telegram"
         selected_tools = self._select_tools_for_turn(
@@ -512,11 +501,10 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             client=client,
         )
         if domain_profile == "trading":
-            from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier, resolve_prompt_capacity_tier
-
+            runtime = _get_chat_runtime()
             lite_model = self._safe_client_str(client, "model_name", "model") or ""
             lite_prov = self._safe_client_str(client, "provider_name", "provider") or ""
-            lite_tier = resolve_prompt_capacity_tier(
+            lite_tier = runtime.resolve_prompt_capacity_tier(
                 model_name=lite_model,
                 provider_name=lite_prov,
                 settings=getattr(self, "settings", None),
@@ -525,7 +513,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             if lite_tier == PromptCapacityTier.COMPACT:
                 sys_prompt: Any = lean_sys
             else:
-                sys_prompt = CacheBreakpointManager.pad_system_prompt_to_threshold(
+                sys_prompt = runtime.pad_system_prompt_to_threshold(
                     lean_sys,
                     model_name=lite_model or None,
                     provider_name=lite_prov or None,
@@ -569,7 +557,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
     ) -> dict:
         """Medium tier path using dynamic routed tools (<=16) and UnifiedAgentLoop."""
         resolved_role = task_role or "chat_telegram_medium"
@@ -610,7 +598,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
-        session: Optional[AsyncSession] = None,
+        session: Optional[Any] = None,
     ) -> dict:
         """Deep tier path using dynamic routed tools (<=16), domain isolation, and UnifiedAgentLoop."""
         resolved_role = task_role or "chat_telegram_complex"

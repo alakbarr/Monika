@@ -1,14 +1,31 @@
 import asyncio
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, AsyncContextManager, Dict, Optional
 
 from langchain_core.runnables.config import RunnableConfig
 
 import monika.core.primitives.clock as clock
 from monika.application.graph.state import TradingState
-from monika.infrastructure.database.db import get_session
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.FundamentalNode")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
 
 
 def normalize_bias(raw: str) -> str:
@@ -140,9 +157,7 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
         logger.error(f"Fundamental Stage failed — skipping per-asset stage (failures: {consecutive_failures})")
         if consecutive_failures >= max_failures:
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                await AgentNotifier().send_critical(
+                await _graph_runtime().send_critical(
                     f"[KRITIS] <b>Stage 1 Consecutive Failures: {consecutive_failures}</b>\n"
                     f"Last error: {fund_result.get('error', 'unknown')[:200]}"
                 )
@@ -152,20 +167,18 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
         summary["per_asset"] = {"skipped": True, "reason": "fundamental_failed"}
 
         try:
-            from monika.infrastructure.database.cost_tracker import CostTracker
-
             cycle_id_val = state.get("cycle_id")
             s1_in = int(summary.get("fundamental", {}).get("input_tokens", 0) or 0)
             s1_out = int(summary.get("fundamental", {}).get("output_tokens", 0) or 0)
             async with get_session() as session:
-                cost_usd = await CostTracker.log_cycle_cost(
-                    session,
-                    s1_in,
-                    s1_out,
-                    0,
-                    0,
+                cost_usd = await _graph_store().log_cycle_cost(
+                    stage1_in=s1_in,
+                    stage1_out=s1_out,
+                    stage2_in=0,
+                    stage2_out=0,
                     settings=scheduler.settings,
                     cycle_id=cycle_id_val,
+                    tx=session,
                 )
                 summary["api_cost_usd"] = cost_usd
         except Exception as e:
@@ -198,30 +211,11 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
         try:
             import json
 
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import FundamentalBrief, Position
-
+            store = _graph_store()
             now_dt = clock.now()
             async with get_session() as session:
-                new_brief = (
-                    await session.execute(
-                        select(FundamentalBrief)
-                        .where(FundamentalBrief.generated_at <= now_dt)
-                        .order_by(FundamentalBrief.generated_at.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-
-                prev_brief = (
-                    await session.execute(
-                        select(FundamentalBrief)
-                        .where(FundamentalBrief.generated_at <= now_dt)
-                        .order_by(FundamentalBrief.generated_at.desc())
-                        .offset(1)
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                new_brief: Any = await store.get_latest_fundamental_brief(as_of=now_dt, offset=0, tx=session)
+                prev_brief: Any = await store.get_latest_fundamental_brief(as_of=now_dt, offset=1, tx=session)
 
                 if new_brief and prev_brief and new_brief.structured_json and prev_brief.structured_json:
                     new_bias = json.loads(new_brief.structured_json).get("currency_bias", {})
@@ -252,9 +246,7 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
                             "BTCUSD": ["BTC", "USD"],
                         }
 
-                        open_positions = (
-                            (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
-                        )
+                        open_positions = await store.list_open_positions(tx=session)
 
                         affected_positions = []
                         for pos in open_positions:
@@ -285,7 +277,7 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
                                             {
                                                 "symbol": pos.symbol,
                                                 "direction": pos.direction,
-                                                "ticket": pos.mt5_ticket,
+                                                "ticket": pos.broker_ticket,
                                                 "reason": f"{curr} bias reversed: {reversal['from']} → {reversal['to']}",
                                             }
                                         )
@@ -305,32 +297,20 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
                                     f"• {pos['symbol']} {pos['direction'].upper()} (ticket {pos['ticket']}): {pos['reason']}"
                                 )
                             alert_lines.append("\nConsider reviewing these positions manually.")
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                            await AgentNotifier().send_warning("\n".join(alert_lines))
+                            await _graph_runtime().send_warning("\n".join(alert_lines))
                             logger.warning(f"Fundamental shift detected affecting {len(affected_positions)} positions")
         except Exception as e:
             logger.debug(f"Fundamental shift detection failed (non-fatal): {e}")
 
         # SSVP: Verify context coherence after Stage 1 completes
-        from sqlalchemy import select
-
         from monika.application.protocol.ssvp_coordinator import SSVPCoordinator
-        from monika.infrastructure.database.models import FundamentalBrief
 
         ssvp = SSVPCoordinator(settings=scheduler.settings)
         async with get_session() as ssvp_session:
             should_proceed, cds_score, ssvp_msg = await ssvp.check_pre_stage2_sync(ssvp_session, scheduler.settings)
 
             # Hitung per-symbol context dan ekstrak regime/vix/confidence untuk downstream nodes
-            brief = (
-                await ssvp_session.execute(
-                    select(FundamentalBrief)
-                    .where(FundamentalBrief.generated_at <= clock.now())
-                    .order_by(FundamentalBrief.generated_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            brief: Any = await _graph_store().get_latest_fundamental_brief(as_of=clock.now(), tx=ssvp_session)
 
             per_symbol_contexts = {}
             market_regime = "unknown"

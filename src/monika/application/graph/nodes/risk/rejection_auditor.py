@@ -14,7 +14,15 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
+from monika.domain.ports.graph_store_port import GraphStorePort
+
 logger = logging.getLogger("TradingAgent.Graph.Risk.RejectionAuditor")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
 
 
 async def audit_trade_rejection(
@@ -32,9 +40,7 @@ async def audit_trade_rejection(
     ana = analysis_record
     if not ana and analysis_id and session:
         try:
-            from monika.infrastructure.database.models import AssetAnalysis
-
-            ana = await session.get(AssetAnalysis, analysis_id)
+            ana = await _graph_store().get_asset_analysis(int(analysis_id), tx=session)
         except Exception:
             ana = None
 

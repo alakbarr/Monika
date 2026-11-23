@@ -1,16 +1,23 @@
 import logging
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, AsyncContextManager, Dict, List, Optional
 
 from langchain_core.runnables.config import RunnableConfig
 
 from monika.application.graph.state import TradingState
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import AssetAnalysis
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.PlanRefinementNode")
 
 
-import re
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
 
 
 def _is_reason_negotiable(reason: str) -> bool:
@@ -230,7 +237,8 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                 # Update DB AssetAnalysis record
                 if analysis_id:
                     try:
-                        ana = await session.get(AssetAnalysis, analysis_id)
+                        store = _graph_store()
+                        ana: Any = await store.get_asset_analysis(int(analysis_id), tx=session)
                         if ana:
                             ana.stop_loss = trade.get("stop_loss")
                             ana.take_profit = trade.get("take_profit")
@@ -240,7 +248,7 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                             ana.execution_notes = (
                                 curr_notes + f" | [Refined Iteration {refinement_count}]: {'; '.join(adjustment_notes)}"
                             ).strip()
-                            await session.commit()
+                            await store.commit_tx(tx=session)
                     except Exception as db_err:
                         logger.debug(f"[PlanRefinementNode] Failed to update AssetAnalysis {analysis_id}: {db_err}")
 

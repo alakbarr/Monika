@@ -14,8 +14,6 @@ import logging
 import math
 from typing import Any, Dict, List
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from monika.application.analysis.pipeline_plugin import AnalysisPipelinePlugin
 from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, PluginOrigin
 from monika.domain.risk.trade_proposal import TradeProposal
@@ -49,7 +47,7 @@ class TechnicalScalpingPipeline(AnalysisPipelinePlugin):
         return True, []
 
     async def execute_analysis_cycle(
-        self, session: AsyncSession, asset_universe: List[str], forced: bool = False, **kwargs
+        self, session: Any, asset_universe: List[str], forced: bool = False, **kwargs
     ) -> List[TradeProposal]:
         """Evaluate M5/M15 market structure and indicators to emit valid TradeProposal objects."""
         del forced

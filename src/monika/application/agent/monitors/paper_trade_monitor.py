@@ -19,11 +19,13 @@ async def run_paper_trade_monitor(agent: Any) -> None:
         try:
             from monika.application.analytics.news_classification_tracker import resolve_pending_news_outcomes
             from monika.application.analytics.paper_tracker import PaperTracker
+            from monika.application.bootstrap import resolve_port
             from monika.application.calibration.prescreen_calibrator import resolve_pending_prescreen_logs
-            from monika.infrastructure.database.db import get_session
+            from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
             tracker = PaperTracker(agent.settings)
-            async with get_session() as session:
+            async with resolve_port("agent_runtime_store", AgentRuntimeStorePort).open_tx() as raw_session:
+                session: Any = raw_session
                 await resolve_pending_prescreen_logs(session)
                 await resolve_pending_news_outcomes(session)
                 closed = await tracker.check_and_close_trades(session)

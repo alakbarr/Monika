@@ -93,15 +93,13 @@ class MemorySupervisor:
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-        # 0c. SQLite connection page-cache release (Tier 2 & 3)
+        # 0c. SQLite connection page-cache release (Tier 2 & 3) via PersistencePort
         if tier >= 2:
             try:
-                from monika.infrastructure.database.db import get_engine
+                from monika.application.bootstrap import resolve_port
+                from monika.domain.ports.persistence_port import PersistencePort
 
-                eng = get_engine()
-                if eng and "sqlite" in str(eng.url):
-                    with eng.sync_engine.connect() as conn:
-                        conn.exec_driver_sql("PRAGMA shrink_memory;")
+                resolve_port("persistence_port", PersistencePort).maintenance.compact_memory_sync()
             except Exception as shrink_err:
                 logger.debug(f"[MemorySupervisor] SQLite shrink_memory failed: {shrink_err}")
 

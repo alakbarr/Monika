@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import sys
-from typing import Any, Dict, Optional, cast
+from typing import Any, AsyncContextManager, Dict, Optional, cast
 
 from langchain_core.runnables.config import RunnableConfig
 
@@ -47,11 +47,30 @@ from monika.application.graph.nodes.debate.rebuttal_node import rebuttal_node
 from monika.application.graph.nodes.debate.risk_evaluator_node import risk_evaluator_node
 from monika.application.graph.nodes.debate.subgraph import build_debate_subgraph
 from monika.application.graph.state import TradingState
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import AssetAnalysis
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.DebateNode")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
+
+
+def get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
 
 
 async def debate_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:

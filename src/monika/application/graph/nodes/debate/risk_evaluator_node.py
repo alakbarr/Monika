@@ -5,7 +5,7 @@
 import asyncio
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
 
 from langchain_core.runnables.config import RunnableConfig
 
@@ -29,11 +29,30 @@ from monika.application.graph.nodes.debate.helpers import (
     sync_facade_patches,
 )
 from monika.application.graph.state import TradingState
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import AssetAnalysis
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
+from monika.domain.ports.graph_store_port import GraphStorePort
 
 logger = logging.getLogger("TradingAgent.Graph.Debate.RiskEvaluatorNode")
+
+
+def _graph_store() -> GraphStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_store", GraphStorePort)
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_session() -> AsyncContextManager[Any]:
+    return _graph_store().open_tx()
+
+
+def get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
 
 
 async def risk_evaluator_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
@@ -103,7 +122,8 @@ async def risk_evaluator_node(state: TradingState, config: Optional[RunnableConf
         async with semaphore:
             try:
                 async with get_session() as s_inner:
-                    ana = await s_inner.get(AssetAnalysis, analysis_id)
+                    store = _graph_store()
+                    ana: Any = await store.get_asset_analysis(analysis_id, tx=s_inner)
                     if not ana:
                         return sym, None, None, {"approval": False, "reason": "missing_analysis_record"}
 
@@ -186,7 +206,7 @@ async def risk_evaluator_node(state: TradingState, config: Optional[RunnableConf
                     if pm_decision.get("approval") == True:
                         r["risk_multiplier"] = pm_decision.get("recommended_risk_multiplier", 1.0)
                         ana.risk_multiplier = r["risk_multiplier"]
-                        await s_inner.commit()
+                        await store.commit_tx(tx=s_inner)
                         survived_item = (sym, r)
                         logger.info(f"Portfolio Manager Approved {sym} (Multiplier: {r['risk_multiplier']})")
                     else:

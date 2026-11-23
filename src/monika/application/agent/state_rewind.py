@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from monika.infrastructure.database.session_db_wal import SessionDbWal
+from monika.domain.ports.agent_runtime_store_port import SessionWalStorePort
 
 logger = logging.getLogger("TradingAgent.Agent.StateRewind")
 
@@ -55,7 +55,7 @@ class RewindOutcome:
 class StateRewindManager:
     """Manages transactional turn rollback with concurrency fences and financial protection."""
 
-    def __init__(self, db: SessionDbWal):
+    def __init__(self, db: SessionWalStorePort):
         self.db = db
 
     def rewind_session(
@@ -68,8 +68,8 @@ class StateRewindManager:
         """
         Rewind conversation state to just before the target user turn with concurrency checks.
         """
-        conn = self.db.get_connection()
-        messages = self.db.get_messages(session_id)
+        conn: Any = self.db.get_connection()
+        messages: List[Dict[str, Any]] = [dict(m) for m in self.db.get_messages(session_id)]
 
         # 1. Concurrency Verification
         current_ids = [m.get("row_id") for m in messages if m.get("row_id") is not None]
@@ -121,7 +121,7 @@ class StateRewindManager:
                 # Retain with persistent carrier marker
                 conn.execute(
                     """
-                    UPDATE session_messages 
+                    UPDATE session_messages
                     SET carrier_marker = ?
                     WHERE session_id = ? AND turn_ordinal >= ?;
                 """,

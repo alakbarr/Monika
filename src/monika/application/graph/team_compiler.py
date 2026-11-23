@@ -27,12 +27,22 @@ from monika.application.analysis.tools.tool_guardrails import DATA_READ_TOOLS, T
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.graph.nodes.debate.helpers import resolve_debate_timeout
 from monika.core.config.role_profiles import get_role_capability_profile
+from monika.core.llm.json_parsing import extract_and_parse_json
 from monika.core.security.tool_classification import FILE_WRITE_TOOLS, is_broker_write_tool
-from monika.infrastructure.providers.base_provider import extract_and_parse_json
-from monika.infrastructure.providers.capabilities import resolve_effective_role_params
-from monika.infrastructure.providers.llm_factory import get_client_for_task
+from monika.domain.ports.graph_runtime_port import GraphRuntimePort
 
 logger = logging.getLogger("TradingAgent.TeamCompiler")
+
+
+def _graph_runtime() -> GraphRuntimePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("graph_runtime_port", GraphRuntimePort)
+
+
+def get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
+    return _graph_runtime().get_client_for_task(task_role, settings)
+
 
 PRESETS_DIR = Path(__file__).resolve().parent / "presets"
 
@@ -346,7 +356,7 @@ class TeamCompiler:
                 if isinstance(raw_thinking, str) and raw_thinking.strip()
                 else str(role_cfg.get("thinking_level") or "medium")
             )
-            role_params = resolve_effective_role_params(
+            role_params = _graph_runtime().resolve_effective_role_params(
                 task_role=canonical_task_role,
                 model_name=model_name,
                 provider_name=provider_name,

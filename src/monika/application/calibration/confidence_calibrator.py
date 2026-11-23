@@ -3,12 +3,15 @@ import logging
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, SystemConfig
+from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
 
 logger = logging.getLogger("TradingAgent.ConfidenceCalibrator")
+
+
+def _resolve_store(store: Optional[CalibrationValidationStorePort] = None) -> CalibrationValidationStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("calibration_validation_store", CalibrationValidationStorePort, store)
 
 
 def fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: int = 100) -> tuple[float, float]:
@@ -157,16 +160,16 @@ def calibrate_probability(
     return raw_conf
 
 
-async def compute_confidence_calibration(session: AsyncSession) -> dict:
-    records = (
-        await session.execute(
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-            .where(AssetAnalysis.confidence.isnot(None))
-        )
-    ).all()
+async def compute_confidence_calibration(
+    session: Any,
+    *,
+    store: Optional[CalibrationValidationStorePort] = None,
+) -> dict:
+    repo = _resolve_store(store)
+    records = await repo.list_confidence_calibration_outcomes(
+        exit_reasons=["sl_hit", "tp_hit"],
+        tx=session,
+    )
 
     if len(records) < 20:
         return {"status": "insufficient_data", "count": len(records), "total_analyzed": len(records)}
@@ -181,11 +184,9 @@ async def compute_confidence_calibration(session: AsyncSession) -> dict:
         "0.80+": {"wins": 0, "total": 0},
     }
 
-    for record, analysis in records:
-        if not analysis or analysis.confidence is None:
-            continue
-        conf = float(analysis.confidence)
-        is_win = 1 if record.exit_reason == "tp_hit" else 0
+    for rec in records:
+        conf = float(rec.confidence)
+        is_win = 1 if rec.exit_reason == "tp_hit" else 0
         confidences.append(conf)
         outcomes.append(is_win)
 
@@ -210,12 +211,10 @@ async def compute_confidence_calibration(session: AsyncSession) -> dict:
     # Multi-regime partitioned calibration (Trending vs Ranging)
     trending_confs, trending_outcomes = [], []
     ranging_confs, ranging_outcomes = [], []
-    for record, analysis in records:
-        if not analysis or analysis.confidence is None:
-            continue
-        c = float(analysis.confidence)
-        y = 1 if record.exit_reason == "tp_hit" else 0
-        regime_str = str(getattr(analysis, "market_regime", "") or "").lower()
+    for rec in records:
+        c = float(rec.confidence)
+        y = 1 if rec.exit_reason == "tp_hit" else 0
+        regime_str = rec.market_regime.lower()
         if any(k in regime_str for k in ["trend", "donchian", "momentum", "expansion"]):
             trending_confs.append(c)
             trending_outcomes.append(y)
@@ -304,15 +303,21 @@ async def compute_confidence_calibration(session: AsyncSession) -> dict:
     }
 
 
-async def get_calibrated_confidence(session: AsyncSession, raw_conf: float, regime: str | None = None) -> float:
+async def get_calibrated_confidence(
+    session: Any,
+    raw_conf: float,
+    regime: str | None = None,
+    *,
+    store: Optional[CalibrationValidationStorePort] = None,
+) -> float:
     """Reads saved Platt parameters from SystemConfig and returns calibrated probability."""
     if not session:
         return round(min(raw_conf - 0.05, 0.65), 4) if raw_conf >= 0.50 else round(max(raw_conf - 0.05, 0.0), 4)
     try:
-        res = await session.execute(select(SystemConfig).where(SystemConfig.key == "calibration_model_params"))
-        cfg = res.scalar_one_or_none() if hasattr(res, "scalar_one_or_none") else None
-        if cfg and hasattr(cfg, "value") and isinstance(cfg.value, str):
-            params = json.loads(cfg.value)
+        repo = _resolve_store(store)
+        raw_val = await repo.get_system_config_value("calibration_model_params", tx=session)
+        if raw_val:
+            params = json.loads(raw_val)
             # Check regime-specific model first if available
             if regime:
                 reg_key = (
@@ -336,7 +341,12 @@ async def get_calibrated_confidence(session: AsyncSession, raw_conf: float, regi
     return round(max(raw_conf - 0.05, 0.0), 4)
 
 
-async def apply_calibration_correction(session: AsyncSession, settings: dict) -> None:
+async def apply_calibration_correction(
+    session: Any,
+    settings: dict,
+    *,
+    store: Optional[CalibrationValidationStorePort] = None,
+) -> None:
     res = await compute_confidence_calibration(session)
     if res.get("total_analyzed", 0) < 60:
         logger.info(
@@ -344,10 +354,7 @@ async def apply_calibration_correction(session: AsyncSession, settings: dict) ->
         )
         return
 
-    # Persist calibration parameters for runtime inference
-    calib_cfg = (
-        await session.execute(select(SystemConfig).where(SystemConfig.key == "calibration_model_params"))
-    ).scalar_one_or_none()
+    repo = _resolve_store(store)
     params_payload = json.dumps(
         {
             "platt_scaling": res.get("platt_scaling"),
@@ -358,26 +365,18 @@ async def apply_calibration_correction(session: AsyncSession, settings: dict) ->
             "total_analyzed": res.get("total_analyzed"),
         }
     )
-    if calib_cfg:
-        calib_cfg.value = params_payload
-    else:
-        session.add(SystemConfig(key="calibration_model_params", value=params_payload))
-    await session.commit()
+    await repo.upsert_system_config_value("calibration_model_params", params_payload, tx=session, commit=True)
 
     if res.get("status") == "uncalibrated" and res.get("recommendation") == "RAISE_THRESHOLD":
         key = "auto_execute_min_confidence_override"
-        cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
-        current = (
-            float(cfg.value)
-            if cfg and cfg.value
-            else settings.get("trading", {}).get("auto_execute_min_confidence", 0.6)
+        default_conf = float(settings.get("trading", {}).get("auto_execute_min_confidence", 0.6))
+        current, new_val = await repo.bump_float_system_config(
+            key,
+            default_value=default_conf,
+            delta=0.05,
+            max_value=0.8,
+            tx=session,
         )
-        new_val = min(0.8, current + 0.05)
-        if cfg:
-            cfg.value = str(new_val)
-        else:
-            session.add(SystemConfig(key=key, value=str(new_val)))
-        await session.commit()
         logger.warning(
             f"[ConfidenceCalibrator] Confidence tidak terkalibrasi (ECE={res.get('ece')}, Brier={res.get('brier_score')}). "
             f"auto_execute_min_confidence dinaikkan: {current} -> {new_val}"
