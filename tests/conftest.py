@@ -20,9 +20,15 @@ _src_dir = _repo_root / "src"
 if str(_src_dir) not in sys.path:
     sys.path.insert(0, str(_src_dir))
 
-import monika  # noqa: F401
-import monika.infrastructure.database.models  # noqa: F401
-import monika.application.services.technical_indicator_service  # noqa: F401
+import monika
+import monika.infrastructure.database.models
+import monika.application.services.technical_indicator_service
+
+_PRELOADED_TEST_MODULES = (
+    monika,
+    monika.infrastructure.database.models,
+    monika.application.services.technical_indicator_service,
+)
 from monika.application.bootstrap import ensure_infra_ports_registered
 from monika.core.telemetry.activity_logger import configure_suppressed_logger
 from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
