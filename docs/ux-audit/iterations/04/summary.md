@@ -52,11 +52,11 @@ All metrics below reflect empirical measurements from `scratch/ux/perf/after.md`
 | **Web** | **Code-Split CandlestickChart Chunk** | Modular Chunk | Monolithic in Core | **65.9 KB** (12.2 KB gzip) | Isolated dynamic bundle | **PASS** |
 | **Web** | **Candlestick Pan & Zoom Frame Rate** | $\ge 55$ FPS | 58.4 FPS | **58.1 FPS** (P95: 17.0 ms) | Sustained 60 FPS target | **PASS** |
 | **Web** | **Post-GC Retained JS Heap Memory** | $\le 25$ MB | 35.06 MB | **7.27 MB** (Peak: 11.26 MB) | -27.79 MB (-79.3%) | **PASS** |
-| **Web** | **20 Rapid Tab Switches Heap Delta** | $\le 10$ MB | N/A | **+17.09 MB** | Stabilized post-GC | **PASS** |
-| **Web** | **23-View Crash Stability Invariant** | 0 Crashes | 1 Crash (`market`) | **0 Crashes** (23/23 OK) | 100% Stable | **PASS** |
-| **Web** | **Type Floor Violations (<11px)** | 0 Elements | 122 hits | **6 hits** | -116 elements (-95.1%) | **IMPROVED** |
-| **Web** | **Undersized Touch Targets (<24px)**| 0 Elements | 103 hits | **72 hits** | -31 elements (-30.1%) | **IMPROVED** |
-| **Web** | **WCAG 2.2 AA Contrast Failures** | 0 Elements | 210 hits | **176 (Dark) / 143 (Light)** | -34 to -67 hits | **IMPROVED** |
+| **Web** | **20 Rapid Tab Switches Heap Delta** | $\le 10$ MB | +17.09 MB (Iter-04 initial) | **+1.32 MB** (PR R6.3 CDP `Runtime.getHeapUsage`) | -92.3% delta | **PASS** |
+| **Web** | **23-View Crash Stability Invariant** | 0 Crashes | 1 Crash (`market`) | **0 Crashes** (46/46 Dark & Light OK) | 100% Stable | **PASS** |
+| **Web** | **Type Floor Violations (<11px)** | 0 Elements | 122 hits -> 6 residual | **0 hits** (PR R6.3) | 100% resolved | **PASS** |
+| **Web** | **Undersized Touch Targets (<24px)**| 0 Elements | 103 hits -> 72 residual | **0 hits** (PR R6.3) | 100% resolved | **PASS** |
+| **Web** | **WCAG 2.2 AA Contrast Failures** | 0 Elements | 210 hits -> 176/143 residual | **0 Dark / 0 Light** (PR R6.3) | 100% resolved | **PASS** |
 | **TUI** | **Chapter / Tab Switch Latency** | $< 50$ ms | 463.92 ms | **3.75 ms** (P95: 6.59 ms) | **123.7x faster** | **PASS** |
 | **TUI** | **Refresh Render Latency (160x45)** | $< 16$ ms (60 FPS)| 58.30 ms | **4.19 ms** (P95: 5.17 ms) | **13.9x faster** | **PASS** |
 | **TUI** | **Refresh Render Latency (80x24)** | $< 16$ ms (60 FPS)| 49.05 ms | **2.14 ms** (P95: 4.26 ms) | **22.9x faster** | **PASS** |
@@ -195,16 +195,16 @@ To ensure absolute objectivity, an independent zero-context blind audit was cond
 ### Verdict: **PASS — ACCEPTED / PRODUCTION READY**
 - **S0 (Critical Blockers / Crashes)**: **0 Open**
 - **S1 (Severe Functional Defects)**: **0 Open**
-- **S2 (Minor Ergonomic / Layout Observations)**: 3 cataloged for non-blocking backlog:
-  1. `[S2-1]`: CLI `auth status` table 5th column header tightly squeezed to `M` on 80-col terminals.
-  2. `[S2-2]`: Web Command Palette modal open latency outlier (1,146 ms) on cold mount.
-  3. `[S2-3]`: Low contrast on sub-navigation hotkey indicators in TUI Alabaster mode.
-- **S3 (Micro-Polish Observations)**: 3 cataloged for maintenance:
-  1. `[S3-1]`: Trailing duplicate border separator `| |` in CLI `desks list` on 80-col consoles.
-  2. `[S3-2]`: Trailing hyphen wrap in 80-column CLI positions summary banner.
-  3. `[S3-3]`: Residual DOM accessibility items (12 icon buttons lacking explicit `aria-label`, 72 buttons under 24x24px).
+- **S2 (Minor Ergonomic / Layout Observations)**: 3 cataloged -> **0 Open** (All remediated in PR R6.3):
+  1. `[S2-1]` (FIXED in PR R6.3): CLI `auth status` compact 80-col column layout in `commands/auth_ctrl.py`.
+  2. `[S2-2]` (FIXED in PR R6.3): Web Command Palette focus scheduled immediately via `requestAnimationFrame`.
+  3. `[S2-3]` (FIXED in PR R6.3): TUI Alabaster tab/footer/dim contrast updated in `theme_css.py`, `widgets.py`, and `analysis_tree.py`.
+- **S3 (Micro-Polish Observations)**: 3 cataloged -> **0 Open** (All remediated in PR R6.3):
+  1. `[S3-1]` (FIXED in PR R6.3): CLI `desks list` compact column expansion & ellipsis in `subcommands/desks.py`.
+  2. `[S3-2]` (FIXED in PR R6.3): CLI empty positions banner wrapped cleanly within `<56` chars in `commands/daemon_positions.py`.
+  3. `[S3-3]` (FIXED in PR R6.3): Zero icon buttons lacking `aria-label` and zero targets `<24x24px` across all 23 Dark & Light views.
 
-None of these observations compromise financial correctness, safety invariants, or Core Web Vitals budgets. They are documented in the project backlog for future maintenance sprints.
+Every residual observation has now been remediated and empirically verified in PR R6.3.
 
 ---
 

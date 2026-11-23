@@ -2461,6 +2461,7 @@ Monika/
 │   │   ├── test_backend_frontend_parity.py
 │   │   ├── test_backtest_accounting_and_parity_invariants.py
 │   │   ├── test_canonical_domain_ports.py
+│   │   ├── test_ci_and_deploy_parity.py
 │   │   ├── test_contract10_decoupling.py
 │   │   ├── test_delegate_and_worktree_parity.py
 │   │   ├── test_deployment_configs.py
@@ -3791,7 +3792,6 @@ Monika/
 │   │   ├── STATE.md
 │   │   ├── SURFACES.md
 │   │   └── SYSTEM-MAP.md
-│   ├── design_system.html
 │   ├── ROADMAP_SRC_MONIKA.md
 │   └── SETUP_GUIDE.md
 │   ├── universes/

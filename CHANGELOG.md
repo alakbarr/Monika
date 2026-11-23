@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Deterministic RiskGate & Antigravity AI Bridge
 - **Over 30 Deterministic RiskGate Validation Checks**:
-  - Modularized into `RiskExecutionChecksMixin`, `RiskPortfolioChecksMixin`, `RiskMarketChecksMixin`, and `RiskIntelligenceChecksMixin`.
+  - Modularized into independent evaluator components (`Execution`, `Portfolio`, `Market`, `Intelligence`) composed cleanly without inheritance mixins.
   - Added Clayton Copula multi-asset tail risk, VPIN toxicity floor, ADV liquidity floor, Schmitt trigger regime hysteresis, and asymmetric exit pass-through.
 - **Google Antigravity Desktop OAuth & Gemini 3.8 Flash**:
   - Native PKCE authentication flow and seamless proxy bridge.
@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Synchronized `jev_thinking_router` and `gemini-3.8-flash` task roles.
 - **Dual-Tier Database Modernization**:
   - Canonical SQLite (WAL mode, connection pooling) for Trial package and PostgreSQL 16+ for Production.
-  - Alembic migrations up to head `0018_add_technical_indicators_unique_constraint`.
+  - Alembic migrations up to head `0023_harden_schema_parity_and_64bit_tickets`.
 
 ---
 
@@ -55,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 #### Architectural Transformation
 - **Strict Clean Architecture (Inward Dependencies Only)**:
   - Full restructuring into 5 canonical tiers: `core`, `domain`, `application`, `infrastructure`, and `interfaces`.
-  - Elimination of 1,860+ cross-layer import violations; enforced via `import-linter` (3 contracts kept, 0 broken).
+  - Elimination of cross-layer import violations; enforced via `import-linter` (20 contracts kept, 0 broken).
   - Decomposition of all historical god-modules (`executor.py`, `order_executor.py`, `chat_agent.py`, `bot.py`, `main.py`) into cohesive packages.
 - **Autonomous Mechanical Fortress & RiskGate**:
   - Absolute separation between probabilistic LLM hypotheses and deterministic order execution.
@@ -65,7 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Centralized dependency injection via `ServiceContainer` and `bootstrap_application()`.
   - Canonical SQLite database consolidation (`monika.db` in WAL mode) and relocation of all runtime state churn outside git source trees.
 - **Standardized API v1 & Automated OpenAPI Contract Sync**:
-  - Full migration of 95+ REST endpoints to `/api/v1` with typed Pydantic `response_model` definitions.
+  - Full migration of 143+ REST JSON endpoints to `/api/v1` with typed Pydantic `response_model` definitions.
   - Automated OpenAPI TypeScript generator (`scripts/generate_openapi_types.py`) guaranteeing zero drift against frontend client.
   - Automated AST documentation engine (`scripts/generate_ast_docs.py`) generating `INDEX.md` and `STRUCTURE.md`.
 

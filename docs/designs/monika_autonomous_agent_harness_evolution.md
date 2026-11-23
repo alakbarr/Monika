@@ -1,7 +1,7 @@
 # Monika — Autonomous Agent Harness Evolution Specification
 
 > **Version**: 2.0.0 | **Date**: 2026-11-12
-> **Status**: `In Review` | **EGM Stage**: Stage 3 (Goldfish Multi-Agent Audit Resolved & Hardened)
+> **Status**: `Deprecated` | **EGM Stage**: Stage 3 (Superseded by Unified & SOTA Harness Specs)
 > **Author**: Antigravity AI Engine
 > **Target Subsystems**: `agent/harness/`, `analysis/tools/kernel/`, `analysis/tools/domain/`, `analysis/debate/`
 > **Anchored Documents**: `PRD.md` (Mechanical Fortress & Latency Budgets), `AGENTS.md` v3.1 (§1 Financial Safety, §2 Truthfulness)

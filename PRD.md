@@ -17,7 +17,7 @@
 
 Rather than relying on naive single-prompt LLM execution or rigid, static indicator-based Expert Advisors, Monika implements a decoupled, multi-stage architecture:
 1. **Perception & Macro Ingestion:** Automated scraping and structured parsing of macroeconomic calendars, central bank communications (Federal Reserve, ECB, BOJ, BOE, Bank Indonesia), breaking news feeds, and sentiment matrices.
-2. **Deterministic Microstructure & Alpha Zoo:** Exact mathematical computation of Classical Indicators, Smart Money Concepts (SMC), Liquidity Sweeps, Order Blocks, Fair Value Gaps (FVG), Extreme Value Theory (EVT) tail risk, and over 463 quantitative factor formulas (WorldQuant 101, Qlib 158, Academic & Microstructure alphas), supplemented by optional Google TimesFM 3.0 deep forecasting.
+2. **Deterministic Microstructure & Alpha Zoo:** Exact mathematical computation of Classical Indicators, Smart Money Concepts (SMC), Liquidity Sweeps, Order Blocks, Fair Value Gaps (FVG), Extreme Value Theory (EVT) tail risk, and 272 curated quantitative factor formulas (WorldQuant 101, active Qlib 154, 13 Academic & 4 Microstructure alphas), supplemented by optional Google TimesFM 3.0 deep forecasting.
 3. **Dual-System Reasoning Architecture:**
    - **System 1 (JEV Fast-Reflex):** Sub-second rule-based reflex filters, session timing gates, realtime news escalations, and position safety guards.
    - **System 2 (Cognitive Synthesis):** Multi-agent dialectical adversarial debates (Bull vs. Bear specialists) adjudicated by an impartial Investment Judge on a stateful LangGraph StateGraph.
@@ -140,7 +140,7 @@ flowchart TD
 - **FR-3.5 (Signal Arbitration Governance):** Allowed `decision_mode` values are `"hybrid"`, `"quant_profile"`, and `"ai_only"` (default `"ai_only"` on clean installs). In `"hybrid"` and `"ai_only"`, `SignalArbitrator` preserves an LLM `WAIT`/`AVOID`/opposite stance against unvalidated or experimental signals without TimesFM directional confirmation ($|skew| \geq 0.20$), while validated cold-start strategies eligible in `EvidenceStore` are exempt from both upstream `WAIT` nullification and the 15-trade incubation deadlock; quarantined/unvalidated strategies are filtered upstream. Stage 2 AI discretionary trades canonicalize to `source_strategy_id="ai_confluence"`, share unified `compute_unified_confluence_threshold` resolution via `RiskPortRegistry`, enforce cross-slot `allow_hedging: false` netting across `Order`/`Position`/`PaperTradeRecord`, and execute deterministic `ai_r_ratchet` trailing (`compute_r_ratchet_stop`) under bounded `ai_risk_multiplier`. In `"quant_profile"` and `"hybrid"` modes, deterministic validated strategy profiles (`StrategyProfileService`: `hybrid_optimal`, `profile_a_conservative`, `profile_b_optimal`, `profile_c_low_dd`) execute under full `RiskGate` fortress enforcement with explicit profile `enabled: false` isolation on disk (`AtomicConfigWriter`).
 
 ### FR-4: Deterministic Capital Protection (RiskGate) & Portfolio Optimization
-- **FR-4.1 (Mandatory Deterministic Risk Clearance — Over 30 Checks across 4 Mixins):**
+- **FR-4.1 (Mandatory Deterministic Risk Clearance — Over 30 Checks across 4 Evaluator Modules):**
   1. *Emergency Disk Kill Switch:* Fails closed if `data/kill_switch.flag` is detected.
   2. *Live Capital Availability:* Fails closed if live account equity is missing, negative, or zero.
   3. *Daily Trade Frequency Ceiling:* Rejects orders exceeding max daily trade allotments (`max_daily_trades`).
@@ -221,7 +221,7 @@ flowchart TD
 ### FR-11: Observability, User Interfaces & Executive Reporting
 - **FR-11.1 (React 19 Web Dashboard):** Real-time telemetry, portfolio equity curves, open positions, factor heatmaps, and LangGraph DAG execution trees.
 - **FR-11.2 (Textual Terminal UI - TUI):** Lightweight console dashboard for remote server and SSH operation.
-- **FR-11.3 (Automated Report Generators):** Generates executive multi-format reporting: DOCX audit reports (`docx_report_generator.py`), PowerPoint presentation decks (`pptx_deck_generator.py`), and formatted PDF summaries (`pdf_report_generator.py`).
+- **FR-11.3 (Automated Report Generators):** Generates executive multi-format reporting: DOCX audit reports (`docx_report_generator.py`), PowerPoint presentation decks (`pptx_deck_generator.py`), and HTML/PDF intelligence reports (`trade_intel/reporting.py`).
 
 ---
 
@@ -257,7 +257,7 @@ flowchart TD
 
 ## 6. Data Schema & Persistence Model
 
-Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) using async SQLAlchemy 2.0 and tracked through versioned Alembic migrations up to head `0022_add_strategy_attribution_and_slot_scope` across mapped tables decomposed into modular domain model packages (`domain_models/`).
+Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) using async SQLAlchemy 2.0 and tracked through versioned Alembic migrations up to head `0023_harden_schema_parity_and_64bit_tickets` across 84 mapped tables decomposed into modular domain model packages (`domain_models/`).
 
 ### Database Entity Architecture
 ```

@@ -1,92 +1,62 @@
 TUI Architecture & Bindings Audit:
 
-trading-agent/cli/tui.py:11:- Live-updating position table (DataTable) connected to WebSocket /ws/live-feed or REST polling fallback.
-trading-agent/cli/tui.py:38:    DataTable,
-trading-agent/cli/tui.py:43:    RichLog,
-trading-agent/cli/tui.py:58:    build_tui_css,
-trading-agent/cli/tui.py:282:        Binding("escape", "cancel", "Cancel", show=True),
-trading-agent/cli/tui.py:283:        Binding("y", "confirm", "Yes", show=False),
-trading-agent/cli/tui.py:284:        Binding("n", "cancel", "No", show=False),
-trading-agent/cli/tui.py:324:        Binding("f1", "help", "F1 Help", show=True),
-trading-agent/cli/tui.py:325:        Binding("f2", "tab_overview", "F2 Desk", show=True),
-trading-agent/cli/tui.py:326:        Binding("f3", "tab_analysis", "F3 Intel", show=True),
-trading-agent/cli/tui.py:327:        Binding("f4", "tab_performance", "F4 Perf", show=True),
-trading-agent/cli/tui.py:328:        Binding("f5", "tab_chat", "F5 Chat", show=True),
-trading-agent/cli/tui.py:329:        Binding("f6", "tab_plugins", "F6 Plug", show=True),
-trading-agent/cli/tui.py:330:        Binding("f8", "pause", "F8 Pause", show=True),
-trading-agent/cli/tui.py:331:        Binding("f9", "kill", "F9 Kill", show=True),
-trading-agent/cli/tui.py:332:        Binding("f10", "quit", "F10 Quit", show=True),
-trading-agent/cli/tui.py:333:        Binding("tab", "switch_tab", "Next Tab", show=False),
-trading-agent/cli/tui.py:334:        Binding("shift+tab", "prev_tab", "Prev Tab", show=False),
-trading-agent/cli/tui.py:335:        Binding("1", "tab_overview", "Overview", show=False),
-trading-agent/cli/tui.py:336:        Binding("2", "tab_analysis", "Analysis", show=False),
-trading-agent/cli/tui.py:337:        Binding("3", "tab_performance", "Performance", show=False),
-trading-agent/cli/tui.py:338:        Binding("4", "tab_chat", "Chat", show=False),
-trading-agent/cli/tui.py:339:        Binding("q", "quit", "Quit", show=False),
-trading-agent/cli/tui.py:340:        Binding("p", "pause", "Pause Trading", show=False),
-trading-agent/cli/tui.py:341:        Binding("c", "chat", "Chat Mode", show=False),
-trading-agent/cli/tui.py:342:        Binding("r", "refresh", "Refresh", show=False),
-trading-agent/cli/tui.py:343:        Binding("t", "toggle_plugin", "Toggle ON/OFF", show=False),
-trading-agent/cli/tui.py:344:        Binding("i", "install_plugin", "Install Plugin", show=False),
-trading-agent/cli/tui.py:345:        Binding("colon", "focus_input", "Command Bar", show=False),
-trading-agent/cli/tui.py:346:        Binding("escape", "blur_input", "Unfocus Bar", show=False),
-trading-agent/cli/tui.py:347:        Binding("ctrl+c", "quit", "Quit", show=False),
-trading-agent/cli/tui.py:348:        Binding("alt+up", "dequeue", "Dequeue Buffer", show=False),
-trading-agent/cli/tui.py:376:        TradingDashboard.CSS = build_tui_css(self.theme_pack)
-trading-agent/cli/tui.py:431:                        yield DataTable(id="positions_table", zebra_stripes=True)
-trading-agent/cli/tui.py:434:                        yield RichLog(id="activity_log", wrap=True, highlight=True, markup=True)
-trading-agent/cli/tui.py:442:                        yield RichLog(id="analysis_detail_log", wrap=True, highlight=True, markup=True)
-trading-agent/cli/tui.py:446:                    yield DataTable(id="signals_table", zebra_stripes=True)
-trading-agent/cli/tui.py:450:                    yield DataTable(id="risk_table", zebra_stripes=True)
-trading-agent/cli/tui.py:458:                        yield DataTable(id="perf_table", zebra_stripes=True)
-trading-agent/cli/tui.py:463:                        yield DataTable(id="market_table", zebra_stripes=True)
-trading-agent/cli/tui.py:466:                        yield DataTable(id="market_rates_table", zebra_stripes=True)
-trading-agent/cli/tui.py:470:                    yield DataTable(id="plugins_table", zebra_stripes=True)
-trading-agent/cli/tui.py:474:                    yield DataTable(id="benchmark_table", zebra_stripes=True)
-trading-agent/cli/tui.py:478:                    yield RichLog(id="inline_chat_log", wrap=True, highlight=True, markup=True)
-trading-agent/cli/tui.py:489:        # Setup DataTable with progressive width budgeting
-trading-agent/cli/tui.py:490:        table = self.query_one("#positions_table", DataTable)
-trading-agent/cli/tui.py:498:        signals_table = self.query_one("#signals_table", DataTable)
-trading-agent/cli/tui.py:502:        risk_table = self.query_one("#risk_table", DataTable)
-trading-agent/cli/tui.py:507:        perf_table = self.query_one("#perf_table", DataTable)
-trading-agent/cli/tui.py:518:        market_table = self.query_one("#market_table", DataTable)
-trading-agent/cli/tui.py:528:        market_rates_table = self.query_one("#market_rates_table", DataTable)
-trading-agent/cli/tui.py:538:        log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:543:        analysis_log = self.query_one("#analysis_detail_log", RichLog)
-trading-agent/cli/tui.py:547:        inline_chat = self.query_one("#inline_chat_log", RichLog)
-trading-agent/cli/tui.py:552:        plugins_table = self.query_one("#plugins_table", DataTable)
-trading-agent/cli/tui.py:558:        bench_table = self.query_one("#benchmark_table", DataTable)
-trading-agent/cli/tui.py:604:                table = self.query_one("#positions_table", DataTable)
-trading-agent/cli/tui.py:695:        """Fetch and populate benchmark leaderboard DataTable."""
-trading-agent/cli/tui.py:697:            bench_table = self.query_one("#benchmark_table", DataTable)
-trading-agent/cli/tui.py:763:        """Fetch unified plugin statuses and refresh DataTable."""
-trading-agent/cli/tui.py:767:            table = self.query_one("#plugins_table", DataTable)
-trading-agent/cli/tui.py:802:            table = self.query_one("#plugins_table", DataTable)
-trading-agent/cli/tui.py:861:            new_css = build_tui_css(self.theme_pack)
-trading-agent/cli/tui.py:879:        activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:925:            det_log = self.query_one("#analysis_detail_log", RichLog)
-trading-agent/cli/tui.py:1199:        """Distribute fetched data to DataTable, ActivityFeed, Banner, and Footer."""
-trading-agent/cli/tui.py:1244:        # 3. Update Positions DataTable (differential to preserve scroll & cursor)
-trading-agent/cli/tui.py:1245:        table = self.query_one("#positions_table", DataTable)
-trading-agent/cli/tui.py:1292:        activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:1350:            perf_table = self.query_one("#perf_table", DataTable)
-trading-agent/cli/tui.py:1369:        # 7. Update Signals DataTable
-trading-agent/cli/tui.py:1371:            sig_table = self.query_one("#signals_table", DataTable)
-trading-agent/cli/tui.py:1395:        # 8. Update Risk DataTable
-trading-agent/cli/tui.py:1397:            r_table = self.query_one("#risk_table", DataTable)
-trading-agent/cli/tui.py:1452:            m_rates = self.query_one("#market_rates_table", DataTable)
-trading-agent/cli/tui.py:1478:            m_cal = self.query_one("#market_table", DataTable)
-trading-agent/cli/tui.py:1554:                        activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:1578:        activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:1627:                det_log = self.query_one("#analysis_detail_log", RichLog)
-trading-agent/cli/tui.py:1637:                det_log = self.query_one("#analysis_detail_log", RichLog)
-trading-agent/cli/tui.py:1660:                det_log = self.query_one("#analysis_detail_log", RichLog)
-trading-agent/cli/tui.py:1678:                det_log = self.query_one("#analysis_detail_log", RichLog)
-trading-agent/cli/tui.py:1705:        activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:1727:        activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:1740:            inline_log = self.query_one("#inline_chat_log", RichLog)
-trading-agent/cli/tui.py:1757:                inline_log = self.query_one("#inline_chat_log", RichLog)
-trading-agent/cli/tui.py:1774:        activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:1793:            activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:1799:        activity_log = self.query_one("#activity_log", RichLog)
-trading-agent/cli/tui.py:1811:        activity_log = self.query_one("#activity_log", RichLog)
+src/monika/interfaces/cli/tui_app/dashboard.py:18:from textual.widgets import DataTable, Footer, Header, Input, RichLog, Static, TabbedContent, TabPane
+src/monika/interfaces/cli/tui_app/dashboard.py:23:from monika.interfaces.cli.theme import ThemePack, build_tui_css, get_theme
+src/monika/interfaces/cli/tui_app/dashboard.py:42:        Binding("f9", "emergency_kill_force", "Halt/Kill", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:43:        Binding("f8", "toggle_pause_force", "Pause", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:44:        Binding("q", "quit", "Quit", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:45:        Binding("f1", "help", "Help", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:46:        Binding("1", "tab_overview", "1:Overview", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:47:        Binding("2", "tab_analysis", "2:Analysis", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:48:        Binding("3", "tab_risk", "3:Risk", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:49:        Binding("4", "tab_performance", "4:Perf", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:50:        Binding("5", "tab_plugins", "5:Plugins", show=True),
+src/monika/interfaces/cli/tui_app/dashboard.py:51:        Binding("6", "tab_signals", "Signals", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:52:        Binding("7", "tab_chat", "Chat", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:53:        Binding("8", "tab_market", "Market", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:54:        Binding("9", "tab_benchmark", "Benchmark", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:55:        Binding("b", "tab_benchmark", "Benchmark", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:56:        Binding("f10", "force_quit", "Quit", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:57:        Binding("f2", "tab_overview", "Desk", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:58:        Binding("f3", "tab_analysis", "Intel", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:59:        Binding("f4", "tab_performance", "Perf", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:60:        Binding("f5", "tab_chat", "Chat", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:61:        Binding("f6", "tab_plugins", "Plugins", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:62:        Binding("f7", "tab_market", "Market", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:63:        Binding("tab", "switch_tab", "Next Tab", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:64:        Binding("shift+tab", "prev_tab", "Prev Tab", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:65:        Binding("p", "toggle_pause", "Pause Trading", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:66:        Binding("k", "emergency_kill", "Emergency Kill Switch", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:67:        Binding("c", "chat", "Chat Mode", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:68:        Binding("r", "refresh", "Refresh", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:69:        Binding("t", "toggle_plugin", "Toggle ON/OFF", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:70:        Binding("i", "install_plugin", "Install Plugin", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:71:        Binding("colon", "focus_input", "Command Bar", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:72:        Binding("escape", "blur_input", "Unfocus Bar", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:73:        Binding("ctrl+c", "force_quit", "Quit", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:74:        Binding("ctrl+p", "command_palette", "Command Palette", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:75:        Binding("alt+up", "dequeue", "Dequeue Buffer", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:76:        Binding("question_mark", "help", "Help", show=False),
+src/monika/interfaces/cli/tui_app/dashboard.py:103:        TradingDashboard.CSS = build_tui_css(self.theme_pack)
+src/monika/interfaces/cli/tui_app/dashboard.py:168:                        yield DataTable(id="positions_table", zebra_stripes=True)
+src/monika/interfaces/cli/tui_app/dashboard.py:171:                        yield RichLog(id="activity_log", wrap=True, highlight=True, markup=True, max_lines=1000)
+src/monika/interfaces/cli/tui_app/dashboard.py:179:                        yield RichLog(id="analysis_detail_log", wrap=True, highlight=True, markup=True, max_lines=1000)
+src/monika/interfaces/cli/tui_app/dashboard.py:183:                    yield DataTable(id="signals_table", zebra_stripes=True)
+src/monika/interfaces/cli/tui_app/dashboard.py:187:                    yield DataTable(id="risk_table", zebra_stripes=True)
+src/monika/interfaces/cli/tui_app/dashboard.py:195:                        yield DataTable(id="perf_table", zebra_stripes=True)
+src/monika/interfaces/cli/tui_app/dashboard.py:200:                        yield DataTable(id="market_table", zebra_stripes=True)
+src/monika/interfaces/cli/tui_app/dashboard.py:203:                        yield DataTable(id="market_rates_table", zebra_stripes=True)
+src/monika/interfaces/cli/tui_app/dashboard.py:210:                    yield DataTable(id="plugins_table", zebra_stripes=True)
+src/monika/interfaces/cli/tui_app/dashboard.py:217:                    yield DataTable(id="benchmark_table", zebra_stripes=True)
+src/monika/interfaces/cli/tui_app/dashboard.py:221:                    yield RichLog(id="inline_chat_log", wrap=True, highlight=True, markup=True, max_lines=1000)
+src/monika/interfaces/cli/tui_app/dashboard.py:233:        table = self.query_one("#positions_table", DataTable)
+src/monika/interfaces/cli/tui_app/dashboard.py:241:        self.query_one("#signals_table", DataTable).add_columns(
+src/monika/interfaces/cli/tui_app/dashboard.py:244:        risk_table = self.query_one("#risk_table", DataTable)
+src/monika/interfaces/cli/tui_app/dashboard.py:248:        perf_table = self.query_one("#perf_table", DataTable)
+src/monika/interfaces/cli/tui_app/dashboard.py:252:        market_table = self.query_one("#market_table", DataTable)
+src/monika/interfaces/cli/tui_app/dashboard.py:256:        rates_table = self.query_one("#market_rates_table", DataTable)
+src/monika/interfaces/cli/tui_app/dashboard.py:261:        self.query_one("#activity_log", RichLog).write(
+src/monika/interfaces/cli/tui_app/dashboard.py:264:        self.query_one("#analysis_detail_log", RichLog).write(
+src/monika/interfaces/cli/tui_app/dashboard.py:267:        self.query_one("#inline_chat_log", RichLog).write(
+src/monika/interfaces/cli/tui_app/dashboard.py:271:        plugins_table = self.query_one("#plugins_table", DataTable)
+src/monika/interfaces/cli/tui_app/dashboard.py:276:        bench_table = self.query_one("#benchmark_table", DataTable)

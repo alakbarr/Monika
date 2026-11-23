@@ -179,7 +179,7 @@ flowchart LR
   - Break of Structure (BOS) and Change of Character (CHoCH).
   - Fair Value Gaps (FVG) and Order Blocks categorized by mitigation state (unfilled, partially filled, mitigated) with candle delta-checking to avoid redundant calculations.
   - Buy-side and sell-side liquidity pools and sweep verification.
-  - Over 463 quantitative factor formulas across WorldQuant 101, Qlib 158, Academic, and Microstructure factor libraries.
+  - 272 curated quantitative factor formulas across WorldQuant 101, active Qlib, Academic, and Microstructure factor libraries.
   - Optional Google TimesFM 3.0 deep forecasting for forward-looking quantile volatility bands.
 
 ### Bull vs. Bear Adversarial Debate
@@ -263,11 +263,11 @@ Every trade proposal must clear an immutable battery of **over 30 deterministic 
 ### MetaTrader 5 Interface and Watchdog EA
 - **Native Python IPC:** Direct local communication with the MetaTrader 5 desktop terminal on Windows.
 - **Linux Wine / Docker RPC Bridge:** Transparent execution via containerized Wine RPC server (`deploy/Dockerfile.mt5-wine`).
-- **MQL5 Watchdog (`AIAgent_EA.mq5`):** A lightweight Expert Advisor running inside MT5 that checks a local `heartbeat.txt` updated periodically by Python. If Python stops responding for $>240$ seconds, the EA can take defensive action.
+- **MQL5 Watchdog (`AIAgent_EA.mq5`):** A lightweight Expert Advisor running inside MT5 that checks `ai_agent_heartbeat.txt` updated periodically by Python. If Python stops responding for $>240$ seconds, the EA can take defensive action.
 - **Enforced Paper Trading:** Defaults to `paper_trading.enabled: true` to prevent accidental real-money execution.
 
 ### Persistence and Post-Trade Review
-- **Dual-Tier Database Backend:** Supports embedded canonical SQLite (WAL mode) for Trial evaluation and PostgreSQL 16+ for production, across 75 mapped tables with Alembic migrations up to head `0018`.
+- **Dual-Tier Database Backend:** Supports embedded canonical SQLite (WAL mode) for Trial evaluation and PostgreSQL 16+ for production, across 84 mapped tables with Alembic migrations up to head `0023_harden_schema_parity_and_64bit_tickets`.
 - **Post-Trade Reflection:** A background task reviews closed trades to note whether market movement aligned with the original thesis and crystallizes winning playbooks.
 
 ---
@@ -411,7 +411,7 @@ Monika coordinates over **35 concurrent background tasks** supervised by `TaskRe
 | | `PostReleaseAnalyzer` | Post-Release | Measures reported macroeconomic surprise metrics against forecast consensus. |
 | | `TriggerChecker` | Every 2 min | Evaluates pending conditional price triggers (e.g. FVG mitigation / order block tests). |
 | **Strategy & Playbooks** | `EdgeStrategyRunner` | Continuous | Executes standalone rule-based quant models alongside the LLM workflow. |
-| | `AlphaDiscoveryScheduler`| Periodic | Automated alpha mining and formula screening across 463 factor formulas. |
+| | `AlphaDiscoveryScheduler`| Periodic | Automated alpha mining and formula screening across 272 curated factor formulas. |
 | | `StrategySynthesisScheduler` | Periodic | Synthesizes multi-indicator confluences and generates candidate strategies. |
 | | `PlaybookCurator` | Scheduled | Evaluates empirical performance of trading playbooks and manages lifecycle tiers. |
 | | `MicroPlaybookCompiler`| Periodic | Compiles validated micro-structures into crystallized strategy assets. |
@@ -426,7 +426,7 @@ Monika coordinates over **35 concurrent background tasks** supervised by `TaskRe
 | | `MarginGuardian` | Every 30 sec | Monitors margin utilization and triggers defensive scaling if margin exceeds bounds. |
 | | `PaperTradeMonitor` | Periodic | Tracks simulated trade graduation criteria (win rate, count, profit factor). |
 | | `PositionExitReviewer` | Event-driven | Triggers post-exit reflections to log observations from closed trades. |
-| **System & Monitoring** | `HeartbeatManager` | Every 20 sec | Emits periodic heartbeat timestamps to `heartbeat.txt` for the MT5 Watchdog EA. |
+| **System & Monitoring** | `HeartbeatManager` | Every 15 sec | Emits periodic heartbeat timestamps to `ai_agent_heartbeat.txt` for the MT5 Watchdog EA. |
 | | `EAWatchdog` | Every 30 sec | Monitors broker connectivity and dead-man switch health. |
 | | `Dashboard API` | Continuous | FastAPI backend serving REST endpoints and WebSockets to the web dashboard. |
 | | `MT5HealthMonitor` | Every 30 sec | Monitors MT5 terminal IPC connection health with flake-tolerant grace windows. |
@@ -500,8 +500,8 @@ Monika offers two setup packages out of the box:
 
 | Package | Database | MetaTrader 5 | Execution | AI Provider | Telegram Bot | Setup Time |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **🚀 Trial Package** *(Recommended)* | **SQLite (Zero-Config WAL)** | **Required (Demo Account OK)** | **Paper Trading Sandbox** | **Gemini Free (Min 1 key)** | **Required (Mobile Oversight)** | **~2 minutes** |
-| **🔥 Full Package** | **PostgreSQL 16+** | **Required (Live/Demo)** | **Paper & MT5 Live Bridge** | **Multi-Provider + 9Router** | **Required (Mobile Oversight)** | **~10-15 minutes** |
+| **🚀 Trial Package** *(Recommended)* | **SQLite (Zero-Config WAL)** | **Optional (Sandbox Built-in)** | **Paper Trading Sandbox** | **Gemini Free (Min 1 key)** | **Optional (CLI/TUI Built-in)** | **~2 minutes** |
+| **🔥 Full Package** | **PostgreSQL 16+ (`pgvector`)** | **Required (Live/Demo)** | **Paper & MT5 Live Bridge** | **Multi-Provider + Antigravity ACP** | **Recommended (Mobile Oversight)** | **~10-15 minutes** |
 
 > 💡 **Upgrade Anytime:** Start with the **Trial Package**. Whenever you are ready to unlock PostgreSQL, the React 19 Web Dashboard, and live MT5 bridges, run:
 > ```bash
@@ -544,10 +544,11 @@ docker compose -f deploy/docker-compose.vps.yml up -d --build
 
 | Service | Status | Official Registration | Notes |
 | :--- | :--- | :--- | :--- |
-| **MetaTrader 5 Account** | **Required** | In-app (`File` → `Open an Account`) | Free Demo account is 100% fine for testing. |
-| **Telegram Bot** | **Required** | [@BotFather on Telegram](https://t.me/BotFather) | Mobile oversight, trade approval cards, and remote emergency kill. |
+| **MetaTrader 5 Account** | **Optional (Trial) / Required (Live)** | In-app (`File` → `Open an Account`) | Free Demo account works; Trial sandbox simulates execution without MT5. |
+| **Telegram Bot** | **Optional (Recommended)** | [@BotFather on Telegram](https://t.me/BotFather) | Mobile oversight, trade approval cards, and remote emergency kill. |
 | **Google Gemini** | **Required (Pick 1)** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Generous free tier. Requires standard Google account login. |
-| **9Router Gateway** | *Recommended* | [github.com/9router/9router](https://github.com/9router) | Smart local AI proxy (port 20128) for rotation and failover. |
+| **Antigravity ACP Bridge** | *Primary Local Bridge* | Official `agy acp` (localhost port `8877`) | Isolated OS-authenticated Antigravity CLI bridge for multi-turn agent inference. |
+| **9Router Gateway** | *Optional Legacy Proxy* | [github.com/9router/9router](https://github.com/9router) | External OpenAI-compatible proxy (port 20128) if configured manually. |
 | **OpenRouter** | Alternative | [openrouter.ai/keys](https://openrouter.ai/keys) | Single key for open-source and commercial models. |
 | **Groq** | Alternative | [console.groq.com/keys](https://console.groq.com/keys) | Ultra-fast Llama-3 inference (free tier available). |
 | **Anthropic Claude** | Alternative | [console.anthropic.com](https://console.anthropic.com/) | Claude 3.5 Sonnet / Haiku reasoning. |

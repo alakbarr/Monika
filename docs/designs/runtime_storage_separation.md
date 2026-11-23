@@ -1,7 +1,7 @@
 # Architectural Design Specification: Runtime Storage Separation & Layered Resolution Engine
 
 > **Feature**: Runtime Storage Separation & Layered Resolution Engine
-> **Status**: `In Review (Post-Goldfish Audited)`
+> **Status**: `Implemented`
 > **Target Subsystems**: `core/paths`, `application/skills`, `application/analysis/strategies`, `application/scheduler`, `core/analytics`, `infrastructure/storage`
 > **Author**: Antigravity Quantitative Core Team
 > **Date**: 2026-11-03

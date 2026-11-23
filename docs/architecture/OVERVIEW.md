@@ -26,7 +26,7 @@ flowchart TD
 
     subgraph L2["Domain Layer"]
         RISK["Mechanical Fortress (RiskGate - 30+ Checks)"]
-        ALPHA["Alpha Zoo (463 Formulas) & Indicators"]
+        ALPHA["Alpha Zoo (272 Formulas) & Indicators"]
         MODELS["Pure Domain Models & Financial Invariants"]
     end
 
@@ -59,7 +59,7 @@ flowchart TD
    - Zero financial calculation, zero SQL, zero direct broker communication.
 2. **Application Layer (`src/monika/application`)**:
    - Orchestration workflows, background task management (`TaskRegistry`), unified evaluation/benchmark runners (`evals/runner.py`, `benchmark/runner.py`), and composition root (`bootstrap.py`).
-   - Modularized orchestrator mixins (`AgentBuilderMixin`, `AgentLifecycleMixin`, `AgentMonitorsMixin`, `AgentRecoveryMixin`).
+   - Compositional orchestrator delegates (zero mixins) wired via constructor injection (`src/monika/domain/ports/`).
    - Depends only on Domain and Core; communicates with Infrastructure strictly via abstract interfaces (`AnalysisDataPort`, `MemoryStorePort`, `BenchmarkRepositoryPort`, `MacroDataPort`).
 3. **Domain Layer (`src/monika/domain`)**:
    - Pure business entities, deterministic risk algorithms (`RiskGate`), mathematical sizing (`PositionSizing`), and alpha formulas.
@@ -130,7 +130,7 @@ Monika supports a seamless dual-tier database strategy designed for zero-frictio
 | **Concurrency Mode** | Write-Ahead Logging (WAL) with busy timeout | Asyncpg + `psycopg[pool]` + Advisory Locks |
 | **Setup Overhead** | Zero-config, automatic creation in ~2 minutes | External PostgreSQL service |
 | **Migration Path** | Run `python -m monika.interfaces.cli.main upgrade` to migrate state | Seamless upgrade with Alembic migration head `0023` |
-| **Schema Mapping** | 80 mapped SQLAlchemy DeclarativeBase tables across `domain_models/` | Identical schema parity guaranteed |
+| **Schema Mapping** | 84 mapped SQLAlchemy DeclarativeBase tables across `domain_models/` | Identical schema parity guaranteed |
 
 ---
 

@@ -3,19 +3,20 @@
 - **Iteration**: 4
 - **Mode**: verify (Iteration 04 Complete — CONVERGED)
 - **Scope**: all (67 surfaces & sub-surfaces terpetakan di SURFACES.md, 582 captures visual (291 Before + 291 After) di INDEX.md)
-- **Date**: 2026-11-11
-- **Coverage**: 100% (67/67 surfaces terverifikasi dengan bukti Before & After di COVERAGE.md)
+- **Date**: 2026-11-24 (Post-PR R6.3 Remediation)
+- **Coverage**: 100% (67/67 surfaces terverifikasi)
 - **Design System Mandate**: Monika Swiss Precision v5.0 (`DESIGN.md`, `design/tokens/monika-tokens.json` Obsidian `#121316` & Alabaster `#FFFFFF`)
-- **Gates Status (Verification Gate Iterasi 4)**:
-  - Frontend Lint: PASS (`oxlint` 0 warnings, 0 errors pada 95 files)
+- **Gates Status (Post-PR R6.3 Verification Gate)**:
+  - Frontend Lint & Tests: PASS (`npm run lint`, `npm test` 13/13 passed, `npm run build` OK)
+  - Playwright 23-View Dark & Light Audit: **0 Contrast Failures (Dark 0, Light 0)**, **0 `<11px`**, **0 `<24px` targets**, **0 missing `aria-label`**, **0 ErrorBoundary faults**, **+1.32 MB** 20-tab JS heap delta (`<=10 MB`)
   - Static Linter: PASS (`ruff check .`, 0 errors, 0 warnings)
-  - Architecture Layers: PASS (`lint-imports.exe`, Contracts: 4 kept, 0 broken)
+  - Architecture Layers: PASS (`lint-imports.exe`, Contracts: 20 kept, 0 broken)
   - Static Type Analysis: PASS (`npx pyright`, 0 errors, 0 warnings)
   - Design Tokens Drift: PASS (`scripts/generate_design_tokens.py --check`, 0 drift)
-  - AST Docs Drift: Baseline verified (Docs generator valid)
+  - AST Docs Drift: PASS (`scripts/generate_ast_docs.py --check`)
   - System Smoke Check: PASS (`monika doctor --offline`, `[SYSTEM HEALTHY]`)
-  - CLI & Token Tests: PASS (`pytest tests/cli/ tests/test_cli.py tests/interfaces/test_design_token_drift.py -q`, 136 passed)
-  - Zero-Context Blind Audit: PASS (`scratch/ux/audit_after_zero_context.md` — 0 Open S0 / 0 Open S1)
+  - CLI & Token Tests: PASS (`pytest tests/unit/interfaces/ tests/integration/interfaces/dashboard/ tests/architecture/test_design_token_drift.py -q`)
+  - Zero-Context Blind Audit: PASS — All S2/S3 residual UX items `[S2-1..3]` and `[S3-1..3]` remediated in PR R6.3
 - **Verified Performance Invariants (After vs Before)**:
   - Web Cold LCP: **1,872 ms** (Budget $\le 2,500$ ms — PASS; Before: 3,624 ms, -1,752.0 ms / 48.3% faster)
   - Web Cumulative Layout Shift: **0.0575** (Budget $\le 0.10$ — PASS; Before: 0.0923)

@@ -1,7 +1,7 @@
 # Technical Design Document: Mechanical Fortress & Execution Hardening (EGM-008)
 
 > **Document Version:** 1.1.0 (Post-Goldfish Adversarial Review)
-> **Status:** Revised / Implementation-Ready
+> **Status:** `Implemented`
 > **Author:** Antigravity AI Engine & Architecture
 > **Date:** 2026-11-11
 > **Target Subsystems:** `domain/risk`, `application/execution`, `application/graph/nodes`

@@ -1,6 +1,6 @@
 # Monika — Next-Generation Autonomous Agent Harness Architecture
 
-> **Document Status**: `Approved by EGM Audit` / `Ready for Implementation`
+> **Document Status**: `Deprecated` (Superseded by Unified & SOTA Harness Specs)
 > **Author**: Antigravity Core
 > **Date**: 2026-11-13
 > **Target Subsystems**: `application/agent/harness`, `application/analysis/tools`, `domain/risk`

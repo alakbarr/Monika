@@ -1,7 +1,7 @@
 # Polars Adoption & High-Throughput Quantitative Pipeline Architecture
 
 > **Author**: Antigravity Core | **Date**: 2026-11-04
-> **Status**: `Refined Spec (Post-Goldfish Audit)` | **Subsystem**: `core/dataframe`, `domain/market`, `domain/indicators`, `application/backtest`
+> **Status**: `Implemented` | **Subsystem**: `core/dataframe`, `domain/market`, `domain/indicators`, `application/backtest`
 > **Target Files**: `src/monika/core/dataframe/polars_bridge.py`, `src/monika/domain/market/candle_ring_buffer.py`, `src/monika/domain/indicators/factor_primitives.py`, `src/monika/application/backtest/matrix_alignment.py`, `src/monika/application/backtest/price_series.py`, `src/monika/application/backtest/offline_signal_engine.py`, `requirements.txt`, `pyproject.toml`
 
 ---
@@ -236,9 +236,9 @@ Add `load_series_polars` to `CanonicalPriceLoader`:
 
 #### `src/monika/application/backtest/offline_signal_engine.py`
 Implement native Polars indicator calculations with mandatory look-ahead prevention (`.shift(1)`), delegating directly to the canonical SSOT indicator primitives in `src/monika/domain/indicators/polars_indicators.py` (parity-matched to `monika_core_rs` SMA-seeded EMA and Wilder smoothing):
-- `calculate_atr_pl(lf: pl.LazyFrame, period: int = 14) -> pl.LazyFrame`
-- `calculate_ema_pl(lf: pl.LazyFrame, period: int) -> pl.LazyFrame`
-- `calculate_rsi_pl(lf: pl.LazyFrame, period: int = 14) -> pl.LazyFrame`
+- `compute_atr_polars(high, low, close, period=14) -> pl.Series`
+- `compute_ema_polars(close, period=20) -> pl.Series`
+- `compute_rsi_polars(close, period=14) -> pl.Series`
 - All emitted signal columns strictly enforce `pl.col("raw_signal").shift(1)` before evaluation.
 
 ---

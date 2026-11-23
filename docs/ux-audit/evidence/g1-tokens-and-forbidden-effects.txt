@@ -1,88 +1,12 @@
 ================================================================================
 === Raw Hex in TSX ===
 ================================================================================
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:26:  background: isLight ? '#FAF7F2' : '#1A1715',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:27:  textColor: isLight ? '#1C1917' : '#ADA296',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:30:  upColor: isLight ? '#1B5E20' : '#4CAF50',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:31:  downColor: isLight ? '#B71C1C' : '#F46A6A',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:32:  obBull: isLight ? '#1B5E20' : '#4CAF50',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:33:  obBear: isLight ? '#B71C1C' : '#F46A6A',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:34:  fvgBull: isLight ? '#3BA4C4' : '#2A7991',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:35:  fvgBear: isLight ? '#E86C53' : '#B04A36',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:36:  chochColor: isLight ? '#E0962B' : '#D98C28',
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:37:  bosColor: isLight ? '#1B365D' : '#3D6B9E', // Anti-slop Navy
-trading-agent/logging_observability/dashboard/frontend/src/components/charts/CandlestickChart.tsx:38:  timesfmMedian: isLight ? '#3BA4C4' : '#5BC3E0',
-trading-agent/logging_observability/dashboard/frontend/src/components/panels/TerminalPanel.tsx:28:        background: '#0B0906',
-trading-agent/logging_observability/dashboard/frontend/src/components/panels/TerminalPanel.tsx:29:        foreground: '#E8B94A',
-trading-agent/logging_observability/dashboard/frontend/src/components/panels/TerminalPanel.tsx:30:        cursor: '#F5BD38',
-trading-agent/logging_observability/dashboard/frontend/src/components/panels/TerminalPanel.tsx:31:        cursorAccent: '#0B0906',
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:27:      fill="#E5A823"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:28:      stroke="var(--color-win-border, #1C1917)"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:33:    <rect x="6" y="4" width="10" height="7" rx="1" fill="#FAF7F2" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:34:    <line x1="8" y1="6.5" x2="14" y2="6.5" stroke="#877F75" strokeWidth="1.2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:35:    <line x1="8" y1="8.5" x2="12" y2="8.5" stroke="#877F75" strokeWidth="1.2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:39:      fill="#F5BD38"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:40:      stroke="var(--color-win-border, #1C1917)"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:59:    <rect x="2.5" y="3" width="19" height="13" rx="2" fill="#EFE9DF" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:61:    <rect x="4.5" y="5" width="15" height="9" rx="1" fill="#3BA4C4" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:63:    <circle cx="9" cy="8.5" r="1" fill="var(--color-win-border, #1C1917)" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:64:    <circle cx="15" cy="8.5" r="1" fill="var(--color-win-border, #1C1917)" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:65:    <path d="M10 11C10.5 12 13.5 12 14 11" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:67:    <path d="M9 16V18H15V16" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:68:    <rect x="6" y="18" width="12" height="3" rx="1" fill="#D8D2C2" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:86:      fill="#24201D"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:87:      stroke="var(--color-win-border, #1C1917)"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:92:    <rect x="7" y="2" width="10" height="7" rx="0.5" fill="#D8D2C2" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:93:    <rect x="12" y="4" width="2.5" height="4" fill="var(--color-win-border, #1C1917)" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:95:    <rect x="6" y="11" width="12" height="9" rx="1" fill="#3BA4C4" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:96:    <line x1="8" y1="14" x2="16" y2="14" stroke="#FAF7F2" strokeWidth="1.5" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:97:    <line x1="8" y1="17" x2="13" y2="17" stroke="#FAF7F2" strokeWidth="1.5" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:113:    <rect x="3" y="5" width="18" height="14" rx="2" fill="#E86C53" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:115:    <path d="M6 7L12 12L18 7" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:117:    <path d="M3 17L9 11M21 17L15 11" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:133:    <rect x="5" y="3" width="15" height="18" rx="1.5" fill="#FAF7F2" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:135:    <circle cx="4.5" cy="6" r="1.5" fill="#C49A45" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:136:    <circle cx="4.5" cy="10" r="1.5" fill="#C49A45" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:137:    <circle cx="4.5" cy="14" r="1.5" fill="#C49A45" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:138:    <circle cx="4.5" cy="18" r="1.5" fill="#C49A45" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:140:    <line x1="8" y1="7" x2="16" y2="7" stroke="#3BA4C4" strokeWidth="1.5" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:141:    <line x1="8" y1="11" x2="17" y2="11" stroke="#877F75" strokeWidth="1.2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:142:    <line x1="8" y1="15" x2="15" y2="15" stroke="#877F75" strokeWidth="1.2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:158:    <rect x="2" y="18" width="20" height="3" rx="0.5" fill="#5C544C" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:160:    <rect x="7" y="12" width="3" height="6" fill="#C49A45" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:161:    <circle cx="8.5" cy="12" r="1.5" fill="#F5BD38" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:163:    <line x1="4" y1="13" x2="19" y2="9" stroke="var(--color-win-border, #1C1917)" strokeWidth="2.5" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:165:    <line x1="18" y1="9" x2="18" y2="14" stroke="#C49A45" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:166:    <circle cx="18" cy="15" r="1.5" fill="#F5BD38" stroke="var(--color-win-border, #1C1917)" strokeWidth="1" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:168:    <rect x="16" y="5" width="4" height="4" rx="1" fill="var(--color-win-border, #1C1917)" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:184:    <ellipse cx="12" cy="14" rx="8" ry="7" fill="#E25B45" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:185:    <circle cx="12" cy="14" r="5" fill="#B04A36" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" strokeDasharray="2 2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:186:    <path d="M10 12L12 16L14 12" stroke="#FAF7F2" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:188:    <path d="M10 2H14V5C14 6.5 13 8 12 9C11 8 10 6.5 10 5V2Z" fill="#C49A45" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:203:    <circle cx="12" cy="12" r="9" fill="#3BA4C4" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:205:    <line x1="3" y1="12" x2="21" y2="12" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:207:    <ellipse cx="12" cy="12" rx="4.5" ry="9" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:208:    <line x1="12" y1="3" x2="12" y2="21" stroke="var(--color-win-border, #1C1917)" strokeWidth="1.5" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:224:    <rect x="5" y="4" width="14" height="3" rx="1" fill="#D8D2C2" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:225:    <rect x="9.5" y="2" width="5" height="2" rx="0.5" fill="var(--color-win-border, #1C1917)" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:227:    <path d="M6 7L7.5 20C7.6 20.6 8.1 21 8.7 21H15.3C15.9 21 16.4 20.6 16.5 20L18 7" fill="#EFE9DF" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:228:    <line x1="10" y1="10" x2="10" y2="17" stroke="#877F75" strokeWidth="1.5" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:229:    <line x1="14" y1="10" x2="14" y2="17" stroke="#877F75" strokeWidth="1.5" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:245:    <path d="M4 8H7L12 4V20L7 16H4C3.45 16 3 15.55 3 15V9C3 8.45 3.45 8 4 8Z" fill="#F5BD38" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" strokeLinejoin="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:249:        <line x1="16" y1="9" x2="21" y2="14" stroke="#E25B45" strokeWidth="2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:250:        <line x1="21" y1="9" x2="16" y2="14" stroke="#E25B45" strokeWidth="2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:255:        <path d="M15.5 8.5C16.5 9.5 17 10.7 17 12C17 13.3 16.5 14.5 15.5 15.5" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:256:        <path d="M18.5 5.5C20.5 7.5 21.5 9.7 21.5 12C21.5 14.3 20.5 16.5 18.5 18.5" stroke="var(--color-win-border, #1C1917)" strokeWidth="2" strokeLinecap="round" />
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:278:      fill="#E6F2F2"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:279:      stroke="var(--color-win-border, #1C1917)"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:285:      stroke="#88D4D0"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:292:      stroke="var(--color-win-border, #1C1917)"
-trading-agent/logging_observability/dashboard/frontend/src/components/ui/Icons.tsx:298:      stroke="#E5A823"
+(None found)
 
 ================================================================================
 === Forbidden Effects (blur, rounded-full) ===
 ================================================================================
-(None found)
+frontend/src/components/charts/candlestick/ChartHud.tsx:39:        backdropFilter: 'blur(8px)',
 
 ================================================================================
 === 1.5px Non-integer Borders ===

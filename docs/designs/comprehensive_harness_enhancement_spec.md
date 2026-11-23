@@ -1,7 +1,7 @@
 # Monika — Comprehensive Agent Harness & Autonomous Systems Architecture
 
 > **Version**: 3.1.0 | **Date**: 2026-11-13
-> **Status**: `In Review` | **EGM Stage**: Stage 4 (Post-EGM Adversarially Hardened Specification)
+> **Status**: `Deprecated` | **EGM Stage**: Stage 4 (Superseded by Unified & SOTA Harness Specs)
 > **Author**: Antigravity AI Engine (Incorporating Design, Zoom-Out, and Implementation Readiness Audits)
 > **Target Subsystems**: `agent/harness/`, `agent/chat/`, `analysis/tools/`, `infrastructure/sandboxes/`, `infrastructure/lsp/`, `infrastructure/browser/`, `scheduler/`
 > **Anchored Documents**: `PRD.md` (Mechanical Fortress & RiskGate Invariants), `AGENTS.md` v3.1 (§1 Financial Safety, §2 Truthfulness, §3 Quality Gates, §5 Engineering Standards)

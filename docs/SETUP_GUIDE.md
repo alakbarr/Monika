@@ -30,7 +30,7 @@ Monika menyediakan dua profil paket instalasi yang dirancang untuk kebutuhan ber
 | MetaTrader 5 | Opsional (Sistem berjalan tanpa aplikasi MT5) | Wajib terpasang untuk routing order ke broker |
 | Model Kecerdasan Buatan | Google Gemini Free Tier (Rotasi multi-key) | Multi-Provider Matrix (Claude, GPT, Gemini, Groq) |
 | Antarmuka Pengguna | Terminal CLI Interaktif dan Supervisi Telegram | React 19 Web Cockpit, Terminal UI (TUI), Telegram |
-| AI Routing Gateway | Koneksi langsung ke API provider | 9Router Local Gateway (Port 20128) |
+| AI Routing Gateway | Koneksi langsung ke API provider / Antigravity ACP | Antigravity ACP Bridge (Port 8877) atau Proxy eksternal opsional |
 | Prediksi Volatilitas | ATR (14) dan Average Daily Range (ADR) | Google TimesFM 3.0 Neural Quantile Forecaster |
 
 > [!NOTE]
@@ -176,7 +176,7 @@ Jika beralih ke live execution pada Windows:
    - Buka MetaEditor di MT5.
    - Buka file `src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA.mq5`.
    - Tekan F7 untuk kompilasi hingga menghasilkan file `AIAgent_EA.ex5`.
-   - Pasang EA tersebut ke salah satu chart di terminal MT5. EA ini berfungsi sebagai *dead-man's switch* yang otomatis mengamankan posisi terbuka jika proses Python terputus lebih dari 120 detik.
+   - Pasang EA tersebut ke salah satu chart di terminal MT5. EA ini berfungsi sebagai *dead-man's switch* yang memeriksa `ai_agent_heartbeat.txt` dan otomatis mengamankan posisi terbuka jika proses Python terputus lebih dari 240 detik.
 
 ---
 
@@ -216,8 +216,8 @@ python -m monika.interfaces.cli.main upgrade
 
 ### Tahapan yang Dijalankan oleh Assistant Upgrade
 1. **Verifikasi Database**: Mengonfirmasi koneksi PostgreSQL. Jika belum memiliki server PostgreSQL lokal, wizard menawarkan inisialisasi otomatis kontainer Docker `monika-postgres` dan menjalankan migrasi skema tabel via Alembic.
-2. **Dashboard Web Frontend**: Memeriksa runtime Node.js dan menginstal paket npm di folder `logging_observability/dashboard/frontend`.
-3. **9Router AI Gateway**: Mengaktifkan gateway proxy lokal untuk load balancing model.
+2. **Dashboard Web Frontend**: Memeriksa runtime Node.js dan menginstal paket npm di folder `frontend/`.
+3. **Antigravity ACP Bridge (Opsional)**: Mengonfigurasi gateway lokal Antigravity ACP (port `8877`) atau proxy eksternal opsional untuk load balancing model.
 4. **Bobot Google TimesFM 3.0**: Menawarkan opsi unduh file bobot model deep learning (~1.3 GB) dari Hugging Face untuk analisis quantile volatilitas.
 5. **Pembaruan Konfigurasi**: Mengubah parameter `installation_tier: full` pada file `config/settings.yaml`.
 
@@ -494,8 +494,8 @@ python -m monika.interfaces.cli.main upgrade
 
 ### Upgrade Pipeline Stages
 1. **Database Migration**: Tests PostgreSQL connectivity, provides automated Docker spawning if absent, and runs schema migrations via Alembic.
-2. **Dashboard Compilation**: Installs npm dependencies in `logging_observability/dashboard/frontend`.
-3. **9Router Configuration**: Enables the local routing gateway on port 20128.
+2. **Dashboard Compilation**: Installs npm dependencies and builds the Web Dashboard in `frontend/`.
+3. **Antigravity ACP Bridge (Optional)**: Configures the official localhost Antigravity ACP bridge (port `8877`) or an optional external proxy.
 4. **Google TimesFM 3.0 Weights**: Optionally downloads neural volatility checkpoint weights (~1.3 GB) from Hugging Face.
 5. **Config Persistence**: Writes `installation_tier: full` to `config/settings.yaml`.
 

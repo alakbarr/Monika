@@ -31,7 +31,7 @@ By participating in this project, you agree to abide by the [Contributor Covenan
 ### Prerequisites
 - **Python 3.14+**
 - **Node.js 18+** & `npm` (for the Web Dashboard)
-- **PostgreSQL 16+** (required for async advisory locks, event bus, and persistent state)
+- **Database Backend:** SQLite WAL (zero-config Trial default at `data/monika.db`) or **PostgreSQL 16+** with `pgvector` (required for Full / Production async advisory locks and integration CI).
 - **MetaTrader 5** (Desktop Terminal installed on Windows, or accessed via Wine / RPC bridge on Linux)
 - **Git**
 

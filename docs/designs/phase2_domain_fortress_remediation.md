@@ -1,6 +1,6 @@
 # Phase 2 Forensic Remediation & Mechanical Fortress Hardening
 
-> **governance_status**: `Approved`
+> **governance_status**: `Implemented`
 > **audit_reference**: [FASE_2_AUDIT_REPORT.md](../audits/FASE_2_AUDIT_REPORT.md)
 > **compliance_baseline**: [AGENTS.md](../../AGENTS.md), [PRD.md](../../PRD.md), [ADR-002](../adr/ADR-002-mechanical-fortress-and-riskgate-invariants.md)
 > **owner_decisions**: Explicit approval (`D1-A`, `D2-A`, `D3-A`, `D4 Approved`): port `domain/indicators/pattern_similarity/` (3 files) and delete `models_resolver.py` 100%; harden & wire the 4 institutional orphans (`CryptoAuditLedger` moved to `infrastructure/storage/` with HMAC-SHA256 + `O(1)` tail verify + `LedgerLockError` + `asyncio.to_thread`, `PortfolioOptimizer` fixed `group_caps`/`converged`/`US30` + advisory in `portfolio_synthesis.py`, `StateFreezeGuard` wired in `risk_gate_node.py` with explicit frozen upstream keys + deep-copy, `IPostTradeInspectionPlugin` runner `run_post_trade_inspections()` in `ModularRiskRegistry` -> `analysis_submission.py`); standardize `TradeProposal.confluence_score` to `0-20`; update 12 outdated contract test files in separate `test:` commits (`AGENTS.md §2`).

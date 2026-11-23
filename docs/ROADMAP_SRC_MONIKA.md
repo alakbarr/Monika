@@ -1,9 +1,9 @@
 # Roadmap Migrasi Bertahap ke `src/monika` (Clean Architecture)
 
-> **Status:** COMPLETED / ARCHIVED (All 1,490 source files successfully migrated to `src/monika`)  
-> **Versi:** 2.2.0 (Final Architecture Transition)  
-> **Terakhir Diperbarui:** 12 Oktober 2026  
-> **Prinsip Utama:** Zero-Downtime, Zero-Breakage (Two-Way Facade Shims), Zero-Suppression (No `# type: ignore`), Triple Quality Gate 100% Green.  
+> **Status:** COMPLETED / ARCHIVED (All 1,490 source files successfully migrated to `src/monika`)
+> **Versi:** 2.2.0 (Final Architecture Transition)
+> **Terakhir Diperbarui:** 12 Oktober 2026
+> **Prinsip Utama:** Zero-Downtime, Zero-Breakage (Two-Way Facade Shims), Zero-Suppression (No `# type: ignore`), Triple Quality Gate 100% Green.
 > **Audit Coverage:** 100% (1.490 file Python sumber terverifikasi di filesystem).
 
 ---
@@ -58,7 +58,7 @@ infrastructure ──┴────────────┘
 
 **Aturan Emas:** Layer luar boleh import layer dalam. Layer dalam DILARANG import layer luar. Pelanggaran harus diselesaikan melalui **Dependency Inversion** (interface/protocol di layer dalam, implementasi konkret di layer luar).
 
-### 2.3 Shim Protocol (Backward Compatibility)
+### 2.3 Shim Protocol *(Historical Transition Phase — Retired Post-Migration; `trading-agent/` Removed)*
 
 Setiap file Python yang dipindahkan WAJIB meninggalkan re-export shim di lokasi aslinya di `trading-agent/`:
 
@@ -93,7 +93,7 @@ flowchart TD
 
 ## 3. PR-1: Migrasi Pure Domain Core (524 file)
 
-**Target:** `src/monika/domain/`  
+**Target:** `src/monika/domain/`
 **Fokus:** Aturan bisnis murni, kalkulasi kuantitatif, dan model finansial deterministik — ZERO dependensi ke database, network, LLM, atau presentation.
 
 ### 3.1 `src/monika/domain/risk/` (20 file)
@@ -180,7 +180,7 @@ ruff check src/monika/domain trading-agent/risk trading-agent/execution trading-
 
 ## 4. PR-2: Migrasi Infrastructure Layer (101 file)
 
-**Target:** `src/monika/infrastructure/`  
+**Target:** `src/monika/infrastructure/`
 **Fokus:** Komponen yang menyentuh I/O eksternal: Database PostgreSQL, Broker MT5/IBKR/Paper, EA Watchdog, Sandbox Backends, LLM Providers, dan ML Inference Engines.
 
 ### 4.1 `src/monika/infrastructure/database/` (34 file)
@@ -253,7 +253,7 @@ ruff check src/monika/infrastructure
 
 ## 5. PR-3: Migrasi Core Foundation (46 file)
 
-**Target:** `src/monika/core/`  
+**Target:** `src/monika/core/`
 **Fokus:** Pondasi terdasar aplikasi yang diimpor oleh layer lainnya: Konfigurasi, Security Guards, Telemetry/Logging, dan Primitives murni.
 
 ### 5.1 `src/monika/core/config/` (11 file)
@@ -315,7 +315,7 @@ ruff check src/monika/core
 
 ## 6. PR-4: Migrasi Interface Layer (89 file)
 
-**Target:** `src/monika/interfaces/`  
+**Target:** `src/monika/interfaces/`
 **Fokus:** Saluran komunikasi manusia dan sistem eksternal: Telegram Bot, Interactive CLI / TUI, Web Dashboard FastAPI, Omnichannel Messaging Gateway, dan Frontend React 19.
 
 ### 6.1 `src/monika/interfaces/telegram/` (17 file)
@@ -396,7 +396,7 @@ ruff check src/monika/interfaces
 
 ## 7. PR-5: Migrasi Data Ingestion & Scrapers (65 file)
 
-**Target:** `src/monika/infrastructure/data_ingestion/`  
+**Target:** `src/monika/infrastructure/data_ingestion/`
 **Fokus:** Komponen penarik data pasar, makro ekonomi, berita RSS, dan sentiment orderbook.
 
 ### 7.1 `src/monika/infrastructure/data_ingestion/sources/` (25 file)
@@ -430,7 +430,7 @@ ruff check src/monika/infrastructure/data_ingestion
 
 ## 8. PR-6: Migrasi Agent Runtime & Deliberation Engine (476 file)
 
-**Target:** `src/monika/application/`  
+**Target:** `src/monika/application/`
 **Fokus:** Multi-agent runtime loop, LangGraph cognitive workflow graph, reasoning analysis engines, dynamic tools, dan execution orchestration.
 
 > [!IMPORTANT]
@@ -577,7 +577,7 @@ ruff check src/monika
 
 ### 10.1 `config/settings.py` → `provider.credential_pool` (core → infrastructure)
 
-**Masalah:** `Settings` di layer core mengimpor `CredentialPool` dari infrastruktur.  
+**Masalah:** `Settings` di layer core mengimpor `CredentialPool` dari infrastruktur.
 **Solusi — Protocol Inversion:**
 1. Di `src/monika/core/config/protocols.py`, definisikan Protocol:
    ```python
@@ -592,7 +592,7 @@ ruff check src/monika
 
 ### 10.2 `activity_logger.py` & `tracing/exporters.py` → `database.db` / `models` (core → infrastructure)
 
-**Masalah:** Logger dan tracer telemetry langsung membuka session SQLAlchemy/asyncpg.  
+**Masalah:** Logger dan tracer telemetry langsung membuka session SQLAlchemy/asyncpg.
 **Solusi — Abstract Log Sink Pattern:**
 1. Di `src/monika/core/telemetry/sinks.py`:
    ```python
@@ -607,14 +607,14 @@ ruff check src/monika
 
 ### 10.3 `utils/streaming/stream_scrubber.py` → `telegram_bot.sanitizer` (lower layer → presentation)
 
-**Masalah:** Scrubber utilitas bergantung pada escaping parser Telegram di layer presentasi.  
+**Masalah:** Scrubber utilitas bergantung pada escaping parser Telegram di layer presentasi.
 **Solusi:**
 1. Ekstrak parser pembersih regex murni ke `src/monika/core/streaming/sanitizer.py`.
 2. `telegram_bot/sanitizer.py` mewarisi atau memanggil scrubber kanonik tersebut.
 
 ### 10.4 `graph/checkpointers/` → Database Storage (application → infrastructure)
 
-**Masalah:** Checkpointer LangGraph SQLite dan dual-persistence ditaruh di dalam graph node orchestration.  
+**Masalah:** Checkpointer LangGraph SQLite dan dual-persistence ditaruh di dalam graph node orchestration.
 **Solusi:**
 Pindahkan kedua checkpointer (`dual_checkpointer.py`, `sqlite_checkpointer.py`) ke `src/monika/infrastructure/graph/checkpointers/`. Layer aplikasi (`graph/workflow.py`) hanya menerima checkpointer saver via parameter konstruktor.
 
