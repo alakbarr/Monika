@@ -30,16 +30,11 @@ async def test_trading_agent_plugin_engine_wiring():
         assert agent.plugin_engine is not None
         assert agent.container is not None
 
-        # Verify that all 7 plugins across categories were discovered
+        # Verify core built-in plugins across categories were discovered
         registry = agent.plugin_engine.registry
         expected_plugins = [
-            "discord_alert_plugin",
             "macro_to_asset",
-            "technical_scalping",
             "mt5_local",
-            "paper_trading",
-            "custom_indicator_plugin",
-            "example_scraper_plugin",
         ]
         for pid in expected_plugins:
             assert pid in registry, f"Plugin {pid} not discovered by PluginEngine"

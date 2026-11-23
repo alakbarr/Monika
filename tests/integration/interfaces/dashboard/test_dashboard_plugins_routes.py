@@ -62,7 +62,10 @@ def test_install_plugin_validation_rejection(client):
 
 
 def test_install_plugin_mock_success(client):
-    with patch("monika.interfaces.dashboard.routes.plugins.run_pip_install") as mock_pip:
+    with (
+        patch("monika.interfaces.dashboard.routes.plugins.validate_package_spec", return_value=(True, "")),
+        patch("monika.interfaces.dashboard.routes.plugins.run_pip_install") as mock_pip,
+    ):
         mock_pip.return_value = (True, "Successfully installed monika-plugin-test-1.0.0")
 
         payload = {"package_name": "monika-plugin-test"}

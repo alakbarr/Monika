@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import delete, func, select
@@ -34,25 +35,42 @@ from monika.infrastructure.database.models import (
 )
 
 
+def _opt_float(val: object) -> Optional[float]:
+    return float(val) if isinstance(val, (int, float, Decimal)) and not isinstance(val, bool) else None
+
+
+def _opt_int(val: object) -> Optional[int]:
+    return int(val) if isinstance(val, (int, float, Decimal)) and not isinstance(val, bool) else None
+
+
+def _opt_str(val: object) -> Optional[str]:
+    return val if isinstance(val, str) and val else None
+
+
 def _to_closed_summary(trade: Any) -> ClosedTradeSummary:
+    raw_id = _opt_int(getattr(trade, "id", None))
+    raw_symbol = _opt_str(getattr(trade, "symbol", None))
+    raw_dir = _opt_str(getattr(trade, "direction", None))
+    raw_entry = _opt_float(getattr(trade, "entry_price", None))
+    raw_status = _opt_str(getattr(trade, "accounting_status", None))
     return ClosedTradeSummary(
-        trade_id=int(getattr(trade, "id", 0) or 0),
-        symbol=str(getattr(trade, "symbol", "") or ""),
-        direction=str(getattr(trade, "direction", "") or ""),
-        entry_price=float(getattr(trade, "entry_price", 0.0) or 0.0),
-        stop_loss=float(trade.stop_loss) if getattr(trade, "stop_loss", None) is not None else None,
-        take_profit=float(trade.take_profit) if getattr(trade, "take_profit", None) is not None else None,
-        pnl_pct=float(trade.pnl_pct) if getattr(trade, "pnl_pct", None) is not None else None,
-        exit_reason=str(trade.exit_reason) if getattr(trade, "exit_reason", None) is not None else None,
+        trade_id=raw_id if raw_id is not None else 0,
+        symbol=raw_symbol if raw_symbol is not None else "",
+        direction=raw_dir if raw_dir is not None else "",
+        entry_price=raw_entry if raw_entry is not None else 0.0,
+        stop_loss=_opt_float(getattr(trade, "stop_loss", None)),
+        take_profit=_opt_float(getattr(trade, "take_profit", None)),
+        pnl_pct=_opt_float(getattr(trade, "pnl_pct", None)),
+        exit_reason=_opt_str(getattr(trade, "exit_reason", None)),
         opened_at=getattr(trade, "opened_at", None),
         closed_at=getattr(trade, "closed_at", None),
-        holding_hours=float(trade.holding_hours) if getattr(trade, "holding_hours", None) is not None else None,
-        source_strategy_id=str(trade.source_strategy_id) if getattr(trade, "source_strategy_id", None) else None,
-        accounting_status=str(getattr(trade, "accounting_status", "ok") or "ok"),
-        analysis_id=int(trade.analysis_id) if getattr(trade, "analysis_id", None) is not None else None,
-        detection_method=getattr(trade, "detection_method", None),
-        decision_source=getattr(trade, "decision_source", None),
-        confluence_factors_json=getattr(trade, "confluence_factors_json", None),
+        holding_hours=_opt_float(getattr(trade, "holding_hours", None)),
+        source_strategy_id=_opt_str(getattr(trade, "source_strategy_id", None)),
+        accounting_status=raw_status if raw_status is not None else "ok",
+        analysis_id=_opt_int(getattr(trade, "analysis_id", None)),
+        detection_method=_opt_str(getattr(trade, "detection_method", None)),
+        decision_source=_opt_str(getattr(trade, "decision_source", None)),
+        confluence_factors_json=_opt_str(getattr(trade, "confluence_factors_json", None)),
     )
 
 
@@ -253,29 +271,33 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
             out.append(
                 ClosedTradeWithAnalysis(
                     trade=_to_closed_summary(trade),
-                    decision=str(analysis.decision) if analysis and analysis.decision else None,
-                    decision_source=str(analysis.decision_source) if analysis and analysis.decision_source else None,
-                    was_debate_modified=bool(analysis.was_debate_modified) if analysis else False,
-                    confluence_score=int(analysis.confluence_score)
-                    if analysis and analysis.confluence_score is not None
+                    decision=_opt_str(getattr(analysis, "decision", None)) if analysis is not None else None,
+                    decision_source=_opt_str(getattr(analysis, "decision_source", None))
+                    if analysis is not None
                     else None,
-                    confluence_factors_json=str(analysis.confluence_factors_json)
-                    if analysis and analysis.confluence_factors_json
+                    was_debate_modified=bool(getattr(analysis, "was_debate_modified", False))
+                    if analysis is not None and isinstance(getattr(analysis, "was_debate_modified", False), bool)
+                    else False,
+                    confluence_score=_opt_int(getattr(analysis, "confluence_score", None))
+                    if analysis is not None
                     else None,
-                    priced_in_score=int(analysis.priced_in_score)
-                    if analysis and analysis.priced_in_score is not None
+                    confluence_factors_json=_opt_str(getattr(analysis, "confluence_factors_json", None))
+                    if analysis is not None
                     else None,
-                    ssvp_cds_score_at_analysis=float(analysis.ssvp_cds_score_at_analysis)
-                    if analysis and analysis.ssvp_cds_score_at_analysis is not None
+                    priced_in_score=_opt_int(getattr(analysis, "priced_in_score", None))
+                    if analysis is not None
                     else None,
-                    specialist_biases_json=str(analysis.specialist_biases_json)
-                    if analysis and analysis.specialist_biases_json
+                    ssvp_cds_score_at_analysis=_opt_float(getattr(analysis, "ssvp_cds_score_at_analysis", None))
+                    if analysis is not None
                     else None,
-                    analysis_source_strategy_id=str(analysis.source_strategy_id)
-                    if analysis and analysis.source_strategy_id
+                    specialist_biases_json=_opt_str(getattr(analysis, "specialist_biases_json", None))
+                    if analysis is not None
                     else None,
-                    analysis_symbol=str(analysis.symbol) if analysis and analysis.symbol else None,
-                    rationale=str(analysis.rationale) if analysis and analysis.rationale else None,
+                    analysis_source_strategy_id=_opt_str(getattr(analysis, "source_strategy_id", None))
+                    if analysis is not None
+                    else None,
+                    analysis_symbol=_opt_str(getattr(analysis, "symbol", None)) if analysis is not None else None,
+                    rationale=_opt_str(getattr(analysis, "rationale", None)) if analysis is not None else None,
                 )
             )
         return out
@@ -596,13 +618,13 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
         )
         return [
             CandidateLessonRecord(
-                lesson_id=int(c.id),
-                symbol=str(c.symbol),
-                lesson_text=str(c.lesson_text),
+                lesson_id=_opt_int(getattr(c, "id", None)) or 0,
+                symbol=_opt_str(getattr(c, "symbol", None)) or "",
+                lesson_text=_opt_str(getattr(c, "lesson_text", None)) or "",
                 proposed_at=c.proposed_at,
-                condition_tags=getattr(c, "condition_tags", None),
-                trigger_condition=getattr(c, "trigger_condition", None),
-                status=str(c.status),
+                condition_tags=_opt_str(getattr(c, "condition_tags", None)),
+                trigger_condition=_opt_str(getattr(c, "trigger_condition", None)),
+                status=_opt_str(getattr(c, "status", None)) or "",
             )
             for c in rows
         ]

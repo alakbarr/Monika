@@ -25,13 +25,15 @@ from monika.infrastructure.database.cost_tracker import CostTracker
 from monika.core.config.profile_applicator import ALL_49_ROLES, ALL_TASK_ROLES
 from monika.core.config.schemas import HarnessConfig, TradingAgentConfig
 from monika.core.security.tool_classification import ToolCapability
-from monika.domain.ports import ApprovalHubPort, RiskStateQueryPort, ToolDispatchPort
+from monika.domain.ports import RiskRepositoryPort
+from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 
 def test_domain_ports_and_64_task_roles() -> None:
-    assert RiskStateQueryPort is not None
-    assert ApprovalHubPort is not None
-    assert ToolDispatchPort is not None
+    assert RiskRepositoryPort is not None
+    assert AgentRuntimeOpsPort is not None
+    assert ToolRuntimePort is not None
     assert len(ALL_TASK_ROLES) == 61
     assert ALL_49_ROLES is ALL_TASK_ROLES
     for role in (

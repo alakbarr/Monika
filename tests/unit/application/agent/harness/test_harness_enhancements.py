@@ -286,10 +286,14 @@ class TestGeneralToolPruner:
 # ==============================================================================
 class TestInstructionBudgeter:
     def test_truncate_to_byte_budget_utf8_ascii(self):
-        text = "abcdefghij" * 10  # 100 bytes
-        truncated, was_trunc = InstructionBudgeter.truncate_to_byte_budget_utf8(text, max_bytes=50)
+        text = "abcdefghij" * 20  # 200 bytes
+        tiny, was_trunc_tiny = InstructionBudgeter.truncate_to_byte_budget_utf8(text, max_bytes=50)
+        assert was_trunc_tiny is True
+        assert len(tiny.encode("utf-8")) <= 50
+
+        truncated, was_trunc = InstructionBudgeter.truncate_to_byte_budget_utf8(text, max_bytes=120)
         assert was_trunc is True
-        assert len(truncated.encode("utf-8")) <= 150  # includes notice
+        assert len(truncated.encode("utf-8")) <= 120
         assert "abcdefghij" in truncated
 
     def test_truncate_to_byte_budget_utf8_multibyte(self):

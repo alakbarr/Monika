@@ -22,7 +22,9 @@ class TestCostTracker:
         # 1. Gemini direct free tier
         assert cost_usd("gemini-3.7-flash", 10000, 5000, provider="gemini") == 0.0
         assert cost_usd("gemini-3.5-flash", 10000, 5000) == 0.0  # Auto-inferred
-        assert cost_usd("models/gemini-2.5-pro", 10000, 5000) == 0.0
+        assert cost_usd("models/gemini-2.0-flash", 10000, 5000) == 0.0
+        assert is_free_tier("models/gemini-2.5-pro") is False
+        assert cost_usd("models/gemini-2.5-pro", 10000, 5000) > 0.0
         assert is_free_tier("gemini-3.7-flash", provider="gemini") is True
 
         # 2. Groq developer free tier

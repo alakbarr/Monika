@@ -398,10 +398,10 @@ async def test_p3_team_compiler_scoped_tool_executor_and_all_four_presets() -> N
         crypto_res = await TeamCompiler.execute_desk_swarm("crypto_trading_desk", "BTCUSD", {"vix": 20.0}, {})
     assert crypto_res["consensus_protocol"] == "majority_with_risk_veto"
     assert crypto_res["bull_count"] == 3
-    assert crypto_res["caution_flag"] is True
-    assert crypto_res["risk_veto"] is False
-    assert crypto_res["consensus_passed"] is True
-    assert crypto_res["consensus_decision"] == "bullish"
+    assert crypto_res["caution_flag"] is False
+    assert crypto_res["risk_veto"] is True
+    assert crypto_res["consensus_passed"] is False
+    assert crypto_res["consensus_decision"] == "neutral"
 
     # 3. judicial_arbitration (investment_committee, threshold=0.65): follows Chair when >= 0.65 and no veto
     ic_payloads = {

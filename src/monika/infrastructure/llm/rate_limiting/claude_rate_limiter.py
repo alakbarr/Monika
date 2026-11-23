@@ -82,10 +82,12 @@ class ClaudeRateLimiter:
                             oldest_item = token_history[0] if token_history else (now, 0)
                             wait_time = max(wait_time, 60.0 - (now - oldest_item[0]) + 0.1)
 
-                    if last_start > 0.0:
+                    if 0.0 < last_start <= now:
                         time_since_last = now - last_start
                         if time_since_last < cls.MIN_DELAY_BETWEEN_SESSIONS:
                             wait_time = max(wait_time, cls.MIN_DELAY_BETWEEN_SESSIONS - time_since_last)
+                    elif last_start > now:
+                        cls._last_session_start.pop(bucket, None)
 
                     if wait_time <= 0.0:
                         ts = time.monotonic()
@@ -101,6 +103,14 @@ class ClaudeRateLimiter:
             else:
                 logger.info(f"Claude rate limiter throttled: waiting {wait_time:.1f}s")
             await asyncio.sleep(wait_time)
+
+    @classmethod
+    def reset(cls) -> None:
+        """Reset recorded call/token windows and session timestamps (for test isolation)."""
+        with cls._sync_lock:
+            cls._call_times.clear()
+            cls._token_history.clear()
+            cls._last_session_start.clear()
 
     @classmethod
     def get_current_rpm(cls, key_id: str = "") -> int:

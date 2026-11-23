@@ -31,11 +31,12 @@ async def test_liquidity_sweep_edge():
         assert not sig.valid
         assert "volume not confirmed" in sig.rationale
 
-        # 3. Accept if structure and volume
+        # 3. Accept if structure, volume, and verified entry_price
         mock_detect.return_value = {
             "structure_confirmed": True,
             "volume_confirmed": True,
             "valid_for_direction": "buy",
+            "entry_price": 1.0850,
             "reasons": ["ok"],
         }
         sig = await strategy.evaluate(session, "EURUSD", settings)

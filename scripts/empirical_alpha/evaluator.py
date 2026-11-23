@@ -25,7 +25,7 @@ from monika.domain.indicators.classic import (
     compute_rsi as _canonical_rsi,
     compute_stochastic as _canonical_stoch,
 )
-from monika.domain.risk.instruments import get_pip_size as _canonical_get_pip_size
+from monika.domain.ports.runtime_ports import get_pip_size as _canonical_get_pip_size
 
 
 def get_pip_size(symbol: str) -> float:

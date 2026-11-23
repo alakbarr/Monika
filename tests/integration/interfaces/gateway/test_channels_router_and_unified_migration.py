@@ -312,7 +312,9 @@ async def test_p5_3_gateway_chat_completions_multiturn_tools_usage_and_sse(
     real_agent = ChatAgent(settings={}, user_id="api_client", is_admin=True, interface="cli")
     GatewayAgentRuntime.reset()
     monkeypatch.setattr(
-        GatewayAgentRuntime, "get_default_chat_agent", classmethod(lambda cls, is_admin=False: real_agent)
+        GatewayAgentRuntime,
+        "get_default_chat_agent",
+        classmethod(lambda cls, is_admin=False, session_id=None: real_agent),
     )
 
     try:

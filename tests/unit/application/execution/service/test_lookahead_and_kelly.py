@@ -5,13 +5,14 @@
 # ==============================================================================
 
 import os
+import sys
 import pytest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from monika.application.execution.service.risk_evaluator import RiskEvaluatorMixin
 from monika.application.analytics.paper_tracker import _group_by_symbol
-from scripts.update_index_toc import generate_toc
+from scripts.generate_ast_docs import main as generate_ast_docs_main
 
 
 class _DummyRiskEvaluator(RiskEvaluatorMixin):
@@ -118,7 +119,6 @@ async def test_risk_evaluator_negative_expectancy_returns_zero():
 
 
 def test_update_index_toc_check_mode():
-    """Verify update_index_toc check_only does not fail when INDEX.md is synced."""
-    # Running check_only on clean INDEX.md should not raise SystemExit
-    result = generate_toc(check_only=True)
-    assert result is None
+    """Verify generate_ast_docs --check returns 0 when INDEX.md & STRUCTURE.md are synced."""
+    with patch.object(sys, "argv", ["generate_ast_docs.py", "--check"]):
+        assert generate_ast_docs_main() == 0

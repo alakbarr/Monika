@@ -83,9 +83,15 @@ def test_headless_callers_do_not_import_telegram_bot_chat_agent():
     import monika.interfaces.cli.main as cli_main_mod
 
     # Check source code of key functions for direct core chat_agent / UnifiedAgentLoop imports (never telegram)
+    import monika.interfaces.gateway.agent_runtime as agent_runtime_mod
+
     api_src = inspect.getsource(api_mod.get_default_chat_agent)
+    runtime_src = inspect.getsource(agent_runtime_mod.GatewayAgentRuntime.get_default_chat_agent)
     assert "monika.interfaces.telegram.chat_agent" not in api_src
-    assert "monika.application.agent.chat_agent" in api_src or "from agent.chat_agent import ChatAgent" in api_src
+    assert "monika.interfaces.telegram.chat_agent" not in runtime_src
+    assert (
+        "GatewayAgentRuntime.get_default_chat_agent" in api_src and "monika.application.agent.chat_agent" in runtime_src
+    )
 
     cron_src = inspect.getsource(cron_mod.UnifiedCronEngine._dispatch_job)
     assert "monika.interfaces.telegram.chat_agent" not in cron_src
@@ -132,18 +138,11 @@ def test_models_decomposition_facade_and_submodules():
         assert hasattr(models, sym), f"Missing {sym} on models"
         assert hasattr(domain_models, sym), f"Missing {sym} on domain_models"
 
-    # Monkeypatch synchronization
-    original = models.Trade
-    try:
-        dummy: Any = object()
-        setattr(models, "Trade", dummy)
-        assert domain_models.Trade is dummy
-        import monika.infrastructure.database.domain_models.trading as dm_trading
+    # Canonical module identity synchronization
+    import monika.infrastructure.database.domain_models.trading as dm_trading
 
-        assert dm_trading.Trade is dummy
-    finally:
-        setattr(models, "Trade", original)
-        assert domain_models.Trade is original
+    assert models.Trade is domain_models.Trade
+    assert domain_models.Trade is dm_trading.Trade
 
 
 def test_tui_decomposition_facade_and_submodules():

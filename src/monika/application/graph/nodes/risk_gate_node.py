@@ -177,6 +177,7 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
 
             is_paper = bool(get_paper_trading_config(sched_settings).get("enabled", True))
             equity: Optional[float] = None
+            acc: Optional[dict[str, Any]] = None
             if mt5_client:
                 try:
                     acc = await mt5_client.get_account_info()
@@ -312,6 +313,7 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                                     decision_source=pre_dec_src,
                                     is_ai_discretionary=is_ai_discretionary_source(pre_strat_id or None, pre_dec_src),
                                     is_paper=is_paper,
+                                    account_info=acc,
                                 )
                                 if sizing_res and sizing_res.recommended_lots > 0:
                                     calc_lots = sizing_res.recommended_lots

@@ -45,6 +45,22 @@ DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 from monika.core.security.log_redactor import RedactingFormatter
 
 
+def configure_suppressed_logger() -> logging.Logger:
+    """Attach a NullHandler and honor MONIKA_TRACE_SUPPRESSED without importing logging from monika.__init__."""
+    suppressed = logging.getLogger("monika.suppressed")
+    suppressed.propagate = False
+    if not suppressed.handlers:
+        suppressed.addHandler(logging.NullHandler())
+    if os.environ.get("MONIKA_TRACE_SUPPRESSED") != "1":
+        suppressed.setLevel(logging.CRITICAL)
+    else:
+        suppressed.setLevel(logging.DEBUG)
+    return suppressed
+
+
+configure_suppressed_logger()
+
+
 def _close_and_clear_handlers(logger: logging.Logger) -> None:
     retained: list[logging.Handler] = []
     for h in list(logger.handlers):

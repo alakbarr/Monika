@@ -269,10 +269,16 @@ class PositionSizer:
         direction = norm_dir
         is_backtest_run = bool(kwargs.get("is_backtest", False)) or (as_of is not None)
         live_used_margin: float = 0.0
-        if self._mt5 is not None:
+        account_info = kwargs.get("account_info")
+        if account_info is not None or self._mt5 is not None:
             try:
-                async with asyncio.timeout(5.0):
-                    info = await self._mt5.get_account_info()
+                if isinstance(account_info, dict):
+                    info = account_info
+                elif self._mt5 is not None:
+                    async with asyncio.timeout(5.0):
+                        info = await self._mt5.get_account_info()
+                else:
+                    info = None
                 if info:
                     if info.get("is_cent_account"):
                         is_cent = True
@@ -280,7 +286,8 @@ class PositionSizer:
                     if raw_margin is not None:
                         live_used_margin = float(raw_margin) / (100.0 if is_cent else 1.0)
                     if account_equity is None:
-                        live_equity = float(info.get("normalized_equity") if is_cent else (info.get("equity") or 0.0))
+                        raw_eq = info.get("normalized_equity") if is_cent else info.get("equity")
+                        live_equity = float(raw_eq or 0.0)
                         if not math.isfinite(live_equity) or live_equity <= 0:
                             eq_f = live_equity if math.isfinite(live_equity) else 0.0
                             rp_f = (

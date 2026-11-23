@@ -1367,6 +1367,7 @@
     - `async log_fallback_event(task_role: str, from_slot: str, from_model: str, ...) -> int | None` - *Catat peristiwa failover/fallback LLM ke ActivityLog DB dan file logger.*
     - `async bulk(entries: list[dict], session) -> int` - *Catat banyak entri sekaligus dalam 1 transaksi (batch).*
 - **Top-Level Functions**:
+  - `configure_suppressed_logger() -> logging.Logger`: Attach a NullHandler and honor MONIKA_TRACE_SUPPRESSED without importing logging from monika.__init__.
   - `shutdown_logging() -> None`: Stop the background QueueListener worker thread cleanly.
   - `setup_logging(log_dir: str, level: int, max_bytes: int, ...) -> logging.Logger`: Setup root logger with non-blocking QueueHandler and RedactingFormatter.
   - `get_activity_logger() -> ActivityLogger`: Mendapatkan singleton instance `ActivityLogger`.
@@ -10601,6 +10602,7 @@
     - `async record_decay_outcome(session: object, trade: PaperTradeView) -> None` - *Record paper trade outcome into StrategyDecayMonitor for edge alpha degradation tracking.*
     - `async record_post_close_outcomes(session: object, trade: PaperTradeView) -> None` - *Run factor attribution, trade autopsy, decay tracking, and OutcomeLinker after trade closure.*
     - `clear_sl_watermark(trade: PaperTradeView) -> None` - *Remove cached SL update timestamps when a trade closes.*
+    - `clear_all_sl_watermarks() -> None` - *Clear all cached SL update timestamps (used for test and cycle isolation).*
 - **Top-Level Functions**:
   - `get_paper_initial_balance(settings: dict[str, Any] | None) -> float`: Resolve paper initial balance from nested or top-level paper_trading config.
   - `savepoint_ctx(session: object) -> Any`: Return an async SAVEPOINT context manager when supported by the session, else nullcontext.
@@ -16803,6 +16805,7 @@
 - **Classes**:
   - `class ClaudeRateLimiter`: Sliding-window monotonic rate limiter for Claude API calls, partitioned by credential hash.
     - `async acquire_session_slot(model_name: str, estimated_tokens: int, provider_name: str, ...) -> None` - *Wait until it's safe to start a new Claude session without holding locks during sleep.*
+    - `reset() -> None` - *Reset recorded call/token windows and session timestamps (for test isolation).*
     - `get_current_rpm(key_id: str) -> int`
     - `get_current_tpm(key_id: str) -> int`
 

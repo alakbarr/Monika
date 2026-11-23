@@ -497,7 +497,7 @@ class TestSchedulerEventBusIntegration:
             symbol="EURUSD", bid=1.0600, ask=1.0602, last=1.0601, timestamp=now + timedelta(seconds=10)
         )
 
-        detector.check = AsyncMock(return_value=[{"symbol": "EURUSD", "range_move": 0.0300}])
+        detector.check = AsyncMock(return_value=[])
 
         bus = reset_event_bus()
         cb_received = []
@@ -511,12 +511,15 @@ class TestSchedulerEventBusIntegration:
         mock_ctx = AsyncMock()
         mock_ctx.__aenter__.return_value = mock_session
 
-        with patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx):
+        with (
+            patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx),
+            patch("monika.application.scheduler.flash_crash_detector.get_session", return_value=mock_ctx),
+        ):
             await detector.on_tick(tick2)
 
         detector.check.assert_awaited_once()
         assert len(cb_received) == 1
-        assert cb_received[0].component == "FlashCrashDetector"
+        assert cb_received[0].component == "flash_crash:EURUSD"
         assert "EURUSD" in cb_received[0].reason
 
     @pytest.mark.asyncio
@@ -1080,14 +1083,17 @@ class TestEventDrivenHarnessEdgeCases:
         mock_ctx.__aenter__.return_value = mock_session
         mock_session.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=None)))
 
-        with patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx):
+        with (
+            patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx),
+            patch("monika.application.scheduler.flash_crash_detector.get_session", return_value=mock_ctx),
+        ):
             await detector.on_tick(tick2)
 
         # Protection MUST have run directly
         detector._protect_open_positions.assert_awaited_once()
         assert detector.is_symbol_blocked("EURUSD") is True
         assert len(cb_events) == 1
-        assert cb_events[0].component == "FlashCrashDetector"
+        assert cb_events[0].component == "flash_crash:EURUSD"
 
     @pytest.mark.asyncio
     async def test_trailing_stop_manager_on_tick_throttling(self):

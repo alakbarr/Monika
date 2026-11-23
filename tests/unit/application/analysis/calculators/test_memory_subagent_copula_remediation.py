@@ -85,7 +85,9 @@ async def test_decision_log_fts_indexing_triggered():
     mock_session.refresh = AsyncMock(side_effect=lambda obj: setattr(obj, "id", 1))
 
     with (
-        patch("monika.infrastructure.database.safe_ops.safe_commit", new_callable=AsyncMock) as mock_commit,
+        patch(
+            "monika.infrastructure.database.repositories.memory_store_repository.safe_commit", new_callable=AsyncMock
+        ) as mock_commit,
         patch(
             "monika.application.analysis.memory.session_search.SessionSearchEngine.index_reflection",
             new_callable=AsyncMock,

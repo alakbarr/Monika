@@ -23,11 +23,62 @@ if str(_src_dir) not in sys.path:
 import monika  # noqa: F401
 import monika.infrastructure.database.models  # noqa: F401
 import monika.application.services.technical_indicator_service  # noqa: F401
-from monika.application.bootstrap import ensure_infra_ports_registered, ensure_risk_ports_registered
+from monika.application.bootstrap import ensure_infra_ports_registered
+from monika.core.telemetry.activity_logger import configure_suppressed_logger
 from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 from monika.domain.market.playbook_screener import PlaybookRegistry
 from monika.infrastructure.adapters.auth_mcp_adapter import FileAlphaCatalogAdapter
 from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
+
+configure_suppressed_logger()
+
+
+def _test_notifier_factory():
+    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+
+    return AgentNotifier()
+
+
+def _register_test_ports() -> None:
+    """Register baseline infra/repo test ports without overriding per-test regime/threshold mocks."""
+    from monika.application.analysis.strategies.evidence_store import EvidenceStore
+    from monika.application.analytics.paper_tracker import PaperTracker
+    from monika.application.validation.data_validator import validate_data_freshness
+    from monika.domain.ports import (
+        register_data_freshness_validator,
+        register_event_publisher,
+        register_evidence_store_factory,
+        register_notifier,
+        register_pattern_similarity_repository,
+        register_playbook_catalog_repository,
+        register_risk_data_provider_factory,
+        register_session_factory,
+        register_suspended_symbols_provider,
+    )
+    from monika.infrastructure.database.db import get_session
+    from monika.infrastructure.database.event_store import TradingEventStore
+    from monika.infrastructure.database.repositories.pattern_similarity_repository import (
+        SqlAlchemyPatternSimilarityRepository,
+    )
+    from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
+
+    ensure_infra_ports_registered()
+    register_evidence_store_factory(lambda: EvidenceStore())
+    register_notifier(_test_notifier_factory)
+    register_event_publisher(TradingEventStore)
+    register_session_factory(get_session)
+    register_risk_data_provider_factory(
+        lambda session=None, settings=None: SqlAlchemyRiskRepository(session=session, settings=settings)
+    )
+    register_pattern_similarity_repository(
+        lambda session=None, settings=None: SqlAlchemyPatternSimilarityRepository(session=session, settings=settings)
+    )
+    register_data_freshness_validator(validate_data_freshness)
+    register_suspended_symbols_provider(lambda settings=None: PaperTracker(settings))
+    pb_repo = PlaybookCatalogRepository()
+    PlaybookRegistry.set_repository(pb_repo)
+    register_playbook_catalog_repository(pb_repo)
+
 
 os.environ.setdefault("PTB_TIMEDELTA", "1")
 _test_rt_dir = os.path.join(tempfile.gettempdir(), "monika_test_runtime_data")
@@ -44,9 +95,8 @@ if _isolated_example_cfg.is_file():
 os.environ.setdefault("MONIKA_CONFIG_DIR", str(_isolated_cfg_root))
 atexit.register(shutil.rmtree, _isolated_cfg_root, ignore_errors=True)
 
-PlaybookRegistry.set_repository(PlaybookCatalogRepository())
 FactorRegistry.configure_catalog_port(FileAlphaCatalogAdapter())
-ensure_risk_ports_registered()
+_register_test_ports()
 
 hypothesis_settings.register_profile(
     "ci",
@@ -142,6 +192,7 @@ def isolate_runtime_environment_and_state(monkeypatch, tmp_path, tmp_path_factor
     def _reset_singletons() -> None:
         from monika.core.container import ServiceContainer
         from monika.core.telemetry.sinks import set_telemetry_sink
+        from monika.domain.ports import RiskPortRegistry
         from monika.infrastructure.database import telemetry_sinks
         from monika.domain.market.candle_ring_buffer import RingBufferHub
         from monika.domain.market.market_data_bus import MarketDataBus
@@ -149,8 +200,14 @@ def isolate_runtime_environment_and_state(monkeypatch, tmp_path, tmp_path_factor
         from monika.application.analysis.strategies.decay_monitor import StrategyDecayMonitor
         from monika.infrastructure.database.cost_tracker import CostTracker
 
+        from monika.application.analytics.paper_position_book import PaperPositionBook
+        from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
+
         ServiceContainer.reset()
-        ensure_risk_ports_registered()
+        RiskPortRegistry.reset()
+        _register_test_ports()
+        PaperPositionBook.clear_all_sl_watermarks()
+        ClaudeRateLimiter.reset()
         if telemetry_sinks._GLOBAL_BATCHED_SINK is not None:
             sink = telemetry_sinks._GLOBAL_BATCHED_SINK
             if sink._flusher_task and not sink._flusher_task.done():
@@ -201,6 +258,7 @@ def protect_external_boundaries(monkeypatch, request):
 
     OpenRouterProvider._client_pool.clear()
     FallbackClientWrapper._shared_role_slot_cooldowns.clear()
+    FallbackClientWrapper._shared_role_backoff.clear()
     ProviderCircuitBreaker.reset()
     EndpointBlackhole.reset()
 
@@ -239,6 +297,7 @@ def protect_external_boundaries(monkeypatch, request):
 
     OpenRouterProvider._client_pool.clear()
     FallbackClientWrapper._shared_role_slot_cooldowns.clear()
+    FallbackClientWrapper._shared_role_backoff.clear()
     ProviderCircuitBreaker.reset()
     EndpointBlackhole.reset()
     try:

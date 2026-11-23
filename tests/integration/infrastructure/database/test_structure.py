@@ -102,7 +102,7 @@ class TestMarketStructureAnalyzer:
         )
 
         # Bullish FVG from gap_low=12 to gap_high=18
-        filled = analyzer._check_fvg_filled(df, 0, 18, 12, "bullish")
+        filled = analyzer._analyzer._check_fvg_filled(df, 0, 18, 12, "bullish")
         assert filled is not None  # filled when low hits 10 <= 12
 
     def test_find_order_blocks(self, analyzer):

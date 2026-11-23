@@ -14,7 +14,8 @@ from typing import Any, AsyncIterator, Optional
 
 from sqlalchemy import desc, or_, select, text
 
-from monika.infrastructure.database.db import AsyncSessionLocal, get_engine
+from monika.infrastructure.database import db as _db
+from monika.infrastructure.database.db import AsyncSessionLocal
 from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,
@@ -92,7 +93,7 @@ class SqlAlchemyServiceDashboardQueryRepository:
             await session.commit()
 
     async def probe_engine_health(self) -> bool:
-        engine = get_engine()
+        engine = _db.get_engine()
         try:
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
@@ -108,7 +109,7 @@ class SqlAlchemyServiceDashboardQueryRepository:
     ) -> dict[str, object]:
         from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
 
-        engine = get_engine()
+        engine = _db.get_engine()
         db_ok = await self.probe_engine_health()
 
         last_scraper = None

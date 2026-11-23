@@ -1466,17 +1466,29 @@ class TestToolExecutor:
             ),
         )
 
+        mock_price = MagicMock()
+        mock_price.scalar_one_or_none.return_value.close = 1.0850
+
+        mock_atr = MagicMock()
+        mock_atr.scalar_one_or_none.return_value.value_json = '{"atr": 0.0050}'
+
         mock_ts = MagicMock()
         mock_ts.scalar_one_or_none.return_value = datetime.now(timezone.utc)
 
         def execute_side_effect(*args, **kwargs):
             query = str(args[0]).lower()
             res = MagicMock()
+            if "max(" in query or "min(" in query:
+                return mock_ts
             if "fundamental_briefs" in query:
                 res.scalar_one_or_none.return_value = mock_brief
                 res.scalars.return_value.all.return_value = [mock_brief]
-            elif "price_ohlcv" in query or "technical_indicators" in query:
-                res.scalar_one_or_none.return_value = datetime.now(timezone.utc)
+            elif "price_ohlcv" in query:
+                return mock_price
+            elif "technical_indicators" in query and "timestamp" in query and "indicator_name" not in query:
+                return mock_ts
+            elif "technical_indicators" in query:
+                return mock_atr
             else:
                 res.scalar_one_or_none.return_value = None
                 res.scalars.return_value.all.return_value = []
@@ -1501,7 +1513,7 @@ class TestToolExecutor:
                 "invalidation": "Invalid if price closes below 1.0780 with strong bearish momentum",
                 "priced_in_score": 6,
                 "confluence_score": 9,
-                "confluence_factors": ["order_block", "fvg_retest"],
+                "confluence_factors": ["fundamental_bias", "d1_trend", "near_fvg", "near_order_block", "dxy_confirms"],
                 "entry_condition": {"type": "market", "detail": "Immediate market entry"},
                 "invalidation_price": 1.0780,
                 "invalidation_direction": "below",
@@ -1522,7 +1534,7 @@ class TestToolExecutor:
                 "invalidation": "Invalid if price closes below 1.0780 with strong bearish momentum",
                 "priced_in_score": 6,
                 "confluence_score": 9,
-                "confluence_factors": ["order_block", "fvg_retest"],
+                "confluence_factors": ["fundamental_bias", "d1_trend", "near_fvg", "near_order_block", "dxy_confirms"],
                 "entry_condition": {"type": "market", "detail": "Immediate market entry"},
                 "invalidation_price": 1.0780,
                 "invalidation_direction": "below",
@@ -1570,14 +1582,29 @@ class TestToolExecutor:
             ),
         )
 
+        mock_price = MagicMock()
+        mock_price.scalar_one_or_none.return_value.close = 154.80
+
+        mock_atr = MagicMock()
+        mock_atr.scalar_one_or_none.return_value.value_json = '{"atr": 0.80}'
+
+        mock_ts = MagicMock()
+        mock_ts.scalar_one_or_none.return_value = datetime.now(timezone.utc)
+
         def execute_side_effect(*args, **kwargs):
             query = str(args[0]).lower()
             res = MagicMock()
+            if "max(" in query or "min(" in query:
+                return mock_ts
             if "fundamental_briefs" in query:
                 res.scalar_one_or_none.return_value = mock_brief
                 res.scalars.return_value.all.return_value = [mock_brief]
-            elif "price_ohlcv" in query or "technical_indicators" in query:
-                res.scalar_one_or_none.return_value = datetime.now(timezone.utc)
+            elif "price_ohlcv" in query:
+                return mock_price
+            elif "technical_indicators" in query and "timestamp" in query and "indicator_name" not in query:
+                return mock_ts
+            elif "technical_indicators" in query:
+                return mock_atr
             else:
                 res.scalar_one_or_none.return_value = None
                 res.scalars.return_value.all.return_value = []
@@ -1602,7 +1629,13 @@ class TestToolExecutor:
                 "invalidation": "Invalid if price breaks below 153.50",
                 "priced_in_score": 5,
                 "confluence_score": 8,
-                "confluence_factors": ["order_block"],
+                "confluence_factors": [
+                    "d1_trend",
+                    "trend_continuation",
+                    "breakout_expansion",
+                    "dxy_confirms",
+                    "rsi_neutral",
+                ],
                 "entry_condition": {"type": "market", "detail": "Immediate entry"},
                 "invalidation_price": 153.50,
                 "invalidation_direction": "below",

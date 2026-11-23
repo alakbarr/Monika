@@ -3,12 +3,8 @@ Unit tests for modular telegram command descriptors and routing (telegram_bot/ha
 """
 
 import pytest
-from monika.interfaces.telegram.handlers import (
-    TRADING_COMMAND_DESCRIPTORS,
-    MARKET_COMMAND_DESCRIPTORS,
-    SYSTEM_COMMAND_DESCRIPTORS,
-)
-from monika.interfaces.telegram.command_router import DIRECT_COMMANDS
+from monika.interfaces.telegram.handlers import TRADING_COMMAND_DESCRIPTORS
+from monika.interfaces.telegram.command_router import COMMAND_REGISTRY, DIRECT_COMMANDS
 
 
 def test_trading_command_descriptors_integrity():
@@ -21,31 +17,29 @@ def test_trading_command_descriptors_integrity():
 
 
 def test_market_command_descriptors_integrity():
-    assert "status" in MARKET_COMMAND_DESCRIPTORS
-    assert "positions" in MARKET_COMMAND_DESCRIPTORS
-    assert "vix" in MARKET_COMMAND_DESCRIPTORS
-    assert "brief" in MARKET_COMMAND_DESCRIPTORS
-    assert MARKET_COMMAND_DESCRIPTORS["status"].admin_only is False
+    for cmd in ("status", "positions", "vix", "brief"):
+        assert COMMAND_REGISTRY.get(cmd) is not None
+    status_spec = COMMAND_REGISTRY.get("status")
+    assert status_spec is not None and status_spec.admin_only is False
 
 
 def test_system_command_descriptors_integrity():
-    assert "start" in SYSTEM_COMMAND_DESCRIPTORS
-    assert "help" in SYSTEM_COMMAND_DESCRIPTORS
-    assert "stats" in SYSTEM_COMMAND_DESCRIPTORS
-    assert "backtest" in SYSTEM_COMMAND_DESCRIPTORS
-    assert "profile" in SYSTEM_COMMAND_DESCRIPTORS
-    assert SYSTEM_COMMAND_DESCRIPTORS["backtest"].admin_only is True
-    assert SYSTEM_COMMAND_DESCRIPTORS["profile"].admin_only is True
+    for cmd in ("start", "help", "stats", "backtest", "profile"):
+        assert COMMAND_REGISTRY.get(cmd) is not None
+    backtest_spec = COMMAND_REGISTRY.get("backtest")
+    profile_spec = COMMAND_REGISTRY.get("profile")
+    assert backtest_spec is not None and backtest_spec.admin_only is True
+    assert profile_spec is not None and profile_spec.admin_only is True
 
 
 def test_cross_consistency_with_direct_commands():
-    # Verify critical admin commands in descriptors match DIRECT_COMMANDS registry
+    # Verify critical admin commands in descriptors and COMMAND_REGISTRY match DIRECT_COMMANDS
     for name, desc in TRADING_COMMAND_DESCRIPTORS.items():
         if name in DIRECT_COMMANDS:
             assert desc.admin_only == DIRECT_COMMANDS[name]["admin_only"]
-    for name, desc in SYSTEM_COMMAND_DESCRIPTORS.items():
-        if name in DIRECT_COMMANDS:
-            assert desc.admin_only == DIRECT_COMMANDS[name]["admin_only"]
+    for spec in COMMAND_REGISTRY.specs:
+        if spec.name in DIRECT_COMMANDS:
+            assert spec.admin_only == DIRECT_COMMANDS[spec.name]["admin_only"]
 
 
 def test_command_registry_contains_profile_and_strategy():

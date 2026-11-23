@@ -29,6 +29,7 @@ async def test_quant_promoted_trade_synthesizes_levels():
                 "confidence": 0.4,
                 "analysis_id": 999,
                 "entry_price": 83000.0,
+                "atr": 500.0,
                 "stop_loss": 0.0,
                 "take_profit": 0.0,
             }
@@ -66,8 +67,12 @@ async def test_quant_promoted_trade_synthesizes_levels():
     mock_db_res.scalar_one_or_none.return_value = 83000.0
     mock_session.execute.return_value = mock_db_res
 
+    mock_get_sess = MagicMock()
+    mock_get_sess.return_value.__aenter__.return_value = mock_session
+
     with (
-        patch("monika.infrastructure.database.db.get_session") as mock_get_sess,
+        patch("monika.infrastructure.database.db.get_session", new=mock_get_sess),
+        patch("monika.application.graph.nodes.risk_gate_node.get_session", new=mock_get_sess),
         patch(
             "monika.application.analysis.arbitration.signal_arbitrator.SignalArbitrator.arbitrate",
             new=AsyncMock(return_value=mock_arb_res),
@@ -131,6 +136,7 @@ async def test_risk_gate_node_persists_to_asset_analysis_without_setter_error():
                 "confidence": 0.4,
                 "analysis_id": 101,
                 "entry_price": 83000.0,
+                "atr": 500.0,
                 "stop_loss": 0.0,
                 "take_profit": 0.0,
             }
@@ -163,8 +169,12 @@ async def test_risk_gate_node_persists_to_asset_analysis_without_setter_error():
     mock_db_res.scalar_one_or_none.return_value = 83000.0
     mock_session.execute.return_value = mock_db_res
 
+    mock_get_sess = MagicMock()
+    mock_get_sess.return_value.__aenter__.return_value = mock_session
+
     with (
-        patch("monika.infrastructure.database.db.get_session") as mock_get_sess,
+        patch("monika.infrastructure.database.db.get_session", new=mock_get_sess),
+        patch("monika.application.graph.nodes.risk_gate_node.get_session", new=mock_get_sess),
         patch(
             "monika.application.analysis.arbitration.signal_arbitrator.SignalArbitrator.arbitrate",
             new=AsyncMock(return_value=mock_arb_res),

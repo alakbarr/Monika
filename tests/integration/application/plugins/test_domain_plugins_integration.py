@@ -48,7 +48,7 @@ async def test_macro_to_asset_pipeline():
     pipeline = MacroToAssetPipeline(scheduler=mock_scheduler)
     engine.register_plugin(pipeline)
 
-    assert engine.active_pipeline is pipeline
+    assert engine.active_pipeline() is pipeline
 
     mock_session = create_mock_async_session()
     proposals = await pipeline.execute_analysis_cycle(mock_session, ["EURUSD", "GBPUSD"])

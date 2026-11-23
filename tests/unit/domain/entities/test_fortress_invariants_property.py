@@ -45,15 +45,21 @@ _TIMESTAMP_VALUES = st.one_of(
 @pytest.fixture(autouse=True, scope="module")
 def _suppress_noisy_loggers():
     """Suppress warning spam from expected property failures."""
+    saved: list[tuple[logging.Logger, int]] = []
     for name in (
         "TradingAgent.BracketOptimizer",
         "TradingAgent.PositionSizing",
         "TradingAgent.Market",
         "monika.domain",
     ):
-        l = logging.getLogger(name)
-        l.setLevel(logging.ERROR)
-    yield
+        log = logging.getLogger(name)
+        saved.append((log, log.level))
+        log.setLevel(logging.ERROR)
+    try:
+        yield
+    finally:
+        for log, prev_level in saved:
+            log.setLevel(prev_level)
 
 
 # ---------------------------------------------------------------------------

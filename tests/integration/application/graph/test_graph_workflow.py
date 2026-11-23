@@ -378,6 +378,7 @@ async def test_plan_refinement_node_execution():
                         "symbol": "EURUSD",
                         "decision": "buy",
                         "entry_price": 1.0850,
+                        "atr": 0.0010,
                         "stop_loss": 1.0845,
                         "take_profit": 1.0860,
                         "risk_multiplier": 1.0,
@@ -472,21 +473,21 @@ async def test_execution_node_slippage_sandbox_rejection(db_session):
         rejection_reason="SLIPPAGE_UNFAVORABLE: Edge (0.0002) to stress drag (0.0005) below 1.1",
     )
 
+    trade_tuple = (
+        "EURUSD",
+        {
+            "analysis_id": analysis.id,
+            "confidence": 0.85,
+            "decision": "buy",
+            "entry_price": 1.0850,
+            "stop_loss": 1.0845,
+            "take_profit": 1.0852,
+        },
+    )
     state = {
         "summary": {},
-        "actionable_trades": [
-            (
-                "EURUSD",
-                {
-                    "analysis_id": analysis.id,
-                    "confidence": 0.85,
-                    "decision": "buy",
-                    "entry_price": 1.0850,
-                    "stop_loss": 1.0845,
-                    "take_profit": 1.0852,
-                },
-            )
-        ],
+        "actionable_trades": [trade_tuple],
+        "approved_trades": [trade_tuple],
         "cycle_id": "test-slippage-cycle",
     }
     config = {"configurable": {"scheduler": mock_scheduler}}

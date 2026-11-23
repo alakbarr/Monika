@@ -263,6 +263,7 @@ async def test_performance_reviewer_structured_confluence_tag_matching():
     mock_exec3.scalars.return_value.all.return_value = pre_trades
 
     mock_session.execute.side_effect = [mock_exec1, mock_exec2, mock_exec3]
+    mock_session.get = AsyncMock(return_value=candidate)
 
     with patch(
         "monika.application.analysis.memory.lesson_consolidator.promote_lesson_to_playbook", new_callable=AsyncMock

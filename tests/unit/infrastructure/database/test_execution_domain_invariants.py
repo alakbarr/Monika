@@ -116,6 +116,7 @@ async def test_performance_reviewer_causal_setup_attribution():
         # 3. select pre trades
         MagicMock(scalars=lambda: MagicMock(all=lambda: pre_trades)),
     ]
+    mock_session.get = AsyncMock(return_value=cand)
 
     with patch(
         "monika.application.analysis.memory.lesson_consolidator.promote_lesson_to_playbook", new_callable=AsyncMock

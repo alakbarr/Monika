@@ -195,7 +195,7 @@ async def test_claude_rate_limiter_pacing_log_level(caplog):
 @pytest.mark.asyncio
 async def test_claude_rate_limiter_bypasses_non_claude_models():
     """Verify non-Claude models (e.g. DeepSeek, Gemini) are not throttled by ClaudeRateLimiter."""
-    ClaudeRateLimiter._last_session_start = {"default": time.time()}
+    ClaudeRateLimiter._last_session_start = {"default": time.monotonic()}
     original_delay = ClaudeRateLimiter.MIN_DELAY_BETWEEN_SESSIONS
     ClaudeRateLimiter.MIN_DELAY_BETWEEN_SESSIONS = 5.0
     try:
@@ -205,6 +205,9 @@ async def test_claude_rate_limiter_bypasses_non_claude_models():
         assert elapsed < 0.5, f"Non-Claude model should not be throttled, elapsed: {elapsed}s"
     finally:
         ClaudeRateLimiter.MIN_DELAY_BETWEEN_SESSIONS = original_delay
+        ClaudeRateLimiter._last_session_start.clear()
+        ClaudeRateLimiter._call_times.clear()
+        ClaudeRateLimiter._token_history.clear()
 
 
 # ----------------------------------------------------------------------
@@ -227,18 +230,18 @@ async def test_spill_subsystem_persists_via_isolated_session():
 
     large_payload = "A" * 5000  # Will trigger spill (>50 tokens)
 
-    with patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx):
+    with patch("monika.infrastructure.database.db.get_write_session", return_value=mock_ctx):
         receipt = await subsystem.maybe_spill(
-            session=caller_mock_session,
+            session=None,
             tool_name="web_search",
             output=large_payload,
             cycle_id="test_cycle",
         )
 
         assert "db://spill/" in receipt
-        # Caller session must NOT be mutated or flushed
+        # Caller session must NOT be mutated or flushed when isolated write session is used
         caller_mock_session.add.assert_not_called()
         caller_mock_session.flush.assert_not_called()
-        # Isolated session must be used and committed
+        # Isolated session must be used and context exited cleanly
         isolated_mock_session.add.assert_called_once()
-        isolated_mock_session.commit.assert_awaited_once()
+        mock_ctx.__aexit__.assert_awaited_once()

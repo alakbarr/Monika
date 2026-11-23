@@ -472,6 +472,11 @@ class PaperPositionBook:
         if trade.analysis_id:
             _SL_UPDATED_AT.pop(("analysis", int(trade.analysis_id)), None)
 
+    @staticmethod
+    def clear_all_sl_watermarks() -> None:
+        """Clear all cached SL update timestamps (used for test and cycle isolation)."""
+        _SL_UPDATED_AT.clear()
+
 
 __all__ = [
     "PaperPositionBook",

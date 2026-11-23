@@ -59,9 +59,33 @@ async def test_pair_group_tranche_is_allowed(db_session):
     db_session.add(_open_trade("BTCUSD"))
     await db_session.commit()
 
-    ok, _ = await _Gate()._check_no_duplicate(db_session, "BTCUSD", pair_group_id="btc-tranche", is_paper=True)
+    # PR R1.3: an ungrouped open paper trade blocks starting a new pair group
+    ok_ungrouped, _ = await _Gate()._check_no_duplicate(
+        db_session, "BTCUSD", pair_group_id="btc-tranche", is_paper=True
+    )
+    assert ok_ungrouped is False
 
-    assert ok is True
+    from monika.infrastructure.database.models import Position
+
+    grouped = Position(
+        symbol="ETHUSD",
+        direction="buy",
+        volume=0.1,
+        entry_price=3000.0,
+        sl=2900.0,
+        tp=3200.0,
+        pair_group_id="eth-tranche",
+        status="open",
+        is_paper=True,
+        opened_at=datetime.now(UTC),
+    )
+    db_session.add(grouped)
+    await db_session.commit()
+
+    ok_same_group, _ = await _Gate()._check_no_duplicate(
+        db_session, "ETHUSD", pair_group_id="eth-tranche", is_paper=True
+    )
+    assert ok_same_group is True
 
 
 @pytest.mark.asyncio

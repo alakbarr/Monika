@@ -231,6 +231,9 @@ def test_manual_order_preview(client):
 def test_manual_order_submit(client):
     """Verify POST /api/orders/submit executes order to MT5 with HMAC preview token and logs position."""
     mock_mt5 = MagicMock()
+    mock_mt5.get_account_info = AsyncMock(
+        return_value={"equity": 10000.0, "balance": 10000.0, "is_cent_account": False}
+    )
     mock_mt5.place_order = AsyncMock(return_value={"success": True, "ticket": 888777, "price": 1.0850})
 
     mock_verdict = MagicMock()
