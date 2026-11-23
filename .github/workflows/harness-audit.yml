@@ -41,7 +41,7 @@ jobs:
 
       - name: Run Offline Eval Tests
         run: |
-          python -m pytest tests/evals tests/benchmark -q
+          python -m pytest tests/unit/application/evals tests/unit/application/benchmark tests/integration/application/benchmark tests/unit/application/agent/harness tests/integration/application/agent/harness tests/unit/domain/harness -q
 
       - name: Run Harness Audit
         run: |
