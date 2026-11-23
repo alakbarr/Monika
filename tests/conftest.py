@@ -527,7 +527,7 @@ def isolate_disk_kill_switch_flag(monkeypatch, tmp_path_factory, request):
 
     monkeypatch.setattr(core_estop_mod, "get_estop_file_path", _isolated_estop_file)
     monkeypatch.setattr(estop_mod, "get_estop_file_path", _isolated_estop_file)
-    if "test_p0_safety_and_invariants" not in request.node.nodeid:
+    if "test_trading_safety_and_estop_invariants" not in request.node.nodeid:
         monkeypatch.setattr(
             core_estop_mod,
             "get_estop_candidate_paths",

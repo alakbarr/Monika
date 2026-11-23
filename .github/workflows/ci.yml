@@ -242,4 +242,4 @@ jobs:
         env:
           PYTHONPATH: src
         run: |
-          python -m pytest tests/core/test_rust_native_bridge.py tests/core/test_rust_kernels_parity.py -v
+          python -m pytest tests/unit/core/native/test_rust_native_bridge.py tests/architecture/test_rust_kernels_parity.py -v

@@ -2455,1096 +2455,1152 @@ Monika/
 │   ├── tsconfig.node.json
 │   ├── vite.config.ts
 │   └── vitest.config.ts
-│   ├── agent/
-│   │   ├── test_agent_loop.py
-│   │   ├── test_agentic_architecture_and_prompt_audit_fixes.py
-│   │   ├── test_cache_reaper_nonblocking.py
-│   │   ├── test_chat_grounding_and_causal_inquiry.py
-│   │   ├── test_chat_memory_budget.py
-│   │   ├── test_chat_router_tiers.py
-│   │   ├── test_core_and_error_taxonomy.py
-│   │   ├── test_epistemic_cognitive_overhaul.py
-│   │   ├── test_file_write_approval.py
-│   │   ├── test_harness_effort_recovery_and_antislop.py
-│   │   ├── test_mandatory_tool_enforcement.py
-│   │   ├── test_mcp_write_approval.py
-│   │   ├── test_memory_skills_and_traps.py
-│   │   ├── test_memory_supervisor.py
-│   │   ├── test_moa_loop.py
-│   │   ├── test_multiagent_and_delegation.py
-│   │   ├── test_p0_harness_security_and_invariants.py
-│   │   ├── test_p0_safety_and_invariants.py
-│   │   ├── test_p1_small_model_and_harness_substrate.py
-│   │   ├── test_p2_roles_capabilities_and_thinking_ssot.py
-│   │   ├── test_p3_prompt_ssot_skills_and_team_compiler.py
-│   │   ├── test_p4_tools_compression_and_subagents.py
-│   │   ├── test_p5_channels_router_and_unified_migration.py
-│   │   ├── test_p6_eval_harness_and_gepa_ssot.py
-│   │   ├── test_pgvector_startup_check.py
-│   │   ├── test_phase1_wiring_and_safety_fixes.py
-│   │   ├── test_phase1b_role_parity_wiring_and_cron.py
-│   │   ├── test_phase2_audit_fixes.py
-│   │   ├── test_phase2_tools_roles_and_skills_convergence.py
-│   │   ├── test_phase3_audit_fixes.py
-│   │   ├── test_phase3_small_model_amplification.py
-│   │   ├── test_phase4_audit_fixes.py
-│   │   ├── test_reactor_monitors_perf.py
-│   │   ├── test_runtime_enhancements.py
-│   │   ├── test_runtime_lifecycle.py
-│   │   ├── test_startup_watchdog.py
-│   │   ├── test_startup_watchdog_enhancement.py
-│   │   ├── test_startup_watchdog_rearm.py
-│   │   ├── test_task_registry.py
-│   │   ├── test_turn_hardening_and_guards.py
-│   │   ├── test_turn_lease_manager.py
-│   │   ├── test_turn_liveness_and_recovery.py
-│   │   ├── test_unified_agent_loop.py
-│   │   ├── test_wave1_safety_delegation_and_omnichannel.py
-│   │   ├── test_wave2_harness_and_registry_consolidation.py
-│   │   ├── test_wave3_prompt_ssot_and_compact_models.py
-│   │   ├── test_wave4_roles_convergence_and_harness_db.py
-│   │   └── test_wave5_wiring_audit_probes.py
-│   ├── analysis/
-│   │   ├── arbitration/
-│   │   │   ├── test_degridlock_and_portfolio_invariants.py
-│   │   │   ├── test_fase12_hardening.py
-│   │   │   └── test_recency_brier_weighting.py
-│   │   ├── calculators/
-│   │   │   └── test_quant_plateau_optimizer.py
-│   │   ├── debate/
-│   │   │   ├── test_dialectical_debate.py
-│   │   │   └── test_market_aware_judge.py
-│   │   ├── evaluation/
-│   │   │   └── test_decision_quality.py
-│   │   ├── grounding/
-│   │   │   ├── test_extended_grounding.py
-│   │   │   └── test_market_grounding_live.py
-│   │   ├── mcp/
-│   │   │   ├── test_mcp.py
-│   │   │   ├── test_mcp_and_integrations.py
-│   │   │   ├── test_mcp_client_manager.py
-│   │   │   └── test_mcp_dispatcher_and_routes.py
-│   │   ├── memory/
-│   │   │   ├── test_counterfactual_simulator.py
-│   │   │   ├── test_failure_taxonomy.py
-│   │   │   ├── test_fase_8_hardening.py
-│   │   │   ├── test_negative_constraint_generator.py
-│   │   │   ├── test_playbook_ledger.py
-│   │   │   ├── test_playbook_lifecycle.py
-│   │   │   ├── test_skill_curator.py
-│   │   │   └── test_specialist_and_playbook.py
-│   │   ├── prompt/
-│   │   │   └── test_unified_risk_contract_and_gates.py
-│   │   ├── providers/
-│   │   │   ├── test_capabilities.py
-│   │   │   ├── test_cost_tracker_and_budget_decoupling.py
-│   │   │   ├── test_credential_pool_routing.py
-│   │   │   ├── test_failover_expanded.py
-│   │   │   ├── test_fallback_wrapper_cooldown.py
-│   │   │   ├── test_json_recovery_performance.py
-│   │   │   ├── test_llm_and_streaming.py
-│   │   │   ├── test_nine_router_provider.py
-│   │   │   ├── test_prompt_caching_enhancements.py
-│   │   │   ├── test_providers_and_cost_engine.py
-│   │   │   ├── test_structured_fallback.py
-│   │   │   └── test_typesafe_provider.py
-│   │   ├── recursive_harness/
-│   │   │   ├── test_advanced_harness_enhancements.py
-│   │   │   ├── test_agent_harness.py
-│   │   │   ├── test_capabilities_and_structured.py
-│   │   │   ├── test_context_compressor.py
-│   │   │   ├── test_critical_harness.py
-│   │   │   ├── test_error_classifier.py
-│   │   │   ├── test_harness_enhancements.py
-│   │   │   ├── test_harness_routes.py
-│   │   │   ├── test_library.py
-│   │   │   ├── test_prompt_cache_architecture.py
-│   │   │   ├── test_prompt_tiers_and_state.py
-│   │   │   ├── test_propose_probe_compose.py
-│   │   │   ├── test_recursive_harness_integration.py
-│   │   │   ├── test_runtime_wiring.py
-│   │   │   ├── test_structured_context_engine.py
-│   │   │   ├── test_surface.py
-│   │   │   ├── test_tool_batch_and_repair.py
-│   │   │   ├── test_trade_stop_and_segment_planner.py
-│   │   │   └── test_tree.py
-│   │   ├── strategies/
-│   │   │   ├── test_evidence_significance.py
-│   │   │   ├── test_evidence_store_aging.py
-│   │   │   ├── test_gbpusd_trend_breakout.py
-│   │   │   ├── test_new_empirical_strategies.py
-│   │   │   ├── test_phase15_remediation.py
-│   │   │   ├── test_promoted_empirical_strategies.py
-│   │   │   ├── test_promotion_evidence_source.py
-│   │   │   ├── test_quant_discovery_pipeline.py
-│   │   │   ├── test_strategy_governance_and_brackets.py
-│   │   │   ├── test_strategy_registry_summary.py
-│   │   │   ├── test_synthesized_strategy_resilience.py
-│   │   │   ├── test_three_core_strategies_and_pipeline.py
-│   │   │   ├── test_tri_convergent_alpha_levels.py
-│   │   │   └── test_xti_pairs_readiness.py
-│   │   ├── tools/
-│   │   │   ├── test_domain_handlers.py
-│   │   │   ├── test_domain_universal_tools.py
-│   │   │   ├── test_file_tool_catalog_integration.py
-│   │   │   ├── test_handlers_regression.py
-│   │   │   ├── test_interactive_question_and_goal.py
-│   │   │   ├── test_market_quote_tool.py
-│   │   │   ├── test_news_tools.py
-│   │   │   ├── test_ptc_and_sandboxes.py
-│   │   │   ├── test_ptc_execution.py
-│   │   │   ├── test_registry.py
-│   │   │   ├── test_registry_and_handlers.py
-│   │   │   ├── test_sandbox_and_delegation.py
-│   │   │   ├── test_security_interceptors.py
-│   │   │   ├── test_security_remediation_phase7.py
-│   │   │   ├── test_skills_tools.py
-│   │   │   ├── test_spill_reader_tool.py
-│   │   │   ├── test_tool_catalog_and_spill.py
-│   │   │   ├── test_tool_deadlines_and_availability.py
-│   │   │   ├── test_tool_engine_and_patching.py
-│   │   │   ├── test_tool_executor_timesfm.py
-│   │   │   ├── test_tool_guardrails.py
-│   │   │   ├── test_tooling_and_sandbox.py
-│   │   │   ├── test_unified_registry.py
-│   │   │   ├── test_unified_tool_registry_and_search.py
-│   │   │   ├── test_unified_tooling.py
-│   │   │   └── test_universal_tools.py
-│   │   ├── __init__.py
-│   │   ├── test_adhoc_and_quant_sandbox.py
-│   │   ├── test_adjudication_and_risk.py
-│   │   ├── test_adjudication_framework.py
-│   │   ├── test_adjustment_validator.py
-│   │   ├── test_advanced_quant_tools.py
-│   │   ├── test_adversarial_dialectic_debate.py
-│   │   ├── test_agent_harness_steering_truncation.py
-│   │   ├── test_arbitrator_borderline_guard.py
-│   │   ├── test_audit_sota_enhancements.py
-│   │   ├── test_bracket_adoption_submission.py
-│   │   ├── test_brief_submission_semantic_guard.py
-│   │   ├── test_calculators_and_stage2_bundler_fixes.py
-│   │   ├── test_candidate_lessons_shadow_validation.py
-│   │   ├── test_cb_differ_wiring.py
-│   │   ├── test_central_bank_rates.py
-│   │   ├── test_chart_workspace_and_stage2_integration.py
-│   │   ├── test_chronicle_curator.py
-│   │   ├── test_chronicle_writer.py
-│   │   ├── test_closed_loop_memory.py
-│   │   ├── test_composite_tools.py
-│   │   ├── test_concurrent_macro_analysts.py
-│   │   ├── test_confluence_snapshot_fast_path.py
-│   │   ├── test_confluence_verifier.py
-│   │   ├── test_consecutive_sl_query_fix.py
-│   │   ├── test_context_compressor_hardening.py
-│   │   ├── test_copula_tail_risk.py
-│   │   ├── test_core_data_validator.py
-│   │   ├── test_cross_timeframe_gate.py
-│   │   ├── test_daily_range_calculator.py
-│   │   ├── test_daily_range_timesfm.py
-│   │   ├── test_debate_orchestrator_and_transcript_persistence.py
-│   │   ├── test_debate_risk_and_pm.py
-│   │   ├── test_decay_monitor.py
-│   │   ├── test_decay_monitor_incubation.py
-│   │   ├── test_deliberation_and_redaction.py
-│   │   ├── test_denial_breaker_guard.py
-│   │   ├── test_digest_slice_generator.py
-│   │   ├── test_domain_handlers.py
-│   │   ├── test_dual_engine_smc_and_dealing_range.py
-│   │   ├── test_dxy_trend_and_harness_early_stop.py
-│   │   ├── test_economic_surprise.py
-│   │   ├── test_error_classifier.py
-│   │   ├── test_event_broadcaster.py
-│   │   ├── test_exact_decimal_math.py
-│   │   ├── test_fallback_restore.py
-│   │   ├── test_fase8_schema_threshold_ssot.py
-│   │   ├── test_fedwatch_chronological_and_sticky_sync.py
-│   │   ├── test_float_coercion.py
-│   │   ├── test_frozen_memory_snapshot.py
-│   │   ├── test_fundamental_prefetch_compliance.py
-│   │   ├── test_fundamental_stage.py
-│   │   ├── test_funding_rate_and_fedwatch_fixes.py
-│   │   ├── test_gemini_and_news_fixes.py
-│   │   ├── test_gemini_schema_normalization.py
-│   │   ├── test_gemini_token_governance.py
-│   │   ├── test_groq_provider.py
-│   │   ├── test_hierarchical_risk_parity.py
-│   │   ├── test_hypothesis_and_evidence.py
-│   │   ├── test_in_harness_grounding.py
-│   │   ├── test_invariant_calculator.py
-│   │   ├── test_isolated_harness.py
-│   │   ├── test_jev_news_classifier.py
-│   │   ├── test_jev_verifiers_and_builders.py
-│   │   ├── test_langgraph_pipeline_remediation.py
-│   │   ├── test_layered_memory.py
-│   │   ├── test_level_optimizer_rr_pairing.py
-│   │   ├── test_llm_factory.py
-│   │   ├── test_llm_memory_cache_enhancements.py
-│   │   ├── test_macro_debate.py
-│   │   ├── test_macro_preprocessor.py
-│   │   ├── test_macro_priced_in_calculator.py
-│   │   ├── test_market_intelligence_tools.py
-│   │   ├── test_market_snapshot.py
-│   │   ├── test_mechanical_risk_gate.py
-│   │   ├── test_memory_subagent_copula_remediation.py
-│   │   ├── test_multi_timeframe_tool.py
-│   │   ├── test_news_digest.py
-│   │   ├── test_news_digest_boundary_negation.py
-│   │   ├── test_openai_provider.py
-│   │   ├── test_openrouter_provider.py
-│   │   ├── test_output_verifier.py
-│   │   ├── test_p0c_debate_judge_timesfm.py
-│   │   ├── test_paper_incubation_loop.py
-│   │   ├── test_per_asset_stage.py
-│   │   ├── test_per_asset_stage_recovery.py
-│   │   ├── test_phase2_accuracy_and_calibration.py
-│   │   ├── test_phase3_prompts_and_debate.py
-│   │   ├── test_phase4_trading_pipeline_consistency.py
-│   │   ├── test_pipeline_defensive_bias_fixes.py
-│   │   ├── test_pipeline_plugins.py
-│   │   ├── test_playbook_rule_attribution.py
-│   │   ├── test_portfolio_synthesis_key_safety.py
-│   │   ├── test_precommit_gate.py
-│   │   ├── test_prefetch_and_anti_fabrication.py
-│   │   ├── test_preflight_gate.py
-│   │   ├── test_prescreen_flat_market.py
-│   │   ├── test_pricing_audit.py
-│   │   ├── test_progressive_tools.py
-│   │   ├── test_prompt_cache_stability.py
-│   │   ├── test_prompt_quality_gates.py
-│   │   ├── test_provenance_tagger.py
-│   │   ├── test_provider_failover_classifier.py
-│   │   ├── test_provider_registry.py
-│   │   ├── test_providers.py
-│   │   ├── test_providers_streaming.py
-│   │   ├── test_regime_and_factor_parity.py
-│   │   ├── test_regime_b_confluence_verification.py
-│   │   ├── test_sandbox_runner.py
-│   │   ├── test_scenario_tree.py
-│   │   ├── test_score_uplift_and_harness_persistence.py
-│   │   ├── test_session_search.py
-│   │   ├── test_signal_arbitrator_bayesian_pooling.py
-│   │   ├── test_signal_arbitrator_confirmation.py
-│   │   ├── test_signal_arbitrator_runtime_integration.py
-│   │   ├── test_signal_arbitrator_timesfm.py
-│   │   ├── test_signal_arbitrator_volatile_chop.py
-│   │   ├── test_skill_crystallizer.py
-│   │   ├── test_skill_crystallizer_curation.py
-│   │   ├── test_skill_evolution.py
-│   │   ├── test_sota_harness_integration.py
-│   │   ├── test_stage1_and_debate_pipeline_fixes.py
-│   │   ├── test_stage1_priced_in.py
-│   │   ├── test_stage2_bundle_truncation.py
-│   │   ├── test_stage2_prefetcher.py
-│   │   ├── test_stage2_react_deadlock_prevention.py
-│   │   ├── test_stage2_structural_fixes.py
-│   │   ├── test_stage2_submission_and_verifiers_fixes.py
-│   │   ├── test_stall_guard.py
-│   │   ├── test_strategy_admission_and_fail_closed.py
-│   │   ├── test_streaming.py
-│   │   ├── test_structured_output_degradation.py
-│   │   ├── test_subagent_blackboard.py
-│   │   ├── test_submission_structural_limit.py
-│   │   ├── test_summary_fallback.py
-│   │   ├── test_system_config_upsert.py
-│   │   ├── test_technical_analysis_improvements.py
-│   │   ├── test_telegram_tools_integration.py
-│   │   ├── test_token_logging.py
-│   │   ├── test_tool_deadlock_prevention.py
-│   │   ├── test_tool_executor.py
-│   │   ├── test_tool_executor_concurrency.py
-│   │   ├── test_tool_registry.py
-│   │   ├── test_tools_definitions.py
-│   │   ├── test_unified_threshold_calculator.py
-│   │   ├── test_universal_cache_telemetry.py
-│   │   ├── test_wave4_strategies_and_math.py
-│   │   ├── test_wave5_memory_and_async.py
-│   │   └── test_working_scratchpad.py
-│   ├── application/
-│   │   ├── services/
-│   │   │   └── test_general_harness_integration.py
-│   │   ├── test_empirical_promoted_strategies.py
-│   │   ├── test_matrix_alignment_polars.py
-│   │   ├── test_profitability_structural_fixes.py
-│   │   └── test_signal_arbitrator_refinement.py
 │   ├── architecture/
+│   │   ├── test_ab_parity_and_resolution.py
+│   │   ├── test_api_frontend_contract.py
+│   │   ├── test_backend_frontend_parity.py
+│   │   ├── test_backtest_accounting_and_parity_invariants.py
 │   │   ├── test_canonical_domain_ports.py
+│   │   ├── test_contract10_decoupling.py
+│   │   ├── test_delegate_and_worktree_parity.py
+│   │   ├── test_deployment_configs.py
+│   │   ├── test_design_token_drift.py
 │   │   ├── test_docs_parity.py
 │   │   ├── test_domain_ports_compliance.py
-│   │   ├── test_layer_contracts.py
-│   │   └── test_tool_registry_parity.py
-│   ├── auth/
-│   │   ├── __init__.py
-│   │   ├── test_antigravity_bridge.py
-│   │   ├── test_antigravity_pool.py
-│   │   ├── test_claude_oauth.py
-│   │   ├── test_codex_device_flow.py
-│   │   └── test_oauth_store.py
-│   ├── backtest/
-│   │   ├── __init__.py
-│   │   ├── test_alpha_validation.py
-│   │   ├── test_backtest_accounting_and_parity_invariants.py
-│   │   ├── test_benchmark_tracker.py
-│   │   ├── test_canonical_price_loader.py
-│   │   ├── test_empirical_portfolio_monte_carlo.py
-│   │   ├── test_fase5_profiles_and_harness.py
-│   │   ├── test_fase7_lookahead_and_kelly.py
-│   │   ├── test_isolated_harness_fidelity.py
+│   │   ├── test_ea_bridge_contract.py
+│   │   ├── test_env_example_parity.py
+│   │   ├── test_factor_primitives_rust_parity.py
+│   │   ├── test_god_object_decomposition_audit.py
+│   │   ├── test_harness_role_convergence_contract.py
+│   │   ├── test_hierarchical_risk_parity.py
 │   │   ├── test_langgraph_backtest_parity.py
-│   │   ├── test_monte_carlo_block_bootstrap.py
-│   │   ├── test_outcome_evaluator.py
-│   │   ├── test_outcome_evaluator_dynamic_friction.py
-│   │   ├── test_outcome_evaluator_realism.py
-│   │   ├── test_performance_metrics.py
-│   │   ├── test_phase4_backtest_ground_truth_and_synthesis.py
-│   │   ├── test_point_in_time_engine.py
-│   │   ├── test_point_in_time_full_mode.py
-│   │   ├── test_purged_wfe_and_pbo.py
-│   │   ├── test_report_generator_daily_sharpe_sortino.py
-│   │   ├── test_statistical_tests.py
-│   │   ├── test_time_machine.py
-│   │   ├── test_walk_forward_purged.py
-│   │   └── test_wave3_quant_extractions.py
-│   ├── benchmark/
-│   │   ├── test_alpha_arena.py
-│   │   ├── test_benchmark_engine_and_integration.py
-│   │   ├── test_gepa_full.py
-│   │   ├── test_judge_ensemble_integration.py
-│   │   ├── test_paired_evaluator.py
-│   │   ├── test_prompt_evolution.py
-│   │   └── test_trade_trajectory.py
-│   ├── cli/
-│   │   ├── test_analysis_tree.py
-│   │   ├── test_approval_modal.py
-│   │   ├── test_auth_ctrl.py
-│   │   ├── test_busy_input.py
-│   │   ├── test_chat_suite.py
-│   │   ├── test_cli_hardening_and_modernization.py
-│   │   ├── test_cli_startup_budget.py
-│   │   ├── test_doctor_and_profile.py
-│   │   ├── test_platform_compat.py
-│   │   ├── test_plugin_cli.py
-│   │   ├── test_setup_and_doctor.py
-│   │   ├── test_sparklines.py
-│   │   ├── test_theme_packs.py
-│   │   ├── test_tui_components.py
-│   │   └── test_tui_ergonomics.py
-│   ├── config/
-│   │   ├── __init__.py
-│   │   ├── test_atomic_writer.py
-│   │   ├── test_audit_settings_keys.py
-│   │   ├── test_config_manager.py
-│   │   ├── test_config_migrations.py
-│   │   ├── test_config_schemas.py
-│   │   ├── test_hot_reload.py
-│   │   ├── test_key_validator.py
-│   │   ├── test_migrations.py
-│   │   ├── test_modular_config.py
+│   │   ├── test_layer_contracts.py
+│   │   ├── test_provider_resilience_contracts.py
+│   │   ├── test_regime_and_factor_parity.py
 │   │   ├── test_risk_contract_sync.py
-│   │   ├── test_settings.py
-│   │   ├── test_settings_llm.py
-│   │   ├── test_settings_task_roles.py
-│   │   ├── test_skill_risk_contract_sync.py
-│   │   ├── test_strategy_profiles.py
-│   │   └── test_wave5_config_hardening.py
-│   ├── core/
-│   │   ├── test_bounded_lru_cache.py
-│   │   ├── test_fast_json.py
-│   │   ├── test_market_snapshot_and_telemetry.py
-│   │   ├── test_polars_bridge.py
+│   │   ├── test_role_parity_wiring_and_cron.py
 │   │   ├── test_rust_kernels_parity.py
-│   │   ├── test_rust_native_bridge.py
 │   │   ├── test_rust_risk_parity.py
 │   │   ├── test_rust_simulation_parity.py
-│   │   ├── test_tick_coalescer.py
-│   │   └── test_wave4_core_and_features_wiring.py
-│   ├── data_sources/
-│   │   ├── __init__.py
-│   │   ├── test_bond_yields.py
-│   │   ├── test_central_bank_watch.py
-│   │   ├── test_cftc_cot.py
-│   │   ├── test_circuit_breaker.py
-│   │   ├── test_dxy_yfinance.py
-│   │   ├── test_fred_treasury_yield.py
-│   │   ├── test_macro_fail_closed.py
-│   │   ├── test_prediction_market.py
-│   │   ├── test_sovereign_yield_spreads.py
-│   │   ├── test_validators.py
-│   │   ├── test_vix_yfinance.py
-│   │   ├── test_web_and_search.py
-│   │   ├── test_web_reader.py
-│   │   └── test_web_search.py
-│   ├── database/
-│   │   ├── __init__.py
-│   │   ├── test_adapters.py
-│   │   ├── test_cleanup.py
-│   │   ├── test_core_runtime_and_memory.py
-│   │   ├── test_db.py
-│   │   ├── test_domain_models_and_subagent.py
-│   │   ├── test_event_store.py
-│   │   ├── test_foreign_key_and_test_hygiene.py
-│   │   ├── test_hybrid_state.py
-│   │   ├── test_migration_0010_downgrade.py
-│   │   ├── test_models.py
-│   │   ├── test_numeric_dual_write.py
-│   │   ├── test_phase4_memory_and_cleanup.py
-│   │   ├── test_repositories.py
-│   │   ├── test_risk_and_repository_hardening.py
-│   │   ├── test_safe_bulk_upsert.py
-│   │   ├── test_schema_completeness_and_migrations.py
-│   │   ├── test_session_fts_and_rewind.py
-│   │   ├── test_sqlite_concurrency_fix.py
-│   │   ├── test_sqlite_engines_and_ops.py
-│   │   ├── test_unified_state_and_compression.py
-│   │   └── test_user_market_intel.py
-│   ├── deploy/
-│   │   └── test_deployment_configs.py
-│   ├── domain/
-│   │   ├── entities/
-│   │   │   └── test_trade_trigger.py
-│   │   ├── execution/
-│   │   │   └── test_bracket_optimizer.py
-│   │   ├── market/
-│   │   │   └── test_usd_strength_proxy.py
-│   │   ├── test_bracket_optimizer_buffers.py
-│   │   ├── test_candle_ring_buffer.py
-│   │   ├── test_equity_cfd_and_mt5_fixes.py
-│   │   ├── test_fortress_invariants_property.py
-│   │   ├── test_macro_regime_classifier.py
-│   │   ├── test_market_data_bus.py
-│   │   └── test_risk_gate_macro_regime.py
-│   ├── evals/
-│   │   ├── __init__.py
-│   │   ├── test_ab_parity_and_resolution.py
-│   │   ├── test_eval_metrics_and_ab_runner.py
-│   │   ├── test_eval_reliability.py
-│   │   ├── test_evals_and_observability.py
-│   │   ├── test_harness_audit.py
-│   │   ├── test_llm_replay.py
-│   │   ├── test_offline_evals.py
-│   │   ├── test_offline_oracles.py
-│   │   └── test_simulation_and_oracles.py
-│   ├── execution/
-│   │   ├── __init__.py
-│   │   ├── test_application_execution_full_coverage.py
-│   │   ├── test_audit_execution_path_remediation.py
-│   │   ├── test_broker_plugins.py
-│   │   ├── test_broker_registry.py
-│   │   ├── test_broker_safety_invariants.py
-│   │   ├── test_ea_bridge.py
-│   │   ├── test_ea_bridge_contract.py
-│   │   ├── test_ea_watchdog.py
-│   │   ├── test_effect_gate.py
-│   │   ├── test_execution_broker_routing.py
-│   │   ├── test_execution_concurrency.py
-│   │   ├── test_execution_orchestration.py
-│   │   ├── test_execution_order_invariants.py
-│   │   ├── test_execution_safety_guards.py
-│   │   ├── test_execution_service.py
-│   │   ├── test_fase14_execution_invariants.py
-│   │   ├── test_fase5_mt5_watchdog_scrapers.py
-│   │   ├── test_flake_tolerant_health.py
-│   │   ├── test_heartbeat_writer.py
-│   │   ├── test_ibkr_adapter.py
-│   │   ├── test_idempotency_guard.py
-│   │   ├── test_inflight_reconciliation.py
-│   │   ├── test_modular_execution_service.py
-│   │   ├── test_mt5_broker_time.py
-│   │   ├── test_mt5_chunked_fetch.py
-│   │   ├── test_mt5_client.py
-│   │   ├── test_mt5_compat.py
-│   │   ├── test_mt5_ohlcv_sync.py
-│   │   ├── test_mt5_priority_queue.py
-│   │   ├── test_mt5_profile_and_commit.py
-│   │   ├── test_mt5_tick_poller.py
-│   │   ├── test_order_emulator.py
-│   │   ├── test_order_reconciliation.py
-│   │   ├── test_p0b_order_kill_ea.py
-│   │   ├── test_paired_execution.py
-│   │   ├── test_partial_fill_and_slippage.py
-│   │   ├── test_r14_invariants.py
-│   │   ├── test_r15_invariants.py
-│   │   ├── test_r16_invariants.py
-│   │   ├── test_rate_throttler.py
-│   │   ├── test_real_concurrency_locking.py
-│   │   ├── test_self_healing_executor.py
-│   │   ├── test_service_base.py
-│   │   ├── test_staged_order_execution.py
-│   │   ├── test_tranche_execution.py
-│   │   └── test_verification_engine.py
+│   │   ├── test_settings_keys_audit.py
+│   │   ├── test_skill_risk_contract_sync.py
+│   │   ├── test_skills_sandbox_contracts.py
+│   │   ├── test_tool_registry_parity.py
+│   │   ├── test_unified_risk_contract_and_gates.py
+│   │   └── test_wiring_audit_probes.py
+│   ├── e2e/
+│   │   └── test_real_functional_verification.py
 │   ├── fixtures/
 │   │   ├── benchmark/
 │   │   │   └── model_all.csv
 │   │   ├── macro/
 │   │   │   ├── fomc_press_conference_transcript.txt
 │   │   │   └── raw_unfiltered_transcript_12p.txt
-│   │   └── format_cases.json
-│   ├── gateway/
-│   │   ├── test_gateway_and_api_server.py
-│   │   ├── test_gateways_and_approvals.py
-│   │   ├── test_omnichannel_and_hitl.py
-│   │   ├── test_omnichannel_stream.py
-│   │   ├── test_omnichannel_streamer.py
-│   │   ├── test_telegram_adapter_and_webhook_safety.py
-│   │   └── test_universal_ecosystem.py
-│   ├── graph/
-│   │   ├── test_context_hygiene.py
-│   │   ├── test_debate_convergence.py
-│   │   ├── test_debate_subgraph.py
-│   │   ├── test_debate_timeout_repro.py
-│   │   ├── test_duplicate_entry_guard.py
-│   │   ├── test_execution_node_fail_closed.py
-│   │   ├── test_reactive_graph.py
-│   │   ├── test_risk_gate_live_equity.py
-│   │   ├── test_risk_gate_node_levels.py
-│   │   ├── test_state_pruner_and_checkpointer.py
-│   │   ├── test_team_compiler_live.py
-│   │   └── test_workflow_authoritative_checkpointer.py
-│   ├── harness/
-│   │   ├── test_domain_plugins_integration.py
-│   │   ├── test_functional_compatibility.py
-│   │   ├── test_installer_service.py
-│   │   ├── test_message_repair.py
-│   │   ├── test_p1_foundations_and_budgets.py
-│   │   ├── test_p2_loop_fs_terminal_reporting.py
-│   │   ├── test_p3_sandbox_ptc_cua_web.py
-│   │   ├── test_p4_continuity_memory_subagents.py
-│   │   ├── test_p5_plugins_acp_telemetry.py
-│   │   ├── test_plugin_engine.py
-│   │   ├── test_plugin_kernel_namespace.py
-│   │   ├── test_repetition_and_candidate.py
-│   │   ├── test_threat_scanner.py
-│   │   ├── test_trading_agent_harness_integration.py
-│   │   └── test_unified_plugin_engine.py
-│   ├── indicators/
-│   │   ├── __init__.py
-│   │   ├── test_advanced_volatility.py
-│   │   ├── test_alpha_catalog_integrity.py
-│   │   ├── test_backend_frontend_parity.py
-│   │   ├── test_causality_no_lookahead.py
-│   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
-│   │   ├── test_factor_primitives.py
-│   │   ├── test_factor_primitives_polars.py
-│   │   ├── test_factor_primitives_rust_parity.py
-│   │   ├── test_indicators_hypothesis.py
-│   │   ├── test_micro_alpha_zoo.py
-│   │   ├── test_microstructure.py
-│   │   ├── test_pattern_similarity.py
-│   │   ├── test_phase10_regression.py
-│   │   ├── test_phase3_performance_and_vectorization.py
-│   │   ├── test_polars_indicators.py
-│   │   ├── test_qlib_and_wq_factors.py
-│   │   ├── test_regime_detector.py
-│   │   ├── test_structure.py
-│   │   ├── test_technical.py
-│   │   ├── test_timesfm_engine.py
-│   │   └── test_workspace_chart_service.py
-│   ├── interfaces/
-│   │   ├── test_dashboard_security_invariants.py
-│   │   ├── test_design_token_drift.py
-│   │   ├── test_financial_safety_interfaces.py
-│   │   ├── test_rescued_capabilities.py
-│   │   ├── test_wave0_safety_and_graduation_ssot.py
-│   │   ├── test_wave1_security_hardening.py
-│   │   └── test_wave2_wiring_and_extractions.py
-│   ├── llm/
-│   │   ├── test_cache_warmer_integration.py
-│   │   ├── test_chat_cache_invariance.py
-│   │   ├── test_debate_cache_invariance.py
-│   │   ├── test_jev_schema_invariance.py
-│   │   ├── test_news_cache_invariance.py
-│   │   ├── test_prompt_cache_invariance_all_roles.py
-│   │   ├── test_prompt_layout_discipline.py
-│   │   ├── test_risk_cache_invariance.py
-│   │   └── test_shared_model_anchor.py
-│   ├── logging_observability/
-│   │   ├── __init__.py
-│   │   ├── test_activity_logger.py
-│   │   ├── test_cost_tracking_dashboard.py
-│   │   ├── test_cycle_event_log_and_feedback.py
-│   │   ├── test_dashboard_api.py
-│   │   ├── test_dashboard_backtest_routes.py
-│   │   ├── test_dashboard_memory_routes.py
-│   │   ├── test_dashboard_observability.py
-│   │   ├── test_dashboard_observability_endpoints.py
-│   │   ├── test_dashboard_plugins_routes.py
-│   │   ├── test_fase6_strategy_interfaces.py
-│   │   ├── test_intelligence_routes.py
-│   │   ├── test_log_streamer.py
-│   │   ├── test_modular_routes.py
-│   │   ├── test_otlp_exporter.py
-│   │   ├── test_report_writer.py
-│   │   ├── test_tearsheet_generator.py
-│   │   ├── test_token_budgeter.py
-│   │   ├── test_trace_search.py
-│   │   ├── test_tracing.py
-│   │   └── test_websocket_stream_scrubber.py
-│   ├── mcp/
-│   │   ├── test_bidirectional_mcp.py
-│   │   └── test_builtin_mcp_servers.py
-│   ├── memory/
-│   │   ├── test_adaptive_context_engine.py
-│   │   ├── test_background_review_async.py
-│   │   ├── test_learning_loop_and_ledger.py
-│   │   ├── test_memory_compressor.py
-│   │   └── test_trajectory_exporter.py
-│   ├── notifications/
-│   │   └── test_notifications_hardening.py
-│   ├── perf/
-│   │   ├── test_memory_budget.py
-│   │   └── test_microstructure_perf.py
-│   ├── planning/
-│   │   ├── test_session_integration.py
-│   │   └── test_session_plan.py
-│   ├── plugins/
-│   │   ├── test_plugin_lifecycle.py
-│   │   └── test_plugin_manifest_and_loader.py
-│   ├── prompt_eval/
-│   │   ├── fixtures/
+│   │   ├── prompt_eval/
 │   │   │   └── smc_ict_fixtures.json
-│   │   ├── __init__.py
-│   │   └── test_prompt_eval.py
-│   ├── provider/
-│   │   ├── __init__.py
-│   │   ├── test_claude_agent_provider.py
-│   │   ├── test_codex_provider.py
-│   │   ├── test_codex_responses_loopback.py
-│   │   ├── test_credential_pool.py
-│   │   ├── test_error_taxonomy.py
-│   │   ├── test_multitier_subscription_routing.py
-│   │   ├── test_opencode_4dialect_matrix.py
-│   │   ├── test_opencode_provider.py
-│   │   ├── test_provider_protocols.py
-│   │   ├── test_role_fallback_chain.py
-│   │   ├── test_token_resolution_and_headroom.py
-│   │   ├── test_tool_schema_normalizer.py
-│   │   ├── test_universal_provider.py
-│   │   └── test_zai_provider.py
-│   ├── risk/
-│   │   ├── __init__.py
-│   │   ├── test_approval_hub.py
-│   │   ├── test_bounded_mandate_and_runcard.py
-│   │   ├── test_calendar_freshness.py
-│   │   ├── test_daily_rollover_ny_close.py
-│   │   ├── test_domain_risk_full_coverage.py
-│   │   ├── test_evidence_gate_fail_closed.py
-│   │   ├── test_execution_fortress_hardening.py
-│   │   ├── test_execution_simulator.py
-│   │   ├── test_fase4_fortress_and_exits.py
-│   │   ├── test_flash_crash_risk_gate.py
-│   │   ├── test_fortress_invariants.py
-│   │   ├── test_hybrid_8asset_profile_b_fortress.py
-│   │   ├── test_hybrid_core_primitives.py
-│   │   ├── test_hybrid_phase_ab_gates.py
-│   │   ├── test_hybrid_phase_cd_execution.py
-│   │   ├── test_invariant_registry.py
-│   │   ├── test_invariants_and_replay.py
-│   │   ├── test_p0a_fortress_defaults.py
-│   │   ├── test_pending_action.py
-│   │   ├── test_portfolio_correlation_gate.py
-│   │   ├── test_position_sizing.py
-│   │   ├── test_priced_in_normalization.py
-│   │   ├── test_property_sizing_hypothesis.py
-│   │   ├── test_quant_scorecard_gate.py
-│   │   ├── test_r13_safety_invariants.py
-│   │   ├── test_risk_gate.py
-│   │   ├── test_risk_gate_35_fail_closed.py
-│   │   ├── test_risk_gate_expectancy.py
-│   │   ├── test_risk_rule_pipeline.py
-│   │   ├── test_safety_audit.py
-│   │   ├── test_single_risk_gate_di.py
-│   │   ├── test_subsystem5_risk_and_dom.py
-│   │   ├── test_timesfm_decoupled_risk_gate.py
-│   │   ├── test_trade_proposal.py
-│   │   ├── test_w3d_fortress_security.py
-│   │   └── test_weekly_drawdown_source.py
-│   ├── scheduler/
-│   │   ├── __init__.py
-│   │   ├── test_active_calendar_poller.py
-│   │   ├── test_alpha_discovery_closed_loop.py
-│   │   ├── test_alpha_discovery_overhaul.py
-│   │   ├── test_cron_nlp_and_worker.py
-│   │   ├── test_cycle_scheduler.py
-│   │   ├── test_cycle_scheduler_demo_gate.py
-│   │   ├── test_data_node_recovery.py
-│   │   ├── test_digest_slice_scheduler.py
-│   │   ├── test_edge_strategy_runner.py
-│   │   ├── test_edge_strategy_runner_admission.py
-│   │   ├── test_flash_crash_detector.py
-│   │   ├── test_friday_gap_protection.py
-│   │   ├── test_macro_data_scheduler.py
-│   │   ├── test_market_data_scheduler.py
-│   │   ├── test_multi_stage_trade_plan.py
-│   │   ├── test_news_watcher.py
-│   │   ├── test_news_watcher_turn_lease.py
-│   │   ├── test_playbook_curator.py
-│   │   ├── test_position_exit_reviewer.py
-│   │   ├── test_position_guardian_kill_switch_latch.py
-│   │   ├── test_position_state_cache.py
-│   │   ├── test_post_release_analyzer.py
-│   │   ├── test_report_and_safehaven.py
-│   │   ├── test_scraper_runner.py
-│   │   ├── test_strategy_synthesis_historical_sandbox.py
-│   │   ├── test_strategy_synthesis_scheduler.py
-│   │   ├── test_synthesis_hypothesis_lineage.py
-│   │   ├── test_trailing_stop_manager.py
-│   │   ├── test_trigger_checker.py
-│   │   ├── test_unified_cron_and_security.py
-│   │   ├── test_unified_cron_outbox.py
-│   │   ├── test_universal_cron.py
-│   │   └── test_user_intel_cycle_injection.py
-│   ├── scrapers/
-│   │   ├── calendar/
-│   │   │   ├── __init__.py
-│   │   │   ├── test_calendar_finnhub.py
-│   │   │   ├── test_calendar_forexfactory.py
-│   │   │   └── test_calendar_investing.py
-│   │   ├── macro/
-│   │   │   ├── __init__.py
-│   │   │   └── test_cme_fedwatch.py
-│   │   ├── news/
-│   │   │   ├── __init__.py
-│   │   │   ├── test_kitco_news.py
-│   │   │   ├── test_rss_base.py
-│   │   │   ├── test_rss_bloomberg.py
-│   │   │   ├── test_rss_cnbc.py
-│   │   │   ├── test_rss_coindesk.py
-│   │   │   ├── test_rss_dow_jones.py
-│   │   │   ├── test_rss_forexlive.py
-│   │   │   ├── test_rss_ft.py
-│   │   │   ├── test_rss_fxstreet.py
-│   │   │   ├── test_rss_investing.py
-│   │   │   ├── test_rss_marketwatch.py
-│   │   │   ├── test_rss_reuters.py
-│   │   │   ├── test_rss_wsj.py
-│   │   │   └── test_tradingview_news.py
-│   │   ├── sentiment/
-│   │   │   └── test_sentiment_scrapers.py
-│   │   ├── social/
-│   │   │   ├── __init__.py
-│   │   │   └── test_twitter_watch.py
-│   │   ├── __init__.py
-│   │   ├── test_base_scraper.py
-│   │   ├── test_data_ingestion_coverage_closure.py
-│   │   ├── test_http_client_factory.py
-│   │   ├── test_profile_lock_concurrency.py
-│   │   ├── test_profile_reaper.py
-│   │   ├── test_scraper_language_isolation.py
-│   │   └── test_scraper_models.py
-│   ├── security/
-│   │   ├── test_action_reviewer_prompt_injection.py
-│   │   ├── test_credential_vault.py
-│   │   ├── test_fase3_security_hardening.py
-│   │   ├── test_fase4_central_config_and_security.py
-│   │   ├── test_fase5_redteam_and_invariants.py
-│   │   ├── test_fase8_prompt_memory_sql_security.py
-│   │   ├── test_p0d_security_ingress.py
-│   │   ├── test_ptc_sandbox_escape.py
-│   │   ├── test_security_guards.py
-│   │   └── test_supply_chain_and_win32.py
-│   ├── services/
-│   │   ├── test_portfolio_service.py
-│   │   ├── test_system_status_service.py
-│   │   └── test_trading_service.py
-│   ├── skills/
-│   │   ├── __init__.py
-│   │   ├── test_central_banks_framework.py
-│   │   ├── test_contract10_decoupling.py
-│   │   ├── test_event_probability_playbook.py
-│   │   ├── test_event_probability_stress.py
-│   │   ├── test_loader.py
-│   │   ├── test_playbook_screener.py
-│   │   ├── test_playbook_stress_challenge.py
-│   │   ├── test_progressive_playbook_disclosure.py
-│   │   ├── test_skill_curator.py
-│   │   ├── test_skill_engine.py
-│   │   ├── test_skills_and_continuous_learning.py
-│   │   ├── test_trading_skill_linter.py
-│   │   ├── test_trading_skills_format.py
-│   │   └── test_unified_skills.py
-│   ├── storage/
-│   │   └── test_audit_ledger_concurrency.py
-│   ├── strategies/
-│   │   ├── test_gap_fade.py
-│   │   ├── test_liquidity_sweep_edge.py
-│   │   ├── test_pretrade_gate.py
-│   │   ├── test_six_pillars_verification.py
-│   │   ├── test_strategy_edge_tracker.py
-│   │   └── test_tsm_momentum.py
+│   │   └── format_cases.json
+│   ├── integration/
+│   │   ├── application/
+│   │   │   ├── agent/
+│   │   │   │   ├── chat/
+│   │   │   │   │   ├── test_chat_router_tiers.py
+│   │   │   │   │   └── test_session_integration.py
+│   │   │   │   └── harness/
+│   │   │   │       └── test_critical_harness.py
+│   │   │   ├── analysis/
+│   │   │   │   ├── calculators/
+│   │   │   │   │   ├── test_calculators_and_stage2_bundler_fixes.py
+│   │   │   │   │   ├── test_central_bank_rates.py
+│   │   │   │   │   ├── test_economic_surprise.py
+│   │   │   │   │   └── test_level_optimizer_rr_pairing.py
+│   │   │   │   ├── debate/
+│   │   │   │   │   └── test_roles_convergence_and_harness_db.py
+│   │   │   │   ├── memory/
+│   │   │   │   │   └── test_layered_memory.py
+│   │   │   │   ├── recursive_harness/
+│   │   │   │   │   └── test_recursive_harness_integration.py
+│   │   │   │   ├── schemas/
+│   │   │   │   │   └── test_log_issues_and_paper_trade_fixes.py
+│   │   │   │   ├── stages/
+│   │   │   │   │   └── test_sota_harness_integration.py
+│   │   │   │   ├── strategies/
+│   │   │   │   │   ├── test_alpha_discovery_closed_loop.py
+│   │   │   │   │   ├── test_hybrid_phase_ab_gates.py
+│   │   │   │   │   ├── test_hybrid_phase_cd_execution.py
+│   │   │   │   │   ├── test_paper_incubation_loop.py
+│   │   │   │   │   ├── test_signal_arbitrator_confirmation.py
+│   │   │   │   │   ├── test_signal_arbitrator_timesfm.py
+│   │   │   │   │   └── test_three_core_strategies_and_pipeline.py
+│   │   │   │   └── tools/
+│   │   │   │       ├── test_conversational_gaps_fixes.py
+│   │   │   │       ├── test_file_tool_catalog_integration.py
+│   │   │   │       ├── test_general_harness_integration.py
+│   │   │   │       ├── test_telegram_tools_integration.py
+│   │   │   │       └── test_workspace_mcp_integration.py
+│   │   │   ├── analytics/
+│   │   │   │   ├── test_paper_tracker_accounting.py
+│   │   │   │   ├── test_paper_tracker_fix.py
+│   │   │   │   └── test_trade_lifecycle_immutability.py
+│   │   │   ├── backtest/
+│   │   │   │   └── test_profiles_and_harness.py
+│   │   │   ├── benchmark/
+│   │   │   │   ├── test_benchmark_engine_and_integration.py
+│   │   │   │   └── test_judge_ensemble_integration.py
+│   │   │   ├── execution/
+│   │   │   │   └── service/
+│   │   │   │       └── test_execution_recovery_invariants.py
+│   │   │   ├── graph/
+│   │   │   │   ├── test_graph_workflow.py
+│   │   │   │   ├── test_portfolio_synthesis_key_safety.py
+│   │   │   │   └── test_signal_arbitrator_runtime_integration.py
+│   │   │   ├── main/
+│   │   │   │   └── test_trading_agent_harness_integration.py
+│   │   │   ├── plugins/
+│   │   │   │   └── test_domain_plugins_integration.py
+│   │   │   ├── protocol/
+│   │   │   │   └── test_f6_crit30_protocol_fail_closed_and_batch_cds.py
+│   │   │   ├── scheduler/
+│   │   │   │   ├── test_cache_warmer_integration.py
+│   │   │   │   ├── test_fortress_and_exits.py
+│   │   │   │   ├── test_position_state_cache.py
+│   │   │   │   └── test_scheduler.py
+│   │   │   └── services/
+│   │   │       ├── test_financial_safety_interfaces.py
+│   │   │       └── test_safety_and_graduation_ssot.py
+│   │   ├── core/
+│   │   │   ├── primitives/
+│   │   │   │   └── test_order_state_machine_parity.py
+│   │   │   ├── streaming/
+│   │   │   │   ├── test_omnichannel_and_hitl.py
+│   │   │   │   ├── test_rescued_capabilities.py
+│   │   │   │   └── test_wiring_and_extractions.py
+│   │   │   └── telemetry/
+│   │   │       ├── test_core_and_features_wiring.py
+│   │   │       ├── test_dashboard_api.py
+│   │   │       └── test_dashboard_observability_endpoints.py
+│   │   ├── domain/
+│   │   │   ├── execution/
+│   │   │   │   └── test_modular_execution_service.py
+│   │   │   ├── indicators/
+│   │   │   │   └── test_safety_invariants.py
+│   │   │   └── risk/
+│   │   │       ├── test_duplicate_entry_guard.py
+│   │   │       ├── test_execution_simulator.py
+│   │   │       ├── test_flash_crash_risk_gate.py
+│   │   │       ├── test_gateways_and_approvals.py
+│   │   │       ├── test_hybrid_8asset_profile_b_fortress.py
+│   │   │       ├── test_risk_gate_expectancy.py
+│   │   │       └── test_weekly_drawdown_source.py
+│   │   ├── infrastructure/
+│   │   │   ├── brokers/
+│   │   │   │   ├── mt5/
+│   │   │   │   │   └── test_institutional.py
+│   │   │   │   ├── test_order_kill_ea_safety.py
+│   │   │   │   └── test_order_reconciliation.py
+│   │   │   ├── data_ingestion/
+│   │   │   │   ├── test_architecture_parity.py
+│   │   │   │   ├── test_core_invariants.py
+│   │   │   │   ├── test_data_ingestion_coverage_closure.py
+│   │   │   │   ├── test_issue_investigation_reproduction.py
+│   │   │   │   ├── test_live_macro_fetching.py
+│   │   │   │   ├── test_mt5_watchdog_scrapers.py
+│   │   │   │   └── test_sovereign_yield_spreads.py
+│   │   │   ├── database/
+│   │   │   │   ├── repositories/
+│   │   │   │   │   ├── test_repositories.py
+│   │   │   │   │   └── test_risk_and_repository_hardening.py
+│   │   │   │   ├── test_bond_yields.py
+│   │   │   │   ├── test_central_bank_watch.py
+│   │   │   │   ├── test_core_invariants.py
+│   │   │   │   ├── test_daily_range_timesfm.py
+│   │   │   │   ├── test_flash_crash_detector.py
+│   │   │   │   ├── test_multi_timeframe_tool.py
+│   │   │   │   ├── test_numeric_dual_write.py
+│   │   │   │   ├── test_regime_b_confluence_verification.py
+│   │   │   │   ├── test_safe_bulk_upsert.py
+│   │   │   │   ├── test_schema_completeness_and_migrations.py
+│   │   │   │   ├── test_session_search.py
+│   │   │   │   ├── test_sqlite_concurrency_fix.py
+│   │   │   │   ├── test_sqlite_engines_and_ops.py
+│   │   │   │   ├── test_structure.py
+│   │   │   │   ├── test_system_config_upsert.py
+│   │   │   │   └── test_token_auditor.py
+│   │   │   ├── llm/
+│   │   │   │   └── test_market_data_and_broker_invariants.py
+│   │   │   ├── mcp/
+│   │   │   │   ├── test_mcp_and_integrations.py
+│   │   │   │   └── test_mcp_dispatcher_and_routes.py
+│   │   │   ├── ml/
+│   │   │   │   └── test_timesfm_engine.py
+│   │   │   ├── providers/
+│   │   │   │   ├── test_chat_agent_deep_research.py
+│   │   │   │   └── test_chat_agent_deep_research_stress.py
+│   │   │   └── sandboxes/
+│   │   │       └── test_redteam_and_invariants.py
+│   │   └── interfaces/
+│   │       ├── cli/
+│   │       │   └── test_strategy_interfaces.py
+│   │       ├── dashboard/
+│   │       │   ├── test_alpha_observability_partitioning.py
+│   │       │   ├── test_chart_workspace_and_stage2_integration.py
+│   │       │   ├── test_cost_tracking_dashboard.py
+│   │       │   ├── test_critical_fixes_verification.py
+│   │       │   ├── test_dashboard_action_endpoints.py
+│   │       │   ├── test_dashboard_backtest_routes.py
+│   │       │   ├── test_dashboard_memory_routes.py
+│   │       │   ├── test_dashboard_observability.py
+│   │       │   ├── test_dashboard_plugins_routes.py
+│   │       │   ├── test_dashboard_security_invariants.py
+│   │       │   ├── test_harness_routes.py
+│   │       │   ├── test_intelligence_routes.py
+│   │       │   └── test_modular_routes.py
+│   │       ├── gateway/
+│   │       │   ├── test_channels_router_and_unified_migration.py
+│   │       │   ├── test_domain_neutral_routing_and_gateway.py
+│   │       │   └── test_gateway_and_api_server.py
+│   │       ├── runtime_wiring/
+│   │       │   └── test_security_hardening.py
+│   │       └── telegram/
+│   │           ├── test_outbound_queue_and_sync.py
+│   │           ├── test_real_metrics_regressions.py
+│   │           ├── test_security_safety_regressions.py
+│   │           └── test_telegram_enhancements.py
 │   ├── support/
 │   │   ├── __init__.py
+│   │   ├── golden_news_classification.py
 │   │   └── replay_provider.py
-│   ├── telegram_bot/
-│   │   ├── __init__.py
-│   │   ├── test_backtest_command.py
-│   │   ├── test_bot.py
-│   │   ├── test_chat_agent.py
-│   │   ├── test_chat_agent_deep_research.py
-│   │   ├── test_chat_agent_deep_research_stress.py
-│   │   ├── test_chat_agent_stress_challenge.py
-│   │   ├── test_chat_agent_tool_understanding.py
-│   │   ├── test_chat_compaction_and_control.py
-│   │   ├── test_chat_database_access.py
-│   │   ├── test_chat_tool_router.py
-│   │   ├── test_chat_tool_router_semantic.py
-│   │   ├── test_chat_tool_router_stress.py
-│   │   ├── test_command_fixes_regression.py
-│   │   ├── test_command_handlers_descriptors.py
-│   │   ├── test_command_router.py
-│   │   ├── test_fase6_outbound_queue_and_sync.py
-│   │   ├── test_fuzzy_and_confirm.py
-│   │   ├── test_plugins_telegram.py
-│   │   ├── test_progressive_tools.py
-│   │   ├── test_proposal_notifier.py
-│   │   ├── test_sanitizer.py
-│   │   ├── test_session_approval.py
-│   │   ├── test_telegram_enhancements.py
-│   │   ├── test_telegram_pairing.py
-│   │   ├── test_telegram_streaming_tools.py
-│   │   └── test_voice_handler.py
 │   ├── unit/
 │   │   ├── application/
 │   │   │   ├── agent/
+│   │   │   │   ├── agent_loop/
+│   │   │   │   │   └── test_agent_loop.py
+│   │   │   │   ├── chat/
+│   │   │   │   │   ├── test_chat_cache_invariance.py
+│   │   │   │   │   ├── test_chat_grounding_and_causal_inquiry.py
+│   │   │   │   │   ├── test_chat_memory_budget.py
+│   │   │   │   │   ├── test_file_write_approval.py
+│   │   │   │   │   └── test_mcp_write_approval.py
+│   │   │   │   ├── chat_compaction/
+│   │   │   │   │   └── test_chat_compaction_and_control.py
+│   │   │   │   ├── chat_tool_router/
+│   │   │   │   │   ├── test_cb_differ_wiring.py
+│   │   │   │   │   ├── test_chat_tool_router.py
+│   │   │   │   │   ├── test_chat_tool_router_legacy_root.py
+│   │   │   │   │   ├── test_chat_tool_router_semantic.py
+│   │   │   │   │   ├── test_chat_tool_router_stress.py
+│   │   │   │   │   └── test_progressive_tools.py
+│   │   │   │   ├── error_classifier/
+│   │   │   │   │   └── test_core_and_error_taxonomy.py
 │   │   │   │   ├── harness/
+│   │   │   │   │   ├── test_action_reviewer_prompt_injection.py
+│   │   │   │   │   ├── test_adaptive_context_engine.py
+│   │   │   │   │   ├── test_advanced_harness_enhancements.py
+│   │   │   │   │   ├── test_agent_harness.py
+│   │   │   │   │   ├── test_agent_harness_steering_truncation.py
 │   │   │   │   │   ├── test_batch_planner_file_barriers.py
-│   │   │   │   │   ├── test_phase1_cache_and_overflow.py
-│   │   │   │   │   ├── test_phase1_harness_resilience.py
-│   │   │   │   │   ├── test_phase3_subagents_taskboard_plan_cron_skills.py
-│   │   │   │   │   ├── test_phase4_di_ws_otlp_evals.py
+│   │   │   │   │   ├── test_cache_and_overflow.py
+│   │   │   │   │   ├── test_context_compressor.py
+│   │   │   │   │   ├── test_context_compressor_hardening.py
+│   │   │   │   │   ├── test_continuity_memory_subagents.py
+│   │   │   │   │   ├── test_di_ws_otlp_evals.py
+│   │   │   │   │   ├── test_error_classifier.py
+│   │   │   │   │   ├── test_foundations_and_budgets.py
+│   │   │   │   │   ├── test_harness_and_registry_consolidation.py
+│   │   │   │   │   ├── test_harness_effort_recovery_and_antislop.py
+│   │   │   │   │   ├── test_harness_enhancements.py
+│   │   │   │   │   ├── test_harness_resilience.py
+│   │   │   │   │   ├── test_harness_security_and_invariants.py
+│   │   │   │   │   ├── test_loop_fs_terminal_reporting.py
+│   │   │   │   │   ├── test_mandatory_tool_enforcement.py
+│   │   │   │   │   ├── test_message_repair.py
+│   │   │   │   │   ├── test_playwright_aria_and_acp_cancel.py
+│   │   │   │   │   ├── test_plugins_acp_telemetry.py
 │   │   │   │   │   ├── test_pre_execution_observed_gate.py
+│   │   │   │   │   ├── test_prompt_ssot_skills_and_team_compiler.py
+│   │   │   │   │   ├── test_prompt_tiers_and_state.py
+│   │   │   │   │   ├── test_repetition_and_candidate.py
 │   │   │   │   │   ├── test_session_surface_and_cache_invariants.py
 │   │   │   │   │   ├── test_shared_task_board_cas.py
 │   │   │   │   │   ├── test_spill_and_warm_compaction.py
+│   │   │   │   │   ├── test_stage2_react_deadlock_prevention.py
+│   │   │   │   │   ├── test_stall_guard.py
+│   │   │   │   │   ├── test_structured_context_engine.py
+│   │   │   │   │   ├── test_subagents_taskboard_plan_cron_skills.py
+│   │   │   │   │   ├── test_tool_batch_and_repair.py
 │   │   │   │   │   ├── test_tool_scheduler_and_guards.py
+│   │   │   │   │   ├── test_trade_stop_and_segment_planner.py
 │   │   │   │   │   ├── test_turn_deliverables.py
 │   │   │   │   │   ├── test_turn_journal_and_crash_recovery.py
+│   │   │   │   │   ├── test_turn_liveness_and_recovery.py
+│   │   │   │   │   ├── test_unified_agent_loop.py
 │   │   │   │   │   ├── test_unified_agent_loop_nextgen.py
-│   │   │   │   │   └── test_user_approval_service.py
+│   │   │   │   │   ├── test_user_approval_service.py
+│   │   │   │   │   └── test_windows_shell_and_multimodal_vision.py
+│   │   │   │   ├── moa_alternation/
+│   │   │   │   │   └── test_moa_loop.py
+│   │   │   │   ├── monitors/
+│   │   │   │   │   ├── test_margin_monitor.py
+│   │   │   │   │   ├── test_memory_supervisor.py
+│   │   │   │   │   ├── test_memory_supervisor_legacy_root.py
+│   │   │   │   │   ├── test_process_guardian.py
+│   │   │   │   │   ├── test_reactor_monitors_perf.py
+│   │   │   │   │   ├── test_startup_watchdog.py
+│   │   │   │   │   ├── test_startup_watchdog_enhancement.py
+│   │   │   │   │   └── test_startup_watchdog_rearm.py
+│   │   │   │   ├── readonly_replay_cache/
+│   │   │   │   │   ├── test_bounded_lru_cache.py
+│   │   │   │   │   └── test_cache_reaper_nonblocking.py
+│   │   │   │   ├── scratchpad_guard/
+│   │   │   │   │   └── test_turn_hardening_and_guards.py
+│   │   │   │   ├── startup_checks/
+│   │   │   │   │   └── test_pgvector_startup_check.py
+│   │   │   │   ├── task_registry/
+│   │   │   │   │   └── test_task_registry.py
 │   │   │   │   ├── team/
 │   │   │   │   │   └── test_team_messaging.py
+│   │   │   │   ├── turn_lease_manager/
+│   │   │   │   │   ├── test_news_watcher_turn_lease.py
+│   │   │   │   │   └── test_turn_lease_manager.py
+│   │   │   │   ├── turn_phase_machine/
+│   │   │   │   │   └── test_runtime_lifecycle.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
 │   │   │   │   └── test_replay_envelope_and_recovery.py
-│   │   │   └── analysis/
-│   │   │       ├── tools/
-│   │   │       │   ├── test_phase2_browser_cua_multimodal_voice.py
-│   │   │       │   ├── test_phase2_lsp_pty_ptc.py
-│   │   │       │   └── test_phase2_tool_contracts_and_patching.py
-│   │   │       ├── test_agentic_architecture.py
-│   │   │       ├── test_browser_session_tools.py
-│   │   │       ├── test_computer_use_normalized.py
-│   │   │       ├── test_debate_prefix_cache_sharing.py
-│   │   │       ├── test_forked_subagent_cache.py
-│   │   │       ├── test_lsp_tool.py
-│   │   │       ├── test_plan_mode_guard.py
-│   │   │       ├── test_prompt_section_registry.py
-│   │   │       ├── test_ptc_dynamic_sdk_and_inspect.py
-│   │   │       ├── test_spill_and_ptc_parallel.py
-│   │   │       ├── test_stage2_session_concurrency.py
-│   │   │       ├── test_team_messaging_tools.py
-│   │   │       ├── test_terminal_interactive_tool.py
-│   │   │       └── test_tool_presentation.py
+│   │   │   ├── analysis/
+│   │   │   │   ├── arbitration/
+│   │   │   │   │   ├── test_arbitrator_borderline_guard.py
+│   │   │   │   │   ├── test_recency_brier_weighting.py
+│   │   │   │   │   ├── test_signal_arbitrator_bayesian_pooling.py
+│   │   │   │   │   ├── test_signal_arbitrator_refinement.py
+│   │   │   │   │   └── test_signal_arbitrator_volatile_chop.py
+│   │   │   │   ├── calculators/
+│   │   │   │   │   ├── test_accuracy_and_calibration.py
+│   │   │   │   │   ├── test_bracket_adoption_submission.py
+│   │   │   │   │   ├── test_confluence_snapshot_fast_path.py
+│   │   │   │   │   ├── test_copula_tail_risk.py
+│   │   │   │   │   ├── test_daily_range_calculator.py
+│   │   │   │   │   ├── test_econometric_models.py
+│   │   │   │   │   ├── test_invariant_calculator.py
+│   │   │   │   │   ├── test_macro_priced_in_calculator.py
+│   │   │   │   │   ├── test_memory_subagent_copula_remediation.py
+│   │   │   │   │   ├── test_prefetch_and_anti_fabrication.py
+│   │   │   │   │   ├── test_prompt_memory_sql_security.py
+│   │   │   │   │   ├── test_quant_plateau_optimizer.py
+│   │   │   │   │   ├── test_stage1_priced_in.py
+│   │   │   │   │   ├── test_strategies_and_math.py
+│   │   │   │   │   ├── test_tri_convergent_alpha_levels.py
+│   │   │   │   │   ├── test_unified_threshold_calculator.py
+│   │   │   │   │   └── test_universal_macro_and_capability_remediation.py
+│   │   │   │   ├── debate/
+│   │   │   │   │   ├── test_adjustment_validator.py
+│   │   │   │   │   ├── test_adversarial_dialectic_debate.py
+│   │   │   │   │   ├── test_debate_cache_invariance.py
+│   │   │   │   │   ├── test_debate_judge_and_timesfm_gate.py
+│   │   │   │   │   ├── test_debate_orchestrator_and_transcript_persistence.py
+│   │   │   │   │   ├── test_debate_risk_and_pm.py
+│   │   │   │   │   ├── test_dialectical_debate.py
+│   │   │   │   │   ├── test_exact_decimal_math.py
+│   │   │   │   │   ├── test_macro_debate.py
+│   │   │   │   │   ├── test_market_aware_judge.py
+│   │   │   │   │   ├── test_prompts_and_debate.py
+│   │   │   │   │   ├── test_risk_cache_invariance.py
+│   │   │   │   │   ├── test_schema_threshold_ssot.py
+│   │   │   │   │   └── test_stage2_confluence_ssot.py
+│   │   │   │   ├── evaluation/
+│   │   │   │   │   ├── test_decision_quality.py
+│   │   │   │   │   └── test_quant_extractions.py
+│   │   │   │   ├── event_broadcaster/
+│   │   │   │   │   └── test_event_broadcaster.py
+│   │   │   │   ├── grounding/
+│   │   │   │   │   ├── test_deliberation_and_redaction.py
+│   │   │   │   │   ├── test_extended_grounding.py
+│   │   │   │   │   ├── test_market_grounding_live.py
+│   │   │   │   │   └── test_provenance_tagger.py
+│   │   │   │   ├── memory/
+│   │   │   │   │   ├── test_alpha_calculator.py
+│   │   │   │   │   ├── test_background_review_async.py
+│   │   │   │   │   ├── test_chronicle_curator.py
+│   │   │   │   │   ├── test_chronicle_writer.py
+│   │   │   │   │   ├── test_closed_loop_memory.py
+│   │   │   │   │   ├── test_counterfactual_simulator.py
+│   │   │   │   │   ├── test_execution_invariants.py
+│   │   │   │   │   ├── test_failure_taxonomy.py
+│   │   │   │   │   ├── test_frozen_memory_snapshot.py
+│   │   │   │   │   ├── test_langgraph_pipeline_remediation.py
+│   │   │   │   │   ├── test_learning_loop_and_ledger.py
+│   │   │   │   │   ├── test_memory_and_async.py
+│   │   │   │   │   ├── test_memory_compressor.py
+│   │   │   │   │   ├── test_memory_constructors.py
+│   │   │   │   │   ├── test_memory_hygiene_hardening.py
+│   │   │   │   │   ├── test_negative_constraint_generator.py
+│   │   │   │   │   ├── test_performance_metrics.py
+│   │   │   │   │   ├── test_playbook_ledger.py
+│   │   │   │   │   ├── test_playbook_lifecycle.py
+│   │   │   │   │   ├── test_playbook_rule_attribution.py
+│   │   │   │   │   ├── test_skill_crystallizer.py
+│   │   │   │   │   ├── test_skill_crystallizer_curation.py
+│   │   │   │   │   ├── test_skill_curator.py
+│   │   │   │   │   ├── test_skill_evolution.py
+│   │   │   │   │   ├── test_sota_harness_beta.py
+│   │   │   │   │   ├── test_sota_harness_gamma.py
+│   │   │   │   │   ├── test_specialist_and_playbook.py
+│   │   │   │   │   ├── test_trajectory_exporter.py
+│   │   │   │   │   └── test_working_scratchpad.py
+│   │   │   │   ├── prefetch/
+│   │   │   │   │   ├── test_digest_slice_generator.py
+│   │   │   │   │   ├── test_news_cache_invariance.py
+│   │   │   │   │   ├── test_news_digest.py
+│   │   │   │   │   ├── test_news_digest_boundary_negation.py
+│   │   │   │   │   ├── test_sentiment_aggregator.py
+│   │   │   │   │   ├── test_stage1_prefetcher.py
+│   │   │   │   │   ├── test_stage2_bundle_truncation.py
+│   │   │   │   │   ├── test_stage2_prefetcher.py
+│   │   │   │   │   ├── test_summary_fallback.py
+│   │   │   │   │   └── test_tool_deadlock_prevention.py
+│   │   │   │   ├── prompt/
+│   │   │   │   │   └── test_prompt_assembler.py
+│   │   │   │   ├── recursive_harness/
+│   │   │   │   │   ├── test_library.py
+│   │   │   │   │   ├── test_propose_probe_compose.py
+│   │   │   │   │   └── test_runtime_wiring.py
+│   │   │   │   ├── scenario_tree/
+│   │   │   │   │   └── test_scenario_tree.py
+│   │   │   │   ├── schemas/
+│   │   │   │   │   ├── test_epistemic_cognitive_overhaul.py
+│   │   │   │   │   ├── test_float_coercion.py
+│   │   │   │   │   ├── test_priced_in_normalization.py
+│   │   │   │   │   ├── test_prompt_eval.py
+│   │   │   │   │   └── test_pydantic_schemas.py
+│   │   │   │   ├── stages/
+│   │   │   │   │   ├── test_concurrent_macro_analysts.py
+│   │   │   │   │   ├── test_fundamental_stage.py
+│   │   │   │   │   ├── test_per_asset_stage_recovery.py
+│   │   │   │   │   ├── test_preflight_gate.py
+│   │   │   │   │   ├── test_prescreen_flat_market.py
+│   │   │   │   │   ├── test_prompt_cache_stability.py
+│   │   │   │   │   ├── test_prompt_layout_discipline.py
+│   │   │   │   │   ├── test_trading_pipeline_consistency.py
+│   │   │   │   │   └── test_user_intel_cycle_injection.py
+│   │   │   │   ├── strategies/
+│   │   │   │   │   ├── test_alpha_discovery_overhaul.py
+│   │   │   │   │   ├── test_analysis_strategies_remediation.py
+│   │   │   │   │   ├── test_arbitrator_regime_hardening.py
+│   │   │   │   │   ├── test_decay_monitor.py
+│   │   │   │   │   ├── test_decay_monitor_incubation.py
+│   │   │   │   │   ├── test_degridlock_and_portfolio_invariants.py
+│   │   │   │   │   ├── test_domain_safety_remediation.py
+│   │   │   │   │   ├── test_edge_strategy_runner.py
+│   │   │   │   │   ├── test_edge_strategy_runner_admission.py
+│   │   │   │   │   ├── test_empirical_portfolio_monte_carlo.py
+│   │   │   │   │   ├── test_empirical_promoted_strategies.py
+│   │   │   │   │   ├── test_evidence_significance.py
+│   │   │   │   │   ├── test_evidence_store_aging.py
+│   │   │   │   │   ├── test_gap_fade.py
+│   │   │   │   │   ├── test_gbpusd_trend_breakout.py
+│   │   │   │   │   ├── test_hypothesis_and_evidence.py
+│   │   │   │   │   ├── test_isolated_harness_fidelity.py
+│   │   │   │   │   ├── test_liquidity_sweep_edge.py
+│   │   │   │   │   ├── test_monika_capability_expansion.py
+│   │   │   │   │   ├── test_new_empirical_strategies.py
+│   │   │   │   │   ├── test_pipeline_defensive_bias_fixes.py
+│   │   │   │   │   ├── test_profitability_structural_fixes.py
+│   │   │   │   │   ├── test_promoted_empirical_strategies.py
+│   │   │   │   │   ├── test_promotion_evidence_source.py
+│   │   │   │   │   ├── test_quant_discovery_pipeline.py
+│   │   │   │   │   ├── test_strategies_smc_bb.py
+│   │   │   │   │   ├── test_strategy_admission_and_fail_closed.py
+│   │   │   │   │   ├── test_strategy_governance_and_brackets.py
+│   │   │   │   │   ├── test_strategy_registry_summary.py
+│   │   │   │   │   ├── test_strategy_synthesis_historical_sandbox.py
+│   │   │   │   │   ├── test_strategy_synthesis_scheduler.py
+│   │   │   │   │   ├── test_synthesized_strategy_resilience.py
+│   │   │   │   │   ├── test_tsm_momentum.py
+│   │   │   │   │   └── test_xti_pairs_readiness.py
+│   │   │   │   ├── subagent/
+│   │   │   │   │   ├── test_adhoc_and_quant_sandbox.py
+│   │   │   │   │   └── test_isolated_harness.py
+│   │   │   │   ├── subagent_blackboard/
+│   │   │   │   │   └── test_subagent_blackboard.py
+│   │   │   │   ├── subagent_spawner/
+│   │   │   │   │   ├── test_safety_delegation_and_omnichannel.py
+│   │   │   │   │   └── test_subagent_spawner.py
+│   │   │   │   ├── tools/
+│   │   │   │   │   ├── test_advanced_quant_tools.py
+│   │   │   │   │   ├── test_analytical_query.py
+│   │   │   │   │   ├── test_bootstrap_composition_root.py
+│   │   │   │   │   ├── test_brief_submission_semantic_guard.py
+│   │   │   │   │   ├── test_browser_cua_multimodal_voice.py
+│   │   │   │   │   ├── test_bulletproof_harness.py
+│   │   │   │   │   ├── test_capability_gaps.py
+│   │   │   │   │   ├── test_chat_database_access.py
+│   │   │   │   │   ├── test_composite_tools.py
+│   │   │   │   │   ├── test_denial_breaker_guard.py
+│   │   │   │   │   ├── test_domain_handlers.py
+│   │   │   │   │   ├── test_domain_handlers_analysis.py
+│   │   │   │   │   ├── test_domain_universal_tools.py
+│   │   │   │   │   ├── test_enhancements_verification.py
+│   │   │   │   │   ├── test_execution_invariants.py
+│   │   │   │   │   ├── test_fedwatch_chronological_and_sticky_sync.py
+│   │   │   │   │   ├── test_fedwatch_comparison.py
+│   │   │   │   │   ├── test_handlers_regression.py
+│   │   │   │   │   ├── test_interactive_question_and_goal.py
+│   │   │   │   │   ├── test_invariants.py
+│   │   │   │   │   ├── test_lsp_pty_ptc.py
+│   │   │   │   │   ├── test_m2_empirical_stress.py
+│   │   │   │   │   ├── test_market_intelligence_tools.py
+│   │   │   │   │   ├── test_market_quote_tool.py
+│   │   │   │   │   ├── test_mcp_client_manager.py
+│   │   │   │   │   ├── test_mechanical_risk_gate.py
+│   │   │   │   │   ├── test_news_tools.py
+│   │   │   │   │   ├── test_progressive_tools.py
+│   │   │   │   │   ├── test_provider_and_tools_verification.py
+│   │   │   │   │   ├── test_ptc_and_sandboxes.py
+│   │   │   │   │   ├── test_ptc_execution.py
+│   │   │   │   │   ├── test_ptc_sandbox_escape.py
+│   │   │   │   │   ├── test_registry.py
+│   │   │   │   │   ├── test_registry_and_handlers.py
+│   │   │   │   │   ├── test_sandbox_and_delegation.py
+│   │   │   │   │   ├── test_sandbox_ptc_cua_web.py
+│   │   │   │   │   ├── test_sandbox_runner.py
+│   │   │   │   │   ├── test_security_ingress.py
+│   │   │   │   │   ├── test_security_remediation_phase7.py
+│   │   │   │   │   ├── test_skills_tools.py
+│   │   │   │   │   ├── test_spill_reader_tool.py
+│   │   │   │   │   ├── test_stage2_structural_fixes.py
+│   │   │   │   │   ├── test_stage2_submission_and_verifiers_fixes.py
+│   │   │   │   │   ├── test_submission_structural_limit.py
+│   │   │   │   │   ├── test_system_hotfixes_verification.py
+│   │   │   │   │   ├── test_tool_catalog_and_spill.py
+│   │   │   │   │   ├── test_tool_category_and_loop_enforcement.py
+│   │   │   │   │   ├── test_tool_contracts_and_patching.py
+│   │   │   │   │   ├── test_tool_deadlines_and_availability.py
+│   │   │   │   │   ├── test_tool_engine_and_patching.py
+│   │   │   │   │   ├── test_tool_executor_timesfm.py
+│   │   │   │   │   ├── test_tool_guardrails.py
+│   │   │   │   │   ├── test_tool_registry.py
+│   │   │   │   │   ├── test_tooling_and_sandbox.py
+│   │   │   │   │   ├── test_tools_compression_and_subagents.py
+│   │   │   │   │   ├── test_tools_definitions.py
+│   │   │   │   │   ├── test_tools_roles_and_skills_convergence.py
+│   │   │   │   │   ├── test_toolsets_and_terminal_guard.py
+│   │   │   │   │   ├── test_trading_safety_and_estop_invariants.py
+│   │   │   │   │   ├── test_unified_registry.py
+│   │   │   │   │   ├── test_unified_tool_registry_and_search.py
+│   │   │   │   │   ├── test_unified_tooling.py
+│   │   │   │   │   ├── test_universal_tools.py
+│   │   │   │   │   ├── test_web_and_search.py
+│   │   │   │   │   └── test_wiring_and_safety_fixes.py
+│   │   │   │   ├── validators/
+│   │   │   │   │   ├── test_adjudication_framework.py
+│   │   │   │   │   ├── test_core_data_validator.py
+│   │   │   │   │   ├── test_cross_timeframe_gate.py
+│   │   │   │   │   ├── test_in_harness_grounding.py
+│   │   │   │   │   ├── test_market_snapshot.py
+│   │   │   │   │   ├── test_market_snapshot_and_telemetry.py
+│   │   │   │   │   ├── test_output_verifier.py
+│   │   │   │   │   ├── test_precommit_gate.py
+│   │   │   │   │   └── test_prompt_cache_invariance_all_roles.py
+│   │   │   │   ├── test_agentic_architecture.py
+│   │   │   │   ├── test_browser_session_tools.py
+│   │   │   │   ├── test_computer_use_normalized.py
+│   │   │   │   ├── test_debate_prefix_cache_sharing.py
+│   │   │   │   ├── test_forked_subagent_cache.py
+│   │   │   │   ├── test_lsp_tool.py
+│   │   │   │   ├── test_plan_mode_guard.py
+│   │   │   │   ├── test_prompt_section_registry.py
+│   │   │   │   ├── test_ptc_dynamic_sdk_and_inspect.py
+│   │   │   │   ├── test_spill_and_ptc_parallel.py
+│   │   │   │   ├── test_stage2_session_concurrency.py
+│   │   │   │   ├── test_team_messaging_tools.py
+│   │   │   │   ├── test_terminal_interactive_tool.py
+│   │   │   │   └── test_tool_presentation.py
+│   │   │   ├── analytics/
+│   │   │   │   ├── test_analysis_tracker.py
+│   │   │   │   ├── test_analytics_trackers.py
+│   │   │   │   ├── test_cds_outcome_tracker.py
+│   │   │   │   ├── test_chart_generator.py
+│   │   │   │   ├── test_edge_tracker.py
+│   │   │   │   └── test_strategy_edge_tracker.py
+│   │   │   ├── backtest/
+│   │   │   │   ├── test_alpha_validation.py
+│   │   │   │   ├── test_benchmark_tracker.py
+│   │   │   │   ├── test_canonical_price_loader.py
+│   │   │   │   ├── test_core_remediation_invariants.py
+│   │   │   │   ├── test_execution_invariants.py
+│   │   │   │   ├── test_indicators_and_session_remediation.py
+│   │   │   │   ├── test_matrix_alignment_polars.py
+│   │   │   │   ├── test_monte_carlo_block_bootstrap.py
+│   │   │   │   ├── test_outcome_evaluator.py
+│   │   │   │   ├── test_outcome_evaluator_dynamic_friction.py
+│   │   │   │   ├── test_point_in_time_engine.py
+│   │   │   │   ├── test_purged_wfe_and_pbo.py
+│   │   │   │   ├── test_statistical_tests.py
+│   │   │   │   └── test_walk_forward_purged.py
+│   │   │   ├── benchmark/
+│   │   │   │   ├── test_alpha_arena.py
+│   │   │   │   ├── test_benchmark_and_fail_closed_swarm.py
+│   │   │   │   ├── test_eval_harness_and_gepa_ssot.py
+│   │   │   │   ├── test_gepa_full.py
+│   │   │   │   ├── test_paired_evaluator.py
+│   │   │   │   ├── test_prompt_evolution.py
+│   │   │   │   └── test_trade_trajectory.py
+│   │   │   ├── calibration/
+│   │   │   │   ├── test_cds_threshold_calibrator.py
+│   │   │   │   ├── test_confidence_calibrator.py
+│   │   │   │   └── test_platt_isotonic_calibration.py
+│   │   │   ├── evals/
+│   │   │   │   ├── test_eval_metrics_and_ab_runner.py
+│   │   │   │   ├── test_eval_reliability.py
+│   │   │   │   ├── test_evals_and_observability.py
+│   │   │   │   ├── test_harness_audit.py
+│   │   │   │   ├── test_llm_replay.py
+│   │   │   │   ├── test_offline_evals.py
+│   │   │   │   ├── test_offline_oracles.py
+│   │   │   │   └── test_simulation_and_oracles.py
+│   │   │   ├── execution/
+│   │   │   │   ├── effect_gate/
+│   │   │   │   │   └── test_effect_gate.py
+│   │   │   │   ├── execution_service/
+│   │   │   │   │   ├── test_execution_concurrency.py
+│   │   │   │   │   └── test_staged_order_execution.py
+│   │   │   │   ├── health_check/
+│   │   │   │   │   └── test_flake_tolerant_health.py
+│   │   │   │   └── service/
+│   │   │   │       ├── test_application_execution_full_coverage.py
+│   │   │   │       ├── test_idempotency_guard.py
+│   │   │   │       ├── test_lookahead_and_kelly.py
+│   │   │   │       ├── test_paired_execution.py
+│   │   │   │       ├── test_self_healing_executor.py
+│   │   │   │       ├── test_service_base.py
+│   │   │   │       └── test_tranche_execution.py
+│   │   │   ├── graph/
+│   │   │   │   ├── test_context_hygiene.py
+│   │   │   │   ├── test_data_node_recovery.py
+│   │   │   │   ├── test_debate_concurrency.py
+│   │   │   │   ├── test_debate_convergence.py
+│   │   │   │   ├── test_debate_node.py
+│   │   │   │   ├── test_debate_node_smoke.py
+│   │   │   │   ├── test_debate_subgraph.py
+│   │   │   │   ├── test_debate_timeout_repro.py
+│   │   │   │   ├── test_execution_node_fail_closed.py
+│   │   │   │   ├── test_proposal_notifier.py
+│   │   │   │   ├── test_reactive_graph.py
+│   │   │   │   ├── test_remediation_fixes.py
+│   │   │   │   ├── test_stage1_and_debate_pipeline_fixes.py
+│   │   │   │   ├── test_state_pruner_and_checkpointer.py
+│   │   │   │   ├── test_stategraph_and_safety_verification.py
+│   │   │   │   ├── test_team_compiler_live.py
+│   │   │   │   └── test_workflow_authoritative_checkpointer.py
+│   │   │   ├── planning/
+│   │   │   │   └── test_session_plan.py
+│   │   │   ├── plugins/
+│   │   │   │   ├── test_broker_plugins.py
+│   │   │   │   ├── test_functional_compatibility.py
+│   │   │   │   ├── test_installer_service.py
+│   │   │   │   ├── test_pipeline_plugins.py
+│   │   │   │   ├── test_plugin_engine.py
+│   │   │   │   ├── test_plugin_kernel_namespace.py
+│   │   │   │   ├── test_plugin_lifecycle.py
+│   │   │   │   ├── test_plugin_manifest_and_loader.py
+│   │   │   │   ├── test_plugins.py
+│   │   │   │   ├── test_plugins_extended.py
+│   │   │   │   └── test_unified_plugin_engine.py
+│   │   │   ├── protocol/
+│   │   │   │   ├── test_brief_contamination_guard.py
+│   │   │   │   ├── test_context_coherence.py
+│   │   │   │   ├── test_cross_agent_sync.py
+│   │   │   │   ├── test_enhanced_cds.py
+│   │   │   │   ├── test_ssvp.py
+│   │   │   │   └── test_ssvp_coordinator.py
+│   │   │   ├── scheduler/
+│   │   │   │   ├── test_active_calendar_poller.py
+│   │   │   │   ├── test_alpha_discovery_scheduler.py
+│   │   │   │   ├── test_backtest_ground_truth_and_synthesis.py
+│   │   │   │   ├── test_cron_nlp_and_worker.py
+│   │   │   │   ├── test_digest_slice_scheduler.py
+│   │   │   │   ├── test_emergency_kill_switch_remediation.py
+│   │   │   │   ├── test_event_driven_harness.py
+│   │   │   │   ├── test_execution_broker_routing.py
+│   │   │   │   ├── test_execution_orchestration.py
+│   │   │   │   ├── test_friday_gap_protection.py
+│   │   │   │   ├── test_jev_news_classifier.py
+│   │   │   │   ├── test_macro_data_scheduler.py
+│   │   │   │   ├── test_market_data_scheduler.py
+│   │   │   │   ├── test_news_watcher.py
+│   │   │   │   ├── test_playbook_curator.py
+│   │   │   │   ├── test_position_exit_reviewer.py
+│   │   │   │   ├── test_post_release_analyzer.py
+│   │   │   │   ├── test_report_and_safehaven.py
+│   │   │   │   ├── test_risk_gate_live_equity.py
+│   │   │   │   ├── test_scheduler_demo_gate.py
+│   │   │   │   ├── test_scraper_runner.py
+│   │   │   │   ├── test_synthesis_hypothesis_lineage.py
+│   │   │   │   ├── test_trailing_stop_manager.py
+│   │   │   │   ├── test_trigger_checker.py
+│   │   │   │   ├── test_unified_cron_outbox.py
+│   │   │   │   └── test_wall_clock.py
+│   │   │   ├── services/
+│   │   │   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
+│   │   │   │   ├── test_order_flow_engine.py
+│   │   │   │   ├── test_performance_and_vectorization.py
+│   │   │   │   ├── test_portfolio_service.py
+│   │   │   │   ├── test_system_status_service.py
+│   │   │   │   ├── test_technical.py
+│   │   │   │   ├── test_trading_service.py
+│   │   │   │   ├── test_unified_cron_and_security.py
+│   │   │   │   └── test_workspace_chart_service.py
+│   │   │   ├── skills/
+│   │   │   │   ├── test_central_banks_framework.py
+│   │   │   │   ├── test_event_probability_playbook.py
+│   │   │   │   ├── test_event_probability_stress.py
+│   │   │   │   ├── test_loader.py
+│   │   │   │   ├── test_monika_standalone_skills.py
+│   │   │   │   ├── test_playbook_stress_challenge.py
+│   │   │   │   ├── test_progressive_playbook_disclosure.py
+│   │   │   │   ├── test_runtime_storage_separation.py
+│   │   │   │   ├── test_safety_audit.py
+│   │   │   │   ├── test_skill_curator.py
+│   │   │   │   ├── test_skill_engine.py
+│   │   │   │   ├── test_skills_and_continuous_learning.py
+│   │   │   │   ├── test_trading_skill_linter.py
+│   │   │   │   ├── test_trading_skills_format.py
+│   │   │   │   └── test_unified_skills.py
+│   │   │   ├── validation/
+│   │   │   │   ├── test_data_freshness_macro_expansion.py
+│   │   │   │   └── test_data_validator.py
+│   │   │   └── test_bulkhead_isolation.py
+│   │   ├── core/
+│   │   │   ├── analytics/
+│   │   │   │   ├── test_pricing_audit.py
+│   │   │   │   └── test_pricing_tier.py
+│   │   │   ├── calibration/
+│   │   │   │   └── test_cot_thresholds.py
+│   │   │   ├── config/
+│   │   │   │   ├── test_atomic_writer.py
+│   │   │   │   ├── test_config_hardening.py
+│   │   │   │   ├── test_config_manager.py
+│   │   │   │   ├── test_config_migrations.py
+│   │   │   │   ├── test_config_schemas.py
+│   │   │   │   ├── test_env_file_manager.py
+│   │   │   │   ├── test_hybrid_core_primitives.py
+│   │   │   │   ├── test_key_validator.py
+│   │   │   │   ├── test_migrations.py
+│   │   │   │   ├── test_modular_config.py
+│   │   │   │   ├── test_settings.py
+│   │   │   │   ├── test_settings_llm.py
+│   │   │   │   ├── test_shared_model_anchor.py
+│   │   │   │   └── test_strategy_profiles.py
+│   │   │   ├── container/
+│   │   │   │   └── test_container_hierarchical.py
+│   │   │   ├── dataframe/
+│   │   │   │   └── test_polars_bridge.py
+│   │   │   ├── exceptions/
+│   │   │   │   ├── test_core_exceptions.py
+│   │   │   │   └── test_mt5_priority_queue.py
+│   │   │   ├── native/
+│   │   │   │   └── test_rust_native_bridge.py
+│   │   │   ├── paths/
+│   │   │   │   ├── test_model_quadrant_analysis_html.py
+│   │   │   │   ├── test_model_quadrant_generator.py
+│   │   │   │   ├── test_paths.py
+│   │   │   │   └── test_position_guardian_kill_switch_latch.py
+│   │   │   ├── platform/
+│   │   │   │   ├── test_event_loop.py
+│   │   │   │   └── test_event_loop_and_shutdown.py
+│   │   │   ├── primitives/
+│   │   │   │   ├── test_2_remediation.py
+│   │   │   │   ├── test_event_bus.py
+│   │   │   │   ├── test_event_bus_enhancements.py
+│   │   │   │   ├── test_execution_remediation_invariants.py
+│   │   │   │   ├── test_fuzzy_and_confirm.py
+│   │   │   │   ├── test_jev_schema_invariance.py
+│   │   │   │   ├── test_jev_verifiers_and_builders.py
+│   │   │   │   ├── test_multiagent_and_delegation.py
+│   │   │   │   ├── test_pretrade_gate.py
+│   │   │   │   ├── test_retry_decorator.py
+│   │   │   │   ├── test_tick_coalescer.py
+│   │   │   │   ├── test_time_machine.py
+│   │   │   │   └── test_typesafe_provider.py
+│   │   │   ├── risk/
+│   │   │   │   └── test_quant_scorecard_gate.py
+│   │   │   ├── security/
+│   │   │   │   ├── test_codebase_hygiene_and_consolidation.py
+│   │   │   │   ├── test_consolidation_audit.py
+│   │   │   │   ├── test_credential_vault.py
+│   │   │   │   ├── test_log_redactor_and_container.py
+│   │   │   │   ├── test_log_streamer.py
+│   │   │   │   ├── test_security_guards.py
+│   │   │   │   ├── test_security_hardening.py
+│   │   │   │   ├── test_security_interceptors.py
+│   │   │   │   ├── test_supply_chain_and_win32.py
+│   │   │   │   ├── test_threat_detector.py
+│   │   │   │   └── test_threat_scanner.py
+│   │   │   ├── serialization/
+│   │   │   │   └── test_fast_json.py
+│   │   │   ├── streaming/
+│   │   │   │   ├── test_llm_and_streaming.py
+│   │   │   │   ├── test_omnichannel_stream.py
+│   │   │   │   ├── test_omnichannel_streamer.py
+│   │   │   │   ├── test_sanitizer.py
+│   │   │   │   ├── test_stream_scrubber.py
+│   │   │   │   ├── test_telegram_adapter_and_webhook_safety.py
+│   │   │   │   └── test_universal_ecosystem.py
+│   │   │   └── telemetry/
+│   │   │       ├── test_activity_logger.py
+│   │   │       ├── test_core_telemetry_remediation.py
+│   │   │       ├── test_event_log_and_feedback.py
+│   │   │       ├── test_interfaces_and_observability_verification.py
+│   │   │       ├── test_otlp_exporter.py
+│   │   │       ├── test_report_writer.py
+│   │   │       ├── test_tearsheet_generator.py
+│   │   │       ├── test_token_budgeter.py
+│   │   │       ├── test_trace_search.py
+│   │   │       └── test_tracing.py
+│   │   ├── domain/
+│   │   │   ├── entities/
+│   │   │   │   ├── test_fortress_invariants_property.py
+│   │   │   │   └── test_trade_trigger.py
+│   │   │   ├── execution/
+│   │   │   │   ├── test_bracket_optimizer.py
+│   │   │   │   ├── test_bracket_optimizer_buffers.py
+│   │   │   │   ├── test_broker_registry.py
+│   │   │   │   ├── test_domain_layer_audit_hardening.py
+│   │   │   │   ├── test_order_emulator.py
+│   │   │   │   └── test_verification_engine.py
+│   │   │   ├── harness/
+│   │   │   │   ├── test_surface.py
+│   │   │   │   └── test_tree.py
+│   │   │   ├── indicators/
+│   │   │   │   ├── test_advanced_volatility.py
+│   │   │   │   ├── test_alpha_catalog_integrity.py
+│   │   │   │   ├── test_causality_no_lookahead.py
+│   │   │   │   ├── test_factor_primitives.py
+│   │   │   │   ├── test_factor_primitives_polars.py
+│   │   │   │   ├── test_indicators_hypothesis.py
+│   │   │   │   ├── test_micro_alpha_zoo.py
+│   │   │   │   ├── test_microstructure.py
+│   │   │   │   ├── test_pattern_similarity.py
+│   │   │   │   ├── test_polars_indicators.py
+│   │   │   │   ├── test_qlib_and_wq_factors.py
+│   │   │   │   ├── test_regime_detector.py
+│   │   │   │   ├── test_regression.py
+│   │   │   │   ├── test_smc_advanced.py
+│   │   │   │   ├── test_sota_frontier_upgrade.py
+│   │   │   │   └── test_vector_factor_engine.py
+│   │   │   ├── macro/
+│   │   │   │   └── test_macro_regime_classifier.py
+│   │   │   ├── market/
+│   │   │   │   ├── test_analytics_advanced.py
+│   │   │   │   ├── test_candle_ring_buffer.py
+│   │   │   │   ├── test_currency_utils.py
+│   │   │   │   ├── test_instrument_identity.py
+│   │   │   │   ├── test_market_data_bus.py
+│   │   │   │   ├── test_playbook_screener.py
+│   │   │   │   └── test_usd_strength_proxy.py
+│   │   │   └── risk/
+│   │   │       ├── test_adjudication_and_risk.py
+│   │   │       ├── test_approval_hub.py
+│   │   │       ├── test_bounded_mandate_and_runcard.py
+│   │   │       ├── test_calendar_freshness.py
+│   │   │       ├── test_core_invariants.py
+│   │   │       ├── test_daily_rollover_ny_close.py
+│   │   │       ├── test_domain_risk_full_coverage.py
+│   │   │       ├── test_evidence_gate_fail_closed.py
+│   │   │       ├── test_execution_fortress_hardening.py
+│   │   │       ├── test_execution_safety_guards.py
+│   │   │       ├── test_extended_polish_invariants.py
+│   │   │       ├── test_fortress_defaults.py
+│   │   │       ├── test_fortress_invariants.py
+│   │   │       ├── test_hot_reload.py
+│   │   │       ├── test_invariant_registry.py
+│   │   │       ├── test_invariants_and_replay.py
+│   │   │       ├── test_module_import_integrity.py
+│   │   │       ├── test_portfolio_correlation_gate.py
+│   │   │       ├── test_position_sizing.py
+│   │   │       ├── test_property_sizing_hypothesis.py
+│   │   │       ├── test_risk_gate.py
+│   │   │       ├── test_risk_gate_35_fail_closed.py
+│   │   │       ├── test_risk_gate_macro_regime.py
+│   │   │       ├── test_risk_rule_pipeline.py
+│   │   │       ├── test_single_risk_gate_di.py
+│   │   │       ├── test_six_pillars_verification.py
+│   │   │       ├── test_subsystem5_risk_and_dom.py
+│   │   │       ├── test_timesfm_decoupled_risk_gate.py
+│   │   │       ├── test_trade_proposal.py
+│   │   │       └── test_w3d_fortress_security.py
 │   │   ├── infrastructure/
+│   │   │   ├── auth/
+│   │   │   │   ├── test_antigravity_bridge.py
+│   │   │   │   ├── test_antigravity_pool.py
+│   │   │   │   ├── test_codex_device_flow.py
+│   │   │   │   ├── test_codex_provider.py
+│   │   │   │   └── test_oauth_store.py
+│   │   │   ├── brokers/
+│   │   │   │   ├── mt5/
+│   │   │   │   │   ├── test_equity_cfd_and_mt5_fixes.py
+│   │   │   │   │   ├── test_mt5_broker_time.py
+│   │   │   │   │   ├── test_mt5_chunked_fetch.py
+│   │   │   │   │   ├── test_mt5_client.py
+│   │   │   │   │   ├── test_mt5_ohlcv_sync.py
+│   │   │   │   │   ├── test_mt5_profile_and_commit.py
+│   │   │   │   │   └── test_mt5_tick_poller.py
+│   │   │   │   ├── test_broker_safety_invariants.py
+│   │   │   │   ├── test_ea_bridge.py
+│   │   │   │   ├── test_ea_watchdog.py
+│   │   │   │   ├── test_execution_invariants.py
+│   │   │   │   ├── test_execution_preflight_contracts.py
+│   │   │   │   ├── test_heartbeat_writer.py
+│   │   │   │   ├── test_ibkr_adapter.py
+│   │   │   │   ├── test_mt5_compat.py
+│   │   │   │   ├── test_platform_compat.py
+│   │   │   │   ├── test_rate_throttler.py
+│   │   │   │   └── test_system_wiring_audit.py
 │   │   │   ├── browser/
 │   │   │   │   └── test_session_browser.py
+│   │   │   ├── credentials/
+│   │   │   │   ├── test_credential_pool.py
+│   │   │   │   ├── test_credential_pool_routing.py
+│   │   │   │   ├── test_error_taxonomy.py
+│   │   │   │   └── test_providers_and_cost_engine.py
+│   │   │   ├── data_ingestion/
+│   │   │   │   ├── test_base_scraper.py
+│   │   │   │   ├── test_calendar_finnhub.py
+│   │   │   │   ├── test_calendar_forexfactory.py
+│   │   │   │   ├── test_calendar_investing.py
+│   │   │   │   ├── test_cftc_cot.py
+│   │   │   │   ├── test_circuit_breaker.py
+│   │   │   │   ├── test_cme_fedwatch.py
+│   │   │   │   ├── test_dxy_yfinance.py
+│   │   │   │   ├── test_funding_rate_and_fedwatch_fixes.py
+│   │   │   │   ├── test_kitco_news.py
+│   │   │   │   ├── test_macro_fail_closed.py
+│   │   │   │   ├── test_prediction_market.py
+│   │   │   │   ├── test_profile_lock_concurrency.py
+│   │   │   │   ├── test_profile_reaper.py
+│   │   │   │   ├── test_rss_base.py
+│   │   │   │   ├── test_rss_bloomberg.py
+│   │   │   │   ├── test_rss_cnbc.py
+│   │   │   │   ├── test_rss_coindesk.py
+│   │   │   │   ├── test_rss_dow_jones.py
+│   │   │   │   ├── test_rss_forexlive.py
+│   │   │   │   ├── test_rss_ft.py
+│   │   │   │   ├── test_rss_fxstreet.py
+│   │   │   │   ├── test_rss_investing.py
+│   │   │   │   ├── test_rss_marketwatch.py
+│   │   │   │   ├── test_rss_reuters.py
+│   │   │   │   ├── test_rss_wsj.py
+│   │   │   │   ├── test_scraper_check_scripts.py
+│   │   │   │   ├── test_scraper_language_isolation.py
+│   │   │   │   ├── test_scraper_models.py
+│   │   │   │   ├── test_sentiment_scrapers.py
+│   │   │   │   ├── test_system_polish_invariants.py
+│   │   │   │   ├── test_tradingview_news.py
+│   │   │   │   ├── test_twitter_watch.py
+│   │   │   │   ├── test_validators.py
+│   │   │   │   ├── test_vix_yfinance.py
+│   │   │   │   ├── test_web_reader.py
+│   │   │   │   └── test_web_search.py
+│   │   │   ├── database/
+│   │   │   │   ├── test_adapters.py
+│   │   │   │   ├── test_candidate_lessons_shadow_validation.py
+│   │   │   │   ├── test_central_config_and_security.py
+│   │   │   │   ├── test_cleanup.py
+│   │   │   │   ├── test_confluence_verifier.py
+│   │   │   │   ├── test_consecutive_sl_query_fix.py
+│   │   │   │   ├── test_core_engine_safety.py
+│   │   │   │   ├── test_core_runtime_and_memory.py
+│   │   │   │   ├── test_core_runtime_invariants.py
+│   │   │   │   ├── test_cost_tracker.py
+│   │   │   │   ├── test_database_concurrency.py
+│   │   │   │   ├── test_db.py
+│   │   │   │   ├── test_db_backup.py
+│   │   │   │   ├── test_domain_models_and_subagent.py
+│   │   │   │   ├── test_dual_engine_smc_and_dealing_range.py
+│   │   │   │   ├── test_dxy_trend_and_harness_early_stop.py
+│   │   │   │   ├── test_event_store.py
+│   │   │   │   ├── test_execution_domain_invariants.py
+│   │   │   │   ├── test_execution_service.py
+│   │   │   │   ├── test_foreign_key_and_test_hygiene.py
+│   │   │   │   ├── test_fred_treasury_yield.py
+│   │   │   │   ├── test_hybrid_state.py
+│   │   │   │   ├── test_inflight_reconciliation.py
+│   │   │   │   ├── test_macro_preprocessor.py
+│   │   │   │   ├── test_main.py
+│   │   │   │   ├── test_memory_and_cleanup.py
+│   │   │   │   ├── test_memory_skills_and_traps.py
+│   │   │   │   ├── test_migration_0010_downgrade.py
+│   │   │   │   ├── test_models.py
+│   │   │   │   ├── test_multi_stage_trade_plan.py
+│   │   │   │   ├── test_outcome_evaluator_realism.py
+│   │   │   │   ├── test_outcome_linker_pips.py
+│   │   │   │   ├── test_paper_trade_detection_method_fix.py
+│   │   │   │   ├── test_partial_fill_and_slippage.py
+│   │   │   │   ├── test_per_asset_stage.py
+│   │   │   │   ├── test_point_in_time_full_mode.py
+│   │   │   │   ├── test_real_concurrency_locking.py
+│   │   │   │   ├── test_reflector_alpha.py
+│   │   │   │   ├── test_report_generator_daily_sharpe_sortino.py
+│   │   │   │   ├── test_risk_gate_node_levels.py
+│   │   │   │   ├── test_score_uplift_and_harness_persistence.py
+│   │   │   │   ├── test_session_fts_and_rewind.py
+│   │   │   │   ├── test_technical_analysis_improvements.py
+│   │   │   │   ├── test_tool_executor.py
+│   │   │   │   ├── test_unified_state_and_compression.py
+│   │   │   │   ├── test_user_market_intel.py
+│   │   │   │   └── test_utility_upgrades.py
 │   │   │   ├── llm/
+│   │   │   │   ├── test_agentic_architecture_and_prompt_audit_fixes.py
+│   │   │   │   ├── test_budget_guard.py
+│   │   │   │   ├── test_cache_breakpoint.py
+│   │   │   │   ├── test_cache_immutability_and_replay.py
+│   │   │   │   ├── test_cache_miss_detector.py
 │   │   │   │   ├── test_cache_threshold_and_capabilities.py
 │   │   │   │   ├── test_caveman_compressor.py
+│   │   │   │   ├── test_caveman_compressor_utils.py
+│   │   │   │   ├── test_codex_responses_loopback.py
+│   │   │   │   ├── test_constrained_sampling.py
+│   │   │   │   ├── test_context_compaction.py
+│   │   │   │   ├── test_context_tracker.py
+│   │   │   │   ├── test_credit_balance_tracker.py
+│   │   │   │   ├── test_data_dedup.py
+│   │   │   │   ├── test_embedding.py
+│   │   │   │   ├── test_fundamental_prefetch_compliance.py
+│   │   │   │   ├── test_groq_provider.py
+│   │   │   │   ├── test_http_retry.py
+│   │   │   │   ├── test_investigation_remediation.py
 │   │   │   │   ├── test_kv_cache_invariance.py
-│   │   │   │   └── test_phase1a_thinking_and_headroom_ssot.py
+│   │   │   │   ├── test_lfsp_compression.py
+│   │   │   │   ├── test_lossless_condensation_integrity.py
+│   │   │   │   ├── test_memory_budget.py
+│   │   │   │   ├── test_prompt_and_headroom_contracts.py
+│   │   │   │   ├── test_prompt_caching.py
+│   │   │   │   ├── test_prompt_caching_enhancements.py
+│   │   │   │   ├── test_prompt_compressor.py
+│   │   │   │   ├── test_prompt_quality_gates.py
+│   │   │   │   ├── test_prompt_ssot_and_compact_models.py
+│   │   │   │   ├── test_prompt_tiering.py
+│   │   │   │   ├── test_providers.py
+│   │   │   │   ├── test_sota_harness_alpha.py
+│   │   │   │   ├── test_streaming.py
+│   │   │   │   ├── test_thinking_and_headroom_ssot.py
+│   │   │   │   ├── test_token_efficiency_and_anti_loop.py
+│   │   │   │   ├── test_token_efficiency_architectural.py
+│   │   │   │   └── test_tool_condenser.py
 │   │   │   ├── lsp/
 │   │   │   │   └── test_lsp_service.py
-│   │   │   └── providers/
-│   │   │       ├── test_provider_run_tool_agent_and_error_contracts.py
-│   │   │       ├── test_provider_telemetry_invariants.py
-│   │   │       └── test_provider_thinking_replay_and_immutability.py
-│   │   └── skills/
-│   │       └── test_monika_standalone_skills.py
-│   ├── utils/
-│   │   ├── __init__.py
-│   │   ├── test_analysis_tracker.py
-│   │   ├── test_analytics_trackers.py
-│   │   ├── test_brief_contamination_guard.py
-│   │   ├── test_cache_breakpoint.py
-│   │   ├── test_cache_immutability_and_replay.py
-│   │   ├── test_cache_miss_detector.py
-│   │   ├── test_caveman_compressor.py
-│   │   ├── test_cds_outcome_tracker.py
-│   │   ├── test_chart_generator.py
-│   │   ├── test_confidence_calibrator.py
-│   │   ├── test_constrained_sampling.py
-│   │   ├── test_container_hierarchical.py
-│   │   ├── test_context_coherence.py
-│   │   ├── test_context_compaction.py
-│   │   ├── test_context_tracker.py
-│   │   ├── test_cost_tracker.py
-│   │   ├── test_cot_thresholds.py
-│   │   ├── test_credit_balance_tracker.py
-│   │   ├── test_cross_agent_sync.py
-│   │   ├── test_currency_utils.py
-│   │   ├── test_cycle_budget_guard.py
-│   │   ├── test_data_dedup.py
-│   │   ├── test_data_freshness_macro_expansion.py
-│   │   ├── test_data_validator.py
-│   │   ├── test_db_backup.py
-│   │   ├── test_edge_tracker.py
-│   │   ├── test_embedding.py
-│   │   ├── test_enhanced_cds.py
-│   │   ├── test_env_file_manager.py
-│   │   ├── test_event_bus.py
-│   │   ├── test_event_bus_enhancements.py
-│   │   ├── test_event_loop.py
-│   │   ├── test_f6_crit30_protocol_fail_closed_and_batch_cds.py
-│   │   ├── test_http_retry.py
-│   │   ├── test_instrument_identity.py
-│   │   ├── test_lfsp_compression.py
-│   │   ├── test_log_redactor_and_container.py
-│   │   ├── test_lossless_condensation_integrity.py
-│   │   ├── test_notifier.py
-│   │   ├── test_paper_trade_detection_method_fix.py
-│   │   ├── test_paper_trading_streak_policy.py
-│   │   ├── test_platt_isotonic_calibration.py
-│   │   ├── test_plugins.py
-│   │   ├── test_plugins_extended.py
-│   │   ├── test_pricing_tier.py
-│   │   ├── test_prompt_assembler.py
-│   │   ├── test_prompt_caching.py
-│   │   ├── test_prompt_compressor.py
-│   │   ├── test_prompt_tiering.py
-│   │   ├── test_quantized_thinking.py
-│   │   ├── test_retry_decorator.py
-│   │   ├── test_sota_harness_alpha.py
-│   │   ├── test_sota_harness_beta.py
-│   │   ├── test_sota_harness_gamma.py
-│   │   ├── test_spill_store.py
-│   │   ├── test_ssvp.py
-│   │   ├── test_ssvp_coordinator.py
-│   │   ├── test_stream_scrubber.py
-│   │   ├── test_threat_detector.py
-│   │   ├── test_token_auditor.py
-│   │   ├── test_token_efficiency_and_anti_loop.py
-│   │   ├── test_tool_condenser.py
-│   │   ├── test_utility_upgrades.py
-│   │   └── test_wall_clock.py
+│   │   │   ├── mcp/
+│   │   │   │   ├── test_bidirectional_mcp.py
+│   │   │   │   ├── test_builtin_mcp_servers.py
+│   │   │   │   └── test_mcp.py
+│   │   │   ├── network/
+│   │   │   │   └── test_http_client_factory.py
+│   │   │   ├── notifications/
+│   │   │   │   ├── test_notifications_hardening.py
+│   │   │   │   └── test_notifier.py
+│   │   │   ├── providers/
+│   │   │   │   ├── test_capabilities.py
+│   │   │   │   ├── test_capabilities_and_structured.py
+│   │   │   │   ├── test_claude_agent_provider.py
+│   │   │   │   ├── test_cost_tracker_and_budget_decoupling.py
+│   │   │   │   ├── test_error_classifier.py
+│   │   │   │   ├── test_event_probability_flow.py
+│   │   │   │   ├── test_execution_order_invariants.py
+│   │   │   │   ├── test_execution_service_remediation.py
+│   │   │   │   ├── test_failover_expanded.py
+│   │   │   │   ├── test_fallback_restore.py
+│   │   │   │   ├── test_fallback_wrapper_cooldown.py
+│   │   │   │   ├── test_gemini_and_news_fixes.py
+│   │   │   │   ├── test_gemini_schema_normalization.py
+│   │   │   │   ├── test_gemini_token_governance.py
+│   │   │   │   ├── test_json_recovery_performance.py
+│   │   │   │   ├── test_llm_factory.py
+│   │   │   │   ├── test_llm_memory_cache_enhancements.py
+│   │   │   │   ├── test_model_routing_config.py
+│   │   │   │   ├── test_multitier_subscription_routing.py
+│   │   │   │   ├── test_nine_router_provider.py
+│   │   │   │   ├── test_openai_provider.py
+│   │   │   │   ├── test_opencode_4dialect_matrix.py
+│   │   │   │   ├── test_opencode_provider.py
+│   │   │   │   ├── test_openrouter_provider.py
+│   │   │   │   ├── test_prompt_cache_architecture.py
+│   │   │   │   ├── test_provider_failover_classifier.py
+│   │   │   │   ├── test_provider_protocols.py
+│   │   │   │   ├── test_provider_registry.py
+│   │   │   │   ├── test_provider_run_tool_agent_and_error_contracts.py
+│   │   │   │   ├── test_provider_signatures.py
+│   │   │   │   ├── test_provider_telemetry_invariants.py
+│   │   │   │   ├── test_provider_thinking_replay_and_immutability.py
+│   │   │   │   ├── test_providers_streaming.py
+│   │   │   │   ├── test_providers_voice_telegram_regressions.py
+│   │   │   │   ├── test_quantized_thinking.py
+│   │   │   │   ├── test_role_fallback_chain.py
+│   │   │   │   ├── test_roles_capabilities_and_thinking_ssot.py
+│   │   │   │   ├── test_settings_task_roles.py
+│   │   │   │   ├── test_small_and_free_model_resilience.py
+│   │   │   │   ├── test_small_model_amplification.py
+│   │   │   │   ├── test_small_model_and_harness_substrate.py
+│   │   │   │   ├── test_structured_fallback.py
+│   │   │   │   ├── test_structured_output_degradation.py
+│   │   │   │   ├── test_token_logging.py
+│   │   │   │   ├── test_token_resolution_and_headroom.py
+│   │   │   │   ├── test_tool_executor_concurrency.py
+│   │   │   │   ├── test_tool_schema_normalizer.py
+│   │   │   │   ├── test_universal_cache_telemetry.py
+│   │   │   │   ├── test_universal_provider.py
+│   │   │   │   └── test_zai_provider.py
+│   │   │   └── storage/
+│   │   │       ├── test_ledger_concurrency.py
+│   │   │       ├── test_pending_action.py
+│   │   │       └── test_spill_store.py
+│   │   ├── interfaces/
+│   │   │   ├── cli/
+│   │   │   │   ├── test_analysis_tree.py
+│   │   │   │   ├── test_approval_modal.py
+│   │   │   │   ├── test_auth_ctrl.py
+│   │   │   │   ├── test_busy_input.py
+│   │   │   │   ├── test_chat_suite.py
+│   │   │   │   ├── test_claude_oauth.py
+│   │   │   │   ├── test_cli.py
+│   │   │   │   ├── test_cli_hardening_and_modernization.py
+│   │   │   │   ├── test_cli_startup_budget.py
+│   │   │   │   ├── test_cli_theme.py
+│   │   │   │   ├── test_doctor_and_profile.py
+│   │   │   │   ├── test_installation_tiers.py
+│   │   │   │   ├── test_platform_compat.py
+│   │   │   │   ├── test_plugin_cli.py
+│   │   │   │   ├── test_runtime_enhancements.py
+│   │   │   │   ├── test_setup_and_doctor.py
+│   │   │   │   ├── test_sparklines.py
+│   │   │   │   ├── test_theme_packs.py
+│   │   │   │   ├── test_tui_components.py
+│   │   │   │   ├── test_tui_ergonomics.py
+│   │   │   │   └── test_universal_cron.py
+│   │   │   ├── dashboard/
+│   │   │   │   └── test_websocket_stream_scrubber.py
+│   │   │   ├── gateway/
+│   │   │   │   └── test_interfaces_gateway_remediation.py
+│   │   │   └── telegram/
+│   │   │       ├── test_backtest_command.py
+│   │   │       ├── test_bot.py
+│   │   │       ├── test_chat_agent.py
+│   │   │       ├── test_chat_agent_stress_challenge.py
+│   │   │       ├── test_chat_agent_tool_understanding.py
+│   │   │       ├── test_command_fixes_regression.py
+│   │   │       ├── test_command_handlers_descriptors.py
+│   │   │       ├── test_command_router.py
+│   │   │       ├── test_cron_cli_rbac_and_telegram_lifecycle.py
+│   │   │       ├── test_engine_critical_fixes.py
+│   │   │       ├── test_gap_analysis_remediation.py
+│   │   │       ├── test_paper_trading_streak_policy.py
+│   │   │       ├── test_plugins_telegram.py
+│   │   │       ├── test_session_approval.py
+│   │   │       ├── test_telegram_message_formatter.py
+│   │   │       ├── test_telegram_pairing.py
+│   │   │       ├── test_telegram_streaming_tools.py
+│   │   │       └── test_voice_handler.py
+│   │   └── perf/
+│   │       └── test_microstructure_perf.py
 │   ├── __init__.py
-│   ├── conftest.py
-│   ├── golden_news_classification.py
-│   ├── test_alpha_calculator.py
-│   ├── test_alpha_discovery_scheduler.py
-│   ├── test_alpha_observability_partitioning.py
-│   ├── test_analytical_query.py
-│   ├── test_analytics_advanced.py
-│   ├── test_api_frontend_contract.py
-│   ├── test_architecture_parity.py
-│   ├── test_audit_remediation_consolidated.py
-│   ├── test_audit_round1_core_invariants.py
-│   ├── test_audit_round1_execution_invariants.py
-│   ├── test_audit_round2_core_invariants.py
-│   ├── test_audit_round2_execution_invariants.py
-│   ├── test_audit_round2_remediation.py
-│   ├── test_audit_round3_core_invariants.py
-│   ├── test_audit_round3_institutional.py
-│   ├── test_audit_round3_remediation.py
-│   ├── test_audit_round4_core_invariants.py
-│   ├── test_audit_round4_execution_invariants.py
-│   ├── test_audit_round4_remediation.py
-│   ├── test_bootstrap_composition_root.py
-│   ├── test_bulkhead_isolation.py
-│   ├── test_bulletproof_harness.py
-│   ├── test_capability_gaps.py
-│   ├── test_cds_threshold_calibrator.py
-│   ├── test_chat_tool_router.py
-│   ├── test_cli.py
-│   ├── test_cli_theme.py
-│   ├── test_codebase_hygiene_and_consolidation.py
-│   ├── test_consolidation_audit.py
-│   ├── test_conversational_gaps_fixes.py
-│   ├── test_core_engine_safety.py
-│   ├── test_core_exceptions.py
-│   ├── test_core_remediation_invariants.py
-│   ├── test_critical_fixes_verification.py
-│   ├── test_cycle0a_security_safety_regressions.py
-│   ├── test_cycle0b_real_metrics_regressions.py
-│   ├── test_cycle0c_providers_voice_telegram_regressions.py
-│   ├── test_cycle1a_tool_category_and_loop_enforcement.py
-│   ├── test_cycle1b_domain_neutral_routing_and_gateway.py
-│   ├── test_cycle1c_stage2_confluence_20_ssot.py
-│   ├── test_dashboard_action_endpoints.py
-│   ├── test_database_concurrency.py
-│   ├── test_debate_concurrency.py
-│   ├── test_debate_node.py
-│   ├── test_debate_node_smoke.py
-│   ├── test_domain_layer_audit_hardening.py
-│   ├── test_econometric_models.py
-│   ├── test_engine_critical_fixes.py
-│   ├── test_enhancements_verification.py
-│   ├── test_env_example_parity.py
-│   ├── test_event_driven_harness.py
-│   ├── test_event_loop_and_shutdown.py
-│   ├── test_event_probability_flow.py
-│   ├── test_execution_invariants.py
-│   ├── test_execution_remediation_invariants.py
-│   ├── test_extended_polish_invariants.py
-│   ├── test_fedwatch_comparison.py
-│   ├── test_gap_analysis_remediation.py
-│   ├── test_god_object_decomposition_audit.py
-│   ├── test_graph_workflow.py
-│   ├── test_installation_tiers.py
-│   ├── test_interfaces_and_observability_verification.py
-│   ├── test_investigation_remediation.py
-│   ├── test_issue_investigation_reproduction.py
-│   ├── test_live_macro_fetching.py
-│   ├── test_log_issues_and_paper_trade_fixes.py
-│   ├── test_m2_empirical_stress.py
-│   ├── test_main.py
-│   ├── test_margin_monitor.py
-│   ├── test_memory_constructors.py
-│   ├── test_memory_supervisor.py
-│   ├── test_model_quadrant_analysis_html.py
-│   ├── test_model_quadrant_generator.py
-│   ├── test_model_routing_config.py
-│   ├── test_module_import_integrity.py
-│   ├── test_monika_capability_expansion.py
-│   ├── test_order_flow_engine.py
-│   ├── test_order_state_machine_parity.py
-│   ├── test_outcome_linker_pips.py
-│   ├── test_paper_tracker_accounting.py
-│   ├── test_paper_tracker_fix.py
-│   ├── test_paths.py
-│   ├── test_phase19_remediation.py
-│   ├── test_phase20_remediation.py
-│   ├── test_phase2a_delegate_and_worktree_parity.py
-│   ├── test_phase2b_windows_shell_and_multimodal_vision.py
-│   ├── test_phase2c_playwright_aria_and_acp_cancel.py
-│   ├── test_phase2d_cron_cli_rbac_and_telegram_lifecycle.py
-│   ├── test_phase3_small_and_free_model_resilience.py
-│   ├── test_phase4_benchmark_and_fail_closed_swarm.py
-│   ├── test_phase_2_remediation.py
-│   ├── test_platform_compat.py
-│   ├── test_process_guardian.py
-│   ├── test_provider_and_tools_verification.py
-│   ├── test_provider_signatures.py
-│   ├── test_pydantic_schemas.py
-│   ├── test_real_functional_verification.py
-│   ├── test_reflector_alpha.py
-│   ├── test_remediation_fixes.py
-│   ├── test_runtime_storage_separation.py
-│   ├── test_scraper_check_scripts.py
-│   ├── test_sentiment_aggregator.py
-│   ├── test_smc_advanced.py
-│   ├── test_sota_frontier_upgrade.py
-│   ├── test_stage1_prefetcher.py
-│   ├── test_stategraph_and_safety_verification.py
-│   ├── test_strategies_smc_bb.py
-│   ├── test_subagent_spawner.py
-│   ├── test_system_hotfixes_verification.py
-│   ├── test_system_polish_invariants.py
-│   ├── test_system_wiring_audit.py
-│   ├── test_telegram_message_formatter.py
-│   ├── test_token_efficiency_architectural.py
-│   ├── test_toolsets_and_terminal_guard.py
-│   ├── test_trade_lifecycle_immutability.py
-│   ├── test_universal_macro_and_capability_remediation.py
-│   ├── test_vector_factor_engine.py
-│   └── test_workspace_mcp_integration.py
+│   └── conftest.py
 │   ├── ab_testing/
 │   │   ├── comprehensive_llm_pipeline_auditor.py
 │   │   └── llm_debate_ab_tester.py
@@ -3774,4 +3830,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3404
+**Total Tracked Directories**: 417 | **Total Tracked Files**: 3382
