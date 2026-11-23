@@ -1,0 +1,369 @@
+import asyncio
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Any
+
+logger = logging.getLogger("TradingAgent.GraphCycleScheduler")
+
+
+async def ensure_checkpointer_setup(scheduler: Any) -> None:
+    """
+    Ensure PostgreSQL checkpointer is initialized (must be called in async context).
+
+    Applies 3x retry with exponential backoff before fallback to MemorySaver.
+    Uses 60s timeout and validates DB connectivity before attempting setup.
+    """
+    from monika.application.scheduler import graph_cycle_scheduler as _gcs
+
+    if scheduler._checkpointer_ready:
+        return
+
+    MAX_RETRIES = 3
+    BASE_TIMEOUT = 60.0
+
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            if not (
+                hasattr(scheduler.graph, "checkpointer")
+                and scheduler.graph.checkpointer is not None
+                and getattr(scheduler.graph.checkpointer, "_needs_setup", False)
+            ):
+                scheduler._checkpointer_ready = True
+                return
+
+            logger.info(
+                f"LangGraph: Setting up PostgreSQL checkpointer (attempt {attempt}/{MAX_RETRIES}, timeout={BASE_TIMEOUT}s)..."
+            )
+
+            if hasattr(scheduler.graph.checkpointer, "conn") and hasattr(scheduler.graph.checkpointer.conn, "open"):
+                await scheduler.graph.checkpointer.conn.open()
+
+            await asyncio.wait_for(scheduler.graph.checkpointer.setup(), timeout=BASE_TIMEOUT)
+            scheduler.graph.checkpointer._needs_setup = False
+            scheduler._checkpointer_ready = True
+            logger.info(f"LangGraph: PostgreSQL checkpointer setup complete (attempt {attempt})")
+            return
+
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"PostgreSQL checkpointer setup timed out on attempt {attempt}/{MAX_RETRIES} (timeout={BASE_TIMEOUT}s)."
+            )
+            cp = getattr(scheduler.graph, "checkpointer", None)
+            if cp is not None:
+                conn = getattr(cp, "conn", None)
+                if conn is not None and hasattr(conn, "close"):
+                    try:
+                        await conn.close()
+                    except Exception:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
+            if attempt < MAX_RETRIES:
+                backoff = 5 * attempt
+                logger.info(f"Retrying in {backoff}s...")
+                await asyncio.sleep(backoff)
+
+        except Exception as e:
+            logger.warning(f"PostgreSQL checkpointer setup error on attempt {attempt}/{MAX_RETRIES}: {e}")
+            cp = getattr(scheduler.graph, "checkpointer", None)
+            if cp is not None:
+                conn = getattr(cp, "conn", None)
+                if conn is not None and hasattr(conn, "close"):
+                    try:
+                        await conn.close()
+                    except Exception:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
+            if attempt < MAX_RETRIES:
+                backoff = 5 * attempt
+                logger.info(f"Retrying in {backoff}s...")
+                await asyncio.sleep(backoff)
+
+    cp = getattr(scheduler.graph, "checkpointer", None)
+    if cp is not None:
+        conn = getattr(cp, "conn", None)
+        if conn is not None and hasattr(conn, "close"):
+            try:
+                await conn.close()
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
+    logger.warning(
+        f"PostgreSQL checkpointer failed after {MAX_RETRIES} attempts. "
+        f"Attempting fallback to local SqliteCheckpointSaver."
+    )
+    try:
+        from monika.core.paths import get_checkpoints_db_path
+
+        sqlite_cp_path = str(get_checkpoints_db_path())
+        scheduler.graph.checkpointer = _gcs._llm_runtime().create_graph_checkpoint_saver(sqlite_cp_path)
+        logger.info(f"LangGraph: Resilient SqliteCheckpointSaver fallback active at {sqlite_cp_path}")
+    except Exception as fallback_err:
+        logger.critical(
+            f"SqliteCheckpointSaver fallback failed: {fallback_err}. "
+            f"Falling back to MemorySaver (state will NOT persist across restarts)."
+        )
+        try:
+            from langgraph.checkpoint.memory import MemorySaver
+
+            scheduler.graph.checkpointer = MemorySaver()
+        except ImportError:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+    scheduler._checkpointer_ready = True
+
+    try:
+        await _gcs._notification_port().send_warning(
+            "[PERINGATAN] <b>LangGraph: PostgreSQL Checkpointer Gagal</b>\n\n"
+            f"Setup gagal setelah {MAX_RETRIES} percobaan.\n"
+            f"Aktif menggunakan checkpointer: {type(scheduler.graph.checkpointer).__name__}.\n\n"
+            "Periksa koneksi DB dan variabel DATABASE_URL."
+        )
+    except Exception as exc:
+        logger.debug("Checkpointer warning notification skipped: %s", exc)
+
+
+async def update_adaptive_thresholds_realtime(session: Any, closed_trades: list) -> None:
+    """
+    Update adaptive confluence thresholds in real-time after each trade closure.
+    This implements the Proof-or-Stop loop: if recent trades fail, immediately
+    raise the threshold without waiting for the weekly performance review.
+    """
+    from monika.application.scheduler import graph_cycle_scheduler as _gcs
+
+    try:
+        store = _gcs._cycle_store()
+        now_utc = _gcs.datetime.now(timezone.utc)
+        existing_threshold_rows: list[Any] = await store.list_system_configs_by_prefix(
+            prefix="adaptive_threshold_",
+            tx=session,
+        )
+
+        for row in existing_threshold_rows:
+            try:
+                data = json.loads(row.value)
+                set_at_str = data.get("set_at")
+                if set_at_str:
+                    set_at = datetime.fromisoformat(set_at_str)
+                    if set_at.tzinfo is None:
+                        set_at = set_at.replace(tzinfo=timezone.utc)
+                    if (now_utc - set_at).total_seconds() > 48 * 3600:
+                        if data.get("adjustment", 0) > 0:
+                            data["adjustment"] = 0
+                            data["decayed_at"] = now_utc.isoformat()
+                            data["reason"] = "48h_time_decay_reset"
+                            row.value = json.dumps(data)
+                            logger.info(f"[RealTimeThreshold] {row.key}: 48h decay expired, reset adjustment to 0")
+            except Exception as decay_err:
+                logger.debug(f"Error checking threshold decay for {row.key}: {decay_err}")
+
+        recent_records: list[Any] = await store.list_closed_paper_trades(
+            exit_reasons=["sl_hit", "tp_hit"],
+            limit=30,
+            order_desc=True,
+            tx=session,
+        )
+
+        by_symbol: dict[str, list[Any]] = {}
+        for r in recent_records:
+            if r.symbol not in by_symbol:
+                by_symbol[r.symbol] = []
+            by_symbol[r.symbol].append(r)
+
+        for symbol, trades in by_symbol.items():
+            if len(trades) < 5:
+                continue
+
+            wins = sum(1 for t in trades if t.exit_reason == "tp_hit")
+            recent_wr = wins / len(trades) * 100
+
+            key = f"adaptive_threshold_{symbol}"
+            adjustment = 0
+            if recent_wr < 30 and len(trades) >= 8:
+                adjustment = 3
+            elif recent_wr < 38 and len(trades) >= 5:
+                adjustment = 2
+            elif recent_wr < 45 and len(trades) >= 5:
+                adjustment = 1
+            elif recent_wr >= 55 and len(trades) >= 10:
+                adjustment = 0
+            else:
+                continue
+
+            adj_data = json.dumps(
+                {
+                    "adjustment": adjustment,
+                    "set_at": _gcs.datetime.now(timezone.utc).isoformat(),
+                    "recent_wr": recent_wr,
+                    "trades_analyzed": len(trades),
+                    "reason": f"realtime_update_wr_{recent_wr:.0f}pct",
+                }
+            )
+
+            await store.upsert_system_config(key=key, value=adj_data, tx=session, commit=False)
+
+            if adjustment > 0:
+                from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
+                logger.warning(
+                    f"[RealTimeThreshold] {symbol}: WR={recent_wr:.0f}% → "
+                    f"threshold +{adjustment} (effective: {7 + adjustment}/{DEFAULT_MAX_CONFLUENCE_SCORE})"
+                )
+
+        await store.commit_tx(tx=session)
+    except Exception as e:
+        logger.debug(f"Real-time threshold update failed (non-fatal): {e}")
+
+
+def get_session_open_utc(tz_name: str, open_hour: int, open_minute: int = 0) -> datetime:
+    """Calculate today's session open in UTC, strictly DST-aware."""
+    from monika.application.scheduler import graph_cycle_scheduler as _gcs
+    from monika.application.scheduler.wall_clock import get_tzinfo
+
+    now_utc = _gcs.datetime.now(timezone.utc)
+    tz = get_tzinfo(tz_name)
+    local_now = now_utc.astimezone(tz)
+    local_open = local_now.replace(hour=open_hour, minute=open_minute, second=0, microsecond=0)
+    return local_open.astimezone(timezone.utc)
+
+
+def is_near_open(now_utc: datetime, open_utc: datetime, before_min: int = 15, after_min: int = 15) -> bool:
+    """Check if now_utc is within [open - before_min, open + after_min]."""
+    delta_seconds = (now_utc - open_utc).total_seconds()
+    return (-before_min * 60) <= delta_seconds <= (after_min * 60)
+
+
+async def should_run_session_trigger(scheduler: Any) -> tuple[bool, str]:
+    from monika.application.scheduler import graph_cycle_scheduler as _gcs
+
+    if not scheduler.settings.get("trading", {}).get("schedule", {}).get("session_trigger_enabled", False):
+        return False, "session_trigger_disabled_by_config"
+
+    now = _gcs.datetime.now(timezone.utc)
+    weekday = now.weekday()
+
+    if weekday >= 5:
+        return False, "weekend"
+
+    tokyo_open = scheduler._get_session_open_utc("Asia/Tokyo", 9, 0)
+    london_open = scheduler._get_session_open_utc("Europe/London", 8, 0)
+    ny_open = scheduler._get_session_open_utc("America/New_York", 9, 30)
+
+    is_asian_open = scheduler._is_near_open(now, tokyo_open)
+    is_london_open = scheduler._is_near_open(now, london_open)
+    is_ny_open = scheduler._is_near_open(now, ny_open)
+
+    if not (is_asian_open or is_london_open or is_ny_open):
+        return False, "not_session_open"
+
+    session_name = "asian_open" if is_asian_open else "london_open" if is_london_open else "ny_open"
+
+    store = _gcs._cycle_store()
+    today = now.strftime("%Y-%m-%d")
+    key = f"session_trigger_{session_name}_{today}"
+
+    async with _gcs.get_session() as session:
+        existing = await store.get_system_config_row(key=key, tx=session)
+
+        if existing:
+            return False, f"{session_name}_already_triggered_today"
+
+        brief: Any = await store.get_latest_fundamental_brief(tx=session)
+
+        if not brief:
+            return False, "no_brief_available"
+
+        brief_age = (
+            now
+            - brief.generated_at.replace(
+                tzinfo=timezone.utc if brief.generated_at.tzinfo is None else brief.generated_at.tzinfo
+            )
+        ).total_seconds() / 3600
+
+        if brief_age > 9.0:
+            return False, f"brief_too_old_{brief_age:.1f}h"
+
+    return True, session_name
+
+
+async def run_session_trigger(scheduler: Any) -> dict:
+    from monika.application.scheduler import graph_cycle_scheduler as _gcs
+
+    should_run, reason = await scheduler._should_run_session_trigger()
+    if not should_run:
+        return {"status": "skipped", "reason": reason}
+
+    async with scheduler._cycle_lock:
+        logger.info(f"[SessionTrigger] Running Stage 2-only analysis for {reason}")
+
+        from monika.application.agent.turn_lease_manager import SymbolTurnLeaseManager
+
+        lease_mgr = SymbolTurnLeaseManager.get_instance()
+        session_holder_id = f"session_trigger_{reason}_{int(_gcs.datetime.now(timezone.utc).timestamp())}"
+        leased_symbols = []
+        for sym in scheduler.asset_universe:
+            if await lease_mgr.acquire_lease(sym, holder_id=session_holder_id, ttl_seconds=300.0):
+                leased_symbols.append(sym)
+
+        if not leased_symbols:
+            logger.info(f"[GraphCycleScheduler] All symbols actively leased during trigger '{reason}'. Skipping.")
+            return {"status": "skipped", "reason": "all_symbols_leased"}
+
+        try:
+            pa_results = await scheduler._per_asset.run_all(
+                session_factory=_gcs.get_session,
+                symbols=leased_symbols,
+                is_secondary=True,
+                use_session_trigger_client=True,
+                extra_context=(
+                    f"\n[SESSION TRIGGER: {reason.upper().replace('_', ' ')}] "
+                    f"This analysis is specifically timed for {reason.replace('_', ' ')}. "
+                    f"The current session is the PRIMARY execution window. "
+                    f"Only submit BUY/SELL if setup is clear and executable NOW.\n"
+                ),
+            )
+
+            actionable = [
+                (sym, r)
+                for sym, r in pa_results.items()
+                if r.get("decision") in ("buy", "sell") and r.get("analysis_id")
+            ]
+
+            if actionable:
+                logger.info(
+                    f"[SessionTrigger] Found {len(actionable)} actionable trade(s). Routing through LangGraph ReactiveStateGraph..."
+                )
+                try:
+                    from monika.application.graph.reactive_graph import get_reactive_graph
+
+                    reactive_graph = get_reactive_graph()
+                    reactive_state = {
+                        "symbols": list(scheduler.asset_universe),
+                        "actionable_trades": actionable,
+                        "event_type": "session_trigger",
+                        "extra_context": f"Session trigger for {reason}",
+                        "event_data": {"session_trigger": reason, "symbols": list(scheduler.asset_universe)},
+                        "market_regime": "normal",
+                        "summary": {},
+                        "errors": [],
+                        "should_pause": False,
+                    }
+                    config = {"configurable": {"scheduler": scheduler}}
+                    await reactive_graph.ainvoke(reactive_state, config=config)
+                except Exception as e:
+                    logger.error(f"[SessionTrigger] Reactive graph execution failed: {e}", exc_info=True)
+
+            now = _gcs.datetime.now(timezone.utc)
+            today = now.strftime("%Y-%m-%d")
+            key = f"session_trigger_{reason}_{today}"
+            async with _gcs.get_session() as session:
+                await _gcs._cycle_store().upsert_system_config(key=key, value=now.isoformat(), tx=session)
+
+            return {
+                "status": "executed",
+                "session": reason,
+                "assets_analyzed": len(pa_results),
+                "actionable": len(actionable),
+            }
+        except Exception as e:
+            logger.error(f"[SessionTrigger] Failed: {e}")
+            return {"status": "error", "reason": str(e)}
+        finally:
+            for sym in leased_symbols:
+                await lease_mgr.release_lease(sym, holder_id=session_holder_id)

@@ -823,6 +823,42 @@
 #### `__init__.py` - *Pure Core Primitives.*
 - **Path**: [`src/monika/core/primitives/__init__.py`](src/monika/core/primitives/__init__.py)
 
+#### `_jev_batch.py` - *Batch News Classification with TypeSafe Jev System One.*
+- **Path**: [`src/monika/core/primitives/_jev_batch.py`](src/monika/core/primitives/_jev_batch.py)
+- **Top-Level Functions**:
+  - `async classify_news_batch_with_jev(client: Any, batch: list, now_utc: Any, ...) -> list[dict[str, Any]] | None`: Classifies a batch of NewsItem instances using TypeSafe Jev System One in parallel.
+
+#### `_jev_builders_core.py` - *Core Jev System One Question Builders for News, Macro, Adjudication, and Position Protection.*
+- **Path**: [`src/monika/core/primitives/_jev_builders_core.py`](src/monika/core/primitives/_jev_builders_core.py)
+- **Top-Level Functions**:
+  - `build_news_classification_questions() -> dict[str, Union[Choice, Score, Noul]]`: Speculative fan-out question set for financial news categorization & market impact.
+  - `build_prescreen_questions(symbol: str) -> dict[str, Union[Noul, Score]]`: Fast prescreen check determining whether an asset setup warrants full Stage 2 analysis.
+  - `build_shadow_check_questions() -> dict[str, Union[Noul, Score]]`: Shadow consistency and hallucination detection questions for Stage 1 fundamental briefs.
+  - `build_macro_bias_questions() -> dict[str, Union[Choice, Score]]`: Directional bias snap judgment questions for currency and commodity baskets.
+  - `build_adjudication_questions() -> dict[str, Union[Choice, Noul, Score]]`: Verification questions for Stage 2 specialist debate adjudication.
+  - `build_realtime_news_questions(open_positions: list[str] | None) -> dict[str, Union[Score, Noul]]`: Instant news evaluation questions for active PositionGuardian & NewsWatcher protection.
+  - `build_fundamental_verifier_questions() -> dict[str, Union[Noul, Score, Choice]]`: Evaluates internal logical consistency of macro fundamental brief.
+  - `build_news_classification_verify_questions() -> dict[str, Union[Choice, Noul]]`: Sub-100ms verification and calibration for classified news items.
+  - `build_digest_consistency_questions() -> dict[str, Union[Noul, Score, Choice]]`: Gating questions for News Digest internal consistency.
+  - `build_position_guard_questions(symbol: str, direction: str) -> dict[str, Union[Noul, Score]]`: Real-time position threat assessment questions for PositionGuardian.
+  - `build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]`: Routes Telegram chat messages to appropriate model tier or direct handler.
+
+#### `_jev_builders_risk.py` - *Risk Gate, Confluence, Session Timing, and Execution Jev Question Builders.*
+- **Path**: [`src/monika/core/primitives/_jev_builders_risk.py`](src/monika/core/primitives/_jev_builders_risk.py)
+- **Top-Level Functions**:
+  - `build_risk_gate_neutral_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for neutral/balanced risk gate evaluation.
+  - `build_risk_gate_conservative_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for conservative risk evaluation (capital preservation priority).
+  - `build_risk_gate_aggressive_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for aggressive risk persona (alpha capture & asymmetric upside).
+  - `build_pattern_context_questions(symbol: str, match_date_str: str) -> dict[str, Union[Choice, Noul, Score]]`: Fast System One verification of macroeconomic comparability for historical chart pattern matches.
+  - `build_confluence_gate_questions(symbol: str, setup_type: str) -> dict[str, Union[Noul, Choice, Score]]`: Sub-100ms multi-factor confluence gate before committing compute or capital to a setup.
+  - `build_session_timing_questions(session: str, minutes_to_close: int) -> dict[str, Union[Noul, Choice, Score]]`: Session timing and execution window evaluation for liquidity and slippage protection.
+  - `build_debate_evaluator_questions() -> dict[str, Union[Noul, Choice, Score]]`: Structured System One evaluation of specialist debate coherence and consensus stability.
+  - `build_exit_review_prescreen(symbol: str, direction: str, thesis: str) -> dict[str, Union[Noul, Score]]`: Pre-screen questions for PositionExitReviewer to avoid full Stage 2 runs if thesis remains intact.
+  - `build_scenario_branch_questions() -> dict[str, Union[Choice, Score]]`: Scenario Tree branch classifier for dominant market path and conviction.
+  - `build_adversarial_check_questions(symbol: str) -> dict[str, Union[Choice, Noul, Score]]`: Structured System One questions for adversarial trade checks.
+  - `build_trigger_validator_questions(symbol: str, trigger_type: str) -> dict[str, Union[Noul, Score]]`: System One validation questions for trade triggers before execution.
+  - `build_thinking_tier_questions(symbol: str) -> dict[str, Union[Choice, Score]]`: Evaluates required reasoning complexity ceiling (low, medium, high)
+
 #### `bounded_lru_cache.py`
 - **Path**: [`src/monika/core/primitives/bounded_lru_cache.py`](src/monika/core/primitives/bounded_lru_cache.py)
 - **Classes**:
@@ -943,30 +979,6 @@
   - `list_to_jev_questions(questions_list: list) -> dict[str, Union[Choice, Score, Noul]]`: Convert a list of question specifications into a dictionary of Jev Questions.
   - `parse_jev_response_to_dict(response: SystemOneResponse, schema: dict | None, default_confidence_threshold: float) -> dict[str, Any]`: Transforms a Jev SystemOneResponse into the standard dict expected by classify_json callers.
   - `is_high_confidence(result: dict[str, Any], min_confidence: float) -> bool`: Helper to check if a Jev result satisfies a confidence threshold.
-  - `build_news_classification_questions() -> dict[str, Union[Choice, Score, Noul]]`: Speculative fan-out question set for financial news categorization & market impact.
-  - `build_prescreen_questions(symbol: str) -> dict[str, Union[Noul, Score]]`: Fast prescreen check determining whether an asset setup warrants full Stage 2 analysis.
-  - `build_shadow_check_questions() -> dict[str, Union[Noul, Score]]`: Shadow consistency and hallucination detection questions for Stage 1 fundamental briefs.
-  - `build_macro_bias_questions() -> dict[str, Union[Choice, Score]]`: Directional bias snap judgment questions for currency and commodity baskets.
-  - `build_adjudication_questions() -> dict[str, Union[Choice, Noul, Score]]`: Verification questions for Stage 2 specialist debate adjudication.
-  - `build_realtime_news_questions(open_positions: list[str] | None) -> dict[str, Union[Score, Noul]]`: Instant news evaluation questions for active PositionGuardian & NewsWatcher protection.
-  - `build_fundamental_verifier_questions() -> dict[str, Union[Noul, Score, Choice]]`: Evaluates internal logical consistency of macro fundamental brief.
-  - `build_news_classification_verify_questions() -> dict[str, Union[Choice, Noul]]`: Sub-100ms verification and calibration for classified news items.
-  - `build_digest_consistency_questions() -> dict[str, Union[Noul, Score, Choice]]`: Gating questions for News Digest internal consistency.
-  - `build_position_guard_questions(symbol: str, direction: str) -> dict[str, Union[Noul, Score]]`: Real-time position threat assessment questions for PositionGuardian.
-  - `build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]`: Routes Telegram chat messages to appropriate model tier or direct handler.
-  - `build_risk_gate_neutral_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for neutral/balanced risk gate evaluation.
-  - `build_risk_gate_conservative_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for conservative risk evaluation (capital preservation priority).
-  - `build_risk_gate_aggressive_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for aggressive risk persona (alpha capture & asymmetric upside).
-  - `build_pattern_context_questions(symbol: str, match_date_str: str) -> dict[str, Union[Choice, Noul, Score]]`: Fast System One verification of macroeconomic comparability for historical chart pattern matches.
-  - `build_confluence_gate_questions(symbol: str, setup_type: str) -> dict[str, Union[Noul, Choice, Score]]`: Sub-100ms multi-factor confluence gate before committing compute or capital to a setup.
-  - `build_session_timing_questions(session: str, minutes_to_close: int) -> dict[str, Union[Noul, Choice, Score]]`: Session timing and execution window evaluation for liquidity and slippage protection.
-  - `build_debate_evaluator_questions() -> dict[str, Union[Noul, Choice, Score]]`: Structured System One evaluation of specialist debate coherence and consensus stability.
-  - `build_exit_review_prescreen(symbol: str, direction: str, thesis: str) -> dict[str, Union[Noul, Score]]`: Pre-screen questions for PositionExitReviewer to avoid full Stage 2 runs if thesis remains intact.
-  - `build_scenario_branch_questions() -> dict[str, Union[Choice, Score]]`: Scenario Tree branch classifier for dominant market path and conviction.
-  - `build_adversarial_check_questions(symbol: str) -> dict[str, Union[Choice, Noul, Score]]`: Structured System One questions for adversarial trade checks.
-  - `build_trigger_validator_questions(symbol: str, trigger_type: str) -> dict[str, Union[Noul, Score]]`: System One validation questions for trade triggers before execution.
-  - `build_thinking_tier_questions(symbol: str) -> dict[str, Union[Choice, Score]]`: Evaluates required reasoning complexity ceiling (low, medium, high)
-  - `async classify_news_batch_with_jev(client: Any, batch: list, now_utc: Any, ...) -> list[dict[str, Any]] | None`: Classifies a batch of NewsItem instances using TypeSafe Jev System One in parallel.
 
 #### `prompt_primitives.py`
 - **Path**: [`src/monika/core/primitives/prompt_primitives.py`](src/monika/core/primitives/prompt_primitives.py)
@@ -3560,6 +3572,38 @@
 #### `__init__.py` - *Domain market utilities and playbook screener.*
 - **Path**: [`src/monika/domain/market/__init__.py`](src/monika/domain/market/__init__.py)
 
+#### `_playbook_matchers.py` - *Deterministic Archetype Matchers for PlaybookScreener (Archetypes 1-13).*
+- **Path**: [`src/monika/domain/market/_playbook_matchers.py`](src/monika/domain/market/_playbook_matchers.py)
+- **Classes**:
+  - `class PlaybookEvalContext`: Precomputed bar series, indicators, and session metrics for playbook evaluation.
+- **Top-Level Functions**:
+  - `match_session_and_breakout_archetypes(spec: PlaybookSpec, name_lower: str, ctx: PlaybookEvalContext, ...) -> Tuple[bool, Optional[PlaybookTriggerSignal]]`: Evaluate Archetypes 1-6 (Session breakouts, fades, reversals, and Donchian channels).
+  - `match_technical_archetypes(spec: PlaybookSpec, name_lower: str, ctx: PlaybookEvalContext) -> Tuple[bool, Optional[PlaybookTriggerSignal]]`: Evaluate Archetypes 7-13 (EMA bounce, Bollinger, Stochastic, Pinbar, Consecutive, FVG, ADR).
+
+#### `_playbook_models.py` - *Empirical Playbook Specifications, Signals, Reports, and In-Memory Registry.*
+- **Path**: [`src/monika/domain/market/_playbook_models.py`](src/monika/domain/market/_playbook_models.py)
+- **Classes**:
+  - `class PlaybookSpec`: Formal specification of an empirical trading playbook.
+  - `class PlaybookTriggerSignal`: Deterministic trade signal emitted by an empirical playbook.
+  - `class PlaybookScreeningReport`: Structured report returned by the Playbook Screener.
+    - `format_for_prompt() -> str` - *Format screening result as a concise, high-confluence prompt card for LLM.*
+  - `class PlaybookRepositoryProtocol(Protocol)`: Protocol for empirical playbook persistence and catalog loading.
+    - `get_playbooks_dir() -> Path`
+    - `set_playbooks_dir(custom_dir: Path) -> None`
+    - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]`
+    - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]`
+    - `parse_playbook_file(path: Path, expected_symbol: str) -> Optional[PlaybookSpec]`
+  - `class PlaybookRegistry`: In-memory registry and resolver for empirical playbook specifications.
+    - `register_default_repository_factory(factory: Callable[[], PlaybookRepositoryProtocol]) -> None` - *Register the default infrastructure repository factory.*
+    - `set_repository(repo: Optional[PlaybookRepositoryProtocol]) -> None` - *Set the active playbook repository adapter.*
+    - `get_repository() -> Optional[PlaybookRepositoryProtocol]` - *Get the active repository from instance, registered factory, or domain port.*
+    - `register_specs(symbol: str, specs: List[PlaybookSpec]) -> None` - *Explicitly register in-memory specs for a symbol (testing/mocking).*
+    - `clear_cache() -> None` - *Clear all cached playbook specifications.*
+    - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path via repository.*
+    - `set_playbooks_dir(custom_dir: Path) -> None` - *Explicitly override directory for testing via repository.*
+    - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]` - *Load and cache all playbook specifications for a given symbol.*
+    - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]` - *Load quantitative reserve playbooks via repository.*
+
 #### `bias_utils.py` - *Centralized helper untuk normalisasi & perbandingan currency_bias.*
 - **Path**: [`src/monika/domain/market/bias_utils.py`](src/monika/domain/market/bias_utils.py)
 - **Top-Level Functions**:
@@ -3672,26 +3716,6 @@
 #### `playbook_screener.py` - *Deterministic Playbook Signal Screener Engine.*
 - **Path**: [`src/monika/domain/market/playbook_screener.py`](src/monika/domain/market/playbook_screener.py)
 - **Classes**:
-  - `class PlaybookSpec`: Formal specification of an empirical trading playbook.
-  - `class PlaybookTriggerSignal`: Deterministic trade signal emitted by an empirical playbook.
-  - `class PlaybookScreeningReport`: Structured report returned by the Playbook Screener.
-    - `format_for_prompt() -> str` - *Format screening result as a concise, high-confluence prompt card for LLM.*
-  - `class PlaybookRepositoryProtocol(Protocol)`: Protocol for empirical playbook persistence and catalog loading.
-    - `get_playbooks_dir() -> Path`
-    - `set_playbooks_dir(custom_dir: Path) -> None`
-    - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]`
-    - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]`
-    - `parse_playbook_file(path: Path, expected_symbol: str) -> Optional[PlaybookSpec]`
-  - `class PlaybookRegistry`: In-memory registry and resolver for empirical playbook specifications.
-    - `register_default_repository_factory(factory: Callable[[], PlaybookRepositoryProtocol]) -> None` - *Register the default infrastructure repository factory.*
-    - `set_repository(repo: Optional[PlaybookRepositoryProtocol]) -> None` - *Set the active playbook repository adapter.*
-    - `get_repository() -> Optional[PlaybookRepositoryProtocol]` - *Get the active repository from instance, registered factory, or domain port.*
-    - `register_specs(symbol: str, specs: List[PlaybookSpec]) -> None` - *Explicitly register in-memory specs for a symbol (testing/mocking).*
-    - `clear_cache() -> None` - *Clear all cached playbook specifications.*
-    - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path via repository.*
-    - `set_playbooks_dir(custom_dir: Path) -> None` - *Explicitly override directory for testing via repository.*
-    - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]` - *Load and cache all playbook specifications for a given symbol.*
-    - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]` - *Load quantitative reserve playbooks via repository.*
   - `class PlaybookScreener`: Deterministic quantitative signal screener.
     - `compute_atr(bars: List[Dict[str, Any]], period: int) -> Optional[float]` - *Compute Wilder's ATR using canonical domain indicators; returns None if missing or non-positive.*
     - `compute_ema(values: List[float], period: int) -> float` - *Compute Exponential Moving Average via canonical domain indicators.*
@@ -5421,8 +5445,8 @@
 #### `__init__.py` - *Monika Risk Domain Core.*
 - **Path**: [`src/monika/domain/risk/__init__.py`](src/monika/domain/risk/__init__.py)
 
-#### `approval_hub.py` - *Human-in-the-Loop (HITL) Interactive Approval Hub & 4-Tier Security Gate.*
-- **Path**: [`src/monika/domain/risk/approval_hub.py`](src/monika/domain/risk/approval_hub.py)
+#### `_approval_models.py` - *Models, Secret Signing, and Transport Binding Helpers for HITL ApprovalHub.*
+- **Path**: [`src/monika/domain/risk/_approval_models.py`](src/monika/domain/risk/_approval_models.py)
 - **Classes**:
   - `class ApprovalStatus(str, Enum)`
   - `class ApprovalRequest`
@@ -5442,6 +5466,42 @@
     - `is_expired() -> bool`
     - `to_dict() -> dict[str, Any]`
     - `from_dict(data: dict[str, Any]) -> BoundedMandate`
+- **Top-Level Functions**:
+  - `configure_mandate_secret(secret: str | bytes | None) -> None`: Configure process mandate/transport HMAC secret from bootstrap layer.
+  - `seal_request_decision(req: ApprovalRequest) -> str | None`: Create cryptographic decision digest if request carries a request_digest.
+  - `verify_approval_request_binding(req: ApprovalRequest | None, token: str) -> tuple[bool, str]`: Validate cryptographic integrity and binding between request and decision.
+  - `render_approval_card_markdown(req: ApprovalRequest | None, token: str) -> str`: Render GitHub-style alert markdown card for human review.
+  - `build_telegram_inline_keyboard(token: str) -> list[list[dict[str, str]]]`: Generate inline keyboard markup buttons for Telegram bot.
+
+#### `_mandate_manager.py` - *Bounded Mandate Validation, Issuance, Revocation, and Persistence Helpers for ApprovalHub.*
+- **Path**: [`src/monika/domain/risk/_mandate_manager.py`](src/monika/domain/risk/_mandate_manager.py)
+- **Top-Level Functions**:
+  - `compute_revocation_mac(revoked_ids: set[str], secret: bytes) -> str`
+  - `issue_mandate(hub: Any, operator: str, authorized_symbols: list[str] | None, ...) -> BoundedMandate`: Issue a cryptographic Bounded Mandate Contract with immutable signed fields.
+  - `has_mandate_policy(hub: Any) -> bool`: True if any mandate exists, was revoked, or store failed to load cleanly.
+  - `validate_mandate(hub: Any, symbol: str, risk_pct: float, ...) -> tuple[bool, str]`: Validate trade execution against the active Bounded Mandate Contract.
+  - `revoke_mandate(hub: Any, mandate_id: str, operator: str, ...) -> tuple[bool, str]`: Revoke an active mandate immediately and sign revocation set separately.
+  - `get_active_mandate(hub: Any, mandate_id: str | None) -> BoundedMandate | None`: Retrieve active mandate, verifying non-revocation and non-expiry dynamically.
+  - `list_mandates(hub: Any) -> list[BoundedMandate]`: List all registered mandates with dynamically evaluated expiry status.
+  - `async persist_mandate_state(hub: Any, repo: Any, session: Any | None) -> None`: Persist active bounded mandate + signed revocation list via SystemConfig/RiskRepository.
+  - `async load_mandate_state(hub: Any, repo: Any, session: Any | None) -> bool`: Restore active bounded mandate + signed revocation list, latching fail-closed on corruption.
+
+#### `_sizing_core.py` - *Core Position Sizing Math, Regime Multipliers, and Instrument Spec Resolution.*
+- **Path**: [`src/monika/domain/risk/_sizing_core.py`](src/monika/domain/risk/_sizing_core.py)
+- **Top-Level Functions**:
+  - `sizing_result_to_dict(res: Any) -> dict[str, Any]`: Convert SizingResult into the canonical public dictionary contract.
+  - `resolve_bounded_risk_percent(sizer: Any, base_pct: float, risk_cfg: dict[str, Any], ...) -> tuple[float, float | None]`: Combine signal and slot-decay multipliers without double-compounding upside boosts.
+  - `resolve_ai_risk_multiplier(settings: Any) -> float`: Resolve clamped ai_risk_multiplier in hybrid mode for AI discretionary trades.
+  - `apply_vix_multiplier(risk_pct: float, risk_cfg: dict[str, Any], vix_level: float | None) -> float`: Apply VIX regime scaling to risk_pct when enabled.
+  - `async get_regime_size_multiplier(session: Any, symbol: str, settings: dict[str, Any] | None, ...) -> float`: Resolve ADX/regime size multiplier via configured domain port.
+  - `async apply_dynamic_session_risk_multipliers(sizer: Any, session: Any, symbol: str, ...) -> tuple[float, bool, float]`: Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers.
+  - `calculate_core_sizing(sizer: Any, result_cls: Any) -> Any`: Single canonical Decimal + fail-closed sizing engine shared by sync & async paths.
+  - `async resolve_instrument_spec_dynamic(mt5_client: Any, session: Any, symbol: str, ...) -> InstrumentSpec | None`: Resolve instrument spec dynamically from live MT5 or DB-adjusted defaults.
+  - `resolve_instrument_spec_sync(mt5_client: Any, symbol: str) -> InstrumentSpec | None`: Resolve instrument specification synchronously from broker client or default SSOT.
+
+#### `approval_hub.py` - *Human-in-the-Loop (HITL) Interactive Approval Hub & 4-Tier Security Gate.*
+- **Path**: [`src/monika/domain/risk/approval_hub.py`](src/monika/domain/risk/approval_hub.py)
+- **Classes**:
   - `class ApprovalHub`: Coordinates interactive human approval workflows across Telegram, Web Dashboard, and API.
     - `get_instance() -> ApprovalHub`
     - `reset_instance() -> None`
@@ -5465,16 +5525,15 @@
     - `verify_request_binding(token: str) -> tuple[bool, str]` - *Validates cryptographic integrity and binding between request and decision.*
     - `format_card_markdown(token: str) -> str` - *Renders GitHub-style alert markdown card for human review.*
     - `format_telegram_inline_keyboard(token: str) -> list[list[dict[str, str]]]` - *Generates inline keyboard markup buttons for Telegram bot.*
-    - `issue_mandate(operator: str, authorized_symbols: list[str] | None, max_risk_pct: float, ...) -> BoundedMandate` - *Issues a cryptographic Bounded Mandate Contract with immutable signed fields*
-    - `has_mandate_policy() -> bool` - *True if any mandate exists, was revoked, or store failed to load cleanly.*
-    - `validate_mandate(symbol: str, risk_pct: float, current_positions: int, ...) -> tuple[bool, str]` - *Validates trade execution against the active Bounded Mandate Contract.*
-    - `revoke_mandate(mandate_id: str, operator: str, reason: str) -> tuple[bool, str]` - *Revokes an active mandate immediately and signs revocation set separately.*
-    - `get_active_mandate(mandate_id: str | None) -> BoundedMandate | None` - *Retrieves active mandate, verifying non-revocation and non-expiry dynamically.*
-    - `list_mandates() -> list[BoundedMandate]` - *Lists all registered mandates with dynamically evaluated expiry status.*
-    - `async persist_mandate_state(repo: Any, session: Any | None) -> None` - *Persist active bounded mandate + signed revocation list via SystemConfig/RiskRepository.*
-    - `async load_mandate_state(repo: Any, session: Any | None) -> bool` - *Restore active bounded mandate + signed revocation list, latching fail-closed on corruption.*
+    - `issue_mandate(operator: str, authorized_symbols: list[str] | None, max_risk_pct: float, ...) -> BoundedMandate`
+    - `has_mandate_policy() -> bool`
+    - `validate_mandate(symbol: str, risk_pct: float, current_positions: int, ...) -> tuple[bool, str]`
+    - `revoke_mandate(mandate_id: str, operator: str, reason: str) -> tuple[bool, str]`
+    - `get_active_mandate(mandate_id: str | None) -> BoundedMandate | None`
+    - `list_mandates() -> list[BoundedMandate]`
+    - `async persist_mandate_state(repo: Any, session: Any | None) -> None`
+    - `async load_mandate_state(repo: Any, session: Any | None) -> bool`
 - **Top-Level Functions**:
-  - `configure_mandate_secret(secret: str | bytes | None) -> None`: Configure process mandate/transport HMAC secret from bootstrap layer.
   - `get_approval_hub() -> ApprovalHub`: Return canonical singleton ApprovalHub instance.
 
 #### `approval_transport.py` - *Cryptographic Approval Transport & Tamper-Proof Binding Protocol.*
@@ -5581,7 +5640,7 @@
     - `sl_pips() -> float` - *Alias untuk sl_distance_pips demi kompatibilitas logging & risk gate.*
     - `summary() -> str`
   - `class PositionSizer`: Menghitung rekomendasi ukuran lot berdasarkan parameter risiko dan equity.
-    - `__init__(settings: dict | None, mt5_client)` - *Args:*
+    - `__init__(settings: dict | None, mt5_client)`
     - `update_settings(new_settings: dict[str, Any]) -> None` - *Refresh runtime risk parameters when active strategy profile or YAML config changes.*
     - `update_usdjpy_cache(rate: float)`
     - `async calculate_with_session(session, symbol: str, direction: str, ...) -> SizingResult` - *Version baru dengan akses DB untuk pip value dinamis.*
@@ -5826,31 +5885,17 @@
 #### `__init__.py` - *Monika Application Layer.*
 - **Path**: [`src/monika/application/__init__.py`](src/monika/application/__init__.py)
 
-#### `bootstrap.py` - *Process Bootstrap & Network Hardening for Monika.*
+#### `bootstrap.py` - *Composition Root & Process Bootstrap for Monika.*
 - **Path**: [`src/monika/application/bootstrap.py`](src/monika/application/bootstrap.py)
-- **Classes**:
-  - `class BootstrapRuntime`: Encapsulates runtime bootstrap state and reset hooks.
-    - `is_initialized() -> bool`
-    - `set_initialized(val: bool) -> None`
-    - `reset() -> None`
 - **Top-Level Functions**:
-  - `race_dual_stack_socket(addr_info: List[Tuple[Any, ...]], effective_timeout: float, source_address: Optional[Tuple[str, int]]) -> socket.socket`: True non-blocking RFC 8305 Happy Eyeballs socket connection racer.
   - `bootstrap_runtime() -> None`: One-shot idempotent runtime bootstrapper.
-  - `default_is_kill_switch_active() -> bool`
-  - `clear_kill_switch_and_estop() -> None`
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
   - `ensure_infra_ports_registered(settings: dict | None) -> None`: Wire domain ports for infrastructure/llm, providers, and mcp idempotently.
-  - `register_canonical_ports_in_container(container: Any) -> None`: Wire all 8 strongly-typed Canonical Domain Ports into `ServiceContainer` (zero global singletons).
+  - `register_canonical_ports_in_container(container: Any) -> None`: Wire all strongly-typed Canonical Domain Ports into `ServiceContainer`.
   - `resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT]) -> _PortT`: Resolve a strictly-typed port from explicit DI or ServiceContainer, bootstrapping lazily if reset.
   - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently.
-  - `register_interface_overrides_builder(builder: Callable[..., dict[str, Any]]) -> None`: Register presentation-layer interface overrides factory without creating upward imports.
-  - `get_registered_interface_overrides() -> dict[str, Any]`: Build interface overrides if registered, defaulting cleanly to dry_run flag.
-  - `resolve_shared_position_sizer(settings: Optional[dict[str, Any]], mt5_client: Any) -> Any`: Resolve the singleton PositionSizer from ServiceContainer, falling back cleanly for custom contexts.
-  - `resolve_shared_risk_gate(settings: Optional[dict[str, Any]], mt5_client: Any, data_provider: Any, ...) -> Any`: Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed.
-  - `resolve_shared_execution_service(settings: Optional[dict[str, Any]], mt5_client: Any, dry_run: Any, ...) -> Any`: Resolve the singleton ExecutionService from ServiceContainer or build for isolated context.
   - `bootstrap_application(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Unified one-shot application composition root.
   - `async preseed_market_state(container: Any) -> None`: Pre-seeds OHLCV bars and technical indicators on startup for all universe symbols.
-  - `resolve_execution_environment(settings: Optional[dict[str, Any]]) -> Any`: Resolve the active sandboxed code execution environment (Tier 3 Docker or Tier 2 Kernel).
 
 #### `main.py` - *AI Trading Agent — Main Orchestrator Facade*
 - **Path**: [`src/monika/application/main.py`](src/monika/application/main.py)
@@ -5881,6 +5926,36 @@
   - `class ChatMicroCompactor`: Per-turn micro-compaction for unlimited chat conversations.
     - `__init__(max_history_tokens: int, evict_older_turns: bool)`
     - `compact_history(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Compact chat history, preserving all user messages verbatim.*
+
+#### `chat_tool_dispatcher.py` - *Semantic vector indexing and intent-to-tool dispatching for ChatToolRouter.*
+- **Path**: [`src/monika/application/agent/chat_tool_dispatcher.py`](src/monika/application/agent/chat_tool_dispatcher.py)
+- **Classes**:
+  - `class ChatToolDispatcher`: Executes TF-IDF semantic matching, explicit intent dispatch, and tool budget capping.
+    - `__init__(router: ChatToolRouter) -> None`
+    - `tokenize(text: str) -> List[str]`
+    - `build_semantic_index() -> Dict[str, Dict[str, float]]` - *Build normalized TF-IDF vector index over all registered tool definitions.*
+    - `semantic_vector_search(query: str, top_k: int, min_score: float) -> List[str]` - *Compute TF-IDF cosine similarity between query tokens and tool catalog profiles.*
+    - `resolve_tool_entry(name: str) -> Optional[Dict[str, Any]]` - *Resolve a tool name directly or via canonical aliases against `router.tool_map`.*
+    - `get_tools_by_names(names: List[str]) -> List[Dict[str, Any]]`
+    - `finalize_selected(selected: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Deduplicate, inject domain-appropriate progressive baseline, and enforce hard cap <= 16 tools.*
+    - `infer_intent_domain(tools: List[Dict[str, Any]], explicit_domain: Optional[str]) -> str`
+    - `route_explicit_domain(query: str, domain: str) -> Optional[List[Dict[str, Any]]]`
+    - `route_special_intents(q_clean: str) -> Optional[List[Dict[str, Any]]]` - *Handle zero-tool fast paths, commands, and dedicated vertical intents before domain union.*
+    - `route_multi_domain_fallback(q_clean: str, domain: Optional[str]) -> List[Dict[str, Any]]`
+
+#### `chat_tool_domain_router.py` - *Domain vertical routing and multi-domain fallback selection for ChatToolDispatcher.*
+- **Path**: [`src/monika/application/agent/chat_tool_domain_router.py`](src/monika/application/agent/chat_tool_domain_router.py)
+- **Classes**:
+  - `class ChatToolDomainRouter`: Selects tools for domain-vertical intents and multi-domain fallback queries.
+    - `__init__(router: ChatToolRouter) -> None`
+    - `route_domain_verticals(q_clean: str) -> Optional[List[Dict[str, Any]]]`
+    - `route_trade_intent(q_clean: str) -> List[Dict[str, Any]]`
+    - `route_multi_domain_fallback(q_clean: str, domain: Optional[str]) -> List[Dict[str, Any]]`
+
+#### `chat_tool_policy.py` - *Routing policy tables, compiled intent regexes, and tool-group budgets for ChatToolRouter.*
+- **Path**: [`src/monika/application/agent/chat_tool_policy.py`](src/monika/application/agent/chat_tool_policy.py)
+- **Classes**:
+  - `class ChatToolPolicy`: Declarative intent-matching regexes, domain tool lists, and safety budgets.
 
 #### `chat_tool_router.py` - *Chat Tool Router — Progressive Tool Loading for Cognitive Chat Agent.*
 - **Path**: [`src/monika/application/agent/chat_tool_router.py`](src/monika/application/agent/chat_tool_router.py)
@@ -6591,16 +6666,14 @@
     - `synthesize_recovery_results(active_surface: Any, recovery: ToolCallRecovery) -> None`
     - `evaluate_stall_and_completion(harness: Any, ctx: Any, outcomes: List[ToolCallOutcome], ...) -> Optional[Tuple[str, Optional[str], str, bool]]` - *Evaluate StallGuard, elastic turns, prefetch turn refund, and mandatory completion.*
 
-#### `tool_repair.py`
+#### `tool_repair.py` - *Tool name repair, argument JSON/XML recovery, canonical hashing, and diagnostic feedback.*
 - **Path**: [`src/monika/application/agent/harness/tool_repair.py`](src/monika/application/agent/harness/tool_repair.py)
 - **Top-Level Functions**:
   - `repair_tool_name(raw_name: str) -> str`: Auto-repair hallucinated, aliased, or namespaced tool names.
   - `repair_tool_arguments(args: Any) -> Dict[str, Any]`: Repair corrupted JSON arguments (trailing commas, python constants, single quotes, XML tags).
-  - `coerce_tool_arguments(args: Dict[str, Any], schema: Optional[Dict[str, Any]], default_symbol: Optional[str]) -> Dict[str, Any]`: Coerce stringified primitives, arrays, objects, and enums in tool arguments to match expected JSON schema types.
-  - `deep_repair_tool_arguments(tool_name: str, args: Dict[str, Any], schema: Dict[str, Any], ...) -> bool`: Attempt intelligent, self-healing repair of tool arguments when jsonschema.validate() fails.
-  - `canonicalize_tool_arguments(value: Any) -> Any`: Recursively sorts dictionary keys and formats nested collections so identical
-  - `compute_canonical_tool_signature(tool_name: str, tool_args: Any) -> str`: Computes a deterministic MD5 hash signature for a tool name and argument payload.
-  - `build_diagnostic_error_feedback(tool_name: str, tool_args: Optional[Dict[str, Any]], error_msg: str, ...) -> Dict[str, Any]`: Build structured diagnostic feedback (failed fields, expected constraints, minimal valid example)
+  - `canonicalize_tool_arguments(value: Any) -> Any`: Recursively sort dictionary keys and collections for deterministic loop signatures.
+  - `compute_canonical_tool_signature(tool_name: str, tool_args: Any) -> str`: Compute a deterministic MD5 signature for tool name and normalized arguments.
+  - `build_diagnostic_error_feedback(tool_name: str, tool_args: Optional[Dict[str, Any]], error_msg: str, ...) -> Dict[str, Any]`: Build structured diagnostic feedback so models can self-correct in one retry turn.
 
 #### `tool_safety_policy.py` - *Tool Safety Policy & Approval Gate Controller.*
 - **Path**: [`src/monika/application/agent/harness/tool_safety_policy.py`](src/monika/application/agent/harness/tool_safety_policy.py)
@@ -6783,15 +6856,8 @@
 #### `turn_tool_pipeline.py` - *File: src/monika/application/agent/harness/turn_tool_pipeline.py*
 - **Path**: [`src/monika/application/agent/harness/turn_tool_pipeline.py`](src/monika/application/agent/harness/turn_tool_pipeline.py)
 - **Classes**:
-  - `class ToolExecutionTracking`: Mutable tracking state for tool executions across turn iterations.
-  - `class ToolPipelineResult`: Outcome of executing a batch of tool use blocks.
   - `class TurnToolPipeline`: Executes tool calls while strictly adhering to safety invariants and guardrails.
     - `async execute_tools(harness: Any, session: Any, executor: Any, ...) -> ToolPipelineResult`
-- **Top-Level Functions**:
-  - `check_observed_state_write(obs_gate: Any, tool_name: str, tool_args: Dict[str, Any], ...) -> Optional[Dict[str, Any]]`: Verify via ObservedStateGate that any existing file being mutated was previously read in full.
-  - `record_observed_state_side_effect(obs_gate: Any, tool_name: str, tool_args: Dict[str, Any], ...) -> List[str]`: Record file writes and reads in ObservedStateGate; returns successfully mutated file paths.
-  - `check_broker_reconciliation_lock(journal: Any, tool_name: str, session_id: str, ...) -> Optional[Dict[str, Any]]`: Fail-closed block when a financial mutation is attempted while broker reconciliation is pending.
-  - `async emit_pre_tool_call_hook(tool_name: str, tool_args: Dict[str, Any], stage_name: str) -> Optional[Dict[str, Any]]`: Emit PluginHook.PRE_TOOL_CALL and return a fail-closed blocked dict if any plugin aborts.
 
 #### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop (Next-Generation) Coordinator Facade.*
 - **Path**: [`src/monika/application/agent/harness/unified_agent_loop.py`](src/monika/application/agent/harness/unified_agent_loop.py)
@@ -10135,15 +10201,58 @@
 #### `base.py` - *Base typing infrastructure and shared logger for ToolExecutor mixins.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/base.py`](src/monika/application/analysis/tools/mixins/base.py)
 
-#### `brief_submission.py` - *Fundamental Brief Submission and Validation Mixin for ToolExecutor.*
-- **Path**: [`src/monika/application/analysis/tools/mixins/brief_submission.py`](src/monika/application/analysis/tools/mixins/brief_submission.py)
-- **Classes**:
-  - `class FundamentalBriefMixin(_ToolExecutorMixinBase)`: Mixin providing fundamental brief validation and submission logic.
+#### `brief_formatters.py` - *Macro intelligence dossier formatters, regime sanitizers, FX matrix reconcilers,*
+- **Path**: [`src/monika/application/analysis/tools/mixins/brief_formatters.py`](src/monika/application/analysis/tools/mixins/brief_formatters.py)
 - **Top-Level Functions**:
   - `sanitize_macro_regime(raw_regime: Any, macro_narrative: Optional[str]) -> str`: Strip punctuation (',.;:-_ /|[]{}"'()') from macro_regime; infer from narrative or default to 'transition' if invalid.
   - `reconcile_fx_pair_macro_matrix(currency_bias: Any, per_asset_macro_matrix: Any) -> Dict[str, Any]`: Ensure FX pair directional_bias in per_asset_macro_matrix matches currency_bias[BASE] - currency_bias[QUOTE].
   - `cap_empirical_priced_in_scores(asset_priced_in_scores: Any, automated_priced_in: Any, has_imminent_high_impact: bool) -> Dict[str, int]`: Cap asset_priced_in_scores[sym] to min(submitted_score, baseline + 2) when baseline <= 4 and no imminent event.
   - `format_macro_intelligence_dossier(inp: dict, now: datetime, valid_until: Optional[datetime]) -> str`: Synthesizes a complete, institutional Macro Intelligence Dossier for storage in
+
+#### `brief_submission.py` - *Fundamental Brief Submission and Validation Mixin for ToolExecutor.*
+- **Path**: [`src/monika/application/analysis/tools/mixins/brief_submission.py`](src/monika/application/analysis/tools/mixins/brief_submission.py)
+- **Classes**:
+  - `class FundamentalBriefMixin(_ToolExecutorMixinBase)`: Mixin providing fundamental brief validation and submission logic.
+
+#### `brief_validators.py` - *Completeness, anchoring, empirical data point, and cross-currency priced-in*
+- **Path**: [`src/monika/application/analysis/tools/mixins/brief_validators.py`](src/monika/application/analysis/tools/mixins/brief_validators.py)
+- **Top-Level Functions**:
+  - `async validate_fundamental_brief_completeness(executor: Any, inp: dict, store_getter: Callable[[], ToolSubmissionStorePort]) -> list[str]`: Check if fundamental brief contains all required analysis components.
+  - `async check_anchoring_and_require_justification(executor: Any, current_bias: dict, justification_map: dict) -> list[str]`
+  - `async validate_key_data_points(executor: Any, inp: dict, store_getter: Callable[[], ToolSubmissionStorePort]) -> list[str]`: Cross-checks quantitative figures restated by the model against empirical tool outputs.
+  - `async cross_check_all_currencies_priced_in(executor: Any, inp: dict, store_getter: Callable[[], ToolSubmissionStorePort]) -> list[str]`
+
+#### `submission_bracket_validator.py` - *Bracket geometry, ADR/ATR range bounds, staleness, WAIT triggers, and retry classification.*
+- **Path**: [`src/monika/application/analysis/tools/mixins/submission_bracket_validator.py`](src/monika/application/analysis/tools/mixins/submission_bracket_validator.py)
+- **Classes**:
+  - `class SubmissionBracketValidator`: Validates bracket geometry, ATR/ADR bounds, staleness, WAIT triggers, and error escalation.
+    - `__init__(get_store: Callable[[], ToolSubmissionStorePort]) -> None`
+    - `preflight_bracket_align(symbol: str, decision: str, entry_price: float, ...) -> tuple[Optional[float], Optional[float], float, float, str]`
+    - `attempt3_structural_heal(symbol: str, decision: str, entry_price: float, ...) -> tuple[str, Optional[float], float, float, str, list[str]]`
+    - `async validate_brackets_and_freshness(ctx: Any, symbol: str, decision: str, ...) -> dict[str, Any]` - *Validate entry/SL/TP coordinates, ATR/ADR bounds, staleness, and WAIT quality.*
+    - `async resolve_validation_errors(ctx: Any, symbol: str, decision: str, ...) -> dict[str, Any]` - *Classify accumulated errors and return early rejection or coerced WAIT state.*
+
+#### `submission_factor_validator.py` - *Confluence factor, priced-in, mechanical regime, and cross-validation checks.*
+- **Path**: [`src/monika/application/analysis/tools/mixins/submission_factor_validator.py`](src/monika/application/analysis/tools/mixins/submission_factor_validator.py)
+- **Classes**:
+  - `class SubmissionFactorValidator`: Validates automated priced-in gates, confluence consistency, and macro/regime gates.
+    - `__init__(get_store: Callable[[], ToolSubmissionStorePort]) -> None`
+    - `async apply_zone_overlap_cap(ctx: Any, symbol: str, decision: str, ...) -> list` - *Apply proportional zone-overlap deduction and verify unified confluence threshold.*
+    - `async check_auto_priced_in(ctx: Any, symbol: str, decision: str, ...) -> None` - *Enforce automated priced-in score thresholds from SystemConfig.*
+    - `normalize_semantic_factors(symbol: str, inp: dict) -> None` - *Normalize aliases and prune mutually exclusive confluence factor claims.*
+    - `async validate_actionable_scores_and_factors(ctx: Any, symbol: str, decision: str, ...) -> Optional[dict[str, Any]]` - *Check verification ledger, score bounds, valid factors, and scorecard math.*
+    - `async validate_external_factor_claims(ctx: Any, symbol: str, decision: str, ...) -> None` - *Verify fundamental_bias, cot_aligned, vix_ok, and liquidity_sweep_confirmed claims.*
+    - `async validate_macro_and_volatility_gates(ctx: Any, symbol: str, decision: str, ...) -> None` - *Run macro alignment warning and volatility squeeze / structural limit gate.*
+    - `async cross_validate_and_cap_uplift(ctx: Any, symbol: str, decision: str, ...) -> tuple[str, Optional[str], Optional[float]]` - *Run specialist/brief/SSVP cross-checks and deterministic confluence uplift cap.*
+- **Top-Level Functions**:
+  - `datetime_from_iso(iso_val: str)`
+
+#### `submission_persister.py` - *AssetAnalysis payload normalization, proximity warnings, and database persistence.*
+- **Path**: [`src/monika/application/analysis/tools/mixins/submission_persister.py`](src/monika/application/analysis/tools/mixins/submission_persister.py)
+- **Classes**:
+  - `class SubmissionPersister`: Normalizes validated analysis payloads and persists AssetAnalysis rows + triggers.
+    - `__init__(get_store: Callable[[], ToolSubmissionStorePort]) -> None`
+    - `async persist_submission(ctx: Any) -> dict[str, Any]` - *Build payload, persist or idempotently update AssetAnalysis, and enqueue triggers.*
 
 #### `system_tools.py` - *System, History, and Specialist Delegation Tools Mixin for ToolExecutor.*
 - **Path**: [`src/monika/application/analysis/tools/mixins/system_tools.py`](src/monika/application/analysis/tools/mixins/system_tools.py)
@@ -10151,6 +10260,12 @@
   - `class SystemToolsMixin(_ToolExecutorMixinBase)`: Mixin providing standard diagnostic, history, and system delegator tool methods.
 - **Top-Level Functions**:
   - `async execute_delegate_specialist_analysis(inp: dict) -> dict`: Execute delegated specialist analysis in isolated subagent harness.
+
+#### `validation_coherence.py` - *Stage 1 / Stage 2 priced-in cross-validation, macro directional coherence checks,*
+- **Path**: [`src/monika/application/analysis/tools/mixins/validation_coherence.py`](src/monika/application/analysis/tools/mixins/validation_coherence.py)
+
+#### `validation_structural.py` - *SMC zone formatting, structural entry/TP proximity validation, dynamic ATR fallback,*
+- **Path**: [`src/monika/application/analysis/tools/mixins/validation_structural.py`](src/monika/application/analysis/tools/mixins/validation_structural.py)
 
 ### Folder: `src/monika/application/analysis/validators` <a id="folder-srcmonikaapplicationanalysisvalidators"></a>
 
@@ -11221,6 +11336,27 @@
 #### `__init__.py` - *Modular execution mixins decomposing OrderExecutor.*
 - **Path**: [`src/monika/application/execution/service/executors/__init__.py`](src/monika/application/execution/service/executors/__init__.py)
 
+#### `_analysis_order_builder.py` - *Evidence-first pre-trade assertions, broker submission response transitions,*
+- **Path**: [`src/monika/application/execution/service/executors/_analysis_order_builder.py`](src/monika/application/execution/service/executors/_analysis_order_builder.py)
+- **Top-Level Functions**:
+  - `make_unexecuted_result() -> ExecutionResult`: Construct a non-executed ExecutionResult for pre-trade or submission rejections.
+  - `async verify_pre_trade_evidence_assertions() -> Optional[ExecutionResult]`: Run Pilar 4 evidence-first pre-trade assertions if enabled; return failure ExecutionResult or None.
+  - `async process_broker_submission_outcome() -> Tuple[float, Optional[int], bool]`: Transition order state from broker result, persist position/paper-trade, and dispatch post-trade plugins.
+  - `async record_post_execution_plan_and_trajectory() -> None`: Create 30/70 multi-phase TradePlan, log AI decision, run zero-trust reconciliation, and record trajectory.
+  - `async build_final_execution_result_and_notify() -> ExecutionResult`: Assemble final ExecutionResult, log result to DB, dispatch notifications, and prune cache.
+
+#### `_analysis_preflight_checks.py` - *Eligibility, ESTOP, paper graduation, analysis/brief staleness, duplicate guard,*
+- **Path**: [`src/monika/application/execution/service/executors/_analysis_preflight_checks.py`](src/monika/application/execution/service/executors/_analysis_preflight_checks.py)
+- **Top-Level Functions**:
+  - `async run_preflight_eligibility_checks() -> Optional[ExecutionResult]`: Run pre-sizing eligibility and staleness gates; return failure ExecutionResult or None.
+
+#### `_analysis_preflight_sizing.py` - *Entry condition parsing, price staleness & spread verification, market drift checks,*
+- **Path**: [`src/monika/application/execution/service/executors/_analysis_preflight_sizing.py`](src/monika/application/execution/service/executors/_analysis_preflight_sizing.py)
+- **Classes**:
+  - `class PreflightSizingOutcome`: Intermediate sizing and RiskGate output during preflight validation.
+- **Top-Level Functions**:
+  - `async run_preflight_entry_and_sizing() -> Tuple[Optional[ExecutionResult], Optional[PreflightSizingOutcome]]`: Parse entry conditions, check price/spread/drift, run position sizing and RiskGate.
+
 #### `analysis_executor.py` - *AssetAnalysis execution coordinator mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/analysis_executor.py`](src/monika/application/execution/service/executors/analysis_executor.py)
 - **Classes**:
@@ -11677,6 +11813,14 @@
 #### `contract.py` - *Universal Plugin Contract for Monika Trading Harness.*
 - **Path**: [`src/monika/application/plugins/engine/contract.py`](src/monika/application/plugins/engine/contract.py)
 
+#### `discovery.py` - *Plugin discovery (entry_points and local directories), domain registry bridging,*
+- **Path**: [`src/monika/application/plugins/engine/discovery.py`](src/monika/application/plugins/engine/discovery.py)
+- **Top-Level Functions**:
+  - `discover_entrypoints() -> List[TradingPlugin]`: Discover plugins installed via pip using `entry_points(group='monika.plugins')`.
+  - `discover_directory_plugins(directory: str) -> List[TradingPlugin]`: Scan a local directory for `plugin.yaml` manifests and instantiate plugins.
+  - `check_required_packages(plugin: TradingPlugin) -> bool`: Verify that third-party packages required by this plugin are installed.
+  - `apply_settings_overrides(settings: dict) -> None`: Apply configuration, toggles, and slot assignments from `settings.yaml:plugins`.
+
 #### `engine.py` - *Plugin Engine for Monika Trading Harness.*
 - **Path**: [`src/monika/application/plugins/engine/engine.py`](src/monika/application/plugins/engine/engine.py)
 - **Classes**:
@@ -11713,7 +11857,7 @@
     - `discover_directory_plugins(directory: str) -> List[TradingPlugin]` - *Scan a local directory for `plugin.yaml` manifests and instantiate plugins.*
     - `check_required_packages(plugin: TradingPlugin) -> bool` - *Verify that third-party packages required by this plugin are installed.*
     - `apply_settings_overrides(settings: dict) -> None` - *Apply configuration, toggles, and slot assignments from `settings.yaml:plugins`.*
-    - `async initialize(settings: dict) -> bool` - *Full initialization sequence:*
+    - `async initialize(settings: dict) -> bool` - *Full initialization sequence: discover, overrides, topological sort, on_register, on_preflight.*
     - `async start() -> None` - *Execute on_recovery then on_start for all enabled plugins in topological order.*
     - `async stop() -> None` - *Stop all plugins in reverse topological order and execute all disposers.*
     - `on_config_reloaded(new_config: dict) -> None` - *Synchronous callback for ConfigReloader, scheduling async propagation.*
@@ -11848,6 +11992,103 @@
 
 ### Folder: `src/monika/application/scheduler` <a id="folder-srcmonikaapplicationscheduler"></a>
 
+#### `_cycle_maintenance.py`
+- **Path**: [`src/monika/application/scheduler/_cycle_maintenance.py`](src/monika/application/scheduler/_cycle_maintenance.py)
+- **Top-Level Functions**:
+  - `async handle_weekend_positions(scheduler: Any) -> dict`
+  - `async refresh_data_sources(scheduler: Any) -> dict`
+  - `async update_analysis_ground_truth(scheduler: Any) -> None`
+  - `async safe_run_once(scheduler: Any) -> None`
+
+#### `_cycle_reporting.py`
+- **Path**: [`src/monika/application/scheduler/_cycle_reporting.py`](src/monika/application/scheduler/_cycle_reporting.py)
+- **Top-Level Functions**:
+  - `async run_daily_calibrations(scheduler: Any) -> None`
+  - `async send_weekly_edge_assessment(scheduler: Any) -> None`
+  - `async send_daily_report(scheduler: Any) -> None`
+
+#### `_graph_cycle_helpers.py`
+- **Path**: [`src/monika/application/scheduler/_graph_cycle_helpers.py`](src/monika/application/scheduler/_graph_cycle_helpers.py)
+- **Top-Level Functions**:
+  - `async ensure_checkpointer_setup(scheduler: Any) -> None`: Ensure PostgreSQL checkpointer is initialized (must be called in async context).
+  - `async update_adaptive_thresholds_realtime(session: Any, closed_trades: list) -> None`: Update adaptive confluence thresholds in real-time after each trade closure.
+  - `get_session_open_utc(tz_name: str, open_hour: int, open_minute: int) -> datetime`: Calculate today's session open in UTC, strictly DST-aware.
+  - `is_near_open(now_utc: datetime, open_utc: datetime, before_min: int, ...) -> bool`: Check if now_utc is within [open - before_min, open + after_min].
+  - `async should_run_session_trigger(scheduler: Any) -> tuple[bool, str]`
+  - `async run_session_trigger(scheduler: Any) -> dict`
+
+#### `_graph_cycle_maintenance.py`
+- **Path**: [`src/monika/application/scheduler/_graph_cycle_maintenance.py`](src/monika/application/scheduler/_graph_cycle_maintenance.py)
+- **Top-Level Functions**:
+  - `async run_post_cycle_housekeeping(scheduler: Any, final_state: dict[str, Any], summary: dict[str, Any], ...) -> None`: Persist cycle metrics, cross-cycle state, cleanup, and post-cycle hooks.
+  - `async check_system_health_trend(scheduler: Any, session: Any) -> None`: Detect if system health is degrading over recent cycles.
+  - `async cleanup_user_market_intel(cycle_id: str) -> dict`: Post-cycle lifecycle cleanup for UserMarketIntel.
+  - `async run_memory_lifecycle_gc() -> dict`: Executes daily Ebbinghaus-decay memory garbage collection pass on PostgreSQL records.
+  - `async run_weekend_harness_recursion(scheduler: Any) -> dict`: Executes autonomous Harness^2 recursion cycle across active asset universe
+  - `async run_prompt_evolution_cycle(scheduler: Any, force: bool) -> Optional[dict]`: Evaluates closed trade trajectories and executes GEPA evolutionary prompt optimization
+
+#### `_news_responder.py` - *Breaking-news reanalysis, Jev shock evaluation, and SL-tightening responder helpers.*
+- **Path**: [`src/monika/application/scheduler/_news_responder.py`](src/monika/application/scheduler/_news_responder.py)
+- **Top-Level Functions**:
+  - `async trigger_reanalysis(watcher: Any, high_items: list[Any], affected_symbols: list[str], ...) -> None`
+  - `async run_targeted_reanalysis_and_route(watcher: Any, symbols: list[str], context: str) -> None`: Run targeted per-asset reanalysis and route actionable trades to execution.
+  - `async tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str]) -> None`: Tighten SL to breakeven (+ spread buffer) for open positions on affected symbols.
+  - `async evaluate_realtime_news_shock(watcher: Any, news_item: Any, open_positions: Optional[list]) -> dict`: Instant sub-100ms news impact & position threat assessment via TypeSafe Jev System One.
+
+#### `_news_state_filter.py` - *Persistent state management, news fetching, and rule-based impact filtering helpers.*
+- **Path**: [`src/monika/application/scheduler/_news_state_filter.py`](src/monika/application/scheduler/_news_state_filter.py)
+- **Top-Level Functions**:
+  - `check_day_rollover(watcher: Any) -> bool`: Reset counters if UTC day has rolled over. Returns True if rolled over.
+  - `load_persistent_state(watcher: Any) -> None`: Load persisted state from disk on startup.
+  - `save_persistent_state(watcher: Any) -> None`: Save state to disk atomically using a temp file and os.replace.
+  - `async fetch_new_news(watcher: Any, session: Any) -> list[Any]`: Mengambil berita baru sejak pengecekan terakhir (berdasarkan _last_seen_at).
+  - `text_for_classification(news: Any) -> str`: Menggabungkan title dan summary untuk pencocokan regex.
+  - `is_high_impact(watcher: Any, news: Any) -> bool`
+  - `is_shock_only(watcher: Any, news: Any) -> bool`
+  - `async matches_recent_calendar_window(news: Any) -> bool`: Cek apakah berita ini berdekatan (+/-2h) dengan event kalender high-impact.
+  - `async is_shock_only_strict(watcher: Any, news: Any) -> bool`: Fallback classifier konservatif.
+  - `is_medium_impact(watcher: Any, news: Any) -> bool`
+  - `get_affected_symbols(watcher: Any, items: list[Any]) -> list[str]`: Mengidentifikasi aset yang terdampak berita.
+
+#### `_strategy_code_sanitizer.py` - *Strategy code extraction, prompt formatting, and pre-write lint/format helpers.*
+- **Path**: [`src/monika/application/scheduler/_strategy_code_sanitizer.py`](src/monika/application/scheduler/_strategy_code_sanitizer.py)
+- **Top-Level Functions**:
+  - `extract_code_from_response(content: str, class_name: str) -> str`: Robustly extracts strategy Python code from LLM response.
+  - `build_synthesis_prompt(symbol: str, class_name: str, raw_id: str, ...) -> str`: Build the strict LLM strategy synthesis prompt.
+  - `async format_and_write_strategy_code(scheduler: Any, strategy_id: str, code_str: str, ...) -> bool`: Format, lint-check, and atomically write synthesized strategy code to disk.
+
+#### `_strategy_sandbox.py` - *Sandbox compilation, canary evaluation, and backtest/walk-forward runners for synthesized strategies.*
+- **Path**: [`src/monika/application/scheduler/_strategy_sandbox.py`](src/monika/application/scheduler/_strategy_sandbox.py)
+- **Top-Level Functions**:
+  - `compile_strategy_class_detailed(scheduler: Any, code_str: str, class_name: str) -> tuple[Optional[Type[EdgeStrategy]], str]`: Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.
+  - `run_backtest_sandbox(scheduler: Any, strategy_cls: Type[EdgeStrategy], symbol: str, ...) -> Dict[str, float]`: Tests the strategy in an institutional backtest sandbox.
+  - `async run_historical_simulation(scheduler: Any, strategy_cls: Type[EdgeStrategy], symbol: str, ...) -> List[float]`: Simulate candidate EdgeStrategy bar-by-bar across historical PriceOHLCV candles.
+  - `run_walk_forward_validation(scheduler: Any, strategy_cls: Type[EdgeStrategy], symbol: str, ...) -> Dict[str, Any]`: Institutional Walk-Forward Validation splitting returns into IS (60%) and OOS (40%).
+  - `async verify_candidate_canary(scheduler: Any, strat_cls: Type[EdgeStrategy], class_name: str, ...) -> bool`: Instantiate and run canary evaluation on dummy slice session before backtesting.
+  - `async run_walk_forward_gate(scheduler: Any, strat_cls: Type[EdgeStrategy], strategy_id: str, ...) -> bool`: Run walk-forward gating (simulated or historical harness) and reject hypothesis if failed.
+  - `async persist_candidate(scheduler: Any, candidate: Any) -> None`: Persists synthesized candidate into DB SystemConfig and ActivityLog.
+
+#### `_trigger_actions.py` - *Trigger execution handlers, invalidation checking, and reanalysis routing.*
+- **Path**: [`src/monika/application/scheduler/_trigger_actions.py`](src/monika/application/scheduler/_trigger_actions.py)
+- **Top-Level Functions**:
+  - `async validate_non_exit_trigger_with_jev(checker: Any, trigger: Any, store: Any) -> bool`: Return True if trigger remains valid (or Jev validation bypassed), False if invalidated.
+  - `async dispatch_fired_trigger_actions(checker: Any, trigger: Any, symbol: Optional[str], ...) -> None`: Handle notifications, preplanned order execution, and Stage 2 reanalysis after trigger firing.
+  - `async check_invalidation_conditions(checker: Any) -> list[dict]`
+  - `async handle_force_close(checker: Any, trigger: Any) -> bool`: Execute time-based force close and return True only when broker and paper state are closed.
+  - `async handle_cancel_pending_order(checker: Any, trigger: Any) -> bool`: Batalkan pending live order atau pending paper trade yang telah melewati TTL.
+  - `async fire_trigger(session: Any, trigger: Any) -> Optional[str]`: Update status menjadi 'fired' & log ke activity_log.
+
+#### `_trigger_evaluators.py` - *Pure trigger condition evaluators and Jev trigger validation helpers.*
+- **Path**: [`src/monika/application/scheduler/_trigger_evaluators.py`](src/monika/application/scheduler/_trigger_evaluators.py)
+- **Top-Level Functions**:
+  - `async evaluate_trigger(checker: Any, trigger: Any) -> 'bool | str'`: Evaluasi apakah kondisi terpenuhi (True), belum (False), kedaluwarsa ('expired'), atau cacat ('invalid').
+  - `check_macro_event(trigger: Any, condition: dict) -> 'bool | str'`: Evaluates macro_event triggers (e.g. post-NFP/CPI settlement).
+  - `async check_price_level(checker: Any, trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi harga crossing level (above/below).
+  - `async check_indicator(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi nilai indikator crossing threshold.
+  - `check_time(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi waktu tercapai (time-based).
+  - `trigger_age_exceeded(trigger: Any, max_hours: float) -> bool`: Safety net: True jika usia trigger melebihi `max_hours`.
+  - `async validate_trigger_with_jev(checker: Any, trigger: Any, current_price: Optional[float], ...) -> dict`: Evaluates whether a pending trade trigger remains valid using TypeSafe Jev System One.
+
 #### `active_calendar_poller.py`
 - **Path**: [`src/monika/application/scheduler/active_calendar_poller.py`](src/monika/application/scheduler/active_calendar_poller.py)
 - **Classes**:
@@ -11895,6 +12136,38 @@
 - **Path**: [`src/monika/application/scheduler/cron_nlp_parser.py`](src/monika/application/scheduler/cron_nlp_parser.py)
 - **Top-Level Functions**:
   - `parse_natural_schedule(text: str) -> Tuple[Optional[str], Optional[float], str]`: Parse natural language schedule expression.
+
+#### `cron_outbox.py` - *Outbox leasing, delivery flushing, and session steering delivery helpers for UnifiedCronEngine.*
+- **Path**: [`src/monika/application/scheduler/cron_outbox.py`](src/monika/application/scheduler/cron_outbox.py)
+- **Classes**:
+  - `class CronOutboxManager`: Manages persistent outbox delivery leases, retries, session deliveries, and flusher loop.
+    - `__init__(engine: UnifiedCronEngine) -> None`
+    - `prune_outbox(max_age_seconds: float) -> int`
+    - `enqueue_session_cron_delivery(job_id: str, target_session_id: str, payload: str, ...) -> str`
+    - `drain_cron_deliveries(target_session_id: str, steering_queue: Optional[Any], db_path: Optional[Path]) -> List[Dict[str, Any]]`
+    - `enqueue_outbox_delivery(job_id: str, channel: str, destination: Optional[str], ...) -> str`
+    - `acquire_outbox_lease(batch_size: int, lease_seconds: float) -> List[Dict[str, Any]]`
+    - `mark_outbox_sent(delivery_id: str) -> None`
+    - `mark_outbox_failed(delivery_id: str, error_message: str) -> None`
+    - `run_flusher_loop() -> None`
+    - `flush_outbox(batch_size: int) -> int`
+- **Top-Level Functions**:
+  - `run_coro_sync(coro: Coroutine[Any, Any, _T], target_loop: Optional[asyncio.AbstractEventLoop]) -> _T`: Execute coroutine on `target_loop` or current event loop synchronously.
+
+#### `cron_storage.py` - *Persistent SQLite storage schema, schedule parsing, and job record models for UnifiedCronEngine.*
+- **Path**: [`src/monika/application/scheduler/cron_storage.py`](src/monika/application/scheduler/cron_storage.py)
+- **Classes**:
+  - `class DeliveryStatus`
+  - `class ScheduleParseResult(Tuple[float, str])`: Dual-compatibility return type acting as (timestamp, description) and numeric equality.
+    - `timestamp() -> float`
+    - `description() -> str`
+  - `class UnifiedCronJob`: Unified schema for scheduled background recurring tasks and one-shots.
+- **Top-Level Functions**:
+  - `compute_next_cron_timestamp(cron_expr: str, from_ts: Optional[float], tzid: str) -> float`: Computes next execution epoch timestamp for a 5-part cron expression in `tzid`.
+  - `parse_cron_schedule_expression(expr: str, from_timestamp: Optional[float], tzid: str, ...) -> Tuple[float, str]`: Parse relative duration, natural language, preset, or 5-part cron expression.
+  - `get_cron_connection(db_path: str) -> sqlite3.Connection`: Return SQLite connection configured with WAL and 30s busy timeout.
+  - `init_cron_db(db_path: str) -> None`: Initialize cron_jobs and outbox_deliveries tables with backward-compatible column migration.
+  - `row_to_cron_job(row: Any) -> UnifiedCronJob`: Convert a SQLite Row, dict, or tuple into a UnifiedCronJob instance.
 
 #### `cycle_scheduler.py`
 - **Path**: [`src/monika/application/scheduler/cycle_scheduler.py`](src/monika/application/scheduler/cycle_scheduler.py)
@@ -11975,10 +12248,10 @@
     - `async run_session_trigger() -> dict`
     - `async run_session_trigger_loop() -> None` - *Deprecated: Market session open trigger loop has been disabled in favor of scheduled LangGraph full cycles.*
     - `async run_once(forced: bool) -> dict`
-    - `async cleanup_user_market_intel(cycle_id: str) -> dict` - *Post-cycle lifecycle cleanup for UserMarketIntel.*
-    - `async run_memory_lifecycle_gc() -> dict` - *Executes daily Ebbinghaus-decay memory garbage collection pass on PostgreSQL records.*
-    - `async run_weekend_harness_recursion() -> dict` - *Executes autonomous Harness^2 recursion cycle across active asset universe*
-    - `async run_prompt_evolution_cycle(force: bool) -> Optional[dict]` - *Evaluates closed trade trajectories and executes GEPA evolutionary prompt optimization*
+    - `async cleanup_user_market_intel(cycle_id: str) -> dict`
+    - `async run_memory_lifecycle_gc() -> dict`
+    - `async run_weekend_harness_recursion() -> dict`
+    - `async run_prompt_evolution_cycle(force: bool) -> Optional[dict]`
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`
 
@@ -12013,7 +12286,7 @@
     - `async run_once() -> dict` - *Mengecek berita terbaru, klasifikasi dampaknya, dan memicu re-analisis bila High Impact.*
     - `async start() -> None` - *Memulai loop pemantauan (continuous).*
     - `stop() -> None`
-    - `async evaluate_realtime_news_shock(news_item: Any, open_positions: Optional[list]) -> dict` - *Instant sub-100ms news impact & position threat assessment via TypeSafe Jev System One.*
+    - `async evaluate_realtime_news_shock(news_item: Any, open_positions: Optional[list]) -> dict`
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerMarketStorePort.
 
@@ -12153,9 +12426,9 @@
     - `compile_strategy_class_detailed(code_str: str, class_name: str) -> tuple[Optional[Type[EdgeStrategy]], str]` - *Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.*
     - `compile_strategy_class(code_str: str, class_name: str) -> Optional[Type[EdgeStrategy]]` - *Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.*
     - `run_backtest_sandbox(strategy_cls: Type[EdgeStrategy], symbol: str, simulated_returns: Optional[List[float]], ...) -> Dict[str, float]` - *Tests the strategy in an institutional backtest sandbox.*
-    - `async run_historical_simulation(strategy_cls: Type[EdgeStrategy], symbol: str, lookback_candles: int, ...) -> List[float]` - *Simulates candidate EdgeStrategy bar-by-bar across real historical PriceOHLCV candles*
-    - `run_walk_forward_validation(strategy_cls: Type[EdgeStrategy], symbol: str, returns: Optional[List[float]], ...) -> Dict[str, Any]` - *Institutional Walk-Forward Validation.*
-    - `async synthesize_code(symbol: str, concept: str) -> Optional[tuple[str, str, str]]` - *Synthesizes code for a new EdgeStrategy subclass.*
+    - `async run_historical_simulation(strategy_cls: Type[EdgeStrategy], symbol: str, lookback_candles: int, ...) -> List[float]` - *Simulates candidate EdgeStrategy bar-by-bar across real historical PriceOHLCV candles.*
+    - `run_walk_forward_validation(strategy_cls: Type[EdgeStrategy], symbol: str, returns: Optional[List[float]], ...) -> Dict[str, Any]` - *Institutional Walk-Forward Validation splitting returns into IS (60%) and OOS (40%).*
+    - `async synthesize_code(symbol: str, concept: str) -> Optional[tuple[str, str, str]]` - *Synthesizes code for a new EdgeStrategy subclass. Returns (strategy_id, class_name, code_str).*
     - `async evaluate_and_register_candidate(strategy_id: str, class_name: str, code_str: str, ...) -> Optional[SynthesizedStrategyCandidate]` - *Compiles the candidate, runs sandbox backtest, and if Sharpe > 1.5 and Max DD < 10%,*
     - `async run_synthesis_cycle() -> List[SynthesizedStrategyCandidate]` - *Runs one synthesis cycle across target symbols.*
     - `async start() -> None` - *Main autonomous scheduler loop.*
@@ -12199,7 +12472,7 @@
     - `async check_invalidation_conditions() -> list[dict]`
     - `async start() -> None` - *Looping trigger check (continuous).*
     - `stop() -> None`
-    - `async validate_trigger_with_jev(trigger: Any, current_price: Optional[float], symbol: Optional[str], ...) -> dict` - *Evaluates whether a pending trade trigger remains valid given market price and macro context*
+    - `async validate_trigger_with_jev(trigger: Any, current_price: Optional[float], symbol: Optional[str], ...) -> dict`
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTriggerStorePort.
   - `async safe_commit(session: Any, label: str) -> None`: Commit transaction safely via SchedulerTriggerStorePort.
@@ -12687,26 +12960,50 @@
 #### `trading_service.py` - *Trading Application Service.*
 - **Path**: [`src/monika/application/services/trading_service.py`](src/monika/application/services/trading_service.py)
 - **Classes**:
-  - `class OrderPreviewResult`: Pre-trade verification calculation with time-limited confirmation token.
-  - `class TradeExecutionResult`: Execution outcome from broker adapter or paper emulator.
   - `class TradingService`: Canonical Application Service orchestrating order placement and safety.
     - `__init__() -> None`
     - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str` - *Generate HMAC-SHA256 signature bound to full 7-tuple order parameters.*
     - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool` - *Verify validity, non-expiration, and full 7-tuple integrity of confirmation token.*
-    - `async preview_manual_order(session: Any, symbol: str, action: str, ...) -> OrderPreviewResult` - *Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and*
+    - `async preview_manual_order(session: Any, symbol: str, action: str, ...) -> OrderPreviewResult`
     - `async submit_order(session: Any, symbol: str, action: str, ...) -> TradeExecutionResult` - *Execute an order after verifying pre-trade confirmation token, Decimal ROUND_DOWN*
-    - `async close_position(session: Union[Any, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool` - *Close (full or partial) open position and record realization in repository.*
-    - `async modify_position(session: Union[Any, UnitOfWorkPort], ticket: int, sl: Optional[float], ...) -> bool` - *Modify stop loss and/or take profit of an open position with monotonic SL guard & tick rounding.*
-    - `async close_positions_batch(session: Union[Any, UnitOfWorkPort], tickets: Sequence[int], reason: str, ...) -> Dict[str, Any]` - *Close multiple positions selectively in a single batch request.*
-    - `async bulk_breakeven(session: Union[Any, UnitOfWorkPort], symbol: Optional[str], actor: str, ...) -> Dict[str, Any]` - *Move Stop Loss to Entry Price across open positions and synchronize with broker.*
-    - `async set_trailing_override(session: Union[Any, UnitOfWorkPort], ticket: int, override_data: Optional[Dict[str, Any]], ...) -> Optional[PositionEntity]` - *Set or reset dynamic/static trailing stop override per position ticket.*
-    - `async emergency_kill(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]` - *Activate global emergency kill switch and persist state to database.*
-    - `async pause_trading(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]` - *Pause system trading proposals and persist state.*
-    - `async resume_trading(session: Union[Any, UnitOfWorkPort], actor: str) -> Dict[str, Any]` - *Resume system trading operations and lift pause flags.*
+    - `async close_position(session: Union[Any, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool`
+    - `async modify_position(session: Union[Any, UnitOfWorkPort], ticket: int, sl: Optional[float], ...) -> bool`
+    - `async close_positions_batch(session: Union[Any, UnitOfWorkPort], tickets: Sequence[int], reason: str, ...) -> Dict[str, Any]`
+    - `async bulk_breakeven(session: Union[Any, UnitOfWorkPort], symbol: Optional[str], actor: str, ...) -> Dict[str, Any]`
+    - `async set_trailing_override(session: Union[Any, UnitOfWorkPort], ticket: int, override_data: Optional[Dict[str, Any]], ...) -> Optional[PositionEntity]`
+    - `async emergency_kill(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]`
+    - `async pause_trading(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]`
+    - `async resume_trading(session: Union[Any, UnitOfWorkPort], actor: str) -> Dict[str, Any]`
 - **Top-Level Functions**:
   - `PositionRepository(session: Any) -> PositionRepositoryPort`
   - `ActivityLogRepository(session: Any) -> ActivityLogRepositoryPort`
   - `SystemConfigRepository(session: Any) -> SystemConfigRepositoryPort`
+
+#### `trading_service_actions.py` - *Position close, modification, batch operations, trailing stop overrides,*
+- **Path**: [`src/monika/application/services/trading_service_actions.py`](src/monika/application/services/trading_service_actions.py)
+- **Top-Level Functions**:
+  - `PositionRepository(session: Any) -> PositionRepositoryPort`
+  - `ActivityLogRepository(session: Any) -> ActivityLogRepositoryPort`
+  - `SystemConfigRepository(session: Any) -> SystemConfigRepositoryPort`
+  - `async close_position(session: Union[Any, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool`: Close (full or partial) open position and record realization in repository.
+  - `async modify_position(session: Union[Any, UnitOfWorkPort], ticket: int, sl: Optional[float], ...) -> bool`: Modify stop loss and/or take profit of an open position with monotonic SL guard & tick rounding.
+  - `async close_positions_batch(session: Union[Any, UnitOfWorkPort], tickets: Sequence[int], reason: str, ...) -> Dict[str, Any]`: Close multiple positions selectively in a single batch request.
+  - `async bulk_breakeven(session: Union[Any, UnitOfWorkPort], symbol: Optional[str], actor: str, ...) -> Dict[str, Any]`: Move Stop Loss to Entry Price across open positions and synchronize with broker.
+  - `async set_trailing_override(session: Union[Any, UnitOfWorkPort], ticket: int, override_data: Optional[Dict[str, Any]], ...) -> Optional[PositionEntity]`: Set or reset dynamic/static trailing stop override per position ticket.
+  - `async emergency_kill(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]`: Activate global emergency kill switch and persist state to database.
+  - `async pause_trading(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]`: Pause system trading proposals and persist state.
+  - `async resume_trading(session: Union[Any, UnitOfWorkPort], actor: str) -> Dict[str, Any]`: Resume system trading operations and lift pause flags.
+
+#### `trading_service_preview.py` - *Order preview calculation, token HMAC signing/verification, and concurrency lock*
+- **Path**: [`src/monika/application/services/trading_service_preview.py`](src/monika/application/services/trading_service_preview.py)
+- **Classes**:
+  - `class OrderPreviewResult`: Pre-trade verification calculation with time-limited confirmation token.
+  - `class TradeExecutionResult`: Execution outcome from broker adapter or paper emulator.
+- **Top-Level Functions**:
+  - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str`: Generate HMAC-SHA256 signature bound to full 7-tuple order parameters.
+  - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool`: Verify validity, non-expiration, and full 7-tuple integrity of confirmation token.
+  - `async preview_manual_order(session: Any, symbol: str, action: str, ...) -> OrderPreviewResult`: Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and
+  - `async execute_live_broker_order() -> TradeExecutionResult`: Execute live order through broker_adapter with strict fail-closed assertions.
 
 #### `vector_factor_service.py` - *Application orchestration service for VectorFactorEngine (hydrates catalog + async thread offloading).*
 - **Path**: [`src/monika/application/services/vector_factor_service.py`](src/monika/application/services/vector_factor_service.py)
@@ -13241,6 +13538,19 @@
 - **Top-Level Functions**:
   - `detect_subscription_provider_flags(env: dict[str, str] | None) -> dict[str, bool]`: Probe OAuth stores and CLI credential files for subscription-backed LLM providers.
 
+#### `acp_protocol.py` - *Protocol constants, model normalization, sandbox helpers, and payload codecs for Antigravity ACP Bridge.*
+- **Path**: [`src/monika/infrastructure/auth/acp_protocol.py`](src/monika/infrastructure/auth/acp_protocol.py)
+- **Classes**:
+  - `class BridgeUpstreamError(Exception)`: Normalized bridge failure mapped directly to fail-closed HTTP codes.
+  - `class ACPTurnResult`: Completed ACP turn result.
+  - `class BridgeState`: Mutable coordinator state for bounded concurrency, pacing, cooldowns, and health latch.
+- **Top-Level Functions**:
+  - `resolve_model_with_effort(model: str, body: dict[str, Any] | None) -> tuple[str, str]`: Resolve client model identifier + reasoning_effort into a valid `agy` ACP modelId.
+  - `build_clean_agy_env() -> dict[str, str]`: Construct a strict allowlist environment for `agy.exe` with zero Monika secrets.
+  - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
+  - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
+  - `write_bridge_token(sandbox_dir: Path) -> str`: Generate and persist a per-boot random bearer token in the isolated sandbox directory.
+
 #### `acp_server.py` - *Hardened Local OpenAI-Compatible HTTP -> Official Antigravity ACP Bridge.*
 - **Path**: [`src/monika/infrastructure/auth/acp_server.py`](src/monika/infrastructure/auth/acp_server.py)
 - **Classes**:
@@ -13251,6 +13561,18 @@
 - **Top-Level Functions**:
   - `hmac_compare(provided: str, expected: str) -> bool`: Constant-time string comparison helper wrapping `hmac.compare_digest`.
   - `main() -> int`: Start the hardened Antigravity ACP HTTP bridge on loopback only.
+
+#### `acp_worker.py` - *Persistent stdio JSON-RPC 2.0 worker driving `agy acp` subprocesses.*
+- **Path**: [`src/monika/infrastructure/auth/acp_worker.py`](src/monika/infrastructure/auth/acp_worker.py)
+- **Classes**:
+  - `class AntigravityACPWorker`: Persistent stdio JSON-RPC 2.0 ACP worker wrapping `agy acp --sandbox --stdio --process-per-session`.
+    - `__init__(state: BridgeState, max_requests: int) -> None`
+    - `ensure_ready(probe_auth: bool) -> dict[str, Any]` - *Start/initialize persistent worker if needed and probe zero-token auth metadata.*
+    - `active_turns_count() -> int`
+    - `probe_auth_session() -> dict[str, Any]` - *Execute a zero-inference `session/new -> session/close` to verify auth & tier.*
+    - `recycle_if_epoch(expected_epoch: int) -> None`
+    - `shutdown() -> None`
+    - `run_turn(model_id: str, prompt_blocks: list[dict[str, Any]], timeout_sec: float, ...) -> ACPTurnResult` - *Execute a strictly stateless concurrent-safe ACP turn:*
 
 #### `antigravity_bridge.py` - *Antigravity Official ACP Bridge Management for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/auth/antigravity_bridge.py`](src/monika/infrastructure/auth/antigravity_bridge.py)
@@ -13337,50 +13659,6 @@
     - `async get_current_price(symbol: str) -> dict` - *Universal compatibility alias for get_tick.*
     - `async ensure_connected() -> bool` - *Universal compatibility check for broker connection.*
     - `async is_connected() -> bool` - *Universal check whether broker connection is active.*
-  - `class MT5LiveAdapter(BrokerAdapter)`: Adapter wrapping the live MT5Client instance.
-    - `__init__(mt5_client: Optional[Any], settings: Optional[dict], dry_run: bool, ...)`
-    - `dry_run() -> bool`
-    - `dry_run(val: bool)`
-    - `mt5() -> Any`
-    - `mt5(val: Any)`
-    - `async is_connected() -> bool`
-    - `async get_tick(symbol: str) -> dict`
-    - `async get_spread(symbol: str) -> dict`
-    - `async get_bars(symbol: str, timeframe: str, count: int) -> Any` - *Retrieve historical OHLCV price bars from MT5 client.*
-    - `async submit_order(order: Any) -> dict`
-    - `async cancel_order(client_order_id: Any) -> bool`
-    - `async get_orders(symbol: Optional[str]) -> List[dict]`
-    - `async get_open_positions(symbol: Optional[str]) -> List[dict]`
-    - `async get_positions() -> List[dict]`
-    - `async ensure_connected() -> bool`
-    - `async get_account_info() -> dict`
-    - `async close_position(ticket: int, lots: Optional[float]) -> dict`
-    - `async close_all_positions(comment: str) -> dict`
-  - `class SimulatedBrokerAdapter(BrokerAdapter)`: High-fidelity simulated broker adapter for backtesting and offline verification.
-    - `__init__(initial_balance: float, leverage: float, default_spread_pips: float, ...)`
-    - `reset(balance: Optional[float]) -> None` - *Reset adapter state to avoid memory growth and allow fresh backtests.*
-    - `set_tick(symbol: str, bid: float, ask: float, ...)` - *Manually inject price tick into simulation and check pending orders.*
-    - `async get_tick(symbol: str) -> dict`
-    - `check_pending_orders(symbol: Optional[str]) -> List[dict]` - *Check and fill any pending LIMIT or STOP orders whose price conditions are met.*
-    - `async submit_order(order: Any) -> dict`
-    - `async cancel_order(client_order_id: Any) -> bool`
-    - `async get_orders(symbol: Optional[str]) -> List[dict]` - *Return list of active pending orders.*
-    - `async get_positions() -> List[dict]`
-    - `async get_account_info() -> dict`
-    - `async close_position(ticket: int, lots: Optional[float]) -> dict`
-    - `async close_all_positions(comment: str) -> dict`
-  - `class MT5RemoteGatewayAdapter(BrokerAdapter)`: Remote Gateway Broker Adapter for decoupled headless Linux / Ubuntu VPS deployment.
-    - `__init__(gateway_url: str, api_token: Optional[Union[str, Any]], timeout: float)`
-    - `async ensure_connected() -> bool` - *Verify connectivity to remote gateway.*
-    - `async get_tick(symbol: str) -> dict`
-    - `async get_current_price(symbol: str) -> dict`
-    - `async submit_order(order: Any) -> dict`
-    - `async cancel_order(client_order_id: str) -> bool`
-    - `async close_position(ticket: int, lots: Optional[float]) -> dict`
-    - `async get_orders(symbol: Optional[str]) -> List[dict]`
-    - `async get_positions() -> List[dict]`
-    - `async get_open_positions(symbol: Optional[str]) -> List[dict]`
-    - `async get_account_info() -> dict`
 - **Top-Level Functions**:
   - `create_broker_adapter_from_settings(settings: Optional[dict[str, Any]]) -> Optional[BrokerAdapter]`: Canonical factory for instantiating BrokerAdapter based on execution configuration.
 
@@ -13493,6 +13771,29 @@
   - `get_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Mengembalikan instance atau modul MetaTrader5 yang tepat sesuai lingkungan runtime:
   - `ensure_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Memastikan modul `MetaTrader5` terdaftar di `sys.modules`.
 
+#### `mt5_live_adapter.py` - *MT5 Live Broker Adapter wrapping MT5Client for live and dry-run trading.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5_live_adapter.py`](src/monika/infrastructure/brokers/mt5_live_adapter.py)
+- **Classes**:
+  - `class MT5LiveAdapter(BrokerAdapter)`: Adapter wrapping the live MT5Client instance.
+    - `__init__(mt5_client: Optional[Any], settings: Optional[dict], dry_run: bool, ...)`
+    - `dry_run() -> bool`
+    - `dry_run(val: bool)`
+    - `mt5() -> Any`
+    - `mt5(val: Any)`
+    - `async is_connected() -> bool`
+    - `async get_tick(symbol: str) -> dict`
+    - `async get_spread(symbol: str) -> dict`
+    - `async get_bars(symbol: str, timeframe: str, count: int) -> Any` - *Retrieve historical OHLCV price bars from MT5 client.*
+    - `async submit_order(order: Any) -> dict`
+    - `async cancel_order(client_order_id: Any) -> bool`
+    - `async get_orders(symbol: Optional[str]) -> List[dict]`
+    - `async get_open_positions(symbol: Optional[str]) -> List[dict]`
+    - `async get_positions() -> List[dict]`
+    - `async ensure_connected() -> bool`
+    - `async get_account_info() -> dict`
+    - `async close_position(ticket: int, lots: Optional[float]) -> dict`
+    - `async close_all_positions(comment: str) -> dict`
+
 #### `mt5_order_flow_adapter.py` - *Infrastructure adapter fetching MetaTrader 5 Level-2 DOM depth with timeouts.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5_order_flow_adapter.py`](src/monika/infrastructure/brokers/mt5_order_flow_adapter.py)
 - **Classes**:
@@ -13500,6 +13801,22 @@
     - `__init__(mt5_client: Any, timeout_seconds: float) -> None`
     - `async check_dom_support(symbol: str) -> bool` - *Subscribe and check if broker exposes DOM Level-2 book for symbol.*
     - `async fetch_dom_books(symbol: str) -> Optional[Sequence[Any]]` - *Fetch current L2 DOM entries for symbol with strict timeout, returning None on unavailability.*
+
+#### `mt5_remote_gateway_adapter.py` - *Remote Gateway Broker Adapter for Cross-Platform Headless Linux / VPS Deployment.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5_remote_gateway_adapter.py`](src/monika/infrastructure/brokers/mt5_remote_gateway_adapter.py)
+- **Classes**:
+  - `class MT5RemoteGatewayAdapter(BrokerAdapter)`: Remote Gateway Broker Adapter for decoupled headless Linux / Ubuntu VPS deployment.
+    - `__init__(gateway_url: str, api_token: Optional[Union[str, Any]], timeout: float)`
+    - `async ensure_connected() -> bool` - *Verify connectivity to remote gateway.*
+    - `async get_tick(symbol: str) -> dict`
+    - `async get_current_price(symbol: str) -> dict`
+    - `async submit_order(order: Any) -> dict`
+    - `async cancel_order(client_order_id: str) -> bool`
+    - `async close_position(ticket: int, lots: Optional[float]) -> dict`
+    - `async get_orders(symbol: Optional[str]) -> List[dict]`
+    - `async get_positions() -> List[dict]`
+    - `async get_open_positions(symbol: Optional[str]) -> List[dict]`
+    - `async get_account_info() -> dict`
 
 #### `mt5_rpc_bridge.py` - *Dedicated authenticated MT5 RPC bridge replacing unauthenticated ``rpyc_classic``.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5_rpc_bridge.py`](src/monika/infrastructure/brokers/mt5_rpc_bridge.py)
@@ -13527,6 +13844,23 @@
     - `async acquire(now: Optional[float], category: str) -> ThrottleVerdict` - *Cek dan konsumsi 1 slot order jika diizinkan (non-blocking).*
     - `async wait_and_acquire(timeout: float, category: str) -> ThrottleVerdict` - *Tunggu hingga slot tersedia atau timeout tercapai.*
     - `async reset() -> None` - *Reset internal rate tracking windows.*
+
+#### `simulated_broker_adapter.py` - *High-Fidelity Simulated Broker Adapter (100% Research-to-Live Parity).*
+- **Path**: [`src/monika/infrastructure/brokers/simulated_broker_adapter.py`](src/monika/infrastructure/brokers/simulated_broker_adapter.py)
+- **Classes**:
+  - `class SimulatedBrokerAdapter(BrokerAdapter)`: High-fidelity simulated broker adapter for backtesting and offline verification.
+    - `__init__(initial_balance: float, leverage: float, default_spread_pips: float, ...)`
+    - `reset(balance: Optional[float]) -> None` - *Reset adapter state to avoid memory growth and allow fresh backtests.*
+    - `set_tick(symbol: str, bid: float, ask: float, ...)` - *Manually inject price tick into simulation and check pending orders.*
+    - `async get_tick(symbol: str) -> dict`
+    - `check_pending_orders(symbol: Optional[str]) -> List[dict]` - *Check and fill any pending LIMIT or STOP orders whose price conditions are met.*
+    - `async submit_order(order: Any) -> dict`
+    - `async cancel_order(client_order_id: Any) -> bool`
+    - `async get_orders(symbol: Optional[str]) -> List[dict]` - *Return list of active pending orders.*
+    - `async get_positions() -> List[dict]`
+    - `async get_account_info() -> dict`
+    - `async close_position(ticket: int, lots: Optional[float]) -> dict`
+    - `async close_all_positions(comment: str) -> dict`
 
 ### Folder: `src/monika/infrastructure/brokers/ea_bridge` <a id="folder-srcmonikainfrastructurebrokerseabridge"></a>
 

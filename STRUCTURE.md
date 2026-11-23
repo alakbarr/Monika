@@ -88,6 +88,9 @@ Monika/
 │       │   │   ├── agent_loop.py
 │       │   │   ├── chat_agent.py
 │       │   │   ├── chat_compaction.py
+│       │   │   ├── chat_tool_dispatcher.py
+│       │   │   ├── chat_tool_domain_router.py
+│       │   │   ├── chat_tool_policy.py
 │       │   │   ├── chat_tool_router.py
 │       │   │   ├── empty_response_guard.py
 │       │   │   ├── error_classifier.py
@@ -443,8 +446,15 @@ Monika/
 │       │   │   │   │   ├── analysis_submission.py
 │       │   │   │   │   ├── analysis_validation.py
 │       │   │   │   │   ├── base.py
+│       │   │   │   │   ├── brief_formatters.py
 │       │   │   │   │   ├── brief_submission.py
-│       │   │   │   │   └── system_tools.py
+│       │   │   │   │   ├── brief_validators.py
+│       │   │   │   │   ├── submission_bracket_validator.py
+│       │   │   │   │   ├── submission_factor_validator.py
+│       │   │   │   │   ├── submission_persister.py
+│       │   │   │   │   ├── system_tools.py
+│       │   │   │   │   ├── validation_coherence.py
+│       │   │   │   │   └── validation_structural.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── base_handler.py
 │       │   │   │   ├── composite_tools.py
@@ -661,6 +671,9 @@ Monika/
 │       │   │   ├── service/
 │       │   │   │   ├── executors/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _analysis_order_builder.py
+│       │   │   │   │   ├── _analysis_preflight_checks.py
+│       │   │   │   │   ├── _analysis_preflight_sizing.py
 │       │   │   │   │   ├── analysis_executor.py
 │       │   │   │   │   ├── analysis_preflight.py
 │       │   │   │   │   ├── analysis_submission.py
@@ -759,6 +772,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── context.py
 │       │   │   │   ├── contract.py
+│       │   │   │   ├── discovery.py
 │       │   │   │   ├── engine.py
 │       │   │   │   ├── hooks.py
 │       │   │   │   ├── installer.py
@@ -776,10 +790,22 @@ Monika/
 │       │   │   └── ssvp_coordinator.py
 │       │   ├── scheduler/
 │       │   │   ├── __init__.py
+│       │   │   ├── _cycle_maintenance.py
+│       │   │   ├── _cycle_reporting.py
+│       │   │   ├── _graph_cycle_helpers.py
+│       │   │   ├── _graph_cycle_maintenance.py
+│       │   │   ├── _news_responder.py
+│       │   │   ├── _news_state_filter.py
+│       │   │   ├── _strategy_code_sanitizer.py
+│       │   │   ├── _strategy_sandbox.py
+│       │   │   ├── _trigger_actions.py
+│       │   │   ├── _trigger_evaluators.py
 │       │   │   ├── active_calendar_poller.py
 │       │   │   ├── adhoc_proxy.py
 │       │   │   ├── alpha_discovery_scheduler.py
 │       │   │   ├── cron_nlp_parser.py
+│       │   │   ├── cron_outbox.py
+│       │   │   ├── cron_storage.py
 │       │   │   ├── cycle_scheduler.py
 │       │   │   ├── digest_slice_scheduler.py
 │       │   │   ├── edge_strategy_runner.py
@@ -844,6 +870,8 @@ Monika/
 │       │   │   ├── telegram_query_service.py
 │       │   │   ├── topic_binding_service.py
 │       │   │   ├── trading_service.py
+│       │   │   ├── trading_service_actions.py
+│       │   │   ├── trading_service_preview.py
 │       │   │   ├── vector_factor_service.py
 │       │   │   └── webhook_signal_service.py
 │       │   ├── skills/
@@ -972,6 +1000,9 @@ Monika/
 │       │   │   └── rust_bridge.py
 │       │   ├── primitives/
 │       │   │   ├── __init__.py
+│       │   │   ├── _jev_batch.py
+│       │   │   ├── _jev_builders_core.py
+│       │   │   ├── _jev_builders_risk.py
 │       │   │   ├── bounded_lru_cache.py
 │       │   │   ├── clock.py
 │       │   │   ├── compaction.py
@@ -1397,6 +1428,8 @@ Monika/
 │       │   │   └── regime_classifier.py
 │       │   ├── market/
 │       │   │   ├── __init__.py
+│       │   │   ├── _playbook_matchers.py
+│       │   │   ├── _playbook_models.py
 │       │   │   ├── bias_utils.py
 │       │   │   ├── candle_ring_buffer.py
 │       │   │   ├── currency_utils.py
@@ -1487,6 +1520,9 @@ Monika/
 │       │   │   │   ├── risk_gate_invariant.py
 │       │   │   │   └── state_immutability_invariant.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _approval_models.py
+│       │   │   ├── _mandate_manager.py
+│       │   │   ├── _sizing_core.py
 │       │   │   ├── approval_hub.py
 │       │   │   ├── approval_transport.py
 │       │   │   ├── correlation_matrix.py
@@ -1525,7 +1561,9 @@ Monika/
 │       │   │   └── tool_trade_intel_runtime_adapter.py
 │       │   ├── auth/
 │       │   │   ├── __init__.py
+│       │   │   ├── acp_protocol.py
 │       │   │   ├── acp_server.py
+│       │   │   ├── acp_worker.py
 │       │   │   ├── antigravity_bridge.py
 │       │   │   ├── codex_device_flow.py
 │       │   │   └── oauth_store.py
@@ -1552,9 +1590,12 @@ Monika/
 │       │   │   ├── ibkr_adapter.py
 │       │   │   ├── idempotency_guard.py
 │       │   │   ├── mt5_compat.py
+│       │   │   ├── mt5_live_adapter.py
 │       │   │   ├── mt5_order_flow_adapter.py
+│       │   │   ├── mt5_remote_gateway_adapter.py
 │       │   │   ├── mt5_rpc_bridge.py
-│       │   │   └── rate_throttler.py
+│       │   │   ├── rate_throttler.py
+│       │   │   └── simulated_broker_adapter.py
 │       │   ├── browser/
 │       │   │   ├── __init__.py
 │       │   │   ├── playwright_controller.py
@@ -3692,4 +3733,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3322
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3363

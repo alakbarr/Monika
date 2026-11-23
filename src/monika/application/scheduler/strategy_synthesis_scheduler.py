@@ -6,30 +6,20 @@ in a backtesting sandbox, and registers qualified candidates meeting institution
 thresholds (Sharpe > 1.5, Max Drawdown < 10%).
 """
 
-import ast
 import asyncio
-import builtins
 import inspect
 import json
 import logging
-import math
-import os
-import re
-import shutil
-import subprocess
-import symtable
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, AsyncContextManager, Callable, Dict, List, Optional, Type, cast
-
-import numpy as np
+from typing import Any, AsyncContextManager, Dict, List, Optional, Type
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.hypothesis_registry import HypothesisRegistry, HypothesisStatus
 from monika.application.analysis.strategies.registry import StrategyRegistry
-from monika.application.scheduler import synthesis_validator
+from monika.application.scheduler import _strategy_code_sanitizer, _strategy_sandbox, synthesis_validator
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
@@ -59,7 +49,7 @@ class SynthesizedStrategyCandidate:
     max_drawdown_pct: float
     win_rate_pct: float
     total_trades: int
-    status: str = "QUALIFIED"  # "QUALIFIED", "REGISTERED", "REJECTED"
+    status: str = "QUALIFIED"
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     file_path: Optional[str] = None
     derived_from: Optional[str] = None
@@ -84,7 +74,6 @@ class HistoricalSliceSession:
                 return self
 
             def all(self):
-                # Reverse back to descending order as expected by get_historical_candles
                 return list(reversed(self._data))
 
             def scalar_one_or_none(self):
@@ -162,8 +151,6 @@ class StrategySynthesisScheduler:
         self._synthesized_dir = get_runtime_strategies_dir()
         self._synthesized_dir.mkdir(parents=True, exist_ok=True)
 
-    # Institutional module allowlist for quantitative EdgeStrategy code
-    # Institutional module allowlist & security definitions
     ALLOWED_MODULE_ROOTS = synthesis_validator.ALLOWED_MODULE_ROOTS
     ALLOWED_DUNDER_ATTRS = synthesis_validator.ALLOWED_DUNDER_ATTRS
     ALLOWED_DUNDER_NAMES = synthesis_validator.ALLOWED_DUNDER_NAMES
@@ -212,351 +199,17 @@ class StrategySynthesisScheduler:
 
     @staticmethod
     def _extract_code_from_response(content: str, class_name: str) -> str:
-        """
-        Robustly extracts strategy Python code from LLM response.
-        Handles single or multi-block markdown fences, combining split class definitions
-        and evaluate implementations if emitted across separate blocks.
-        """
-        matches = [m.strip() for m in re.findall(r"```(?:python)?\s*(.*?)(?:```|$)", content, re.DOTALL) if m.strip()]
-        if not matches:
-            if "```" in content:
-                parts = content.split("```")
-                return parts[1].strip() if len(parts) > 1 else content.strip()
-            return content.strip()
-
-        if len(matches) == 1:
-            return matches[0]
-
-        # Multiple code blocks:
-        # 1. Prefer a block that contains both class definition and evaluate (or alias)
-        for b in matches:
-            if (f"class {class_name}" in b or "class " in b) and any(
-                k in b for k in ("def evaluate", "async def evaluate", "calculate_signals", "generate_signals")
-            ):
-                return b
-
-        # 2. Look for block that contains class_name
-        class_block = next((b for b in matches if f"class {class_name}" in b or "(EdgeStrategy" in b), None)
-        if class_block:
-            # If it lacks evaluate, combine with subsequent method/function blocks
-            if not any(
-                k in class_block
-                for k in ("def evaluate", "async def evaluate", "calculate_signals", "generate_signals")
-            ):
-                method_blocks = [b for b in matches if b != class_block and ("def " in b or "async def " in b)]
-                if method_blocks:
-                    return class_block + "\n\n" + "\n\n".join(method_blocks)
-            return class_block
-
-        # Default to joining all python blocks in order
-        return "\n\n".join(matches)
+        """Extract strategy Python code from LLM markdown fence response."""
+        return _strategy_code_sanitizer.extract_code_from_response(content, class_name)
 
     def compile_strategy_class_detailed(
         self, code_str: str, class_name: str
     ) -> tuple[Optional[Type[EdgeStrategy]], str]:
-        """
-        Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.
-        Auto-injects strategy_id, applicable_symbols, and polymorphic safe_init.
-        Returns (strat_cls, error_reason).
-        """
-        code_str = self.sanitize_strategy_code(code_str)
-        is_safe, safety_err = self.validate_code_safety_detailed(code_str)
-        if not is_safe:
-            return None, safety_err
-
-        import builtins
-
-        safe_builtins = dict(builtins.__dict__)
-        for dangerous in (
-            "eval",
-            "exec",
-            "compile",
-            "open",
-            "input",
-            "breakpoint",
-            "globals",
-            "locals",
-            "vars",
-            "getattr",
-            "setattr",
-            "delattr",
-        ):
-            safe_builtins.pop(dangerous, None)
-
-        def safe_getattr(obj: Any, name: str, default: Any = None) -> Any:
-            if not isinstance(name, str) or name.startswith("__") or name in self.DISALLOWED_CALL_ATTRS:
-                raise PermissionError(f"Access to attribute '{name}' is restricted.")
-            return getattr(obj, name, default)
-
-        safe_builtins["getattr"] = safe_getattr
-
-        real_import = builtins.__import__
-
-        def safe_import(name, globals=None, locals=None, fromlist=(), level=0):
-            from monika.application.scheduler.synthesis_validator import ALLOWED_EXACT_MODULES
-
-            if name == "analysis" or name.startswith("analysis."):
-                raise ImportError(f"Legacy unprefixed import '{name}' is restricted.")
-            root = name.split(".")[0].strip()
-            if name not in ALLOWED_EXACT_MODULES and (not root or root not in self.ALLOWED_MODULE_ROOTS):
-                raise ImportError(f"Import of '{name}' is restricted in synthesized strategies.")
-            return real_import(name, globals, locals, fromlist, level)
-
-        safe_builtins["__import__"] = safe_import
-
-        import decimal as _decimal
-        import logging as _logging
-
-        sandbox_symbols = _research_store().get_sandbox_query_symbols()
-        namespace: Dict[str, Any] = {
-            "__builtins__": safe_builtins,
-            "EdgeStrategy": EdgeStrategy,
-            "EdgeSignal": EdgeSignal,
-            **sandbox_symbols,
-            "math": math,
-            "np": np,
-            "logging": _logging,
-            "decimal": _decimal,
-            "Optional": Optional,
-            "Dict": Dict,
-            "Any": Any,
-            "List": List,
-        }
-
-        try:
-            # Sandbox-isolate strategy module compilation/top-level execution in a hard-timeout subprocess
-            # first so infinite top-level loops cannot freeze the main asyncio daemon loop.
-            import subprocess
-            import sys
-            from monika.core.paths import get_repo_root
-
-            sandbox_harness = (
-                "import sys\n"
-                "from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
-                "code_src = sys.stdin.read()\n"
-                "ns = {'EdgeStrategy': EdgeStrategy, 'EdgeSignal': EdgeSignal}\n"
-                "exec(compile(code_src, '<synthesized_sandbox>', 'exec'), ns)\n"
-            )
-            env_sub = dict(os.environ)
-            src_root = str(get_repo_root() / "src")
-            existing_pp = env_sub.get("PYTHONPATH", "")
-            env_sub["PYTHONPATH"] = f"{src_root}{os.pathsep}{existing_pp}" if existing_pp else src_root
-            try:
-                proc = subprocess.run(
-                    [sys.executable, "-c", sandbox_harness],
-                    input=code_str,
-                    text=True,
-                    capture_output=True,
-                    timeout=12.0,
-                    env=env_sub,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                msg = "Strategy code timed out during isolated subprocess compilation (timeout=12s)."
-                logger.error("[StrategySynthesis] %s", msg)
-                return None, msg
-            if proc.returncode != 0:
-                err_tail = (proc.stderr or proc.stdout or "").strip()[-400:]
-                msg = f"Strategy failed isolated subprocess compilation: {err_tail or proc.returncode}"
-                logger.warning("[StrategySynthesis] %s", msg)
-                return None, msg
-
-            compiled = compile(code_str, filename="<synthesized_strategy>", mode="exec")
-            exec(compiled, namespace)
-            strat_cls = namespace.get(class_name)
-            if (
-                not strat_cls
-                or not isinstance(strat_cls, type)
-                or not issubclass(strat_cls, EdgeStrategy)
-                or strat_cls is EdgeStrategy
-            ):
-                # If class_name is a dynamic synthesis class, allow matching candidate SynthesizedStrategy_ subclass
-                if class_name.startswith("SynthesizedStrategy_"):
-                    candidates = [
-                        v
-                        for k, v in namespace.items()
-                        if isinstance(v, type)
-                        and issubclass(v, EdgeStrategy)
-                        and v is not EdgeStrategy
-                        and v.__name__.startswith("SynthesizedStrategy_")
-                    ]
-                    if len(candidates) >= 1:
-                        strat_cls = candidates[0]
-
-            if (
-                not strat_cls
-                or not isinstance(strat_cls, type)
-                or not issubclass(strat_cls, EdgeStrategy)
-                or strat_cls is EdgeStrategy
-            ):
-                msg = f"'{class_name}' is not a valid EdgeStrategy subclass."
-                logger.warning(f"[StrategySynthesis] {msg}")
-                return None, msg
-
-            # Resolve abstract method 'evaluate' if missing or aliased
-            if getattr(strat_cls, "__abstractmethods__", None) and "evaluate" in strat_cls.__abstractmethods__:
-                candidate_aliases = [
-                    "generate_signals",
-                    "generate_signal",
-                    "calculate_signals",
-                    "calculate_signal",
-                    "compute_signals",
-                    "compute_signal",
-                    "get_signal",
-                    "get_signals",
-                    "evaluate_strategy",
-                    "evaluate_symbol",
-                    "evaluate_market",
-                    "analyze",
-                    "execute",
-                    "run",
-                    "produce_signal",
-                    "entry_signal",
-                    "on_bar",
-                    "on_candle",
-                    "process",
-                    "predict",
-                    "trade",
-                    "calculate",
-                ]
-
-                # 1. Check if 'evaluate' or any candidate alias was defined at module scope in namespace
-                for alias in ["evaluate"] + candidate_aliases:
-                    if alias in namespace and callable(namespace[alias]):
-                        setattr(strat_cls, "evaluate", namespace[alias])
-                        strat_cls.__abstractmethods__ = strat_cls.__abstractmethods__ - {"evaluate"}
-                        break
-
-                # 2. Check known method aliases on strat_cls
-                if getattr(strat_cls, "__abstractmethods__", None) and "evaluate" in strat_cls.__abstractmethods__:
-                    for alias in candidate_aliases:
-                        if hasattr(strat_cls, alias) and callable(getattr(strat_cls, alias)):
-                            setattr(strat_cls, "evaluate", getattr(strat_cls, alias))
-                            strat_cls.__abstractmethods__ = strat_cls.__abstractmethods__ - {"evaluate"}
-                            break
-
-                # 3. Check if strat_cls has any single custom callable (not dunder, not __init__)
-                if getattr(strat_cls, "__abstractmethods__", None) and "evaluate" in strat_cls.__abstractmethods__:
-                    custom_callables = [
-                        attr_val
-                        for attr_name, attr_val in strat_cls.__dict__.items()
-                        if callable(attr_val)
-                        and not attr_name.startswith("__")
-                        and attr_name
-                        not in ("strategy_id", "applicable_symbols", "compatible_regimes", "factor_family")
-                    ]
-                    if len(custom_callables) == 1:
-                        setattr(strat_cls, "evaluate", custom_callables[0])
-                        strat_cls.__abstractmethods__ = strat_cls.__abstractmethods__ - {"evaluate"}
-
-            # If still missing abstract methods, fail compilation cleanly
-            if getattr(strat_cls, "__abstractmethods__", None):
-                missing_set = set(strat_cls.__abstractmethods__)
-                msg = f"'{class_name}' cannot be compiled: missing abstract method(s): {missing_set}"
-                logger.warning(f"[StrategySynthesis] {msg}")
-                return None, msg
-
-            # Auto-inject default strategy_id if omitted
-            if not getattr(strat_cls, "strategy_id", None):
-                strat_cls.strategy_id = class_name.replace("SynthesizedStrategy_", "")
-
-            # Auto-inject default applicable_symbols if omitted
-            if not getattr(strat_cls, "applicable_symbols", None):
-                strat_cls.applicable_symbols = set()
-
-            # Auto-inject default compatible_regimes and factor_family if omitted
-            if not getattr(strat_cls, "compatible_regimes", None):
-                strat_cls.compatible_regimes = {"TREND", "STRONG_TREND", "RANGE", "WEAK_TREND", "VOLATILE_CHOP"}
-            if not getattr(strat_cls, "factor_family", None):
-                strat_cls.factor_family = "trend"
-
-            # Polymorphic safe_init wrapper: guarantees compatibility whether called with positional settings, kwargs, or no args
-            orig_init = strat_cls.__init__
-
-            def safe_init(self, settings=None, *args, **kwargs):
-                try:
-                    orig_init(self, settings, *args, **kwargs)
-                except TypeError:
-                    kw = dict(kwargs)
-                    if "settings" not in kw and settings is not None:
-                        kw["settings"] = settings
-                    try:
-                        orig_init(self, **kw)
-                    except TypeError:
-                        try:
-                            orig_init(self, **kwargs)
-                        except TypeError:
-                            orig_init(self)
-                if settings is not None:
-                    self.settings = settings
-                elif not hasattr(self, "settings") or self.settings is None:
-                    self.settings = {}
-
-            strat_cls.__init__ = safe_init
-
-            # Robust evaluate error boundary: prevents runtime exceptions in synthesized quant code from bubbling to evaluate_all
-            orig_evaluate = strat_cls.evaluate
-            import inspect
-
-            eval_params = inspect.signature(orig_evaluate).parameters
-            accepts_as_of = "as_of" in eval_params or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in eval_params.values()
-            )
-
-            async def safe_evaluate(self, session, symbol, settings, as_of: Optional[datetime] = None):
-                try:
-                    if accepts_as_of:
-                        raw_res = orig_evaluate(self, session, symbol, settings, as_of=as_of)
-                    else:
-                        raw_res = orig_evaluate(self, session, symbol, settings)
-
-                    if inspect.isawaitable(raw_res):
-                        res = await raw_res
-                    else:
-                        res = raw_res
-
-                    if res is None:
-                        sid = getattr(self, "strategy_id", class_name)
-                        return EdgeSignal(
-                            strategy_id=sid,
-                            symbol=symbol,
-                            direction=None,
-                            valid=False,
-                            confidence=0.0,
-                            rationale="Evaluation completed without returning a signal",
-                            tags=["empty_signal"],
-                        )
-                    # Enforce signal integrity: valid=True requires direction in ('buy', 'sell')
-                    if getattr(res, "valid", False) and getattr(res, "direction", None) not in ("buy", "sell"):
-                        res.valid = False
-                    return res
-                except Exception as eval_err:
-                    sid = getattr(self, "strategy_id", class_name)
-                    logger.warning(f"[{sid}] evaluate runtime error for {symbol} (caught by safe_evaluate): {eval_err}")
-                    return EdgeSignal(
-                        strategy_id=sid,
-                        symbol=symbol,
-                        direction=None,
-                        valid=False,
-                        confidence=0.0,
-                        rationale=f"Evaluation failed: {eval_err}",
-                        tags=["evaluation_error"],
-                    )
-
-            setattr(strat_cls, "evaluate", safe_evaluate)
-            # Explicitly clear __abstractmethods__ so ABCMeta allows clean instantiation
-            strat_cls.__abstractmethods__ = frozenset()
-            return strat_cls, ""
-        except Exception as e:
-            msg = f"Compilation failed for {class_name}: {e}"
-            logger.warning(f"[StrategySynthesis] {msg}")
-            return None, msg
+        """Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass."""
+        return _strategy_sandbox.compile_strategy_class_detailed(self, code_str, class_name)
 
     def compile_strategy_class(self, code_str: str, class_name: str) -> Optional[Type[EdgeStrategy]]:
-        """
-        Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.
-        Auto-injects strategy_id, applicable_symbols, and polymorphic safe_init.
-        """
+        """Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass."""
         strat_cls, _ = self.compile_strategy_class_detailed(code_str, class_name)
         return strat_cls
 
@@ -567,49 +220,14 @@ class StrategySynthesisScheduler:
         simulated_returns: Optional[List[float]] = None,
         window_days: Optional[float] = None,
     ) -> Dict[str, float]:
-        """
-        Tests the strategy in an institutional backtest sandbox.
-        Calculates Annualized Sharpe via `compute_trade_statistics`, Max Drawdown %, Win Rate %, and Trade Count.
-        """
-        from monika.application.backtest.performance_metrics import compute_trade_statistics
-
-        returns = list(simulated_returns) if simulated_returns is not None else []
-        if not returns:
-            return {"sharpe": 0.0, "max_drawdown_pct": 0.0, "win_rate_pct": 0.0, "trades": 0}
-
-        eff_window = window_days
-        if eff_window is None and hasattr(self, "_last_simulation_window_days"):
-            eff_window = self._last_simulation_window_days
-        stats = compute_trade_statistics(returns, window_days=eff_window)
-        if stats["annualized_sharpe"] is not None:
-            sharpe = float(stats["annualized_sharpe"])
-        else:
-            sharpe = round(float(stats["per_trade_sharpe"] * math.sqrt(252.0)), 2)
-
-        # Equity curve & Max Drawdown
-        equity = 1.0
-        peak = 1.0
-        max_dd = 0.0
-        wins = 0
-
-        for r in returns:
-            if r > 0:
-                wins += 1
-            equity *= 1.0 + r
-            if equity > peak:
-                peak = equity
-            dd = ((peak - equity) / peak) * 100.0 if peak > 0 else 0.0
-            if dd > max_dd:
-                max_dd = dd
-
-        win_rate_pct = round((wins / len(returns)) * 100.0, 2)
-
-        return {
-            "sharpe": sharpe,
-            "max_drawdown_pct": round(max_dd, 2),
-            "win_rate_pct": win_rate_pct,
-            "trades": len(returns),
-        }
+        """Tests the strategy in an institutional backtest sandbox."""
+        return _strategy_sandbox.run_backtest_sandbox(
+            self,
+            strategy_cls,
+            symbol,
+            simulated_returns=simulated_returns,
+            window_days=window_days,
+        )
 
     async def run_historical_simulation(
         self,
@@ -618,37 +236,14 @@ class StrategySynthesisScheduler:
         lookback_candles: int = 1500,
         min_candles: int = 60,
     ) -> List[float]:
-        """
-        Simulates candidate EdgeStrategy bar-by-bar across real historical PriceOHLCV candles
-        using IsolatedStrategyBacktestHarness.
-        Enforces zero lookahead: strategy only accesses past candles at each step.
-        Applies asset-specific spread and slippage friction, dynamic ATR stops/targets,
-        and multi-timeframe zero-lookahead caching.
-        Returns list of real trade returns (pnl_pct as decimals).
-        """
-        from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
-        from monika.application.backtest.performance_metrics import window_days_from_trades
-
-        self._last_simulation_window_days = None
-        harness = IsolatedStrategyBacktestHarness(
-            strategy=strategy_cls,
-            symbol=symbol,
-            settings=self.settings,
-            fail_fast_on_error=True,
+        """Simulates candidate EdgeStrategy bar-by-bar across real historical PriceOHLCV candles."""
+        return await _strategy_sandbox.run_historical_simulation(
+            self,
+            strategy_cls,
+            symbol,
+            lookback_candles=lookback_candles,
+            min_candles=min_candles,
         )
-
-        try:
-            async with get_session() as session:
-                metrics = await harness.run_single_window(
-                    session=session,
-                    lookback_candles=lookback_candles,
-                    min_candles=min_candles,
-                )
-                self._last_simulation_window_days = window_days_from_trades(metrics.trades)
-                return [round(t.pnl_pct / 100.0, 5) for t in metrics.trades]
-        except Exception as e:
-            logger.warning(f"[StrategySynthesis] Historical harness simulation error for {symbol}: {e}")
-            return []
 
     def run_walk_forward_validation(
         self,
@@ -657,66 +252,20 @@ class StrategySynthesisScheduler:
         returns: Optional[List[float]] = None,
         split_ratio: float = 0.60,
     ) -> Dict[str, Any]:
-        """
-        Institutional Walk-Forward Validation.
-        Splits returns into In-Sample (IS, 60%) and Out-Of-Sample (OOS, 40%).
-        Evaluates OOS Sharpe and Walk-Forward Efficiency (WFE = OOS Sharpe / IS Sharpe).
-        """
-        if returns is None:
-            return {
-                "passed": False,
-                "is_sharpe": 0.0,
-                "oos_sharpe": 0.0,
-                "wfe": 0.0,
-                "reason": "No returns provided for walk-forward validation",
-            }
-
-        if len(returns) < 4:
-            return {
-                "passed": False,
-                "is_sharpe": 0.0,
-                "oos_sharpe": 0.0,
-                "wfe": 0.0,
-                "reason": f"Sample size too small ({len(returns)} < 4 trades) for walk-forward validation",
-            }
-
-        split_idx = max(2, int(len(returns) * split_ratio))
-        if split_idx >= len(returns):
-            split_idx = len(returns) - 1
-        is_returns = returns[:split_idx]
-        oos_returns = returns[split_idx:]
-
-        is_metrics = self.run_backtest_sandbox(strategy_cls, symbol, simulated_returns=is_returns)
-        oos_metrics = self.run_backtest_sandbox(strategy_cls, symbol, simulated_returns=oos_returns)
-
-        is_sharpe = is_metrics["sharpe"]
-        oos_sharpe = oos_metrics["sharpe"]
-
-        # Institutional Pardo Walk-Forward Efficiency (WFE): Requires positive In-Sample Sharpe > 0.1
-        if is_sharpe <= 0.1:
-            wfe = 0.0
-        else:
-            wfe = round(float(max(0.0, oos_sharpe) / is_sharpe), 2)
-        passed = (oos_sharpe >= self.min_walk_forward_sharpe) and (wfe >= self.min_walk_forward_efficiency)
-
-        return {
-            "passed": passed,
-            "is_sharpe": is_sharpe,
-            "oos_sharpe": oos_sharpe,
-            "wfe": wfe,
-            "is_trades": len(is_returns),
-            "oos_trades": len(oos_returns),
-        }
+        """Institutional Walk-Forward Validation splitting returns into IS (60%) and OOS (40%)."""
+        return _strategy_sandbox.run_walk_forward_validation(
+            self,
+            strategy_cls,
+            symbol,
+            returns=returns,
+            split_ratio=split_ratio,
+        )
 
     async def synthesize_code(self, symbol: str, concept: str) -> Optional[tuple[str, str, str]]:
-        """
-        Synthesizes code for a new EdgeStrategy subclass.
-        Returns (strategy_id, class_name, code_str).
-        """
+        """Synthesizes code for a new EdgeStrategy subclass. Returns (strategy_id, class_name, code_str)."""
         raw_id = f"alpha_{symbol.lower()}_{uuid.uuid4().hex[:6]}"
         class_name = f"SynthesizedStrategy_{raw_id.replace('-', '_')}"
 
-        # 1. Query latest market context (regime, approximate ATR/price level, friction profile)
         market_context_str = ""
         try:
             from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
@@ -734,7 +283,6 @@ class StrategySynthesisScheduler:
         except Exception as mkt_err:
             logger.debug(f"[StrategySynthesis] Market context lookup non-fatal: {mkt_err}")
 
-        # 2. Attempt LLM generation via task role
         code = None
         try:
             from monika.application.bootstrap import resolve_port
@@ -742,66 +290,9 @@ class StrategySynthesisScheduler:
             client = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
                 "strategy_discovery", self.settings
             )
-            prompt = (
-                "You are an elite institutional quantitative trading engineer. Write a Python EdgeStrategy subclass conforming to the following specification.\n\n"
-                "STRICT SKELETON (Class attributes, constructor, and evaluate() must strictly match):\n"
-                f"```python\n"
-                f"from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
-                f"from sqlalchemy.ext.asyncio import AsyncSession\n"
-                f"from typing import Optional, Dict, Any, List\n"
-                f"import math, numpy as np, pandas as pd, datetime, logging, decimal\n\n"
-                f"class {class_name}(EdgeStrategy):\n"
-                f'    strategy_id: str = "{raw_id}"\n'
-                f'    applicable_symbols: set = {{"{symbol}"}}\n'
-                f'    compatible_regimes: set = {{"TREND", "STRONG_TREND", "RANGE", "WEAK_TREND", "VOLATILE_CHOP"}}\n'
-                f"    factor_family: str = \"trend\"  # choose from 'trend', 'momentum', 'reversal', 'breakout', 'volatility'\n\n"
-                f"    def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:\n"
-                f"        super().__init__(settings or {{}}, *args, **kwargs)\n"
-                f"        # Define hyperparameters using self.param('name', default)\n\n"
-                f"    async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any], as_of: Optional[datetime] = None) -> EdgeSignal:\n"
-                f"        try:\n"
-                f"            candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe='H1', limit=100, as_of=as_of, closed_only=True)\n"
-                f"            if not candles or len(candles) < 30:\n"
-                f"                return EdgeSignal(strategy_id=self.strategy_id, symbol=symbol, direction=None, valid=False, confidence=0.0, rationale='Insufficient candle history')\n"
-                f"            # Compute causal indicators (no .bfill(), no center=True) and use self.build_bracket(entry, direction, atr, symbol=symbol)\n"
-                f"            # Return EdgeSignal with directional entry, valid=True, confidence, stop_loss, and take_profit\n"
-                f"            return EdgeSignal(\n"
-                f"                strategy_id=self.strategy_id,\n"
-                f"                symbol=symbol,\n"
-                f'                direction="buy",  # "buy", "sell", or None\n'
-                f"                valid=True,\n"
-                f"                confidence=0.80,\n"
-                f"                stop_loss=1.0500,\n"
-                f"                take_profit=1.0650,\n"
-                f"                factor_family=self.factor_family,\n"
-                f'                rationale="Signal thesis rationale",\n'
-                f'                tags=["trend", "momentum"],\n'
-                f"            )\n"
-                f"        except Exception as e:\n"
-                f'            return EdgeSignal(strategy_id=self.strategy_id, symbol=symbol, direction=None, valid=False, confidence=0.0, rationale=f"Calculation error: {{e}}", tags=["error"])\n'
-                f"```\n\n"
-                f"STRICT SECURITY & QUANT RULES:\n"
-                f"- ONLY use the allowed imports shown in the skeleton above.\n"
-                f"- DO NOT import any other modules (do NOT import app, core, os, sys, subprocess, requests, edge_engine, trading_system).\n"
-                f"- DO NOT use dynamic getattr(), setattr(), delattr(), eval(), or exec(). Access attributes directly with dot notation (e.g. candle.close) or dict .get().\n"
-                f"- CANDLE ACCESS: get_historical_candles() returns a list of dictionaries (CandleDict). Directly use pd.DataFrame(candles) or candle['close']. NEVER use dunder attributes like .__dict__ or .__class__.\n"
-                f"- PANDAS COMPATIBILITY: NEVER use .fillna(method='ffill') or .fillna(method='bfill') as the 'method' parameter is removed in pandas 2.1+. Always use .ffill() and .bfill() directly.\n"
-                f"- NUMERICAL STABILITY: Always sanitize NaNs/Infs using scalar targets e.g. .replace([np.inf, -np.inf], np.nan).ffill().bfill().fillna(0.0) or min_periods=1 in rolling. NEVER pass a Series, DataFrame, or method call as the replacement value to .replace([np.inf, -np.inf], ...).\n"
-                "- MANDATORY METHOD: You MUST implement 'async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:' directly inside the target strategy class. The method name MUST BE EXACTLY 'evaluate'. Never omit, misname, or place it outside the class.\n"
-                f"- RISK CONTROL: When emitting a trade signal, calculate dynamic ATR-based or structural stop_loss and take_profit (e.g. 1.2-1.5x ATR for SL, 2.4-3.5x ATR for TP). Never leave them unspecified.\n"
-                f"- ERROR RESILIENCE: Wrap indicator calculations inside evaluate() in try-except blocks and return EdgeSignal(..., valid=False, rationale=f'Calculation error: {{e}}', tags=['error']) if an unexpected exception occurs.\n"
-                f"- VARIABLE COMPLETENESS: Every indicator or price variable used in conditions MUST be explicitly defined and assigned locally before being referenced.\n"
-                f"- TOKEN COMPLETION: Ensure the full class definition and evaluate() method are completely closed and return an EdgeSignal. Never truncate the response.\n"
-                f"- Return pure python code inside ```python ``` blocks only, no extra commentary.\n\n"
-                f"[SYNTHESIS TARGET SPECIFICATION & DYNAMIC METADATA]:\n"
-                f"Target Trading Symbol: {symbol}\n"
-                f"Class Name: {class_name}\n"
-                f'strategy_id: "{raw_id}"\n'
-                f'applicable_symbols: {{"{symbol}"}}\n'
-                f"Trading Concept: {concept}\n"
-                f"{market_context_str}"
+            current_prompt = _strategy_code_sanitizer.build_synthesis_prompt(
+                symbol, class_name, raw_id, concept, market_context_str
             )
-            current_prompt = prompt
             for attempt in range(2):
                 response = None
                 create_msg = getattr(client, "create_message", None)
@@ -813,8 +304,7 @@ class StrategySynthesisScheduler:
                         user_message=current_prompt,
                     )
                 elif callable(create_msg):
-                    msg_call = cast(Callable[..., Any], create_msg)
-                    res = msg_call(messages=[{"role": "user", "content": current_prompt}])
+                    res = create_msg(messages=[{"role": "user", "content": current_prompt}])
                     response = await res if inspect.isawaitable(res) else res
 
                 if not response:
@@ -857,7 +347,6 @@ class StrategySynthesisScheduler:
                 try:
                     test_inst = strat_cls(self.settings)
                     if test_inst is not None:
-                        # Pre-validate evaluate() on canary slice session to catch runtime calculation errors early
                         mock_candles = _research_store().build_canary_candles(symbol, timeframe="H1", count=120)
                         canary_session: Any = HistoricalSliceSession(mock_candles)
                         canary_sig = await asyncio.wait_for(
@@ -884,11 +373,10 @@ class StrategySynthesisScheduler:
         except Exception as e:
             logger.debug(f"[StrategySynthesis] LLM synthesis non-fatal fallback: {e}")
 
-        # 2. No fallback stub generation â€” never generate uncalculated fake alpha
         if not code:
             logger.info(
                 f"[StrategySynthesis] LLM did not generate viable strategy code for {symbol} ({concept}). "
-                f"Skipping candidate â€” no fallback stub generated."
+                f"Skipping candidate — no fallback stub generated."
             )
             return None
 
@@ -930,71 +418,9 @@ class StrategySynthesisScheduler:
             )
             return None
 
-        # Canary instantiation and evaluation test before backtesting or registering
-        try:
-            test_instance = strat_cls(self.settings)
-            assert test_instance is not None
-            # Execute canary evaluate on dummy slice session to ensure runtime stability
-            mock_candles = _research_store().build_canary_candles(symbol, timeframe="H1", count=120)
-            canary_session: Any = HistoricalSliceSession(mock_candles)
-            try:
-                canary_sig = await asyncio.wait_for(
-                    test_instance.evaluate(canary_session, symbol, self.settings),
-                    timeout=5.0,
-                )
-            except asyncio.TimeoutError:
-                logger.warning(f"[StrategySynthesis] Canary evaluation timed out (> 5.0s) for {class_name}")
-                self.hypothesis_registry.update_status(
-                    hyp.hypothesis_id,
-                    HypothesisStatus.REJECTED,
-                    invalidation_notes=f"Canary evaluation timed out (> 5.0s)",
-                )
-                return None
-            if canary_sig is not None:
-                if not isinstance(canary_sig, EdgeSignal):
-                    logger.warning(
-                        f"[StrategySynthesis] Canary evaluation returned non-EdgeSignal for {class_name}: {type(canary_sig)}"
-                    )
-                    self.hypothesis_registry.update_status(
-                        hyp.hypothesis_id,
-                        HypothesisStatus.REJECTED,
-                        invalidation_notes=f"Canary evaluation returned non-EdgeSignal: {type(canary_sig)}",
-                    )
-                    return None
-                if "error" in getattr(canary_sig, "tags", []) or "evaluation_error" in getattr(canary_sig, "tags", []):
-                    logger.warning(
-                        f"[StrategySynthesis] Canary evaluation produced error signal for {class_name}: {canary_sig.rationale}"
-                    )
-                    self.hypothesis_registry.update_status(
-                        hyp.hypothesis_id,
-                        HypothesisStatus.REJECTED,
-                        invalidation_notes=f"Canary evaluation produced error signal: {canary_sig.rationale}",
-                    )
-                    return None
-                if getattr(canary_sig, "valid", False) and getattr(canary_sig, "direction", None) not in (
-                    "buy",
-                    "sell",
-                ):
-                    logger.warning(
-                        f"[StrategySynthesis] Canary evaluation valid=True without directional bias ('buy'/'sell') for {class_name}"
-                    )
-                    self.hypothesis_registry.update_status(
-                        hyp.hypothesis_id,
-                        HypothesisStatus.REJECTED,
-                        invalidation_notes="Canary evaluation valid=True without directional bias ('buy'/'sell')",
-                    )
-                    return None
-        except Exception as canary_err:
-            logger.warning(f"[StrategySynthesis] Canary check failed for {class_name}: {canary_err}")
-            self.hypothesis_registry.update_status(
-                hyp.hypothesis_id,
-                HypothesisStatus.REJECTED,
-                invalidation_notes=f"Canary check failed: {canary_err}",
-            )
+        if not await _strategy_sandbox.verify_candidate_canary(self, strat_cls, class_name, symbol, hyp.hypothesis_id):
             return None
 
-        # Obtain trade returns: from simulated_returns if provided (unit tests),
-        # otherwise from real institutional historical simulation across PriceOHLCV candles.
         if simulated_returns is not None:
             self._last_simulation_window_days = None
             returns = list(simulated_returns)
@@ -1033,89 +459,16 @@ class StrategySynthesisScheduler:
             )
             return None
 
-        # Walk-Forward Gating before activation
         if self.walk_forward_enabled:
-            if simulated_returns is not None:
-                wf_res = self.run_walk_forward_validation(strat_cls, symbol, returns=returns)
-            else:
-                from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
-
-                harness = IsolatedStrategyBacktestHarness(
-                    strategy=strat_cls,
-                    symbol=symbol,
-                    settings=self.settings,
-                    fail_fast_on_error=True,
-                )
-                try:
-                    async with get_session() as session:
-                        wf_res = await harness.run_walk_forward(
-                            session=session,
-                            n_folds=4,
-                            is_ratio=0.65,
-                            total_candles=1500,
-                            min_candles=60,
-                            trial_counter=10,
-                        )
-                except Exception as wf_err:
-                    logger.warning(f"[StrategySynthesis] Walk-Forward validation failed for {strategy_id}: {wf_err}")
-                    wf_res = {"passed": False, "reason": str(wf_err)}
-
-            if not wf_res.get("passed", False):
-                reason = (
-                    f"Rejected by Walk-Forward Gating: "
-                    f"OOS Sharpe={wf_res.get('oos_sharpe', wf_res.get('aggregate_oos_sharpe', 0.0)):.2f}, "
-                    f"WFE={wf_res.get('wfe', wf_res.get('overall_wfe', 0.0)):.2f}"
-                )
-                logger.info(f"[StrategySynthesis] Candidate '{strategy_id}' {reason}")
-                metrics_summary = {k: v for k, v in wf_res.items() if k != "all_oos_trades"}
-                self.hypothesis_registry.update_status(
-                    hyp.hypothesis_id,
-                    HypothesisStatus.REJECTED,
-                    invalidation_notes=reason,
-                    metrics=metrics_summary,
-                )
+            if not await _strategy_sandbox.run_walk_forward_gate(
+                self, strat_cls, strategy_id, symbol, returns, simulated_returns, hyp.hypothesis_id
+            ):
                 return None
-            logger.info(
-                f"[StrategySynthesis] Candidate '{strategy_id}' passed Walk-Forward Gating: "
-                f"OOS Sharpe={wf_res.get('oos_sharpe', wf_res.get('aggregate_oos_sharpe', 0.0)):.2f}, "
-                f"WFE={wf_res.get('wfe', wf_res.get('overall_wfe', 0.0)):.2f}"
-            )
 
-        # Lint and format BEFORE transitioning INCUBATING or writing to disk
         file_path = self.SYNTHESIZED_DIR / f"{strategy_id}.py"
-        try:
-            formatted_code = code_str
-            try:
-                import subprocess
-                import sys
-
-                res = await asyncio.to_thread(
-                    subprocess.run,
-                    [sys.executable, "-m", "ruff", "format", "-"],
-                    input=code_str,
-                    text=True,
-                    capture_output=True,
-                    timeout=5,
-                )
-                if res.returncode == 0 and res.stdout:
-                    formatted_code = res.stdout
-            except Exception as fe:
-                logger.debug(f"[StrategySynthesis] Ruff formatting skipped for {strategy_id}: {fe}")
-
-            lint_ok, lint_err = await asyncio.to_thread(self._lint_check_code, formatted_code)
-            if not lint_ok:
-                logger.error(f"[StrategySynthesis] Pre-write lint verification failed for {strategy_id}: {lint_err}")
-                return None
-
-            from monika.core.paths import atomic_write_text
-
-            self.SYNTHESIZED_DIR.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(file_path, formatted_code, encoding="utf-8")
-        except Exception as e:
-            logger.warning(f"[StrategySynthesis] Failed writing code to disk: {e}")
+        if not await _strategy_code_sanitizer.format_and_write_strategy_code(self, strategy_id, code_str, file_path):
             return None
 
-        # Transition hypothesis status to INCUBATING and register DecayMonitor BEFORE StrategyRegistry
         self.hypothesis_registry.update_status(
             hyp.hypothesis_id,
             HypothesisStatus.INCUBATING,
@@ -1137,7 +490,6 @@ class StrategySynthesisScheduler:
         except Exception as dm_err:
             logger.warning(f"[StrategySynthesis] DecayMonitor pre-registration note for {strategy_id}: {dm_err}")
 
-        # Register in StrategyRegistry
         try:
             StrategyRegistry.register(strat_cls, overwrite=True)
             logger.info(f"[StrategySynthesis] Promoted and registered strategy: {strategy_id}")
@@ -1165,67 +517,13 @@ class StrategySynthesisScheduler:
         if len(self.candidates) > 100:
             self.candidates = self.candidates[-50:]
 
-        # Dual-persist into DB SystemConfig and ActivityLog
         await self._persist_candidate(candidate)
 
         return candidate
 
     async def _persist_candidate(self, candidate: SynthesizedStrategyCandidate) -> None:
         """Persists synthesized candidate into DB SystemConfig and ActivityLog."""
-        try:
-            store = _research_store()
-            async with get_session() as session:
-                config_key = f"synthesized_strategy_{candidate.strategy_id}"
-                config_val = json.dumps(candidate.to_dict())
-                await store.upsert_system_config(key=config_key, value=config_val, tx=session)
-
-                # Register into StrategyDecayMonitor as incubating
-                try:
-                    from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
-
-                    decay_mon = get_strategy_decay_monitor()
-                    decay_mon.register_incubating_strategy(candidate.strategy_id)
-                    await decay_mon.save_to_db(session)
-                    logger.info(
-                        f"[StrategySynthesis] Registered '{candidate.strategy_id}' as incubating "
-                        f"(requires {decay_mon.MIN_INCUBATION_TRADES} paper trades before live execution)."
-                    )
-                except Exception as d_err:
-                    logger.debug(
-                        f"[StrategySynthesis] Failed to register incubating strategy in decay monitor: {d_err}"
-                    )
-
-                await store.add_activity_log(
-                    category="strategy",
-                    description=(
-                        f"Autonomous Strategy Synthesized & Deployed [INCUBATING]: {candidate.strategy_id} "
-                        f"Sharpe={candidate.sharpe_ratio:.2f}, MaxDD={candidate.max_drawdown_pct:.1f}%, "
-                        f"WR={candidate.win_rate_pct:.1f}%"
-                    ),
-                    actor="strategy_synthesis_scheduler",
-                    related_id=None,
-                    tx=session,
-                )
-                await store.commit_tx(session)
-                logger.info(f"[StrategySynthesis] Persisted strategy {candidate.strategy_id} to DB.")
-
-            # Notify operator if notifier is available
-            if self.notifier and hasattr(self.notifier, "send_info"):
-                from monika.application.analysis.strategies.decay_monitor import StrategyDecayMonitor
-
-                incubation_trades = getattr(StrategyDecayMonitor, "MIN_INCUBATION_TRADES", 15)
-                await self.notifier.send_info(
-                    f"[CATATAN] <b>Autonomous Strategy Synthesized & Deployed!</b>\n"
-                    f"<b>ID:</b> <code>{candidate.strategy_id}</code>\n"
-                    f"<b>Status:</b>  <b>INCUBATING (PAPER TRADING)</b>\n"
-                    f"<b>Symbol:</b> {candidate.symbol}\n"
-                    f"<b>Sharpe:</b> <code>{candidate.sharpe_ratio:.2f}</code> (Target &gt;= {self.min_sharpe})\n"
-                    f"<b>Max Drawdown:</b> <code>{candidate.max_drawdown_pct:.1f}%</code> (Limit &lt;= {self.max_drawdown_pct}%)\n"
-                    f"<b>Win Rate:</b> <code>{candidate.win_rate_pct:.1f}%</code> ({candidate.total_trades} trades)\n"
-                    f"Registered into StrategyRegistry for paper incubation (min {incubation_trades} paper trades before live execution)."
-                )
-        except Exception as e:
-            logger.warning(f"[StrategySynthesis] Failed persisting candidate {candidate.strategy_id}: {e}")
+        await _strategy_sandbox.persist_candidate(self, candidate)
 
     async def run_synthesis_cycle(self) -> List[SynthesizedStrategyCandidate]:
         """Runs one synthesis cycle across target symbols."""
@@ -1248,7 +546,6 @@ class StrategySynthesisScheduler:
         for sym in self.target_symbols:
             for concept in concepts:
                 try:
-                    # Deduplication & rejection check in hypothesis registry
                     is_dup, dup_reason = self.hypothesis_registry.is_duplicate_or_rejected(concept)
                     if is_dup:
                         logger.info(f"[StrategySynthesis] Concept skipped for {sym} (duplicate/rejected): {dup_reason}")

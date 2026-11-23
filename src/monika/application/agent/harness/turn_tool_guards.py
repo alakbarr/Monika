@@ -1,0 +1,518 @@
+# ==============================================================================
+# File: application/agent/harness/turn_tool_guards.py
+# ==============================================================================
+
+"""Safety invariants, observation/reconciliation locks, and submission guards for TurnToolPipeline."""
+
+from __future__ import annotations
+
+import collections
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
+from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
+
+logger = logging.getLogger("TradingAgent.AgentHarness.TurnToolPipeline")
+
+REALTIME_FINANCIAL_TOOLS = frozenset(
+    {
+        "get_market_quote",
+        "get_open_positions",
+        "get_account_info",
+        "get_ticks",
+        "get_rate",
+        "get_tick",
+    }
+)
+
+GENERAL_PRUNE_TOOLS = frozenset(
+    {
+        "run_command",
+        "run_terminal_command",
+        "execute_code",
+        "bash",
+        "terminal",
+        "read_file",
+        "search_files",
+        "grep",
+        "git_status",
+        "git_diff",
+        "git_log",
+        "web_search",
+        "scrape_url",
+        "read_url",
+        "file_tools",
+        "git_tools",
+        "list_dir",
+        "find_by_name",
+        "grep_search",
+        "view_file_outline",
+        "view_code_item",
+        "read_terminal",
+        "fetch_web_page",
+        "browser_get_text",
+        "mcp_call",
+    }
+)
+
+UNTRUSTED_EXTERNAL_TOOLS = frozenset(
+    {
+        "get_news_items",
+        "get_news_digest",
+        "get_retail_sentiment",
+        "get_social_sentiment",
+        "web_search",
+        "get_cot_report",
+        "scrape_url",
+        "get_forex_sentiment",
+        "get_fxssi_sentiment",
+        "get_structured_sentiment",
+        "read_url",
+        "fetch_web_page",
+        "browser_get_text",
+        "browser_get_markdown",
+        "browser_extract_content",
+        "get_economic_calendar",
+        "mcp_call",
+    }
+)
+
+MUTATION_FILE_TOOLS = frozenset(
+    {
+        "patch_source_file",
+        "write_source_file",
+        "edit_file",
+        "apply_file_patch",
+        "create_file",
+        "write_file",
+        "patch",
+    }
+)
+
+
+@dataclass
+class ToolExecutionTracking:
+    """Mutable tracking state for tool executions across turn iterations."""
+
+    tool_calls_made: int
+    consecutive_tool_sig: Optional[str]
+    repeated_tool_count: int
+    total_sig_counts: Dict[str, int]
+    sliding_window_sigs: collections.deque[str]
+    called_tools: Set[str]
+    persisted_mandatory_tools: Set[str]
+    unpersisted_validation_failures: Set[str]
+    direct_calls: List[str] = field(default_factory=list)
+
+
+@dataclass
+class ToolPipelineResult:
+    """Outcome of executing a batch of tool use blocks."""
+
+    tool_results: List[dict]
+    tool_calls_made: int
+    consecutive_tool_sig: Optional[str]
+    repeated_tool_count: int
+
+
+def _extract_mutation_target_paths(
+    tool_name: str, tool_args: Dict[str, Any]
+) -> Tuple[List[str], Optional[Dict[str, Any]]]:
+    """Parse target file paths for mutation tools; returns `(paths, blocked_error_dict)`."""
+    if tool_name == "apply_file_patch":
+        patch_text = str(tool_args.get("patch_text") or "")
+        if not patch_text.strip():
+            return [], {
+                "error": "Tool 'apply_file_patch' requires a non-empty 'patch_text' parameter.",
+                "code": "FS_INVALID_PATCH",
+                "status": "blocked",
+            }
+        from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+        try:
+            parsed_ops = V4APatchParser.parse(patch_text)
+            target_paths = [op.path for op in parsed_ops if op.path]
+            if not target_paths:
+                return [], {
+                    "error": "No valid target file paths found in patch_text.",
+                    "code": "FS_INVALID_PATCH",
+                    "status": "blocked",
+                }
+            return target_paths, None
+        except Exception as parse_err:
+            return [], {
+                "error": f"Invalid patch format: {parse_err}",
+                "code": "FS_INVALID_PATCH",
+                "status": "blocked",
+            }
+
+    raw_target = (
+        tool_args.get("filepath") or tool_args.get("path") or tool_args.get("filename") or tool_args.get("file")
+    )
+    if not raw_target or not str(raw_target).strip():
+        return [], {
+            "error": f"Mechanical Invariant Rejection: Tool '{tool_name}' requires a valid target file path parameter.",
+            "code": "FS_INVALID_PATH",
+            "status": "blocked",
+        }
+    return [str(raw_target).strip()], None
+
+
+def check_observed_state_write(
+    obs_gate: Any,
+    tool_name: str,
+    tool_args: Dict[str, Any],
+    stage_name: str = "general",
+    session_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Verify via ObservedStateGate that any existing file being mutated was previously read in full."""
+    if tool_name not in MUTATION_FILE_TOOLS:
+        return None
+    target_paths, parse_block = _extract_mutation_target_paths(tool_name, tool_args)
+    if parse_block is not None:
+        return parse_block
+    if obs_gate and hasattr(obs_gate, "check_write_allowed"):
+        for tp in target_paths:
+            allowed, err_code, err_msg = obs_gate.check_write_allowed(tp, session_id=session_id)
+            if not allowed and err_code == "FS_UNREAD" and session_id:
+                allowed_def, err_code_def, err_msg_def = obs_gate.check_write_allowed(tp, session_id=None)
+                if allowed_def or (err_code_def and err_code_def != "FS_UNREAD"):
+                    allowed, err_code, err_msg = allowed_def, err_code_def, err_msg_def
+            if not allowed:
+                logger.warning(f"[{stage_name}][AgentHarness] Blocked mutation on '{tp}': {err_code} - {err_msg}")
+                return {
+                    "error": f"Mechanical Invariant Rejection: {err_msg}",
+                    "code": err_code or "FS_UNREAD",
+                    "status": "blocked",
+                    "recovery_hint": f"You must call 'read_file' on '{tp}' first before attempting modifications.",
+                }
+    return None
+
+
+def record_observed_state_side_effect(
+    obs_gate: Any,
+    tool_name: str,
+    tool_args: Dict[str, Any],
+    res_obj: Any,
+    is_tool_err: bool,
+    session_id: Optional[str] = None,
+) -> List[str]:
+    """Record file writes and reads in ObservedStateGate; returns successfully mutated file paths."""
+    mutated: List[str] = []
+    if tool_name in MUTATION_FILE_TOOLS and not is_tool_err:
+        target_paths, _ = _extract_mutation_target_paths(tool_name, tool_args)
+        for tf in target_paths:
+            mutated.append(str(tf))
+            if obs_gate and hasattr(obs_gate, "record_write"):
+                obs_gate.record_write(str(tf), session_id=session_id)
+        return mutated
+
+    is_read_file_tool = (
+        tool_name in ("read_file", "view_file", "inspect_file", "spill_reader", "read_spill")
+        or tool_name.lower().startswith(("read_", "view_", "inspect_"))
+        or (
+            tool_name == "file_tools"
+            and str((tool_args or {}).get("action") or "").lower() in ("read", "view", "inspect")
+        )
+    )
+    if is_read_file_tool and not is_tool_err and obs_gate and hasattr(obs_gate, "record_read"):
+        target_file = (
+            tool_args.get("filepath") or tool_args.get("path") or tool_args.get("filename") or tool_args.get("file")
+        )
+        if target_file:
+            is_trunc = False
+            if isinstance(res_obj, dict):
+                is_trunc = bool(res_obj.get("truncated") or res_obj.get("is_truncated"))
+            obs_gate.record_read(str(target_file), truncated=is_trunc, session_id=session_id)
+    return mutated
+
+
+def check_broker_reconciliation_lock(
+    journal: Any,
+    tool_name: str,
+    session_id: str,
+    stage_name: str = "general",
+) -> Optional[Dict[str, Any]]:
+    """Fail-closed block when a financial mutation is attempted while broker reconciliation is pending."""
+    from monika.application.agent.harness.turn_journal import FINANCIAL_MUTATION_TOOLS
+
+    if tool_name in FINANCIAL_MUTATION_TOOLS and journal and journal.is_broker_reconciliation_required(session_id):
+        logger.critical(
+            f"[{stage_name}][AgentHarness] FAIL-CLOSED: Tool '{tool_name}' blocked by active broker reconciliation lock."
+        )
+        return {
+            "error": (
+                "Mechanical Invariant Rejection: Financial mutation blocked because a previous session terminated "
+                "unexpectedly with unconfirmed financial action. Reconcile broker state before retrying."
+            ),
+            "code": "BROKER_RECONCILIATION_REQUIRED",
+            "status": "blocked",
+        }
+    return None
+
+
+async def emit_pre_tool_call_hook(
+    tool_name: str,
+    tool_args: Dict[str, Any],
+    stage_name: str = "general",
+    *,
+    plugin_mgr_fn: Callable[[], Any] = get_plugin_manager,
+) -> Optional[Dict[str, Any]]:
+    """Emit PluginHook.PRE_TOOL_CALL and return a fail-closed blocked dict if any plugin aborts."""
+    hook_results = await plugin_mgr_fn().emit(
+        PluginHook.PRE_TOOL_CALL, tool_name=tool_name, args=tool_args, stage_name=stage_name
+    )
+    abort_reason = None
+    for hr in hook_results or []:
+        if isinstance(hr, dict) and hr.get("abort") is True:
+            abort_reason = str(hr.get("reason") or "Blocked by pre_tool_call hook")
+            break
+        if hr is False:
+            abort_reason = "Blocked by pre_tool_call hook"
+            break
+    if abort_reason is not None:
+        logger.warning(f"[{stage_name}][AgentHarness] PRE_TOOL_CALL aborted '{tool_name}': {abort_reason}")
+        return {
+            "error": abort_reason,
+            "status": "blocked",
+            "code": "PRE_TOOL_CALL_ABORT",
+            "tool": tool_name,
+        }
+    return None
+
+
+def evaluate_guardrail_verdict(
+    harness: Any,
+    c_name: str,
+    c_input: Dict[str, Any],
+    c_id: str,
+    stage_name: str,
+    turns: int,
+    mandatory_stage_tool: Optional[str],
+    tracking: ToolExecutionTracking,
+    direct_calls: List[str],
+    prefetch_satisfied_tools: Optional[Set[str]],
+    kwargs: Dict[str, Any],
+) -> Optional[dict]:
+    """Validate call against GuardrailController; returns error tool_result dict or None."""
+    guard_ctx = dict(kwargs)
+    if prefetch_satisfied_tools:
+        guard_ctx["prefetch_satisfied_tools"] = prefetch_satisfied_tools
+    guard_verdict = harness.guardrail_controller.validate_tool_call(c_name, c_input, context=guard_ctx)
+    if guard_verdict.allowed:
+        return None
+    logger.warning(
+        f"[{stage_name}][AgentHarness] Guardrail blocked '{c_name}' ({guard_verdict.guard_name}): {guard_verdict.reason}"
+    )
+    tracking.tool_calls_made += 1
+    direct_calls.append(c_name)
+    if guard_verdict.action in ("reject", "nudge"):
+        is_mandatory = bool(mandatory_stage_tool and c_name == mandatory_stage_tool) or (
+            not mandatory_stage_tool and c_name in ("submit_fundamental_brief", "submit_asset_analysis")
+        )
+        if not is_mandatory:
+            harness.guardrail_controller.record_denial()
+    status_val = (
+        "already_executed"
+        if guard_verdict.guard_name == "AntiOscillationGuard"
+        else f"guardrail_{guard_verdict.action}"
+    )
+    guard_payload: Dict[str, Any] = {
+        "status": status_val,
+        "guard": guard_verdict.guard_name,
+        "notice" if guard_verdict.action == "suppress" else "error": guard_verdict.reason,
+        "suggested_fix": guard_verdict.suggested_fix,
+    }
+    if guard_verdict.action in ("reject", "nudge"):
+        guard_diag = TurnFailureDiagnosticBuilder.from_guardrail_verdict(
+            turn_number=turns,
+            tool_name=c_name,
+            guard_name=guard_verdict.guard_name,
+            reason=guard_verdict.reason,
+            suggested_fix=guard_verdict.suggested_fix,
+        )
+        guard_payload["diagnostic_directive"] = guard_diag.format_directive()
+        guard_payload["_turn_failure_diagnostic"] = guard_diag.to_dict()
+    return {
+        "type": "tool_result",
+        "tool_use_id": c_id,
+        "name": c_name,
+        "content": json.dumps(guard_payload),
+        "is_error": guard_verdict.action in ("reject", "nudge"),
+    }
+
+
+def check_submission_safety_gates(
+    harness: Any,
+    c_name: str,
+    c_input: Dict[str, Any],
+    c_id: str,
+    stage_name: str,
+    stage_symbol: Optional[str],
+    turns: int,
+    tracking: ToolExecutionTracking,
+    prefetch_satisfied_tools: Optional[Set[str]],
+) -> Optional[dict]:
+    """Enforce Turn-1 technical inspection and verification ledger checks on submit_asset_analysis."""
+    if c_name != "submit_asset_analysis":
+        return None
+    target_sym = c_input.get("symbol") or stage_symbol
+    decision = str(c_input.get("decision") or "").upper()
+
+    if turns == 1 and decision in ("WAIT", "HOLD", "NEUTRAL", "PASS", "NO_TRADE"):
+        blocked = _check_turn1_anti_laziness(c_input, c_id, stage_name, tracking, prefetch_satisfied_tools)
+        if blocked is not None:
+            return blocked
+
+    if decision not in ("BUY", "SELL", "LONG", "SHORT"):
+        return None
+
+    if not harness.verification_ledger.has_passed_evidence(target_sym):
+        logger.warning(
+            f"[{stage_name}][AgentHarness] submit_asset_analysis ({decision} {target_sym}) "
+            f"BLOCKED: No passing verification evidence in ledger and no stop_loss provided."
+        )
+        tracking.unpersisted_validation_failures.add(c_name)
+        tracking.persisted_mandatory_tools.discard(c_name)
+        tracking.tool_calls_made += 1
+        return {
+            "type": "tool_result",
+            "tool_use_id": c_id,
+            "content": json.dumps(
+                {
+                    "status": "blocked_by_stop_gate",
+                    "error": (
+                        f"Trade proposal ({decision} {target_sym}) blocked by TradeStopGate: "
+                        f"No passing calculate_position_size or validate_risk_limits evidence recorded in ledger. "
+                        f"You MUST call calculate_position_size with exact stop_loss and take_profit parameters first."
+                    ),
+                }
+            ),
+            "is_error": True,
+        }
+
+    prop_sl = prop_entry = prop_tp = prop_lot = None
+    try:
+        if "stop_loss" in c_input:
+            prop_sl = float(c_input["stop_loss"])
+        if "take_profit" in c_input:
+            prop_tp = float(c_input["take_profit"])
+        raw_entry = c_input.get("entry") if c_input.get("entry") is not None else c_input.get("entry_price")
+        if raw_entry is not None:
+            prop_entry = float(raw_entry)
+        entry_cond = c_input.get("entry_condition")
+        if prop_entry is None and isinstance(entry_cond, dict) and entry_cond.get("price") is not None:
+            prop_entry = float(entry_cond["price"])
+        raw_lot = c_input.get("lot_size") or c_input.get("lots") or c_input.get("volume")
+        if raw_lot is not None:
+            prop_lot = float(raw_lot)
+    except ValueError, TypeError:
+        logging.getLogger("monika.suppressed").debug("suppressed")
+
+    is_intact, integrity_err = harness.verification_ledger.verify_proposal_integrity(
+        target_sym, entry_price=prop_entry, stop_loss=prop_sl, take_profit=prop_tp, lot_size=prop_lot
+    )
+    if not is_intact:
+        if target_sym:
+            logger.warning(
+                f"[{stage_name}][AgentHarness] Proposal for {target_sym} submitted without verified calculate_position_size evidence in ledger."
+            )
+        logger.warning(
+            f"[{stage_name}][AgentHarness] submit_asset_analysis ({decision} {target_sym}) "
+            f"BLOCKED: Parameter integrity check failed: {integrity_err}"
+        )
+        tracking.unpersisted_validation_failures.add(c_name)
+        tracking.persisted_mandatory_tools.discard(c_name)
+        tracking.tool_calls_made += 1
+        return {
+            "type": "tool_result",
+            "tool_use_id": c_id,
+            "name": c_name,
+            "content": json.dumps(
+                {"status": "blocked_by_parameter_integrity", "error": f"Trade proposal blocked: {integrity_err}"}
+            ),
+            "is_error": True,
+        }
+    return None
+
+
+def _check_turn1_anti_laziness(
+    c_input: Dict[str, Any],
+    c_id: str,
+    stage_name: str,
+    tracking: ToolExecutionTracking,
+    prefetch_satisfied_tools: Optional[Set[str]],
+) -> Optional[dict]:
+    inspection_tools = {
+        "get_smc_zones",
+        "get_structure_breaks",
+        "get_price_history",
+        "get_indicator_snapshot",
+        "get_mt5_bars",
+        "get_atr",
+        "get_swing_points",
+        "get_market_context",
+        "get_price_data",
+        "get_technical_analysis",
+    }
+
+    def _normalize_inspection_name(t_name: str) -> str:
+        name = re.sub(r"_(?:M15|M30|H1|H4|D1|W1|MN|recent)$", "", str(t_name))
+        prefix_map = (
+            ("price_history", "get_price_history"),
+            ("smc_zones", "get_smc_zones"),
+            ("structure_breaks", "get_structure_breaks"),
+            ("indicator_snapshot", "get_indicator_snapshot"),
+            ("technical_indicators", "get_indicator_snapshot"),
+            ("swing_points", "get_swing_points"),
+            ("atr", "get_atr"),
+            ("mt5_bars", "get_mt5_bars"),
+            ("multi_timeframe_candles", "get_mt5_bars"),
+        )
+        for prefix, mapped in prefix_map:
+            if name.startswith(prefix):
+                return mapped
+        return f"get_{name}" if not name.startswith("get_") and f"get_{name}" in inspection_tools else name
+
+    raw_inspected = set(tracking.called_tools) | set(prefetch_satisfied_tools or [])
+    all_inspected_tools = {_normalize_inspection_name(t) for t in raw_inspected} | raw_inspected
+    rationale_l = str(
+        c_input.get("rationale") or c_input.get("reason") or c_input.get("reasoning") or c_input.get("analysis") or ""
+    ).lower()
+    has_ssvp_wait_rationale = any(
+        m in rationale_l
+        for m in (
+            "contradiction unresolved",
+            "ssvp",
+            "high cds",
+            "context merge",
+            "unresolvable",
+            "risk of hallucination",
+            "macro conflict",
+            "regime conflict",
+        )
+    )
+    if not any(t in all_inspected_tools for t in inspection_tools) and not has_ssvp_wait_rationale:
+        logger.warning(
+            f"[{stage_name}][AgentHarness] Anti-laziness: blocked premature WAIT on turn 1 without technical inspection."
+        )
+        tracking.tool_calls_made += 1
+        return {
+            "type": "tool_result",
+            "tool_use_id": c_id,
+            "content": json.dumps(
+                {
+                    "status": "anti_laziness_nudge",
+                    "error": (
+                        "Cannot conclude WAIT on turn 1 without inspecting technical structure or price action. "
+                        "You must call get_smc_zones, get_structure_breaks, or get_price_history first."
+                    ),
+                }
+            ),
+            "is_error": True,
+        }
+    return None
