@@ -284,11 +284,11 @@ async def test_order_executor_lifecycle_reconciliation_risk_eval_trade_confirm_f
     import monika.application.execution.service.risk_evaluator as re_mod
     from monika.domain.ports import UnitOfWorkPort
     from monika.domain.risk.approval_hub import ApprovalHub
-    from monika.infrastructure.database.db import get_session as db_get_session
 
-    # 1. Canonical get_session & transactional_advisory_lock imported directly
+    # 1. Execution service modules expose port-backed callable get_session without direct infra import
     for mod in (oe_mod, em_mod, ps_mod, re_mod):
-        assert mod.get_session is db_get_session
+        assert callable(mod.get_session)
+        assert mod.get_session.__module__ == mod.__name__
 
     # AnalysisPrunerState
     assert isinstance(AnalysisPrunerState.get_last_cleanup_time(), float)
