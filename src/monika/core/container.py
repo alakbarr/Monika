@@ -11,16 +11,56 @@ Provides centralized registry for core system services and lifecycle resources.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, Optional, TypeVar
-
 import threading
+from typing import Any, Callable, ClassVar, Dict, Optional, TypeVar
 
 logger = logging.getLogger("TradingAgent.Container")
 T = TypeVar("T")
 
 
+class ContainerSingletonMeta(type):
+    """Metaclass delegating `_instance` class access cleanly to the active ServiceContainer."""
+
+    _singleton_key: str = ""
+    _singleton_catalog: bool = False
+
+    def _resolve_singleton_key(cls) -> str:
+        explicit = cls.__dict__.get("_singleton_key")
+        if isinstance(explicit, str) and explicit:
+            return explicit
+        return f"singleton:{cls.__module__}.{cls.__qualname__}"
+
+    @property
+    def _instance(cls) -> Any:
+        key = cls._resolve_singleton_key()
+        if bool(cls.__dict__.get("_singleton_catalog", False)):
+            return ServiceContainer.get_catalog_singleton(key)
+        return get_container().get(key)
+
+    @_instance.setter
+    def _instance(cls, value: Any) -> None:
+        key = cls._resolve_singleton_key()
+        is_cat = bool(cls.__dict__.get("_singleton_catalog", False))
+        if value is None:
+            clear_container_singleton(key, catalog=is_cat)
+        else:
+            set_container_singleton(key, value, catalog=is_cat)
+
+    @_instance.deleter
+    def _instance(cls) -> None:
+        key = cls._resolve_singleton_key()
+        is_cat = bool(cls.__dict__.get("_singleton_catalog", False))
+        clear_container_singleton(key, catalog=is_cat)
+
+
 class ServiceContainer:
     """Lightweight inversion of control (IoC) service container with hierarchical scoping."""
+
+    _instance: Optional["ServiceContainer"] = None
+    _instance_lock: ClassVar[threading.Lock] = threading.Lock()
+    _singleton_lock: ClassVar[threading.RLock] = threading.RLock()
+    _catalog_singletons: ClassVar[Dict[str, Any]] = {}
+    _preserved_ports: ClassVar[Dict[str, Any]] = {}
 
     def __init__(self, parent: Optional["ServiceContainer"] = None):
         seen_parents: set[int] = {id(self)}
@@ -33,8 +73,94 @@ class ServiceContainer:
         self._parent: Optional["ServiceContainer"] = parent
         self._services: Dict[str, Any] = {}
         self._factories: Dict[str, Callable[["ServiceContainer"], Any]] = {}
+        self._ports: Dict[str, Any] = dict(ServiceContainer._preserved_ports) if parent is None else {}
         self._lock = threading.RLock()
         self._resolving = threading.local()
+        if parent is None:
+            with ServiceContainer._singleton_lock:
+                for key, inst in ServiceContainer._catalog_singletons.items():
+                    self._services.setdefault(key, inst)
+
+    @classmethod
+    def get_catalog_singleton(cls, key: str) -> Any:
+        with cls._singleton_lock:
+            return cls._catalog_singletons.get(key)
+
+    @classmethod
+    def set_catalog_singleton(cls, key: str, value: Any) -> None:
+        with cls._singleton_lock:
+            if value is None:
+                cls._catalog_singletons.pop(key, None)
+            else:
+                cls._catalog_singletons[key] = value
+        c = get_container()
+        if value is None:
+            c.pop_singleton(key)
+        else:
+            c.register(key, value)
+
+    def register_singleton(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._services[key] = value
+            self._factories.pop(key, None)
+
+    def pop_singleton(self, key: str) -> Any:
+        with self._lock:
+            self._factories.pop(key, None)
+            return self._services.pop(key, None)
+
+    def resolve_singleton(
+        self,
+        key: str,
+        factory: Callable[[], T],
+        *,
+        lock: Any = None,
+        catalog: bool = False,
+    ) -> T:
+        if catalog:
+            with ServiceContainer._singleton_lock:
+                if key in ServiceContainer._catalog_singletons:
+                    inst: T = ServiceContainer._catalog_singletons[key]
+                    self.register_singleton(key, inst)
+                    return inst
+                created = factory()
+                ServiceContainer._catalog_singletons[key] = created
+                self.register_singleton(key, created)
+                return created
+        guard = lock if lock is not None else ServiceContainer._singleton_lock
+        with guard:
+            existing = self.get(key)
+            if existing is not None:
+                return existing
+            created = factory()
+            self.register_singleton(key, created)
+            return created
+
+    def get_port(self, name: str, default: Any = None) -> Any:
+        with self._lock:
+            if name in self._ports:
+                return self._ports[name]
+        if self._parent is not None:
+            return self._parent.get_port(name, default)
+        return ServiceContainer._preserved_ports.get(name, default)
+
+    def set_port(self, name: str, value: Any) -> None:
+        with self._lock:
+            if value is None:
+                self._ports.pop(name, None)
+                ServiceContainer._preserved_ports.pop(name, None)
+            else:
+                self._ports[name] = value
+                ServiceContainer._preserved_ports[name] = value
+
+    def list_ports(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self._ports)
+
+    def reset_ports(self) -> None:
+        with self._lock:
+            self._ports.clear()
+            ServiceContainer._preserved_ports.clear()
 
     def register(self, name: str, instance: Any) -> None:
         """Register an existing singleton instance."""
@@ -133,9 +259,6 @@ class ServiceContainer:
     def plugin_engine(self) -> Any:
         return self.get("plugin_engine")
 
-    _instance: Optional["ServiceContainer"] = None
-    _instance_lock: threading.Lock = threading.Lock()
-
     @classmethod
     def get_instance(cls) -> "ServiceContainer":
         if cls._instance is None:
@@ -159,8 +282,52 @@ def get_container() -> ServiceContainer:
     return ServiceContainer.get_instance()
 
 
+def get_container_singleton(key: str, *, catalog: bool = False) -> Any:
+    """Retrieve a container-managed singleton by key if initialized."""
+    if catalog:
+        return ServiceContainer.get_catalog_singleton(key)
+    return get_container().get(key)
+
+
+def set_container_singleton(key: str, value: Any, *, catalog: bool = False) -> None:
+    """Bind or clear a container-managed singleton instance."""
+    if catalog:
+        ServiceContainer.set_catalog_singleton(key, value)
+        return
+    if value is None:
+        get_container().pop_singleton(key)
+    else:
+        get_container().register_singleton(key, value)
+
+
+def resolve_container_singleton(
+    key: str,
+    factory: Callable[[], T],
+    *,
+    lock: Any = None,
+    catalog: bool = False,
+) -> T:
+    """Resolve or lazily initialize a container-managed singleton instance."""
+    return get_container().resolve_singleton(key, factory, lock=lock, catalog=catalog)
+
+
+def clear_container_singleton(key: str, *, lock: Any = None, catalog: bool = False) -> None:
+    """Clear a container-managed singleton instance (primarily for test isolation)."""
+    if catalog:
+        ServiceContainer.set_catalog_singleton(key, None)
+        return
+    guard = lock if lock is not None else ServiceContainer._singleton_lock
+    with guard:
+        get_container().pop_singleton(key)
+
+
 __all__ = [
+    "ContainerSingletonMeta",
     "ServiceContainer",
     "Context",
+    "clear_container_singleton",
     "get_container",
+    "get_container_singleton",
+    "resolve_container_singleton",
+    "set_container_singleton",
 ]

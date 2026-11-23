@@ -17,6 +17,11 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from monika.application.skills.skills_hub import SkillsHub
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 
 logger = logging.getLogger("TradingAgent.Skills.UnifiedRuntime")
 
@@ -39,11 +44,13 @@ _NON_TRADING_PROFILES = frozenset(
 )
 
 
-class UnifiedSkillsRuntime:
+class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
     """
     Central runtime coordinator for discovering, indexing, matching,
     and dynamically loading modular skills with progressive disclosure.
     """
+
+    _singleton_key = "singleton:unified_skills_runtime"
 
     # Core skills pinned per domain so compact indices keep critical guidance visible.
     _CORE_TRADING_SKILLS = ("risk-management-principles", "smc-ict-playbook")
@@ -370,17 +377,13 @@ class UnifiedSkillsRuntime:
             return self.get_skill_catalog(domain_profile=domain_profile, category=category)
         return self.hub.list_skills(category=category)
 
-    _instance: Optional["UnifiedSkillsRuntime"] = None
-
     @classmethod
     def get_instance(cls) -> "UnifiedSkillsRuntime":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_skills_runtime() -> UnifiedSkillsRuntime:

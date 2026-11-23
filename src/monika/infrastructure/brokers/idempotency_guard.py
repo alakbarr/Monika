@@ -15,6 +15,12 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.Execution.IdempotencyGuard")
 
 
@@ -43,12 +49,13 @@ class IdempotencyRecord:
         return self.expires_at > 0 and t > self.expires_at
 
 
-class IdempotencyGuard:
+class IdempotencyGuard(metaclass=ContainerSingletonMeta):
     """
     In-memory and DB-backed idempotency sentinel preventing duplicate order placement.
     Handles network dropouts, retry storms, and broker disconnect race conditions.
     """
 
+    _singleton_key = "singleton:idempotency_guard"
     DEFAULT_TTL_SECONDS = 90.0  # In-flight timeout window
     COMPLETION_COOLDOWN_SECONDS = 300.0  # Retain completed keys for 5 minutes
 
@@ -443,17 +450,13 @@ class IdempotencyGuard:
         for k in to_delete:
             del self._records[k]
 
-    _instance: Optional["IdempotencyGuard"] = None
-
     @classmethod
     def get_instance(cls) -> "IdempotencyGuard":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_idempotency_guard() -> IdempotencyGuard:

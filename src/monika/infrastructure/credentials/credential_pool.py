@@ -14,6 +14,11 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.security.log_redactor import mask_credential
 from monika.infrastructure.credentials.error_taxonomy import FailoverReason
 
@@ -241,23 +246,21 @@ class KeyHealth:
 CredentialState = KeyHealth
 
 
-class CredentialPool:
+class CredentialPool(metaclass=ContainerSingletonMeta):
     """
     Unified multi-provider credential registry with multi-key health tracking,
     exponential cooldown backoff, model-level cooldowns, and usage telemetry.
     """
 
-    _instance: Optional["CredentialPool"] = None
+    _singleton_key = "singleton:credential_pool"
 
     @classmethod
     def get_instance(cls) -> "CredentialPool":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
     def __init__(
         self,

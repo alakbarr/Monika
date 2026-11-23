@@ -28,6 +28,12 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from monika.application.scheduler.cron_nlp_parser import MARKET_SESSIONS_UTC, parse_natural_schedule
@@ -201,12 +207,14 @@ def compute_next_cron_timestamp(
     return base_ts + 3600.0
 
 
-class UnifiedCronEngine:
+class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
     """
     Centralized Cron Engine unifying natural language scheduling,
     market session triggers, at-most-once execution guarantees,
     token-saving output hashing, and multi-channel result dispatch.
     """
+
+    _singleton_key = "singleton:unified_cron_engine"
 
     def __init__(
         self,
@@ -1453,17 +1461,16 @@ class UnifiedCronEngine:
             metadata=meta_tuple,
         )
 
-    _instance: Optional["UnifiedCronEngine"] = None
-
     @classmethod
     def get_instance(cls, db_path: str = DEFAULT_CRON_DB) -> "UnifiedCronEngine":
-        if cls._instance is None:
-            cls._instance = cls(db_path=db_path)
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(db_path=db_path),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_unified_cron_engine(db_path: str = DEFAULT_CRON_DB) -> UnifiedCronEngine:

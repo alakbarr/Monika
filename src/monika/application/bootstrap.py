@@ -508,9 +508,20 @@ def build_application_container(
 
     container.register_factory("execution_service", _build_execution_service)
 
+    from monika.core.config.config_manager import ConfigManager
+    from monika.domain.risk.approval_hub import ApprovalHub
+    from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard
     from monika.infrastructure.credentials.credential_pool import CredentialPool
+    from monika.application.plugins.engine.hooks import HookDispatcher
 
+    container.register_factory("config_manager", lambda c: ConfigManager.get_instance())
+    container.register_factory("approval_hub", lambda c: ApprovalHub.get_instance())
+    container.register_factory("idempotency_guard", lambda c: IdempotencyGuard.get_instance())
     container.register_factory("credential_pool", lambda c: CredentialPool.get_instance())
+    container.register_factory(
+        "plugin_manager",
+        lambda c: c.resolve_singleton("singleton:plugin_manager", HookDispatcher),
+    )
 
     from monika.application.plugins.engine.engine import PluginEngine
 

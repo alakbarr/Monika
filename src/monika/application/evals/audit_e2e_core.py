@@ -14,8 +14,8 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
     import monika.core.primitives.clock as clock
     from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
     from monika.application.bootstrap import resolve_shared_risk_gate
+    from monika.core.container import get_container
     from monika.domain.ports import (
-        RiskPortRegistry,
         register_data_freshness_validator,
         register_evidence_store_factory,
         register_risk_data_provider_factory,
@@ -90,9 +90,10 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
     async def _fresh_ok(session: Any, symbols: List[str], tfs: List[str]) -> Dict[str, Any]:
         return {"ready": True, "errors": []}
 
-    orig_freshness = RiskPortRegistry.data_freshness_validator
-    orig_evidence = RiskPortRegistry.evidence_store_factory
-    orig_provider_factory = RiskPortRegistry.risk_data_provider_factory
+    container = get_container()
+    orig_freshness = container.get_port("data_freshness_validator")
+    orig_evidence = container.get_port("evidence_store_factory")
+    orig_provider_factory = container.get_port("risk_data_provider_factory")
     market_open_ts = datetime(2026, 11, 11, 14, 0, tzinfo=UTC)
     analysis = SimpleNamespace(
         symbol="EURUSD",
@@ -205,9 +206,9 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
             },
         )
     finally:
-        RiskPortRegistry.data_freshness_validator = orig_freshness
-        RiskPortRegistry.evidence_store_factory = orig_evidence
-        RiskPortRegistry.risk_data_provider_factory = orig_provider_factory
+        register_data_freshness_validator(orig_freshness)
+        register_evidence_store_factory(orig_evidence)
+        register_risk_data_provider_factory(orig_provider_factory)
 
 
 async def _check_coding_lsp_terminal_e2e() -> AuditResult:

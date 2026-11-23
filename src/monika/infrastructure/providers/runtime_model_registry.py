@@ -8,13 +8,19 @@ import logging
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.RuntimeModelRegistry")
 
 
-class RuntimeModelRegistry:
+class RuntimeModelRegistry(metaclass=ContainerSingletonMeta):
     """Thread-safe registry for runtime dynamic model overrides per task role."""
 
-    _instance: Optional["RuntimeModelRegistry"] = None
+    _singleton_key = "singleton:runtime_model_registry"
     _lock = threading.Lock()
 
     def __init__(self):
@@ -23,11 +29,11 @@ class RuntimeModelRegistry:
 
     @classmethod
     def get_instance(cls) -> "RuntimeModelRegistry":
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls, lock=cls._lock)
+
+    @classmethod
+    def reset(cls) -> None:
+        clear_container_singleton(cls._singleton_key, lock=cls._lock)
 
     def set_role_model(self, task_role: str, model_name: str, slot: str = "primary") -> None:
         """Dynamically override the model for a specific task role and slot."""

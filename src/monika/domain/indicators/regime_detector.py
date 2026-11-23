@@ -13,6 +13,12 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -21,7 +27,7 @@ class RegimeState(str, Enum):
     FUSED = "fused"  # Systemic crisis/high contagion: reduce heat, widen SL, limit concurrent
 
 
-class SchmittRegimeDetector:
+class SchmittRegimeDetector(metaclass=ContainerSingletonMeta):
     """
     Hysteresis-based regime detector preventing classification whipsaw.
 
@@ -160,17 +166,15 @@ class SchmittRegimeDetector:
 
         return self._state
 
-    _instance: Optional["SchmittRegimeDetector"] = None
+    _singleton_key = "singleton:regime_detector"
 
     @classmethod
     def get_instance(cls) -> "SchmittRegimeDetector":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton("singleton:regime_detector", cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton("singleton:regime_detector")
 
 
 def get_schmitt_regime_detector() -> SchmittRegimeDetector:

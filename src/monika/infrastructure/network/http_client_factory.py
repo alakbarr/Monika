@@ -27,6 +27,11 @@ import urllib.parse
 
 import aiohttp
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.security.ssrf_guard import (
     SSRFPinningResolver,
     SSRFViolationError,
@@ -75,10 +80,10 @@ def assert_loopback_url(url: str, *, allowed_ports: set[int] | None = None) -> s
     return cleaned
 
 
-class HttpClientFactory:
+class HttpClientFactory(metaclass=ContainerSingletonMeta):
     """Singleton connection-pooled aiohttp session factory across API, public-SSRF, and loopback pools."""
 
-    _instance: Optional[HttpClientFactory] = None
+    _singleton_key = "singleton:http_client_factory"
 
     def __init__(
         self,
@@ -105,13 +110,11 @@ class HttpClientFactory:
 
     @classmethod
     def get_instance(cls) -> HttpClientFactory:
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
     def _get_lock(self, current_loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
         if self._async_lock is None or self._lock_loop != current_loop:

@@ -27,6 +27,11 @@ import aiohttp
 from bs4 import BeautifulSoup
 
 import monika.core.primitives.clock as clock
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
@@ -93,8 +98,10 @@ class SearchMemo:
                 self._inflight.pop(cache_key, None)
 
 
-class WebSearchService:
+class WebSearchService(metaclass=ContainerSingletonMeta):
     """Service pencarian web asinkron dengan rotasi kunci dan multi-tier fallback."""
+
+    _singleton_key = "singleton:web_search_service"
 
     def __init__(self, settings: Optional[dict] = None):
         self.settings = settings or {}
@@ -484,17 +491,16 @@ class WebSearchService:
             "total_results": len(results),
         }
 
-    _instance: Optional["WebSearchService"] = None
-
     @classmethod
     def get_instance(cls, settings: Optional[dict] = None) -> "WebSearchService":
-        if cls._instance is None:
-            cls._instance = cls(settings=settings)
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(settings=settings),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_web_search_service(settings: Optional[dict] = None) -> WebSearchService:

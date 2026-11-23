@@ -23,6 +23,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import ToolCapability, unified_tool_registry
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 
 logger = logging.getLogger("Monika.Application.Analysis.InteractiveQuestion")
 
@@ -83,22 +88,22 @@ class TimedQuestionWait:
             self._events.pop(question_id, None)
 
 
-_GLOBAL_QUESTION_WAIT = TimedQuestionWait()
-
-
-class InteractiveQuestionHub:
+class InteractiveQuestionHub(metaclass=ContainerSingletonMeta):
     """Singleton coordinator managing human-in-the-loop disambiguation interactions."""
 
-    _instance: Optional[InteractiveQuestionHub] = None
+    _singleton_key = "singleton:interactive_question_hub"
 
     def __init__(self, waiter: Optional[TimedQuestionWait] = None) -> None:
-        self.waiter = waiter or _GLOBAL_QUESTION_WAIT
+        self.waiter = waiter or get_timed_question_wait()
 
     @classmethod
     def get_instance(cls) -> InteractiveQuestionHub:
-        if cls._instance is None:
-            cls._instance = InteractiveQuestionHub()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
+
+    @classmethod
+    def reset(cls) -> None:
+        clear_container_singleton(cls._singleton_key)
+        clear_container_singleton("singleton:timed_question_wait")
 
     def submit_answer(self, question_id: str, answer: Any) -> bool:
         return self.waiter.resolve_answer(question_id, answer)
@@ -106,7 +111,7 @@ class InteractiveQuestionHub:
 
 def get_timed_question_wait() -> TimedQuestionWait:
     """Return the shared TimedQuestionWait coordinator."""
-    return _GLOBAL_QUESTION_WAIT
+    return resolve_container_singleton("singleton:timed_question_wait", TimedQuestionWait)
 
 
 @unified_tool_registry.register(
@@ -188,7 +193,7 @@ async def handle_ask_question(
     }
     wait_timeout = kwargs.get("wait_timeout_seconds")
     if wait_timeout is not None:
-        waiter: TimedQuestionWait = kwargs.get("waiter") or _GLOBAL_QUESTION_WAIT
+        waiter: TimedQuestionWait = kwargs.get("waiter") or get_timed_question_wait()
         default_ans = formatted_questions[0]["recommended"] if formatted_questions else None
         answered, selected = await waiter.await_answer(
             question_id, timeout_seconds=float(wait_timeout), fallback=default_ans

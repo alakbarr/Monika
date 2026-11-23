@@ -19,6 +19,12 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    get_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.Prompt.SectionRegistry")
 
 
@@ -65,13 +71,14 @@ class RegisteredSection:
     accepts_context: bool = False
 
 
-class PromptSectionRegistry:
+class PromptSectionRegistry(metaclass=ContainerSingletonMeta):
     """
     Coordinates static prompt section compilation, dynamic context delta emission,
     and legacy plugin prompt section compatibility.
     """
 
-    _instance: Optional["PromptSectionRegistry"] = None
+    _singleton_key = "singleton:prompt_section_registry"
+    _singleton_catalog = True
 
     def __init__(self):
         self._static_sections: Dict[str, RegisteredSection] = {}
@@ -80,9 +87,15 @@ class PromptSectionRegistry:
 
     @classmethod
     def get_instance(cls) -> "PromptSectionRegistry":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls, catalog=True)
+
+    @classmethod
+    def reset(cls) -> None:
+        existing = get_container_singleton(cls._singleton_key, catalog=True)
+        if existing is not None:
+            existing._static_sections.clear()
+            existing._dynamic_contexts.clear()
+            existing._sections.clear()
 
     def register(
         self,

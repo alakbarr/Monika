@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
+from monika.core.container import get_container
+
 logger = logging.getLogger(__name__)
 
 
@@ -347,8 +349,46 @@ class RiskCollaborators:
     audit_ledger: AuditLedgerPort | None = None
 
 
-class RiskPortRegistry:
-    """Centralized, resettable registry for domain risk, market, and similarity pluggable providers."""
+_RISK_PORT_SLOTS: tuple[str, ...] = (
+    "risk_data_provider_factory",
+    "regime_classifier_fn",
+    "timesfm_alpha_calculator",
+    "risk_hook_emitter",
+    "adaptive_risk_policy_factory",
+    "evidence_store_factory",
+    "copula_tail_risk_fitter",
+    "evt_tail_calculator",
+    "strategy_factor_family_resolver",
+    "broker_client_factory",
+    "suspended_symbols_provider",
+    "event_publisher",
+    "notifier",
+    "session_factory",
+    "data_freshness_validator",
+    "unified_threshold_calculator",
+    "pattern_similarity_repository_factory",
+    "playbook_catalog_repository",
+    "audit_ledger_factory",
+)
+
+
+def _make_port_descriptor(slot: str) -> property:
+    return property(
+        fget=lambda _cls, _s=slot: get_container().get_port(_s),
+        fset=lambda _cls, val, _s=slot: get_container().set_port(_s, val),
+    )
+
+
+class _RiskPortRegistryMeta(type):
+    """Deprecated compatibility metaclass routing RiskPortRegistry attributes into ServiceContainer."""
+
+    for _slot_name in _RISK_PORT_SLOTS:
+        locals()[_slot_name] = _make_port_descriptor(_slot_name)
+    locals().pop("_slot_name", None)
+
+
+class RiskPortRegistry(metaclass=_RiskPortRegistryMeta):
+    """Deprecated compatibility facade delegating all risk ports directly to ServiceContainer."""
 
     risk_data_provider_factory: Any | None = None
     regime_classifier_fn: Any | None = None
@@ -372,51 +412,33 @@ class RiskPortRegistry:
 
     @classmethod
     def reset(cls) -> None:
-        """Reset all registered factories and hooks to default None state (for tests)."""
-        cls.risk_data_provider_factory = None
-        cls.regime_classifier_fn = None
-        cls.timesfm_alpha_calculator = None
-        cls.risk_hook_emitter = None
-        cls.adaptive_risk_policy_factory = None
-        cls.evidence_store_factory = None
-        cls.copula_tail_risk_fitter = None
-        cls.evt_tail_calculator = None
-        cls.strategy_factor_family_resolver = None
-        cls.broker_client_factory = None
-        cls.suspended_symbols_provider = None
-        cls.event_publisher = None
-        cls.notifier = None
-        cls.session_factory = None
-        cls.data_freshness_validator = None
-        cls.unified_threshold_calculator = None
-        cls.pattern_similarity_repository_factory = None
-        cls.playbook_catalog_repository = None
-        cls.audit_ledger_factory = None
+        """Reset all registered port factories and hooks in ServiceContainer."""
+        get_container().reset_ports()
 
 
 def register_data_freshness_validator(validator: Any) -> None:
     """Register market data freshness validator callable."""
-    RiskPortRegistry.data_freshness_validator = validator
+    get_container().set_port("data_freshness_validator", validator)
 
 
 def get_default_data_freshness_validator() -> Any:
     """Return registered market data freshness validator or None."""
-    return RiskPortRegistry.data_freshness_validator
+    return get_container().get_port("data_freshness_validator")
 
 
 def register_suspended_symbols_provider(provider: Any) -> None:
     """Register provider for querying/clearing suspended trading symbols."""
-    RiskPortRegistry.suspended_symbols_provider = provider
+    get_container().set_port("suspended_symbols_provider", provider)
 
 
 def get_default_suspended_symbols_provider() -> Any:
     """Return registered suspended symbols provider or None."""
-    return RiskPortRegistry.suspended_symbols_provider
+    return get_container().get_port("suspended_symbols_provider")
 
 
 def register_risk_data_provider_factory(factory: Any) -> None:
     """Register concrete RiskDataProvider factory from infrastructure layer."""
-    RiskPortRegistry.risk_data_provider_factory = factory
+    get_container().set_port("risk_data_provider_factory", factory)
 
 
 def get_default_risk_data_provider(
@@ -424,19 +446,20 @@ def get_default_risk_data_provider(
     session: Any | None = None,
 ) -> Any:
     """Resolve default RiskDataProvider registered by infrastructure layer."""
-    if RiskPortRegistry.risk_data_provider_factory is not None:
-        return RiskPortRegistry.risk_data_provider_factory(session=session, settings=settings)
+    factory = get_container().get_port("risk_data_provider_factory")
+    if factory is not None:
+        return factory(session=session, settings=settings)
     return None
 
 
 def register_regime_classifier(fn: Any) -> None:
     """Register market regime classification provider from application layer."""
-    RiskPortRegistry.regime_classifier_fn = fn
+    get_container().set_port("regime_classifier_fn", fn)
 
 
 def get_default_regime_classifier() -> Any:
     """Return registered default regime classifier function or None."""
-    return RiskPortRegistry.regime_classifier_fn
+    return get_container().get_port("regime_classifier_fn")
 
 
 class DefaultTimesFMAlphaCalculator:
@@ -509,34 +532,35 @@ class DefaultTimesFMAlphaCalculator:
 
 def register_timesfm_alpha_calculator(calc: Any) -> None:
     """Register TimesFM alpha calculator from application layer."""
-    RiskPortRegistry.timesfm_alpha_calculator = calc
+    get_container().set_port("timesfm_alpha_calculator", calc)
 
 
 def get_default_timesfm_alpha_calculator() -> Any:
     """Return registered default TimesFM alpha calculator or domain fallback."""
-    return RiskPortRegistry.timesfm_alpha_calculator or DefaultTimesFMAlphaCalculator
+    return get_container().get_port("timesfm_alpha_calculator") or DefaultTimesFMAlphaCalculator
 
 
 def register_evt_tail_calculator(calc: Any) -> None:
     """Register EVT tail risk calculator from application layer."""
-    RiskPortRegistry.evt_tail_calculator = calc
+    get_container().set_port("evt_tail_calculator", calc)
 
 
 def get_default_evt_tail_calculator() -> Any:
     """Return registered default EVT tail calculator or None."""
-    return RiskPortRegistry.evt_tail_calculator
+    return get_container().get_port("evt_tail_calculator")
 
 
 def register_risk_hook_emitter(emitter: Any) -> None:
     """Register risk lifecycle hook emitter from application layer."""
-    RiskPortRegistry.risk_hook_emitter = emitter
+    get_container().set_port("risk_hook_emitter", emitter)
 
 
 async def emit_risk_hook(hook_name: str, **kwargs: Any) -> None:
     """Safely emit a risk lifecycle hook via registered emitter."""
-    if RiskPortRegistry.risk_hook_emitter is not None:
+    emitter = get_container().get_port("risk_hook_emitter")
+    if emitter is not None:
         try:
-            res = RiskPortRegistry.risk_hook_emitter(hook_name, **kwargs)
+            res = emitter(hook_name, **kwargs)
             if inspect.isawaitable(res):
                 await res
         except Exception:
@@ -545,51 +569,53 @@ async def emit_risk_hook(hook_name: str, **kwargs: Any) -> None:
 
 def register_adaptive_risk_policy_factory(factory: Any) -> None:
     """Register adaptive risk policy factory from application layer."""
-    RiskPortRegistry.adaptive_risk_policy_factory = factory
+    get_container().set_port("adaptive_risk_policy_factory", factory)
 
 
 def get_default_adaptive_risk_policy(settings: dict[str, Any] | None = None) -> Any:
     """Return registered default AdaptiveRiskPolicy instance or None."""
-    if RiskPortRegistry.adaptive_risk_policy_factory is not None:
-        return RiskPortRegistry.adaptive_risk_policy_factory(settings=settings)
+    factory = get_container().get_port("adaptive_risk_policy_factory")
+    if factory is not None:
+        return factory(settings=settings)
     return None
 
 
 def register_unified_threshold_calculator(fn: Any) -> None:
     """Register unified confluence threshold calculator coroutine from application layer."""
-    RiskPortRegistry.unified_threshold_calculator = fn
+    get_container().set_port("unified_threshold_calculator", fn)
 
 
 def get_default_unified_threshold_calculator() -> Any:
     """Return registered unified confluence threshold calculator coroutine or None."""
-    return RiskPortRegistry.unified_threshold_calculator
+    return get_container().get_port("unified_threshold_calculator")
 
 
 def register_evidence_store_factory(factory: Any) -> None:
     """Register evidence store factory from application layer."""
-    RiskPortRegistry.evidence_store_factory = factory
+    get_container().set_port("evidence_store_factory", factory)
 
 
 def get_default_evidence_store() -> Any:
     """Return registered EvidenceStore instance or None."""
-    if RiskPortRegistry.evidence_store_factory is not None:
-        return RiskPortRegistry.evidence_store_factory()
+    factory = get_container().get_port("evidence_store_factory")
+    if factory is not None:
+        return factory()
     return None
 
 
 def register_copula_tail_risk_fitter(fitter: Any) -> None:
     """Register Archimedean copula tail risk fitting function from application layer."""
-    RiskPortRegistry.copula_tail_risk_fitter = fitter
+    get_container().set_port("copula_tail_risk_fitter", fitter)
 
 
 def get_default_copula_tail_risk_fitter() -> Any:
     """Return registered fit_clayton_copula or None."""
-    return RiskPortRegistry.copula_tail_risk_fitter
+    return get_container().get_port("copula_tail_risk_fitter")
 
 
 def register_strategy_factor_family_resolver(resolver: Any) -> None:
     """Register strategy factor family resolver from application layer."""
-    RiskPortRegistry.strategy_factor_family_resolver = resolver
+    get_container().set_port("strategy_factor_family_resolver", resolver)
 
 
 _BUILTIN_FACTOR_FAMILIES: dict[str, str] = {
@@ -605,41 +631,43 @@ def get_strategy_factor_family(strategy_id: str | None) -> str:
     """Resolve factor family for given strategy id via registered resolver or builtin fallback."""
     if strategy_id and str(strategy_id) in _BUILTIN_FACTOR_FAMILIES:
         return _BUILTIN_FACTOR_FAMILIES[str(strategy_id)]
-    if RiskPortRegistry.strategy_factor_family_resolver is not None:
-        return str(RiskPortRegistry.strategy_factor_family_resolver(strategy_id))
+    resolver = get_container().get_port("strategy_factor_family_resolver")
+    if resolver is not None:
+        return str(resolver(strategy_id))
     return "trend"
 
 
 def register_broker_client_factory(factory: Any) -> None:
     """Register factory providing broker client implementation to domain risk."""
-    RiskPortRegistry.broker_client_factory = factory
+    get_container().set_port("broker_client_factory", factory)
 
 
 def get_default_broker_client(settings: Any | None = None) -> Any:
     """Return registered default broker client or None."""
-    if RiskPortRegistry.broker_client_factory is not None:
-        return RiskPortRegistry.broker_client_factory(settings)
+    factory = get_container().get_port("broker_client_factory")
+    if factory is not None:
+        return factory(settings)
     return None
 
 
 def register_event_publisher(publisher: Any) -> None:
     """Register domain event publisher implementation."""
-    RiskPortRegistry.event_publisher = publisher
+    get_container().set_port("event_publisher", publisher)
 
 
 def get_default_event_publisher() -> Any:
     """Return registered event publisher or None."""
-    return RiskPortRegistry.event_publisher
+    return get_container().get_port("event_publisher")
 
 
 def register_notifier(notifier: Any) -> None:
     """Register domain emergency notifier implementation."""
-    RiskPortRegistry.notifier = notifier
+    get_container().set_port("notifier", notifier)
 
 
 def get_default_notifier() -> Any:
     """Return registered notifier or None."""
-    notifier = RiskPortRegistry.notifier
+    notifier = get_container().get_port("notifier")
     if notifier is not None:
         if isinstance(notifier, type) or (callable(notifier) and not hasattr(notifier, "send_critical")):
             try:
@@ -652,17 +680,17 @@ def get_default_notifier() -> Any:
 
 def register_session_factory(factory: Any) -> None:
     """Register database session factory for domain risk state queries."""
-    RiskPortRegistry.session_factory = factory
+    get_container().set_port("session_factory", factory)
 
 
 def get_default_session_factory() -> Any:
     """Return registered database session factory or None."""
-    return RiskPortRegistry.session_factory
+    return get_container().get_port("session_factory")
 
 
 def register_pattern_similarity_repository(factory: Any) -> None:
     """Register PatternSimilarityDataPort factory from infrastructure layer."""
-    RiskPortRegistry.pattern_similarity_repository_factory = factory
+    get_container().set_port("pattern_similarity_repository_factory", factory)
 
 
 def get_default_pattern_similarity_repository(
@@ -670,7 +698,7 @@ def get_default_pattern_similarity_repository(
     session: Any | None = None,
 ) -> Any:
     """Resolve default PatternSimilarityDataPort registered by infrastructure layer."""
-    factory = RiskPortRegistry.pattern_similarity_repository_factory
+    factory = get_container().get_port("pattern_similarity_repository_factory")
     if factory is not None:
         return factory(session=session, settings=settings)
     return None
@@ -678,12 +706,12 @@ def get_default_pattern_similarity_repository(
 
 def register_playbook_catalog_repository(repo: Any) -> None:
     """Register concrete PlaybookCatalogPort instance or factory from infrastructure layer."""
-    RiskPortRegistry.playbook_catalog_repository = repo
+    get_container().set_port("playbook_catalog_repository", repo)
 
 
 def get_default_playbook_catalog_repository() -> Any:
     """Return registered PlaybookCatalogPort implementation or None."""
-    repo = RiskPortRegistry.playbook_catalog_repository
+    repo = get_container().get_port("playbook_catalog_repository")
     if (
         repo is not None
         and (isinstance(repo, type) or callable(repo))
@@ -695,12 +723,12 @@ def get_default_playbook_catalog_repository() -> Any:
 
 def register_audit_ledger(factory: Any) -> None:
     """Register cryptographic audit ledger factory or instance from infrastructure layer."""
-    RiskPortRegistry.audit_ledger_factory = factory
+    get_container().set_port("audit_ledger_factory", factory)
 
 
 def get_default_audit_ledger() -> Any:
     """Resolve default AuditLedgerPort instance or None."""
-    factory = RiskPortRegistry.audit_ledger_factory
+    factory = get_container().get_port("audit_ledger_factory")
     if factory is not None:
         if isinstance(factory, type) or (callable(factory) and not hasattr(factory, "append_record")):
             return factory()

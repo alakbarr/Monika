@@ -28,6 +28,12 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    get_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 
 logger = logging.getLogger("TradingAgent.Agent.ReadOnlyReplayCache")
@@ -44,10 +50,10 @@ class CacheEntry:
         return time.time() > (self.created_at + self.ttl_seconds)
 
 
-class ReadOnlyReplayCache:
+class ReadOnlyReplayCache(metaclass=ContainerSingletonMeta):
     """Thread-safe bounded TTL replay cache for read-only agent tools."""
 
-    _instance: Optional[ReadOnlyReplayCache] = None
+    _singleton_key = "singleton:readonly_replay_cache"
     _lock = threading.Lock()
 
     def __init__(self, default_ttl_seconds: float = 300.0, maxsize: int = 1000):
@@ -59,30 +65,32 @@ class ReadOnlyReplayCache:
 
     @classmethod
     def get_instance(cls) -> ReadOnlyReplayCache:
-        with cls._lock:
-            if cls._instance is None:
-                cls._instance = cls()
-                try:
-                    from monika.core.primitives.compaction import get_compaction_registry
+        def _create() -> ReadOnlyReplayCache:
+            inst = cls()
+            try:
+                from monika.core.primitives.compaction import get_compaction_registry
 
-                    get_compaction_registry().register(cls._instance)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-            return cls._instance
+                get_compaction_registry().register(inst)
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
+            return inst
+
+        return resolve_container_singleton(cls._singleton_key, _create, lock=cls._lock)
 
     @classmethod
     def reset(cls) -> None:
         """Reset singleton instance (useful for test isolation)."""
         with cls._lock:
-            if cls._instance is not None:
+            inst = get_container_singleton(cls._singleton_key)
+            if inst is not None:
                 try:
                     from monika.core.primitives.compaction import get_compaction_registry
 
-                    get_compaction_registry().unregister(cls._instance)
+                    get_compaction_registry().unregister(inst)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
-                cls._instance.clear()
-            cls._instance = None
+                inst.clear()
+            clear_container_singleton(cls._singleton_key)
 
     @staticmethod
     def _make_key(tool_name: str, kwargs: Dict[str, Any]) -> str:

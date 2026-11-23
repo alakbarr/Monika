@@ -15,6 +15,14 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Set
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    get_container_singleton,
+    resolve_container_singleton,
+    set_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.TaskRegistry")
 
 
@@ -391,28 +399,28 @@ class TaskDefinition:
     max_delay: float = 300.0
 
 
-class TaskRegistry:
+class TaskRegistry(metaclass=ContainerSingletonMeta):
     """Registry and orchestrator for background tasks."""
 
-    _instance: Optional["TaskRegistry"] = None
+    _singleton_key = "singleton:task_registry"
 
     def __init__(self, shutdown_event: asyncio.Event):
         self.shutdown_event = shutdown_event
         self._tasks: Dict[str, TaskDefinition] = {}
         self._active_tasks: Dict[str, asyncio.Task] = {}
         self._health: Dict[str, Dict[str, Any]] = {}
-        TaskRegistry._instance = self
+        set_container_singleton(self._singleton_key, self)
 
     @classmethod
     def get_instance(cls, shutdown_event: Optional[asyncio.Event] = None) -> "TaskRegistry":
-        if cls._instance is None:
-            ev = shutdown_event or asyncio.Event()
-            cls._instance = cls(shutdown_event=ev)
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(shutdown_event=shutdown_event or asyncio.Event()),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
     def register(
         self,

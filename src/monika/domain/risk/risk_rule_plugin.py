@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from monika.core.container import ContainerSingletonMeta, resolve_container_singleton
 from monika.core.contracts.plugin import PluginCategory, PluginMetadata, PluginOrigin, TradingPlugin
 from monika.domain.risk.position_sizing import SizingResult
 
@@ -89,13 +90,13 @@ class IPostTradeInspectionPlugin(TradingPlugin, ABC):
         pass
 
 
-class ModularRiskRegistry:
+class ModularRiskRegistry(metaclass=ContainerSingletonMeta):
     """
     Central registry for active modular risk rules and dynamic sizing plugins.
     Integrated into RiskGate to extend validation while preserving core safety invariants.
     """
 
-    _instance: ModularRiskRegistry | None = None
+    _singleton_key = "singleton:risk_rule_plugin"
 
     def __init__(self):
         self._rules: dict[str, IRiskRulePlugin] = {}
@@ -104,9 +105,7 @@ class ModularRiskRegistry:
 
     @classmethod
     def get_instance(cls) -> ModularRiskRegistry:
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton("singleton:risk_rule_plugin", cls)
 
     def register_rule(self, plugin: IRiskRulePlugin) -> None:
         rule_id = plugin.metadata.id if hasattr(plugin, "metadata") else type(plugin).__name__

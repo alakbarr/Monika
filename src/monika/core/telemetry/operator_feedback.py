@@ -11,6 +11,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone, UTC
 from typing import Any, Dict, List, Optional
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.telemetry.trading_cycle_event_log import (
     CycleEventType,
     get_cycle_event_log,
@@ -35,8 +40,10 @@ class AnalysisFeedback:
         return asdict(self)
 
 
-class OperatorFeedbackManager:
+class OperatorFeedbackManager(metaclass=ContainerSingletonMeta):
     """Manages operator feedback capture and persistence."""
+
+    _singleton_key = "singleton:operator_feedback"
 
     def __init__(self):
         self._feedback_store: list[AnalysisFeedback] = []
@@ -93,17 +100,13 @@ class OperatorFeedbackManager:
         with self._lock:
             return [fb for fb in self._feedback_store if fb.cycle_id == cycle_id]
 
-    _instance: Optional["OperatorFeedbackManager"] = None
-
     @classmethod
     def get_instance(cls) -> "OperatorFeedbackManager":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton("singleton:operator_feedback", cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton("singleton:operator_feedback")
 
 
 def get_operator_feedback_manager() -> OperatorFeedbackManager:

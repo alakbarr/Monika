@@ -12,6 +12,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    get_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.MarketSnapshotService")
 
 
@@ -52,10 +59,10 @@ class AssetMarketSnapshot:
         return d
 
 
-class MarketSnapshotService:
+class MarketSnapshotService(metaclass=ContainerSingletonMeta):
     """Thread-safe in-memory cache for asset ground-truth snapshots."""
 
-    _instance: Optional[MarketSnapshotService] = None
+    _singleton_key = "singleton:market_snapshot_service"
     _lock = threading.Lock()
 
     def __init__(self) -> None:
@@ -64,18 +71,16 @@ class MarketSnapshotService:
 
     @classmethod
     def get_instance(cls) -> MarketSnapshotService:
-        with cls._lock:
-            if cls._instance is None:
-                cls._instance = cls()
-            return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls, lock=cls._lock)
 
     @classmethod
     def reset(cls) -> None:
         """Reset singleton (for test hermeticity)."""
         with cls._lock:
-            if cls._instance is not None:
-                cls._instance.clear()
-            cls._instance = None
+            inst = get_container_singleton(cls._singleton_key)
+            if inst is not None:
+                inst.clear()
+            clear_container_singleton(cls._singleton_key)
 
     def set_snapshot(
         self,

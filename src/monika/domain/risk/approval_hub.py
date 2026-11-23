@@ -23,6 +23,12 @@ import time
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
+
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from enum import Enum
 from typing import Any, Union
 
@@ -242,27 +248,23 @@ class BoundedMandate:
         )
 
 
-class ApprovalHub:
+class ApprovalHub(metaclass=ContainerSingletonMeta):
     """
     Coordinates interactive human approval workflows across Telegram, Web Dashboard, and API.
     Provides singleton access, thread-safe RLock state transitions, bounded memory buffers,
     and cryptographic ApprovalTransport HMAC-SHA256 verification.
     """
 
-    _instance: ApprovalHub | None = None
+    _singleton_key = "singleton:approval_hub"
     _instance_lock = threading.RLock()
 
     @classmethod
     def get_instance(cls) -> ApprovalHub:
-        with cls._instance_lock:
-            if cls._instance is None:
-                cls._instance = cls()
-            return cls._instance
+        return resolve_container_singleton("singleton:approval_hub", cls, lock=cls._instance_lock)
 
     @classmethod
     def reset_instance(cls) -> None:
-        with cls._instance_lock:
-            cls._instance = None
+        clear_container_singleton("singleton:approval_hub", lock=cls._instance_lock)
 
     def __init__(
         self,

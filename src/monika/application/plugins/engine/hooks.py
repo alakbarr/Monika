@@ -16,6 +16,12 @@ import inspect
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.Plugins.Hooks")
 
 
@@ -103,10 +109,10 @@ def _filter_kwargs_for_handler(handler: Callable, kwargs: Dict[str, Any]) -> Dic
         return kwargs
 
 
-class HookDispatcher:
+class HookDispatcher(metaclass=ContainerSingletonMeta):
     """Manages dynamic extensions, custom tools, and lifecycle hooks with strict isolation."""
 
-    _instance: Optional["HookDispatcher"] = None
+    _singleton_key = "singleton:plugin_manager"
 
     def __init__(self):
         self._hooks: Dict[str, List[Callable]] = defaultdict(list)
@@ -345,13 +351,11 @@ class HookDispatcher:
 
     @classmethod
     def get_instance(cls) -> "HookDispatcher":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton("singleton:plugin_manager", cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton("singleton:plugin_manager")
 
 
 # Backward compatibility aliases

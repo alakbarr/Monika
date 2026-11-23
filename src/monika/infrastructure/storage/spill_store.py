@@ -27,6 +27,11 @@ import time
 from typing import Any, Dict, Optional, Union
 import uuid
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.paths import atomic_write_text, get_data_dir
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.serialization import fast_json
@@ -79,20 +84,21 @@ class SpillRef:
     retrieval_hint: str
 
 
-class SpillStore:
+class SpillStore(metaclass=ContainerSingletonMeta):
     """Unified artifact and session-isolated tool output store."""
 
-    _instance: Optional[SpillStore] = None
+    _singleton_key = "singleton:spill_store"
 
     @classmethod
     def get_instance(cls, base_dir: Optional[Union[str, Path]] = None, max_preview_chars: int = 1200) -> SpillStore:
-        if cls._instance is None:
-            cls._instance = cls(base_dir=base_dir, max_preview_chars=max_preview_chars)
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(base_dir=base_dir, max_preview_chars=max_preview_chars),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
     def __init__(
         self,

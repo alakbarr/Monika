@@ -20,6 +20,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Dict, Optional
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.FrozenSnapshot")
 
 
@@ -112,11 +118,13 @@ class FrozenMemorySnapshot:
         )
 
 
-class FrozenSnapshotManager:
+class FrozenSnapshotManager(metaclass=ContainerSingletonMeta):
     """
     Singleton / Lifecycle Manager for FrozenMemorySnapshot.
     Re-hydrates snapshots strictly at cycle boundaries or upon explicit invalidation.
     """
+
+    _singleton_key = "singleton:frozen_snapshot_manager"
 
     def __init__(self, settings: Optional[dict] = None):
         self.settings = settings or {}
@@ -199,17 +207,16 @@ class FrozenSnapshotManager:
             active_playbooks=active_playbooks,
         )
 
-    _instance: Optional["FrozenSnapshotManager"] = None
-
     @classmethod
     def get_instance(cls, settings: Optional[dict] = None) -> "FrozenSnapshotManager":
-        if cls._instance is None:
-            cls._instance = cls(settings)
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(settings),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_frozen_snapshot_manager(settings: Optional[dict] = None) -> FrozenSnapshotManager:

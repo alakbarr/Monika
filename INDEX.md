@@ -190,8 +190,18 @@
 #### `container.py` - *Dependency Injection / Service Container (I1).*
 - **Path**: [`src/monika/core/container.py`](src/monika/core/container.py)
 - **Classes**:
+  - `class ContainerSingletonMeta(type)`: Metaclass delegating `_instance` class access cleanly to the active ServiceContainer.
   - `class ServiceContainer`: Lightweight inversion of control (IoC) service container with hierarchical scoping.
     - `__init__(parent: Optional['ServiceContainer'])`
+    - `get_catalog_singleton(key: str) -> Any`
+    - `set_catalog_singleton(key: str, value: Any) -> None`
+    - `register_singleton(key: str, value: Any) -> None`
+    - `pop_singleton(key: str) -> Any`
+    - `resolve_singleton(key: str, factory: Callable[[], T]) -> T`
+    - `get_port(name: str, default: Any) -> Any`
+    - `set_port(name: str, value: Any) -> None`
+    - `list_ports() -> Dict[str, Any]`
+    - `reset_ports() -> None`
     - `register(name: str, instance: Any) -> None` - *Register an existing singleton instance.*
     - `register_factory(name: str, factory: Callable[['ServiceContainer'], Any]) -> None` - *Register a lazy factory for a service.*
     - `get(name: str, default: Any) -> Any` - *Resolve a service by name, walking parent chain if not present locally.*
@@ -209,6 +219,10 @@
     - `reset() -> None`
 - **Top-Level Functions**:
   - `get_container() -> ServiceContainer`: Get the global ServiceContainer singleton.
+  - `get_container_singleton(key: str) -> Any`: Retrieve a container-managed singleton by key if initialized.
+  - `set_container_singleton(key: str, value: Any) -> None`: Bind or clear a container-managed singleton instance.
+  - `resolve_container_singleton(key: str, factory: Callable[[], T]) -> T`: Resolve or lazily initialize a container-managed singleton instance.
+  - `clear_container_singleton(key: str) -> None`: Clear a container-managed singleton instance (primarily for test isolation).
 
 #### `exceptions.py` - *Core exception taxonomy for Monika quantitative trading platform.*
 - **Path**: [`src/monika/core/exceptions.py`](src/monika/core/exceptions.py)
@@ -1900,7 +1914,7 @@
     - `to_prompt_context() -> str` - *Format balanced, non-biased quantitative telemetry for LLM reasoning.*
   - `class VectorFactorEngine`: In-memory batch execution engine for strictly causal 1D alpha factors.
     - `__init__(catalog: Optional[Dict[str, Any]]) -> None`
-    - `get_instance() -> VectorFactorEngine` - *Thread-safe singleton accessor.*
+    - `get_instance() -> VectorFactorEngine` - *Thread-safe singleton accessor via ServiceContainer.*
     - `reset() -> None`
     - `get_available_factors(category: Optional[str]) -> List[str]` - *Return registered factor IDs filtered by category and cross-sectional compatibility.*
     - `evaluate(df: pd.DataFrame, symbol: str, regime: str, ...) -> VectorFactorResult` - *Evaluate strictly causal 1D alpha factors on a single-asset OHLCV DataFrame.*
@@ -4635,8 +4649,8 @@
     - `verify_integrity() -> bool` - *Verify ledger cryptographic integrity and sequence continuity.*
     - `verify_chain_integrity() -> tuple[bool, str]` - *Verify ledger chain integrity and return detailed diagnostic verdict.*
   - `class RiskCollaborators`: Explicit dependency bundle injected into RiskGate without global locator side effects.
-  - `class RiskPortRegistry`: Centralized, resettable registry for domain risk, market, and similarity pluggable providers.
-    - `reset() -> None` - *Reset all registered factories and hooks to default None state (for tests).*
+  - `class RiskPortRegistry`: Deprecated compatibility facade delegating all risk ports directly to ServiceContainer.
+    - `reset() -> None` - *Reset all registered port factories and hooks in ServiceContainer.*
   - `class DefaultTimesFMAlphaCalculator`: Default domain fallback for TimesFM Quantile Asymmetry Skew Alpha Calculator.
     - `calculate_skew_from_quantiles(quantiles: dict[str, Any], current_price: float | None) -> dict[str, Any]` - *Compute directional skewness summary from q10/q50/q90 forecast quantiles.*
     - `get_sizing_multiplier(alpha_result: dict[str, Any], direction: str) -> float` - *Return bounded position sizing multiplier based on quantile bias alignment.*
@@ -7603,6 +7617,7 @@
   - `class PromptSectionRegistry`: Coordinates static prompt section compilation, dynamic context delta emission,
     - `__init__()`
     - `get_instance() -> 'PromptSectionRegistry'`
+    - `reset() -> None`
     - `register(section_id: str, content: Union[str, Callable[..., str]], position: str, ...) -> bool` - *Legacy-compatible plugin registration API mapped cleanly into PromptSectionRegistry.*
     - `unregister(section_id: str) -> bool`
     - `get_rendered_sections(position: Optional[str], context: Optional[Mapping[str, Any]]) -> List[str]`
@@ -8323,6 +8338,7 @@
   - `class TreeBudgetTracker`: Tracks tree-wide concurrent subagent allocations via SubagentCoordinator.
     - `__init__(max_concurrent: int) -> None`
     - `get_instance() -> TreeBudgetTracker`
+    - `reset() -> None`
     - `semaphore() -> asyncio.Semaphore`
   - `class IsolatedSubagentRunner`: Run analysis subagents with dedicated harness instances.
     - `__init__(settings: Optional[dict], coordinator: Optional[SubagentCoordinator])`
@@ -9215,6 +9231,7 @@
   - `class InteractiveQuestionHub`: Singleton coordinator managing human-in-the-loop disambiguation interactions.
     - `__init__(waiter: Optional[TimedQuestionWait]) -> None`
     - `get_instance() -> InteractiveQuestionHub`
+    - `reset() -> None`
     - `submit_answer(question_id: str, answer: Any) -> bool`
 - **Top-Level Functions**:
   - `get_timed_question_wait() -> TimedQuestionWait`: Return the shared TimedQuestionWait coordinator.
@@ -11357,8 +11374,8 @@
     - `__init__(container: Optional[ServiceContainer], event_bus: Optional[EventBus], task_registry: Optional[TaskRegistry])`
     - `registry() -> Dict[str, TradingPlugin]` - *Alias for self.plugins for backward compatibility.*
     - `manager() -> PluginManager` - *Alias for self.hook_manager for unified access.*
-    - `get_instance() -> Optional['PluginEngine']` - *Retrieve singleton PluginEngine.*
-    - `reset() -> None` - *Reset singleton PluginEngine instance.*
+    - `get_instance() -> Optional['PluginEngine']` - *Retrieve singleton PluginEngine from ServiceContainer.*
+    - `reset() -> None` - *Reset singleton PluginEngine instance in ServiceContainer.*
     - `get_context(plugin_id: str) -> Optional[PluginContext]` - *Retrieve PluginContext for a plugin.*
     - `register_hook(hook_name: str, callback: Callable, priority: int, ...) -> Callable[[], Any]` - *Register a lifecycle hook with the unified PluginManager.*
     - `unregister_hook(hook_name: str, callback: Callable) -> bool` - *Unregister a lifecycle hook.*
@@ -15686,6 +15703,7 @@
   - `class AdaptiveLLMLinguaCompressor`: Manages task-agnostic prompt compression with GPU/CPU detection and deterministic
     - `__init__(model_name: str)`
     - `get_instance() -> 'AdaptiveLLMLinguaCompressor'`
+    - `reset() -> None`
     - `detect_device() -> str` - *Detects whether adequate GPU resources exist for neural inference (>= 1.2 GB VRAM).*
     - `compress_text(text: str, rate: float, target_token: Optional[int], ...) -> str` - *Compresses narrative text while preserving semantic coherence and financial facts.*
 
@@ -16400,6 +16418,7 @@
   - `class RuntimeModelRegistry`: Thread-safe registry for runtime dynamic model overrides per task role.
     - `__init__()`
     - `get_instance() -> 'RuntimeModelRegistry'`
+    - `reset() -> None`
     - `set_role_model(task_role: str, model_name: str, slot: str) -> None` - *Dynamically override the model for a specific task role and slot.*
     - `get_role_model(task_role: str, slot: str) -> Optional[str]` - *Get the active runtime override for a role slot, if any.*
     - `clear_overrides(task_role: Optional[str]) -> None` - *Reset runtime overrides to defaults defined in settings.yaml.*

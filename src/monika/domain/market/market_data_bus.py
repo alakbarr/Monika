@@ -14,16 +14,22 @@ from typing import Any, Optional, Sequence
 import pandas as pd
 import polars as pl
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    get_container_singleton,
+    resolve_container_singleton,
+)
 from monika.domain.market.candle_ring_buffer import RingBufferHub
 
 
-class MarketDataBus:
+class MarketDataBus(metaclass=ContainerSingletonMeta):
     """
     Unified In-Memory Market Data Bus.
     Acts as the single source of truth for ultra-low latency OHLCV bar access in Monika.
     """
 
-    _instance: Optional[MarketDataBus] = None
+    _singleton_key = "singleton:market_data_bus"
     _lock = threading.RLock()
 
     def __init__(self, hub: Optional[RingBufferHub] = None):
@@ -31,17 +37,15 @@ class MarketDataBus:
 
     @classmethod
     def get_instance(cls) -> MarketDataBus:
-        with cls._lock:
-            if cls._instance is None:
-                cls._instance = cls()
-            return cls._instance
+        return resolve_container_singleton("singleton:market_data_bus", cls, lock=cls._lock)
 
     @classmethod
     def reset(cls) -> None:
         with cls._lock:
-            if cls._instance is not None:
-                cls._instance._hub.clear_all()
-            cls._instance = None
+            existing = get_container_singleton("singleton:market_data_bus")
+            if existing is not None:
+                existing._hub.clear_all()
+            clear_container_singleton("singleton:market_data_bus")
 
     def get_candles_df(
         self,

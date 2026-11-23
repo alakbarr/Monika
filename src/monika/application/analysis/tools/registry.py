@@ -13,6 +13,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Type, Union, cast
 
 from monika.application.analysis.tools.base_handler import ToolHandler
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 
 logger = logging.getLogger("TradingAgent.ToolRegistry")
 
@@ -164,10 +169,11 @@ CORE_PROTECTED_TOOLS: Set[str] = {
 }
 
 
-class ToolRegistry:
+class ToolRegistry(metaclass=ContainerSingletonMeta):
     """Central registry for all agent tools with dynamic availability, routing, and legacy support."""
 
-    _instance: Optional["ToolRegistry"] = None
+    _singleton_key = "singleton:tool_registry"
+    _singleton_catalog = True
 
     def __init__(self, parent: Optional["ToolRegistry"] = None):
         self.parent = parent
@@ -184,14 +190,12 @@ class ToolRegistry:
 
     @classmethod
     def get_instance(cls) -> "ToolRegistry":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls, catalog=True)
 
     @classmethod
     def reset_instance(cls) -> None:
         """Reset singleton (primarily for test isolation)."""
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key, catalog=True)
 
     def register_definition(self, definition: ToolDefinition, allow_override: bool = False) -> ToolDefinition:
         """Convenience method to register a ToolDefinition instance."""

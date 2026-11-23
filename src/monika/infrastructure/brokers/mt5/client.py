@@ -7,6 +7,12 @@ import sys
 import types
 from typing import Any, Optional
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 from .base import MT5MixinBase
 from .connection import MT5ConnectionMixin
 from .constants import (
@@ -61,20 +67,21 @@ from . import (
 )
 
 
-class MT5Client(MT5ConnectionMixin, MT5MarketDataMixin, MT5ExecutionMixin):
+class MT5Client(MT5ConnectionMixin, MT5MarketDataMixin, MT5ExecutionMixin, metaclass=ContainerSingletonMeta):
     """Pembungkus async untuk library MetaTrader5 Python dengan dukungan Redundant Secondary Failover Gateway."""
 
-    _instance: Optional["MT5Client"] = None
+    _singleton_key = "singleton:mt5_client"
 
     @classmethod
     def get_instance(cls, settings: Optional[dict[str, Any]] = None) -> "MT5Client":
-        if cls._instance is None:
-            cls._instance = cls(settings=settings or {})
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(settings=settings or {}),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_mt5_client(settings: Optional[dict[str, Any]] = None) -> MT5Client:

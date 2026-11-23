@@ -19,6 +19,12 @@ import threading
 from datetime import datetime, timezone, UTC
 from typing import Any, Dict, Optional
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.TokenBudgeter")
 
 SUBSYSTEM_SHARES = {
@@ -32,10 +38,10 @@ SUBSYSTEM_SHARES = {
 DEFAULT_DAILY_BUDGET = 2_000_000  # Default 2M tokens/day
 
 
-class TokenBudgetManager:
+class TokenBudgetManager(metaclass=ContainerSingletonMeta):
     """Thread-safe token budget orchestrator with subsystem partitioning and degradation gates."""
 
-    _instance: TokenBudgetManager | None = None
+    _singleton_key = "singleton:token_budgeter"
     _lock = threading.Lock()
 
     def __init__(self, settings: dict | None = None):
@@ -54,21 +60,23 @@ class TokenBudgetManager:
 
     @classmethod
     def get_instance(cls, settings: dict | None = None) -> TokenBudgetManager:
-        with cls._lock:
-            if cls._instance is None:
-                cls._instance = cls(settings)
-            elif settings:
-                cls._instance.settings = settings
+        inst = resolve_container_singleton(
+            "singleton:token_budgeter",
+            lambda: cls(settings),
+            lock=cls._lock,
+        )
+        if settings:
+            with cls._lock:
+                inst.settings = settings
                 llm_cfg = settings.get("llm", {})
                 if "daily_token_budget" in llm_cfg:
-                    cls._instance.daily_budget = int(llm_cfg["daily_token_budget"])
-            return cls._instance
+                    inst.daily_budget = int(llm_cfg["daily_token_budget"])
+        return inst
 
     @classmethod
     def reset(cls) -> None:
         """Reset the singleton instance for hermetic test isolation."""
-        with cls._lock:
-            cls._instance = None
+        clear_container_singleton("singleton:token_budgeter", lock=cls._lock)
 
     def _maybe_reset_daily(self) -> None:
         today = datetime.now(UTC).date()

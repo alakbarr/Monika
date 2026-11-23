@@ -12,6 +12,11 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.primitives import clock
 
 logger = logging.getLogger("TradingAgent.DataSources.CircuitBreaker")
@@ -44,12 +49,13 @@ class FeedStatus:
         return self.age_seconds > self.ttl_seconds
 
 
-class DataFeedCircuitBreaker:
+class DataFeedCircuitBreaker(metaclass=ContainerSingletonMeta):
     """
     Central circuit breaker for all incoming data feeds (MT5, FRED, Finnhub, Calendar, Sentiment).
     Prevents execution on stale/hallucinated macro data by tripping safety gates.
     """
 
+    _singleton_key = "singleton:data_feed_circuit_breaker"
     DEFAULT_TTLS: Dict[str, float] = {
         "mt5_ticks": 120.0,
         "fred": 345600.0,
@@ -269,17 +275,13 @@ class DataFeedCircuitBreaker:
         except Exception as e:
             logger.debug(f"[DataFeedCircuitBreaker] EventBus publish non-fatal error: {e}")
 
-    _instance: Optional[DataFeedCircuitBreaker] = None
-
     @classmethod
     def get_instance(cls) -> DataFeedCircuitBreaker:
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
 
     @classmethod
     def reset_instance(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_data_feed_circuit_breaker() -> DataFeedCircuitBreaker:

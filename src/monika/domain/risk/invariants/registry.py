@@ -9,6 +9,12 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Union
 from collections.abc import Callable
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 
 class InvariantViolationError(RuntimeError):
     """Raised when a non-negotiable trading safety invariant is breached."""
@@ -42,10 +48,10 @@ class InvariantResult:
         return self.status == InvariantStatus.FAIL
 
 
-class InvariantRegistry:
+class InvariantRegistry(metaclass=ContainerSingletonMeta):
     """Registry coordinating non-negotiable quantitative and runtime invariants."""
 
-    _instance: InvariantRegistry | None = None
+    _singleton_key = "singleton:invariant_registry"
     _default_registrations: list[Callable[[InvariantRegistry], None]] = []
 
     def __init__(self):
@@ -59,13 +65,10 @@ class InvariantRegistry:
 
     @classmethod
     def get_instance(cls, with_defaults: bool = False) -> InvariantRegistry:
-        if cls._instance is None:
-            cls._instance = cls()
-            if with_defaults:
-                cls._instance.register_defaults()
-        elif with_defaults and not cls._instance._invariants:
-            cls._instance.register_defaults()
-        return cls._instance
+        inst = resolve_container_singleton("singleton:invariant_registry", cls)
+        if with_defaults and not inst._invariants:
+            inst.register_defaults()
+        return inst
 
     def register_defaults(self) -> None:
         """Register default built-in invariants (fail-closed on registration error)."""
@@ -86,7 +89,7 @@ class InvariantRegistry:
     @classmethod
     def reset_instance(cls) -> None:
         """Reset singleton (primarily for testing)."""
-        cls._instance = None
+        clear_container_singleton("singleton:invariant_registry")
 
     def register(
         self,

@@ -37,6 +37,14 @@ from monika.application.plugins.engine.hooks import (
     get_hook_dispatcher,
     get_plugin_manager,
 )
+from monika.core.container import (
+    ContainerSingletonMeta,
+    ServiceContainer,
+    clear_container_singleton,
+    get_container,
+    get_container_singleton,
+    set_container_singleton,
+)
 from monika.core.primitives.event_bus import (
     BarClosedEvent,
     CircuitBreakerEvent,
@@ -182,12 +190,12 @@ def get_plugin_engine() -> Optional["PluginEngine"]:
     return PluginEngine.get_instance()
 
 
-class PluginEngine:
+class PluginEngine(metaclass=ContainerSingletonMeta):
     """
     Central orchestrator for discovering, loading, and managing plugin lifecycles.
     """
 
-    _instance: Optional["PluginEngine"] = None
+    _singleton_key = "singleton:plugin_engine"
 
     def __init__(
         self,
@@ -200,16 +208,25 @@ class PluginEngine:
         self.task_registry = task_registry
         self.plugins: Dict[str, TradingPlugin] = {}
         self.contexts: Dict[str, PluginContext] = {}
-        self.hook_manager: PluginManager = get_plugin_manager()
+        if self.container and hasattr(self.container, "resolve_singleton"):
+            self.hook_manager: PluginManager = self.container.resolve_singleton(
+                "singleton:plugin_manager", HookDispatcher
+            )
+        else:
+            self.hook_manager = get_plugin_manager()
         self.prompt_registry = get_prompt_section_registry()
         self.ordered_plugins: List[TradingPlugin] = []
         self._disposers: Dict[str, List[Callable[[], Any]]] = defaultdict(list)
         self._system_commands: Dict[str, Tuple[Callable, str, str]] = {}
         self._cli_commands: Dict[str, Dict[str, Any]] = {}
         self._is_started = False
-        PluginEngine._instance = self
         if self.container and hasattr(self.container, "register"):
             self.container.register("plugin_engine", self)
+            self.container.register("singleton:plugin_engine", self)
+            self.container.register("plugin_manager", self.hook_manager)
+            self.container.register("singleton:plugin_manager", self.hook_manager)
+        if self.container is not get_container():
+            set_container_singleton("singleton:plugin_engine", self)
 
     @property
     def registry(self) -> Dict[str, TradingPlugin]:
@@ -223,13 +240,13 @@ class PluginEngine:
 
     @classmethod
     def get_instance(cls) -> Optional["PluginEngine"]:
-        """Retrieve singleton PluginEngine."""
-        return cls._instance
+        """Retrieve singleton PluginEngine from ServiceContainer."""
+        return get_container_singleton("singleton:plugin_engine")
 
     @classmethod
     def reset(cls) -> None:
-        """Reset singleton PluginEngine instance."""
-        cls._instance = None
+        """Reset singleton PluginEngine instance in ServiceContainer."""
+        clear_container_singleton("singleton:plugin_engine")
 
     def get_context(self, plugin_id: str) -> Optional[PluginContext]:
         """Retrieve PluginContext for a plugin."""

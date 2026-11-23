@@ -71,19 +71,21 @@ class AgentNotifier(NotifierPort):
 
     _outbox: ClassVar[deque] = deque(maxlen=50)
     _loaded_from_disk: ClassVar[bool] = False
-    _shared_bot: ClassVar[Optional[Bot]] = None
-    _shared_token: ClassVar[Optional[str]] = None
     _flush_lock: ClassVar[Optional[asyncio.Lock]] = None
     _flush_lock_loop: ClassVar[Optional[asyncio.AbstractEventLoop]] = None
 
     def __init__(self):
+        from monika.core.container import get_container
+
         self.token = os.getenv("TELEGRAM_BOT_TOKEN") or None
         self.admin_id = os.getenv("TELEGRAM_ADMIN_CHAT_ID") or None
         if self.token:
-            if AgentNotifier._shared_bot is None or AgentNotifier._shared_token != self.token:
-                AgentNotifier._shared_bot = Bot(token=self.token)
-                AgentNotifier._shared_token = self.token
-            self.bot = AgentNotifier._shared_bot
+            container = get_container()
+            cached = container.get("notifier_telegram_bot")
+            if not isinstance(cached, tuple) or len(cached) != 2 or cached[0] != self.token:
+                cached = (self.token, Bot(token=self.token))
+                container.register("notifier_telegram_bot", cached)
+            self.bot = cached[1]
         else:
             self.bot = None
         self._ensure_loaded()

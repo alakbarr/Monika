@@ -15,6 +15,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.TurnLeaseManager")
 
 
@@ -60,26 +66,21 @@ class SymbolLease:
         self.expires_at = max(self.expires_at, datetime.now(timezone.utc) + timedelta(seconds=additional_seconds))
 
 
-class SymbolTurnLeaseManager:
+class SymbolTurnLeaseManager(metaclass=ContainerSingletonMeta):
     """
     Coordinates per-symbol execution leases and manages dynamic event coalescence.
     """
 
-    _instance: Optional["SymbolTurnLeaseManager"] = None
+    _singleton_key = "singleton:turn_lease_manager"
     _init_lock: threading.Lock = threading.Lock()
 
     @classmethod
     def get_instance(cls) -> "SymbolTurnLeaseManager":
-        if cls._instance is None:
-            with cls._init_lock:
-                if cls._instance is None:
-                    cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls, lock=cls._init_lock)
 
     @classmethod
     def reset(cls) -> None:
-        with cls._init_lock:
-            cls._instance = None
+        clear_container_singleton(cls._singleton_key, lock=cls._init_lock)
 
     def __init__(self):
         self._leases: Dict[str, SymbolLease] = {}

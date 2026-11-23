@@ -15,6 +15,11 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from monika.application.analysis.strategies.base_strategy import QUARANTINED_STRATEGY_IDS
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 
 logger = logging.getLogger("TradingAgent.StrategyDecayMonitor")
 
@@ -100,13 +105,14 @@ class StrategyHealth:
         )
 
 
-class StrategyDecayMonitor:
+class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
     """
     In-memory and stateful monitor for tracking per-strategy degradation and incubation.
     Throttles or disables strategies showing statistical breakdown in live/paper trading.
     Enforces minimum 15 paper trades incubation gate with WR >= 55% and PF >= 1.30.
     """
 
+    _singleton_key = "singleton:strategy_decay_monitor"
     MIN_INCUBATION_TRADES: int = 15
     MIN_INCUBATION_WIN_RATE: float = 0.55
     MIN_INCUBATION_PROFIT_FACTOR: float = 1.30
@@ -361,17 +367,13 @@ class StrategyDecayMonitor:
             self._db_load_failed = True
             logger.debug(f"[StrategyDecay] Failed to load decay state from DB: {e}")
 
-    _instance: Optional["StrategyDecayMonitor"] = None
-
     @classmethod
     def get_instance(cls) -> "StrategyDecayMonitor":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_strategy_decay_monitor() -> StrategyDecayMonitor:

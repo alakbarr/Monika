@@ -11,12 +11,19 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.ToolResultStorage")
 
 
-class ToolResultStorage:
+class ToolResultStorage(metaclass=ContainerSingletonMeta):
     """Manages disk-based spillover for large analytical tool execution outputs."""
 
+    _singleton_key = "singleton:tool_result_storage"
     DEFAULT_SPILL_THRESHOLD_BYTES = 16 * 1024  # 16 KB
     DEFAULT_STORAGE_DIR = Path("data/tool_results")
 
@@ -81,17 +88,13 @@ class ToolResultStorage:
             logger.warning(f"[ToolResultStorage] Spillover error for '{tool_name}': {e}")
             return raw_result, False
 
-    _instance: Optional["ToolResultStorage"] = None
-
     @classmethod
     def get_instance(cls) -> "ToolResultStorage":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_tool_result_storage() -> ToolResultStorage:

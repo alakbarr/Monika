@@ -14,6 +14,11 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.paths import get_data_dir
 
 logger = logging.getLogger("TradingAgent.TradingCycleEventLog")
@@ -65,20 +70,18 @@ class CycleEvent:
         return asdict(self)
 
 
-class TradingCycleEventLog:
+class TradingCycleEventLog(metaclass=ContainerSingletonMeta):
     """Append-only monotonic event-sourced store for trading cycles."""
 
-    _instance: Optional["TradingCycleEventLog"] = None
+    _singleton_key = "singleton:trading_cycle_event_log"
 
     @classmethod
     def get_instance(cls) -> "TradingCycleEventLog":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton("singleton:trading_cycle_event_log", cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton("singleton:trading_cycle_event_log")
 
     def __init__(self, storage_dir: Path | None = None):
         self.storage_dir = Path(storage_dir) if storage_dir else (get_data_dir() / "cycle_events")

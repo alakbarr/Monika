@@ -13,16 +13,22 @@ import re
 import threading
 from typing import Any, Dict, List, Optional
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.LLMLinguaCompressor")
 
 
-class AdaptiveLLMLinguaCompressor:
+class AdaptiveLLMLinguaCompressor(metaclass=ContainerSingletonMeta):
     """
     Manages task-agnostic prompt compression with GPU/CPU detection and deterministic
     extractive financial heuristic fallback.
     """
 
-    _instance: Optional["AdaptiveLLMLinguaCompressor"] = None
+    _singleton_key = "singleton:llmlingua_compressor"
     _lock: threading.RLock = threading.RLock()
     _device: Optional[str] = None
     _compressor: Optional[Any] = None
@@ -33,10 +39,11 @@ class AdaptiveLLMLinguaCompressor:
 
     @classmethod
     def get_instance(cls) -> "AdaptiveLLMLinguaCompressor":
-        with cls._lock:
-            if cls._instance is None:
-                cls._instance = cls()
-            return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls, lock=cls._lock)
+
+    @classmethod
+    def reset(cls) -> None:
+        clear_container_singleton(cls._singleton_key, lock=cls._lock)
 
     @classmethod
     def detect_device(cls) -> str:

@@ -24,6 +24,11 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
 
 from monika.application.services.webhook_signal_service import create_webhook_nonce_store
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.paths import resolve_data_path
 from monika.interfaces.gateway.webhook_normalizer import normalize_tradingview_payload
 
@@ -129,10 +134,10 @@ class WebhookSignatureVerifier:
 WebhookHandler = Callable[[Dict[str, Any], Dict[str, str]], Awaitable[Any]]
 
 
-class WebhookIngressRouter:
+class WebhookIngressRouter(metaclass=ContainerSingletonMeta):
     """High-reliability webhook ingress processor with idempotency cache and async dispatch."""
 
-    _instance: Optional["WebhookIngressRouter"] = None
+    _singleton_key = "singleton:webhook_ingress_router"
 
     @classmethod
     def get_instance(
@@ -141,15 +146,18 @@ class WebhookIngressRouter:
         enforce_signature: bool = True,
         enforce_timestamp: bool = True,
     ) -> "WebhookIngressRouter":
-        if cls._instance is None:
-            cls._instance = cls(
-                verifier=verifier, enforce_signature=enforce_signature, enforce_timestamp=enforce_timestamp
-            )
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(
+                verifier=verifier,
+                enforce_signature=enforce_signature,
+                enforce_timestamp=enforce_timestamp,
+            ),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
     def __init__(
         self,

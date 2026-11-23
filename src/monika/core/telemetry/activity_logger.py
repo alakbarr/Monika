@@ -20,6 +20,12 @@ from typing import Optional
 
 from dotenv import load_dotenv
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 load_dotenv()
 
 # ---------------------------------------------------------------------------
@@ -181,23 +187,21 @@ def setup_logging(
 # ---------------------------------------------------------------------------
 
 
-class ActivityLogger:
+class ActivityLogger(metaclass=ContainerSingletonMeta):
     """
     Penulis log asinkron ke DB `activity_log`.
     Didesain non-blocking, exception di-handle internal agar tidak mengganggu logika utama.
     """
 
-    _instance: Optional["ActivityLogger"] = None
+    _singleton_key = "singleton:activity_logger"
 
     @classmethod
     def get_instance(cls) -> "ActivityLogger":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
     def __init__(self):
         self._logger = logging.getLogger("TradingAgent.ActivityLogger")

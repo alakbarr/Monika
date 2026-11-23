@@ -11,13 +11,22 @@ import logging
 import threading
 from typing import Any, Dict, Optional, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.CycleBudgetGuard")
 
 
-class CycleBudgetGuard:
+class CycleBudgetGuard(metaclass=ContainerSingletonMeta):
     """
     Guard untuk mengawasi akumulasi penggunaan token dalam satu siklus analisis.
     """
+
+    _singleton_key = "singleton:cycle_budget_guard"
+    _instance_lock: threading.RLock = threading.RLock()
 
     def __init__(
         self,
@@ -122,20 +131,17 @@ class CycleBudgetGuard:
             self._cost_usd_used = 0.0
         logger.debug("[CycleBudgetGuard] Budget counters reset for new cycle.")
 
-    _instance: Optional["CycleBudgetGuard"] = None
-    _instance_lock: threading.RLock = threading.RLock()
-
     @classmethod
     def get_instance(cls, settings: Optional[dict] = None) -> "CycleBudgetGuard":
-        with cls._instance_lock:
-            if cls._instance is None:
-                cls._instance = cls.from_settings(settings)
-            return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls.from_settings(settings),
+            lock=cls._instance_lock,
+        )
 
     @classmethod
     def reset_instance(cls) -> None:
-        with cls._instance_lock:
-            cls._instance = None
+        clear_container_singleton(cls._singleton_key, lock=cls._instance_lock)
 
 
 def get_cycle_budget_guard(settings: Optional[dict] = None) -> CycleBudgetGuard:

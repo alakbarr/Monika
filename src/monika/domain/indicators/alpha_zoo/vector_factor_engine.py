@@ -23,6 +23,13 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import numpy as np
+
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    get_container_singleton,
+    resolve_container_singleton,
+)
 import pandas as pd
 
 from monika.domain.indicators.alpha_zoo.meta import AlphaCategory, AlphaMeta
@@ -87,7 +94,7 @@ class VectorFactorResult:
         return "\n".join(lines)
 
 
-class VectorFactorEngine:
+class VectorFactorEngine(metaclass=ContainerSingletonMeta):
     """In-memory batch execution engine for strictly causal 1D alpha factors."""
 
     REGIME_CATEGORY_MAP: Dict[str, List[AlphaCategory]] = {
@@ -101,7 +108,7 @@ class VectorFactorEngine:
     }
 
     _LOCK = threading.Lock()
-    _instance: Optional[VectorFactorEngine] = None
+    _singleton_key = "singleton:vector_factor_engine"
 
     def __init__(self, catalog: Optional[Dict[str, Any]] = None) -> None:
         self._catalog: Dict[str, Any] = dict(catalog) if catalog else {}
@@ -109,18 +116,16 @@ class VectorFactorEngine:
 
     @classmethod
     def get_instance(cls) -> VectorFactorEngine:
-        """Thread-safe singleton accessor."""
-        with cls._LOCK:
-            if cls._instance is None:
-                cls._instance = cls()
-            return cls._instance
+        """Thread-safe singleton accessor via ServiceContainer."""
+        return resolve_container_singleton("singleton:vector_factor_engine", cls, lock=cls._LOCK)
 
     @classmethod
     def reset(cls) -> None:
         with cls._LOCK:
-            if cls._instance is not None and cls._instance._executor is not None:
-                cls._instance._executor.shutdown(wait=False)
-            cls._instance = None
+            existing = get_container_singleton("singleton:vector_factor_engine")
+            if existing is not None and existing._executor is not None:
+                existing._executor.shutdown(wait=False)
+            clear_container_singleton("singleton:vector_factor_engine")
 
     def get_available_factors(
         self,

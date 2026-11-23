@@ -23,6 +23,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
+
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    get_container_singleton,
+    resolve_container_singleton,
+)
 import polars as pl
 
 
@@ -332,12 +339,12 @@ class CandleRingBuffer:
         raise ValueError(f"Unsupported candle timestamp type: {type(ts).__name__}")
 
 
-class RingBufferHub:
+class RingBufferHub(metaclass=ContainerSingletonMeta):
     """
     Central Thread-Safe In-Memory Hub managing CandleRingBuffers for all instruments and timeframes.
     """
 
-    _instance: Optional[RingBufferHub] = None
+    _singleton_key = "singleton:ring_buffer_hub"
     _lock = threading.RLock()
 
     def __init__(self, default_capacity: int = 1000):
@@ -347,17 +354,19 @@ class RingBufferHub:
 
     @classmethod
     def get_instance(cls, default_capacity: int = 1000) -> RingBufferHub:
-        with cls._lock:
-            if cls._instance is None:
-                cls._instance = cls(default_capacity=default_capacity)
-            return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(default_capacity=default_capacity),
+            lock=cls._lock,
+        )
 
     @classmethod
     def reset(cls) -> None:
         with cls._lock:
-            if cls._instance is not None:
-                cls._instance.clear_all()
-            cls._instance = None
+            existing = get_container_singleton(cls._singleton_key)
+            if existing is not None:
+                existing.clear_all()
+            clear_container_singleton(cls._singleton_key)
 
     def clear_all(self) -> None:
         with self._hub_lock:

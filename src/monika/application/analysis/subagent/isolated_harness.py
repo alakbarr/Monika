@@ -17,6 +17,11 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.application.agent.harness.subagent_coordinator import (
     MAX_CONCURRENT_LLM_CALLS,
     MAX_SUBAGENT_DEPTH,
@@ -32,10 +37,10 @@ _subagent_depth: contextvars.ContextVar[int] = contextvars.ContextVar("_subagent
 MAX_TOTAL_CONCURRENT_AGENTS: int = MAX_CONCURRENT_LLM_CALLS
 
 
-class TreeBudgetTracker:
+class TreeBudgetTracker(metaclass=ContainerSingletonMeta):
     """Tracks tree-wide concurrent subagent allocations via SubagentCoordinator."""
 
-    _instance: Optional[TreeBudgetTracker] = None
+    _singleton_key = "singleton:tree_budget_tracker"
 
     def __init__(self, max_concurrent: int = MAX_TOTAL_CONCURRENT_AGENTS) -> None:
         self.max_concurrent = max_concurrent
@@ -46,9 +51,11 @@ class TreeBudgetTracker:
 
     @classmethod
     def get_instance(cls) -> TreeBudgetTracker:
-        if cls._instance is None:
-            cls._instance = TreeBudgetTracker()
-        return cls._instance
+        return resolve_container_singleton(cls._singleton_key, cls)
+
+    @classmethod
+    def reset(cls) -> None:
+        clear_container_singleton(cls._singleton_key)
 
     @property
     def semaphore(self) -> asyncio.Semaphore:

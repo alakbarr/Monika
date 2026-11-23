@@ -22,6 +22,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
+
 logger = logging.getLogger("TradingAgent.Application.PairingService")
 
 DEFAULT_PAIRED_USERS_STORE = "data/paired_users.json"
@@ -54,25 +60,21 @@ class ActivePairingRequest:
     max_attempts: int = 3
 
 
-class PairingManager:
+class PairingManager(metaclass=ContainerSingletonMeta):
     """Manages user authorization via secure out-of-band console OTP pairing."""
 
-    _instance: Optional[PairingManager] = None
+    _singleton_key = "singleton:pairing_manager"
 
     @classmethod
     def get_instance(cls, store_path: str = DEFAULT_PAIRED_USERS_STORE) -> PairingManager:
-        existing = globals().get("_GLOBAL_PAIRING_MANAGER")
-        if existing is not None:
-            return existing
-        if cls._instance is None:
-            cls._instance = cls(store_path=store_path)
-            globals()["_GLOBAL_PAIRING_MANAGER"] = cls._instance
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(store_path=store_path),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
-        globals()["_GLOBAL_PAIRING_MANAGER"] = None
+        clear_container_singleton(cls._singleton_key)
 
     def __init__(self, store_path: str = DEFAULT_PAIRED_USERS_STORE):
         self.store_path = store_path
@@ -281,9 +283,6 @@ class PairingManager:
             plat_clean = platform.strip().lower()
             return [r for r in records if r.platform.lower() == plat_clean]
         return records
-
-
-_GLOBAL_PAIRING_MANAGER: Optional[PairingManager] = None
 
 
 def get_pairing_manager(store_path: str = DEFAULT_PAIRED_USERS_STORE) -> PairingManager:

@@ -14,13 +14,15 @@ from collections.abc import Callable
 
 import yaml
 
+from monika.core.container import ContainerSingletonMeta, resolve_container_singleton
+
 logger = logging.getLogger("TradingAgent.ConfigManager")
 
 
-class ConfigManager:
+class ConfigManager(metaclass=ContainerSingletonMeta):
     """Central configuration event bus and hot-reload supervisor."""
 
-    _instance: ConfigManager | None = None
+    _singleton_key = "singleton:config_manager"
     _subscribers: dict[str, list[Callable[[dict[str, Any]], None]]] = {}
     _last_mtimes: dict[str, float] = {}
     _is_watching: bool = False
@@ -38,9 +40,7 @@ class ConfigManager:
 
     @classmethod
     def get_instance(cls, config_paths: list[str] | None = None) -> ConfigManager:
-        if cls._instance is None:
-            cls._instance = ConfigManager(config_paths)
-        return cls._instance
+        return resolve_container_singleton("singleton:config_manager", lambda: cls(config_paths))
 
     def _record_mtimes(self) -> None:
         for p in self.config_paths:

@@ -14,6 +14,11 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    resolve_container_singleton,
+)
 from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.AdHocSubagentManager")
@@ -34,11 +39,13 @@ class AdHocInvestigationVerdict:
         return asdict(self)
 
 
-class AdHocSubagentManager:
+class AdHocSubagentManager(metaclass=ContainerSingletonMeta):
     """
     Manages non-blocking on-demand market investigation subagents.
     Operates outside the global cycle lock to prevent pipeline stalls.
     """
+
+    _singleton_key = "singleton:adhoc_subagent_manager"
 
     def __init__(self, settings: Optional[dict] = None, max_concurrency: int = 3):
         self.settings = settings or {}
@@ -176,17 +183,16 @@ class AdHocSubagentManager:
             )
             return verdict
 
-    _instance: Optional["AdHocSubagentManager"] = None
-
     @classmethod
     def get_instance(cls, settings: Optional[dict] = None) -> "AdHocSubagentManager":
-        if cls._instance is None:
-            cls._instance = cls(settings=settings)
-        return cls._instance
+        return resolve_container_singleton(
+            cls._singleton_key,
+            lambda: cls(settings=settings),
+        )
 
     @classmethod
     def reset(cls) -> None:
-        cls._instance = None
+        clear_container_singleton(cls._singleton_key)
 
 
 def get_adhoc_manager(settings: Optional[dict] = None) -> AdHocSubagentManager:

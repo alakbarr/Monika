@@ -11,26 +11,34 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    get_container_singleton,
+    resolve_container_singleton,
+)
 
-class MetricsCollector:
+
+class MetricsCollector(metaclass=ContainerSingletonMeta):
     """Singleton thread-safe in-memory metric collector yang menghasilkan format Prometheus."""
 
-    _instance: MetricsCollector | None = None
+    _singleton_key = "singleton:metrics_collector"
     _lock = threading.RLock()
 
     def __new__(cls):
-        with cls._lock:
-            if cls._instance is None:
-                cls._instance = super(MetricsCollector, cls).__new__(cls)
-                cls._instance._init_metrics()
-            return cls._instance
+        def _create() -> "MetricsCollector":
+            instance = super(MetricsCollector, cls).__new__(cls)
+            instance._init_metrics()
+            return instance
+
+        return resolve_container_singleton(cls._singleton_key, _create, lock=cls._lock)
 
     @classmethod
     def reset(cls) -> None:
         """Reset singleton and metrics state for test isolation."""
         with cls._lock:
-            if cls._instance is not None:
-                cls._instance._init_metrics()
+            existing = get_container_singleton(cls._singleton_key)
+            if existing is not None:
+                existing._init_metrics()
 
     def _init_metrics(self):
         self._counters: dict[str, float] = {}

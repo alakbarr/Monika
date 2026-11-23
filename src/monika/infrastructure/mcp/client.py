@@ -17,6 +17,12 @@ import urllib.parse
 
 import aiohttp
 
+from monika.core.container import (
+    ContainerSingletonMeta,
+    clear_container_singleton,
+    get_container_singleton,
+    resolve_container_singleton,
+)
 from monika.core.paths import get_repo_root
 from monika.domain.ports.mcp import McpToolRegistrarFn, get_mcp_bridge_registrar
 from monika.core.process_compat import (
@@ -536,10 +542,10 @@ class McpServerProcess:
             self.process = None
 
 
-class McpClientManager:
+class McpClientManager(metaclass=ContainerSingletonMeta):
     """Manages connections to all configured external MCP servers with disk schema caching."""
 
-    _instance: Optional[McpClientManager] = None
+    _singleton_key = "singleton:mcp_client_manager"
 
     def __init__(
         self,
@@ -555,17 +561,16 @@ class McpClientManager:
     @classmethod
     def get_instance(cls, settings: Optional[Dict[str, Any]] = None) -> McpClientManager:
         """Get or initialize singleton instance of McpClientManager."""
-        if cls._instance is None:
-            cls._instance = cls(settings)
-        elif settings and not cls._instance.settings:
-            cls._instance.settings = settings
-        return cls._instance
+        inst = resolve_container_singleton(cls._singleton_key, lambda: cls(settings))
+        if settings and not inst.settings:
+            inst.settings = settings
+        return inst
 
     @classmethod
     def reset_instance(cls) -> None:
         """Reset singleton and terminate any live subprocess handles synchronously."""
-        inst = cls._instance
-        cls._instance = None
+        inst = get_container_singleton(cls._singleton_key)
+        clear_container_singleton(cls._singleton_key)
         if inst is not None:
             for srv in list(inst.servers.values()):
                 proc = getattr(srv, "process", None)
