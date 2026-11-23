@@ -24,7 +24,23 @@ from monika.application.orchestrator.agent import TradingAgent
 from monika.application.orchestrator.lifecycle import BANNER
 from monika.core.config.settings import load_all_config
 from monika.core.platform import configure_event_loop
-from monika.infrastructure.database.db import close_db, init_db
+from monika.domain.ports.persistence_port import PersistencePort
+from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
+
+
+async def init_db() -> None:
+    """Initialize configured persistence storage through PersistencePort."""
+    from monika.application.bootstrap import resolve_port
+
+    await resolve_port("persistence_port", PersistencePort).maintenance.initialize()
+
+
+async def close_db() -> None:
+    """Close configured persistence storage through PersistencePort."""
+    from monika.application.bootstrap import resolve_port
+
+    await resolve_port("persistence_port", PersistencePort).maintenance.close()
+
 
 logger = logging.getLogger("TradingAgent.Main")
 
@@ -140,9 +156,9 @@ async def _amain() -> None:
     container.register("dry_run", effective_dry_run)
 
     # Configure Gemini Rate Limiter limits from settings
-    from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import configure_from_settings
+    from monika.application.bootstrap import resolve_port
 
-    configure_from_settings(settings)
+    resolve_port("service_operator_store", ServiceOperatorStorePort).configure_llm_rate_limiters(settings)
 
     # Init DB (create tables)
     logger.info("Initializing database...")

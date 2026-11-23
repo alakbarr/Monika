@@ -1,35 +1,32 @@
 """
 SSVP Coordinator — Shared State Verification Protocol
 Implements research-compliant SSVP with selective, threshold-gated synchronization.
-
-Key improvements over initial implementation:
-1. Per-symbol CDS (not global)
-2. Selective sync (only when CDS > threshold)
-3. Explicit ContextMerge integration
-4. Anti-contamination guards
 """
+
+from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from monika.application.bootstrap import resolve_port
+from monika.core.primitives import clock
+from monika.domain.ports.protocol_store_port import ProtocolStorePort
 
 logger = logging.getLogger("TradingAgent.SSVPCoordinator")
 
 
 class SSVPCoordinator:
-    """
-    Coordinates context synchronization between Stage 1 and Stage 2 agents.
+    """Coordinates context synchronization between Stage 1 and Stage 2 agents."""
 
-    Per research: SSVP pauses joint reasoning only when CDS exceeds threshold,
-    prevents contamination via selective synchronization.
-    """
-
-    def __init__(self, settings: Optional[dict] = None):
+    def __init__(
+        self,
+        settings: Optional[dict[str, Any]] = None,
+        *,
+        store: Optional[ProtocolStorePort] = None,
+    ) -> None:
         self.settings = settings or {}
+        self._store = store
         from monika.application.protocol.enhanced_cds import get_cds_thresholds
 
         self.thresholds = get_cds_thresholds(settings)
@@ -38,46 +35,37 @@ class SSVPCoordinator:
         self.block_threshold = self.thresholds["block_buysell"]
         self.abort_threshold = self.thresholds["abort_all"]
 
-    async def _refresh_thresholds(self, session: AsyncSession):
+    def _get_store(self) -> ProtocolStorePort:
+        return resolve_port("protocol_store", ProtocolStorePort, self._store)
+
+    async def _refresh_thresholds(self, session: Any) -> None:
         """Refresh dynamic thresholds from database."""
         from monika.application.protocol.enhanced_cds import get_cds_thresholds_async
 
-        self.thresholds = await get_cds_thresholds_async(session, self.settings)
+        self.thresholds = await get_cds_thresholds_async(session, self.settings, store=self._get_store())
         self.warning_threshold = self.thresholds["warning"]
         self.sync_threshold = self.thresholds["sync_trigger"]
         self.block_threshold = self.thresholds["block_buysell"]
         self.abort_threshold = self.thresholds["abort_all"]
 
-    async def check_pre_stage2_sync(self, session: AsyncSession, settings: dict) -> tuple[bool, float, str]:
-        """
-        Pre-Stage-2 SSVP check.
-
-        Returns: (should_proceed_globally, max_cds_across_symbols, status_message)
-
-        Note: Even if should_proceed=True, individual symbols may still have
-        high CDS and need ContextMerge. Use compute_per_symbol_safety() for that.
-        """
+    async def check_pre_stage2_sync(self, session: Any, settings: dict[str, Any]) -> tuple[bool, float, str]:
+        """Pre-Stage-2 SSVP check. Fails closed (`CDS=1.0`) if brief is missing or invalid."""
         from monika.application.protocol.brief_contamination_guard import BriefContaminationGuard
-        from monika.infrastructure.database.models import FundamentalBrief
 
-        # Get latest brief
-        brief = (
-            await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-        ).scalar_one_or_none()
-
+        repo = self._get_store()
+        brief = await repo.get_latest_brief(tx=session)
         if not brief or not brief.structured_json:
-            return False, 0.0, "No fundamental brief available"
+            return False, 1.0, "No fundamental brief available"
 
         await self._refresh_thresholds(session)
 
         try:
             brief_data = json.loads(brief.structured_json)
         except Exception:
-            return False, 0.0, "Cannot parse fundamental brief"
+            return False, 1.0, "Cannot parse fundamental brief"
 
-        # Validate brief integrity (contamination guard)
         is_safe, contamination_issues, contamination_risk = await BriefContaminationGuard.validate_brief_integrity(
-            session, brief_data, settings
+            session, brief_data, settings, store=repo
         )
 
         if not is_safe:
@@ -88,14 +76,12 @@ class SSVPCoordinator:
             logger.warning(msg)
             return False, 1.0, msg
 
-        # Compute per-symbol CDS
         asset_universe = settings.get("trading", {}).get("asset_universe", [])
         per_symbol_safety = await BriefContaminationGuard.compute_per_symbol_safety(
-            session, brief_data, asset_universe, settings
+            session, brief_data, asset_universe, settings, store=repo
         )
 
-        # Aggregate stats
-        cds_values = [v["cds"] for v in per_symbol_safety.values()]
+        cds_values = [float(v["cds"]) for v in per_symbol_safety.values()]
         max_cds = max(cds_values) if cds_values else 0.0
         avg_cds = sum(cds_values) / len(cds_values) if cds_values else 0.0
 
@@ -103,26 +89,22 @@ class SSVPCoordinator:
         blocked_count = sum(1 for v in per_symbol_safety.values() if v["safety_level"] in ("abort", "block_buysell"))
         total_count = len(per_symbol_safety)
 
-        # Log summary
         logger.info(
-            f"[SSVP] Pre-Stage-2 sync check: "
-            f"max_cds={max_cds:.3f}, avg_cds={avg_cds:.3f}, "
-            f"aborted={abort_count}/{total_count}, blocked={blocked_count}/{total_count}, "
-            f"brief_contamination_risk={contamination_risk:.2f}"
+            "[SSVP] Pre-Stage-2 sync check: max_cds=%.3f, avg_cds=%.3f, aborted=%d/%d, blocked=%d/%d, brief_contamination_risk=%.2f",
+            max_cds,
+            avg_cds,
+            abort_count,
+            total_count,
+            blocked_count,
+            total_count,
+            contamination_risk,
         )
 
-        # Phase 5: Budget-aware SSVP
-        from monika.infrastructure.database.models import SystemConfig
-
-        budget_cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == "api_cost_tracking"))
-        ).scalar_one_or_none()
+        budget_val = await repo.get_system_config_value("api_cost_tracking", tx=session)
         budget_remaining_pct = 100.0
-        if budget_cfg and budget_cfg.value:
+        if budget_val:
             try:
-                from monika.core.primitives import clock
-
-                history = json.loads(budget_cfg.value)
+                history = json.loads(budget_val)
                 now = clock.now()
                 current_day = now.strftime("%Y-%m-%d")
                 daily_tokens = sum(
@@ -135,17 +117,16 @@ class SSVPCoordinator:
                         "daily_token_limit", settings.get("cost_tracking", {}).get("daily_anthropic_limit", 10_000_000)
                     )
                 )
-                daily_pct_used = (daily_tokens / daily_limit) * 100 if daily_limit else 0
+                daily_pct_used = (daily_tokens / daily_limit) * 100 if daily_limit else 0.0
                 budget_remaining_pct = 100.0 - daily_pct_used
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-        # Decision: abort ALL only if majority of symbols have high CDS
-        # This implements selective sync (not full-broadcast abort)
         abort_ratio_threshold = 0.8 if budget_remaining_pct < 15.0 else 0.6
         if budget_remaining_pct < 15.0:
             logger.warning(
-                f"[SSVP] Daily token budget < 15% (remaining {budget_remaining_pct:.1f}%). Limiting fallback triggers."
+                "[SSVP] Daily token budget < 15%% (remaining %.1f%%). Limiting fallback triggers.",
+                budget_remaining_pct,
             )
 
         if total_count > 0 and abort_count / total_count > abort_ratio_threshold:
@@ -158,8 +139,6 @@ class SSVPCoordinator:
             logger.warning(msg)
             return False, max_cds, msg
 
-        # If brief is contaminated but CDS per-symbol varies, still proceed
-        # (selective sync handles it per-symbol)
         contamination_note = ""
         if contamination_risk > 0.50:
             contamination_note = f" [BRIEF WARNING: contamination_risk={contamination_risk:.2f}]"
@@ -168,43 +147,35 @@ class SSVPCoordinator:
         return True, max_cds, msg
 
     async def compute_per_symbol_contexts(
-        self, session: AsyncSession, brief_data: dict, symbols: list[str]
+        self, session: Any, brief_data: dict[str, Any], symbols: list[str]
     ) -> dict[str, str]:
-        """
-        Compute per-symbol SSVP context injection strings.
-        Only symbols with CDS > warning threshold get context injection.
-        Others get empty string (no unnecessary noise).
-        """
+        """Compute per-symbol SSVP context injection strings."""
         from monika.application.protocol.brief_contamination_guard import BriefContaminationGuard
 
         await self._refresh_thresholds(session)
-
         per_symbol_safety = await BriefContaminationGuard.compute_per_symbol_safety(
-            session, brief_data, symbols, self.settings
+            session, brief_data, symbols, self.settings, store=self._get_store()
         )
 
-        contexts = {}
+        contexts: dict[str, str] = {}
         for symbol, safety_info in per_symbol_safety.items():
-            cds = safety_info["cds"]
-
+            cds = float(safety_info["cds"])
             if cds >= self.warning_threshold:
-                contexts[symbol] = safety_info["context"]
-                logger.info(f"[SSVP] {symbol}: CDS={cds:.3f} safety={safety_info['safety_level']} → context injected")
+                contexts[symbol] = str(safety_info["context"])
+                logger.info(
+                    "[SSVP] %s: CDS=%.3f safety=%s -> context injected",
+                    symbol,
+                    cds,
+                    safety_info["safety_level"],
+                )
             else:
-                contexts[symbol] = ""  # No injection for low-CDS symbols
-
+                contexts[symbol] = ""
         return contexts
 
-    async def compute_post_stage2_sync(self, session: AsyncSession, pa_results: dict) -> tuple[dict, list[str]]:
-        """
-        Post-Stage-2 cross-agent synchronization.
-
-        Implements SELECTIVE suppression of contradicting agents per research:
-        - Only suppress the LOWER-CONFIDENCE agent in contradicting pairs
-        - Do NOT propagate the "winning" agent's belief to others (no full-broadcast)
-
-        Returns: (updated_pa_results, suppressed_symbols_list)
-        """
+    async def compute_post_stage2_sync(
+        self, session: Any, pa_results: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[str]]:
+        """Post-Stage-2 cross-agent synchronization with selective lower-confidence suppression."""
         ssvp_enabled = self.settings.get("ssvp", {}).get("cross_agent_sync_enabled", True)
         if not ssvp_enabled:
             return pa_results, []
@@ -214,37 +185,32 @@ class SSVPCoordinator:
         synchronizer = CrossAgentSynchronizer(
             contradiction_threshold=self.settings.get("ssvp", {}).get("cross_agent_contradiction_threshold", 0.65)
         )
-
         pairs_with_contradiction = synchronizer.detect_contradictions(pa_results)
-
         if not pairs_with_contradiction:
             return pa_results, []
 
-        # Log contradictions
         for pair_info in pairs_with_contradiction:
             logger.warning(
-                f"[SSVP Cross-Agent] Contradiction: "
-                f"{pair_info['sym1']} ({pair_info['dir1']}) vs "
-                f"{pair_info['sym2']} ({pair_info['dir2']}), "
-                f"expected_corr={pair_info['expected_corr']:.2f}, "
-                f"suspect={pair_info['suspect']}"
+                "[SSVP Cross-Agent] Contradiction: %s (%s) vs %s (%s), expected_corr=%.2f, suspect=%s",
+                pair_info["sym1"],
+                pair_info["dir1"],
+                pair_info["sym2"],
+                pair_info["dir2"],
+                pair_info["expected_corr"],
+                pair_info["suspect"],
             )
 
         updated_results, suppressed = synchronizer.apply_selective_suppression(pa_results, pairs_with_contradiction)
-
         return updated_results, suppressed
 
     def build_reconciliation_context(
-        self, symbol: Optional[str] = None, cds: Optional[float] = None, breakdown: Optional[dict] = None
+        self,
+        symbol: Optional[str] = None,
+        cds: Optional[float] = None,
+        breakdown: Optional[dict[str, Any]] = None,
     ) -> str:
-        """
-        Build reconciliation context string for a symbol.
-        Returns empty string if CDS is below warning threshold.
-        """
-        if symbol is None or cds is None:
-            return ""
-
-        if cds < self.warning_threshold:
+        """Build reconciliation context string for a symbol."""
+        if symbol is None or cds is None or cds < self.warning_threshold:
             return ""
 
         from monika.application.protocol.brief_contamination_guard import (
@@ -252,8 +218,9 @@ class SSVPCoordinator:
             _build_warning_context,
         )
 
+        effective_breakdown = breakdown or {}
         if cds < self.sync_threshold:
-            return _build_warning_context(symbol, cds, breakdown or {})
-        else:
-            force_wait = cds >= self.block_threshold
-            return _build_contextmerge_prompt(symbol, cds, breakdown or {}, force_wait=force_wait)
+            return _build_warning_context(symbol, cds, effective_breakdown)
+        if cds < self.block_threshold:
+            return _build_contextmerge_prompt(symbol, cds, effective_breakdown, force_wait=False)
+        return _build_contextmerge_prompt(symbol, cds, effective_breakdown, force_wait=True)

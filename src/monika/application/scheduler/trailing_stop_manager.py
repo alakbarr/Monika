@@ -16,17 +16,25 @@ import json
 import logging
 import math
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, AsyncContextManager, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import Position, PriceOHLCV, TechnicalIndicator
+from monika.domain.ports.runtime_ports import get_pip_size as _get_pip_size
+from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
 
 logger = logging.getLogger("TradingAgent.TrailingStop")
+
+
+def _trade_store() -> SchedulerTradeStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_trade_store", SchedulerTradeStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerTradeStorePort."""
+    return _trade_store().open_tx(read_only=read_only)
 
 
 class TrailingStopManager:
@@ -76,16 +84,13 @@ class TrailingStopManager:
         is_saturday = weekday == 5  # Tetap block sabtu untuk forex
         self._is_forex_blocked = is_friday_close or is_sunday_open or is_saturday
 
+        store = _trade_store()
         async with get_session() as session:
             # PRD NFR-4: Trailing stop & capital protection remain active during trading_paused/system_paused;
             # only skip when emergency kill_switch is actively liquidating everything.
-            from monika.infrastructure.database.models import SystemConfig
-
-            kill_cfgs = (
-                (await session.execute(select(SystemConfig).where(SystemConfig.key == "kill_switch"))).scalars().all()
-            )
-            for kill_cfg in kill_cfgs:
-                if kill_cfg and kill_cfg.value and str(kill_cfg.value).lower().startswith("true"):
+            kill_vals = await store.list_kill_switch_values(tx=session)
+            for kill_val in kill_vals:
+                if kill_val and str(kill_val).lower().startswith("true"):
                     logger.debug("TrailingStopManager: Skipped check because kill_switch is active")
                     return {"skipped": True, "reason": "kill_switch_active"}
 
@@ -99,16 +104,11 @@ class TrailingStopManager:
                 ]
             else:
                 open_positions = list(
-                    (
-                        await session.execute(
-                            select(Position).where(
-                                Position.status == "open",
-                                Position.is_paper.is_(bool(eff_is_paper)),
-                            )
-                        )
+                    await store.list_positions_by_status(
+                        statuses=["open"],
+                        is_paper=bool(eff_is_paper),
+                        tx=session,
                     )
-                    .scalars()
-                    .all()
                 )
 
             # Update in-memory state cache with fresh open symbols
@@ -125,23 +125,13 @@ class TrailingStopManager:
             atr_map = {}
             for p in open_positions:
                 if p.symbol not in atr_map:
-                    atr_row = (
-                        await session.execute(
-                            select(TechnicalIndicator)
-                            .where(TechnicalIndicator.symbol == p.symbol)
-                            .where(TechnicalIndicator.timeframe == self.check_timeframe)
-                            .where(TechnicalIndicator.indicator_name == "ATR_14")
-                            .order_by(TechnicalIndicator.timestamp.desc())
-                            .limit(1)
-                        )
-                    ).scalar_one_or_none()
-                    if atr_row:
-                        import json
-
-                        try:
-                            atr_map[p.symbol] = float(json.loads(atr_row.value_json))
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                    atr_val = await store.get_latest_atr_indicator(
+                        symbols=[p.symbol],
+                        timeframes=[self.check_timeframe],
+                        tx=session,
+                    )
+                    if atr_val is not None:
+                        atr_map[p.symbol] = atr_val
             await self.order_emulator.sync_positions(open_positions, atr_lookup=atr_map)
 
             adjustments = []
@@ -158,9 +148,7 @@ class TrailingStopManager:
 
         return {"positions_checked": len(open_positions), "adjustments": adjustments}
 
-    async def _check_position(
-        self, session: AsyncSession, pos: Position, current_price_override: Optional[float] = None
-    ) -> dict:
+    async def _check_position(self, session: Any, pos: Any, current_price_override: Optional[float] = None) -> dict:
         """Evaluasi logika Breakeven & Trailing per posisi."""
         if not pos.sl or not pos.entry_price or not pos.mt5_ticket:
             return {}
@@ -169,8 +157,8 @@ class TrailingStopManager:
         from datetime import timedelta
 
         from monika.domain.market.currency_utils import get_symbol_currencies
-        from monika.infrastructure.database.models import EconomicCalendar
 
+        store = _trade_store()
         news_window_minutes = self.settings.get("trading", {}).get("risk", {}).get("news_window_minutes", 30)
         window = timedelta(minutes=news_window_minutes)
         now = clock.now()
@@ -188,16 +176,15 @@ class TrailingStopManager:
 
         try:
             pos_currencies = get_symbol_currencies(pos.symbol)
-            upcoming_pos_news = (
-                await session.execute(
-                    select(EconomicCalendar)
-                    .where(EconomicCalendar.impact.in_(["high", "High", "HIGH"]))
-                    .where(EconomicCalendar.currency.in_(list(pos_currencies)))
-                    .where(EconomicCalendar.event_time >= now)
-                    .where(EconomicCalendar.event_time <= now + window)
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            upcoming_list: list[Any] = await store.list_upcoming_calendar_events(
+                impacts=["high", "High", "HIGH"],
+                window_start=now,
+                window_end=now + window,
+                currencies=list(pos_currencies),
+                limit=1,
+                tx=session,
+            )
+            upcoming_pos_news = upcoming_list[0] if upcoming_list else None
             if upcoming_pos_news:
                 event_time_str = (
                     upcoming_pos_news.event_time.strftime("%H:%M UTC") if upcoming_pos_news.event_time else "?"
@@ -248,27 +235,17 @@ class TrailingStopManager:
         sym_aliases = symbol_query_aliases(pos.symbol)
 
         if current_price is None:
-            last_bar = None
             px_tfs: list[str] = []
             for tf in (self.check_timeframe, "D1", "H4", "H1", "M15"):
                 if tf and tf not in px_tfs:
                     px_tfs.append(tf)
-            for tf in px_tfs:
-                last_bar = (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol.in_(sym_aliases))
-                        .where(PriceOHLCV.timeframe == tf)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if last_bar:
-                    break
-
-            if not last_bar:
+            current_price = await store.get_latest_close_price(
+                symbols=sym_aliases,
+                timeframes=px_tfs,
+                tx=session,
+            )
+            if current_price is None:
                 return {}
-            current_price = last_bar.close
 
         # Get ATR (with multi-timeframe fallback for D1-only Equity CFDs & H4 Metals)
         atr_tfs: list[str] = []
@@ -283,30 +260,17 @@ class TrailingStopManager:
             if tf and tf not in atr_tfs:
                 atr_tfs.append(tf)
 
-        atr_row = None
-        for tf in atr_tfs:
-            atr_row = (
-                await session.execute(
-                    select(TechnicalIndicator)
-                    .where(TechnicalIndicator.symbol.in_(sym_aliases))
-                    .where(TechnicalIndicator.timeframe == tf)
-                    .where(TechnicalIndicator.indicator_name == "ATR_14")
-                    .order_by(TechnicalIndicator.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if atr_row:
-                break
-
-        atr = 0.0
-        if atr_row:
-            try:
-                atr = float(json.loads(atr_row.value_json))
-            except Exception:
-                if not custom_mode:
-                    return {}
-        elif not custom_mode:
-            return {}
+        atr_opt = await store.get_latest_atr_indicator(
+            symbols=sym_aliases,
+            timeframes=atr_tfs,
+            tx=session,
+        )
+        if atr_opt is None:
+            if not custom_mode:
+                return {}
+            atr = 0.0
+        else:
+            atr = atr_opt
 
         entry = pos.entry_price
         current_sl = pos.sl
@@ -364,10 +328,13 @@ class TrailingStopManager:
             and not getattr(pos, "trailing_override_json", None)
         ):
             try:
-                from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
-
-                tfm_engine = TimesFMEngine(self.settings)
-                tfm_fc = await tfm_engine.get_latest_forecast(session, pos.symbol, timeframe="H1", max_age_hours=8.0)
+                tfm_fc: Any = await store.get_timesfm_volatility_forecast(
+                    symbol=pos.symbol,
+                    settings=self.settings,
+                    tx=session,
+                    timeframe="H1",
+                    max_age_hours=8.0,
+                )
                 if tfm_fc and not tfm_fc.get("is_fallback", False):
                     vr = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
                     if vr >= 1.30:
@@ -379,8 +346,6 @@ class TrailingStopManager:
 
         profit_distance = 0.0
         if not custom_handled and static_pips is not None and static_pips > 0:
-            from monika.infrastructure.brokers.broker_adapter import _get_pip_size
-
             pip_size = _get_pip_size(pos.symbol)
             trail_dist = static_pips * pip_size
             be_dist = (static_be_pips * pip_size) if static_be_pips is not None else trail_dist
@@ -474,25 +439,12 @@ class TrailingStopManager:
         is_tp1_hit = profit_distance >= (1.0 * atr)
         if is_tp1_hit:
             try:
-                from sqlalchemy.orm import selectinload
-
-                from monika.infrastructure.database.models import TradePlan, TradePlanLeg
-
-                tp_filters = [
-                    TradePlan.symbol == pos.symbol,
-                    TradePlan.status.in_(["PENDING_PROBE", "PROBE_FILLED", "CONFIRMED_SCALE_IN"]),
-                ]
-                if pos.analysis_id is not None:
-                    tp_filters.append(TradePlan.analysis_id == pos.analysis_id)
-
-                tp_stmt = (
-                    select(TradePlan)
-                    .options(selectinload(TradePlan.legs))
-                    .where(*tp_filters)
-                    .order_by(TradePlan.created_at.desc())
-                    .limit(1)
+                plan_record: Any = await store.get_latest_trade_plan_with_legs(
+                    analysis_id=pos.analysis_id,
+                    symbol=pos.symbol,
+                    statuses=["PENDING_PROBE", "PROBE_FILLED", "CONFIRMED_SCALE_IN"],
+                    tx=session,
                 )
-                plan_record = (await session.execute(tp_stmt)).scalar_one_or_none()
                 if plan_record:
                     probe_lots_to_close = 0.0
                     for leg in plan_record.legs:
@@ -655,8 +607,8 @@ class TrailingStopManager:
 
     async def _close_position_with_paper_sync(
         self,
-        session: AsyncSession,
-        pos: Position,
+        session: Any,
+        pos: Any,
         *,
         requested_by: str,
         reason: str,
@@ -682,7 +634,6 @@ class TrailingStopManager:
 
         if close_ok and getattr(pos, "is_paper", False):
             from monika.domain.risk.position_math import validated_stop_distance
-            from monika.infrastructure.database.models import PaperTradeRecord
 
             now_utc = clock.now()
             if now_utc.tzinfo is None:
@@ -690,14 +641,10 @@ class TrailingStopManager:
             pos.status = "closed"
             pos.closed_at = now_utc
             if pos.analysis_id:
-                pt = (
-                    await session.execute(
-                        select(PaperTradeRecord)
-                        .where(PaperTradeRecord.analysis_id == pos.analysis_id)
-                        .where(PaperTradeRecord.status == "open")
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                pt: Any = await _trade_store().get_open_paper_trade_by_analysis(
+                    analysis_id=int(pos.analysis_id),
+                    tx=session,
+                )
                 if pt:
                     init_sl = pt.initial_stop_loss if pt.initial_stop_loss is not None else pt.stop_loss
                     sl_dist = validated_stop_distance(pt.direction, pt.entry_price, init_sl)
@@ -725,8 +672,8 @@ class TrailingStopManager:
     async def _evaluate_custom_exit_mode(
         self,
         *,
-        session: AsyncSession,
-        pos: Position,
+        session: Any,
+        pos: Any,
         override_cfg: Dict[str, Any],
         current_price: float,
         entry: float,
@@ -739,8 +686,8 @@ class TrailingStopManager:
 
         from monika.application.validation.data_validator import _is_nyse_holiday
         from monika.domain.market.instrument_identity import symbol_query_aliases
-        from monika.infrastructure.database.models import AssetAnalysis
 
+        store = _trade_store()
         mode = str(override_cfg.get("mode") or "")
         now_utc = clock.now()
         if now_utc.tzinfo is None:
@@ -754,26 +701,13 @@ class TrailingStopManager:
         sym_aliases = symbol_query_aliases(pos.symbol)
 
         async def _resolve_risk_distance() -> float:
-            from monika.infrastructure.database.models import PaperTradeRecord
-
             orig_sl = override_cfg.get("initial_sl")
             if isinstance(orig_sl, (int, float)) and not isinstance(orig_sl, bool) and float(orig_sl) > 0:
                 return abs(entry - float(orig_sl))
             if getattr(pos, "analysis_id", None):
-                pt_sl = (
-                    await session.execute(
-                        select(PaperTradeRecord.initial_stop_loss)
-                        .where(PaperTradeRecord.analysis_id == pos.analysis_id)
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if isinstance(pt_sl, (int, float)) and not isinstance(pt_sl, bool) and float(pt_sl) > 0:
-                    return abs(entry - float(pt_sl))
-                ana_sl = (
-                    await session.execute(select(AssetAnalysis.stop_loss).where(AssetAnalysis.id == pos.analysis_id))
-                ).scalar_one_or_none()
-                if isinstance(ana_sl, (int, float)) and not isinstance(ana_sl, bool) and float(ana_sl) > 0:
-                    return abs(entry - float(ana_sl))
+                init_sl_val = await store.get_initial_stop_for_analysis(analysis_id=int(pos.analysis_id), tx=session)
+                if init_sl_val is not None and init_sl_val > 0:
+                    return abs(entry - float(init_sl_val))
             if current_sl is not None and current_sl > 0:
                 c_sl = float(current_sl)
                 if (pos.direction == "buy" and c_sl < entry) or (pos.direction == "sell" and c_sl > entry):
@@ -797,19 +731,13 @@ class TrailingStopManager:
                     if (now_ny.hour < 15 or (now_ny.hour == 15 and now_ny.minute < 55)) and trading_days_held > 0:
                         trading_days_held -= 1
 
-            d1_rows = list(
-                (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol.in_(sym_aliases))
-                        .where(PriceOHLCV.timeframe == "D1")
-                        .where(PriceOHLCV.timestamp <= now_utc)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(12)
-                    )
-                )
-                .scalars()
-                .all()
+            d1_rows: list[Any] = await store.list_recent_ohlcv_bars(
+                symbols=sym_aliases,
+                timeframe="D1",
+                before_or_at=now_utc,
+                inclusive=True,
+                limit=12,
+                tx=session,
             )
             d1_asc = list(reversed(d1_rows))
             closed_d1: list[Any] = []
@@ -943,19 +871,13 @@ class TrailingStopManager:
                 return True, None, "", None
 
             cur_h4_bucket = now_utc.replace(hour=(now_utc.hour // 4) * 4, minute=0, second=0, microsecond=0)
-            h4_rows = list(
-                (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol.in_(sym_aliases))
-                        .where(PriceOHLCV.timeframe == "H4")
-                        .where(PriceOHLCV.timestamp < cur_h4_bucket)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(ema_period + 30)
-                    )
-                )
-                .scalars()
-                .all()
+            h4_rows: list[Any] = await store.list_recent_ohlcv_bars(
+                symbols=sym_aliases,
+                timeframe="H4",
+                before_or_at=cur_h4_bucket,
+                inclusive=False,
+                limit=ema_period + 30,
+                tx=session,
             )
             h4_asc = list(reversed(h4_rows))
             if len(h4_asc) < ema_period:
@@ -1081,11 +1003,6 @@ class TrailingStopManager:
             return
         self._last_tick_check[sym_clean] = now_ts
 
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import Position
-
         from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
         eff_dry = bool(getattr(self.execution_service, "dry_run", False)) if self.execution_service else False
@@ -1103,19 +1020,14 @@ class TrailingStopManager:
             for old_sym in list(self._last_tick_check.keys())[:256]:
                 self._last_tick_check.pop(old_sym, None)
 
+        store = _trade_store()
         try:
             async with get_session() as session:
-                positions = (
-                    (
-                        await session.execute(
-                            select(Position)
-                            .where(Position.symbol.in_(symbol_query_aliases(symbol)))
-                            .where(Position.status == "open")
-                            .where(Position.is_paper.is_(bool(eff_is_paper)))
-                        )
-                    )
-                    .scalars()
-                    .all()
+                positions: list[Any] = await store.list_positions_by_status(
+                    statuses=["open"],
+                    is_paper=bool(eff_is_paper),
+                    symbols=symbol_query_aliases(symbol),
+                    tx=session,
                 )
 
                 if not positions:
@@ -1150,28 +1062,12 @@ class TrailingStopManager:
                     # Register newly resolved position into emulator for future in-memory tick speed
                     if pos.mt5_ticket and pos.entry_price and pos.sl:
                         try:
-                            pos_atr = 0.0
-                            atr_row = None
-                            for tf in (self.check_timeframe, "H4", "D1", "H1", "M15"):
-                                atr_row = (
-                                    await session.execute(
-                                        select(TechnicalIndicator)
-                                        .where(TechnicalIndicator.symbol.in_(symbol_query_aliases(pos.symbol)))
-                                        .where(TechnicalIndicator.timeframe == tf)
-                                        .where(TechnicalIndicator.indicator_name == "ATR_14")
-                                        .order_by(TechnicalIndicator.timestamp.desc())
-                                        .limit(1)
-                                    )
-                                ).scalar_one_or_none()
-                                if atr_row:
-                                    break
-                            if atr_row:
-                                import json
-
-                                try:
-                                    pos_atr = float(json.loads(atr_row.value_json))
-                                except Exception:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                            pos_atr_opt = await store.get_latest_atr_indicator(
+                                symbols=symbol_query_aliases(pos.symbol),
+                                timeframes=[self.check_timeframe, "H4", "D1", "H1", "M15"],
+                                tx=session,
+                            )
+                            pos_atr = float(pos_atr_opt or 0.0)
 
                             emu_meta: dict[str, Any] = {
                                 "initial_sl": float(pos.sl),

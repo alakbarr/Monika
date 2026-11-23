@@ -18,7 +18,15 @@ from typing import TYPE_CHECKING, Any, Callable, Coroutine, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.agent.task_registry import mark_clean_shutdown, set_emergency_exit_code
-from monika.infrastructure.database.db import close_db
+from monika.domain.ports.persistence_port import PersistencePort
+
+
+async def close_db() -> None:
+    """Close configured persistence storage through PersistencePort."""
+    from monika.application.bootstrap import resolve_port
+
+    await resolve_port("persistence_port", PersistencePort).maintenance.close()
+
 
 if TYPE_CHECKING:
     from monika.application.analysis.stages.fundamental_stage import FundamentalStage
@@ -42,10 +50,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
     from monika.application.scheduler.trigger_checker import TriggerChecker
     from monika.core.telemetry.activity_logger import ActivityLogger
-    from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
-    from monika.infrastructure.brokers.ea_bridge.watchdog import EAWatchdog
-    from monika.infrastructure.brokers.mt5.client import MT5Client
-    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+    from monika.domain.ports.notifier import NotifierPort
 
 logger = logging.getLogger("TradingAgent.Main")
 
@@ -66,13 +71,13 @@ class AgentLifecycleMixin:
     _activity_log: ActivityLogger
     event_bus: Optional[Any]
     task_registry: Optional[Any]
-    mt5_client: Optional[MT5Client]
+    mt5_client: Optional[Any]
     mt5_health_checker: Optional[Any]
     market_data_scheduler: Optional[MarketDataScheduler]
     macro_data_scheduler: Optional[MacroDataScheduler]
     execution_service: Optional[ExecutionService]
-    heartbeat_mgr: Optional[HeartbeatManager]
-    ea_watchdog: Optional[EAWatchdog]
+    heartbeat_mgr: Optional[Any]
+    ea_watchdog: Optional[Any]
     edge_strategy_runner: Optional[EdgeStrategyRunner]
     fundamental_stage: Optional[FundamentalStage]
     per_asset_stage: Optional[PerAssetStage]
@@ -89,7 +94,7 @@ class AgentLifecycleMixin:
     post_release_analyzer: Optional[PostReleaseAnalyzer]
     trigger_checker: Optional[TriggerChecker]
     telegram_bot: Optional[Any]
-    notifier: Optional[AgentNotifier]
+    notifier: Optional[NotifierPort]
     flash_crash_detector: Optional[FlashCrashDetector]
     risk_parameter_reloader: Optional[Any]
     config_manager: Optional[Any]
@@ -241,10 +246,12 @@ class AgentLifecycleMixin:
         # Connect MT5 / Broker Gateway Adapter
         global_startup_watchdog.report_progress("broker_connection", lease_seconds=45.0)
         try:
-            from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
+            broker_gw = resolve_port("broker_gateway_port", BrokerGatewayPort)
             custom_adapter = getattr(self.execution_service, "broker_adapter", None) if self.execution_service else None
-            if custom_adapter and not isinstance(custom_adapter, MT5LiveAdapter):
+            if custom_adapter and not broker_gw.is_live_terminal_broker(custom_adapter):
                 connected = await custom_adapter.ensure_connected()
                 if connected:
                     logger.info(f"Broker Adapter ({type(custom_adapter).__name__}) connected successfully")
@@ -267,10 +274,11 @@ class AgentLifecycleMixin:
         # Non-blocking crash-recovery scan for pending TurnJournals, TurnMarkers & RepairLedger
         try:
             from monika.application.agent.harness.turn_journal import get_turn_journal
+            from monika.application.bootstrap import resolve_port
             from monika.core.primitives.turn_marker import TurnMarkerManager
-            from monika.infrastructure.database.repair_ledger import RepairLedger
-            from monika.infrastructure.database.session_db_wal import SessionDbWal
+            from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
+            orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
             journal_res = await asyncio.to_thread(get_turn_journal().recover_pending_journals)
             interrupted_marker = await asyncio.to_thread(TurnMarkerManager().check_interrupted)
             if interrupted_marker is not None:
@@ -279,7 +287,7 @@ class AgentLifecycleMixin:
                     f"(session={interrupted_marker.session_id}, symbol={interrupted_marker.symbol}, "
                     f"attempts={interrupted_marker.attempts})."
                 )
-            repair_res = await asyncio.to_thread(lambda: RepairLedger(SessionDbWal()).run_all_repairs())
+            repair_res = await asyncio.to_thread(orch_store.run_startup_repair_ledger)
             logger.info(
                 f"[Recovery] TurnJournal={journal_res.get('broker_reconciliation_required', False)}, "
                 f"TurnMarker={interrupted_marker.session_id if interrupted_marker else 'none'}, "
@@ -342,10 +350,10 @@ class AgentLifecycleMixin:
 
         # Generate Content-Addressed Run Manifest off the event loop
         try:
-            import importlib
+            from monika.application.analysis import strategies as _registered_strategies
             from monika.application.governance.run_manifest import RunManifestGenerator
 
-            importlib.import_module("monika.application.analysis.strategies")
+            _ = _registered_strategies
             self.run_manifest = await asyncio.to_thread(RunManifestGenerator.generate, settings=self.settings)
             logger.info(
                 f"[Governance] Generated RunManifest fingerprint: {self.run_manifest.manifest_id[:16]} "
@@ -414,8 +422,9 @@ class AgentLifecycleMixin:
         _launch_task("MemorySupervisor", self._run_memory_supervisor, "memory_supervisor")
         _launch_task("ScraperLoop", self._run_scraper_loop, "scraper_loop")
         _launch_task("WhatIfResolver", self._run_whatif_resolver, "whatif_resolver")
-        if self.notifier and hasattr(self.notifier, "flush_outbox_loop"):
-            _launch_task("NotifierOutboxFlusher", self.notifier.flush_outbox_loop, "notifier_outbox_flusher")
+        flush_outbox_loop = getattr(self.notifier, "flush_outbox_loop", None) if self.notifier else None
+        if callable(flush_outbox_loop):
+            _launch_task("NotifierOutboxFlusher", flush_outbox_loop, "notifier_outbox_flusher")
         _launch_task("MicroPlaybookCompiler", self._run_micro_playbook_compiler_loop, "micro_playbook_compiler")
         _launch_task("SkillCurator", self._run_skill_curator_loop, "skill_curator")
         if hasattr(self, "risk_parameter_reloader") and self.risk_parameter_reloader:
@@ -494,70 +503,55 @@ class AgentLifecycleMixin:
         try:
             import json
 
-            from sqlalchemy import select
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import Position
+            orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
+            open_positions = await orch_store.list_open_positions_and_emit_shutdown_event(
+                correlation_id=f"shutdown_{clock.now().strftime('%Y%m%d%H%M%S')}",
+                actor="main",
+            )
 
-            async with get_session() as session:
-                open_positions = (
-                    (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
-                )
+            # Save snapshot to file via async thread
+            from monika.core.paths import DATA_DIR
 
-                try:
-                    from monika.infrastructure.database.event_store import TradingEventStore
+            snapshot_dir = DATA_DIR
+            snapshot = {
+                "shutdown_at": datetime.now(timezone.utc).isoformat(),
+                "open_positions": [
+                    {
+                        "ticket": p.ticket,
+                        "symbol": p.symbol,
+                        "direction": p.direction,
+                        "entry": p.entry_price,
+                        "sl": p.sl,
+                        "tp": p.tp,
+                    }
+                    for p in open_positions
+                ],
+            }
 
-                    await TradingEventStore.emit(
-                        session=session,
-                        event_type="system.shutdown",
-                        payload={"open_positions": len(open_positions), "reason": "graceful_shutdown"},
-                        correlation_id=f"shutdown_{clock.now().strftime('%Y%m%d%H%M%S')}",
-                        actor="main",
-                    )
-                    await session.commit()
-                except Exception as es_err:
-                    logger.debug(f"Event store emit system.shutdown error: {es_err}")
+            def _write_snapshot() -> None:
+                os.makedirs(str(snapshot_dir), exist_ok=True)
+                with open(str(snapshot_dir / "last_shutdown_snapshot.json"), "w", encoding="utf-8") as f:
+                    json.dump(snapshot, f, indent=2)
 
-                # Save snapshot to file via async thread
-                from monika.core.paths import DATA_DIR
+            await asyncio.to_thread(_write_snapshot)
+            logger.info(f"Shutdown snapshot saved: {len(open_positions)} open positions")
 
-                snapshot_dir = DATA_DIR
-                snapshot = {
-                    "shutdown_at": datetime.now(timezone.utc).isoformat(),
-                    "open_positions": [
-                        {
-                            "ticket": p.mt5_ticket,
-                            "symbol": p.symbol,
-                            "direction": p.direction,
-                            "entry": p.entry_price,
-                            "sl": p.sl,
-                            "tp": p.tp,
-                        }
+            if open_positions:
+                pos_summary = "\n".join(
+                    [
+                        f"• {p.symbol} {p.direction.upper()} {p.volume}L @ {p.entry_price} (SL:{p.sl})"
                         for p in open_positions
-                    ],
-                }
-
-                def _write_snapshot() -> None:
-                    os.makedirs(str(snapshot_dir), exist_ok=True)
-                    with open(str(snapshot_dir / "last_shutdown_snapshot.json"), "w", encoding="utf-8") as f:
-                        json.dump(snapshot, f, indent=2)
-
-                await asyncio.to_thread(_write_snapshot)
-                logger.info(f"Shutdown snapshot saved: {len(open_positions)} open positions")
-
-                if open_positions:
-                    pos_summary = "\n".join(
-                        [
-                            f"• {p.symbol} {p.direction.upper()} {p.volume}L @ {p.entry_price} (SL:{p.sl})"
-                            for p in open_positions
-                        ]
+                    ]
+                )
+                if self.telegram_bot:
+                    await self.telegram_bot.send_notification(
+                        f"[PERINGATAN] *Agent SHUTDOWN dengan posisi terbuka:*\n{pos_summary}\n\n"
+                        f"EA Dead-Man's Switch akan memproteksi posisi ini.\n"
+                        f"MT5 terminal JANGAN ditutup!"
                     )
-                    if self.telegram_bot:
-                        await self.telegram_bot.send_notification(
-                            f"[PERINGATAN] *Agent SHUTDOWN dengan posisi terbuka:*\n{pos_summary}\n\n"
-                            f"EA Dead-Man's Switch akan memproteksi posisi ini.\n"
-                            f"MT5 terminal JANGAN ditutup!"
-                        )
         except Exception as e:
             logger.warning(f"Shutdown position check/snapshot failed: {e}")
 
@@ -702,9 +696,10 @@ class AgentLifecycleMixin:
 
         # Flush and stop batched telemetry before closing DB pool
         try:
-            from monika.infrastructure.database.telemetry_sinks import disable_batched_telemetry
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
-            await disable_batched_telemetry()
+            await resolve_port("orchestrator_store", OrchestratorStorePort).disable_batched_telemetry()
             logger.info("  [OK] Batched telemetry flushed and closed")
         except Exception as telem_err:
             logger.debug(f"Telemetry flush note: {telem_err}")
@@ -719,9 +714,10 @@ class AgentLifecycleMixin:
 
         # Close shared HTTP connection pool
         try:
-            from monika.infrastructure.network.http_client_factory import HttpClientFactory
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
-            await HttpClientFactory.get_instance().close_all()
+            await resolve_port("orchestrator_store", OrchestratorStorePort).close_http_client_pools()
             logger.info("  [OK] HTTP connection pool closed")
         except Exception as http_err:
             logger.warning(f"  [WARN] HTTP client pool close error: {http_err}")

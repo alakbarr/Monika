@@ -7,15 +7,14 @@ Detects when Stage 1 FundamentalBrief diverges from actual market state,
 triggering explicit reconciliation before Stage 2 joint reasoning proceeds.
 """
 
-import json
+from __future__ import annotations
+
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.domain.market.bias_utils import normalize_bias
+from monika.domain.ports.protocol_store_port import ProtocolStorePort
 
 logger = logging.getLogger("TradingAgent.ContextCoherence")
 
@@ -23,8 +22,6 @@ logger = logging.getLogger("TradingAgent.ContextCoherence")
 # Constants — exposed at module level for cross-module access
 # ============================================================
 
-# Implied USD direction from each symbol's decision
-# Excludes commodities and crypto whose moves are often driven by idiosyncratic supply/demand
 USD_DIRECTION_IMPLICATIONS: dict[str, dict[str, str]] = {
     "EURUSD": {"buy": "USD_WEAK", "sell": "USD_STRONG"},
     "GBPUSD": {"buy": "USD_WEAK", "sell": "USD_STRONG"},
@@ -33,8 +30,7 @@ USD_DIRECTION_IMPLICATIONS: dict[str, dict[str, str]] = {
     "XAUUSD": {"buy": "USD_WEAK", "sell": "USD_STRONG"},
 }
 
-# Currency-to-pair mapping for bias checking
-SYMBOL_CURRENCY_MAP = {
+SYMBOL_CURRENCY_MAP: dict[str, dict[str, Any]] = {
     "EURUSD": {"base": "EUR", "quote": "USD", "inverted": False},
     "GBPUSD": {"base": "GBP", "quote": "USD", "inverted": False},
     "USDJPY": {"base": "USD", "quote": "JPY", "inverted": False},
@@ -45,9 +41,7 @@ SYMBOL_CURRENCY_MAP = {
     "BTCUSD": {"base": "BTC", "quote": "USD", "inverted": False},
 }
 
-# Minimum price change to be considered a "signal" (not noise)
 SIGNAL_THRESHOLD_PCT = 0.003  # 0.3%
-# CDS threshold above which reconciliation note is injected
 CDS_TRIGGER_THRESHOLD = 0.35
 
 
@@ -60,53 +54,35 @@ def get_base_quote_tags(symbol: str) -> str:
 
 
 # ============================================================
-# 1. Brief-vs-Price Divergence (Stage 1 → Stage 2 context drift)
+# 1. Brief-vs-Price Divergence (Stage 1 -> Stage 2 context drift)
 # ============================================================
 
 
 async def compute_brief_price_divergence(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
-    brief_currency_bias: dict,
+    brief_currency_bias: dict[str, Any],
     lookback_bars: int = 20,
+    *,
+    store: Optional[ProtocolStorePort] = None,
 ) -> tuple[float, str]:
     """
     Compute Context Divergence Score (0.0 = coherent, 1.0 = highly divergent)
     between FundamentalBrief currency bias and actual recent price action.
-
-    Returns (cds_score, reconciliation_note)
-    - cds_score  : 0.0 = coherent, 0.5 = one conflict, 1.0 = both currencies conflict
-    - note       : Human-readable reconciliation instruction for agent context
     """
-    from monika.infrastructure.database.models import PriceOHLCV
-
     pair_info = SYMBOL_CURRENCY_MAP.get(symbol)
     if not pair_info:
         return 0.0, ""
 
-    base_currency = pair_info["base"]
-    quote_currency = pair_info["quote"]
-    is_inverted = pair_info["inverted"]
+    base_currency = str(pair_info["base"])
+    quote_currency = str(pair_info["quote"])
 
-    # --- Fetch recent H4 bars ---
-    bars = (
-        (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe == "H4")
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(lookback_bars)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    repo = resolve_port("protocol_store", ProtocolStorePort, store)
+    bars = await repo.list_recent_h4_bars(symbol, limit=lookback_bars, tx=session)
 
     if len(bars) < 5:
         return 0.0, ""
 
-    bars = list(reversed(bars))
     first_close = bars[0].close
     last_close = bars[-1].close
 
@@ -115,11 +91,7 @@ async def compute_brief_price_divergence(
 
     pct_change = (last_close - first_close) / first_close
 
-    # --- Derive actual implied bias from price action ---
-    # For non-inverted pairs (e.g. EURUSD): UP = base bullish, quote bearish
-    # For inverted (USDJPY): UP = base (USD) bullish, quote (JPY) bearish
     if abs(pct_change) < SIGNAL_THRESHOLD_PCT:
-        # Price move too small to infer directional signal
         return 0.0, ""
 
     if pct_change > 0:
@@ -129,15 +101,10 @@ async def compute_brief_price_divergence(
         base_actual = "bearish"
         quote_actual = "bullish"
 
-    # For inverted pairs logic remains the same (base=USD for USDJPY)
-
-    # --- Compare with brief bias ---
-    from monika.domain.market.bias_utils import normalize_bias
-
     base_bias = normalize_bias(brief_currency_bias.get(base_currency, "neutral"))
     quote_bias = normalize_bias(brief_currency_bias.get(quote_currency, "neutral"))
 
-    divergences = []
+    divergences: list[str] = []
 
     if base_bias not in ("neutral",) and base_actual != base_bias:
         divergences.append(
@@ -154,7 +121,7 @@ async def compute_brief_price_divergence(
 
     cds_score = min(1.0, len(divergences) * 0.5)
     pct_str = f"{pct_change * 100:+.2f}%"
-    hours_covered = len(bars) * 4  # H4 bars → hours
+    hours_covered = len(bars) * 4
 
     note = (
         f"\n\n{'=' * 60}\n"
@@ -191,21 +158,14 @@ async def compute_brief_price_divergence(
 # ============================================================
 
 
-def compute_bundle_coherence_issues(data: dict) -> list[str]:
-    """
-    Cross-validate multiple data sources within the Stage 2 bundle.
-    Returns list of human-readable coherence issues to inject into bundle.
-
-    Analogous to paper's finding that agents need to check for
-    inconsistent world states before proceeding with joint reasoning.
-    """
-    issues = []
+def compute_bundle_coherence_issues(data: dict[str, Any]) -> list[str]:
+    """Cross-validate multiple data sources within the Stage 2 bundle."""
+    issues: list[str] = []
 
     brief_data = data.get("get_fundamental_brief", {})
     vix_data = data.get("get_vix", {})
     dxy_data = data.get("get_dxy", {})
 
-    # --- 1. VIX vs brief risk_sentiment ---
     if brief_data and vix_data and not brief_data.get("error") and not vix_data.get("error"):
         risk_sentiment = brief_data.get("risk_sentiment", "mixed")
         vix_latest = vix_data.get("latest", {})
@@ -225,7 +185,6 @@ def compute_bundle_coherence_issues(data: dict) -> list[str]:
                     f"Reconcile before deciding."
                 )
 
-    # --- 2. DXY trend vs USD bias in brief ---
     if brief_data and dxy_data and not brief_data.get("error") and not dxy_data.get("error"):
         dxy_trend = dxy_data.get("trend_5d", "unknown")
         currency_bias = brief_data.get("currency_bias", {})
@@ -251,8 +210,6 @@ def compute_bundle_coherence_issues(data: dict) -> list[str]:
                 f"Verify USD bullish thesis against DXY data."
             )
 
-    # --- 3. Risk sentiment vs gold/JPY directional consistency ---
-    # (gold and JPY are safe-havens: risk-off → gold/JPY bullish)
     if brief_data and not brief_data.get("error"):
         currency_bias = brief_data.get("currency_bias", {})
         risk_sentiment = brief_data.get("risk_sentiment", "mixed")
@@ -280,18 +237,10 @@ def compute_bundle_coherence_issues(data: dict) -> list[str]:
 # ============================================================
 
 
-def compute_cross_pair_contradictions(analyses_results: dict) -> list[dict]:
-    """
-    Detect contradictory USD directional signals across multiple pair analyses.
-
-    Returns list of contradiction dicts with:
-      - description: human-readable explanation
-      - strong_usd_symbols: list of symbols implying USD strong
-      - weak_usd_symbols: list of symbols implying USD weak
-      - recommended_filter: which direction to keep (based on count/confidence)
-    """
-    strong_usd = {}  # symbol → confidence
-    weak_usd = {}  # symbol → confidence
+def compute_cross_pair_contradictions(analyses_results: dict[str, Any]) -> list[dict[str, Any]]:
+    """Detect contradictory USD directional signals across multiple pair analyses."""
+    strong_usd: dict[str, float] = {}
+    weak_usd: dict[str, float] = {}
 
     for symbol, result in analyses_results.items():
         decision = result.get("decision", "wait")
@@ -299,7 +248,7 @@ def compute_cross_pair_contradictions(analyses_results: dict) -> list[dict]:
             continue
         implications = USD_DIRECTION_IMPLICATIONS.get(symbol, {})
         usd_dir = implications.get(decision)
-        confidence = result.get("confidence", 0.5)
+        confidence = float(result.get("confidence", 0.5))
 
         if usd_dir == "USD_STRONG":
             strong_usd[symbol] = confidence
@@ -309,9 +258,8 @@ def compute_cross_pair_contradictions(analyses_results: dict) -> list[dict]:
     if not (strong_usd and weak_usd):
         return []
 
-    # Determine recommended filter: keep side with higher avg confidence
-    avg_strong = sum(strong_usd.values()) / len(strong_usd) if strong_usd else 0
-    avg_weak = sum(weak_usd.values()) / len(weak_usd) if weak_usd else 0
+    avg_strong = sum(strong_usd.values()) / len(strong_usd) if strong_usd else 0.0
+    avg_weak = sum(weak_usd.values()) / len(weak_usd) if weak_usd else 0.0
     recommended = "USD_STRONG" if avg_strong >= avg_weak else "USD_WEAK"
 
     return [

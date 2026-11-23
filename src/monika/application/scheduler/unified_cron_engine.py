@@ -842,7 +842,12 @@ class UnifiedCronEngine:
                     from monika.core.security.tool_classification import (
                         is_autonomous_cron_safe_tool,
                     )
-                    from monika.infrastructure.providers.llm_factory import get_client_for_task
+                    from monika.application.bootstrap import resolve_port
+                    from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+                    from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
+
+                    model_gw = resolve_port("model_provider_port", ModelProviderGatewayPort)
+                    research_store = resolve_port("scheduler_research_store", SchedulerResearchStorePort)
 
                     job_meta = job.metadata if isinstance(job.metadata, dict) else {}
                     scope = str(job.capability_scope or job_meta.get("capability_scope") or "read_only").strip().lower()
@@ -868,9 +873,9 @@ class UnifiedCronEngine:
 
                     settings = load_settings()
                     try:
-                        client = get_client_for_task(role, settings)
+                        client = model_gw.resolve_client_for_role(role, settings)
                     except Exception:
-                        client = get_client_for_task("chat_telegram", settings)
+                        client = model_gw.resolve_client_for_role("chat_telegram", settings)
 
                     model_str = getattr(client, "model_name", None) or getattr(client, "model", None) or ""
                     prov_str = getattr(client, "provider_name", None) or ""
@@ -904,10 +909,9 @@ class UnifiedCronEngine:
                     cron_messages = compiled.apply_to_messages([], task_text=job.prompt)
 
                     async def _run_agent() -> str:
-                        from monika.infrastructure.database.db import get_session
-
-                        async with get_session() as db_session:
-                            tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_str or None)
+                        async with research_store.open_tx() as db_session:
+                            db_tx: Any = db_session
+                            tool_exec = ToolExecutor(db_tx, settings=settings, model_name=model_str or None)
                             harness = UnifiedAgentLoop(
                                 llm_client=client,
                                 tool_executor=tool_exec,
@@ -915,7 +919,7 @@ class UnifiedCronEngine:
                                 max_tool_turns=6,
                                 domain_profile=domain_profile,
                                 task_role=role,
-                                db_session=db_session,
+                                db_session=db_tx,
                                 guard_context={
                                     "allow_broker_write": False,
                                     "autonomous_cron": True,
@@ -925,7 +929,7 @@ class UnifiedCronEngine:
                                 },
                             )
                             loop_res = await harness.run_loop(
-                                session=db_session,
+                                session=db_tx,
                                 system_prompt=compiled.system_prompt,
                                 messages=cron_messages,
                                 tools=safe_tools,
@@ -1013,9 +1017,10 @@ class UnifiedCronEngine:
                         self._channel_dispatcher(job, execution_output)
                         delivered = True
                     elif job.target_delivery == "telegram":
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                        from monika.application.bootstrap import resolve_port
+                        from monika.domain.ports.notification_port import NotificationPort
 
-                        notifier = AgentNotifier()
+                        notifier: Any = resolve_port("notification_port", NotificationPort).create_notifier()
                         header = f"<b>[JADWAL OTOMATIS: {job.name or job.job_id}]</b>\n\n"
                         msg = header + execution_output
                         target_loop = self._loop
@@ -1056,23 +1061,19 @@ class UnifiedCronEngine:
         db_path: Optional[Path] = None,
     ) -> str:
         """Persist a cron delivery targeting a HarnessState session steering queue."""
-        from monika.infrastructure.database.sqlite_wal import open_wal_connection
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
         delivery_id = f"cdel_{uuid.uuid4().hex[:12]}"
         now = datetime.datetime.now(datetime.UTC).isoformat()
-        conn = open_wal_connection(db_path)
-        try:
-            conn.execute(
-                """
-                INSERT INTO cron_deliveries
-                (delivery_id, job_id, target_session_id, payload_json, status, created_at, delivered_at)
-                VALUES (?, ?, ?, ?, 'pending', ?, NULL)
-                """,
-                (delivery_id, job_id, target_session_id or "default", json.dumps({"text": payload}), now),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        resolve_port("scheduler_research_store", SchedulerResearchStorePort).enqueue_cron_delivery(
+            delivery_id=delivery_id,
+            job_id=job_id,
+            target_session_id=target_session_id or "default",
+            payload_text=payload,
+            created_at=now,
+            db_path=db_path,
+        )
         return delivery_id
 
     @classmethod
@@ -1087,49 +1088,35 @@ class UnifiedCronEngine:
         (or a deque/list) and mark them delivered.
         """
         from monika.application.agent.harness.harness_state import SteeringMessage
-        from monika.infrastructure.database.sqlite_wal import open_wal_connection
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
         now = datetime.datetime.now(datetime.UTC).isoformat()
-        conn = open_wal_connection(db_path)
+        records = resolve_port("scheduler_research_store", SchedulerResearchStorePort).drain_pending_cron_deliveries(
+            target_session_id=target_session_id or "default",
+            delivered_at=now,
+            db_path=db_path,
+        )
         drained: List[Dict[str, Any]] = []
-        try:
-            rows = conn.execute(
-                """
-                SELECT delivery_id, job_id, payload_json, created_at
-                FROM cron_deliveries
-                WHERE target_session_id = ? AND status = 'pending'
-                ORDER BY created_at ASC
-                """,
-                (target_session_id or "default",),
-            ).fetchall()
-            for r in rows:
-                payload = json.loads(r["payload_json"])
-                text = str(payload.get("text", ""))
-                item = {
-                    "delivery_id": r["delivery_id"],
-                    "job_id": r["job_id"],
-                    "text": text,
-                    "created_at": r["created_at"],
-                }
-                drained.append(item)
-                if steering_queue is not None:
-                    msg = SteeringMessage(
-                        content=f"[cron:{r['job_id']}] {text}",
-                        sender="cron",
-                        mode="immediate",
-                        source_channel="cron",
-                    )
-                    if hasattr(steering_queue, "enqueue_steering"):
-                        steering_queue.enqueue_steering(msg)
-                    elif hasattr(steering_queue, "append"):
-                        steering_queue.append(msg)
-                conn.execute(
-                    "UPDATE cron_deliveries SET status = 'delivered', delivered_at = ? WHERE delivery_id = ?",
-                    (now, r["delivery_id"]),
+        for rec in records:
+            item = {
+                "delivery_id": rec.delivery_id,
+                "job_id": rec.job_id,
+                "text": rec.text,
+                "created_at": rec.created_at,
+            }
+            drained.append(item)
+            if steering_queue is not None:
+                msg = SteeringMessage(
+                    content=f"[cron:{rec.job_id}] {rec.text}",
+                    sender="cron",
+                    mode="immediate",
+                    source_channel="cron",
                 )
-            conn.commit()
-        finally:
-            conn.close()
+                if hasattr(steering_queue, "enqueue_steering"):
+                    steering_queue.enqueue_steering(msg)
+                elif hasattr(steering_queue, "append"):
+                    steering_queue.append(msg)
         return drained
 
     def enqueue_outbox_delivery(
@@ -1315,9 +1302,10 @@ class UnifiedCronEngine:
                     )
                     self._channel_dispatcher(job, payload)
                 elif channel == "telegram":
-                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                    from monika.application.bootstrap import resolve_port
+                    from monika.domain.ports.notification_port import NotificationPort
 
-                    notifier = AgentNotifier()
+                    notifier: Any = resolve_port("notification_port", NotificationPort).create_notifier()
                     header = f"<b>[JADWAL OTOMATIS: {item['job_id']}]</b>\n\n"
                     msg = header + payload
                     target_loop = self._loop

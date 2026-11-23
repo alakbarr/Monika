@@ -17,15 +17,24 @@ import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, AsyncContextManager, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import ActivityLog, NewsItem
+from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+from monika.domain.ports.notification_port import NotificationPort
+from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
 logger = logging.getLogger("TradingAgent.NewsWatcher")
+
+
+def _market_store() -> SchedulerMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerMarketStorePort."""
+    return _market_store().open_tx(read_only=read_only)
 
 
 # =============================================================================
@@ -421,10 +430,9 @@ class NewsWatcher:
                     async with get_session() as session:
                         budget_paused = False
                         try:
-                            from monika.infrastructure.database.cost_tracker import CostTracker
-
-                            budget_paused = CostTracker.is_budget_paused_cached() or await CostTracker.is_budget_paused(
-                                session, settings=self.settings
+                            budget_paused = await _market_store().is_ai_budget_paused(
+                                settings=self.settings,
+                                tx=session,
                             )
                         except Exception as budget_err:
                             logger.error(
@@ -445,20 +453,13 @@ class NewsWatcher:
 
             # Re-query dengan impact filter (Fix 5.9: by ID instead of URL)
             async with get_session() as session:
-                from sqlalchemy import select
-
-                item_ids = [n.id for n in new_items if getattr(n, "id", None)]
-                if item_ids:
-                    classified = (
-                        (await session.execute(select(NewsItem).where(NewsItem.id.in_(item_ids)))).scalars().all()
-                    )
-                else:
-                    urls = [n.url for n in new_items if getattr(n, "url", None)]
-                    classified = (
-                        (await session.execute(select(NewsItem).where(NewsItem.url.in_(urls)))).scalars().all()
-                        if urls
-                        else []
-                    )
+                item_ids = [int(n.id) for n in new_items if getattr(n, "id", None)]
+                urls = [str(n.url) for n in new_items if getattr(n, "url", None)]
+                classified: list[Any] = await _market_store().fetch_news_by_ids_or_urls(
+                    item_ids=item_ids,
+                    urls=urls,
+                    tx=session,
+                )
 
                 # SOTA News Trigger Architecture:
                 # ONLY BREAKING news triggers emergency Stage 2 reanalysis.
@@ -473,10 +474,11 @@ class NewsWatcher:
                 f"LLM classification pipeline failed — applying conservative SHOCK-only fallback (no full validation layer available): {e}"
             )
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                from monika.application.bootstrap import resolve_port
 
+                notif = resolve_port("notification_port", NotificationPort)
                 self._track_task(
-                    AgentNotifier().send_warning(
+                    notif.send_warning(
                         f"[PERINGATAN] News classification pipeline error. Menggunakan fallback shock-keyword konservatif "
                         f"(tanpa validasi berlapis normal) sampai pipeline pulih.\n{str(e)[:150]}"
                     )
@@ -550,14 +552,14 @@ class NewsWatcher:
             result["reanalysis_triggered"] = True
 
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                from monika.application.bootstrap import resolve_port
 
                 top_items_text = "\n".join(
                     [f"• [{n.impact}] {n.title} ({n.source or 'News'})" for n in actionable_breaking_items[:3]]
                 )
                 symbols_text = f"Simbol terdampak: {', '.join(affected)}" if affected else "Simbol: Multi-aset/Makro"
                 notif_msg = f"[BREAKING NEWS] Terdeteksi berita berdampak tinggi:\n{top_items_text}\n{symbols_text}\nEvaluasi risiko dan re-analisis otomatis dipicu."
-                self._track_task(AgentNotifier().send_warning(notif_msg))
+                self._track_task(resolve_port("notification_port", NotificationPort).send_warning(notif_msg))
             except Exception as notif_err:
                 logger.debug(f"Failed to send breaking news notification: {notif_err}")
 
@@ -569,10 +571,7 @@ class NewsWatcher:
                     category="analysis",
                 )
                 try:
-                    from monika.infrastructure.database.event_store import TradingEventStore
-
-                    await TradingEventStore.emit(
-                        session=session,
+                    await _market_store().emit_trading_event(
                         event_type="trigger.news_shock",
                         payload={
                             "affected_symbols": affected,
@@ -581,6 +580,7 @@ class NewsWatcher:
                         },
                         correlation_id=f"news_{int(datetime.now(timezone.utc).timestamp())}",
                         actor="news_watcher",
+                        tx=session,
                     )
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
@@ -661,7 +661,7 @@ class NewsWatcher:
     # News fetching
     # ------------------------------------------------------------------
 
-    async def _fetch_new_news(self, session: AsyncSession) -> list[NewsItem]:
+    async def _fetch_new_news(self, session: Any) -> list[Any]:
         """Mengambil berita baru sejak pengecekan terakhir (berdasarkan _last_seen_at)."""
         since = self._last_seen_at
         if since is None:
@@ -674,57 +674,42 @@ class NewsWatcher:
                 logger.info(f"NewsWatcher: Clamping lookback from {since} to {max_lookback} (max 2h)")
                 since = max_lookback
 
-        result = await session.execute(
-            select(NewsItem)
-            .where(NewsItem.fetched_at > since)
-            .where(NewsItem.source != "calendar_poller")
-            .order_by(NewsItem.fetched_at.asc())
-        )
-        return list(result.scalars().all())
+        return await _market_store().fetch_new_news_since(since=since, tx=session)
 
     # ------------------------------------------------------------------
     # Keyword classification (pure rule-based, no AI)
     # ------------------------------------------------------------------
 
-    def _text_for_classification(self, news: NewsItem) -> str:
+    def _text_for_classification(self, news: Any) -> str:
         """Menggabungkan title dan summary untuk pencocokan regex."""
         parts = [news.title or ""]
         if news.summary:
             parts.append(news.summary)
         return " ".join(parts)
 
-    def _is_high_impact(self, news: NewsItem) -> bool:
+    def _is_high_impact(self, news: Any) -> bool:
         """Mengembalikan True jika berita cocok dengan kata kunci High Impact."""
         text = self._text_for_classification(news)
         return bool(self._high_re.search(text))
 
-    def _is_shock_only(self, news: NewsItem) -> bool:
+    def _is_shock_only(self, news: Any) -> bool:
         text = self._text_for_classification(news)
         return bool(self._shock_re.search(text))
 
-    async def _matches_recent_calendar_window(self, news: NewsItem) -> bool:
+    async def _matches_recent_calendar_window(self, news: Any) -> bool:
         """Cek apakah berita ini berdekatan (+/-2h) dengan event kalender high-impact."""
         try:
-            from sqlalchemy import func, select
-
-            from monika.infrastructure.database.models import EconomicCalendar
-
             check_time = news.fetched_at or datetime.now(timezone.utc)
             async with get_session() as session:
-                row = (
-                    await session.execute(
-                        select(EconomicCalendar)
-                        .where(func.lower(EconomicCalendar.impact) == "high")
-                        .where(EconomicCalendar.event_time >= check_time - timedelta(hours=2))
-                        .where(EconomicCalendar.event_time <= check_time + timedelta(hours=2))
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                return row is not None
+                return await _market_store().has_high_impact_calendar_near(
+                    center_time=check_time,
+                    window_hours=2.0,
+                    tx=session,
+                )
         except Exception:
             return False
 
-    async def _is_shock_only_strict(self, news: NewsItem) -> bool:
+    async def _is_shock_only_strict(self, news: Any) -> bool:
         """Fallback classifier konservatif."""
         text = self._text_for_classification(news).lower()
         if "breaking data:" in text:
@@ -736,12 +721,12 @@ class NewsWatcher:
             return await self._matches_recent_calendar_window(news)
         return False
 
-    def _is_medium_impact(self, news: NewsItem) -> bool:
+    def _is_medium_impact(self, news: Any) -> bool:
         """Mengembalikan True jika berita cocok dengan kata kunci Medium Impact."""
         text = self._text_for_classification(news)
         return bool(self._medium_re.search(text))
 
-    def _get_affected_symbols(self, items: list[NewsItem]) -> list[str]:
+    def _get_affected_symbols(self, items: list[Any]) -> list[str]:
         """
         Mengidentifikasi aset yang terdampak berita.
         Berdasarkan `currency_tags` dan pencarian teks judul.
@@ -780,15 +765,12 @@ class NewsWatcher:
     # ------------------------------------------------------------------
 
     async def _trigger_reanalysis(
-        self, high_items: list[NewsItem], affected_symbols: list[str], fallback_mode: bool = False
+        self, high_items: list[Any], affected_symbols: list[str], fallback_mode: bool = False
     ) -> None:
         # --- NEW: Check daily trade count before triggering ---
         from datetime import timedelta
 
-        from sqlalchemy import func, select
-
-        from monika.infrastructure.database.models import Position, TradeOutcome
-
+        store = _market_store()
         try:
             async with get_session() as session_inner:
                 # Record to Market Chronicle & generate immediate slice for breaking news
@@ -806,9 +788,7 @@ class NewsWatcher:
                     logger.debug(f"NewsWatcher chronicle/slice generation on breaking event failed (non-fatal): {e}")
 
                 # Check open positions count
-                open_pos_count = (
-                    await session_inner.execute(select(func.count(Position.id)).where(Position.status == "open"))
-                ).scalar_one_or_none() or 0
+                open_pos_count = await store.count_open_positions(tx=session_inner)
                 logger.info(
                     f"NewsWatcher: Triggering re-analysis for {len(high_items)} high-impact items. Open positions: {open_pos_count}"
                 )
@@ -816,12 +796,7 @@ class NewsWatcher:
                 # Instant Jev System One shock evaluation for active positions
                 if open_pos_count > 0:
                     try:
-                        open_pos_records = (
-                            (await session_inner.execute(select(Position).where(Position.status == "open")))
-                            .scalars()
-                            .all()
-                        )
-                        active_syms = list({p.symbol for p in open_pos_records if p.symbol})
+                        active_syms = await store.list_open_position_symbols(tx=session_inner)
                         for h_item in high_items:
                             shock = await self.evaluate_realtime_news_shock(h_item, open_positions=active_syms)
                             if shock and (shock.get("threatens_positions") or shock.get("requires_circuit_breaker")):
@@ -837,11 +812,7 @@ class NewsWatcher:
 
                 # AI budget circuit breaker (isolated fail-closed guard)
                 try:
-                    from monika.infrastructure.database.cost_tracker import CostTracker
-
-                    if CostTracker.is_budget_paused_cached() or await CostTracker.is_budget_paused(
-                        session_inner, settings=self.settings
-                    ):
+                    if await store.is_ai_budget_paused(settings=self.settings, tx=session_inner):
                         logger.info(
                             "NewsWatcher: Paid AI budget is paused. Running news re-analysis in free-tier mode."
                         )
@@ -852,7 +823,9 @@ class NewsWatcher:
                         DEFAULT_WEEKLY_BUDGET_USD,
                     )
 
-                    budget_summary = await CostTracker.evaluate_budget(session_inner, settings=self.settings)
+                    budget_summary: dict[str, Any] = await store.evaluate_ai_budget(
+                        settings=self.settings, tx=session_inner
+                    )
                     daily_budget = float(
                         budget_summary.get("daily_limit", cost_cfg.get("daily_budget_usd", DEFAULT_DAILY_BUDGET_USD))
                     )
@@ -865,15 +838,7 @@ class NewsWatcher:
                     is_near_weekly = weekly_budget > 0 and weekly_cost >= 0.90 * weekly_budget
                     if is_near_daily or is_near_weekly:
                         symbols_with_pos = set(
-                            (
-                                await session_inner.execute(
-                                    select(Position.symbol)
-                                    .where(Position.symbol.in_(affected_symbols))
-                                    .where(Position.status == "open")
-                                )
-                            )
-                            .scalars()
-                            .all()
+                            await store.list_open_position_symbols(symbols=affected_symbols, tx=session_inner)
                         )
                         filtered = [s for s in affected_symbols if s in symbols_with_pos]
                         if len(filtered) < len(affected_symbols):
@@ -903,13 +868,11 @@ class NewsWatcher:
 
                 today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
                 today_end = today_start + timedelta(days=1)
-                today_trades = (
-                    await session_inner.execute(
-                        select(func.count(TradeOutcome.id))
-                        .where(TradeOutcome.opened_at >= today_start)
-                        .where(TradeOutcome.opened_at < today_end)
-                    )
-                ).scalar_one_or_none() or 0
+                today_trades = await store.count_trade_outcomes_between(
+                    start_at=today_start,
+                    end_at=today_end,
+                    tx=session_inner,
+                )
 
             max_daily_trades = self.settings.get("trading", {}).get("risk", {}).get("max_daily_trades", 3)
 
@@ -1198,25 +1161,14 @@ class NewsWatcher:
         if not self._execution_service or not affected_symbols:
             return
         try:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import Position
-
             async with get_session() as session:
-                positions = (
-                    (
-                        await session.execute(
-                            select(Position)
-                            .where(Position.status == "open")
-                            .where(Position.symbol.in_(affected_symbols))
-                        )
-                    )
-                    .scalars()
-                    .all()
+                positions = await _market_store().list_open_positions_for_symbols(
+                    symbols=affected_symbols,
+                    tx=session,
                 )
 
                 for pos in positions:
-                    if not pos.mt5_ticket:
+                    if not pos.ticket:
                         continue
                     direction = (pos.direction or "").lower()
                     entry = pos.entry_price
@@ -1239,7 +1191,7 @@ class NewsWatcher:
                                 current_price = tick.get("bid") if direction == "buy" else tick.get("ask")
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
-                    pos_curr_price = getattr(pos, "current_price", None)
+                    pos_curr_price = pos.current_price
                     if current_price is None and pos_curr_price is not None:
                         current_price = float(pos_curr_price)
 
@@ -1284,10 +1236,10 @@ class NewsWatcher:
                     ):
                         try:
                             await self._execution_service.modify_position_sl_tp(
-                                ticket=pos.mt5_ticket, sl=new_sl, tp=pos.tp, requested_by="news_watcher"
+                                ticket=pos.ticket, sl=new_sl, tp=pos.tp, requested_by="news_watcher"
                             )
                             logger.info(
-                                f"NewsWatcher: Tightened SL to breakeven ({new_sl}) for {pos.symbol} ticket={pos.mt5_ticket} due to breaking news"
+                                f"NewsWatcher: Tightened SL to breakeven ({new_sl}) for {pos.symbol} ticket={pos.ticket} due to breaking news"
                             )
                         except Exception as e:
                             logger.warning(f"NewsWatcher: Failed tightening SL for {pos.symbol}: {e}")
@@ -1297,10 +1249,12 @@ class NewsWatcher:
     async def evaluate_realtime_news_shock(self, news_item: Any, open_positions: Optional[list] = None) -> dict:
         """Instant sub-100ms news impact & position threat assessment via TypeSafe Jev System One."""
         try:
+            from monika.application.bootstrap import resolve_port
             from monika.core.primitives.jev_primitives import build_realtime_news_questions
-            from monika.infrastructure.providers.llm_factory import get_client_for_task
 
-            client = get_client_for_task("jev_news_realtime", self.settings)
+            client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
+                "jev_news_realtime", self.settings
+            )
             questions = build_realtime_news_questions(open_positions=open_positions)
             state = {
                 "title": str(getattr(news_item, "title", "") or "")[:300],
@@ -1317,15 +1271,14 @@ class NewsWatcher:
     # Logging
     # ------------------------------------------------------------------
 
-    async def _log(self, session: AsyncSession, description: str, category: str = "analysis") -> None:
+    async def _log(self, session: Any, description: str, category: str = "analysis") -> None:
         try:
-            session.add(
-                ActivityLog(
-                    category=category,
-                    description=description,
-                    actor="news_watcher",
-                )
+            await _market_store().log_activity(
+                category=category,
+                description=description,
+                actor="news_watcher",
+                tx=session,
+                commit=True,
             )
-            await session.commit()
         except Exception as e:
             logger.debug(f"Log write failed (non-fatal): {e}")

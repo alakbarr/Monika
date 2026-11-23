@@ -1,46 +1,31 @@
 """
 Brief Contamination Guard
 Validates Stage 1 brief integrity before allowing Stage 2 propagation.
-Implements anti-contamination measures per SSVP research.
+Implements anti-contamination measures per SSVP research (`F6-CRIT-30`).
 """
+
+from __future__ import annotations
 
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.core.primitives import clock
-from monika.infrastructure.database.models import DXYData, FundamentalBrief, VIXData
+from monika.domain.market.bias_utils import normalize_bias
+from monika.domain.ports.protocol_store_port import BatchedTemporalTimestamps, ProtocolStorePort
 
 logger = logging.getLogger("TradingAgent.BriefContaminationGuard")
 
-try:
-    from sqlalchemy import func as _func
-except ImportError:
-    _func = None
 
-
-def func_abs(x):
-    if _func is not None:
-        return _func.abs(x)
-    return x
+def func_abs(x: Any) -> Any:
+    return abs(x) if isinstance(x, (int, float)) else x
 
 
 class BriefContaminationGuard:
-    """
-    Protects against contamination spreading from Stage 1 to all Stage 2 agents.
+    """Protects against contamination spreading from Stage 1 to all Stage 2 agents."""
 
-    Per research: contamination most dangerous when a single erroneous belief
-    cascades across multiple semantically linked evaluation dimensions.
-
-    In trading: wrong USD bias → all USD pairs contaminated.
-    """
-
-    # Pairs that should NOT both be the same directional bias
-    # against USD simultaneously (would be internally contradictory)
     INTERNALLY_CONSISTENT_GROUPS = {
         "usd_long_pairs": ["EURUSD", "GBPUSD", "AUDUSD"],
         "usd_short_pairs": ["USDJPY"],
@@ -49,33 +34,22 @@ class BriefContaminationGuard:
 
     @staticmethod
     async def get_sticky_currencies(
-        session: AsyncSession,
+        session: Any,
         min_consecutive_cycles: int = 4,
         cycle_gap_seconds: int = 1800,
         lookback_days: int = 7,
         limit: int = 20,
+        *,
+        store: Optional[ProtocolStorePort] = None,
     ) -> dict[str, str]:
-        """Detect currencies whose non-neutral directional bias has persisted across >= min_consecutive_cycles distinct cycles.
-
-        Used symmetrically by both prompt generation and validation to guarantee zero desynchronization.
-        """
+        """Detect currencies whose non-neutral directional bias persisted across consecutive cycles."""
         try:
             cutoff = clock.now() - timedelta(days=lookback_days)
-            raw_briefs = (
-                (
-                    await session.execute(
-                        select(FundamentalBrief)
-                        .where(FundamentalBrief.generated_at >= cutoff)
-                        .order_by(FundamentalBrief.generated_at.desc())
-                        .limit(limit)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            repo = resolve_port("protocol_store", ProtocolStorePort, store)
+            raw_briefs = await repo.list_recent_briefs_since(cutoff=cutoff, limit=limit, tx=session)
 
             distinct_cycle_briefs = []
-            last_time = None
+            last_time: Optional[datetime] = None
             for b in raw_briefs:
                 if b.generated_at:
                     if last_time is None or (last_time - b.generated_at).total_seconds() > cycle_gap_seconds:
@@ -87,12 +61,11 @@ class BriefContaminationGuard:
             if len(distinct_cycle_briefs) < min_consecutive_cycles:
                 return {}
 
-            parsed_biases = []
+            parsed_biases: list[dict[str, Any]] = []
             for rb in distinct_cycle_briefs:
-                cb = getattr(rb, "currency_bias", None)
-                if isinstance(cb, dict) and cb:
-                    parsed_biases.append(cb)
-                elif getattr(rb, "structured_json", None):
+                if isinstance(rb.currency_bias, dict) and rb.currency_bias:
+                    parsed_biases.append(dict(rb.currency_bias))
+                elif rb.structured_json:
                     try:
                         b_data = json.loads(rb.structured_json)
                         if isinstance(b_data, dict):
@@ -105,7 +78,7 @@ class BriefContaminationGuard:
 
             last_n_biases = parsed_biases[:min_consecutive_cycles]
             sticky_currencies: dict[str, str] = {}
-            all_currencies = set().union(*[pb.keys() for pb in last_n_biases])
+            all_currencies: set[str] = set().union(*[pb.keys() for pb in last_n_biases])
             for cur in all_currencies:
                 cur_biases = [pb.get(cur) for pb in last_n_biases if cur in pb]
                 if len(cur_biases) == min_consecutive_cycles and all(
@@ -115,27 +88,25 @@ class BriefContaminationGuard:
 
             return sticky_currencies
         except Exception as e:
-            logger.warning(f"Error computing sticky currencies: {e}")
+            logger.warning("Error computing sticky currencies: %s", e)
             return {}
 
     @staticmethod
     async def validate_brief_integrity(
-        session: AsyncSession, brief_data: dict, settings: Optional[dict] = None
+        session: Any,
+        brief_data: dict[str, Any],
+        settings: Optional[dict[str, Any]] = None,
+        *,
+        store: Optional[ProtocolStorePort] = None,
     ) -> tuple[bool, list[str], float]:
-        """
-        Multi-layer validation of Stage 1 brief.
-
-        Returns: (is_safe, issues_list, contamination_risk_score)
-        """
-        issues = []
+        """Multi-layer validation of Stage 1 brief. Returns `(is_safe, issues_list, contamination_risk_score)`."""
+        issues: list[str] = []
         risk_score = 0.0
+        repo = resolve_port("protocol_store", ProtocolStorePort, store)
 
         currency_bias = brief_data.get("currency_bias", {})
         risk_sentiment = brief_data.get("risk_sentiment", "mixed")
-        confidence = brief_data.get("confidence", 0.5)
-
-        # Check 1: Internal USD consistency (EUR, GBP, AUD)
-        from monika.domain.market.bias_utils import normalize_bias
+        confidence = float(brief_data.get("confidence", 0.5))
 
         usd_bias = normalize_bias(currency_bias.get("USD", "neutral"))
         eur_bias = normalize_bias(currency_bias.get("EUR", "neutral"))
@@ -175,7 +146,6 @@ class BriefContaminationGuard:
         aud_bias = normalize_bias(currency_bias.get("AUD", "neutral"))
         jpy_bias = normalize_bias(currency_bias.get("JPY", "neutral"))
 
-        # GBP/USD correlation
         if (usd_bias == "bullish" and gbp_bias == "bullish") or (usd_bias == "bearish" and gbp_bias == "bearish"):
             penalty = 0.10 if has_divergence_justification else 0.30
             issues.append(
@@ -183,7 +153,6 @@ class BriefContaminationGuard:
             )
             risk_score += penalty
 
-        # AUD/USD correlation
         if (usd_bias == "bullish" and aud_bias == "bullish") or (usd_bias == "bearish" and aud_bias == "bearish"):
             penalty = 0.10 if has_divergence_justification else 0.25
             issues.append(
@@ -191,7 +160,6 @@ class BriefContaminationGuard:
             )
             risk_score += penalty
 
-        # Safe-haven drivers (BOJ policy shift, central bank gold purchases, geopolitical risk)
         has_safe_haven_driver = any(
             w in narrative_l
             for w in (
@@ -209,7 +177,6 @@ class BriefContaminationGuard:
             )
         )
 
-        # JPY safe-haven check
         if risk_sentiment == "risk-on" and jpy_bias == "bullish":
             penalty = 0.05 if has_safe_haven_driver else 0.20
             issues.append(
@@ -249,7 +216,6 @@ class BriefContaminationGuard:
                     "BriefContaminationGuard: JPY bearish during risk-off justified by policy/yield divergence."
                 )
 
-        # Check 2: Safe-haven consistency with risk sentiment
         xau_bias = normalize_bias(currency_bias.get("XAU", "neutral"))
         if risk_sentiment == "risk-on" and xau_bias == "bullish":
             penalty = 0.05 if has_safe_haven_driver else 0.20
@@ -259,28 +225,17 @@ class BriefContaminationGuard:
             )
             risk_score += penalty
 
-        # Check 3: Cross-validate with DXY (most reliable real-time signal)
+        # Check 3: Cross-validate with DXY (fail-closed penalty on query error)
         try:
             eod_cutoff = clock.get_eod_cutoff(clock.now())
-            dxy_rows = (
-                (
-                    await session.execute(
-                        select(DXYData).where(DXYData.date <= eod_cutoff).order_by(DXYData.date.desc()).limit(5)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            dxy_closes = await repo.list_recent_dxy_closes(eod_cutoff=eod_cutoff, limit=5, tx=session)
 
-            if len(dxy_rows) >= 3:
-                dxy_diff = dxy_rows[0].close - dxy_rows[-1].close
-                dxy_pct = (dxy_diff / dxy_rows[-1].close * 100.0) if dxy_rows[-1].close > 0 else 0.0
+            if len(dxy_closes) >= 3:
+                dxy_diff = dxy_closes[0] - dxy_closes[-1]
+                dxy_pct = (dxy_diff / dxy_closes[-1] * 100.0) if dxy_closes[-1] > 0 else 0.0
                 dxy_trend = "strengthening" if dxy_pct > 0.20 else ("weakening" if dxy_pct < -0.20 else "neutral")
-                dxy_1d_change = dxy_rows[0].close - dxy_rows[1].close
-                dxy_1d_up = dxy_1d_change > 0
+                dxy_1d_up = (dxy_closes[0] - dxy_closes[1]) > 0
 
-                # Check if brief contains explicit forward-looking catalyst or macro narrative justifying reversal
-                narrative_l = (brief_data.get("macro_narrative") or "").lower()
                 has_reversal_catalyst = any(
                     w in narrative_l
                     for w in (
@@ -298,7 +253,6 @@ class BriefContaminationGuard:
                 ) or bool(brief_data.get("macro_catalysts"))
 
                 penalty = 0.15 if has_reversal_catalyst else 0.25
-                # If DXY 1-day short-term inflection aligns with USD bias, do not treat as conflict
                 if dxy_trend == "strengthening" and usd_bias == "bearish":
                     if not (not dxy_1d_up and has_reversal_catalyst):
                         issues.append(
@@ -314,39 +268,35 @@ class BriefContaminationGuard:
                         )
                         risk_score += penalty
         except Exception as e:
-            logger.warning(f"BriefContaminationGuard: DXY check failed: {e}")
+            logger.warning("BriefContaminationGuard: DXY check failed (fail-closed penalty): %s", e)
             issues.append(f"DXY check unavailable: {e}")
             risk_score += 0.25
 
-        # Check 4: VIX consistency
+        # Check 4: VIX consistency (fail-closed penalty on query error)
         try:
             eod_cutoff = clock.get_eod_cutoff(clock.now())
-            vix = (
-                await session.execute(
-                    select(VIXData).where(VIXData.date <= eod_cutoff).order_by(VIXData.date.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
+            vix_sample = await repo.get_latest_vix_sample(eod_cutoff=eod_cutoff, tx=session)
 
-            if vix:
-                if vix.close > 30 and risk_sentiment == "risk-on":
+            if vix_sample is not None:
+                vix_close = vix_sample[0]
+                if vix_close > 30 and risk_sentiment == "risk-on":
                     issues.append(
-                        f"VIX CONFLICT: VIX={vix.close:.1f} indicates HIGH FEAR "
+                        f"VIX CONFLICT: VIX={vix_close:.1f} indicates HIGH FEAR "
                         f"but brief says risk_sentiment='{risk_sentiment}'. "
                         f"VIX is real-time market fear gauge — trust VIX over brief."
                     )
                     risk_score += 0.30
-                elif vix.close < 13 and risk_sentiment == "risk-off":
+                elif vix_close < 13 and risk_sentiment == "risk-off":
                     issues.append(
-                        f"VIX CONFLICT: VIX={vix.close:.1f} indicates COMPLACENCY "
+                        f"VIX CONFLICT: VIX={vix_close:.1f} indicates COMPLACENCY "
                         f"but brief says risk_sentiment='{risk_sentiment}'."
                     )
                     risk_score += 0.20
         except Exception as e:
-            logger.warning(f"BriefContaminationGuard: VIX check failed: {e}")
+            logger.warning("BriefContaminationGuard: VIX check failed (fail-closed penalty): %s", e)
             issues.append(f"VIX check unavailable: {e}")
             risk_score += 0.25
 
-        # Check 5: Brief confidence sanity
         if confidence < 0.40:
             issues.append(
                 f"LOW CONFIDENCE BRIEF: Stage 1 confidence={confidence:.0%}. "
@@ -354,37 +304,73 @@ class BriefContaminationGuard:
             )
             risk_score += 0.15
 
-        # Normalize risk score
         risk_score = min(risk_score, 1.0)
         is_safe = risk_score < 0.50
 
         if issues:
             logger.warning(
-                f"BriefContaminationGuard: {len(issues)} issues found (risk_score={risk_score:.2f}, is_safe={is_safe})"
+                "BriefContaminationGuard: %d issues found (risk_score=%.2f, is_safe=%s)",
+                len(issues),
+                risk_score,
+                is_safe,
             )
             for issue in issues:
-                logger.warning(f"  → {issue}")
+                logger.warning("  -> %s", issue)
 
         return is_safe, issues, risk_score
 
     @staticmethod
     async def compute_per_symbol_safety(
-        session: AsyncSession, brief_data: dict, symbols: list[str], settings: Optional[dict] = None
-    ) -> dict[str, dict]:
+        session: Any,
+        brief_data: dict[str, Any],
+        symbols: list[str],
+        settings: Optional[dict[str, Any]] = None,
+        *,
+        store: Optional[ProtocolStorePort] = None,
+    ) -> dict[str, dict[str, Any]]:
         """
-        Compute per-symbol safety assessment using per-symbol CDS.
-        Implements SELECTIVE synchronization (not full-broadcast).
-
-        Returns dict: symbol → {safety_level, cds, breakdown, context}
+        Compute per-symbol safety assessment using batched temporal CDS (`F6-CRIT-30`: 4 queries total
+        for brief_ts/vix_ts/GROUP BY symbol OHLCV & indicators instead of 4*N serial roundtrips).
         """
         from monika.application.protocol.enhanced_cds import compute_composite_cds, get_cds_thresholds_async
 
-        thresholds = await get_cds_thresholds_async(session, settings)
-        result = {}
+        repo = resolve_port("protocol_store", ProtocolStorePort, store)
+        thresholds = await get_cds_thresholds_async(session, settings, store=repo)
+        result: dict[str, dict[str, Any]] = {}
+
+        # Batch-fetch temporal timestamps ONCE per cycle across all symbols
+        prefetched_temporal: Optional[BatchedTemporalTimestamps] = None
+        if symbols:
+            try:
+                now = clock.now()
+                weekday = now.weekday()
+                is_weekend = weekday >= 5
+                is_monday_open = weekday == 0 and now.hour < 4
+                include_vix = not (is_weekend or is_monday_open)
+                eod_cutoff = clock.get_eod_cutoff(now) if include_vix else None
+                prefetched_temporal = await repo.get_batched_temporal_timestamps(
+                    symbols,
+                    now=now,
+                    eod_cutoff=eod_cutoff,
+                    include_vix=include_vix,
+                    tx=session,
+                )
+            except Exception as batch_err:
+                logger.warning(
+                    "[BriefContaminationGuard] Batched temporal CDS query failed (fail-closed): %s", batch_err
+                )
+                prefetched_temporal = BatchedTemporalTimestamps()
 
         for symbol in symbols:
             try:
-                cds, breakdown = await compute_composite_cds(session, symbol, brief_data, settings=settings)
+                cds, breakdown = await compute_composite_cds(
+                    session,
+                    symbol,
+                    brief_data,
+                    settings=settings,
+                    prefetched_temporal=prefetched_temporal,
+                    store=repo,
+                )
 
                 if cds < thresholds["warning"]:
                     safety_level = "safe"
@@ -408,11 +394,10 @@ class BriefContaminationGuard:
                     "breakdown": breakdown,
                     "context": context,
                 }
-
             except Exception as e:
-                logger.error(f"Per-symbol safety check failed for {symbol}: {e}")
+                logger.error("Per-symbol safety check failed for %s: %s", symbol, e)
                 result[symbol] = {
-                    "safety_level": "block_buysell",  # Fail-closed: block trading on error
+                    "safety_level": "block_buysell",
                     "cds": 1.0,
                     "breakdown": {"error": str(e)},
                     "context": f"[SSVP BLOCK] Contamination check failed with exception: {e}",
@@ -422,23 +407,18 @@ class BriefContaminationGuard:
 
     @staticmethod
     async def check_magnitude_based_staleness(
-        session: AsyncSession, symbol: str, brief_generated_at: datetime, settings: Optional[dict] = None
+        session: Any,
+        symbol: str,
+        brief_generated_at: datetime,
+        settings: Optional[dict[str, Any]] = None,
+        *,
+        store: Optional[ProtocolStorePort] = None,
     ) -> tuple[bool, str]:
-        """
-        Check if brief is stale based on PRICE MOVEMENT MAGNITUDE,
-        not just time elapsed.
-
-        A brief from 2 hours ago may be stale if XAUUSD moved 0.5%.
-        """
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import PriceOHLCV
-
-        # Get thresholds from settings
+        """Check if brief is stale based on price movement magnitude since brief generation."""
         default_threshold = 0.35
         if settings:
             thresholds = settings.get("ssvp", {}).get("magnitude_staleness_thresholds", {})
-            threshold_pct = thresholds.get(symbol, thresholds.get("default", default_threshold))
+            threshold_pct = float(thresholds.get(symbol, thresholds.get("default", default_threshold)))
         else:
             threshold_pct = default_threshold
 
@@ -447,23 +427,11 @@ class BriefContaminationGuard:
             brief_generated_at.replace(tzinfo=timezone.utc) if brief_generated_at.tzinfo is None else brief_generated_at
         )
 
-        # Get price at brief generation time (approximate: nearest H4 bar)
-        bars = (
-            (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == "H4")
-                    .where(PriceOHLCV.timestamp <= brief_time + timedelta(hours=4))
-                    .where(PriceOHLCV.timestamp >= brief_time - timedelta(hours=4))
-                )
-            )
-            .scalars()
-            .all()
-        )
+        repo = resolve_port("protocol_store", ProtocolStorePort, store)
+        bars = await repo.list_h4_bars_around_time(symbol, center_time=brief_time, window_hours=4, tx=session)
         if bars:
 
-            def _diff(b):
+            def _diff(b: Any) -> float:
                 b_ts = b.timestamp if b.timestamp.tzinfo else b.timestamp.replace(tzinfo=timezone.utc)
                 return abs((b_ts - brief_time).total_seconds())
 
@@ -471,17 +439,7 @@ class BriefContaminationGuard:
         else:
             price_at_brief = None
 
-        # Get current price
-        current_price_bar = (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe == "H4")
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
+        current_price_bar = await repo.get_latest_h4_bar(symbol, tx=session)
         if not price_at_brief or not current_price_bar:
             return False, ""
 
@@ -489,7 +447,6 @@ class BriefContaminationGuard:
             return False, ""
 
         price_change_pct = abs((current_price_bar.close - price_at_brief.close) / price_at_brief.close * 100)
-
         if price_change_pct > threshold_pct:
             age_hours = (now - brief_time).total_seconds() / 3600
             return True, (
@@ -503,7 +460,7 @@ class BriefContaminationGuard:
         return False, ""
 
 
-def _build_warning_context(symbol: str, cds: float, breakdown: dict) -> str:
+def _build_warning_context(symbol: str, cds: float, breakdown: dict[str, Any]) -> str:
     """Light warning for CDS in warning range."""
     dominant = breakdown.get("dominant_dimension", "unknown")
     return (
@@ -515,15 +472,13 @@ def _build_warning_context(symbol: str, cds: float, breakdown: dict) -> str:
     )
 
 
-def _build_contextmerge_prompt(symbol: str, cds: float, breakdown: dict, force_wait: bool = False) -> str:
-    """
-    Build explicit ContextMerge adjudication prompt per research protocol.
-    """
-    spatial = breakdown.get("spatial", 0)
-    temporal = breakdown.get("temporal", 0)
-    task = breakdown.get("task", 0)
+def _build_contextmerge_prompt(symbol: str, cds: float, breakdown: dict[str, Any], force_wait: bool = False) -> str:
+    """Build explicit ContextMerge adjudication prompt per research protocol."""
+    spatial = float(breakdown.get("spatial", 0))
+    temporal = float(breakdown.get("temporal", 0))
+    task = float(breakdown.get("task", 0))
 
-    dominant_issues = []
+    dominant_issues: list[str] = []
     if spatial > 0.25:
         dominant_issues.append(
             f"Stage 1 macro bias conflicts with recent {symbol} price action (spatial CDS={spatial:.2f})"

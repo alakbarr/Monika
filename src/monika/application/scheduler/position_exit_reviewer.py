@@ -2,14 +2,25 @@ import asyncio
 import logging
 import math
 from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import select
+from typing import Any, AsyncContextManager
 
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import AssetAnalysis, Position, PriceOHLCV, SystemConfig
+from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+from monika.domain.ports.notification_port import NotificationPort
+from monika.domain.ports.scheduler_risk_store_port import SchedulerRiskStorePort
 
 logger = logging.getLogger("TradingAgent.PositionExitReviewer")
+
+
+def _risk_store() -> SchedulerRiskStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_risk_store", SchedulerRiskStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerRiskStorePort."""
+    return _risk_store().open_tx(read_only=read_only)
 
 
 class PositionExitReviewer:
@@ -24,11 +35,11 @@ class PositionExitReviewer:
 
     async def _get_last_review_time(self, session, position_id: int):
         key = f"position_exit_review_last_{position_id}"
-        cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
-        if not cfg or not cfg.value:
+        val = await _risk_store().get_system_config_value(key=key, tx=session)
+        if not val:
             return None
         try:
-            dt = datetime.fromisoformat(cfg.value)
+            dt = datetime.fromisoformat(val)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
             return dt
@@ -37,31 +48,21 @@ class PositionExitReviewer:
 
     async def _set_last_review_time(self, session, position_id: int, when: datetime) -> None:
         key = f"position_exit_review_last_{position_id}"
-        cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
-        val = when.isoformat()
-        if cfg:
-            cfg.value = val
-        else:
-            session.add(SystemConfig(key=key, value=val))
-        await session.commit()
+        await _risk_store().upsert_system_config(key=key, value=when.isoformat(), tx=session, commit=True)
 
     async def _cleanup_stale_review_markers(self, session, open_position_ids: set) -> None:
-        rows = (
-            (await session.execute(select(SystemConfig).where(SystemConfig.key.like("position_exit_review_last_%"))))
-            .scalars()
-            .all()
-        )
-        deleted = 0
-        for row in rows:
+        store = _risk_store()
+        rows = await store.list_system_configs_by_prefix(prefix="position_exit_review_last_", tx=session)
+        stale_keys: list[str] = []
+        for row_key, _ in rows:
             try:
-                pid = int(row.key.rsplit("_", 1)[-1])
+                pid = int(row_key.rsplit("_", 1)[-1])
             except ValueError:
                 continue
             if pid not in open_position_ids:
-                await session.delete(row)
-                deleted += 1
+                stale_keys.append(row_key)
+        deleted = await store.delete_system_configs_by_keys(keys=stale_keys, tx=session, commit=True)
         if deleted:
-            await session.commit()
             logger.debug(f"PositionExitReviewer: cleaned up {deleted} stale review markers")
 
     async def review_open_positions(self) -> list[dict]:
@@ -71,15 +72,7 @@ class PositionExitReviewer:
         results = []
         now = clock.now()
         async with get_session() as session:
-            raw_positions = (
-                (
-                    await session.execute(
-                        select(Position).where(Position.status == "open").where(Position.is_paper == current_is_paper)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            raw_positions: list[Any] = await _risk_store().list_open_positions(is_paper=current_is_paper, tx=session)
             open_positions = [
                 p
                 for p in raw_positions
@@ -104,7 +97,7 @@ class PositionExitReviewer:
                     logger.error(f"Position exit review failed for {position.symbol}: {e}")
         return results
 
-    async def _review_single_position(self, position: Position) -> dict:
+    async def _review_single_position(self, position: Any) -> dict:
         raw_ov = getattr(position, "trailing_override_json", None)
         if isinstance(raw_ov, str) and raw_ov:
             import json as _json
@@ -162,35 +155,27 @@ class PositionExitReviewer:
 
         # Jev System One Pre-Screen: Check if thesis is clearly intact to save expensive Stage 2 run
         try:
+            from monika.application.bootstrap import resolve_port
             from monika.core.primitives.jev_primitives import build_exit_review_prescreen
-            from monika.infrastructure.providers.llm_factory import get_client_for_task
 
-            jev_exit_client = get_client_for_task("jev_exit_prescreen", self.settings)
+            jev_exit_client: Any = resolve_port(
+                "model_provider_port", ModelProviderGatewayPort
+            ).resolve_client_for_role("jev_exit_prescreen", self.settings)
             if hasattr(jev_exit_client, "classify_json"):
                 exit_q = build_exit_review_prescreen(position.symbol, position.direction)
                 cur_price = getattr(position, "current_price", None)
                 if cur_price is None:
                     try:
                         async with get_session() as s_px:
-                            lb = (
-                                await s_px.execute(
-                                    select(PriceOHLCV)
-                                    .where(PriceOHLCV.symbol == position.symbol)
-                                    .order_by(PriceOHLCV.timestamp.desc())
-                                    .limit(1)
-                                )
-                            ).scalar_one_or_none()
-                            if (
-                                lb
-                                and getattr(lb, "close", None) is not None
-                                and getattr(lb, "timestamp", None) is not None
-                            ):
-                                bar_ts = lb.timestamp
-                                if bar_ts.tzinfo is None:
-                                    bar_ts = bar_ts.replace(tzinfo=timezone.utc)
-                                age_sec = abs((datetime.now(timezone.utc) - bar_ts).total_seconds())
-                                if age_sec <= 7200:
-                                    cur_price = float(lb.close)
+                            latest_bar = await _risk_store().get_latest_price_bar(symbol=position.symbol, tx=s_px)
+                            if latest_bar is not None:
+                                bar_close, bar_ts = latest_bar
+                                if bar_ts is not None:
+                                    if bar_ts.tzinfo is None:
+                                        bar_ts = bar_ts.replace(tzinfo=timezone.utc)
+                                    age_sec = abs((datetime.now(timezone.utc) - bar_ts).total_seconds())
+                                    if age_sec <= 7200:
+                                        cur_price = float(bar_close)
                     except Exception:
                         cur_price = None
                 if cur_price is None or float(cur_price) <= 0.0:
@@ -299,18 +284,18 @@ class PositionExitReviewer:
                         requested_by="position_exit_reviewer",
                         reason=f"AI review: thesis invalidated after {holding_hours:.1f}h",
                     )
-                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                    from monika.application.bootstrap import resolve_port
 
-                    await AgentNotifier().send_info(
+                    await resolve_port("notification_port", NotificationPort).send_info(
                         f"[AI] <b>Auto-Close: {position.symbol}</b>\nThesis invalidated after {holding_hours:.1f}h\nPnL: {current_pnl_pct:.2f}%\nResult: {('[OK] Closed' if close_result.get('success') else '[GAGAL] Failed: ' + str(close_result.get('error')))}"
                     )
                 except Exception as e:
                     logger.error(f"Auto-close failed for {position.mt5_ticket}: {e}")
             else:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                from monika.application.bootstrap import resolve_port
 
                 rationale = result.get("rationale", "No rationale provided")[:300]
-                await AgentNotifier().send_warning(
+                await resolve_port("notification_port", NotificationPort).send_warning(
                     f"[SYNC] <b>Position Exit Signal — {position.symbol}</b>\nAI Recommends: EXIT\nHolding: {holding_hours:.1f}h, PnL: {current_pnl_pct:.2f}%\nReason: {rationale}\n\nUse /close {position.mt5_ticket} to confirm."
                 )
         return {

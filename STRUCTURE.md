@@ -1414,12 +1414,21 @@ Monika/
 │       │   │   ├── model_provider_port.py
 │       │   │   ├── notification_port.py
 │       │   │   ├── notifier.py
+│       │   │   ├── orchestrator_store_port.py
 │       │   │   ├── persistence_port.py
+│       │   │   ├── protocol_store_port.py
 │       │   │   ├── repository.py
 │       │   │   ├── risk_ports.py
 │       │   │   ├── runtime_ports.py
 │       │   │   ├── sandbox_port.py
 │       │   │   ├── sandbox_storage_port.py
+│       │   │   ├── scheduler_cycle_store_port.py
+│       │   │   ├── scheduler_ingestion_port.py
+│       │   │   ├── scheduler_market_store_port.py
+│       │   │   ├── scheduler_research_store_port.py
+│       │   │   ├── scheduler_risk_store_port.py
+│       │   │   ├── scheduler_trade_store_port.py
+│       │   │   ├── scheduler_trigger_store_port.py
 │       │   │   ├── service_dashboard_store_port.py
 │       │   │   ├── service_market_store_port.py
 │       │   │   ├── service_operator_store_port.py
@@ -1466,7 +1475,8 @@ Monika/
 │       │   │   ├── model_provider_adapter.py
 │       │   │   ├── notification_adapter.py
 │       │   │   ├── persistence_adapter.py
-│       │   │   └── sandbox_storage_adapter.py
+│       │   │   ├── sandbox_storage_adapter.py
+│       │   │   └── scheduler_ingestion_adapter.py
 │       │   ├── auth/
 │       │   │   ├── __init__.py
 │       │   │   ├── acp_server.py
@@ -1652,11 +1662,19 @@ Monika/
 │       │   │   │   ├── market_data_repository.py
 │       │   │   │   ├── market_structure_repository.py
 │       │   │   │   ├── memory_store_repository.py
+│       │   │   │   ├── orchestrator_repository.py
 │       │   │   │   ├── paper_tracker_repository.py
 │       │   │   │   ├── paper_trade_repository.py
 │       │   │   │   ├── pattern_similarity_repository.py
 │       │   │   │   ├── position_repository.py
+│       │   │   │   ├── protocol_repository.py
 │       │   │   │   ├── risk_repository.py
+│       │   │   │   ├── scheduler_cycle_repository.py
+│       │   │   │   ├── scheduler_market_repository.py
+│       │   │   │   ├── scheduler_research_repository.py
+│       │   │   │   ├── scheduler_risk_repository.py
+│       │   │   │   ├── scheduler_trade_repository.py
+│       │   │   │   ├── scheduler_trigger_repository.py
 │       │   │   │   ├── service_benchmark_store_repository.py
 │       │   │   │   ├── service_cli_store_repository.py
 │       │   │   │   ├── service_dashboard_intel_repository.py
@@ -3233,6 +3251,7 @@ Monika/
 │   │   ├── test_event_bus.py
 │   │   ├── test_event_bus_enhancements.py
 │   │   ├── test_event_loop.py
+│   │   ├── test_f6_crit30_protocol_fail_closed_and_batch_cds.py
 │   │   ├── test_http_retry.py
 │   │   ├── test_instrument_identity.py
 │   │   ├── test_lfsp_compression.py
@@ -3614,4 +3633,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3244
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3263

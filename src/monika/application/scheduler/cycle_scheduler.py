@@ -1,14 +1,54 @@
 import asyncio
+import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncGenerator, Callable, Coroutine, Optional
+from typing import Any, AsyncContextManager, AsyncGenerator, Callable, Coroutine, Optional, Protocol, runtime_checkable
 
 from monika.application.analysis.stages.fundamental_stage import FundamentalStage
 from monika.application.analysis.stages.per_asset import PerAssetStage
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import ActivityLog
+from monika.application.bootstrap import resolve_port
+from monika.domain.ports.llm_runtime_port import LlmRuntimePort
+from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+from monika.domain.ports.notification_port import NotificationPort
+from monika.domain.ports.scheduler_cycle_store_port import SchedulerCycleStorePort
 
 logger = logging.getLogger("TradingAgent.CycleScheduler")
+
+
+def _cycle_store() -> SchedulerCycleStorePort:
+    return resolve_port("scheduler_cycle_store", SchedulerCycleStorePort)
+
+
+def _llm_runtime() -> LlmRuntimePort:
+    return resolve_port("llm_runtime_port", LlmRuntimePort)
+
+
+def _model_provider() -> ModelProviderGatewayPort:
+    return resolve_port("model_provider_port", ModelProviderGatewayPort)
+
+
+def _notification_port() -> NotificationPort:
+    return resolve_port("notification_port", NotificationPort)
+
+
+def _to_float(value: object, default: float = 0.0) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
+@runtime_checkable
+class _TextGenerator(Protocol):
+    async def generate_text(self, prompt: str, system_prompt: str = "") -> Optional[str]: ...
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    return _cycle_store().open_tx(read_only=read_only)
 
 
 class CycleScheduler:
@@ -58,9 +98,7 @@ class CycleScheduler:
         self._stop_event = asyncio.Event()
         self._background_tasks: set[asyncio.Task] = set()
 
-        from monika.infrastructure.llm.cache_warmer import CacheWarmer
-
-        self.cache_warmer = CacheWarmer(self.settings)
+        self.cache_warmer: Any = _llm_runtime().create_cache_warmer(self.settings)
 
     @property
     def fundamental_stage(self) -> Any:
@@ -149,9 +187,8 @@ class CycleScheduler:
             "weekend_symbols_override": None,
             "effective_auto_execute": self.settings.get("trading", {}).get("auto_execute", False),
         }
+        store = _cycle_store()
         try:
-            from monika.infrastructure.database.cost_tracker import CostTracker
-
             async with get_session() as budget_check:
                 try:
                     from monika.application.analysis.tools.tool_executor import ToolExecutor
@@ -160,17 +197,18 @@ class CycleScheduler:
                     await executor._cleanup_stale_caches()
                 except Exception as e:
                     logger.debug(f"Cache cleanup failed (non-fatal): {e}")
-                if await CostTracker.is_budget_paused(budget_check, settings=self.settings, force_recheck=True):
+                if await store.is_budget_paused(settings=self.settings, force_recheck=True, tx=budget_check):
                     logger.warning(
                         "[PreCycleSetup] Paid LLM budget reached. Continuing cycle in ZERO-COST / FREE-TIER ONLY mode (paid models will be skipped)."
                     )
-                rolling = await CostTracker.get_rolling_7day_cost(budget_check)
+                rolling = await store.get_rolling_7day_cost(tx=budget_check)
                 from monika.core.config.settings import DEFAULT_MONTHLY_BUDGET_USD
 
                 budget = self.settings.get("cost_tracking", {}).get("monthly_budget_usd", DEFAULT_MONTHLY_BUDGET_USD)
-                if rolling["projected_monthly"] > budget * 0.95:
+                proj_monthly = _to_float(rolling.get("projected_monthly", 0.0))
+                if proj_monthly > budget * 0.95:
                     logger.info(
-                        f"[PreCycleSetup] Projected monthly cost ${rolling['projected_monthly']:.2f} > 95% of budget ${budget:.2f}. Free fallbacks engaged."
+                        f"[PreCycleSetup] Projected monthly cost ${proj_monthly:.2f} > 95% of budget ${budget:.2f}. Free fallbacks engaged."
                     )
         except Exception as e:
             logger.debug(f"Pre-cycle budget check failed (non-fatal): {e}")
@@ -194,10 +232,7 @@ class CycleScheduler:
         min_paper_wr = thresholds.min_win_rate_pct
         for attempt in range(2):
             try:
-                from sqlalchemy import select
-
                 from monika.application.analytics.paper_tracker import PaperTracker
-                from monika.infrastructure.database.models import SystemConfig
 
                 async with get_session() as perf_session:
                     from monika.core.config.strategy_profiles import STRATEGY_PROFILES
@@ -218,11 +253,10 @@ class CycleScheduler:
                         stats = await tracker.get_statistics(perf_session)
                     paper_trades = stats.get("total_trades", 0)
                     paper_wr = stats.get("win_rate_pct", 0)
-                    blocked_cfg = (
-                        await perf_session.execute(
-                            select(SystemConfig).where(SystemConfig.key == "auto_execute_paper_blocked")
-                        )
-                    ).scalar_one_or_none()
+                    blocked_cfg: Any = await store.get_system_config_row(
+                        key="auto_execute_paper_blocked",
+                        tx=perf_session,
+                    )
                     is_blocked = blocked_cfg and blocked_cfg.value == "true"
                     is_mt5_demo = bool(self._mt5 and getattr(self._mt5, "is_demo_account", False))
 
@@ -230,9 +264,13 @@ class CycleScheduler:
                         if not is_blocked:
                             if blocked_cfg:
                                 blocked_cfg.value = "true"
+                                await store.commit_tx(tx=perf_session)
                             else:
-                                perf_session.add(SystemConfig(key="auto_execute_paper_blocked", value="true"))
-                            await perf_session.commit()
+                                await store.upsert_system_config(
+                                    key="auto_execute_paper_blocked",
+                                    value="true",
+                                    tx=perf_session,
+                                )
                         logger.warning(
                             f"[PaperGate] Win-rate gate triggered ({'MT5 Demo' if is_mt5_demo else 'Live'}): "
                             f"{paper_trades}/{min_paper_trades} trades, WR {paper_wr:.1f}% < {min_paper_wr:.1f}%. Blocking auto_execute."
@@ -245,7 +283,7 @@ class CycleScheduler:
                         )
                         if is_blocked and blocked_cfg:
                             blocked_cfg.value = "false"
-                            await perf_session.commit()
+                            await store.commit_tx(tx=perf_session)
                         result["effective_auto_execute"] = self.settings.get("trading", {}).get("auto_execute", False)
                     elif paper_trades < min_paper_trades:
                         logger.info(
@@ -253,7 +291,7 @@ class CycleScheduler:
                         )
                         if is_blocked and blocked_cfg:
                             blocked_cfg.value = "false"
-                            await perf_session.commit()
+                            await store.commit_tx(tx=perf_session)
                         is_dry_run = bool(getattr(self, "dry_run", False))
                         if not is_dry_run and self.settings.get("trading", {}).get("auto_execute", False):
                             logger.critical(
@@ -267,7 +305,7 @@ class CycleScheduler:
                     elif is_blocked and paper_wr >= min_paper_wr and (paper_trades >= min_paper_trades):
                         if blocked_cfg:
                             blocked_cfg.value = "false"
-                            await perf_session.commit()
+                            await store.commit_tx(tx=perf_session)
                             logger.info("Paper performance recovered. Unblocking auto-execute.")
                         result["effective_auto_execute"] = self.settings.get("trading", {}).get("auto_execute", False)
                     if paper_trades >= min_paper_trades:
@@ -308,15 +346,15 @@ class CycleScheduler:
         # TimesFM 3.0 Universe Batch Forecast Generation
         if not result.get("should_skip", False):
             try:
-                from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
-
-                tfm_engine = TimesFMEngine(self.settings)
-                if tfm_engine.enabled:
-                    target_syms = result.get("weekend_symbols_override") or self.asset_universe
-                    async with get_session() as tfm_sess:
-                        await tfm_engine.generate_and_store_universe_forecasts(
-                            tfm_sess, target_syms, timeframe="H1", horizon_steps=24
-                        )
+                target_syms = list(result.get("weekend_symbols_override") or self.asset_universe)
+                async with get_session() as tfm_sess:
+                    await _llm_runtime().run_timesfm_universe_forecasts(
+                        settings=self.settings,
+                        symbols=target_syms,
+                        tx=tfm_sess,
+                        timeframe="H1",
+                        horizon_steps=24,
+                    )
             except Exception as tfm_setup_err:
                 logger.warning(f"[PreCycleSetup] TimesFM universe forecast batch error (non-fatal): {tfm_setup_err}")
 
@@ -332,19 +370,13 @@ class CycleScheduler:
 
     async def _get_symbol_paper_stats(self, session: Any, symbol: str) -> dict:
         try:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import PaperTradeRecord
-
-            stmt = (
-                select(PaperTradeRecord)
-                .where(PaperTradeRecord.symbol == symbol)
-                .where(PaperTradeRecord.status == "closed")
-                .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                .order_by(PaperTradeRecord.closed_at.desc().nullslast(), PaperTradeRecord.id.desc())
-                .limit(20)
+            records: list[Any] = await _cycle_store().list_closed_paper_trades(
+                symbol=symbol,
+                exit_reasons=["sl_hit", "tp_hit"],
+                limit=20,
+                order_desc=True,
+                tx=session,
             )
-            records = (await session.execute(stmt)).scalars().all()
             if len(records) < 5:
                 return {"sufficient": False, "trades": len(records)}
             wins = [r for r in records if r.exit_reason == "tp_hit"]
@@ -360,31 +392,22 @@ class CycleScheduler:
             return {"sufficient": False, "trades": 0}
 
     async def _should_skip_full_cycle(self) -> tuple[bool, str]:
+        store = _cycle_store()
         async with get_session() as session:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import TechnicalIndicator, VIXData
-
-            vix = (await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))).scalar_one_or_none()
+            vix: Any = await store.get_latest_vix(tx=session)
             if vix and vix.close > 35:
                 logger.warning(
                     f"VIX={vix.close:.1f} > 35 (extreme fear). Running analysis anyway — position protection critical during extreme volatility."
                 )
             ranging_count = 0
             for symbol in self.asset_universe:
-                adx_row = (
-                    await session.execute(
-                        select(TechnicalIndicator)
-                        .where(TechnicalIndicator.symbol == symbol)
-                        .where(TechnicalIndicator.timeframe == "D1")
-                        .where(TechnicalIndicator.indicator_name == "ADX_14")
-                        .order_by(TechnicalIndicator.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                adx_row: Any = await store.get_latest_indicator(
+                    symbol=symbol,
+                    timeframe="D1",
+                    indicator_name="ADX_14",
+                    tx=session,
+                )
                 if adx_row:
-                    import json
-
                     adx_data = json.loads(adx_row.value_json or "{}")
                     adx = adx_data.get("adx", 25) if isinstance(adx_data, dict) else float(adx_data)
                     if adx < 12:
@@ -412,24 +435,10 @@ class CycleScheduler:
             return {}
         strategy = weekend_cfg.get("strategy", "alert_only")
         exempted_symbols = set(weekend_cfg.get("exempted_symbols", ["BTCUSD"]))
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import Position
+        store = _cycle_store()
 
         async with get_session() as session:
-            open_positions = (
-                (
-                    await session.execute(
-                        select(Position).where(
-                            Position.status == "open",
-                            Position.is_paper == bool(self.dry_run),
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            open_positions: list[Any] = await store.list_open_positions(is_paper=bool(self.dry_run), tx=session)
             positions_at_risk = [p for p in open_positions if p.symbol not in exempted_symbols]
             if not positions_at_risk:
                 return {"positions_checked": 0}
@@ -505,9 +514,7 @@ class CycleScheduler:
             else:
                 msg_lines.append(f"\nConsider closing positions manually before Forex market close (~21:00 UTC).")
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                await AgentNotifier().send_warning("\n".join(msg_lines))
+                await _notification_port().send_warning("\n".join(msg_lines))
             except Exception as e:
                 logger.warning(f"Weekend alert failed: {e}")
             return {"positions_alerted": len(positions_at_risk), "strategy": strategy}
@@ -652,11 +659,7 @@ class CycleScheduler:
 
     async def _run_daily_calibrations(self) -> None:
         try:
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import SystemConfig
-
+            store = _cycle_store()
             async with get_session() as session:
                 logger.info("Running daily background calibrations...")
 
@@ -701,15 +704,8 @@ class CycleScheduler:
                         should_widen = (
                             not adv_result.get("is_predictive", True) and adv_result.get("flagged_total", 0) >= 10
                         )
-                        cfg = (
-                            await session.execute(select(SystemConfig).where(SystemConfig.key == key))
-                        ).scalar_one_or_none()
                         val = "false" if should_widen else "true"
-                        if cfg:
-                            cfg.value = val
-                        else:
-                            session.add(SystemConfig(key=key, value=val))
-                        await session.commit()
+                        await store.upsert_system_config(key=key, value=val, tx=session)
                         if should_widen:
                             logger.warning(
                                 "[AdversarialCalib] Flagged trades tidak terbukti lebih buruk dari clean "
@@ -726,14 +722,7 @@ class CycleScheduler:
 
                     news_calib = await compute_news_classification_calibration(session)
                     if news_calib.get("over_classification_suspected"):
-                        cfg = (
-                            await session.execute(select(SystemConfig).where(SystemConfig.key == "news_auto_tighten"))
-                        ).scalar_one_or_none()
-                        if cfg:
-                            cfg.value = "1"
-                        else:
-                            session.add(SystemConfig(key="news_auto_tighten", value="1"))
-                        await session.commit()
+                        await store.upsert_system_config(key="news_auto_tighten", value="1", tx=session)
                         logger.warning(
                             f"[NewsCalib] Outcome-based over-classification detected: {news_calib['by_impact']}"
                         )
@@ -758,9 +747,7 @@ class CycleScheduler:
                     )
 
                     key = "lesson_consolidation_last_run"
-                    cfg = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == key))
-                    ).scalar_one_or_none()
+                    cfg: Any = await store.get_system_config_row(key=key, tx=session)
                     should_run = True
                     if cfg and cfg.value:
                         last_run = datetime.fromisoformat(cfg.value)
@@ -777,9 +764,9 @@ class CycleScheduler:
                             now_iso = datetime.now(timezone.utc).isoformat()
                             if cfg:
                                 cfg.value = now_iso
+                                await store.commit_tx(tx=session)
                             else:
-                                session.add(SystemConfig(key=key, value=now_iso))
-                            await session.commit()
+                                await store.upsert_system_config(key=key, value=now_iso, tx=session)
                 except Exception as e:
                     logger.error(f"Lesson consolidation failed: {e}")
 
@@ -788,8 +775,6 @@ class CycleScheduler:
 
     async def _send_weekly_edge_assessment(self) -> None:
         try:
-            from sqlalchemy import select
-
             from monika.application.protocol.coherence_flag_tracker import compute_coherence_override_impact
             from monika.application.analytics.analysis_tracker import (
                 analyze_debate_impact,
@@ -798,8 +783,8 @@ class CycleScheduler:
             )
             from monika.application.analytics.edge_tracker import compute_edge_status
             from monika.application.analysis.memory.memory_compressor import compress_agent_memory
-            from monika.infrastructure.database.db import get_session
 
+            store = _cycle_store()
             async with get_session() as session:
                 dir_acc = await get_direction_accuracy_report(session, 14)
                 factors = await compute_factor_effectiveness(session, 30)
@@ -816,18 +801,8 @@ class CycleScheduler:
 
                 spec_qual = await check_specialist_model_quality(session, self.settings)
 
-                from monika.infrastructure.database.models import PaperTradeRecord
-
                 try:
-                    res = await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "closed"))
-                    sc = res.scalars() if hasattr(res, "scalars") else None
-                    if asyncio.iscoroutine(sc):
-                        sc = await sc
-                    all_paper = sc.all() if (sc is not None and hasattr(sc, "all")) else []
-                    if asyncio.iscoroutine(all_paper):
-                        all_paper = await all_paper
-                    if not isinstance(all_paper, list):
-                        all_paper = list(all_paper) if hasattr(all_paper, "__iter__") else []
+                    all_paper: list[Any] = await store.list_closed_paper_trades(tx=session)
                 except Exception as paper_err:
                     logger.debug(f"Could not load closed paper trades for weekly tearsheet: {paper_err}")
                     all_paper = []
@@ -872,9 +847,7 @@ class CycleScheduler:
 
             # LLM Executive Synthesis for Weekly Edge Assessment
             try:
-                from monika.infrastructure.providers.llm_factory import get_client_for_task
-
-                client = get_client_for_task("report_synthesizer", self.settings)
+                client: Any = _model_provider().resolve_client_for_role("report_synthesizer", self.settings)
                 prompt = (
                     "Synthesize the following weekly edge assessment metrics into a concise executive narrative "
                     "(2-3 sentences covering edge health, top factor drivers, and operational takeaways for risk posture):\n\n"
@@ -891,49 +864,23 @@ class CycleScheduler:
             except Exception as llm_err:
                 logger.debug(f"LLM weekly edge assessment synthesis fallback to raw: {llm_err}")
 
-            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-            await AgentNotifier().send_markdown(msg)
+            await _notification_port().send_markdown(msg)
         except Exception as e:
             logger.error(f"Failed to send weekly edge assessment: {e}")
 
     async def _send_daily_report(self) -> None:
         try:
-            from datetime import timedelta
-
-            from sqlalchemy import func, select
-
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import EconomicCalendar, Position, TradeOutcome, VIXData
-
+            store = _cycle_store()
             now = datetime.now(timezone.utc)
             yesterday = now - timedelta(days=1)
             async with get_session() as session:
-                closed_today = (
-                    (await session.execute(select(TradeOutcome).where(TradeOutcome.closed_at >= yesterday)))
-                    .scalars()
-                    .all()
-                )
+                closed_today: list[Any] = await store.list_trade_outcomes_since(since=yesterday, tx=session)
                 total_pnl = sum((t.pnl_usd or 0 for t in closed_today))
                 wins = [t for t in closed_today if (t.pnl_usd or 0) > 0]
-                open_pos = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+                open_pos: list[Any] = await store.list_open_positions(tx=session)
                 next_24h = now + timedelta(hours=24)
-                events = (
-                    (
-                        await session.execute(
-                            select(EconomicCalendar)
-                            .where(EconomicCalendar.event_time >= now)
-                            .where(EconomicCalendar.event_time <= next_24h)
-                            .where(EconomicCalendar.impact == "high")
-                            .order_by(EconomicCalendar.event_time.asc())
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                vix = (
-                    await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-                ).scalar_one_or_none()
+                events: list[Any] = await store.list_high_impact_events(start=now, end=next_24h, tx=session)
+                vix: Any = await store.get_latest_vix(tx=session)
 
                 paper_stats = {}
                 try:
@@ -948,56 +895,27 @@ class CycleScheduler:
                 if not getattr(self, "_mt5", None):
                     health_score -= 3
                 try:
-                    from monika.infrastructure.database.cost_tracker import CostTracker
-
-                    rolling = await CostTracker.get_rolling_7day_cost(session)
+                    rolling = await store.get_rolling_7day_cost(tx=session)
                     from monika.core.config.settings import DEFAULT_MONTHLY_BUDGET_USD
 
                     budget = self.settings.get("cost_tracking", {}).get(
                         "monthly_budget_usd", DEFAULT_MONTHLY_BUDGET_USD
                     )
-                    if rolling.get("projected_monthly", 0) > budget:
+                    if _to_float(rolling.get("projected_monthly", 0.0)) > budget:
                         health_score -= 2
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
 
                 last_7d = now - timedelta(days=7)
-                from monika.infrastructure.database.models import AssetAnalysis, CyclePerformance, PaperTradeRecord
-
-                paper_7d = (
-                    (
-                        await session.execute(
-                            select(PaperTradeRecord).where(
-                                PaperTradeRecord.status == "closed", PaperTradeRecord.closed_at >= last_7d
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+                paper_7d: list[Any] = await store.list_closed_paper_trades(since=last_7d, tx=session)
                 wins_7d = sum((1 for p in paper_7d if p.exit_reason == "tp_hit" or (p.pnl_pct and p.pnl_pct > 0)))
                 wr_7d = wins_7d / len(paper_7d) * 100 if paper_7d else 0.0
-                cycles_24h = (
-                    (await session.execute(select(CyclePerformance).where(CyclePerformance.cycle_at >= yesterday)))
-                    .scalars()
-                    .all()
-                )
+                cycles_24h: list[Any] = await store.list_cycle_performances(since=yesterday, tx=session)
                 total_assets = sum(((c.assets_analyzed or 0) + (c.assets_skipped or 0) for c in cycles_24h))
                 skip_rate = (
                     sum((c.assets_skipped or 0 for c in cycles_24h)) / total_assets * 100 if total_assets > 0 else 0.0
                 )
-                recent_analyses = (
-                    (
-                        await session.execute(
-                            select(AssetAnalysis)
-                            .where(AssetAnalysis.decision.in_(["buy", "sell"]))
-                            .order_by(AssetAnalysis.generated_at.desc())
-                            .limit(3)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+                recent_analyses: list[Any] = await store.list_recent_actionable_analyses(limit=3, tx=session)
 
                 lines = [
                     f"[LAPORAN] <b>Daily Report — {now.strftime('%d %b %Y %H:%M UTC')}</b>\n",
@@ -1141,16 +1059,9 @@ class CycleScheduler:
                             )
 
                         if direction == "INFLATING" and drift > 2.0:
-                            from monika.infrastructure.database.models import SystemConfig
-
                             correction_threshold = min(int(second_avg) - 1, 12)
                             cfg_key = "score_inflation_correction_threshold"
-                            cfg = (
-                                await session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
-                            ).scalar_one_or_none()
-                            import json as _j
-
-                            correction_data = _j.dumps(
+                            correction_data = json.dumps(
                                 {
                                     "threshold": correction_threshold,
                                     "set_at": datetime.now(timezone.utc).isoformat(),
@@ -1158,11 +1069,7 @@ class CycleScheduler:
                                     "expires_days": 7,
                                 }
                             )
-                            if cfg:
-                                cfg.value = correction_data
-                            else:
-                                session.add(SystemConfig(key=cfg_key, value=correction_data))
-                            await session.commit()
+                            await store.upsert_system_config(key=cfg_key, value=correction_data, tx=session)
                             logger.warning(
                                 f"Score inflation correction applied: effective threshold raised to {correction_threshold} (drift={drift:.1f} points). Auto-expires in 7 days."
                             )
@@ -1182,15 +1089,11 @@ class CycleScheduler:
                 lines.append(f"  Asset universe: {', '.join(self.asset_universe)}")
 
                 try:
-                    from monika.infrastructure.database.models import PriceOHLCV
-
-                    paper_m15_count = (
-                        await session.execute(
-                            select(func.count(PriceOHLCV.id))
-                            .where(PriceOHLCV.timeframe == "M15")
-                            .where(PriceOHLCV.timestamp >= now - timedelta(hours=24))
-                        )
-                    ).scalar_one_or_none() or 0
+                    paper_m15_count = await store.count_price_bars_since(
+                        timeframe="M15",
+                        since=now - timedelta(hours=24),
+                        tx=session,
+                    )
                     if paper_m15_count == 0:
                         lines.append("  [PERINGATAN] M15: No data (paper trade detection using H4 fallback)")
                     else:
@@ -1201,14 +1104,11 @@ class CycleScheduler:
                     logger.debug(f"Failed to check M15 data freshness: {e}")
 
                 try:
-                    from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
-
-                    limiter = GeminiRateLimiter(session)
-                    await GeminiRateLimiter._ensure_initialized(session)
-                    flash_usage = await limiter.get_usage("flash")
-                    lite_usage = await limiter.get_usage("flash_lite")
+                    usage_map = await _llm_runtime().get_gemini_rate_usage(tx=session)
+                    flash_usage = usage_map.get("flash", {})
+                    lite_usage = usage_map.get("flash_lite", {})
                     lines.append(
-                        f"  Gemini Flash: {flash_usage['used']}/{flash_usage['max_rpd']} RPD\n  Gemini Lite: {lite_usage['used']}/{lite_usage['max_rpd']} RPD"
+                        f"  Gemini Flash: {flash_usage.get('used', 0)}/{flash_usage.get('max_rpd', 0)} RPD\n  Gemini Lite: {lite_usage.get('used', 0)}/{lite_usage.get('max_rpd', 0)} RPD"
                     )
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
@@ -1249,20 +1149,16 @@ class CycleScheduler:
 
                 # Phase 6: Active Calibration Directives & Confidence Ceilings
                 try:
-                    import json as _json
-
                     from monika.application.analytics.agent_performance_monitor import get_currency_confidence_ceiling
-                    from monika.infrastructure.database.models import SystemConfig
 
-                    cal_cfg = (
-                        await session.execute(
-                            select(SystemConfig).where(SystemConfig.key == "news_tier_calibration_directives")
-                        )
-                    ).scalar_one_or_none()
+                    cal_cfg_val = await store.get_system_config_value(
+                        key="news_tier_calibration_directives",
+                        tx=session,
+                    )
 
                     lines.append(f"\n<b>System Calibration States:</b>")
-                    if cal_cfg and cal_cfg.value:
-                        cal_data = _json.loads(cal_cfg.value)
+                    if cal_cfg_val:
+                        cal_data = json.loads(cal_cfg_val)
                         if cal_data:
                             lines.append("  News Directives:")
                             for k, v in cal_data.items():
@@ -1278,26 +1174,24 @@ class CycleScheduler:
 
                 # LLM Executive Synthesis for Daily Report
                 try:
-                    from monika.infrastructure.providers.llm_factory import get_client_for_task
-
-                    client = get_client_for_task("report_synthesizer", self.settings)
+                    client = _model_provider().resolve_client_for_role("report_synthesizer", self.settings)
                     raw_report = "\n".join(lines)
                     prompt = (
                         "Summarize the following daily trading agent metrics into a concise executive narrative brief "
                         "(2-3 short bullet points highlighting key risks, P&L/health status, and recommended posture for the next 24h):\n\n"
                         f"{raw_report}"
                     )
-                    summary = await client.generate_text(
-                        prompt, system_prompt="You are the Executive Trading Desk Lead."
+                    summary = (
+                        await client.generate_text(prompt, system_prompt="You are the Executive Trading Desk Lead.")
+                        if isinstance(client, _TextGenerator)
+                        else None
                     )
                     if summary and summary.strip():
                         lines.insert(1, f"\n<b>Executive Summary:</b>\n{summary.strip()}\n")
                 except Exception as llm_err:
                     logger.debug(f"LLM daily report synthesis fallback to raw: {llm_err}")
 
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                await AgentNotifier().send_info("\n".join(lines))
+                await _notification_port().send_info("\n".join(lines))
         except Exception as e:
             logger.error(f"Failed to send daily report: {e}")
 
@@ -1311,15 +1205,8 @@ class CycleScheduler:
         return await scheduler.refresh_macro_data()
 
     async def _update_analysis_ground_truth(self) -> None:
-        from datetime import timedelta
-
-        from sqlalchemy import func, select
-
-        from sqlalchemy import func, or_
-
-        from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, PriceOHLCV
-
         now = datetime.now(timezone.utc)
+        store = _cycle_store()
 
         def _ensure_utc(dt: datetime) -> datetime:
             return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
@@ -1327,18 +1214,12 @@ class CycleScheduler:
         async def _find_nearest_bar(
             sess: Any, symbol: str, target_dt: datetime, timeframes: list[str], tol_hours: int
         ) -> Optional[Any]:
-            bars = (
-                (
-                    await sess.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == symbol)
-                        .where(PriceOHLCV.timeframe.in_(timeframes))
-                        .where(PriceOHLCV.timestamp >= target_dt - timedelta(hours=tol_hours))
-                        .where(PriceOHLCV.timestamp <= target_dt + timedelta(hours=tol_hours))
-                    )
-                )
-                .scalars()
-                .all()
+            bars: list[Any] = await store.list_price_bars_in_window(
+                symbol=symbol,
+                timeframes=timeframes,
+                start=target_dt - timedelta(hours=tol_hours),
+                end=target_dt + timedelta(hours=tol_hours),
+                tx=sess,
             )
             clean_bars = [b for b in bars if b is not None]
             if not clean_bars:
@@ -1347,23 +1228,9 @@ class CycleScheduler:
             return min(clean_bars, key=lambda b: abs((_ensure_utc(b.timestamp) - t_utc).total_seconds()))
 
         async with get_session() as session:
-            pending = (
-                (
-                    await session.execute(
-                        select(AssetAnalysis)
-                        .where(func.lower(AssetAnalysis.decision).in_(["buy", "sell"]))
-                        .where(AssetAnalysis.price_at_analysis.is_not(None))
-                        .where(
-                            or_(
-                                AssetAnalysis.direction_correct_4h.is_(None),
-                                AssetAnalysis.direction_correct_24h.is_(None),
-                            )
-                        )
-                        .where(AssetAnalysis.generated_at < now - timedelta(hours=4))
-                    )
-                )
-                .scalars()
-                .all()
+            pending: list[Any] = await store.list_pending_ground_truth_analyses(
+                cutoff=now - timedelta(hours=4),
+                tx=session,
             )
             for analysis in pending:
                 if not analysis.price_at_analysis:
@@ -1390,22 +1257,10 @@ class CycleScheduler:
                         analysis.direction_correct_24h = (dec == "buy" and price_change_24h > 0) or (
                             dec == "sell" and price_change_24h < 0
                         )
-            await session.commit()
-            closed_papers_no_price = (
-                await session.execute(
-                    select(PaperTradeRecord, AssetAnalysis)
-                    .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-                    .where(PaperTradeRecord.status == "closed")
-                    .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                    .where(
-                        or_(
-                            AssetAnalysis.direction_correct_4h.is_(None),
-                            AssetAnalysis.direction_correct_24h.is_(None),
-                        )
-                    )
-                    .where(AssetAnalysis.price_at_analysis.is_(None))
-                )
-            ).all()
+            await store.commit_tx(tx=session)
+            closed_papers_no_price: list[tuple[Any, Any]] = await store.list_closed_papers_with_missing_ground_truth(
+                tx=session
+            )
             for paper, analysis in closed_papers_no_price:
                 if analysis:
                     is_win = paper.exit_reason == "tp_hit"
@@ -1415,7 +1270,7 @@ class CycleScheduler:
                     if analysis.direction_correct_24h is None:
                         analysis.direction_correct_24h = is_win
                         analysis.price_24h_after = paper.exit_price
-            await session.commit()
+            await store.commit_tx(tx=session)
         logger.info(f"Ground truth updated for {len(pending)} analyses")
 
     async def _safe_run_once(self) -> None:
@@ -1463,13 +1318,11 @@ class CycleScheduler:
             if hasattr(self, "_risk_gate") and self._risk_gate:
                 self._risk_gate.settings = self.settings
             try:
-                from monika.infrastructure.database.backup import create_backup
-
                 backup_cfg = self.settings.get("database", {}).get("backup", {})
                 if backup_cfg.get("enabled", False):
                     now = datetime.now(timezone.utc)
                     if not hasattr(self, "_last_backup") or (now - self._last_backup).total_seconds() > 86400:
-                        backup_result = await create_backup(self.settings)
+                        backup_result = await _cycle_store().create_database_backup(settings=self.settings)
                         self._last_backup = now
                         if backup_result.get("success"):
                             logger.info(f"Daily backup created: {backup_result.get('backup_file')}")
@@ -1483,16 +1336,17 @@ class CycleScheduler:
 
     async def _log(self, session: Any, description: str, category: str = "analysis") -> None:
         try:
-            if not session.is_active:
-                session.add(ActivityLog(category="system", description=description, actor="cycle_scheduler"))
-            else:
-                session.add(ActivityLog(category="system", description=description, actor="cycle_scheduler"))
-            await session.commit()
+            store = _cycle_store()
+            store.add_activity_log(
+                category="system",
+                description=description,
+                actor="cycle_scheduler",
+                tx=session,
+            )
+            await store.commit_tx(tx=session)
         except Exception as e:
             logger.debug(f"Log write failed (non-fatal): {e}")
 
     async def _log_summary(self, summary: dict) -> None:
-        import json
-
         async with get_session() as session:
             await self._log(session, f"Cycle summary: {json.dumps(summary, default=str)[:500]}", category="system")

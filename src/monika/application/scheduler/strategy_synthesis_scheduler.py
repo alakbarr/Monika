@@ -22,20 +22,29 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Type, cast
+from typing import Any, AsyncContextManager, Callable, Dict, List, Optional, Type, cast
 
 import numpy as np
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.hypothesis_registry import HypothesisRegistry, HypothesisStatus
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.scheduler import synthesis_validator
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import ActivityLog, SystemConfig
+from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
 logger = logging.getLogger("TradingAgent.StrategySynthesisScheduler")
+
+
+def _research_store() -> SchedulerResearchStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_research_store", SchedulerResearchStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerResearchStorePort."""
+    return _research_store().open_tx(read_only=read_only)
 
 
 @dataclass
@@ -298,12 +307,12 @@ class StrategySynthesisScheduler:
         import decimal as _decimal
         import logging as _logging
 
+        sandbox_symbols = _research_store().get_sandbox_query_symbols()
         namespace: Dict[str, Any] = {
             "__builtins__": safe_builtins,
             "EdgeStrategy": EdgeStrategy,
             "EdgeSignal": EdgeSignal,
-            "AsyncSession": AsyncSession,
-            "select": select,
+            **sandbox_symbols,
             "math": math,
             "np": np,
             "logging": _logging,
@@ -728,9 +737,11 @@ class StrategySynthesisScheduler:
         # 2. Attempt LLM generation via task role
         code = None
         try:
-            from monika.infrastructure.providers.llm_factory import get_client_for_task
+            from monika.application.bootstrap import resolve_port
 
-            client = get_client_for_task("strategy_discovery", self.settings)
+            client = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
+                "strategy_discovery", self.settings
+            )
             prompt = (
                 "You are an elite institutional quantitative trading engineer. Write a Python EdgeStrategy subclass conforming to the following specification.\n\n"
                 "STRICT SKELETON (Class attributes, constructor, and evaluate() must strictly match):\n"
@@ -847,23 +858,8 @@ class StrategySynthesisScheduler:
                     test_inst = strat_cls(self.settings)
                     if test_inst is not None:
                         # Pre-validate evaluate() on canary slice session to catch runtime calculation errors early
-                        from monika.infrastructure.database.models import PriceOHLCV
-
-                        now_dt = datetime.now(timezone.utc)
-                        mock_candles = [
-                            PriceOHLCV(
-                                symbol=symbol,
-                                timeframe="H1",
-                                timestamp=now_dt - timedelta(hours=j),
-                                open=1.0,
-                                high=1.05,
-                                low=0.95,
-                                close=1.02,
-                                volume=100.0,
-                            )
-                            for j in range(120, 0, -1)
-                        ]
-                        canary_session = cast(AsyncSession, HistoricalSliceSession(mock_candles))
+                        mock_candles = _research_store().build_canary_candles(symbol, timeframe="H1", count=120)
+                        canary_session: Any = HistoricalSliceSession(mock_candles)
                         canary_sig = await asyncio.wait_for(
                             test_inst.evaluate(canary_session, symbol, self.settings),
                             timeout=5.0,
@@ -939,25 +935,8 @@ class StrategySynthesisScheduler:
             test_instance = strat_cls(self.settings)
             assert test_instance is not None
             # Execute canary evaluate on dummy slice session to ensure runtime stability
-            import datetime
-
-            from monika.infrastructure.database.models import PriceOHLCV
-
-            now_dt = datetime.datetime.now(datetime.timezone.utc)
-            mock_candles = [
-                PriceOHLCV(
-                    symbol=symbol,
-                    timeframe="H1",
-                    timestamp=now_dt - datetime.timedelta(hours=j),
-                    open=1.0,
-                    high=1.05,
-                    low=0.95,
-                    close=1.02,
-                    volume=100.0,
-                )
-                for j in range(120, 0, -1)
-            ]
-            canary_session = cast(AsyncSession, HistoricalSliceSession(mock_candles))
+            mock_candles = _research_store().build_canary_candles(symbol, timeframe="H1", count=120)
+            canary_session: Any = HistoricalSliceSession(mock_candles)
             try:
                 canary_sig = await asyncio.wait_for(
                     test_instance.evaluate(canary_session, symbol, self.settings),
@@ -1194,20 +1173,11 @@ class StrategySynthesisScheduler:
     async def _persist_candidate(self, candidate: SynthesizedStrategyCandidate) -> None:
         """Persists synthesized candidate into DB SystemConfig and ActivityLog."""
         try:
+            store = _research_store()
             async with get_session() as session:
                 config_key = f"synthesized_strategy_{candidate.strategy_id}"
                 config_val = json.dumps(candidate.to_dict())
-
-                existing = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == config_key))
-                ).scalar_one_or_none()
-
-                if existing:
-                    await session.execute(
-                        update(SystemConfig).where(SystemConfig.key == config_key).values(value=config_val)
-                    )
-                else:
-                    session.add(SystemConfig(key=config_key, value=config_val))
+                await store.upsert_system_config(key=config_key, value=config_val, tx=session)
 
                 # Register into StrategyDecayMonitor as incubating
                 try:
@@ -1225,19 +1195,18 @@ class StrategySynthesisScheduler:
                         f"[StrategySynthesis] Failed to register incubating strategy in decay monitor: {d_err}"
                     )
 
-                session.add(
-                    ActivityLog(
-                        category="strategy",
-                        description=(
-                            f"Autonomous Strategy Synthesized & Deployed [INCUBATING]: {candidate.strategy_id} "
-                            f"Sharpe={candidate.sharpe_ratio:.2f}, MaxDD={candidate.max_drawdown_pct:.1f}%, "
-                            f"WR={candidate.win_rate_pct:.1f}%"
-                        ),
-                        actor="strategy_synthesis_scheduler",
-                        related_id=None,
-                    )
+                await store.add_activity_log(
+                    category="strategy",
+                    description=(
+                        f"Autonomous Strategy Synthesized & Deployed [INCUBATING]: {candidate.strategy_id} "
+                        f"Sharpe={candidate.sharpe_ratio:.2f}, MaxDD={candidate.max_drawdown_pct:.1f}%, "
+                        f"WR={candidate.win_rate_pct:.1f}%"
+                    ),
+                    actor="strategy_synthesis_scheduler",
+                    related_id=None,
+                    tx=session,
                 )
-                await session.commit()
+                await store.commit_tx(session)
                 logger.info(f"[StrategySynthesis] Persisted strategy {candidate.strategy_id} to DB.")
 
             # Notify operator if notifier is available

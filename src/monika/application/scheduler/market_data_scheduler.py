@@ -17,9 +17,7 @@ Fungsi:
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, AsyncContextManager, Optional
 
 from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
 from monika.application.services.market_structure_service import (
@@ -28,9 +26,27 @@ from monika.application.services.market_structure_service import (
 from monika.application.services.technical_indicator_service import (
     TechnicalIndicatorService as TechnicalIndicatorCalculator,
 )
-from monika.infrastructure.database.db import get_session
+from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
+from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
 logger = logging.getLogger("TradingAgent.MarketDataScheduler")
+
+
+def _market_store() -> SchedulerMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
+
+
+def _ingestion_port() -> SchedulerIngestionPort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_ingestion_port", SchedulerIngestionPort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerMarketStorePort."""
+    return _market_store().open_tx(read_only=read_only)
 
 
 class MarketDataScheduler:
@@ -81,7 +97,7 @@ class MarketDataScheduler:
             return (day_str, "close")
         return None
 
-    async def sync_now(self, session: Optional[AsyncSession] = None) -> dict:
+    async def sync_now(self, session: Optional[Any] = None) -> dict:
         """
         Menjalankan sinkronisasi data pasar instan untuk semua simbol dan timeframe aktif.
         Dapat dipanggil saat startup, setelah reconnect internet, atau secara periodik.
@@ -130,7 +146,7 @@ class MarketDataScheduler:
                 "schmitt_regime": {},
             }
 
-            async def _execute_sync(sess: AsyncSession):
+            async def _execute_sync(sess: Any):
                 if not self._mt5:
                     return
                 if target_symbols:
@@ -183,10 +199,9 @@ class MarketDataScheduler:
                                 logger.debug(f"[MarketDataSync] Failed to publish tick for {sym}: {tick_err}")
 
                     # 2. Compute Technical Indicators (M15, H1, H4, D1) for Tier-1
+                    store = _market_store()
                     try:
-                        from monika.infrastructure.database.safe_ops import _safe_expunge_all
-
-                        await _safe_expunge_all(sess)
+                        await store.safe_expunge_tx(sess)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
                     indicator_timeframes = list(self.timeframes)
@@ -196,9 +211,7 @@ class MarketDataScheduler:
 
                     # 3. Analyze Market Structure (Swings, SR, FVG) for Tier-1 only
                     try:
-                        from monika.infrastructure.database.safe_ops import _safe_expunge_all
-
-                        await _safe_expunge_all(sess)
+                        await store.safe_expunge_tx(sess)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
                     analyzer = MarketStructureAnalyzer(sess, self.settings)
@@ -207,9 +220,7 @@ class MarketDataScheduler:
                     struct_results = await analyzer.analyze_all(target_symbols, indicator_timeframes)
                     summary["structure"] = {k: sum(v.values()) for k, v in struct_results.items()}
                     try:
-                        from monika.infrastructure.database.safe_ops import _safe_expunge_all
-
-                        await _safe_expunge_all(sess)
+                        await store.safe_expunge_tx(sess)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -220,8 +231,7 @@ class MarketDataScheduler:
 
                 # 4. Tier-2 Quant Universe (D1-only batched ingestion post NYSE open/close; skip M15 & structure)
                 if should_sync_tier2:
-                    from monika.infrastructure.database.safe_ops import _safe_expunge_all, safe_commit
-
+                    store = _market_store()
                     tier2_batch = list(tier2_symbols)
                     target_upper = {s.upper() for s in target_symbols}
                     if "US500" not in target_upper and "US500" not in {s.upper() for s in tier2_batch}:
@@ -236,8 +246,8 @@ class MarketDataScheduler:
                         if isinstance(b_prices, dict):
                             summary["price_fetch"].update(b_prices)
                             tier2_prices_total += sum(b_prices.values())
-                        await safe_commit(sess, label=f"tier2_d1_ohlcv_{idx}")
-                        await _safe_expunge_all(sess)
+                        await store.commit_tx(sess, label=f"tier2_d1_ohlcv_{idx}")
+                        await store.safe_expunge_tx(sess)
 
                         b_calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
                         b_inds = await b_calc.compute_all_symbols(chunk, ["D1"])
@@ -245,8 +255,8 @@ class MarketDataScheduler:
                             summary["indicators"].update(b_inds)
                             tier2_inds_total += sum(b_inds.values())
                         if session is None:
-                            await safe_commit(sess, label=f"tier2_d1_ind_{idx}")
-                        await _safe_expunge_all(sess)
+                            await store.commit_tx(sess, label=f"tier2_d1_ind_{idx}")
+                        await store.safe_expunge_tx(sess)
 
                     self._last_quant_d1_sync_slot = tier2_slot
                     summary["tier2_quant"] = {
@@ -281,7 +291,7 @@ class MarketDataScheduler:
 
     async def _refresh_schmitt_regime(
         self,
-        sess: AsyncSession,
+        sess: Any,
         symbols: list[str],
         now_utc: datetime,
     ) -> Optional[dict[str, Any]]:
@@ -292,23 +302,21 @@ class MarketDataScheduler:
 
         try:
             import pandas as pd
-            from sqlalchemy import select
 
             from monika.domain.indicators.regime_detector import get_schmitt_regime_detector
-            from monika.infrastructure.database.models import PriceOHLCV
 
+            store = _market_store()
             for tf in ("H1", "D1"):
-                stmt = (
-                    select(PriceOHLCV.symbol, PriceOHLCV.timestamp, PriceOHLCV.close)
-                    .where(PriceOHLCV.symbol.in_(clean_symbols), PriceOHLCV.timeframe == tf)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(len(clean_symbols) * 80)
+                rows = await store.fetch_recent_closes_for_regime(
+                    symbols=clean_symbols,
+                    timeframe=tf,
+                    limit=len(clean_symbols) * 80,
+                    tx=sess,
                 )
-                rows = (await sess.execute(stmt)).all()
                 if not rows or len(rows) < 20:
                     continue
 
-                records = [(r[1], r[0], float(r[2])) for r in rows if r[2] is not None]
+                records = [(r[1], r[0], float(r[2])) for r in rows]
                 if len(records) < 20:
                     continue
 
@@ -335,7 +343,7 @@ class MarketDataScheduler:
             logger.debug(f"[MarketDataSync] Schmitt regime refresh skipped: {exc}")
         return None
 
-    async def ensure_deep_history(self, session: Optional[AsyncSession] = None) -> dict:
+    async def ensure_deep_history(self, session: Optional[Any] = None) -> dict:
         """
         Cold-start auto-bootstrap: ensures sufficient historical data for pattern similarity screening.
         Runs once on startup.
@@ -349,22 +357,18 @@ class MarketDataScheduler:
             "H1": 9000,  # ~1.5 years
         }
 
-        async def _run_bootstrap(sess: AsyncSession) -> dict:
-            from sqlalchemy import func, select
-
+        async def _run_bootstrap(sess: Any) -> dict:
             from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
-            from monika.infrastructure.database.models import DXYData, PriceOHLCV, VIXData
 
+            store = _market_store()
+            ingestion = _ingestion_port()
             report = {"ohlcv_bulk": {}, "vix": 0, "dxy": 0, "milestones": 0}
 
             # 1. Check & Bulk-Load OHLCV from MT5 (Tier-1 full depth + Tier-2 D1-only in chunks of 25)
             if self._mt5 and await self._mt5.ensure_connected():
                 for sym in self.asset_universe:
                     for tf, needed_count in DEEP_REQ.items():
-                        cnt_stmt = select(func.count(PriceOHLCV.id)).where(
-                            PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == tf
-                        )
-                        cnt = (await sess.execute(cnt_stmt)).scalar_one()
+                        cnt = await store.count_ohlcv_bars(symbol=sym, timeframe=tf, tx=sess)
                         if cnt < int(needed_count * 0.75):
                             logger.info(
                                 f"[DeepHistory] Bulk-loading {sym} {tf} from MT5: have {cnt}, requesting {needed_count}..."
@@ -386,10 +390,7 @@ class MarketDataScheduler:
                     missing_tier2: list[str] = []
                     tier2_d1_count = 250
                     for sym in tier2_bootstrap:
-                        cnt_stmt = select(func.count(PriceOHLCV.id)).where(
-                            PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == "D1"
-                        )
-                        cnt = (await sess.execute(cnt_stmt)).scalar_one()
+                        cnt = await store.count_ohlcv_bars(symbol=sym, timeframe="D1", tx=sess)
                         if cnt < int(tier2_d1_count * 0.75):
                             missing_tier2.append(sym)
                     for idx in range(0, len(missing_tier2), 25):
@@ -403,34 +404,27 @@ class MarketDataScheduler:
                                     val = res.get(f"{sym}/D1", res.get(f"{sym}_D1", 0))
                                     if val:
                                         report["ohlcv_bulk"][f"{sym}_D1"] = val
-                            from monika.infrastructure.database.safe_ops import _safe_expunge_all, safe_commit
-
-                            await safe_commit(sess, label=f"tier2_deep_d1_{idx}")
-                            await _safe_expunge_all(sess)
+                            await store.commit_tx(sess, label=f"tier2_deep_d1_{idx}")
+                            await store.safe_expunge_tx(sess)
                         except Exception as e:
                             logger.warning(f"[DeepHistory] Failed Tier-2 D1 chunk {chunk[:3]}: {e}")
 
             # 2. Check & Backfill 5-Year VIX from Yahoo Finance
             try:
-                vix_cnt = (await sess.execute(select(func.count(VIXData.id)))).scalar_one()
+                vix_cnt = await store.count_vix_rows(tx=sess)
                 if vix_cnt < 365:
                     logger.info(f"[DeepHistory] VIX rows={vix_cnt} (<365). Downloading 5y VIX history...")
-                    from monika.infrastructure.data_ingestion.sources.vix_yfinance import VIXFetcher
-
-                    fred_key = self.settings.get("data_sources", {}).get("fred", {}).get("api_key")
-                    vix_fetcher = VIXFetcher(sess, fred_api_key=fred_key)
+                    vix_fetcher: Any = ingestion.create_macro_fetcher("vix", sess, settings=self.settings)
                     report["vix"] = await vix_fetcher.fetch(period="5y")
             except Exception as e:
                 logger.warning(f"[DeepHistory] VIX 5y backfill skipped: {e}")
 
             # 3. Check & Backfill 5-Year DXY from Yahoo Finance
             try:
-                dxy_cnt = (await sess.execute(select(func.count(DXYData.id)))).scalar_one()
+                dxy_cnt = await store.count_dxy_rows(tx=sess)
                 if dxy_cnt < 365:
                     logger.info(f"[DeepHistory] DXY rows={dxy_cnt} (<365). Downloading 5y DXY history...")
-                    from monika.infrastructure.data_ingestion.sources.dxy_yfinance import DXYFetcher
-
-                    dxy_fetcher = DXYFetcher(sess)
+                    dxy_fetcher: Any = ingestion.create_macro_fetcher("dxy", sess, settings=self.settings)
                     report["dxy"] = await dxy_fetcher.fetch(period="5y")
             except Exception as e:
                 logger.warning(f"[DeepHistory] DXY 5y backfill skipped: {e}")

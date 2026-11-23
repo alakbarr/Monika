@@ -5,10 +5,8 @@ import math
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, AsyncContextManager, Optional
 from zoneinfo import ZoneInfo
-
-from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, StrategyTier
@@ -25,17 +23,20 @@ from monika.core.risk.quant_scorecard import (
 )
 from monika.application.validation.data_validator import validate_data_freshness
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    PaperTradeRecord,
-    Position,
-    PriceOHLCV,
-    SystemConfig,
-    TradeTrigger,
-)
+from monika.domain.ports.scheduler_risk_store_port import SchedulerRiskStorePort
 
 logger = logging.getLogger("TradingAgent.EdgeStrategyRunner")
+
+
+def _risk_store() -> SchedulerRiskStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_risk_store", SchedulerRiskStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerRiskStorePort."""
+    return _risk_store().open_tx(read_only=read_only)
 
 
 class EdgeStrategyRunner:
@@ -125,26 +126,13 @@ class EdgeStrategyRunner:
         eff_cooldown = self.cooldown_seconds
         # Dynamic Stoploss Guard: inspect consecutive stops from recent closed positions in DB
         key = (strategy_id, symbol)
+        store = _risk_store()
         if key not in self._consecutive_stops:
             try:
-                from monika.infrastructure.database.models import Position
-
-                recent_closed = (
-                    (
-                        await session.execute(
-                            select(Position)
-                            .where(Position.symbol == symbol, Position.status == "closed")
-                            .order_by(Position.closed_at.desc())
-                            .limit(5)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+                recent_closed = await store.list_recent_closed_positions(symbol=symbol, limit=5, tx=session)
                 stops = 0
-                for pos in recent_closed:
-                    reason = str(pos.exit_reason or "").lower()
-                    pnl = float(pos.pnl or 0.0)
+                for raw_reason, pnl in recent_closed:
+                    reason = raw_reason.lower()
                     if "sl" in reason or "stop" in reason or pnl < 0:
                         stops += 1
                     else:
@@ -162,18 +150,12 @@ class EdgeStrategyRunner:
 
         # Fallback ke database jika in-memory cache kosong (mis. setelah restart)
         cutoff = clock.now() - timedelta(seconds=eff_cooldown)
-        recent_analysis = (
-            await session.execute(
-                select(AssetAnalysis.generated_at)
-                .where(
-                    AssetAnalysis.symbol == symbol,
-                    AssetAnalysis.source_strategy_id == strategy_id,
-                    AssetAnalysis.generated_at >= cutoff,
-                )
-                .order_by(AssetAnalysis.generated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        recent_analysis = await store.get_recent_strategy_analysis_time(
+            symbol=symbol,
+            strategy_id=strategy_id,
+            cutoff=cutoff,
+            tx=session,
+        )
 
         if recent_analysis:
             if recent_analysis.tzinfo is None:
@@ -348,50 +330,19 @@ class EdgeStrategyRunner:
 
             for symbol in valid_symbols:
                 # 1. Pre-check: Scope duplicate position guard ke (symbol, is_paper, source_strategy_id)
-                res_pos = await session.execute(
-                    select(Position.id, Position.source_strategy_id, Position.decision_source).where(
-                        Position.symbol == symbol,
-                        Position.status == "open",
-                        Position.is_paper == eff_is_paper,
-                    )
+                slot_res = await _risk_store().list_active_symbol_slots(
+                    symbol=symbol,
+                    is_paper=bool(eff_is_paper),
+                    tx=session,
                 )
-                res_paper = None
-                if eff_is_paper:
-                    res_paper = await session.execute(
-                        select(
-                            PaperTradeRecord.id,
-                            PaperTradeRecord.source_strategy_id,
-                            PaperTradeRecord.decision_source,
-                        ).where(
-                            PaperTradeRecord.symbol == symbol,
-                            PaperTradeRecord.status.in_(["open", "pending"]),
-                        )
-                    )
-
                 blocked_strategies: set[str] = set()
-                legacy_block_all = False
-
-                def _collect_blocked(res_obj) -> None:
-                    nonlocal legacy_block_all
-                    if res_obj is None:
-                        return
-                    rows = res_obj.all() if hasattr(res_obj, "all") else None
-                    if isinstance(rows, (list, tuple)):
-                        for row in rows:
-                            sid = row[1] if len(row) > 1 else None
-                            dec_src = row[2] if len(row) > 2 else None
-                            slot = resolve_effective_strategy_slot(sid, dec_src)
-                            if slot:
-                                blocked_strategies.add(slot)
-                            else:
-                                legacy_block_all = True
-                        return
-                    scalar = res_obj.scalar_one_or_none() if hasattr(res_obj, "scalar_one_or_none") else None
-                    if scalar is not None:
+                legacy_block_all = slot_res.legacy_block_all
+                for sid, dec_src in slot_res.blocked_slots:
+                    slot = resolve_effective_strategy_slot(sid, dec_src)
+                    if slot:
+                        blocked_strategies.add(slot)
+                    else:
                         legacy_block_all = True
-
-                _collect_blocked(res_pos)
-                _collect_blocked(res_paper)
 
                 if legacy_block_all:
                     logger.debug(f"Active unattributed position/paper exists for {symbol}, skipping edge signal.")
@@ -613,26 +564,21 @@ class EdgeStrategyRunner:
                         await session.rollback()
 
     async def _is_disabled(self, session, strategy_id: str, symbol: str) -> bool:
-        cfg = (
-            await session.execute(
-                select(SystemConfig).where(SystemConfig.key == f"strategy_disabled_{strategy_id}_{symbol}")
-            )
-        ).scalar_one_or_none()
-        return bool(cfg and cfg.value == "true")
+        val = await _risk_store().get_system_config_value(
+            key=f"strategy_disabled_{strategy_id}_{symbol}",
+            tx=session,
+        )
+        return bool(val == "true")
 
     async def _resolve_reference_price(self, session, sig) -> float | None:
         if sig.strategy_id == "liquidity_sweep" and sig.meta.get("sweep_price"):
             return float(sig.meta["sweep_price"])
-        last_bar = (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == sig.symbol)
-                .where(PriceOHLCV.timeframe == "H4")
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        return float(last_bar.close) if last_bar else None
+        last_bar = await _risk_store().get_latest_price_bar(
+            symbol=sig.symbol,
+            timeframe="H4",
+            tx=session,
+        )
+        return float(last_bar[0]) if last_bar is not None else None
 
     async def _materialize_and_route(self, session, sig, regime_dict: Optional[dict] = None) -> None:
         if sig.entry_price is None:
@@ -765,21 +711,17 @@ class EdgeStrategyRunner:
                 return
 
         # Arbitrase dengan sinyal LLM terkini via SignalArbitrator
-        from sqlalchemy import or_
-
         from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
-        from monika.infrastructure.database.models import VIXData
 
+        store = _risk_store()
         arbitrator = SignalArbitrator(self.settings)
 
         # 1. Ambil VIX level terkini
         vix_val = 15.0
         try:
-            vix_row = (
-                await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
-            ).scalar_one_or_none()
-            if vix_row and vix_row.close:
-                vix_val = float(vix_row.close)
+            latest_vix = await store.get_latest_vix_close(tx=session)
+            if latest_vix is not None:
+                vix_val = float(latest_vix)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -794,52 +736,32 @@ class EdgeStrategyRunner:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
         # 3. Query sinyal LLM terkini
-        recent_llm = None
+        recent_llm: Optional[dict[str, Any]] = None
         try:
-            res = await session.execute(
-                select(AssetAnalysis)
-                .where(AssetAnalysis.symbol == sig.symbol)
-                .where(
-                    or_(
-                        AssetAnalysis.decision_source.in_(
-                            ["llm_debate", "llm_stage2", "langgraph_stage2", "ai_confluence"]
-                        ),
-                        AssetAnalysis.decision_source.like("%gemini%"),
-                        AssetAnalysis.decision_source.like("%claude%"),
-                        AssetAnalysis.source_strategy_id == "ai_confluence",
-                        AssetAnalysis.source_strategy_id.is_(None),
-                    )
-                )
-                .order_by(AssetAnalysis.generated_at.desc())
-                .limit(1)
-            )
-            if hasattr(res, "scalar_one_or_none"):
-                recent_llm = res.scalar_one_or_none()
+            recent_llm = await store.get_latest_llm_analysis_payload(symbol=sig.symbol, tx=session)
         except Exception as e:
             logger.debug(f"Could not query recent LLM decision for arbitration (non-fatal): {e}")
 
         llm_dict = None
-        if isinstance(recent_llm, AssetAnalysis) and recent_llm.generated_at:
-            gen_at = (
-                recent_llm.generated_at.replace(tzinfo=timezone.utc)
-                if recent_llm.generated_at.tzinfo is None
-                else recent_llm.generated_at
-            )
+        if isinstance(recent_llm, dict) and isinstance(recent_llm.get("generated_at"), datetime):
+            gen_raw: datetime = recent_llm["generated_at"]
+            gen_at = gen_raw.replace(tzinfo=timezone.utc) if gen_raw.tzinfo is None else gen_raw
             if (clock.now() - gen_at).total_seconds() < 21600:  # 6 jam siklus
                 ez = {}
                 try:
-                    ez = json.loads(recent_llm.entry_zone) if recent_llm.entry_zone else {}
+                    raw_ez = recent_llm.get("entry_zone")
+                    ez = json.loads(raw_ez) if isinstance(raw_ez, str) and raw_ez else {}
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
                 llm_dict = {
-                    "decision": recent_llm.decision,
-                    "confidence": recent_llm.confidence,
-                    "risk_multiplier": recent_llm.risk_multiplier,
+                    "decision": recent_llm.get("decision"),
+                    "confidence": recent_llm.get("confidence"),
+                    "risk_multiplier": recent_llm.get("risk_multiplier"),
                     "entry_price": ez.get("price"),
-                    "stop_loss": recent_llm.stop_loss,
-                    "take_profit": recent_llm.take_profit,
-                    "rationale": recent_llm.rationale,
-                    "decision_source": recent_llm.decision_source,
+                    "stop_loss": recent_llm.get("stop_loss"),
+                    "take_profit": recent_llm.get("take_profit"),
+                    "rationale": recent_llm.get("rationale"),
+                    "decision_source": recent_llm.get("decision_source"),
                 }
 
         arb_res = await arbitrator.arbitrate(
@@ -875,23 +797,22 @@ class EdgeStrategyRunner:
                     entry_type = "limit"
                     entry_price_val = float(leg.meta["limit_price"])
 
-            analysis = AssetAnalysis(
+            analysis: Any = store.build_edge_asset_analysis(
                 symbol=leg.symbol,
                 generated_at=clock.now(),
-                decision=leg.direction,
-                confidence=leg.confidence,
+                decision=str(leg.direction or ""),
+                confidence=float(leg.confidence or 0.0),
                 entry_zone=json.dumps({"type": entry_type, "price": entry_price_val}),
                 price_at_analysis=leg.entry_price,
                 stop_loss=leg.stop_loss,
                 take_profit=leg.take_profit,
                 invalidation=f"Strategy exit: {leg.strategy_id}",
-                rationale=leg.rationale,
+                rationale=str(leg.rationale or ""),
                 decision_source="edge_registry",
                 risk_multiplier=float(leg.meta.get("size_multiplier", 1.0)),
+                source_strategy_id=leg.strategy_id,
+                pair_group_id=pair_group_id,
             )
-            analysis.source_strategy_id = leg.strategy_id
-            if pair_group_id:
-                analysis.pair_group_id = pair_group_id
             scorecard = build_quant_scorecard(
                 strategy_id=leg.strategy_id,
                 direction=leg.direction,
@@ -923,7 +844,7 @@ class EdgeStrategyRunner:
             if max_hold is not None and max_hold > 0:
                 fire_at = (clock.now() + timedelta(minutes=float(max_hold))).isoformat()
                 session.add(
-                    TradeTrigger(
+                    store.build_trade_trigger(
                         asset_analysis_id=analysis.id,
                         trigger_type="force_close",
                         condition_json=json.dumps(
@@ -942,7 +863,7 @@ class EdgeStrategyRunner:
             if ttl_mins is not None and ttl_mins > 0:
                 expire_at = (clock.now() + timedelta(minutes=float(ttl_mins))).isoformat()
                 session.add(
-                    TradeTrigger(
+                    store.build_trade_trigger(
                         asset_analysis_id=analysis.id,
                         trigger_type="cancel_pending",
                         condition_json=json.dumps(

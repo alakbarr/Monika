@@ -17,11 +17,29 @@ import asyncio
 import logging
 import weakref
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, AsyncContextManager, Dict, Optional
 
-from monika.infrastructure.database.db import get_session
+from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
+from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
 logger = logging.getLogger("TradingAgent.MacroDataScheduler")
+
+
+def _market_store() -> SchedulerMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
+
+
+def _ingestion_port() -> SchedulerIngestionPort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_ingestion_port", SchedulerIngestionPort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerMarketStorePort."""
+    return _market_store().open_tx(read_only=read_only)
 
 
 class MacroDataScheduler:
@@ -79,15 +97,16 @@ class MacroDataScheduler:
 
         async with lock:
             results: Dict[str, Any] = {}
+            ingestion = _ingestion_port()
             logger.info("MacroDataScheduler: Starting 30-minute macro/sentiment data ingestion...")
 
             # 1. Coinglass Funding
             try:
-                from monika.infrastructure.data_ingestion.sources.coinglass_funding import CoinglasFundingFetcher
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = CoinglasFundingFetcher(session)
+                        fetcher: Any = ingestion.create_macro_fetcher(
+                            "coinglass_funding", session, settings=self.settings
+                        )
                         fg = await fetcher.fetch()
                         results["btc_funding"] = fg
                         logger.info("MacroDataScheduler: Coinglass funding refreshed")
@@ -98,13 +117,9 @@ class MacroDataScheduler:
 
             # 2. Binance Sentiment
             try:
-                from monika.infrastructure.data_ingestion.scrapers.sentiment.binance_sentiment import (
-                    BinanceSentimentFetcher,
-                )
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = BinanceSentimentFetcher(session)
+                        fetcher = ingestion.create_macro_fetcher("binance_sentiment", session, settings=self.settings)
                         sentiment = await fetcher.fetch()
                         results["binance_sentiment"] = sentiment
                         logger.info("MacroDataScheduler: Binance retail sentiment refreshed")
@@ -115,13 +130,9 @@ class MacroDataScheduler:
 
             # 3. MyFxBook Sentiment
             try:
-                from monika.infrastructure.data_ingestion.scrapers.sentiment.myfxbook_sentiment import (
-                    MyFxBookSentimentFetcher,
-                )
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = MyFxBookSentimentFetcher(session)
+                        fetcher = ingestion.create_macro_fetcher("myfxbook_sentiment", session, settings=self.settings)
                         sentiment = await fetcher.fetch()
                         results["myfxbook_sentiment"] = sentiment
                         logger.info("MacroDataScheduler: MyFxBook retail sentiment refreshed")
@@ -132,13 +143,9 @@ class MacroDataScheduler:
 
             # 4. FXSSI Sentiment
             try:
-                from monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment import (
-                    FXSSISentimentFetcher,
-                )
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = FXSSISentimentFetcher(session)
+                        fetcher = ingestion.create_macro_fetcher("fxssi_sentiment", session, settings=self.settings)
                         sentiment = await fetcher.fetch()
                         results["fxssi_sentiment"] = sentiment
                         logger.info("MacroDataScheduler: FXSSI retail sentiment refreshed")
@@ -149,12 +156,9 @@ class MacroDataScheduler:
 
             # 5. VIX (Multi-tier: Yahoo Direct, CBOE CDN, FRED, yfinance)
             try:
-                from monika.infrastructure.data_ingestion.sources.vix_yfinance import VIXFetcher
-
-                fred_key = self.settings.get("data_sources", {}).get("fred", {}).get("api_key")
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = VIXFetcher(session, fred_api_key=fred_key)
+                        fetcher = ingestion.create_macro_fetcher("vix", session, settings=self.settings)
                         n = await fetcher.fetch(period="5d")
                         results["vix"] = {"saved": n}
                         logger.info(f"MacroDataScheduler: VIX refreshed ({n} records)")
@@ -165,12 +169,10 @@ class MacroDataScheduler:
 
             # 6. FRED Treasury Yields
             try:
-                from monika.infrastructure.data_ingestion.sources.fred_treasury_yield import FREDDataFetcher
-
                 t_fred0 = asyncio.get_running_loop().time()
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = FREDDataFetcher(session, self.settings.get("data_sources", {}).get("fred", {}))
+                        fetcher = ingestion.create_macro_fetcher("fred", session, settings=self.settings)
                         r = await fetcher.fetch_all()
                         results["fred"] = r
                         elapsed_s = asyncio.get_running_loop().time() - t_fred0
@@ -182,11 +184,9 @@ class MacroDataScheduler:
 
             # 7. CFTC COT Report
             try:
-                from monika.infrastructure.data_ingestion.sources.cftc_cot import CFTCCOTFetcher
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = CFTCCOTFetcher(session, self.settings.get("data_sources", {}).get("cftc_cot", {}))
+                        fetcher = ingestion.create_macro_fetcher("cftc", session, settings=self.settings)
                         n = await fetcher.fetch_all()
                         results["cftc"] = {"saved": n}
                         logger.info(f"MacroDataScheduler: CFTC COT refreshed ({n} records)")
@@ -197,11 +197,9 @@ class MacroDataScheduler:
 
             # 8. DXY (Yahoo Finance)
             try:
-                from monika.infrastructure.data_ingestion.sources.dxy_yfinance import DXYFetcher
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = DXYFetcher(session)
+                        fetcher = ingestion.create_macro_fetcher("dxy", session, settings=self.settings)
                         n = await fetcher.fetch(period="15d")
                         results["dxy"] = {"saved": n}
                         logger.info(f"MacroDataScheduler: DXY refreshed ({n} records)")
@@ -212,11 +210,9 @@ class MacroDataScheduler:
 
             # 9. Bond Yields (Yahoo Finance)
             try:
-                from monika.infrastructure.data_ingestion.sources.bond_yields_fetcher import BondYieldFetcher
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = BondYieldFetcher(session)
+                        fetcher = ingestion.create_macro_fetcher("bond_yields", session, settings=self.settings)
                         r = await fetcher.fetch(period="15d", cache_ttl_sec=7200.0)
                         results["bond_yields"] = r
                         logger.info(f"MacroDataScheduler: Bond yields refreshed: {r}")
@@ -227,11 +223,9 @@ class MacroDataScheduler:
 
             # 10. Crypto Fear & Greed Index
             try:
-                from monika.infrastructure.data_ingestion.sources.fear_greed import FearGreedFetcher
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = FearGreedFetcher(session)
+                        fetcher = ingestion.create_macro_fetcher("fear_greed", session, settings=self.settings)
                         fg = await fetcher.fetch()
                         results["fear_greed"] = {
                             "value": fg.get("current_value"),
@@ -245,13 +239,11 @@ class MacroDataScheduler:
 
             # 11. EIA Oil Inventory (Wednesday regular release; Thursday holiday catch-up)
             try:
-                from monika.infrastructure.data_ingestion.sources.eia_oil_inventory import EIAInventoryFetcher
-
                 utc_weekday = datetime.now(timezone.utc).weekday()
                 if utc_weekday in (2, 3):
                     async with asyncio.timeout(self.fetch_timeout_secs):
                         async with get_session() as session:
-                            fetcher = EIAInventoryFetcher(session)
+                            fetcher = ingestion.create_macro_fetcher("eia_oil", session, settings=self.settings)
                             eia = await fetcher.fetch()
                             results["eia_oil"] = eia
                             logger.info("MacroDataScheduler: EIA Oil inventory refreshed")
@@ -264,11 +256,9 @@ class MacroDataScheduler:
 
             # 12. Central Bank Watch Rate Expectations & Sovereign Curves (Fed, ECB, BoE, BoJ, RBA)
             try:
-                from monika.infrastructure.data_ingestion.sources.central_bank_watch import CentralBankWatchFetcher
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fetcher = CentralBankWatchFetcher(session)
+                        fetcher = ingestion.create_macro_fetcher("central_bank_watch", session, settings=self.settings)
                         cbw = await fetcher.fetch_all()
                         results["central_bank_watch"] = {
                             "expectations_count": len(cbw.get("expectations", {})),
@@ -284,18 +274,14 @@ class MacroDataScheduler:
 
             # 13. Fed H.4.1 Net Liquidity, Treasury Auctions & Market Stress
             try:
-                from monika.infrastructure.data_ingestion.sources.fed_liquidity_h41_fetcher import (
-                    FedLiquidityH41Fetcher,
-                )
-                from monika.infrastructure.data_ingestion.sources.market_stress_auction_fetcher import (
-                    MarketStressAuctionFetcher,
-                )
-
-                fred_key = self.settings.get("data_sources", {}).get("fred", {}).get("api_key")
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        fed_fetcher = FedLiquidityH41Fetcher(session, api_key=fred_key)
-                        stress_fetcher = MarketStressAuctionFetcher(session, api_key=fred_key)
+                        fed_fetcher: Any = ingestion.create_macro_fetcher(
+                            "fed_liquidity_h41", session, settings=self.settings
+                        )
+                        stress_fetcher: Any = ingestion.create_macro_fetcher(
+                            "market_stress_auction", session, settings=self.settings
+                        )
                         fed_res = await fed_fetcher.fetch_and_store_liquidity()
                         auc_res = await stress_fetcher.fetch_and_store_treasury_auction(tenor="10Y")
                         stress_res = await stress_fetcher.fetch_and_store_credit_and_money_market()
@@ -319,11 +305,11 @@ class MacroDataScheduler:
 
             # 14. Central Bank Documents & Macro Decomposition Warmup
             try:
-                from monika.infrastructure.data_ingestion.scrapers.macro.macro_trigger_router import MacroTriggerRouter
-
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
-                        router = MacroTriggerRouter(session)
+                        router: Any = ingestion.create_macro_fetcher(
+                            "macro_trigger_router", session, settings=self.settings
+                        )
                         await router.ensure_cb_document_available(bank="FED", doc_type="MINUTES")
                         await router.ensure_cb_document_available(bank="FED", doc_type="STATEMENT")
                         await router.ensure_cb_document_available(bank="ECB", doc_type="STATEMENT")

@@ -5,16 +5,39 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
-
-from sqlalchemy import func, select
+from typing import Any, AsyncContextManager, Optional
 
 import monika.core.primitives.clock as clock
-from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing import InvestingCalendarScraper
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import EconomicCalendar, NewsItem
+from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
+from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
 logger = logging.getLogger("TradingAgent.CalendarPoller")
+
+
+def _market_store() -> SchedulerMarketStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
+
+
+def _ingestion_port() -> SchedulerIngestionPort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_ingestion_port", SchedulerIngestionPort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerMarketStorePort."""
+    return _market_store().open_tx(read_only=read_only)
+
+
+def InvestingCalendarScraper(*, headless: bool = True, profile_name: Optional[str] = None) -> Any:
+    """Construct an Investing calendar scraper via SchedulerIngestionPort."""
+    return _ingestion_port().create_calendar_scraper(
+        "investing",
+        headless=headless,
+        profile_name=profile_name,
+    )
 
 
 class ActiveCalendarPoller:
@@ -58,18 +81,10 @@ class ActiveCalendarPoller:
         max_time = now - timedelta(minutes=10)
 
         async with get_session() as session:
-            pending_events = (
-                (
-                    await session.execute(
-                        select(EconomicCalendar)
-                        .where(func.lower(EconomicCalendar.impact) == "high")
-                        .where(EconomicCalendar.event_time <= target_time)
-                        .where(EconomicCalendar.event_time >= max_time)
-                        .where(EconomicCalendar.actual.is_(None))
-                    )
-                )
-                .scalars()
-                .all()
+            pending_events = await _market_store().list_pending_high_impact_calendar(
+                min_time=max_time,
+                max_time=target_time,
+                tx=session,
             )
 
             if pending_events:
@@ -118,16 +133,9 @@ class ActiveCalendarPoller:
             end_time = datetime.now(timezone.utc) + timedelta(minutes=4)
 
             async with get_session() as session:
-                db_events = (
-                    (
-                        await session.execute(
-                            select(EconomicCalendar)
-                            .where(EconomicCalendar.event_time == event_time)
-                            .where(func.lower(EconomicCalendar.impact) == "high")
-                        )
-                    )
-                    .scalars()
-                    .all()
+                db_events = await _market_store().list_high_impact_calendar_at(
+                    event_time=event_time,
+                    tx=session,
                 )
                 event_targets = [(e.id, e.event_name) for e in db_events if e.actual is None]
 
@@ -135,18 +143,18 @@ class ActiveCalendarPoller:
                 return
 
             target_names = [name for _, name in event_targets]
-            captured_data = []
+            captured_data: list[dict[str, Any]] = []
+            ingestion = _ingestion_port()
+            store = _market_store()
 
             try:
-                from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory import (
-                    fetch_forexfactory_feed_direct,
-                )
-
                 while datetime.now(timezone.utc) < end_time and self.running:
                     # 1. Tier 1: Fast direct HTTP feed (<300ms, zero browser overhead)
                     try:
-                        fresh_ff = await asyncio.to_thread(
-                            fetch_forexfactory_feed_direct, max_cache_age=10, ignore_cache=True
+                        fresh_ff: list[Any] = await asyncio.to_thread(
+                            ingestion.fetch_forexfactory_direct,
+                            max_cache_age=10,
+                            ignore_cache=True,
                         )
                         if fresh_ff:
                             matched_ff = []
@@ -158,35 +166,15 @@ class ActiveCalendarPoller:
                                             or name.lower() in fresh.event_name.lower()
                                             or fresh.event_name.lower() in name.lower()
                                         ) and fresh.actual:
-                                            matched_ff.append(
-                                                (event_id, name, fresh.actual, fresh.forecast, fresh.previous)
-                                            )
+                                            matched_ff.append((event_id, fresh.actual, fresh.forecast, fresh.previous))
                                             target_names.remove(name)
                                             break
 
                             if matched_ff:
                                 async with get_session() as session:
-                                    for event_id, name, act, fc, prev in matched_ff:
-                                        ev = (
-                                            await session.execute(
-                                                select(EconomicCalendar).where(EconomicCalendar.id == event_id)
-                                            )
-                                        ).scalar_one_or_none()
-                                        if ev:
-                                            ev.actual = act
-                                            ev.forecast = fc
-                                            ev.previous = prev
-                                            captured_data.append(
-                                                {
-                                                    "event_name": ev.event_name,
-                                                    "actual": act,
-                                                    "forecast": fc,
-                                                    "previous": prev,
-                                                    "currency": ev.currency,
-                                                    "impact": ev.impact,
-                                                }
-                                            )
-                                    await session.commit()
+                                    captured_data.extend(
+                                        await store.update_calendar_actuals(updates=matched_ff, tx=session)
+                                    )
 
                             if not target_names:
                                 break
@@ -215,33 +203,15 @@ class ActiveCalendarPoller:
                                         for fresh in fresh_data:
                                             if fresh.event_name == name and fresh.actual:
                                                 matched_inv.append(
-                                                    (event_id, name, fresh.actual, fresh.forecast, fresh.previous)
+                                                    (event_id, fresh.actual, fresh.forecast, fresh.previous)
                                                 )
                                                 target_names.remove(name)
                                                 break
                                 if matched_inv:
                                     async with get_session() as session:
-                                        for event_id, name, act, fc, prev in matched_inv:
-                                            ev = (
-                                                await session.execute(
-                                                    select(EconomicCalendar).where(EconomicCalendar.id == event_id)
-                                                )
-                                            ).scalar_one_or_none()
-                                            if ev:
-                                                ev.actual = act
-                                                ev.forecast = fc
-                                                ev.previous = prev
-                                                captured_data.append(
-                                                    {
-                                                        "event_name": ev.event_name,
-                                                        "actual": act,
-                                                        "forecast": fc,
-                                                        "previous": prev,
-                                                        "currency": ev.currency,
-                                                        "impact": ev.impact,
-                                                    }
-                                                )
-                                        await session.commit()
+                                        captured_data.extend(
+                                            await store.update_calendar_actuals(updates=matched_inv, tx=session)
+                                        )
                                 if not target_names:
                                     break
                         except Exception as inv_err:
@@ -286,19 +256,15 @@ class ActiveCalendarPoller:
         has_post_release_analyzer = getattr(self, "_post_release_analyzer", None) is not None
         impact_level = "HIGH" if has_post_release_analyzer else "BREAKING"
 
-        news = NewsItem(
-            source="calendar_poller",
+        await _market_store().record_pseudo_news_item(
             title=combined_title,
             summary="Instant release capture by Active Calendar Poller.",
             url=f"internal://calendar_poller/{now_dt.timestamp()}",
             published_at=now_dt,
             currency_tags=tags,
-            fetched_at=now_dt,
             impact=impact_level,
-            sentiment=None,
+            tx=session,
         )
-        session.add(news)
-        await session.commit()
         logger.info(f"[ActiveCalendarPoller] Recorded release data: {combined_title} (impact={impact_level})")
 
         # Only trigger NewsWatcher directly if PostReleaseAnalyzer is not present to handle it
@@ -318,12 +284,10 @@ class ActiveCalendarPoller:
 
                 async def _run_macro_trigger(name: str):
                     try:
-                        from monika.infrastructure.data_ingestion.scrapers.macro.macro_trigger_router import (
-                            MacroTriggerRouter,
-                        )
-
                         async with get_session() as bg_session:
-                            router = MacroTriggerRouter(bg_session)
+                            router: Any = _ingestion_port().create_macro_fetcher(
+                                "macro_trigger_router", bg_session, settings=self.settings
+                            )
                             await router.on_calendar_event_released(name)
                     except Exception as bg_err:
                         logger.debug(
@@ -338,8 +302,7 @@ class ActiveCalendarPoller:
     async def ensure_calendar_freshness(self, max_age_hours: float = 6.0) -> bool:
         """Verifies calendar freshness. If older than max_age_hours, proactively refreshes."""
         async with get_session() as session:
-            res = await session.execute(select(func.max(EconomicCalendar.fetched_at)))
-            max_fetched = res.scalar()
+            max_fetched = await _market_store().get_latest_calendar_fetched_at(tx=session)
             now = datetime.now(timezone.utc)
             if max_fetched is not None and max_fetched.tzinfo is None:
                 max_fetched = max_fetched.replace(tzinfo=timezone.utc)

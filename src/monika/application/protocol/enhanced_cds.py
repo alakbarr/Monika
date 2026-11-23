@@ -2,36 +2,39 @@
 Enhanced Context Divergence Score (CDS) System
 Implements 3-dimensional CDS per "Hallucination as Context Drift" research:
 - Spatial: beliefs about environment (brief bias vs price action)
-- Temporal: timestamp alignment across data sources
+- Temporal: timestamp alignment across data sources (batched GROUP BY symbol)
 - Task: decision history consistency
+
+Fail-closed (`F6-CRIT-30`): missing crucial market data or DB errors return 1.0
+(maximum divergence / block trading), never 0.0.
 """
+
+from __future__ import annotations
 
 import json
 import logging
 import math
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from monika.application.bootstrap import resolve_port
+from monika.core.primitives import clock
+from monika.domain.market.bias_utils import normalize_bias
+from monika.domain.ports.protocol_store_port import BatchedTemporalTimestamps, ProtocolStorePort
 
 logger = logging.getLogger("TradingAgent.EnhancedCDS")
 
-# Per-research: CDS = 1 - cosine_similarity(c_i, c_j)
-# We approximate via semantic agreement scoring (0=agree, 1=max_divergence)
-
-SPATIAL_WEIGHT = 0.35  # Environment beliefs
-TEMPORAL_WEIGHT = 0.35  # Data freshness synchronization
-TASK_WEIGHT = 0.30  # Decision history consistency
-
+SPATIAL_WEIGHT = 0.35
+TEMPORAL_WEIGHT = 0.35
+TASK_WEIGHT = 0.30
 
 ASSET_SIGNAL_THRESHOLDS = {
-    "BTCUSD": 0.015,  # 1.5% — crypto volatile
-    "ETHUSD": 0.02,  # 2%
-    "XAUUSD": 0.008,  # 0.8% — gold medium
-    "XTIUSD": 0.012,  # 1.2% — oil medium
-    "XBRUSD": 0.012,  # 1.2% — brent oil medium
-    "EURUSD": 0.005,  # 0.5% — forex noise filter
+    "BTCUSD": 0.015,
+    "ETHUSD": 0.02,
+    "XAUUSD": 0.008,
+    "XTIUSD": 0.012,
+    "XBRUSD": 0.012,
+    "EURUSD": 0.005,
     "GBPUSD": 0.005,
     "USDJPY": 0.005,
     "AUDUSD": 0.005,
@@ -44,56 +47,47 @@ def get_signal_threshold(symbol: str) -> float:
 
 
 async def compute_spatial_cds(
-    session: AsyncSession, symbol: str, brief_currency_bias: dict, lookback_bars: int = 20, is_reversal: bool = False
+    session: Any,
+    symbol: str,
+    brief_currency_bias: dict[str, Any],
+    lookback_bars: int = 20,
+    is_reversal: bool = False,
+    *,
+    store: Optional[ProtocolStorePort] = None,
 ) -> float:
     """
-    Compute spatial CDS: divergence between Stage 1 macro beliefs
-    and current price action reality.
-
-    Returns: 0.0 (no divergence) to 1.0 (maximum divergence)
+    Compute spatial CDS: divergence between Stage 1 macro beliefs and current price action.
+    Fail-closed: returns 1.0 when OHLCV bars are missing/corrupt or DB query fails.
     """
     from monika.application.protocol.context_coherence import SYMBOL_CURRENCY_MAP
-    from monika.infrastructure.database.models import PriceOHLCV
 
     signal_threshold = get_signal_threshold(symbol)
-
     pair_info = SYMBOL_CURRENCY_MAP.get(symbol)
     if not pair_info:
         return 0.0
 
-    base_currency = pair_info["base"]
-    quote_currency = pair_info["quote"]
+    base_currency = str(pair_info["base"])
+    quote_currency = str(pair_info["quote"])
 
-    bars = (
-        (
-            await session.execute(
-                select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe == "H4")
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(lookback_bars)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    try:
+        repo = resolve_port("protocol_store", ProtocolStorePort, store)
+        bars = await repo.list_recent_h4_bars(symbol, limit=lookback_bars, tx=session)
+    except Exception as exc:
+        logger.warning("[CDS-Spatial] DB error fetching H4 bars for %s (fail-closed 1.0): %s", symbol, exc)
+        return 1.0
 
     if len(bars) < 5:
         return 1.0
 
-    bars = list(reversed(bars))
     first_close = bars[0].close
     last_close = bars[-1].close
-
-    if not first_close or first_close <= 0 or not last_close or last_close <= 0:
+    if not math.isfinite(first_close) or first_close <= 0 or not math.isfinite(last_close) or last_close <= 0:
         return 1.0
 
     pct_change = (last_close - first_close) / first_close
-
     if abs(pct_change) < signal_threshold:
-        return 0.0  # Movement too small to be meaningful
+        return 0.0
 
-    # Determine what price action implies about currency direction
     if pct_change > 0:
         base_implied = "bullish"
         quote_implied = "bearish"
@@ -101,9 +95,6 @@ async def compute_spatial_cds(
         base_implied = "bearish"
         quote_implied = "bullish"
 
-    from monika.domain.market.bias_utils import normalize_bias
-
-    # Resolve commodity and crypto aliases in brief_currency_bias
     bias_key = base_currency
     if base_currency in ("XTI", "XBR", "WTI", "BRENT") and "OIL" in brief_currency_bias:
         bias_key = "OIL"
@@ -115,12 +106,9 @@ async def compute_spatial_cds(
     base_brief_bias = normalize_bias(brief_currency_bias.get(bias_key, "neutral"))
     quote_brief_bias = normalize_bias(brief_currency_bias.get(quote_currency, "neutral"))
 
-    # Count divergences weighted by magnitude of price move relative to asset volatility threshold
     ref_scale = max(signal_threshold * 2.0, 0.005)
     magnitude_factor = min(abs(pct_change) / ref_scale, 3.0)
     if is_reversal:
-        # For macro-backed reversal/inflection theses, past momentum naturally opposes
-        # the new forward-looking fundamental thesis. Moderate magnitude penalty and cap at 0.30.
         magnitude_factor = min(magnitude_factor, 1.0)
 
     divergences = 0.0
@@ -139,7 +127,6 @@ async def compute_spatial_cds(
     if checks == 0:
         return 0.0
 
-    # Normalize: 0.0 to 1.0
     raw_cds = divergences / checks
     if is_reversal:
         return min(raw_cds, 0.30)
@@ -147,70 +134,57 @@ async def compute_spatial_cds(
 
 
 async def compute_temporal_cds(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
-    settings: Optional[dict] = None,
+    settings: Optional[dict[str, Any]] = None,
     is_weekend: Optional[bool] = None,
     now: Optional[datetime] = None,
+    *,
+    prefetched_temporal: Optional[BatchedTemporalTimestamps] = None,
+    store: Optional[ProtocolStorePort] = None,
 ) -> float:
     """
     Compute temporal CDS: how synchronized are data sources in time?
-    High temporal CDS = data sources are from very different time points = unreliable joint analysis.
-
-    Returns: 0.0 (all data synchronized) to 1.0 (maximum temporal spread)
+    Accepts `prefetched_temporal` to eliminate N+1 queries across a multi-symbol cycle (`F6-CRIT-30`).
+    Fail-closed: returns 1.0 when <2 timestamp sources are present or DB query fails.
     """
-    from monika.core.primitives import clock
-    from monika.infrastructure.database.models import FundamentalBrief, PriceOHLCV, TechnicalIndicator, VIXData
-
     if now is None:
         now = clock.now()
-    weekday = now.weekday()  # 0=Monday, 5=Saturday, 6=Sunday
+    weekday = now.weekday()
     if is_weekend is None:
         is_weekend = weekday >= 5
-    is_monday_open = weekday == 0 and now.hour < 4  # Senin dini hari
+    is_monday_open = weekday == 0 and now.hour < 4
+    include_vix = not (is_weekend or is_monday_open)
+    eod_cutoff = clock.get_eod_cutoff(now) if include_vix else None
 
-    timestamps = {}
+    if prefetched_temporal is None:
+        try:
+            repo = resolve_port("protocol_store", ProtocolStorePort, store)
+            prefetched_temporal = await repo.get_batched_temporal_timestamps(
+                [symbol],
+                now=now,
+                eod_cutoff=eod_cutoff,
+                include_vix=include_vix,
+                tx=session,
+            )
+        except Exception as exc:
+            logger.warning("[CDS-Temporal] DB error for %s (fail-closed 1.0): %s", symbol, exc)
+            return 1.0
 
-    # H4 OHLCV
-    h4_ts = (
-        await session.execute(
-            select(PriceOHLCV.timestamp)
-            .where(PriceOHLCV.symbol == symbol)
-            .where(PriceOHLCV.timeframe == "H4")
-            .where(PriceOHLCV.timestamp <= now)
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if h4_ts:
+    timestamps: dict[str, float] = {}
+
+    h4_ts = prefetched_temporal.h4_ohlcv_by_symbol.get(symbol)
+    if h4_ts is not None:
         ts = h4_ts.replace(tzinfo=timezone.utc) if h4_ts.tzinfo is None else h4_ts
         timestamps["h4_ohlcv"] = (now - ts).total_seconds() / 3600
 
-    # Technical Indicators
-    ind_ts = (
-        await session.execute(
-            select(TechnicalIndicator.timestamp)
-            .where(TechnicalIndicator.symbol == symbol)
-            .where(TechnicalIndicator.timeframe == "H4")
-            .where(TechnicalIndicator.timestamp <= now)
-            .order_by(TechnicalIndicator.timestamp.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if ind_ts:
+    ind_ts = prefetched_temporal.indicators_by_symbol.get(symbol)
+    if ind_ts is not None:
         ts = ind_ts.replace(tzinfo=timezone.utc) if ind_ts.tzinfo is None else ind_ts
         timestamps["indicators"] = (now - ts).total_seconds() / 3600
 
-    # Fundamental Brief
-    brief_ts = (
-        await session.execute(
-            select(FundamentalBrief.generated_at)
-            .where(FundamentalBrief.generated_at <= now)
-            .order_by(FundamentalBrief.generated_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if brief_ts:
+    brief_ts = prefetched_temporal.brief_ts
+    if brief_ts is not None:
         ts = brief_ts.replace(tzinfo=timezone.utc) if brief_ts.tzinfo is None else brief_ts
         raw_brief_age_h = max(0.0, (now - ts).total_seconds() / 3600)
         max_brief_cadence = float(
@@ -218,15 +192,9 @@ async def compute_temporal_cds(
         )
         timestamps["brief"] = max(0.0, raw_brief_age_h - max_brief_cadence)
 
-    # VIX: SKIP di weekend dan Senin pagi (normal tidak ada update)
-    if not (is_weekend or is_monday_open):
-        eod_cutoff = clock.get_eod_cutoff(now)
-        vix_ts = (
-            await session.execute(
-                select(VIXData.date).where(VIXData.date <= eod_cutoff).order_by(VIXData.date.desc()).limit(1)
-            )
-        ).scalar_one_or_none()
-        if vix_ts:
+    if include_vix and eod_cutoff is not None:
+        vix_ts: Any = prefetched_temporal.vix_ts
+        if vix_ts is not None:
             if hasattr(vix_ts, "hour"):
                 vix_dt = vix_ts.replace(tzinfo=timezone.utc) if vix_ts.tzinfo is None else vix_ts
             else:
@@ -243,63 +211,49 @@ async def compute_temporal_cds(
         return 1.0
 
     ages = list(timestamps.values())
-    max_age = max(ages)
-    min_age = min(ages)
-    age_spread_hours = max_age - min_age
+    age_spread_hours = max(ages) - min(ages)
 
     max_allowed = 6.0
     if settings:
-        max_allowed = settings.get("ssvp", {}).get("temporal_cds_max_age_spread_hours", 6.0)
+        max_allowed = float(settings.get("ssvp", {}).get("temporal_cds_max_age_spread_hours", 6.0))
 
-    # Weekend mode / Market closed handling for 24/5 assets
     is_crypto = symbol.upper().startswith(("BTC", "ETH", "SOL", "XRP"))
     if not is_crypto and (is_weekend or is_monday_open):
-        return 0.0  # FX/Commodities markets are closed over the weekend; no temporal drift
+        return 0.0
 
     if is_weekend or is_monday_open:
-        max_allowed = max_allowed * 2.5  # Toleransi lebih tinggi untuk Crypto di weekend
+        max_allowed = max_allowed * 2.5
 
     if age_spread_hours <= max_allowed:
         return 0.0
 
-    temporal_cds = min((age_spread_hours - max_allowed) / (max_allowed * 2), 1.0)
-    return temporal_cds
+    return min((age_spread_hours - max_allowed) / (max_allowed * 2), 1.0)
 
 
-async def compute_task_cds(session: AsyncSession, symbol: str, current_decision: Optional[str] = None) -> float:
+async def compute_task_cds(
+    session: Any,
+    symbol: str,
+    current_decision: Optional[str] = None,
+    *,
+    store: Optional[ProtocolStorePort] = None,
+) -> float:
     """
-    Compute task CDS: how consistent is the current analysis
-    with accumulated decision history?
-
-    High task CDS = current analysis dramatically contradicts recent history
-    without structural explanation = possible hallucination.
-
-    Returns: 0.0 (consistent with history) to 1.0 (contradicts history)
+    Compute task CDS: how consistent is the current analysis with recent history?
+    Fail-closed: returns 1.0 on DB failure.
     """
-    from monika.infrastructure.database.models import AssetAnalysis
-
     if not current_decision or current_decision not in ("buy", "sell"):
-        return 0.0  # WAIT/AVOID decisions don't create consistency risk
+        return 0.0
 
-    # Get last 5 analyses for this symbol
-    recent_analyses = (
-        (
-            await session.execute(
-                select(AssetAnalysis)
-                .where(AssetAnalysis.symbol == symbol)
-                .where(AssetAnalysis.decision.in_(["buy", "sell", "wait", "avoid"]))
-                .order_by(AssetAnalysis.generated_at.desc())
-                .limit(5)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    try:
+        repo = resolve_port("protocol_store", ProtocolStorePort, store)
+        recent_analyses = await repo.list_recent_analysis_decisions(symbol, limit=5, tx=session)
+    except Exception as exc:
+        logger.warning("[CDS-Task] DB error for %s (fail-closed 1.0): %s", symbol, exc)
+        return 1.0
 
     if len(recent_analyses) < 3:
-        return 0.0  # Insufficient history
+        return 0.0
 
-    # Count consecutive WAITs before current analysis
     consecutive_waits = 0
     for analysis in recent_analyses:
         if analysis.decision in ("wait", "avoid"):
@@ -307,47 +261,39 @@ async def compute_task_cds(session: AsyncSession, symbol: str, current_decision:
         else:
             break
 
-    # If 3+ consecutive WAITs and now suddenly BUY/SELL,
-    # apply decaying penalty to break out of self-reinforcing WAIT loops.
     if consecutive_waits >= 3:
-        task_cds = max(0.0, 0.25 - (consecutive_waits - 3) * 0.05)
-        return task_cds
+        return max(0.0, 0.25 - (consecutive_waits - 3) * 0.05)
 
-    # Check for directional flip without structure change
     last_tradeable = None
     for analysis in recent_analyses:
         if analysis.decision in ("buy", "sell"):
             last_tradeable = analysis
             break
 
-    if last_tradeable and last_tradeable.decision != current_decision:
-        # Directional flip — check if it's within short timeframe (potentially reactive)
+    if last_tradeable and last_tradeable.decision != current_decision and last_tradeable.generated_at is not None:
         gen_at = last_tradeable.generated_at
         if gen_at.tzinfo is None:
             gen_at = gen_at.replace(tzinfo=timezone.utc)
         else:
             gen_at = gen_at.astimezone(timezone.utc)
         time_since_last = (datetime.now(timezone.utc) - gen_at).total_seconds() / 3600
-
-        if time_since_last < 4.0:  # Flip within 4 hours
-            # Rapid direction change - moderate task CDS
+        if time_since_last < 4.0:
             return 0.25
 
     return 0.0
 
 
 async def compute_composite_cds(
-    session: AsyncSession,
+    session: Any,
     symbol: str,
-    brief_data: dict,
+    brief_data: dict[str, Any],
     current_decision: Optional[str] = None,
-    settings: Optional[dict] = None,
-) -> tuple[float, dict]:
-    """
-    Compute full 3-dimensional composite CDS for a symbol.
-
-    Returns: (composite_cds: float, breakdown: dict)
-    """
+    settings: Optional[dict[str, Any]] = None,
+    *,
+    prefetched_temporal: Optional[BatchedTemporalTimestamps] = None,
+    store: Optional[ProtocolStorePort] = None,
+) -> tuple[float, dict[str, Any]]:
+    """Compute full 3-dimensional composite CDS for a symbol."""
     currency_bias = brief_data.get("currency_bias", {}) if brief_data else {}
 
     is_reversal = False
@@ -375,12 +321,17 @@ async def compute_composite_cds(
         if brief_data.get("is_reversal") or any(kw in brief_text for kw in reversal_keywords):
             is_reversal = True
 
-    spatial = await compute_spatial_cds(session, symbol, currency_bias, is_reversal=is_reversal)
-    temporal = await compute_temporal_cds(session, symbol, settings)
-    task = await compute_task_cds(session, symbol, current_decision)
+    spatial = await compute_spatial_cds(session, symbol, currency_bias, is_reversal=is_reversal, store=store)
+    temporal = await compute_temporal_cds(
+        session,
+        symbol,
+        settings,
+        prefetched_temporal=prefetched_temporal,
+        store=store,
+    )
+    task = await compute_task_cds(session, symbol, current_decision, store=store)
 
     composite = SPATIAL_WEIGHT * spatial + TEMPORAL_WEIGHT * temporal + TASK_WEIGHT * task
-
     breakdown = {
         "spatial": round(spatial, 3),
         "temporal": round(temporal, 3),
@@ -390,23 +341,26 @@ async def compute_composite_cds(
             0
         ],
     }
-
     logger.debug(
-        f"[CDS-{symbol}] spatial={spatial:.3f} temporal={temporal:.3f} task={task:.3f} → composite={composite:.3f}"
+        "[CDS-%s] spatial=%.3f temporal=%.3f task=%.3f -> composite=%.3f",
+        symbol,
+        spatial,
+        temporal,
+        task,
+        composite,
     )
-
     return round(composite, 3), breakdown
 
 
-def get_cds_thresholds(settings: Optional[dict] = None) -> dict:
+def get_cds_thresholds(settings: Optional[dict[str, Any]] = None) -> dict[str, float]:
     """Get CDS thresholds from settings or defaults (synchronous fallback)."""
     if settings:
         thresholds = settings.get("ssvp", {}).get("cds_thresholds", {})
         return {
-            "warning": thresholds.get("warning", 0.35),
-            "sync_trigger": thresholds.get("sync_trigger", 0.50),
-            "block_buysell": thresholds.get("block_buysell", 0.65),
-            "abort_all": thresholds.get("abort_all", 0.75),
+            "warning": float(thresholds.get("warning", 0.35)),
+            "sync_trigger": float(thresholds.get("sync_trigger", 0.50)),
+            "block_buysell": float(thresholds.get("block_buysell", 0.65)),
+            "abort_all": float(thresholds.get("abort_all", 0.75)),
         }
     return {
         "warning": 0.35,
@@ -416,26 +370,23 @@ def get_cds_thresholds(settings: Optional[dict] = None) -> dict:
     }
 
 
-async def get_cds_thresholds_async(session: AsyncSession, settings: Optional[dict] = None) -> dict:
-    """Get CDS thresholds, prioritizing dynamic overrides from DB."""
-    import json
-
-    from monika.infrastructure.database.models import SystemConfig
-
+async def get_cds_thresholds_async(
+    session: Any,
+    settings: Optional[dict[str, Any]] = None,
+    *,
+    store: Optional[ProtocolStorePort] = None,
+) -> dict[str, float]:
+    """Get CDS thresholds, prioritizing dynamic overrides from DB via ProtocolStorePort."""
     base = get_cds_thresholds(settings)
-
     try:
-        cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == "dynamic_cds_thresholds"))
-        ).scalar_one_or_none()
-
-        if cfg and cfg.value:
-            overrides = json.loads(cfg.value)
+        repo = resolve_port("protocol_store", ProtocolStorePort, store)
+        raw_val = await repo.get_system_config_value("dynamic_cds_thresholds", tx=session)
+        if raw_val:
+            overrides = json.loads(raw_val)
             for k in base.keys():
                 if k in overrides:
-                    base[k] = overrides[k]
+                    base[k] = float(overrides[k])
 
-        # Ensure monotonic order and sane bounds
         w = max(0.1, min(0.5, float(base.get("warning", 0.35))))
         s = max(w + 0.05, min(0.65, float(base.get("sync_trigger", 0.50))))
         b = max(s + 0.05, min(0.75, float(base.get("block_buysell", 0.65))))
@@ -445,6 +396,6 @@ async def get_cds_thresholds_async(session: AsyncSession, settings: Optional[dic
         base["block_buysell"] = b
         base["abort_all"] = a
     except Exception as e:
-        logger.debug(f"Failed to fetch dynamic CDS thresholds: {e}")
+        logger.debug("Failed to fetch dynamic CDS thresholds: %s", e)
 
     return base

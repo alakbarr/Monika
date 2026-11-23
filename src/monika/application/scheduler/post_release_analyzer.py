@@ -173,11 +173,10 @@ class PostReleaseAnalyzer:
 
     async def _check_releases(self):
         """Check for recently-released high-impact events and trigger re-analysis."""
-        from sqlalchemy import select
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import EconomicCalendar
-
+        store = resolve_port("scheduler_market_store", SchedulerMarketStorePort)
         now = clock.now()
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
@@ -194,19 +193,11 @@ class PostReleaseAnalyzer:
         # Find high-impact events released in last 30 minutes with actual data
         window_start = now - timedelta(minutes=30)
 
-        async with get_session() as session:
-            events = (
-                (
-                    await session.execute(
-                        select(EconomicCalendar)
-                        .where(EconomicCalendar.impact.in_(["high", "High", "HIGH"]))
-                        .where(EconomicCalendar.actual.isnot(None))
-                        .where(EconomicCalendar.event_time >= window_start)
-                        .where(EconomicCalendar.event_time <= now)
-                    )
-                )
-                .scalars()
-                .all()
+        async with store.open_tx() as session:
+            events = await store.list_released_high_impact_calendar(
+                window_start=window_start,
+                window_end=now,
+                tx=session,
             )
 
         new_events = [e for e in events if e.id not in self._processed_events]
@@ -303,12 +294,16 @@ class PostReleaseAnalyzer:
             return None
 
         from monika.application.analysis.calculators.universal_cb_differ import UniversalCentralBankDiffer
-        from monika.infrastructure.database.db import get_session
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
         diff_summaries: list[str] = []
         try:
-            async with get_session(read_only=True) as session:
-                differ = UniversalCentralBankDiffer(session)
+            async with resolve_port("scheduler_market_store", SchedulerMarketStorePort).open_tx(
+                read_only=True
+            ) as session:
+                session_tx: Any = session
+                differ = UniversalCentralBankDiffer(session_tx)
                 for bank in target_banks:
                     res = await differ.diff_cb_documents(bank=bank, doc_type="STATEMENT")
                     if res.get("status") == "success":
@@ -389,7 +384,10 @@ class PostReleaseAnalyzer:
             logger.warning("[PostReleaseAnalyzer] No PerAssetStage — cannot re-analyze")
             return
 
-        from monika.infrastructure.database.db import get_session as _gs
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
+
+        _gs = resolve_port("scheduler_market_store", SchedulerMarketStorePort).open_tx
 
         try:
             # Per Option C: Refresh Stage 1 FundamentalBrief first ONLY if release is genuine Tier-1 (Rate decision, NFP, CPI)
@@ -519,9 +517,10 @@ class PostReleaseAnalyzer:
             # Notify via Telegram if actionable
             if actionable:
                 try:
-                    from monika.infrastructure.notifications.telegram_notifier import get_notifier
+                    from monika.application.bootstrap import resolve_port
+                    from monika.domain.ports.notification_port import NotificationPort
 
-                    notifier = get_notifier()
+                    notifier: Any = resolve_port("notification_port", NotificationPort).notifier
                     trade_summary = ", ".join(f"{s}: {r['decision'].upper()}" for s, r in actionable)
                     await asyncio.wait_for(
                         notifier.send(

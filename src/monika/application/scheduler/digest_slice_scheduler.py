@@ -10,15 +10,23 @@ Mendukung eksekusi terjadwal dan eksekusi event-driven (misal saat BREAKING news
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional
-
-from sqlalchemy import func, select
+from typing import Any, AsyncContextManager, Optional
 
 from monika.application.analysis.prefetch.digest_slice_generator import DigestSliceGenerator
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import NewsDigestSlice
+from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
 logger = logging.getLogger("TradingAgent.DigestSliceScheduler")
+
+
+def _research_store() -> SchedulerResearchStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_research_store", SchedulerResearchStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerResearchStorePort."""
+    return _research_store().open_tx(read_only=read_only)
 
 
 class DigestSliceScheduler:
@@ -33,20 +41,17 @@ class DigestSliceScheduler:
         self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task] = None
 
-    async def run_once(self, session, trigger: str = "scheduled") -> Optional[NewsDigestSlice]:
+    async def run_once(self, session: Any, trigger: str = "scheduled") -> Optional[Any]:
         """Menjalankan satu kali pembuatan slice berita."""
         now_utc = datetime.now(timezone.utc)
         period_start = now_utc - timedelta(minutes=self.interval_minutes)
 
         # Cek apakah sudah ada slice yang dibuat sangat baru (kurang dari 30 menit) jika trigger='scheduled'
         if trigger == "scheduled":
-            recent_slice_cnt = (
-                await session.execute(
-                    select(func.count(NewsDigestSlice.id)).where(
-                        NewsDigestSlice.generated_at >= now_utc - timedelta(minutes=30)
-                    )
-                )
-            ).scalar_one_or_none() or 0
+            recent_slice_cnt = await _research_store().count_recent_digest_slices(
+                since=now_utc - timedelta(minutes=30),
+                tx=session,
+            )
             if recent_slice_cnt > 0:
                 logger.debug(
                     "[DigestSliceScheduler] Slice already generated within last 30 minutes, skipping scheduled tick."
@@ -71,12 +76,8 @@ class DigestSliceScheduler:
         async with get_session() as session:
             try:
                 two_hours_ago = datetime.now(timezone.utc) - timedelta(hours=2)
-                recent = (
-                    await session.execute(
-                        select(NewsDigestSlice).where(NewsDigestSlice.generated_at >= two_hours_ago).limit(1)
-                    )
-                ).scalar_one_or_none()
-                if not recent:
+                has_recent = await _research_store().has_recent_digest_slice(since=two_hours_ago, tx=session)
+                if not has_recent:
                     logger.info(
                         "[DigestSliceScheduler] No slice in last 2 hours on startup. Generating initial slice..."
                     )

@@ -3885,9 +3885,11 @@
     - `create_simulated_broker() -> BrokerPort` - *Create an isolated simulated BrokerPort for paper trading or backtesting.*
     - `create_named_broker(name: str) -> BrokerPort` - *Instantiate a named broker adapter ('live', 'simulated', 'remote_gateway', 'ibkr').*
     - `create_terminal_client(settings: Mapping[str, object]) -> object` - *Instantiate the default broker terminal transport client for execution services.*
+    - `create_heartbeat_manager(common_path: str) -> object` - *Instantiate the EA bridge heartbeat manager bound to `common_path`.*
     - `create_live_broker(client: object) -> BrokerPort` - *Instantiate the live terminal BrokerPort adapter wrapping `client`.*
     - `create_rate_throttler(settings: Mapping[str, object]) -> OrderRateThrottlerPort` - *Instantiate a configured OrderRateThrottlerPort for execution throttling.*
     - `is_live_terminal_broker(adapter: object) -> bool` - *Return True when `adapter` is a live terminal broker adapter.*
+    - `async fetch_terminal_deal_history(client: object, broker_ticket: int) -> list[object]` - *Fetch raw terminal deal history records for `broker_ticket` using `client`.*
     - `clock() -> BrokerClockPort` - *Broker clock offset resolution port.*
     - `health() -> BrokerHealthPort` - *Broker connectivity and watchdog health port.*
     - `idempotency() -> OrderIdempotencyPort` - *Order submission idempotency guard port.*
@@ -4048,6 +4050,11 @@
     - `async get_credit_balance_report() -> CreditBalanceReport` - *Query external provider APIs for remaining credit/quota status.*
     - `async condense_tool_observation(tool_name: str, raw_output: str) -> CondensedObservation` - *Condense a large tool observation, spilling full payload to storage when needed.*
     - `get_context_usage() -> ContextUsageSnapshot` - *Return active context token utilization and cache-hit metrics.*
+    - `reset_context_tracker() -> None` - *Reset active context tracker state for a new analysis cycle.*
+    - `create_cache_warmer(settings: Mapping[str, object]) -> object` - *Construct a runtime prompt-cache warmer bound to `settings`.*
+    - `create_graph_checkpoint_saver(db_path: str) -> object` - *Construct a durable local graph checkpoint saver at `db_path`.*
+    - `async get_gemini_rate_usage() -> dict[str, dict[str, object]]` - *Return daily quota usage snapshots for Gemini flash and flash_lite tiers.*
+    - `async run_timesfm_universe_forecasts() -> None` - *Generate and persist TimesFM forecasts for `symbols` when enabled.*
 
 #### `macro_data_port.py` - *Domain port for macroeconomic, sentiment, calendar, and brief data queries.*
 - **Path**: [`src/monika/domain/ports/macro_data_port.py`](src/monika/domain/ports/macro_data_port.py)
@@ -4200,6 +4207,7 @@
   - `class NotificationPort(Protocol)`: Canonical typed gateway for outbound operator notifications and alert outbox flushing.
     - `notifier() -> NotifierPort` - *Underlying pure NotifierPort transport.*
     - `async send_info(message: str) -> NotificationDeliveryResult` - *Send an informational notification.*
+    - `async send_markdown(message: str) -> NotificationDeliveryResult` - *Send a Markdown-formatted notification.*
     - `async send_warning(message: str) -> NotificationDeliveryResult` - *Send a warning notification.*
     - `async send_critical(message: str) -> NotificationDeliveryResult` - *Send a critical emergency alert.*
     - `async send_proposal(message: str) -> NotificationDeliveryResult` - *Send a trade proposal notification with optional approval reference.*
@@ -4219,6 +4227,20 @@
 - **Top-Level Functions**:
   - `register_notifier_factory(factory: Any) -> None`
   - `get_notifier() -> Optional[NotifierPort]`
+
+#### `orchestrator_store_port.py` - *Typed Domain Persistence & Runtime Port for TradingAgent Orchestrator*
+- **Path**: [`src/monika/domain/ports/orchestrator_store_port.py`](src/monika/domain/ports/orchestrator_store_port.py)
+- **Classes**:
+  - `class ShutdownPositionSnapshot`: Typed open-position summary captured during graceful orchestrator shutdown.
+  - `class RecoveryCycleBriefTimestamps`: Typed latest cycle and fundamental brief timestamps for restart catch-up checks.
+  - `class OrchestratorStorePort(Protocol)`: Typed persistence and runtime lifecycle port for TradingAgent orchestrator subsystems.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context for orchestrator recovery/monitor loops.*
+    - `async list_open_positions_and_emit_shutdown_event() -> list[ShutdownPositionSnapshot]` - *Query open positions and emit a durable `system.shutdown` audit event.*
+    - `async get_latest_cycle_and_brief_timestamps() -> RecoveryCycleBriefTimestamps` - *Fetch latest CyclePerformance and FundamentalBrief timestamps in a single transaction.*
+    - `async get_latest_news_digest_timestamp() -> Optional[datetime]` - *Fetch latest NewsDigest generation timestamp, if any.*
+    - `run_startup_repair_ledger() -> dict[str, object]` - *Execute startup WAL/ledger crash repairs synchronously (intended for thread offload).*
+    - `async disable_batched_telemetry() -> None` - *Flush and close batched telemetry sinks before persistence shutdown.*
+    - `async close_http_client_pools() -> None` - *Close shared outbound HTTP connection pools during graceful shutdown.*
 
 #### `persistence_port.py` - *Canonical Domain Port #1: Persistence & Unit-of-Work Gateway Port.*
 - **Path**: [`src/monika/domain/ports/persistence_port.py`](src/monika/domain/ports/persistence_port.py)
@@ -4252,6 +4274,27 @@
     - `events() -> EventStorePort` - *Append-only trading event store port.*
     - `costs() -> CostTrackingPort` - *LLM spend and budget pause tracking port.*
     - `open_webhook_nonce_store(db_path: Path) -> WebhookNonceStorePort` - *Open a durable webhook replay nonce store bound to `db_path`.*
+
+#### `protocol_store_port.py` - *Typed Domain Persistence Port for `application/protocol/` (SSVP, EnhancedCDS,*
+- **Path**: [`src/monika/domain/ports/protocol_store_port.py`](src/monika/domain/ports/protocol_store_port.py)
+- **Classes**:
+  - `class BatchedTemporalTimestamps`: Cycle-level batched timestamps for temporal CDS across all symbols (4 queries total).
+  - `class ProtocolBarSample`: Detached OHLCV close/timestamp sample for protocol divergence checks.
+  - `class ProtocolAnalysisDecision`: Detached AssetAnalysis decision & timestamp for task CDS.
+  - `class ProtocolBriefRecord`: Detached FundamentalBrief record for SSVP, Snapshot, and ContaminationGuard.
+  - `class ProtocolStorePort(Protocol)`: Typed store port backing all `application/protocol/` persistence queries.
+    - `async list_recent_h4_bars(symbol: str) -> list[ProtocolBarSample]` - *Return chronologically ordered recent H4 bars for `symbol`.*
+    - `async list_h4_bars_around_time(symbol: str) -> list[ProtocolBarSample]`
+    - `async get_latest_h4_bar(symbol: str) -> Optional[ProtocolBarSample]`
+    - `async get_batched_temporal_timestamps(symbols: Sequence[str]) -> BatchedTemporalTimestamps` - *Fetch brief_ts, optional vix_ts, and GROUP BY symbol max OHLCV/indicator timestamps in <=4 queries.*
+    - `async list_recent_analysis_decisions(symbol: str) -> list[ProtocolAnalysisDecision]`
+    - `async list_recent_briefs_since() -> list[ProtocolBriefRecord]`
+    - `async get_latest_brief() -> Optional[ProtocolBriefRecord]`
+    - `async list_recent_dxy_closes() -> list[float]`
+    - `async get_latest_vix_sample() -> Optional[tuple[float, Optional[object]]]` - *Return `(close, date)` of latest VIX record or None.*
+    - `async list_analysis_snapshot_ids_since() -> list[str]`
+    - `async get_system_config_value(key: str) -> Optional[str]`
+    - `async list_coherence_override_trades() -> list[tuple[Optional[float], str]]` - *Return `(pnl_pct, analysis_rationale)` pairs for closed market-outcome paper trades.*
 
 #### `repository.py` - *Domain Repository Ports & Protocols.*
 - **Path**: [`src/monika/domain/ports/repository.py`](src/monika/domain/ports/repository.py)
@@ -4549,6 +4592,184 @@
     - `verify_audit_chain() -> AuditChainIntegrity` - *Verify cryptographic hash-chain integrity of the audit ledger.*
     - `is_neural_forecast_sidecar_healthy() -> bool` - *Check whether the neural forecasting sidecar process is reachable.*
     - `async compute_neural_forecast(symbol: str, timeframe: str, values: Sequence[float]) -> NeuralForecastSummary` - *Compute statistical/neural quantile forecast for `values`.*
+
+#### `scheduler_cycle_store_port.py` - *Domain Port for CycleScheduler & GraphCycleScheduler persistence operations.*
+- **Path**: [`src/monika/domain/ports/scheduler_cycle_store_port.py`](src/monika/domain/ports/scheduler_cycle_store_port.py)
+- **Classes**:
+  - `class SchedulerCycleStorePort(Protocol)`: Typed persistence port for analysis cycle schedulers and background reports.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a transactional context manager.*
+    - `async commit_tx() -> None` - *Commit pending mutations on `tx`.*
+    - `add_activity_log() -> None` - *Stage an ActivityLog record on `tx`.*
+    - `async is_budget_paused() -> bool` - *Return True when paid LLM budget pause is active.*
+    - `async get_rolling_7day_cost() -> dict[str, object]` - *Return rolling 7-day LLM spend and monthly projection.*
+    - `async log_cycle_cost() -> float` - *Persist cycle LLM token cost and return computed USD cost.*
+    - `async emit_trading_event() -> None` - *Emit an immutable trading event on `tx`.*
+    - `async get_system_config_row() -> Optional[object]` - *Fetch a mutable SystemConfig record by key.*
+    - `async get_system_config_value() -> Optional[str]` - *Fetch a SystemConfig string value by key.*
+    - `async upsert_system_config() -> None` - *Insert or update a SystemConfig key-value entry.*
+    - `async list_system_configs_by_prefix() -> list[object]` - *List SystemConfig rows whose key starts with `prefix`.*
+    - `async list_system_config_keys_like() -> list[str]` - *List SystemConfig keys matching SQL LIKE `pattern`.*
+    - `async list_closed_paper_trades() -> list[object]` - *List closed PaperTradeRecord rows with optional filters.*
+    - `async get_latest_vix() -> Optional[object]` - *Fetch the most recent VIXData record.*
+    - `async get_latest_indicator() -> Optional[object]` - *Fetch the latest TechnicalIndicator row for a symbol/timeframe/name.*
+    - `async list_open_positions() -> list[object]` - *List currently open positions with optional paper-mode filter.*
+    - `async list_trade_outcomes_since() -> list[object]` - *List TradeOutcome rows closed on or after `since`.*
+    - `async list_high_impact_events() -> list[object]` - *List high-impact EconomicCalendar rows within `[start, end]`.*
+    - `async list_cycle_performances() -> list[object]` - *List CyclePerformance rows recorded on or after `since`.*
+    - `add_cycle_performance() -> None` - *Stage a new CyclePerformance row on `tx`.*
+    - `async list_recent_actionable_analyses() -> list[object]` - *List recent buy/sell AssetAnalysis rows ordered newest first.*
+    - `async has_recent_actionable_analysis() -> bool` - *Return True if any buy/sell AssetAnalysis exists since `since`.*
+    - `async count_price_bars_since() -> int` - *Count PriceOHLCV rows for `timeframe` on or after `since`.*
+    - `async list_pending_ground_truth_analyses() -> list[object]` - *List buy/sell analyses older than `cutoff` missing 4h/24h ground truth.*
+    - `async list_price_bars_in_window() -> list[object]` - *List PriceOHLCV bars for `symbol` and `timeframes` within `[start, end]`.*
+    - `async list_closed_papers_with_missing_ground_truth() -> list[tuple[object, object]]` - *List `(paper, analysis)` pairs for closed SL/TP paper trades lacking entry price.*
+    - `async get_latest_fundamental_brief() -> Optional[object]` - *Fetch the most recent FundamentalBrief row.*
+    - `async create_database_backup() -> dict[str, object]` - *Execute a database backup and return raw result payload.*
+    - `async cleanup_old_records() -> None` - *Run database data retention cleanup on `tx`.*
+    - `async run_post_cleanup_maintenance() -> None` - *Run autocommit post-cleanup maintenance.*
+    - `async list_active_user_intel_for_cleanup() -> tuple[list[object], list[object]]` - *Return `(next_cycle_only_rows, expired_rows)` for active UserMarketIntel cleanup.*
+
+#### `scheduler_ingestion_port.py` - *Typed Domain External Ingestion & Scraper Factory Port for Market, Macro, Calendar,*
+- **Path**: [`src/monika/domain/ports/scheduler_ingestion_port.py`](src/monika/domain/ports/scheduler_ingestion_port.py)
+- **Classes**:
+  - `class SchedulerIngestionPort(Protocol)`: Typed gateway constructing external macro fetchers, calendar/news/RSS scrapers, and cleanup helpers.
+    - `create_macro_fetcher(source_name: str, tx: object) -> object` - *Instantiate a named macro/sentiment data fetcher or macro trigger router bound to `tx`.*
+    - `create_calendar_scraper(source: str) -> object` - *Instantiate an economic calendar scraper ('investing', 'forexfactory', 'finnhub').*
+    - `fetch_forexfactory_direct() -> list[object]` - *Fetch economic calendar events directly from the fast HTTP ForexFactory feed.*
+    - `create_news_scraper(source: str) -> object` - *Instantiate a browser/API scraper ('tradingview', 'kitco', 'fedwatch', 'twitter').*
+    - `list_rss_scraper_factories(enabled_sources: Mapping[str, object]) -> list[tuple[str, object]]` - *Return `(name, scraper_class)` pairs for enabled RSS news feeds.*
+    - `kill_scraper_process_tree(pid: int) -> None` - *Forcibly terminate a lingering browser scraper process tree by PID.*
+
+#### `scheduler_market_store_port.py` - *Typed Domain Persistence Port for Market Data, Calendar, Post-Release, News Watcher,*
+- **Path**: [`src/monika/domain/ports/scheduler_market_store_port.py`](src/monika/domain/ports/scheduler_market_store_port.py)
+- **Classes**:
+  - `class CalendarEventSnapshot`: Typed economic calendar event row returned to schedulers.
+  - `class NewsOpenPositionSnapshot`: Typed open position record used for breaking-news breakeven stop protection.
+  - `class SchedulerMarketStorePort(Protocol)`: Typed persistence port backing market sync, calendar polling, post-release, news, and scrapers.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context.*
+    - `async commit_tx(tx: object) -> None` - *Commit `tx` through managed write helpers.*
+    - `async safe_expunge_tx(tx: object) -> None` - *Expunge identity-map objects from `tx` to control memory.*
+    - `async batch_save_calendar(tx: object, events: Sequence[object]) -> int`
+    - `async batch_save_news(tx: object, items: Sequence[object]) -> int`
+    - `async batch_save_fedwatch(tx: object, meetings: Sequence[object]) -> int`
+    - `async batch_save_tweets(tx: object, tweets: Sequence[object]) -> int`
+    - `async list_pending_high_impact_calendar() -> list[CalendarEventSnapshot]`
+    - `async list_high_impact_calendar_at() -> list[CalendarEventSnapshot]`
+    - `async list_released_high_impact_calendar() -> list[CalendarEventSnapshot]`
+    - `async update_calendar_actuals() -> list[dict[str, object]]`
+    - `async get_latest_calendar_fetched_at() -> Optional[datetime]`
+    - `async has_high_impact_calendar_near() -> bool`
+    - `async record_pseudo_news_item() -> None`
+    - `async fetch_recent_closes_for_regime() -> list[tuple[str, datetime, float]]`
+    - `async count_ohlcv_bars() -> int`
+    - `async count_vix_rows() -> int`
+    - `async count_dxy_rows() -> int`
+    - `async fetch_new_news_since() -> list[object]`
+    - `async fetch_news_by_ids_or_urls() -> list[object]`
+    - `async is_ai_budget_paused() -> bool`
+    - `async evaluate_ai_budget() -> dict[str, object]`
+    - `async emit_trading_event() -> None`
+    - `async count_open_positions() -> int`
+    - `async list_open_position_symbols() -> list[str]`
+    - `async list_open_positions_for_symbols() -> list[NewsOpenPositionSnapshot]`
+    - `async count_trade_outcomes_between() -> int`
+    - `async log_activity() -> None`
+
+#### `scheduler_research_store_port.py` - *Typed Domain Persistence Port for Research, Digest, Playbook, Synthesis, and Cron*
+- **Path**: [`src/monika/domain/ports/scheduler_research_store_port.py`](src/monika/domain/ports/scheduler_research_store_port.py)
+- **Classes**:
+  - `class CronDeliveryRecord`: Typed pending cron delivery record drained from the durable delivery queue.
+  - `class SchedulerResearchStorePort(Protocol)`: Typed store port for digest slicing, playbook curation, alpha discovery, synthesis, and cron deliveries.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context.*
+    - `async commit_tx(tx: object) -> None` - *Commit an open managed transaction.*
+    - `async count_recent_digest_slices() -> int` - *Count NewsDigestSlice rows generated at or after `since`.*
+    - `async has_recent_digest_slice() -> bool` - *Return True if at least one NewsDigestSlice exists at or after `since`.*
+    - `async fetch_closed_paper_trade_pnls() -> list[float]` - *Fetch recent closed paper-trade `pnl_pct` values for `symbol` since `since`.*
+    - `async fetch_profitable_reflection_lessons() -> list[str]` - *Fetch non-empty lesson texts from resolved profitable DecisionReflection rows.*
+    - `async get_system_config_value() -> Optional[str]` - *Read a SystemConfig value by key within `tx`.*
+    - `async upsert_system_config() -> None` - *Insert or update a SystemConfig key/value row within `tx`.*
+    - `async add_activity_log() -> None` - *Stage an ActivityLog record inside `tx`.*
+    - `get_sandbox_query_symbols() -> dict[str, object]` - *Return query/type bindings required by the synthesized strategy execution sandbox.*
+    - `build_canary_candles(symbol: str) -> list[object]` - *Construct deterministic synthetic OHLCV bar objects for strategy canary validation.*
+    - `enqueue_cron_delivery() -> None` - *Persist a pending cron delivery targeting `target_session_id`.*
+    - `drain_pending_cron_deliveries() -> list[CronDeliveryRecord]` - *Read and mark delivered all pending cron deliveries for `target_session_id`.*
+
+#### `scheduler_risk_store_port.py` - *Typed Domain Persistence Port for Position State Cache, Exit Reviewer, Flash Crash*
+- **Path**: [`src/monika/domain/ports/scheduler_risk_store_port.py`](src/monika/domain/ports/scheduler_risk_store_port.py)
+- **Classes**:
+  - `class PositionCacheRefreshSnapshot`: Typed snapshot of DB kill-switch state and active/orphan position symbols.
+  - `class FlashCrashCandlePoint`: Typed OHLC candle slice used by FlashCrashDetector.
+  - `class ActiveSymbolSlotsResult`: Typed active strategy slots and legacy unattributed block flag for a symbol.
+  - `class SchedulerRiskStorePort(Protocol)`: Typed persistence port backing position state cache, exit review, flash crash, and edge runner.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context.*
+    - `is_tx_factory_initialized() -> bool` - *Return True if the persistence transaction factory has been initialized.*
+    - `async fetch_position_cache_snapshot() -> PositionCacheRefreshSnapshot`
+    - `async get_system_config_value() -> Optional[str]`
+    - `async upsert_system_config() -> None`
+    - `async list_system_configs_by_prefix() -> list[tuple[str, Optional[str]]]`
+    - `async delete_system_configs_by_keys() -> int`
+    - `async list_open_positions() -> list[object]`
+    - `async list_open_position_symbols() -> list[str]`
+    - `async get_latest_price_bar() -> Optional[tuple[float, Optional[datetime]]]`
+    - `async get_latest_atr_h1() -> Optional[float]`
+    - `async list_recent_candles_since() -> list[FlashCrashCandlePoint]`
+    - `async record_flash_crash_audit() -> None`
+    - `async list_recent_closed_positions() -> list[tuple[str, float]]`
+    - `async get_recent_strategy_analysis_time() -> Optional[datetime]`
+    - `async list_active_symbol_slots() -> ActiveSymbolSlotsResult`
+    - `async get_latest_vix_close() -> Optional[float]`
+    - `async get_latest_llm_analysis_payload() -> Optional[dict[str, object]]`
+    - `build_edge_asset_analysis() -> object`
+    - `build_trade_trigger() -> object`
+
+#### `scheduler_trade_store_port.py` - *Typed Domain Persistence Port for OrderReconciler, PositionGuardian, and*
+- **Path**: [`src/monika/domain/ports/scheduler_trade_store_port.py`](src/monika/domain/ports/scheduler_trade_store_port.py)
+- **Classes**:
+  - `class TrackedPositionView(Protocol)`: Minimal read-only domain projection of an open position record.
+    - `symbol() -> str`
+    - `pair_group_id() -> Optional[str]`
+  - `class SchedulerTradeStorePort(Protocol)`: Typed store port backing order reconciliation, position protection, and trailing stop management.
+    - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context.*
+    - `advisory_lock_on_tx(tx: object, key: str) -> AsyncContextManager[bool]` - *Acquire a transactional advisory lock bound to an already-open transaction `tx`.*
+    - `async list_inflight_live_orders() -> list[object]`
+    - `async find_position_by_order_or_tickets() -> Optional[object]`
+    - `async find_position_by_ticket() -> Optional[object]`
+    - `async create_position_record() -> object`
+    - `async get_latest_trade_plan_with_legs() -> Optional[object]`
+    - `async has_trade_outcome_for_position() -> bool`
+    - `async get_asset_analysis_by_id() -> Optional[object]`
+    - `async add_trade_outcome() -> None`
+    - `async list_positions_by_status() -> list[TrackedPositionView]`
+    - `async list_kill_switch_values() -> list[str]`
+    - `async list_upcoming_calendar_events() -> list[object]`
+    - `async log_activity() -> None`
+    - `async emit_trading_event() -> None`
+    - `async get_latest_atr_indicator() -> Optional[float]`
+    - `async get_latest_close_price() -> Optional[float]`
+    - `async list_recent_ohlcv_bars() -> list[object]`
+    - `async get_open_paper_trade_by_analysis() -> Optional[object]`
+    - `async get_initial_stop_for_analysis() -> Optional[float]`
+    - `async get_timesfm_volatility_forecast() -> Optional[dict[str, object]]`
+
+#### `scheduler_trigger_store_port.py` - *Typed Domain Persistence Port for TriggerChecker (PR R3.3 Wave B3 — Cluster S4a).*
+- **Path**: [`src/monika/domain/ports/scheduler_trigger_store_port.py`](src/monika/domain/ports/scheduler_trigger_store_port.py)
+- **Classes**:
+  - `class SchedulerTriggerStorePort(Protocol)`: Typed persistence port backing TradeTrigger evaluation, firing, invalidation, and TTL cancels.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async commit_tx(tx: object) -> None`
+    - `async update_trigger_status() -> None`
+    - `async expire_stale_triggers() -> int`
+    - `async list_pending_triggers_with_analysis() -> list[object]`
+    - `async get_asset_analysis_by_id() -> Optional[object]`
+    - `async get_latest_price_bar() -> Optional[object]`
+    - `async get_latest_indicator_row() -> Optional[object]`
+    - `async list_open_positions() -> list[object]`
+    - `async list_paper_trades_for_analysis() -> list[object]`
+    - `async get_latest_actionable_analysis_before() -> Optional[object]`
+    - `async get_system_config_value() -> Optional[str]`
+    - `async upsert_system_config() -> None`
+    - `async log_activity() -> None`
+    - `async emit_trading_event() -> None`
 
 #### `service_dashboard_store_port.py` - *Typed Domain Persistence Ports for Dashboard Query, Analysis, Intelligence,*
 - **Path**: [`src/monika/domain/ports/service_dashboard_store_port.py`](src/monika/domain/ports/service_dashboard_store_port.py)
@@ -10507,6 +10728,8 @@
 #### `entrypoints.py` - *Main executable entry points, CLI arguments, and single-instance PID locking.*
 - **Path**: [`src/monika/application/orchestrator/entrypoints.py`](src/monika/application/orchestrator/entrypoints.py)
 - **Top-Level Functions**:
+  - `async init_db() -> None`: Initialize configured persistence storage through PersistencePort.
+  - `async close_db() -> None`: Close configured persistence storage through PersistencePort.
   - `async run_startup_checks(settings: dict) -> bool`: Run all startup health checks.
   - `release_single_instance_lock() -> None`: Explicitly release single instance lock file.
   - `acquire_single_instance_lock() -> bool`: Ensure only one instance of TradingAgent runs at a time.
@@ -10518,6 +10741,8 @@
   - `class AgentLifecycleMixin`: Mixin responsible for process initialization, signal handling, and shutdown sequences.
     - `async start() -> None` - *Full startup sequence — blocks until shutdown.*
     - `async stop() -> None` - *Trigger agent shutdown event.*
+- **Top-Level Functions**:
+  - `async close_db() -> None`: Close configured persistence storage through PersistencePort.
 
 #### `monitors.py` - *Background monitoring and worker loop mixin for TradingAgent.*
 - **Path**: [`src/monika/application/orchestrator/monitors.py`](src/monika/application/orchestrator/monitors.py)
@@ -10772,31 +10997,31 @@
 - **Path**: [`src/monika/application/protocol/brief_contamination_guard.py`](src/monika/application/protocol/brief_contamination_guard.py)
 - **Classes**:
   - `class BriefContaminationGuard`: Protects against contamination spreading from Stage 1 to all Stage 2 agents.
-    - `async get_sticky_currencies(session: AsyncSession, min_consecutive_cycles: int, cycle_gap_seconds: int, ...) -> dict[str, str]` - *Detect currencies whose non-neutral directional bias has persisted across >= min_consecutive_cycles distinct cycles.*
-    - `async validate_brief_integrity(session: AsyncSession, brief_data: dict, settings: Optional[dict]) -> tuple[bool, list[str], float]` - *Multi-layer validation of Stage 1 brief.*
-    - `async compute_per_symbol_safety(session: AsyncSession, brief_data: dict, symbols: list[str], ...) -> dict[str, dict]` - *Compute per-symbol safety assessment using per-symbol CDS.*
-    - `async check_magnitude_based_staleness(session: AsyncSession, symbol: str, brief_generated_at: datetime, ...) -> tuple[bool, str]` - *Check if brief is stale based on PRICE MOVEMENT MAGNITUDE,*
+    - `async get_sticky_currencies(session: Any, min_consecutive_cycles: int, cycle_gap_seconds: int, ...) -> dict[str, str]` - *Detect currencies whose non-neutral directional bias persisted across consecutive cycles.*
+    - `async validate_brief_integrity(session: Any, brief_data: dict[str, Any], settings: Optional[dict[str, Any]]) -> tuple[bool, list[str], float]` - *Multi-layer validation of Stage 1 brief. Returns `(is_safe, issues_list, contamination_risk_score)`.*
+    - `async compute_per_symbol_safety(session: Any, brief_data: dict[str, Any], symbols: list[str], ...) -> dict[str, dict[str, Any]]` - *Compute per-symbol safety assessment using batched temporal CDS (`F6-CRIT-30`: 4 queries total*
+    - `async check_magnitude_based_staleness(session: Any, symbol: str, brief_generated_at: datetime, ...) -> tuple[bool, str]` - *Check if brief is stale based on price movement magnitude since brief generation.*
 - **Top-Level Functions**:
-  - `func_abs(x)`
+  - `func_abs(x: Any) -> Any`
 
 #### `coherence_flag_tracker.py`
 - **Path**: [`src/monika/application/protocol/coherence_flag_tracker.py`](src/monika/application/protocol/coherence_flag_tracker.py)
 - **Top-Level Functions**:
-  - `async compute_coherence_override_impact(session: AsyncSession, days_back: int) -> dict`: Bandingkan win rate trade yang RASIONALE-nya mengandung
+  - `async compute_coherence_override_impact(session: Any, days_back: int) -> dict[str, Any]`: Compare win rate of trades whose rationale contains '[SYSTEM COHERENCE FLAG' vs aligned trades.
 
 #### `context_coherence.py` - *Context Coherence Module*
 - **Path**: [`src/monika/application/protocol/context_coherence.py`](src/monika/application/protocol/context_coherence.py)
 - **Top-Level Functions**:
   - `get_base_quote_tags(symbol: str) -> str`: Returns 'BASE,QUOTE' style tag string, canonical order.
-  - `async compute_brief_price_divergence(session: AsyncSession, symbol: str, brief_currency_bias: dict, ...) -> tuple[float, str]`: Compute Context Divergence Score (0.0 = coherent, 1.0 = highly divergent)
-  - `compute_bundle_coherence_issues(data: dict) -> list[str]`: Cross-validate multiple data sources within the Stage 2 bundle.
-  - `compute_cross_pair_contradictions(analyses_results: dict) -> list[dict]`: Detect contradictory USD directional signals across multiple pair analyses.
+  - `async compute_brief_price_divergence(session: Any, symbol: str, brief_currency_bias: dict[str, Any], ...) -> tuple[float, str]`: Compute Context Divergence Score (0.0 = coherent, 1.0 = highly divergent)
+  - `compute_bundle_coherence_issues(data: dict[str, Any]) -> list[str]`: Cross-validate multiple data sources within the Stage 2 bundle.
+  - `compute_cross_pair_contradictions(analyses_results: dict[str, Any]) -> list[dict[str, Any]]`: Detect contradictory USD directional signals across multiple pair analyses.
 
 #### `context_snapshot.py`
 - **Path**: [`src/monika/application/protocol/context_snapshot.py`](src/monika/application/protocol/context_snapshot.py)
 - **Top-Level Functions**:
-  - `async compute_context_snapshot_id(session: AsyncSession) -> tuple[str, dict]`: Compute deterministic snapshot ID dari current context state.
-  - `async detect_context_version_split(session: AsyncSession, cycle_start: datetime) -> Optional[str]`: Deteksi apakah dalam satu siklus ada agen yang menggunakan context version berbeda.
+  - `async compute_context_snapshot_id(session: Any) -> tuple[str, dict[str, Any]]`: Compute deterministic snapshot ID from current context state via ProtocolStorePort.
+  - `async detect_context_version_split(session: Any, cycle_start: datetime) -> Optional[str]`: Detect whether multiple context snapshot versions were used within a single cycle.
 
 #### `cross_agent_sync.py` - *Cross-Agent Synchronizer*
 - **Path**: [`src/monika/application/protocol/cross_agent_sync.py`](src/monika/application/protocol/cross_agent_sync.py)
@@ -10810,22 +11035,22 @@
 - **Path**: [`src/monika/application/protocol/enhanced_cds.py`](src/monika/application/protocol/enhanced_cds.py)
 - **Top-Level Functions**:
   - `get_signal_threshold(symbol: str) -> float`
-  - `async compute_spatial_cds(session: AsyncSession, symbol: str, brief_currency_bias: dict, ...) -> float`: Compute spatial CDS: divergence between Stage 1 macro beliefs
-  - `async compute_temporal_cds(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> float`: Compute temporal CDS: how synchronized are data sources in time?
-  - `async compute_task_cds(session: AsyncSession, symbol: str, current_decision: Optional[str]) -> float`: Compute task CDS: how consistent is the current analysis
-  - `async compute_composite_cds(session: AsyncSession, symbol: str, brief_data: dict, ...) -> tuple[float, dict]`: Compute full 3-dimensional composite CDS for a symbol.
-  - `get_cds_thresholds(settings: Optional[dict]) -> dict`: Get CDS thresholds from settings or defaults (synchronous fallback).
-  - `async get_cds_thresholds_async(session: AsyncSession, settings: Optional[dict]) -> dict`: Get CDS thresholds, prioritizing dynamic overrides from DB.
+  - `async compute_spatial_cds(session: Any, symbol: str, brief_currency_bias: dict[str, Any], ...) -> float`: Compute spatial CDS: divergence between Stage 1 macro beliefs and current price action.
+  - `async compute_temporal_cds(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> float`: Compute temporal CDS: how synchronized are data sources in time?
+  - `async compute_task_cds(session: Any, symbol: str, current_decision: Optional[str]) -> float`: Compute task CDS: how consistent is the current analysis with recent history?
+  - `async compute_composite_cds(session: Any, symbol: str, brief_data: dict[str, Any], ...) -> tuple[float, dict[str, Any]]`: Compute full 3-dimensional composite CDS for a symbol.
+  - `get_cds_thresholds(settings: Optional[dict[str, Any]]) -> dict[str, float]`: Get CDS thresholds from settings or defaults (synchronous fallback).
+  - `async get_cds_thresholds_async(session: Any, settings: Optional[dict[str, Any]]) -> dict[str, float]`: Get CDS thresholds, prioritizing dynamic overrides from DB via ProtocolStorePort.
 
 #### `ssvp_coordinator.py` - *SSVP Coordinator — Shared State Verification Protocol*
 - **Path**: [`src/monika/application/protocol/ssvp_coordinator.py`](src/monika/application/protocol/ssvp_coordinator.py)
 - **Classes**:
   - `class SSVPCoordinator`: Coordinates context synchronization between Stage 1 and Stage 2 agents.
-    - `__init__(settings: Optional[dict])`
-    - `async check_pre_stage2_sync(session: AsyncSession, settings: dict) -> tuple[bool, float, str]` - *Pre-Stage-2 SSVP check.*
-    - `async compute_per_symbol_contexts(session: AsyncSession, brief_data: dict, symbols: list[str]) -> dict[str, str]` - *Compute per-symbol SSVP context injection strings.*
-    - `async compute_post_stage2_sync(session: AsyncSession, pa_results: dict) -> tuple[dict, list[str]]` - *Post-Stage-2 cross-agent synchronization.*
-    - `build_reconciliation_context(symbol: Optional[str], cds: Optional[float], breakdown: Optional[dict]) -> str` - *Build reconciliation context string for a symbol.*
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `async check_pre_stage2_sync(session: Any, settings: dict[str, Any]) -> tuple[bool, float, str]` - *Pre-Stage-2 SSVP check. Fails closed (`CDS=1.0`) if brief is missing or invalid.*
+    - `async compute_per_symbol_contexts(session: Any, brief_data: dict[str, Any], symbols: list[str]) -> dict[str, str]` - *Compute per-symbol SSVP context injection strings.*
+    - `async compute_post_stage2_sync(session: Any, pa_results: dict[str, Any]) -> tuple[dict[str, Any], list[str]]` - *Post-Stage-2 cross-agent synchronization with selective lower-confidence suppression.*
+    - `build_reconciliation_context(symbol: Optional[str], cds: Optional[float], breakdown: Optional[dict[str, Any]]) -> str` - *Build reconciliation context string for a symbol.*
 
 ### Folder: `src/monika/application/scheduler` <a id="folder-srcmonikaapplicationscheduler"></a>
 
@@ -10837,6 +11062,9 @@
     - `async start()`
     - `stop()`
     - `async ensure_calendar_freshness(max_age_hours: float) -> bool` - *Verifies calendar freshness. If older than max_age_hours, proactively refreshes.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerMarketStorePort.
+  - `InvestingCalendarScraper() -> Any`: Construct an Investing calendar scraper via SchedulerIngestionPort.
 
 #### `adhoc_proxy.py` - *Ad-Hoc Cycle Context for standalone/on-demand LangGraph execution.*
 - **Path**: [`src/monika/application/scheduler/adhoc_proxy.py`](src/monika/application/scheduler/adhoc_proxy.py)
@@ -10866,6 +11094,8 @@
     - `async run_discovery_cycle(max_evaluations: int) -> List[CandidateAlphaProposal]` - *Runs one cycle of autonomous alpha exploration across untried hypotheses.*
     - `async start() -> None` - *Main autonomous scheduler loop.*
     - `stop() -> None`
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerResearchStorePort.
 
 #### `cron_nlp_parser.py` - *Natural Language Schedule Parser.*
 - **Path**: [`src/monika/application/scheduler/cron_nlp_parser.py`](src/monika/application/scheduler/cron_nlp_parser.py)
@@ -10897,15 +11127,19 @@
     - `async run_scheduled_reports_loop() -> None` - *Menjalankan laporan harian + kalibrasi pada jam lokal tetap setiap*
     - `schedule_cache_warm(session_id: str, prompt_tokens: int, warm_cost: float, ...) -> bool` - *Schedules economic background cache warming for an LLM prompt.*
     - `stop() -> None`
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
 
 #### `digest_slice_scheduler.py` - *Digest Slice Scheduler: Menjalankan snapshot berkala berita setiap 2 jam.*
 - **Path**: [`src/monika/application/scheduler/digest_slice_scheduler.py`](src/monika/application/scheduler/digest_slice_scheduler.py)
 - **Classes**:
   - `class DigestSliceScheduler`: Scheduler background untuk membuat NewsDigestSlice setiap 2 jam.
     - `__init__(settings: Optional[dict])`
-    - `async run_once(session, trigger: str) -> Optional[NewsDigestSlice]` - *Menjalankan satu kali pembuatan slice berita.*
+    - `async run_once(session: Any, trigger: str) -> Optional[Any]` - *Menjalankan satu kali pembuatan slice berita.*
     - `async start()` - *Memulai background loop.*
     - `stop()` - *Menghentikan scheduler.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerResearchStorePort.
 
 #### `edge_strategy_runner.py`
 - **Path**: [`src/monika/application/scheduler/edge_strategy_runner.py`](src/monika/application/scheduler/edge_strategy_runner.py)
@@ -10917,6 +11151,8 @@
     - `hot_reload_strategy(strategy_id: str, parameters: dict, symbol: Optional[str]) -> None` - *Dynamically hot-reloads strategy parameters without restarting the runner.*
     - `async reload_strategies_from_db(session) -> dict[str, dict]` - *Loads all dynamic strategy parameter configurations and candidate alphas from DB.*
     - `async run_once()`
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerRiskStorePort.
 
 #### `flash_crash_detector.py` - *Flash Crash Circuit Breaker (Async).*
 - **Path**: [`src/monika/application/scheduler/flash_crash_detector.py`](src/monika/application/scheduler/flash_crash_detector.py)
@@ -10925,13 +11161,15 @@
     - `__init__(settings: dict, execution_service: Any, notifier: Any, ...)`
     - `set_breakeven_callback(callback: Any, mt5_client: Any) -> None` - *Bind a late-initialized breakeven SL/TP modifier callback without constructor cycles.*
     - `get_symbol_thresholds(symbol: str) -> tuple[float, float]` - *Mengembalikan (atr_multiplier, min_pct_move) untuk simbol tertentu.*
-    - `async get_latest_atr(session: AsyncSession, symbol: str) -> Optional[float]` - *Fetch latest H1 ATR_14 value for symbol from TechnicalIndicator table.*
-    - `async load_persisted_blocks(session: AsyncSession) -> None` - *Memuat status karantina aktif dari database SystemConfig saat inisialisasi/restart.*
+    - `async get_latest_atr(session: Any, symbol: str) -> Optional[float]` - *Fetch latest H1 ATR_14 value for symbol from TechnicalIndicator table.*
+    - `async load_persisted_blocks(session: Any) -> None` - *Memuat status karantina aktif dari database SystemConfig saat inisialisasi/restart.*
     - `async ensure_blocks_loaded(session_factory: Any) -> None` - *Eagerly load persisted flash crash blocks if not yet loaded into memory.*
     - `is_symbol_blocked(symbol: str) -> bool` - *Mengecek apakah simbol sedang dalam status karantina flash crash.*
     - `record_tick(symbol: str, price: float, atr_h1: Optional[float], ...) -> bool` - *Record a tick in the 30-second sliding ring buffer (PRD FR-4.3).*
-    - `async check(session: AsyncSession) -> list[dict]` - *Memeriksa semua simbol universe terhadap kondisi flash crash menggunakan Dual-Threshold Confluence.*
+    - `async check(session: Any) -> list[dict]` - *Memeriksa semua simbol universe terhadap kondisi flash crash menggunakan Dual-Threshold Confluence.*
     - `async on_tick(event: Any) -> None` - *EventBus subscriber handler for TickPriceEvent.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerRiskStorePort.
 
 #### `graph_cycle_scheduler.py`
 - **Path**: [`src/monika/application/scheduler/graph_cycle_scheduler.py`](src/monika/application/scheduler/graph_cycle_scheduler.py)
@@ -10947,6 +11185,8 @@
     - `async run_memory_lifecycle_gc() -> dict` - *Executes daily Ebbinghaus-decay memory garbage collection pass on PostgreSQL records.*
     - `async run_weekend_harness_recursion() -> dict` - *Executes autonomous Harness^2 recursion cycle across active asset universe*
     - `async run_prompt_evolution_cycle(force: bool) -> Optional[dict]` - *Evaluates closed trade trajectories and executes GEPA evolutionary prompt optimization*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`
 
 #### `macro_data_scheduler.py` - *Macro Data Scheduler: Worker independen untuk ingestion data makro & sentimen berkala.*
 - **Path**: [`src/monika/application/scheduler/macro_data_scheduler.py`](src/monika/application/scheduler/macro_data_scheduler.py)
@@ -10956,16 +11196,20 @@
     - `async refresh_macro_data() -> Dict[str, Any]` - *Menjalankan ingestion untuk 11 sumber data makro dan sentimen secara aman.*
     - `async start() -> None` - *Loop eksekusi periodik MacroDataScheduler.*
     - `stop() -> None` - *Menghentikan worker.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerMarketStorePort.
 
 #### `market_data_scheduler.py` - *Market Data Scheduler: Penjadwal sinkronisasi berkala data pasar (OHLCV & Indikator).*
 - **Path**: [`src/monika/application/scheduler/market_data_scheduler.py`](src/monika/application/scheduler/market_data_scheduler.py)
 - **Classes**:
   - `class MarketDataScheduler`: Background worker untuk sinkronisasi data pasar MT5 berkala.
     - `__init__(settings: dict, mt5_client: Optional[Any], event_bus: Optional[Any])`
-    - `async sync_now(session: Optional[AsyncSession]) -> dict` - *Menjalankan sinkronisasi data pasar instan untuk semua simbol dan timeframe aktif.*
-    - `async ensure_deep_history(session: Optional[AsyncSession]) -> dict` - *Cold-start auto-bootstrap: ensures sufficient historical data for pattern similarity screening.*
+    - `async sync_now(session: Optional[Any]) -> dict` - *Menjalankan sinkronisasi data pasar instan untuk semua simbol dan timeframe aktif.*
+    - `async ensure_deep_history(session: Optional[Any]) -> dict` - *Cold-start auto-bootstrap: ensures sufficient historical data for pattern similarity screening.*
     - `async start() -> None` - *Loop latar belakang untuk sinkronisasi berkala data pasar.*
     - `stop() -> None` - *Menghentikan background scheduler.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerMarketStorePort.
 
 #### `news_watcher.py` - *News Watcher: Filter breaking news berbasis kata kunci (minim biaya API).*
 - **Path**: [`src/monika/application/scheduler/news_watcher.py`](src/monika/application/scheduler/news_watcher.py)
@@ -10976,6 +11220,8 @@
     - `async start() -> None` - *Memulai loop pemantauan (continuous).*
     - `stop() -> None`
     - `async evaluate_realtime_news_shock(news_item: Any, open_positions: Optional[list]) -> dict` - *Instant sub-100ms news impact & position threat assessment via TypeSafe Jev System One.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerMarketStorePort.
 
 #### `order_reconciler.py` - *Active Order & Position Reconciliation Worker.*
 - **Path**: [`src/monika/application/scheduler/order_reconciler.py`](src/monika/application/scheduler/order_reconciler.py)
@@ -10986,11 +11232,14 @@
     - `is_running() -> bool` - *Indicates if reconciler worker is actively running.*
     - `async get_terminal_orders() -> Optional[List[dict]]` - *Fetch active pending orders from broker adapter or MT5 client. Returns None if connection fails.*
     - `async get_terminal_positions() -> Optional[List[dict]]` - *Fetch open positions from broker adapter or MT5 client. Returns None if connection fails.*
-    - `async reconcile_orders(session: AsyncSession, terminal_orders: List[dict], terminal_positions: List[dict]) -> dict` - *Reconcile in-flight orders in local DB against terminal state.*
-    - `async reconcile_positions(session: AsyncSession, terminal_positions: List[dict]) -> dict` - *Reconcile open positions in DB against active terminal positions.*
-    - `async reconcile_once(session: Optional[AsyncSession]) -> dict` - *Execute one full reconciliation cycle across orders and positions.*
+    - `async reconcile_orders(session: Any, terminal_orders: List[dict], terminal_positions: List[dict]) -> dict` - *Reconcile in-flight orders in local DB against terminal state.*
+    - `async reconcile_positions(session: Any, terminal_positions: List[dict]) -> dict` - *Reconcile open positions in DB against active terminal positions.*
+    - `async reconcile_once(session: Optional[Any]) -> dict` - *Execute one full reconciliation cycle across orders and positions.*
     - `async start() -> None` - *Run the continuous reconciliation background loop.*
     - `stop() -> None` - *Signal the reconciliation background loop to terminate gracefully.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTradeStorePort.
+  - `transactional_advisory_lock(session: Any, key: str) -> AsyncContextManager[bool]`: Acquire a transactional advisory lock via SchedulerTradeStorePort.
 
 #### `playbook_curator.py`
 - **Path**: [`src/monika/application/scheduler/playbook_curator.py`](src/monika/application/scheduler/playbook_curator.py)
@@ -11003,6 +11252,8 @@
     - `async run_domain_harness_recursion_async(domain: str, scenario_data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]` - *Execute async Task-Level and Harnessing-Level recursion with PostgreSQL persistence.*
     - `async start(interval_hours: int)` - *Starts background daemon loop.*
     - `stop()` - *Stops background daemon.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerResearchStorePort.
 
 #### `position_exit_reviewer.py`
 - **Path**: [`src/monika/application/scheduler/position_exit_reviewer.py`](src/monika/application/scheduler/position_exit_reviewer.py)
@@ -11012,6 +11263,8 @@
     - `async review_open_positions() -> list[dict]`
     - `async start()`
     - `stop()`
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerRiskStorePort.
 
 #### `position_guardian.py` - *Position Guardian: Proteksi posisi terbuka saat rilis berita penting.*
 - **Path**: [`src/monika/application/scheduler/position_guardian.py`](src/monika/application/scheduler/position_guardian.py)
@@ -11022,6 +11275,8 @@
     - `async check_friday_close_protection() -> dict` - *Executed between 20:00-21:30 UTC every Friday.*
     - `async on_tick(event: Any) -> None` - *EventBus subscriber handler for TickPriceEvent.*
     - `async evaluate_position_threat_with_jev(position: Any, current_price: Optional[float]) -> dict` - *Sub-100ms real-time position threat assessment via TypeSafe Jev System One.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTradeStorePort.
 
 #### `position_state_cache.py` - *Package: monika.application.scheduler*
 - **Path**: [`src/monika/application/scheduler/position_state_cache.py`](src/monika/application/scheduler/position_state_cache.py)
@@ -11079,6 +11334,12 @@
     - `reset() -> None` - *Reset runner state and reinitialize thread pool executor for subsequent cycles.*
     - `async refresh_calendar() -> dict` - *Public alias to refresh economic calendar data.*
     - `stop() -> None` - *Shutdown thread pool executor and forcibly close all active scrapers.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerMarketStorePort.
+  - `async batch_save_calendar(session: Any, events: Any) -> int`
+  - `async batch_save_news(session: Any, items: Any) -> int`
+  - `async batch_save_fedwatch(session: Any, meetings: Any) -> int`
+  - `async batch_save_tweets(session: Any, tweets: Any) -> int`
 
 #### `strategy_synthesis_scheduler.py` - *Autonomous LLM Strategy Code Synthesis Scheduler.*
 - **Path**: [`src/monika/application/scheduler/strategy_synthesis_scheduler.py`](src/monika/application/scheduler/strategy_synthesis_scheduler.py)
@@ -11105,6 +11366,8 @@
     - `async run_synthesis_cycle() -> List[SynthesizedStrategyCandidate]` - *Runs one synthesis cycle across target symbols.*
     - `async start() -> None` - *Main autonomous scheduler loop.*
     - `stop() -> None`
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerResearchStorePort.
 
 #### `synthesis_validator.py` - *AST Code Safety Validator, Security Scanner, and Delimiter/Indent Repair Engine.*
 - **Path**: [`src/monika/application/scheduler/synthesis_validator.py`](src/monika/application/scheduler/synthesis_validator.py)
@@ -11127,6 +11390,8 @@
     - `async start() -> None` - *Looping pemantauan trailing stop (continuous).*
     - `stop() -> None`
     - `async on_tick(event: Any) -> None` - *EventBus subscriber handler for TickPriceEvent.*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTradeStorePort.
 
 #### `trigger_checker.py` - *Trigger Checker: Pemantauan presisi tinggi (interval pendek).*
 - **Path**: [`src/monika/application/scheduler/trigger_checker.py`](src/monika/application/scheduler/trigger_checker.py)
@@ -11140,7 +11405,10 @@
     - `async check_invalidation_conditions() -> list[dict]`
     - `async start() -> None` - *Looping trigger check (continuous).*
     - `stop() -> None`
-    - `async validate_trigger_with_jev(trigger: TradeTrigger, current_price: Optional[float], symbol: Optional[str], ...) -> dict` - *Evaluates whether a pending trade trigger remains valid given market price and macro context*
+    - `async validate_trigger_with_jev(trigger: Any, current_price: Optional[float], symbol: Optional[str], ...) -> dict` - *Evaluates whether a pending trade trigger remains valid given market price and macro context*
+- **Top-Level Functions**:
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTriggerStorePort.
+  - `async safe_commit(session: Any, label: str) -> None`: Commit transaction safely via SchedulerTriggerStorePort.
 
 #### `unified_cron_engine.py` - *Unified Cron Engine & Autonomous Task Orchestrator for Monika.*
 - **Path**: [`src/monika/application/scheduler/unified_cron_engine.py`](src/monika/application/scheduler/unified_cron_engine.py)
@@ -11935,9 +12203,11 @@
     - `create_simulated_broker() -> BrokerPort`
     - `create_named_broker(name: str) -> BrokerPort`
     - `create_terminal_client(settings: Mapping[str, object]) -> object`
+    - `create_heartbeat_manager(common_path: str) -> object`
     - `create_live_broker(client: object) -> BrokerPort`
     - `create_rate_throttler(settings: Mapping[str, object]) -> OrderRateThrottlerPort`
     - `is_live_terminal_broker(adapter: object) -> bool`
+    - `async fetch_terminal_deal_history(client: object, broker_ticket: int) -> list[object]`
     - `clock() -> BrokerClockPort`
     - `health() -> BrokerHealthPort`
     - `idempotency() -> OrderIdempotencyPort`
@@ -11953,6 +12223,11 @@
     - `async get_credit_balance_report() -> CreditBalanceReport`
     - `async condense_tool_observation(tool_name: str, raw_output: str) -> CondensedObservation`
     - `get_context_usage() -> ContextUsageSnapshot`
+    - `reset_context_tracker() -> None`
+    - `create_cache_warmer(settings: Mapping[str, object]) -> object`
+    - `create_graph_checkpoint_saver(db_path: str) -> object`
+    - `async get_gemini_rate_usage() -> dict[str, dict[str, object]]`
+    - `async run_timesfm_universe_forecasts() -> None`
 
 #### `market_data_feed_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #3 (MarketDataFeedPort).*
 - **Path**: [`src/monika/infrastructure/adapters/market_data_feed_adapter.py`](src/monika/infrastructure/adapters/market_data_feed_adapter.py)
@@ -11987,6 +12262,7 @@
     - `__init__(notifier: Optional[AgentNotifier]) -> None`
     - `notifier() -> NotifierPort`
     - `async send_info(message: str) -> NotificationDeliveryResult`
+    - `async send_markdown(message: str) -> NotificationDeliveryResult`
     - `async send_warning(message: str) -> NotificationDeliveryResult`
     - `async send_critical(message: str) -> NotificationDeliveryResult`
     - `async send_proposal(message: str) -> NotificationDeliveryResult`
@@ -12037,6 +12313,17 @@
     - `verify_audit_chain() -> AuditChainIntegrity`
     - `is_neural_forecast_sidecar_healthy() -> bool`
     - `async compute_neural_forecast(symbol: str, timeframe: str, values: Sequence[float]) -> NeuralForecastSummary`
+
+#### `scheduler_ingestion_adapter.py` - *Concrete Infrastructure Adapter for SchedulerIngestionPort (PR R3.3 Wave B3 — Cluster S1).*
+- **Path**: [`src/monika/infrastructure/adapters/scheduler_ingestion_adapter.py`](src/monika/infrastructure/adapters/scheduler_ingestion_adapter.py)
+- **Classes**:
+  - `class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort)`: Concrete factory adapter wrapping macro fetchers, calendar/news/RSS scrapers, and process cleanup.
+    - `create_macro_fetcher(source_name: str, tx: object) -> object`
+    - `create_calendar_scraper(source: str) -> object`
+    - `fetch_forexfactory_direct() -> list[object]`
+    - `create_news_scraper(source: str) -> object`
+    - `list_rss_scraper_factories(enabled_sources: Mapping[str, object]) -> list[tuple[str, object]]`
+    - `kill_scraper_process_tree(pid: int) -> None`
 
 ### Folder: `src/monika/infrastructure/auth` <a id="folder-srcmonikainfrastructureauth"></a>
 
@@ -13939,6 +14226,18 @@
     - `async update_reflection_outcome_db(reflection_id: int, outcome_data: Dict[str, Any]) -> bool`
     - `async get_activity_logs_by_category(category: str, limit: int) -> List[Dict[str, Any]]`
 
+#### `orchestrator_repository.py` - *SQLAlchemy Concrete Repository for OrchestratorStorePort (PR R3.3 Wave B2 / F6-HIGH-06).*
+- **Path**: [`src/monika/infrastructure/database/repositories/orchestrator_repository.py`](src/monika/infrastructure/database/repositories/orchestrator_repository.py)
+- **Classes**:
+  - `class SqlAlchemyOrchestratorRepository(OrchestratorStorePort)`: Concrete SQLAlchemy + runtime adapter backing TradingAgent orchestrator operations.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async list_open_positions_and_emit_shutdown_event() -> list[ShutdownPositionSnapshot]`
+    - `async get_latest_cycle_and_brief_timestamps() -> RecoveryCycleBriefTimestamps`
+    - `async get_latest_news_digest_timestamp() -> Optional[datetime]`
+    - `run_startup_repair_ledger() -> dict[str, object]`
+    - `async disable_batched_telemetry() -> None`
+    - `async close_http_client_pools() -> None`
+
 #### `paper_tracker_repository.py` - *SQLAlchemy implementation of PaperTrackerStorePort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/paper_tracker_repository.py`](src/monika/infrastructure/database/repositories/paper_tracker_repository.py)
 - **Classes**:
@@ -14011,10 +14310,185 @@
     - `async get_recent_executed_analysis_ids(limit: int) -> Sequence[int]` - *Fetch recent executed asset analysis IDs from positions.*
     - `async get_recent_order_executed_analysis_ids(limit: int) -> Sequence[int]` - *Fetch recent executed asset analysis IDs from orders.*
 
+#### `protocol_repository.py` - *SQLAlchemy implementation of `ProtocolStorePort` with batched GROUP BY queries (`F6-CRIT-30`).*
+- **Path**: [`src/monika/infrastructure/database/repositories/protocol_repository.py`](src/monika/infrastructure/database/repositories/protocol_repository.py)
+- **Classes**:
+  - `class SqlAlchemyProtocolRepository`: SQLAlchemy adapter backing `ProtocolStorePort`.
+    - `async list_recent_h4_bars(symbol: str) -> list[ProtocolBarSample]`
+    - `async list_h4_bars_around_time(symbol: str) -> list[ProtocolBarSample]`
+    - `async get_latest_h4_bar(symbol: str) -> Optional[ProtocolBarSample]`
+    - `async get_batched_temporal_timestamps(symbols: Sequence[str]) -> BatchedTemporalTimestamps`
+    - `async list_recent_analysis_decisions(symbol: str) -> list[ProtocolAnalysisDecision]`
+    - `async list_recent_briefs_since() -> list[ProtocolBriefRecord]`
+    - `async get_latest_brief() -> Optional[ProtocolBriefRecord]`
+    - `async list_recent_dxy_closes() -> list[float]`
+    - `async get_latest_vix_sample() -> Optional[tuple[float, Optional[object]]]`
+    - `async list_analysis_snapshot_ids_since() -> list[str]`
+    - `async get_system_config_value(key: str) -> Optional[str]`
+    - `async list_coherence_override_trades() -> list[tuple[Optional[float], str]]`
+
 #### `risk_repository.py` - *SQLAlchemy Risk Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/risk_repository.py`](src/monika/infrastructure/database/repositories/risk_repository.py)
 - **Classes**:
   - `class SqlAlchemyRiskRepository(_RiskExposureMixin, _RiskStateMixin, _RiskMarketContextMixin, _RiskRepositoryBase, RiskRepositoryPort)`: Concrete SQLAlchemy repository fulfilling RiskRepositoryPort.
+
+#### `scheduler_cycle_repository.py` - *SQLAlchemy implementation of SchedulerCycleStorePort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/scheduler_cycle_repository.py`](src/monika/infrastructure/database/repositories/scheduler_cycle_repository.py)
+- **Classes**:
+  - `class SqlAlchemySchedulerCycleRepository(SchedulerCycleStorePort)`: Concrete SQLAlchemy store backing CycleScheduler & GraphCycleScheduler.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async commit_tx() -> None`
+    - `add_activity_log() -> None`
+    - `async is_budget_paused() -> bool`
+    - `async get_rolling_7day_cost() -> dict[str, object]`
+    - `async log_cycle_cost() -> float`
+    - `async emit_trading_event() -> None`
+    - `async get_system_config_row() -> Optional[object]`
+    - `async get_system_config_value() -> Optional[str]`
+    - `async upsert_system_config() -> None`
+    - `async list_system_configs_by_prefix() -> list[object]`
+    - `async list_system_config_keys_like() -> list[str]`
+    - `async list_closed_paper_trades() -> list[object]`
+    - `async get_latest_vix() -> Optional[object]`
+    - `async get_latest_indicator() -> Optional[object]`
+    - `async list_open_positions() -> list[object]`
+    - `async list_trade_outcomes_since() -> list[object]`
+    - `async list_high_impact_events() -> list[object]`
+    - `async list_cycle_performances() -> list[object]`
+    - `add_cycle_performance() -> None`
+    - `async list_recent_actionable_analyses() -> list[object]`
+    - `async has_recent_actionable_analysis() -> bool`
+    - `async count_price_bars_since() -> int`
+    - `async list_pending_ground_truth_analyses() -> list[object]`
+    - `async list_price_bars_in_window() -> list[object]`
+    - `async list_closed_papers_with_missing_ground_truth() -> list[tuple[object, object]]`
+    - `async get_latest_fundamental_brief() -> Optional[object]`
+    - `async create_database_backup() -> dict[str, object]`
+    - `async cleanup_old_records() -> None`
+    - `async run_post_cleanup_maintenance() -> None`
+    - `async list_active_user_intel_for_cleanup() -> tuple[list[object], list[object]]`
+
+#### `scheduler_market_repository.py` - *SQLAlchemy Concrete Repository for SchedulerMarketStorePort (PR R3.3 Wave B3 — Cluster S1).*
+- **Path**: [`src/monika/infrastructure/database/repositories/scheduler_market_repository.py`](src/monika/infrastructure/database/repositories/scheduler_market_repository.py)
+- **Classes**:
+  - `class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort)`: Concrete SQLAlchemy store for market sync, calendar, post-release, news, and scrapers.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async commit_tx(tx: object) -> None`
+    - `async safe_expunge_tx(tx: object) -> None`
+    - `async batch_save_calendar(tx: object, events: Sequence[object]) -> int`
+    - `async batch_save_news(tx: object, items: Sequence[object]) -> int`
+    - `async batch_save_fedwatch(tx: object, meetings: Sequence[object]) -> int`
+    - `async batch_save_tweets(tx: object, tweets: Sequence[object]) -> int`
+    - `async list_pending_high_impact_calendar() -> list[CalendarEventSnapshot]`
+    - `async list_high_impact_calendar_at() -> list[CalendarEventSnapshot]`
+    - `async list_released_high_impact_calendar() -> list[CalendarEventSnapshot]`
+    - `async update_calendar_actuals() -> list[dict[str, object]]`
+    - `async get_latest_calendar_fetched_at() -> Optional[datetime]`
+    - `async has_high_impact_calendar_near() -> bool`
+    - `async record_pseudo_news_item() -> None`
+    - `async fetch_recent_closes_for_regime() -> list[tuple[str, datetime, float]]`
+    - `async count_ohlcv_bars() -> int`
+    - `async count_vix_rows() -> int`
+    - `async count_dxy_rows() -> int`
+    - `async fetch_new_news_since() -> list[object]`
+    - `async fetch_news_by_ids_or_urls() -> list[object]`
+    - `async is_ai_budget_paused() -> bool`
+    - `async evaluate_ai_budget() -> dict[str, object]`
+    - `async emit_trading_event() -> None`
+    - `async count_open_positions() -> int`
+    - `async list_open_position_symbols() -> list[str]`
+    - `async list_open_positions_for_symbols() -> list[NewsOpenPositionSnapshot]`
+    - `async count_trade_outcomes_between() -> int`
+    - `async log_activity() -> None`
+
+#### `scheduler_research_repository.py` - *SQLAlchemy + SQLite WAL Concrete Repository for SchedulerResearchStorePort*
+- **Path**: [`src/monika/infrastructure/database/repositories/scheduler_research_repository.py`](src/monika/infrastructure/database/repositories/scheduler_research_repository.py)
+- **Classes**:
+  - `class SqlAlchemySchedulerResearchRepository(SchedulerResearchStorePort)`: Concrete persistence adapter for digest, playbook, alpha discovery, synthesis, and cron schedulers.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async commit_tx(tx: object) -> None`
+    - `async count_recent_digest_slices() -> int`
+    - `async has_recent_digest_slice() -> bool`
+    - `async fetch_closed_paper_trade_pnls() -> list[float]`
+    - `async fetch_profitable_reflection_lessons() -> list[str]`
+    - `async get_system_config_value() -> Optional[str]`
+    - `async upsert_system_config() -> None`
+    - `async add_activity_log() -> None`
+    - `get_sandbox_query_symbols() -> dict[str, object]`
+    - `build_canary_candles(symbol: str) -> list[object]`
+    - `enqueue_cron_delivery() -> None`
+    - `drain_pending_cron_deliveries() -> list[CronDeliveryRecord]`
+
+#### `scheduler_risk_repository.py` - *SQLAlchemy Concrete Repository for SchedulerRiskStorePort*
+- **Path**: [`src/monika/infrastructure/database/repositories/scheduler_risk_repository.py`](src/monika/infrastructure/database/repositories/scheduler_risk_repository.py)
+- **Classes**:
+  - `class SqlAlchemySchedulerRiskRepository(SchedulerRiskStorePort)`: Concrete SQLAlchemy store for position state cache, exit review, flash crash, and edge runner.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `is_tx_factory_initialized() -> bool`
+    - `async fetch_position_cache_snapshot() -> PositionCacheRefreshSnapshot`
+    - `async get_system_config_value() -> Optional[str]`
+    - `async upsert_system_config() -> None`
+    - `async list_system_configs_by_prefix() -> list[tuple[str, Optional[str]]]`
+    - `async delete_system_configs_by_keys() -> int`
+    - `async list_open_positions() -> list[object]`
+    - `async list_open_position_symbols() -> list[str]`
+    - `async get_latest_price_bar() -> Optional[tuple[float, Optional[datetime]]]`
+    - `async get_latest_atr_h1() -> Optional[float]`
+    - `async list_recent_candles_since() -> list[FlashCrashCandlePoint]`
+    - `async record_flash_crash_audit() -> None`
+    - `async list_recent_closed_positions() -> list[tuple[str, float]]`
+    - `async get_recent_strategy_analysis_time() -> Optional[datetime]`
+    - `async list_active_symbol_slots() -> ActiveSymbolSlotsResult`
+    - `async get_latest_vix_close() -> Optional[float]`
+    - `async get_latest_llm_analysis_payload() -> Optional[dict[str, object]]`
+    - `build_edge_asset_analysis() -> object`
+    - `build_trade_trigger() -> object`
+
+#### `scheduler_trade_repository.py` - *SQLAlchemy Concrete Repository for SchedulerTradeStorePort*
+- **Path**: [`src/monika/infrastructure/database/repositories/scheduler_trade_repository.py`](src/monika/infrastructure/database/repositories/scheduler_trade_repository.py)
+- **Classes**:
+  - `class SqlAlchemySchedulerTradeRepository(SchedulerTradeStorePort)`: Concrete SQLAlchemy store for order reconciliation, position guardian, and trailing stop manager.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `advisory_lock_on_tx(tx: object, key: str) -> AsyncContextManager[bool]`
+    - `async list_inflight_live_orders() -> list[object]`
+    - `async find_position_by_order_or_tickets() -> Optional[object]`
+    - `async find_position_by_ticket() -> Optional[object]`
+    - `async create_position_record() -> object`
+    - `async get_latest_trade_plan_with_legs() -> Optional[object]`
+    - `async has_trade_outcome_for_position() -> bool`
+    - `async get_asset_analysis_by_id() -> Optional[object]`
+    - `async add_trade_outcome() -> None`
+    - `async list_positions_by_status() -> list[TrackedPositionView]`
+    - `async list_kill_switch_values() -> list[str]`
+    - `async list_upcoming_calendar_events() -> list[object]`
+    - `async log_activity() -> None`
+    - `async emit_trading_event() -> None`
+    - `async get_latest_atr_indicator() -> Optional[float]`
+    - `async get_latest_close_price() -> Optional[float]`
+    - `async list_recent_ohlcv_bars() -> list[object]`
+    - `async get_open_paper_trade_by_analysis() -> Optional[object]`
+    - `async get_initial_stop_for_analysis() -> Optional[float]`
+    - `async get_timesfm_volatility_forecast() -> Optional[dict[str, object]]`
+
+#### `scheduler_trigger_repository.py` - *SQLAlchemy Concrete Repository for SchedulerTriggerStorePort*
+- **Path**: [`src/monika/infrastructure/database/repositories/scheduler_trigger_repository.py`](src/monika/infrastructure/database/repositories/scheduler_trigger_repository.py)
+- **Classes**:
+  - `class SqlAlchemySchedulerTriggerRepository(SchedulerTriggerStorePort)`: Concrete SQLAlchemy store for TriggerChecker.
+    - `open_tx() -> AsyncContextManager[object]`
+    - `async commit_tx(tx: object) -> None`
+    - `async update_trigger_status() -> None`
+    - `async expire_stale_triggers() -> int`
+    - `async list_pending_triggers_with_analysis() -> list[object]`
+    - `async get_asset_analysis_by_id() -> Optional[object]`
+    - `async get_latest_price_bar() -> Optional[object]`
+    - `async get_latest_indicator_row() -> Optional[object]`
+    - `async list_open_positions() -> list[object]`
+    - `async list_paper_trades_for_analysis() -> list[object]`
+    - `async get_latest_actionable_analysis_before() -> Optional[object]`
+    - `async get_system_config_value() -> Optional[str]`
+    - `async upsert_system_config() -> None`
+    - `async log_activity() -> None`
+    - `async emit_trading_event() -> None`
 
 #### `service_benchmark_store_repository.py` - *Concrete SQLAlchemy implementation of `ServiceBenchmarkStorePort` (PR R3.2 Wave A).*
 - **Path**: [`src/monika/infrastructure/database/repositories/service_benchmark_store_repository.py`](src/monika/infrastructure/database/repositories/service_benchmark_store_repository.py)

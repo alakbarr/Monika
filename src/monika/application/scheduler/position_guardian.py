@@ -14,16 +14,26 @@ Opsi perlindungan (diatur di settings.yaml):
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, AsyncContextManager, Optional
 
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import ActivityLog, EconomicCalendar, Position
+from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+from monika.domain.ports.notification_port import NotificationPort
+from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
 
 logger = logging.getLogger("TradingAgent.PositionGuardian")
+
+
+def _trade_store() -> SchedulerTradeStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_trade_store", SchedulerTradeStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerTradeStorePort."""
+    return _trade_store().open_tx(read_only=read_only)
+
 
 # Centralized currency mapping imported on-demand from monika.domain.market.currency_utils
 
@@ -67,15 +77,12 @@ class PositionGuardian:
             (kill_active, disk_kill_active)
         """
         from monika.core.paths import get_data_dir
-        from monika.infrastructure.database.models import SystemConfig
 
         disk_flag = get_data_dir() / "kill_switch.flag"
         disk_kill_active = disk_flag.exists()
 
-        cfg_kill = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == "kill_switch"))
-        ).scalar_one_or_none()
-        db_kill_active = bool(cfg_kill and str(cfg_kill.value).lower() in ("true", "1", "yes"))
+        vals = await _trade_store().list_kill_switch_values(tx=session)
+        db_kill_active = any(str(v).lower() in ("true", "1", "yes") for v in vals)
 
         return (disk_kill_active or db_kill_active), disk_kill_active
 
@@ -116,10 +123,10 @@ class PositionGuardian:
                 self._kill_switch_triggered = False
 
             # Get open and orphan_pending_close positions
-            all_active_positions = (
-                (await session.execute(select(Position).where(Position.status.in_(["open", "orphan_pending_close"]))))
-                .scalars()
-                .all()
+            store = _trade_store()
+            all_active_positions: list[Any] = await store.list_positions_by_status(
+                statuses=["open", "orphan_pending_close"],
+                tx=session,
             )
 
             from monika.domain.market.instrument_identity import canonical_tick_symbol
@@ -182,17 +189,11 @@ class PositionGuardian:
                     await self._close_paired_orphan(session, orphan)
 
             # Get upcoming high-impact events
-            upcoming_events = (
-                (
-                    await session.execute(
-                        select(EconomicCalendar)
-                        .where(EconomicCalendar.impact.in_(self.impact_levels))
-                        .where(EconomicCalendar.event_time >= now - timedelta(minutes=5))
-                        .where(EconomicCalendar.event_time <= warning_window)
-                    )
-                )
-                .scalars()
-                .all()
+            upcoming_events: list[Any] = await store.list_upcoming_calendar_events(
+                impacts=self.impact_levels,
+                window_start=now - timedelta(minutes=5),
+                window_end=warning_window,
+                tx=session,
             )
 
             actions_taken = []
@@ -316,7 +317,7 @@ class PositionGuardian:
                 ],
             }
 
-    async def _close_paired_orphan(self, session: AsyncSession, orphan: Position):
+    async def _close_paired_orphan(self, session: Any, orphan: Any):
         """Close the remaining leg of a stat-arb pair."""
         try:
             if self.execution_service and orphan.mt5_ticket:
@@ -328,9 +329,9 @@ class PositionGuardian:
 
     async def _handle_tranche_scale_out(
         self,
-        session: AsyncSession,
+        session: Any,
         group_id: str,
-        open_legs: list[Position],
+        open_legs: list[Any],
     ) -> None:
         """
         Manages scale-out lifecycle for multi-leg tranche orders:
@@ -347,14 +348,11 @@ class PositionGuardian:
             return
 
         # Check if the other tranche leg is already closed
-        closed_legs = (
-            (
-                await session.execute(
-                    select(Position).where(Position.pair_group_id == group_id).where(Position.status == "closed")
-                )
-            )
-            .scalars()
-            .all()
+        store = _trade_store()
+        closed_legs = await store.list_positions_by_status(
+            statuses=["closed"],
+            pair_group_id=group_id,
+            tx=session,
         )
 
         if not closed_legs:
@@ -398,22 +396,21 @@ class PositionGuardian:
                     )
                     if res and res.get("success"):
                         runner_leg.sl = be_price
-                        session.add(
-                            ActivityLog(
-                                category="risk",
-                                description=(
-                                    f"PositionGuardian tranche scale-out: Leg 1 closed. "
-                                    f"Leg 2 {runner_leg.symbol} (ticket={runner_leg.mt5_ticket}) SL moved to BE {be_price}."
-                                ),
-                                actor="position_guardian",
-                            )
+                        await store.log_activity(
+                            category="risk",
+                            description=(
+                                f"PositionGuardian tranche scale-out: Leg 1 closed. "
+                                f"Leg 2 {runner_leg.symbol} (ticket={runner_leg.mt5_ticket}) SL moved to BE {be_price}."
+                            ),
+                            actor="position_guardian",
+                            tx=session,
+                            commit=True,
                         )
-                        await session.commit()
 
                         try:
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                            from monika.application.bootstrap import resolve_port
 
-                            await AgentNotifier().send_info(
+                            await resolve_port("notification_port", NotificationPort).send_info(
                                 f"[TARGET] <b>Tranche Scale-Out: Leg 1 Closed</b>\n"
                                 f"Symbol: <b>{runner_leg.symbol}</b> | Ticket: <code>{runner_leg.mt5_ticket}</code>\n"
                                 f"SL moved to Breakeven: <code>{be_price}</code>\n"
@@ -426,9 +423,9 @@ class PositionGuardian:
 
     async def _protect_position(
         self,
-        session: AsyncSession,
-        position: Position,
-        event: EconomicCalendar,
+        session: Any,
+        position: Any,
+        event: Any,
         minutes_to_event: float,
     ) -> dict:
         """Mengeksekusi tindakan proteksi pada posisi terkait."""
@@ -489,28 +486,26 @@ class PositionGuardian:
             action_type = "alerted"
 
         try:
-            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+            from monika.application.bootstrap import resolve_port
 
-            await AgentNotifier().send_warning(msg)
+            await resolve_port("notification_port", NotificationPort).send_warning(msg)
         except Exception as e:
             logger.warning(f"Position guardian alert failed: {e}")
 
         # Log to activity_log
-        session.add(
-            ActivityLog(
-                category="risk",
-                description=(
-                    f"PositionGuardian: {action_type} {position.symbol} ticket={position.mt5_ticket} "
-                    f"before {event.event_name} ({minutes_to_event:.0f}min)"
-                ),
-                actor="position_guardian",
-            )
+        store = _trade_store()
+        await store.log_activity(
+            category="risk",
+            description=(
+                f"PositionGuardian: {action_type} {position.symbol} ticket={position.mt5_ticket} "
+                f"before {event.event_name} ({minutes_to_event:.0f}min)"
+            ),
+            actor="position_guardian",
+            tx=session,
+            commit=False,
         )
         try:
-            from monika.infrastructure.database.event_store import TradingEventStore
-
-            await TradingEventStore.emit(
-                session=session,
+            await store.emit_trading_event(
                 event_type="position.protected",
                 payload={
                     "symbol": position.symbol,
@@ -521,6 +516,7 @@ class PositionGuardian:
                 },
                 correlation_id=f"pos_{position.mt5_ticket or position.id}",
                 actor="position_guardian",
+                tx=session,
             )
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
@@ -560,15 +556,12 @@ class PositionGuardian:
         from monika.core.config.settings import get_paper_trading_config
 
         current_is_paper = bool(get_paper_trading_config(self.settings).get("enabled", True))
+        store = _trade_store()
         async with get_session() as session:
-            open_positions = (
-                (
-                    await session.execute(
-                        select(Position).where(Position.status == "open").where(Position.is_paper == current_is_paper)
-                    )
-                )
-                .scalars()
-                .all()
+            open_positions: list[Any] = await store.list_positions_by_status(
+                statuses=["open"],
+                is_paper=current_is_paper,
+                tx=session,
             )
 
             raw_exempted = weekend_cfg.get("exempted_symbols") or ["BTCUSD", "ETHUSD"]
@@ -639,18 +632,17 @@ class PositionGuardian:
                         logger.error(f"[PositionGuardian] Friday auto-close failed for {p.symbol}: {e}")
 
                 # Log ke ActivityLog
-                session.add(
-                    ActivityLog(
-                        category="risk",
-                        description=(
-                            f"PositionGuardian Friday auto-close: "
-                            f"closed={closed_count}, errors={len(close_errors)} "
-                            f"symbols={[p.symbol for p in at_risk]}"
-                        ),
-                        actor="position_guardian",
-                    )
+                await store.log_activity(
+                    category="risk",
+                    description=(
+                        f"PositionGuardian Friday auto-close: "
+                        f"closed={closed_count}, errors={len(close_errors)} "
+                        f"symbols={[p.symbol for p in at_risk]}"
+                    ),
+                    actor="position_guardian",
+                    tx=session,
+                    commit=True,
                 )
-                await session.commit()
 
                 # Notifikasi hasil
                 lines = [f" <b>Friday Auto-Close Selesai</b>\n"]
@@ -660,9 +652,9 @@ class PositionGuardian:
                 lines.append("\nSemua posisi at-risk telah diamankan dari weekend gap.")
 
                 try:
-                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                    from monika.application.bootstrap import resolve_port
 
-                    await AgentNotifier().send_info("\n".join(lines))
+                    await resolve_port("notification_port", NotificationPort).send_info("\n".join(lines))
                 except Exception as e:
                     logger.error(f"Friday auto-close notification failed: {e}")
 
@@ -686,9 +678,9 @@ class PositionGuardian:
                 )
 
                 try:
-                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                    from monika.application.bootstrap import resolve_port
 
-                    await AgentNotifier().send_critical("\n".join(lines))
+                    await resolve_port("notification_port", NotificationPort).send_critical("\n".join(lines))
                 except Exception as e:
                     logger.error(f"Friday close alert failed: {e}")
 
@@ -743,11 +735,6 @@ class PositionGuardian:
             if not self.state_cache.has_orphan_position(sym_clean):
                 return
 
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import Position
-
         if not self.state_cache.is_fresh():
             await self.state_cache.ensure_fresh(session_factory=get_session)
             if self.state_cache.is_fresh():
@@ -785,16 +772,10 @@ class PositionGuardian:
                     self._kill_switch_triggered = False
 
                 # Check if we have active positions for this symbol
-                positions = (
-                    (
-                        await session.execute(
-                            select(Position)
-                            .where(Position.symbol.in_(symbol_query_aliases(symbol)))
-                            .where(Position.status.in_(["open", "orphan_pending_close"]))
-                        )
-                    )
-                    .scalars()
-                    .all()
+                positions: list[Any] = await _trade_store().list_positions_by_status(
+                    statuses=["open", "orphan_pending_close"],
+                    symbols=symbol_query_aliases(symbol),
+                    tx=session,
                 )
 
                 if not positions:
@@ -837,10 +818,12 @@ class PositionGuardian:
         Evaluates adverse momentum and stop-loss vulnerability without generating text.
         """
         try:
+            from monika.application.bootstrap import resolve_port
             from monika.core.primitives.jev_primitives import build_position_guard_questions
-            from monika.infrastructure.providers.llm_factory import get_client_for_task
 
-            client = get_client_for_task("jev_position_guard", self.settings)
+            client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
+                "jev_position_guard", self.settings
+            )
             if not hasattr(client, "classify_json"):
                 return {}
 

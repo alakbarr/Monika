@@ -1,19 +1,39 @@
 import asyncio
 import inspect
+import json
 import logging
 import os
 import sys
 import time
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, AsyncContextManager, Optional
 
+from monika.application.bootstrap import resolve_port
 from monika.application.graph.state import merge_dicts
 from monika.application.graph.workflow import build_trading_graph
 from monika.application.scheduler.cycle_scheduler import CycleScheduler
 from monika.core.primitives.turn_marker import TurnMarker, TurnMarkerManager
-from monika.infrastructure.database.db import get_session
+from monika.domain.ports.llm_runtime_port import LlmRuntimePort
+from monika.domain.ports.notification_port import NotificationPort
+from monika.domain.ports.scheduler_cycle_store_port import SchedulerCycleStorePort
 
 logger = logging.getLogger("TradingAgent.GraphCycleScheduler")
+
+
+def _cycle_store() -> SchedulerCycleStorePort:
+    return resolve_port("scheduler_cycle_store", SchedulerCycleStorePort)
+
+
+def _llm_runtime() -> LlmRuntimePort:
+    return resolve_port("llm_runtime_port", LlmRuntimePort)
+
+
+def _notification_port() -> NotificationPort:
+    return resolve_port("notification_port", NotificationPort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    return _cycle_store().open_tx(read_only=read_only)
 
 
 class GraphCycleScheduler(CycleScheduler):
@@ -47,10 +67,9 @@ class GraphCycleScheduler(CycleScheduler):
         db_url = os.getenv("DATABASE_URL", "").replace("+asyncpg", "")
         if sys.platform == "win32":
             from monika.core.paths import get_checkpoints_db_path
-            from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 
             sqlite_cp_path = str(get_checkpoints_db_path())
-            sqlite_cp = SqliteCheckpointSaver(db_path=sqlite_cp_path)
+            sqlite_cp = _llm_runtime().create_graph_checkpoint_saver(sqlite_cp_path)
             self.graph = build_trading_graph(db_url=db_url, checkpointer=sqlite_cp)
             self._checkpointer_ready = True
         else:
@@ -182,10 +201,9 @@ class GraphCycleScheduler(CycleScheduler):
         )
         try:
             from monika.core.paths import get_checkpoints_db_path
-            from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 
             sqlite_cp_path = str(get_checkpoints_db_path())
-            self.graph.checkpointer = SqliteCheckpointSaver(db_path=sqlite_cp_path)
+            self.graph.checkpointer = _llm_runtime().create_graph_checkpoint_saver(sqlite_cp_path)
             logger.info(f"LangGraph: Resilient SqliteCheckpointSaver fallback active at {sqlite_cp_path}")
         except Exception as fallback_err:
             logger.critical(
@@ -202,9 +220,7 @@ class GraphCycleScheduler(CycleScheduler):
 
         # Kirim alert Telegram agar operator tahu state persistence terdegradasi
         try:
-            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-            await AgentNotifier().send_warning(
+            await _notification_port().send_warning(
                 "[PERINGATAN] <b>LangGraph: PostgreSQL Checkpointer Gagal</b>\n\n"
                 f"Setup gagal setelah {MAX_RETRIES} percobaan.\n"
                 f"Aktif menggunakan checkpointer: {type(self.graph.checkpointer).__name__}.\n\n"
@@ -213,25 +229,19 @@ class GraphCycleScheduler(CycleScheduler):
         except Exception as exc:
             logger.debug("Checkpointer warning notification skipped: %s", exc)
 
-    async def _update_adaptive_thresholds_realtime(self, session, closed_trades: list) -> None:
+    async def _update_adaptive_thresholds_realtime(self, session: Any, closed_trades: list) -> None:
         """
         Update adaptive confluence thresholds in real-time after each trade closure.
         This implements the Proof-or-Stop loop: if recent trades fail, immediately
         raise the threshold without waiting for the weekly performance review.
         """
         try:
-            import json
-
-            from sqlalchemy import select
-
-            from monika.infrastructure.database.models import PaperTradeRecord, SystemConfig
-
+            store = _cycle_store()
             now_utc = datetime.now(timezone.utc)
             # 48-hour time-decay reset on existing adaptive thresholds
-            existing_threshold_rows = (
-                (await session.execute(select(SystemConfig).where(SystemConfig.key.like("adaptive_threshold_%"))))
-                .scalars()
-                .all()
+            existing_threshold_rows: list[Any] = await store.list_system_configs_by_prefix(
+                prefix="adaptive_threshold_",
+                tx=session,
             )
 
             for row in existing_threshold_rows:
@@ -253,22 +263,15 @@ class GraphCycleScheduler(CycleScheduler):
                     logger.debug(f"Error checking threshold decay for {row.key}: {decay_err}")
 
             # Get last 30 closed trades
-            recent_records = (
-                (
-                    await session.execute(
-                        select(PaperTradeRecord)
-                        .where(PaperTradeRecord.status == "closed")
-                        .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                        .order_by(PaperTradeRecord.closed_at.desc())
-                        .limit(30)
-                    )
-                )
-                .scalars()
-                .all()
+            recent_records: list[Any] = await store.list_closed_paper_trades(
+                exit_reasons=["sl_hit", "tp_hit"],
+                limit=30,
+                order_desc=True,
+                tx=session,
             )
 
             # Group by symbol
-            by_symbol = {}
+            by_symbol: dict[str, list[Any]] = {}
             for r in recent_records:
                 if r.symbol not in by_symbol:
                     by_symbol[r.symbol] = []
@@ -306,14 +309,7 @@ class GraphCycleScheduler(CycleScheduler):
                     }
                 )
 
-                existing = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == key))
-                ).scalar_one_or_none()
-
-                if existing:
-                    existing.value = adj_data
-                else:
-                    session.add(SystemConfig(key=key, value=adj_data))
+                await store.upsert_system_config(key=key, value=adj_data, tx=session, commit=False)
 
                 if adjustment > 0:
                     from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
@@ -323,7 +319,7 @@ class GraphCycleScheduler(CycleScheduler):
                         f"threshold +{adjustment} (effective: {7 + adjustment}/{DEFAULT_MAX_CONFLUENCE_SCORE})"
                     )
 
-            await session.commit()
+            await store.commit_tx(tx=session)
         except Exception as e:
             logger.debug(f"Real-time threshold update failed (non-fatal): {e}")
 
@@ -368,23 +364,17 @@ class GraphCycleScheduler(CycleScheduler):
 
         session_name = "asian_open" if is_asian_open else "london_open" if is_london_open else "ny_open"
 
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.db import get_session
-        from monika.infrastructure.database.models import FundamentalBrief, SystemConfig
-
+        store = _cycle_store()
         today = now.strftime("%Y-%m-%d")
         key = f"session_trigger_{session_name}_{today}"
 
         async with get_session() as session:
-            existing = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
+            existing = await store.get_system_config_row(key=key, tx=session)
 
             if existing:
                 return False, f"{session_name}_already_triggered_today"
 
-            brief = (
-                await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-            ).scalar_one_or_none()
+            brief: Any = await store.get_latest_fundamental_brief(tx=session)
 
             if not brief:
                 return False, "no_brief_available"
@@ -423,11 +413,9 @@ class GraphCycleScheduler(CycleScheduler):
                 logger.info(f"[GraphCycleScheduler] All symbols actively leased during trigger '{reason}'. Skipping.")
                 return {"status": "skipped", "reason": "all_symbols_leased"}
 
-            from monika.infrastructure.database.db import get_session as _gs
-
             try:
                 pa_results = await self._per_asset.run_all(
-                    session_factory=_gs,
+                    session_factory=get_session,
                     symbols=leased_symbols,
                     is_secondary=True,
                     use_session_trigger_client=True,
@@ -473,11 +461,8 @@ class GraphCycleScheduler(CycleScheduler):
                 now = datetime.now(timezone.utc)
                 today = now.strftime("%Y-%m-%d")
                 key = f"session_trigger_{reason}_{today}"
-                async with _gs() as session:
-                    from monika.infrastructure.database.models import SystemConfig
-
-                    await SystemConfig.upsert(session, key=key, value=now.isoformat())
-                    await session.commit()
+                async with get_session() as session:
+                    await _cycle_store().upsert_system_config(key=key, value=now.isoformat(), tx=session)
 
                 return {
                     "status": "executed",
@@ -578,9 +563,7 @@ class GraphCycleScheduler(CycleScheduler):
                             f"EDGE DETECTION: System shows NO statistical edge after {edge_data['total_trades']} trades. Win rate: {edge_data['win_rate']}%"
                         )
                         try:
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                            await AgentNotifier().send_critical(
+                            await _notification_port().send_critical(
                                 f"[DARURAT] <b>EDGE DETECTION ALERT</b>\nNo statistical edge after {edge_data['total_trades']} trades\n"
                                 f"Win Rate: {edge_data['win_rate']}% (need >{edge_data['breakeven_win_rate_pct']}%)\n"
                                 f"95% CI: [{edge_data['ci_lower']}% - {edge_data['ci_upper']}%]\n\n{edge_data['action']}"
@@ -605,9 +588,7 @@ class GraphCycleScheduler(CycleScheduler):
                         pattern_summary = await summarize_recent_patterns(session, hours_back=24)
                         if pattern_summary.get("has_critical_patterns"):
                             logger.warning(f"Critical patterns detected in last 24h: {pattern_summary}")
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                            await AgentNotifier().send_warning(
+                            await _notification_port().send_warning(
                                 f"[LAPORAN] <b>Pattern Alert (24h)</b>\n{pattern_summary.get('summary', '')}"
                             )
                 except Exception as e:
@@ -670,22 +651,19 @@ class GraphCycleScheduler(CycleScheduler):
                             "forced": forced,
                         },
                     )
-                    from monika.infrastructure.llm.context_tracker import get_context_tracker
-
-                    get_context_tracker().reset(cycle_id=cycle_id)
+                    _llm_runtime().reset_context_tracker(cycle_id=cycle_id)
                 except Exception as e:
                     logger.debug(f"Failed emitting analysis_cycle_start: {e}")
 
+                store = _cycle_store()
                 try:
-                    from monika.infrastructure.database.event_store import TradingEventStore
-
                     async with get_session() as start_session:
-                        await TradingEventStore.emit(
-                            session=start_session,
+                        await store.emit_trading_event(
                             event_type="cycle.started",
                             payload={"cycle_id": cycle_id, "forced": forced, "symbols": self.asset_universe},
                             correlation_id=cycle_id,
                             actor="graph_cycle_scheduler",
+                            tx=start_session,
                         )
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
@@ -694,17 +672,9 @@ class GraphCycleScheduler(CycleScheduler):
                 prior_insights = {}
                 try:
                     async with get_session() as session:
-                        import json
-
-                        from sqlalchemy import select
-
-                        from monika.infrastructure.database.models import SystemConfig
-
-                        cfg = (
-                            await session.execute(select(SystemConfig).where(SystemConfig.key == "prior_cycle_state"))
-                        ).scalar_one_or_none()
-                        if cfg and cfg.value:
-                            prior_insights = json.loads(cfg.value)
+                        cfg_val = await store.get_system_config_value(key="prior_cycle_state", tx=session)
+                        if cfg_val:
+                            prior_insights = json.loads(cfg_val)
                             logger.info(
                                 f"Loaded prior cycle state: consecutive_wait={prior_insights.get('consecutive_wait_count', 0)}"
                             )
@@ -859,8 +829,6 @@ class GraphCycleScheduler(CycleScheduler):
                 summary_data = final_state.get("summary", {})
                 if summary_data.get("api_cost_usd") is None:
                     try:
-                        from monika.infrastructure.database.cost_tracker import CostTracker
-
                         stage1_in = summary_data.get("fundamental", {}).get("input_tokens", 0)
                         stage1_out = summary_data.get("fundamental", {}).get("output_tokens", 0)
                         stage2_in = sum(
@@ -875,14 +843,14 @@ class GraphCycleScheduler(CycleScheduler):
                         )
                         cycle_id_val = final_state.get("cycle_id") or summary_data.get("cycle_id")
                         async with get_session() as cost_session:
-                            cost_usd = await CostTracker.log_cycle_cost(
-                                cost_session,
-                                stage1_in,
-                                stage1_out,
-                                stage2_in,
-                                stage2_out,
+                            cost_usd = await store.log_cycle_cost(
+                                stage1_in=stage1_in,
+                                stage1_out=stage1_out,
+                                stage2_in=stage2_in,
+                                stage2_out=stage2_out,
                                 settings=self.settings,
                                 cycle_id=cycle_id_val,
+                                tx=cost_session,
                             )
                             summary_data["api_cost_usd"] = cost_usd
                     except Exception as cost_err:
@@ -902,9 +870,7 @@ class GraphCycleScheduler(CycleScheduler):
                             not calibration.get("confidence_is_calibrated")
                             and calibration.get("total_analyzed", 0) >= 30
                         ):
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                            await AgentNotifier().send_warning(
+                            await _notification_port().send_warning(
                                 f"[PERINGATAN] <b>Confidence Calibration Issue</b>\n"
                                 f"Higher confidence scores do NOT reliably predict higher win rates.\n"
                                 f"{calibration.get('recommendation', '')}"
@@ -915,10 +881,8 @@ class GraphCycleScheduler(CycleScheduler):
                 # Track cost & cleanup
                 # DB Cleanup (using correct import)
                 try:
-                    from monika.infrastructure.database.cleanup import cleanup_old_data, run_post_cleanup_maintenance
-
                     async with get_session() as session:
-                        await cleanup_old_data(session, settings=self.settings)
+                        await store.cleanup_old_records(settings=self.settings, tx=session)
                     logger.debug("Post-cycle DB cleanup completed")
 
                     # Maintain Macro Chronicle lifecycle in application layer post-cleanup
@@ -935,7 +899,7 @@ class GraphCycleScheduler(CycleScheduler):
                     except Exception as chron_err:
                         logger.debug(f"MarketChronicle lifecycle maintenance skip: {chron_err}")
                     try:
-                        await run_post_cleanup_maintenance()
+                        await store.run_post_cleanup_maintenance()
                         logger.debug("Post-cycle DB autocommit maintenance completed")
                     except Exception as maint_err:
                         logger.debug(f"Post-cycle DB maintenance skipped (non-fatal): {maint_err}")
@@ -951,27 +915,28 @@ class GraphCycleScheduler(CycleScheduler):
 
                 # Cost projection check (cost tracking itself sudah dilakukan di execution_node.py)
                 try:
-                    from monika.infrastructure.database.cost_tracker import CostTracker
-
                     async with get_session() as session:
-                        rolling = await CostTracker.get_rolling_7day_cost(session)
+                        rolling = await store.get_rolling_7day_cost(tx=session)
                         from monika.core.config.settings import DEFAULT_MONTHLY_BUDGET_USD
 
                         monthly_budget = self.settings.get("cost_tracking", {}).get(
                             "monthly_budget_usd", DEFAULT_MONTHLY_BUDGET_USD
                         )
-                        if rolling["projected_monthly"] > monthly_budget * 0.9:
+                        raw_proj = rolling.get("projected_monthly", 0.0)
+                        proj_monthly = (
+                            float(raw_proj)
+                            if isinstance(raw_proj, (int, float, str)) and not isinstance(raw_proj, bool)
+                            else 0.0
+                        )
+                        if proj_monthly > monthly_budget * 0.9:
                             logger.warning(
-                                f"Cost projection: ${rolling['projected_monthly']:.2f}/month "
-                                f"(budget: ${monthly_budget:.2f})"
+                                f"Cost projection: ${proj_monthly:.2f}/month (budget: ${monthly_budget:.2f})"
                             )
                 except Exception as e:
                     logger.debug(f"Cost projection check failed (non-fatal): {e}")
 
                 # Simpan cycle performance metrics
                 try:
-                    from monika.infrastructure.database.models import CyclePerformance
-
                     async with get_session() as perf_session:
                         summary_data = final_state.get("summary", {})
                         pa_results = summary_data.get("per_asset", {})
@@ -1030,46 +995,35 @@ class GraphCycleScheduler(CycleScheduler):
                                 or res.get("decision") == "skip"
                             )
 
-                        cycle_record = CyclePerformance(
-                            cycle_at=start,
-                            elapsed_seconds=elapsed,
-                            stage1_success=stage1_data.get("success", False),
-                            stage1_tokens_in=stage1_data.get("input_tokens", 0),
-                            stage1_tokens_out=stage1_data.get("output_tokens", 0),
-                            assets_analyzed=sum(
+                        cycle_record_payload = {
+                            "cycle_at": start,
+                            "elapsed_seconds": elapsed,
+                            "stage1_success": stage1_data.get("success", False),
+                            "stage1_tokens_in": stage1_data.get("input_tokens", 0),
+                            "stage1_tokens_out": stage1_data.get("output_tokens", 0),
+                            "assets_analyzed": sum(
                                 1 for r in pa_results.values() if isinstance(r, dict) and not _is_skipped(r)
                             ),
-                            assets_skipped=sum(
+                            "assets_skipped": sum(
                                 1 for r in pa_results.values() if isinstance(r, dict) and _is_skipped(r)
                             ),
-                            decisions_buy=decisions["buy"],
-                            decisions_sell=decisions["sell"],
-                            decisions_wait=decisions["wait"],
-                            decisions_avoid=decisions["avoid"],
-                            stage2_tokens_in=stage2_in,
-                            stage2_tokens_out=stage2_out,
-                            trades_proposed=len(actionable),
-                            trades_executed=trades_executed,
-                            api_cost_usd=api_cost_val,
-                        )
+                            "decisions_buy": decisions["buy"],
+                            "decisions_sell": decisions["sell"],
+                            "decisions_wait": decisions["wait"],
+                            "decisions_avoid": decisions["avoid"],
+                            "stage2_tokens_in": stage2_in,
+                            "stage2_tokens_out": stage2_out,
+                            "trades_proposed": len(actionable),
+                            "trades_executed": trades_executed,
+                            "api_cost_usd": api_cost_val,
+                        }
 
                         # Count context drift events this cycle
                         try:
-                            from sqlalchemy import select as _sel2
-
-                            from monika.infrastructure.database.models import SystemConfig
-
                             today_str = datetime.now(timezone.utc).strftime("%Y%m%d")
-                            drift_keys = (
-                                (
-                                    await perf_session.execute(
-                                        _sel2(SystemConfig.key).where(
-                                            SystemConfig.key.like(f"context_drift_%_{today_str}%")
-                                        )
-                                    )
-                                )
-                                .scalars()
-                                .all()
+                            drift_keys = await store.list_system_config_keys_like(
+                                pattern=f"context_drift_%_{today_str}%",
+                                tx=perf_session,
                             )
                             if drift_keys:
                                 logger.info(
@@ -1081,12 +1035,9 @@ class GraphCycleScheduler(CycleScheduler):
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
 
-                        perf_session.add(cycle_record)
+                        store.add_cycle_performance(record=cycle_record_payload, tx=perf_session)
                         try:
-                            from monika.infrastructure.database.event_store import TradingEventStore
-
-                            await TradingEventStore.emit(
-                                session=perf_session,
+                            await store.emit_trading_event(
                                 event_type="cycle.completed",
                                 payload={
                                     "cycle_id": cycle_id,
@@ -1097,10 +1048,11 @@ class GraphCycleScheduler(CycleScheduler):
                                 },
                                 correlation_id=cycle_id,
                                 actor="graph_cycle_scheduler",
+                                tx=perf_session,
                             )
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
-                        await perf_session.commit()
+                        await store.commit_tx(tx=perf_session)
 
                         skip_log = (
                             f", skipped={len(skipped_symbols_info)} ({', '.join(skipped_symbols_info)})"
@@ -1127,28 +1079,11 @@ class GraphCycleScheduler(CycleScheduler):
                         if isinstance(r, dict)
                     ) or bool(final_state.get("actionable_trades"))
 
-                    from datetime import timedelta
-                    import json
-                    from sqlalchemy import select
-                    from monika.infrastructure.database.models import AssetAnalysis, SystemConfig
-
                     async with get_session() as state_session:
                         if not has_buy_sell:
                             try:
                                 recent_cutoff = datetime.now(timezone.utc) - timedelta(hours=4)
-                                recent_p = (
-                                    (
-                                        await state_session.execute(
-                                            select(AssetAnalysis.id).where(
-                                                AssetAnalysis.generated_at >= recent_cutoff,
-                                                AssetAnalysis.decision.in_(["buy", "sell", "BUY", "SELL"]),
-                                            )
-                                        )
-                                    )
-                                    .scalars()
-                                    .first()
-                                )
-                                if recent_p:
+                                if await store.has_recent_actionable_analysis(since=recent_cutoff, tx=state_session):
                                     has_buy_sell = True
                             except Exception as p_err:
                                 logger.debug(f"Recent proposals check note: {p_err}")
@@ -1175,44 +1110,28 @@ class GraphCycleScheduler(CycleScheduler):
                             logger.warning(
                                 f"5+ consecutive WAIT-only cycles. Possible threshold too high or market regime issue."
                             )
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                            await AgentNotifier().send_warning(
+                            await _notification_port().send_warning(
                                 f"[PERINGATAN] <b>No Trades for {consecutive_wait} Cycles</b>\n"
                                 f"All assets returning WAIT/AVOID for {consecutive_wait} consecutive cycles.\n"
                                 f"Consider reviewing: (1) VIX threshold, (2) confluence threshold, "
                                 f"(3) market regime, (4) data quality."
                             )
 
-                        cfg = (
-                            await state_session.execute(
-                                select(SystemConfig).where(SystemConfig.key == "prior_cycle_state")
-                            )
-                        ).scalar_one_or_none()
                         state_json = json.dumps(cycle_state_to_save)
-                        if cfg:
-                            cfg.value = state_json
-                        else:
-                            state_session.add(SystemConfig(key="prior_cycle_state", value=state_json))
-                        await state_session.commit()
+                        await store.upsert_system_config(key="prior_cycle_state", value=state_json, tx=state_session)
                 except Exception as e:
                     logger.debug(f"Prior cycle state save failed (non-fatal): {e}")
 
                 # Lesson Consolidation Check (weekly or when overdue)
                 try:
-                    from sqlalchemy import select
-
                     from monika.application.analysis.memory.lesson_consolidator import (
                         auto_promote_high_confidence_rules,
                         consolidate_lessons_to_playbook,
                     )
-                    from monika.infrastructure.database.models import SystemConfig
 
                     async with get_session() as session:
                         key = "lesson_consolidation_last_run"
-                        cfg = (
-                            await session.execute(select(SystemConfig).where(SystemConfig.key == key))
-                        ).scalar_one_or_none()
+                        cfg: Any = await store.get_system_config_row(key=key, tx=session)
                         should_run = True
                         if cfg and cfg.value:
                             last_run = datetime.fromisoformat(cfg.value)
@@ -1229,9 +1148,9 @@ class GraphCycleScheduler(CycleScheduler):
                                 now_iso = datetime.now(timezone.utc).isoformat()
                                 if cfg:
                                     cfg.value = now_iso
+                                    await store.commit_tx(tx=session)
                                 else:
-                                    session.add(SystemConfig(key=key, value=now_iso))
-                                await session.commit()
+                                    await store.upsert_system_config(key=key, value=now_iso, tx=session)
                 except Exception as e:
                     logger.error(f"Lesson consolidation failed: {e}")
 
@@ -1273,14 +1192,9 @@ class GraphCycleScheduler(CycleScheduler):
                     except Exception as rel_err:
                         logger.debug(f"Failed releasing lease for {sym}: {rel_err}")
 
-    async def _check_system_health_trend(self, session) -> None:
+    async def _check_system_health_trend(self, session: Any) -> None:
         """Detect if system health is degrading over recent cycles."""
-        from datetime import timedelta
-
-        from sqlalchemy import select
-
-        from monika.infrastructure.database.models import CyclePerformance
-
+        store = _cycle_store()
         try:
             from monika.application.analytics.paper_tracker import PaperTracker
 
@@ -1288,17 +1202,10 @@ class GraphCycleScheduler(CycleScheduler):
         except Exception as e:
             logger.warning(f"Winrate check alert failed: {e}")
 
-        recent_cycles = (
-            (
-                await session.execute(
-                    select(CyclePerformance)
-                    .where(CyclePerformance.cycle_at >= datetime.now(timezone.utc) - timedelta(days=2))
-                    .order_by(CyclePerformance.cycle_at.desc())
-                    .limit(10)
-                )
-            )
-            .scalars()
-            .all()
+        recent_cycles: list[Any] = await store.list_cycle_performances(
+            since=datetime.now(timezone.utc) - timedelta(days=2),
+            limit=10,
+            tx=session,
         )
 
         if len(recent_cycles) < 5:
@@ -1315,9 +1222,7 @@ class GraphCycleScheduler(CycleScheduler):
             avg_skip_rate = sum(recent_skip_rates) / len(recent_skip_rates)
             if avg_skip_rate > 0.7:
                 try:
-                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                    await AgentNotifier().send_warning(
+                    await _notification_port().send_warning(
                         f"[PERINGATAN] HIGH SKIP RATE DETECTED\n"
                         f"Average skip rate last 5 cycles: {avg_skip_rate:.0%}\n"
                         "This suggests: (1) Haiku prescreen too aggressive, "
@@ -1333,22 +1238,21 @@ class GraphCycleScheduler(CycleScheduler):
         2. Mark expired intel as deactivated.
         3. Record audit entry in ActivityLog.
         """
-        from sqlalchemy import select
-
         import monika.core.primitives.clock as clock
-        from monika.infrastructure.database.models import ActivityLog, UserMarketIntel
 
+        store = _cycle_store()
         consumed_count = 0
         expired_count = 0
         now_cleanup = clock.now()
 
         async with get_session() as intel_session:
-            # 1. Mark next_cycle_only intel as consumed and inactive
-            next_cycle_stmt = select(UserMarketIntel).where(
-                UserMarketIntel.is_active == True,
-                UserMarketIntel.target_cycle == "next_cycle_only",
+            next_cycle_rows_raw, expired_rows_raw = await store.list_active_user_intel_for_cleanup(
+                now=now_cleanup,
+                tx=intel_session,
             )
-            next_cycle_rows = (await intel_session.execute(next_cycle_stmt)).scalars().all()
+            next_cycle_rows: list[Any] = next_cycle_rows_raw
+            expired_rows: list[Any] = expired_rows_raw
+            # 1. Mark next_cycle_only intel as consumed and inactive
             for row in next_cycle_rows:
                 row.is_active = False
                 row.consumed_at = now_cleanup
@@ -1356,25 +1260,18 @@ class GraphCycleScheduler(CycleScheduler):
                 consumed_count += 1
 
             # 2. Mark expired intel as inactive
-            expired_stmt = select(UserMarketIntel).where(
-                UserMarketIntel.is_active == True,
-                UserMarketIntel.expires_at.is_not(None),
-                UserMarketIntel.expires_at <= now_cleanup,
-            )
-            expired_rows = (await intel_session.execute(expired_stmt)).scalars().all()
             for row in expired_rows:
                 row.is_active = False
                 expired_count += 1
 
             if consumed_count > 0 or expired_count > 0:
-                intel_session.add(
-                    ActivityLog(
-                        category="intel",
-                        description=f"Cycle {cycle_id}: Cleaned up market intel (consumed {consumed_count} next_cycle_only, deactivated {expired_count} expired)",
-                        actor="graph_cycle_scheduler",
-                    )
+                store.add_activity_log(
+                    category="intel",
+                    description=f"Cycle {cycle_id}: Cleaned up market intel (consumed {consumed_count} next_cycle_only, deactivated {expired_count} expired)",
+                    actor="graph_cycle_scheduler",
+                    tx=intel_session,
                 )
-                await intel_session.commit()
+                await store.commit_tx(tx=intel_session)
                 logger.info(f"UserMarketIntel lifecycle cleanup: {consumed_count} consumed, {expired_count} expired")
 
         return {"consumed": consumed_count, "expired": expired_count}

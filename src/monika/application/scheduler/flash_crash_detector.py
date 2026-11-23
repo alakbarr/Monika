@@ -23,17 +23,26 @@ import json
 import logging
 import math
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, AsyncContextManager, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.event_bus import CircuitBreakerEvent, get_event_bus
 from monika.domain.market.instrument_identity import canonical_tick_symbol
-from monika.infrastructure.database.models import ActivityLog, Position, PriceOHLCV, SystemConfig, TechnicalIndicator
+from monika.domain.ports.scheduler_risk_store_port import SchedulerRiskStorePort
 
 logger = logging.getLogger("TradingAgent.FlashCrashDetector")
+
+
+def _risk_store() -> SchedulerRiskStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_risk_store", SchedulerRiskStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerRiskStorePort."""
+    return _risk_store().open_tx(read_only=read_only)
+
 
 # Baseline fallback thresholds per asset class
 DEFAULT_SYMBOL_RULES = {
@@ -98,60 +107,42 @@ class FlashCrashDetector:
             return atr_mult, min_pct
         return self.default_atr_multiplier, self.default_min_pct_move
 
-    async def get_latest_atr(self, session: AsyncSession, symbol: str) -> Optional[float]:
+    async def get_latest_atr(self, session: Any, symbol: str) -> Optional[float]:
         """Fetch latest H1 ATR_14 value for symbol from TechnicalIndicator table."""
         try:
-            now = clock.now()
-            atr_row = (
-                await session.execute(
-                    select(TechnicalIndicator)
-                    .where(TechnicalIndicator.symbol == symbol)
-                    .where(TechnicalIndicator.timeframe == "H1")
-                    .where(TechnicalIndicator.indicator_name == "ATR_14")
-                    .where(TechnicalIndicator.timestamp <= now)
-                    .order_by(TechnicalIndicator.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if not atr_row:
-                return None
-            try:
-                atr_data = json.loads(atr_row.value_json)
-                return float(atr_data.get("atr", atr_data)) if isinstance(atr_data, dict) else float(atr_data)
-            except Exception:
-                val_attr = getattr(atr_row, "value", None)
-                return float(val_attr) if val_attr is not None else None
+            return await _risk_store().get_latest_atr_h1(symbol=symbol, as_of=clock.now(), tx=session)
         except Exception as e:
             logger.debug(f"Failed to query latest ATR for {symbol}: {e}")
             return None
 
-    async def load_persisted_blocks(self, session: AsyncSession) -> None:
+    async def load_persisted_blocks(self, session: Any) -> None:
         """Memuat status karantina aktif dari database SystemConfig saat inisialisasi/restart."""
         try:
             now = clock.now()
-            configs = (
-                (await session.execute(select(SystemConfig).where(SystemConfig.key.like("flash_crash_blocked_%"))))
-                .scalars()
-                .all()
-            )
+            store = _risk_store()
+            configs = await store.list_system_configs_by_prefix(prefix="flash_crash_blocked_", tx=session)
+            expired_keys: list[str] = []
 
-            for cfg in configs:
-                if not cfg.value:
+            for cfg_key, cfg_val in configs:
+                if not cfg_val:
                     continue
-                sym = cfg.key.replace("flash_crash_blocked_", "").strip().upper()
+                sym = cfg_key.replace("flash_crash_blocked_", "").strip().upper()
                 try:
-                    expiry = datetime.fromisoformat(cfg.value)
+                    expiry = datetime.fromisoformat(cfg_val)
                     if expiry.tzinfo is None:
                         expiry = expiry.replace(tzinfo=timezone.utc)
                     if expiry > now:
                         self._blocked_symbols[sym] = expiry
                         logger.info(f"Loaded active flash crash quarantine for {sym} until {expiry.isoformat()}")
                     else:
-                        await session.delete(cfg)
+                        expired_keys.append(cfg_key)
                 except Exception as parse_err:
-                    logger.debug(f"Could not parse flash crash config timestamp {cfg.value}: {parse_err}")
+                    logger.debug(f"Could not parse flash crash config timestamp {cfg_val}: {parse_err}")
+            if expired_keys:
+                await store.delete_system_configs_by_keys(keys=expired_keys, tx=session, commit=True)
+            else:
+                await session.commit()
             self._persisted_loaded = True
-            await session.commit()
         except Exception as e:
             logger.debug(f"Failed loading persisted flash crash blocks: {e}")
 
@@ -160,9 +151,7 @@ class FlashCrashDetector:
         if self._persisted_loaded:
             return
         if session_factory is None:
-            from monika.infrastructure.database.db import _session_factory, get_session
-
-            if _session_factory is None:
+            if not _risk_store().is_tx_factory_initialized():
                 return
             session_factory = get_session
         async with session_factory() as session:
@@ -214,7 +203,7 @@ class FlashCrashDetector:
             return (move >= (atr_mult_thresh * atr_h1)) and (move_pct >= min_pct_thresh)
         return move_pct >= min_pct_thresh
 
-    async def check(self, session: AsyncSession) -> list[dict]:
+    async def check(self, session: Any) -> list[dict]:
         """
         Memeriksa semua simbol universe terhadap kondisi flash crash menggunakan Dual-Threshold Confluence.
         """
@@ -230,10 +219,10 @@ class FlashCrashDetector:
             "asset_universe", ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "BTCUSD", "XTIUSD", "XBRUSD"]
         )
         quant_u = trading_cfg.get("quant_universe", []) or []
+        store = _risk_store()
         open_pos_syms: list[str] = []
         try:
-            pos_rows = (await session.execute(select(Position.symbol).where(Position.status == "open"))).scalars().all()
-            open_pos_syms = [str(s) for s in pos_rows if s]
+            open_pos_syms = await store.list_open_position_symbols(tx=session)
         except Exception:
             open_pos_syms = []
 
@@ -255,33 +244,19 @@ class FlashCrashDetector:
 
                 # 2. Ambil candle M15 (atau fallback M5) dalam lookback window (ISOLASI TIMEFRAME: TIDAK H1)
                 lookback_dt = now - timedelta(minutes=self.lookback_minutes)
-                candles = (
-                    (
-                        await session.execute(
-                            select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol == symbol)
-                            .where(PriceOHLCV.timeframe == "M15")
-                            .where(PriceOHLCV.timestamp >= lookback_dt)
-                            .order_by(PriceOHLCV.timestamp.desc())
-                        )
-                    )
-                    .scalars()
-                    .all()
+                candles = await store.list_recent_candles_since(
+                    symbol=symbol,
+                    timeframe="M15",
+                    since=lookback_dt,
+                    tx=session,
                 )
 
                 if not candles:
-                    candles = (
-                        (
-                            await session.execute(
-                                select(PriceOHLCV)
-                                .where(PriceOHLCV.symbol == symbol)
-                                .where(PriceOHLCV.timeframe == "M5")
-                                .where(PriceOHLCV.timestamp >= lookback_dt)
-                                .order_by(PriceOHLCV.timestamp.desc())
-                            )
-                        )
-                        .scalars()
-                        .all()
+                    candles = await store.list_recent_candles_since(
+                        symbol=symbol,
+                        timeframe="M5",
+                        since=lookback_dt,
+                        tx=session,
                     )
 
                 if not candles:
@@ -311,15 +286,12 @@ class FlashCrashDetector:
                     blocked_until = now + timedelta(minutes=self.cooldown_minutes)
                     self._blocked_symbols[sym_clean] = blocked_until
                     try:
-                        cfg_key = f"flash_crash_blocked_{sym_clean}"
-                        existing_cfg = (
-                            await session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
-                        ).scalar_one_or_none()
-                        if existing_cfg:
-                            existing_cfg.value = blocked_until.isoformat()
-                        else:
-                            session.add(SystemConfig(key=cfg_key, value=blocked_until.isoformat()))
-                        await session.commit()
+                        await store.upsert_system_config(
+                            key=f"flash_crash_blocked_{sym_clean}",
+                            value=blocked_until.isoformat(),
+                            tx=session,
+                            commit=True,
+                        )
                     except Exception as e:
                         logger.debug(f"Failed to persist flash crash block to DB (non-fatal): {e}")
 
@@ -376,18 +348,8 @@ class FlashCrashDetector:
 
                     # Catat ke ActivityLog
                     try:
-                        session.add(
-                            ActivityLog(
-                                category="risk",
-                                description=f"FLASH CRASH: {symbol} moved {range_move:.5f} ({move_pct:.2f}% / {multiplier}x ATR). Cooldown {self.cooldown_minutes}m.",
-                                actor="flash_crash_detector",
-                            )
-                        )
-                        from monika.infrastructure.database.event_store import TradingEventStore
-
-                        await TradingEventStore.emit(
-                            session=session,
-                            event_type="risk.flash_crash",
+                        await store.record_flash_crash_audit(
+                            description=f"FLASH CRASH: {symbol} moved {range_move:.5f} ({move_pct:.2f}% / {multiplier}x ATR). Cooldown {self.cooldown_minutes}m.",
                             payload={
                                 "symbol": symbol,
                                 "range_move": range_move,
@@ -397,8 +359,8 @@ class FlashCrashDetector:
                             },
                             correlation_id=f"flash_crash_{symbol}_{int(now.timestamp())}",
                             actor="flash_crash_detector",
+                            tx=session,
                         )
-                        await session.commit()
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -407,23 +369,16 @@ class FlashCrashDetector:
 
         return alerts
 
-    async def _protect_open_positions(self, session: AsyncSession, symbol: str, now: datetime):
+    async def _protect_open_positions(self, session: Any, symbol: str, now: datetime):
         """Memperketat SL ke level breakeven untuk posisi terbuka pada simbol terdampak."""
         try:
             from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
             eff_is_paper = resolve_paper_trading_enabled(self.settings)
-            positions = (
-                (
-                    await session.execute(
-                        select(Position)
-                        .where(Position.status == "open")
-                        .where(Position.symbol == symbol)
-                        .where(Position.is_paper.is_(bool(eff_is_paper)))
-                    )
-                )
-                .scalars()
-                .all()
+            positions: list[Any] = await _risk_store().list_open_positions(
+                is_paper=bool(eff_is_paper),
+                symbol=symbol,
+                tx=session,
             )
 
             for pos in positions:
@@ -555,9 +510,8 @@ class FlashCrashDetector:
         atr_mult_thresh, min_pct_thresh = self.get_symbol_thresholds(sym_clean)
 
         if move_pct >= min_pct_thresh:
-            from monika.infrastructure.database.db import get_session
-
             try:
+                store = _risk_store()
                 async with get_session() as session:
                     atr_h1 = await self.get_latest_atr(session, sym_clean)
                     if atr_h1 and atr_h1 > 0 and range_move < (atr_mult_thresh * atr_h1):
@@ -569,19 +523,12 @@ class FlashCrashDetector:
                         blocked_until = now + timedelta(minutes=self.cooldown_minutes)
                         self._blocked_symbols[sym_clean] = blocked_until
                         try:
-                            from sqlalchemy import select
-
-                            from monika.infrastructure.database.models import SystemConfig
-
-                            cfg_key = f"flash_crash_blocked_{sym_clean}"
-                            existing_cfg = (
-                                await session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
-                            ).scalar_one_or_none()
-                            if existing_cfg:
-                                existing_cfg.value = blocked_until.isoformat()
-                            else:
-                                session.add(SystemConfig(key=cfg_key, value=blocked_until.isoformat()))
-                            await session.commit()
+                            await store.upsert_system_config(
+                                key=f"flash_crash_blocked_{sym_clean}",
+                                value=blocked_until.isoformat(),
+                                tx=session,
+                                commit=True,
+                            )
                         except Exception as cfg_err:
                             logger.debug(f"Failed to persist flash crash block to DB: {cfg_err}")
 

@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from monika.application.scheduler.graph_cycle_scheduler import GraphCycleScheduler
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
     from monika.application.scheduler.position_guardian import PositionGuardian
-    from monika.infrastructure.brokers.mt5.client import MT5Client
 
 logger = logging.getLogger("TradingAgent.Main")
 
@@ -38,7 +37,7 @@ class AgentRecoveryMixin:
     event_bus: Optional[Any]
     execution_service: Optional[ExecutionService]
     flash_crash_detector: Optional[FlashCrashDetector]
-    mt5_client: Optional[MT5Client]
+    mt5_client: Optional[Any]
     position_guardian: Optional[PositionGuardian]
     market_data_scheduler: Optional[MarketDataScheduler]
     cycle_scheduler: Optional[GraphCycleScheduler]
@@ -252,8 +251,10 @@ class AgentRecoveryMixin:
         2. Check apakah ada analysis yang sudah expired yang perlu di-refresh
         3. Reset Gemini rate limiter counters jika hari baru
         """
-        from monika.infrastructure.database.db import get_session
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
+        orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
         logger.info("[Recovery] Starting post-restart recovery tasks...")
 
         try:
@@ -408,8 +409,9 @@ class AgentRecoveryMixin:
                     try:
                         from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
-                        async with get_session() as rec_session:
-                            await get_strategy_decay_monitor().load_from_db(rec_session)
+                        async with orch_store.open_tx() as rec_session:
+                            rec_tx: Any = rec_session
+                            await get_strategy_decay_monitor().load_from_db(rec_tx)
                         logger.info("[Recovery] StrategyDecayMonitor health state restored from DB")
                     except Exception as decay_err:
                         logger.debug(f"[Recovery] Failed to restore StrategyDecayMonitor state: {decay_err}")
@@ -429,11 +431,7 @@ class AgentRecoveryMixin:
             logger.info("[Recovery] Startup data warmup done: _recovery_complete and _warmup_complete events verified.")
 
             _recovery_cycle_dispatched = False
-            from sqlalchemy import select
-
             from monika.application.analysis.prefetch.news_digest import NewsDigestProcessor
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import CyclePerformance, FundamentalBrief, NewsDigest
 
             # Harmonized Catch-up & Brief Expiry Check
             try:
@@ -453,125 +451,115 @@ class AgentRecoveryMixin:
                         "Siklus berikutnya akan jalan sesuai jadwal jam tetap (cycle_times_local)."
                     )
                 else:
-                    async with get_session() as session:
-                        last_cycle = (
-                            await session.execute(
-                                select(CyclePerformance).order_by(CyclePerformance.cycle_at.desc()).limit(1)
-                            )
-                        ).scalar_one_or_none()
+                    ts_snap = await orch_store.get_latest_cycle_and_brief_timestamps()
+                    last_cycle_at = ts_snap.last_cycle_at
+                    last_brief_at = ts_snap.last_brief_generated_at
 
-                        brief = (
-                            await session.execute(
-                                select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1)
-                            )
-                        ).scalar_one_or_none()
+                    dt_now = datetime.now(timezone.utc)
+                    hours_since_last = None
+                    cycle_at = None
+                    if last_cycle_at is not None:
+                        cycle_at = last_cycle_at
+                        if cycle_at.tzinfo is None:
+                            cycle_at = cycle_at.replace(tzinfo=timezone.utc)
+                        hours_since_last = (dt_now - cycle_at).total_seconds() / 3600
 
-                        dt_now = datetime.now(timezone.utc)
-                        hours_since_last = None
-                        cycle_at = None
-                        if last_cycle and last_cycle.cycle_at:
-                            cycle_at = last_cycle.cycle_at
-                            if cycle_at.tzinfo is None:
-                                cycle_at = cycle_at.replace(tzinfo=timezone.utc)
-                            hours_since_last = (dt_now - cycle_at).total_seconds() / 3600
+                    brief_age = None
+                    brief_expired = False
+                    if last_brief_at is not None:
+                        gen_at = last_brief_at
+                        if gen_at.tzinfo is None:
+                            gen_at = gen_at.replace(tzinfo=timezone.utc)
+                        brief_age = (dt_now - gen_at).total_seconds() / 3600
+                        brief_expired = brief_age > max_brief_age
+                    else:
+                        brief_expired = True
 
-                        brief_age = None
-                        brief_expired = False
-                        if brief and brief.generated_at:
-                            gen_at = brief.generated_at
-                            if gen_at.tzinfo is None:
-                                gen_at = gen_at.replace(tzinfo=timezone.utc)
-                            brief_age = (dt_now - gen_at).total_seconds() / 3600
-                            brief_expired = brief_age > max_brief_age
-                        else:
-                            brief_expired = True
+                    from monika.application.scheduler.wall_clock import (
+                        get_tzinfo,
+                        parse_time_list,
+                        previous_occurrence,
+                    )
 
-                        from monika.application.scheduler.wall_clock import (
-                            get_tzinfo,
-                            parse_time_list,
-                            previous_occurrence,
-                        )
+                    most_recent_target_utc = None
+                    try:
+                        times = parse_time_list(cycle_times_raw)
+                        most_recent_target_utc = previous_occurrence(times, tz_name, dt_now)
+                    except Exception as e:
+                        logger.debug(f"[Recovery] Failed calculating previous occurrence: {e}")
 
-                        most_recent_target_utc = None
-                        try:
-                            times = parse_time_list(cycle_times_raw)
-                            most_recent_target_utc = previous_occurrence(times, tz_name, dt_now)
-                        except Exception as e:
-                            logger.debug(f"[Recovery] Failed calculating previous occurrence: {e}")
+                    needs_recovery = False
+                    reason = ""
 
-                        needs_recovery = False
-                        reason = ""
-
-                        if not last_cycle:
-                            if brief_expired:
-                                needs_recovery = True
-                                reason = "Belum pernah ada siklus yang berjalan / Fundamental Brief belum tersedia"
-                        elif most_recent_target_utc is not None and cycle_at is not None:
-                            tolerance = timedelta(minutes=90)
-                            cycle_covered = cycle_at >= (most_recent_target_utc - tolerance)
-                            if not cycle_covered:
-                                tz = get_tzinfo(tz_name)
-                                target_local_str = most_recent_target_utc.astimezone(tz).strftime("%Y-%m-%d %H:%M")
-                                last_local_str = cycle_at.astimezone(tz).strftime("%Y-%m-%d %H:%M")
-                                needs_recovery = True
-                                reason = f"Jadwal sesi {target_local_str} ({tz_name}) terlewat (siklus terakhir: {last_local_str})"
-                            elif brief_expired:
-                                needs_recovery = True
-                                if brief_age is not None:
-                                    reason = (
-                                        f"Fundamental Brief sudah kedaluwarsa ({brief_age:.1f}h > {max_brief_age:.1f}h)"
-                                    )
-                                else:
-                                    reason = "Fundamental Brief belum tersedia / tidak valid"
-                        else:
-                            if hours_since_last is not None and hours_since_last > effective_threshold:
-                                needs_recovery = True
-                                reason = f"Siklus terakhir {hours_since_last:.1f}h lalu (> ambang {effective_threshold:.1f}h)"
-                            elif brief_expired:
-                                needs_recovery = True
-                                reason = "Fundamental Brief sudah kedaluwarsa / belum tersedia"
-
-                        if needs_recovery:
-                            logger.warning(f"[Recovery] {reason}. Menjadwalkan SATU siklus pemulihan sekarang.")
-                            if not _recovery_cycle_dispatched and self.cycle_scheduler:
-                                self._create_background_task(
-                                    self.cycle_scheduler.run_once(forced=True), name="recovery_cycle"
-                                )
-                                _recovery_cycle_dispatched = True
-                        else:
-                            if hours_since_last is not None:
-                                brief_age_str = f"age={brief_age:.1f}h" if brief_age is not None else "no brief"
-                                logger.info(
-                                    f"[Recovery] Siklus terakhir {hours_since_last:.1f}h lalu dan Fundamental Brief masih valid "
-                                    f"({brief_age_str} <= {max_brief_age:.1f}h). Tidak perlu catch-up; siklus berikutnya mengikuti jadwal."
+                    if last_cycle_at is None:
+                        if brief_expired:
+                            needs_recovery = True
+                            reason = "Belum pernah ada siklus yang berjalan / Fundamental Brief belum tersedia"
+                    elif most_recent_target_utc is not None and cycle_at is not None:
+                        tolerance = timedelta(minutes=90)
+                        cycle_covered = cycle_at >= (most_recent_target_utc - tolerance)
+                        if not cycle_covered:
+                            tz = get_tzinfo(tz_name)
+                            target_local_str = most_recent_target_utc.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+                            last_local_str = cycle_at.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+                            needs_recovery = True
+                            reason = f"Jadwal sesi {target_local_str} ({tz_name}) terlewat (siklus terakhir: {last_local_str})"
+                        elif brief_expired:
+                            needs_recovery = True
+                            if brief_age is not None:
+                                reason = (
+                                    f"Fundamental Brief sudah kedaluwarsa ({brief_age:.1f}h > {max_brief_age:.1f}h)"
                                 )
                             else:
-                                logger.info(
-                                    "[Recovery] Belum ada siklus tercatat di DB (instalasi baru). Menunggu jadwal pertama."
-                                )
+                                reason = "Fundamental Brief belum tersedia / tidak valid"
+                    else:
+                        if hours_since_last is not None and hours_since_last > effective_threshold:
+                            needs_recovery = True
+                            reason = (
+                                f"Siklus terakhir {hours_since_last:.1f}h lalu (> ambang {effective_threshold:.1f}h)"
+                            )
+                        elif brief_expired:
+                            needs_recovery = True
+                            reason = "Fundamental Brief sudah kedaluwarsa / belum tersedia"
+
+                    if needs_recovery:
+                        logger.warning(f"[Recovery] {reason}. Menjadwalkan SATU siklus pemulihan sekarang.")
+                        if not _recovery_cycle_dispatched and self.cycle_scheduler:
+                            self._create_background_task(
+                                self.cycle_scheduler.run_once(forced=True), name="recovery_cycle"
+                            )
+                            _recovery_cycle_dispatched = True
+                    else:
+                        if hours_since_last is not None:
+                            brief_age_str = f"age={brief_age:.1f}h" if brief_age is not None else "no brief"
+                            logger.info(
+                                f"[Recovery] Siklus terakhir {hours_since_last:.1f}h lalu dan Fundamental Brief masih valid "
+                                f"({brief_age_str} <= {max_brief_age:.1f}h). Tidak perlu catch-up; siklus berikutnya mengikuti jadwal."
+                            )
+                        else:
+                            logger.info(
+                                "[Recovery] Belum ada siklus tercatat di DB (instalasi baru). Menunggu jadwal pertama."
+                            )
             except Exception as e:
                 logger.error(f"[Recovery] Cycle and brief catch-up check failed: {e}")
 
             # Check news digest freshness
             try:
                 is_stale = True
-                async with get_session() as session:
-                    last_digest = (
-                        await session.execute(select(NewsDigest).order_by(NewsDigest.generated_at.desc()).limit(1))
-                    ).scalar_one_or_none()
-
-                    dt_now = datetime.now(timezone.utc)
-                    if last_digest and last_digest.generated_at:
-                        l_gen = last_digest.generated_at
-                        if l_gen.tzinfo is None:
-                            l_gen = l_gen.replace(tzinfo=timezone.utc)
-                        is_stale = (dt_now - l_gen).total_seconds() > 4 * 3600
+                last_digest_at = await orch_store.get_latest_news_digest_timestamp()
+                dt_now = datetime.now(timezone.utc)
+                if last_digest_at is not None:
+                    l_gen = last_digest_at
+                    if l_gen.tzinfo is None:
+                        l_gen = l_gen.replace(tzinfo=timezone.utc)
+                    is_stale = (dt_now - l_gen).total_seconds() > 4 * 3600
 
                 if is_stale:
                     logger.info("[Recovery] News digest stale/missing, generating fresh digest...")
                     processor = NewsDigestProcessor(self.settings)
-                    async with get_session() as digest_session:
-                        await processor.create_news_digest(digest_session, hours_back=12)
+                    async with orch_store.open_tx() as digest_session:
+                        digest_tx: Any = digest_session
+                        await processor.create_news_digest(digest_tx, hours_back=12)
             except Exception as e:
                 logger.error(f"[Recovery] News digest recovery failed: {e}")
 

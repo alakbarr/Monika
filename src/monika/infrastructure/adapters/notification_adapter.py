@@ -35,6 +35,13 @@ class InfrastructureNotificationAdapter(NotificationPort):
         except Exception as exc:
             return NotificationDeliveryResult(delivered=False, error=str(exc))
 
+    async def send_markdown(self, message: str) -> NotificationDeliveryResult:
+        try:
+            await self._resolve().send_markdown(message)
+            return NotificationDeliveryResult(delivered=True)
+        except Exception as exc:
+            return NotificationDeliveryResult(delivered=False, error=str(exc))
+
     async def send_warning(self, message: str) -> NotificationDeliveryResult:
         try:
             await self._resolve().send_warning(message)

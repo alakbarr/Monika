@@ -30,25 +30,32 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional, Set, Tuple
-
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any, AsyncContextManager, Dict, List, Optional, Set, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.event_bus import OrderStateChangedEvent, get_event_bus
+from monika.domain.entities.order_status import OrderStatus
+from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
 from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
-from monika.infrastructure.database.db import get_session, transactional_advisory_lock
-from monika.infrastructure.database.models import (
-    AssetAnalysis,
-    Order,
-    OrderEvent,
-    OrderStatus,
-    Position,
-    TradeOutcome,
-)
 
 logger = logging.getLogger("TradingAgent.OrderReconciler")
+
+
+def _trade_store() -> SchedulerTradeStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_trade_store", SchedulerTradeStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerTradeStorePort."""
+    return _trade_store().open_tx(read_only=read_only)
+
+
+def transactional_advisory_lock(session: Any, key: str) -> AsyncContextManager[bool]:
+    """Acquire a transactional advisory lock via SchedulerTradeStorePort."""
+    return _trade_store().advisory_lock_on_tx(session, key)
 
 
 class ReconciliationDeltaType(str, Enum):
@@ -143,7 +150,7 @@ class OrderReconciler:
 
     async def _publish_order_event(
         self,
-        order: Order,
+        order: Any,
         old_state: str,
         new_state: str,
         details: Optional[dict] = None,
@@ -166,7 +173,7 @@ class OrderReconciler:
 
     async def reconcile_orders(
         self,
-        session: AsyncSession,
+        session: Any,
         terminal_orders: List[dict],
         terminal_positions: List[dict],
     ) -> dict:
@@ -219,21 +226,8 @@ class OrderReconciler:
                 term_positions_by_comment[str(comm)] = p
 
         # Query live/non-paper in-flight orders (never reconcile paper orders against live terminal)
-        stmt = (
-            select(Order)
-            .where(
-                Order.status.in_(
-                    [
-                        OrderStatus.SUBMITTED,
-                        OrderStatus.ACCEPTED,
-                        OrderStatus.PARTIALLY_FILLED,
-                    ]
-                ),
-                Order.is_paper.is_not(True),
-            )
-            .order_by(Order.created_at.asc())
-        )
-        db_orders = (await session.execute(stmt)).scalars().all()
+        store = _trade_store()
+        db_orders: list[Any] = await store.list_inflight_live_orders(tx=session)
 
         for order in db_orders:
             stats["orders_checked"] += 1
@@ -330,21 +324,20 @@ class OrderReconciler:
                 stats["orders_filled"] += 1
 
                 # Spawn matching Position record if not already in DB
-                pos_conds = [Position.order_id == order.id]
-                if pos_ticket is not None:
-                    pos_conds.append(Position.mt5_ticket == pos_ticket)
-                if t_ticket is not None and t_ticket != pos_ticket:
-                    pos_conds.append(Position.mt5_ticket == t_ticket)
+                lookup_tickets = [int(t) for t in (pos_ticket, t_ticket) if t is not None]
+                existing_pos: Any = await store.find_position_by_order_or_tickets(
+                    order_id=order.id,
+                    tickets=lookup_tickets,
+                    tx=session,
+                )
 
-                existing_pos = (await session.execute(select(Position).where(or_(*pos_conds)))).scalar_one_or_none()
-
-                created_pos = None
+                created_pos: Any = None
                 if existing_pos is None:
                     ord_is_paper = getattr(order, "is_paper", None)
-                    created_pos = Position(
+                    created_pos = await store.create_position_record(
                         order_id=order.id,
                         analysis_id=order.analysis_id,
-                        mt5_ticket=pos_ticket,
+                        broker_ticket=pos_ticket,
                         symbol=order.symbol,
                         direction=order.direction.lower(),
                         volume=fill_vol,
@@ -356,9 +349,9 @@ class OrderReconciler:
                         is_paper=bool(ord_is_paper) if ord_is_paper is not None else self.dry_run,
                         source_strategy_id=getattr(order, "source_strategy_id", None),
                         decision_source=getattr(order, "decision_source", None),
+                        tx=session,
+                        flush=True,
                     )
-                    session.add(created_pos)
-                    await session.flush()
                     logger.info(
                         f"[OrderReconciler] Spawned Position #{pos_ticket} for filled Order {order.id} "
                         f"({order.symbol} {order.direction} {fill_vol} lots @ {fill_price})"
@@ -369,19 +362,10 @@ class OrderReconciler:
                 # Sync TradePlan legs if associated with order / analysis
                 if order.analysis_id:
                     try:
-                        from sqlalchemy.orm import selectinload
-
-                        from monika.infrastructure.database.models import TradePlan, TradePlanLeg
-
-                        plan_rec = (
-                            await session.execute(
-                                select(TradePlan)
-                                .options(selectinload(TradePlan.legs))
-                                .where(TradePlan.analysis_id == order.analysis_id)
-                                .order_by(TradePlan.created_at.desc())
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
+                        plan_rec: Any = await store.get_latest_trade_plan_with_legs(
+                            analysis_id=int(order.analysis_id),
+                            tx=session,
+                        )
                         if plan_rec:
                             if plan_rec.status == "PENDING_PROBE":
                                 plan_rec.status = "CONFIRMED_SCALE_IN"
@@ -433,9 +417,14 @@ class OrderReconciler:
                     elif self.mt5_client and hasattr(self.mt5_client, "get_deal_history"):
                         deals = await asyncio.wait_for(self.mt5_client.get_deal_history(t_ticket), timeout=10.0)
                     elif self.mt5_client and hasattr(self.mt5_client, "_run"):
-                        from monika.infrastructure.brokers.mt5.client import _get_deal_history
+                        from monika.application.bootstrap import resolve_port
 
-                        deals = await asyncio.wait_for(self.mt5_client._run(_get_deal_history, t_ticket), timeout=10.0)
+                        deals = await asyncio.wait_for(
+                            resolve_port("broker_gateway_port", BrokerGatewayPort).fetch_terminal_deal_history(
+                                self.mt5_client, t_ticket
+                            ),
+                            timeout=10.0,
+                        )
                 except Exception as deal_err:
                     logger.error(
                         "[OrderReconciler] Deal history fetch failed for Order %s (#%s) — preserving status (fail-closed): %s",
@@ -464,17 +453,19 @@ class OrderReconciler:
                 # Spawn closed position and trade outcome so accounting is not lost!
                 deal_pnl = sum(getattr(d, "profit", 0.0) for d in deals)
                 exit_deal = deals[-1]
-                pos_conds = [Position.order_id == order.id]
-                if t_ticket is not None:
-                    pos_conds.append(Position.mt5_ticket == t_ticket)
-                existing_pos = (await session.execute(select(Position).where(or_(*pos_conds)))).scalar_one_or_none()
+                lookup_tickets = [int(t_ticket)] if t_ticket is not None else []
+                existing_pos = await store.find_position_by_order_or_tickets(
+                    order_id=order.id,
+                    tickets=lookup_tickets,
+                    tx=session,
+                )
 
                 if existing_pos is None:
                     ord_is_paper = getattr(order, "is_paper", None)
-                    closed_pos = Position(
+                    closed_pos: Any = await store.create_position_record(
                         order_id=order.id,
                         analysis_id=order.analysis_id,
-                        mt5_ticket=t_ticket,
+                        broker_ticket=t_ticket,
                         symbol=order.symbol,
                         direction=order.direction.lower(),
                         volume=float(getattr(deals[0], "volume", order.requested_volume)),
@@ -488,9 +479,9 @@ class OrderReconciler:
                         is_paper=bool(ord_is_paper) if ord_is_paper is not None else self.dry_run,
                         source_strategy_id=getattr(order, "source_strategy_id", None),
                         decision_source=getattr(order, "decision_source", None),
+                        tx=session,
+                        flush=True,
                     )
-                    session.add(closed_pos)
-                    await session.flush()
 
                     # Create TradeOutcome with actual holding_hours
                     try:
@@ -502,7 +493,7 @@ class OrderReconciler:
                             calc_holding = max(0.0, (c_utc - o_utc).total_seconds() / 3600.0)
                         else:
                             calc_holding = 0.0
-                        outcome = TradeOutcome(
+                        await store.add_trade_outcome(
                             analysis_id=order.analysis_id,
                             position_id=closed_pos.id,
                             symbol=order.symbol,
@@ -518,8 +509,8 @@ class OrderReconciler:
                             was_profitable=deal_pnl > 0,
                             exit_reason="external_terminal_deal_close",
                             source_strategy_id=getattr(order, "source_strategy_id", None),
+                            tx=session,
                         )
-                        session.add(outcome)
                     except Exception as out_err:
                         logger.debug(f"[OrderReconciler] TradeOutcome creation note: {out_err}")
 
@@ -628,7 +619,7 @@ class OrderReconciler:
 
     async def reconcile_positions(
         self,
-        session: AsyncSession,
+        session: Any,
         terminal_positions: List[dict],
     ) -> dict:
         """
@@ -653,8 +644,12 @@ class OrderReconciler:
                     logging.getLogger("monika.suppressed").debug("suppressed")
 
         # Query live DB positions with status == 'open' (paper positions are never on live MT5 terminal)
-        stmt = select(Position).where(Position.status == "open", Position.is_paper.is_(False))
-        open_db_positions = (await session.execute(stmt)).scalars().all()
+        store = _trade_store()
+        open_db_positions: list[Any] = await store.list_positions_by_status(
+            statuses=["open"],
+            is_paper=False,
+            tx=session,
+        )
 
         for db_pos in open_db_positions:
             if getattr(db_pos, "is_paper", False):
@@ -686,10 +681,13 @@ class OrderReconciler:
                         elif self.broker_adapter and hasattr(self.broker_adapter, "get_deals"):
                             deals = await asyncio.wait_for(self.broker_adapter.get_deals(ticket), timeout=10.0)
                         elif self.mt5_client and hasattr(self.mt5_client, "_run"):
-                            from monika.infrastructure.brokers.mt5.client import _get_deal_history
+                            from monika.application.bootstrap import resolve_port
 
                             deals = await asyncio.wait_for(
-                                self.mt5_client._run(_get_deal_history, ticket), timeout=10.0
+                                resolve_port("broker_gateway_port", BrokerGatewayPort).fetch_terminal_deal_history(
+                                    self.mt5_client, ticket
+                                ),
+                                timeout=10.0,
                             )
                     except Exception:
                         deals = []
@@ -726,18 +724,15 @@ class OrderReconciler:
 
                 # Create TradeOutcome for analytics & memory outcome linker
                 try:
-                    existing_outcome = (
-                        await session.execute(select(TradeOutcome).where(TradeOutcome.position_id == db_pos.id))
-                    ).scalar_one_or_none()
+                    has_outcome = await store.has_trade_outcome_for_position(position_id=int(db_pos.id), tx=session)
 
-                    if existing_outcome is None:
-                        related_analysis = None
+                    if not has_outcome:
+                        related_analysis: Any = None
                         if db_pos.analysis_id:
-                            related_analysis = (
-                                await session.execute(
-                                    select(AssetAnalysis).where(AssetAnalysis.id == db_pos.analysis_id)
-                                )
-                            ).scalar_one_or_none()
+                            related_analysis = await store.get_asset_analysis_by_id(
+                                analysis_id=int(db_pos.analysis_id),
+                                tx=session,
+                            )
 
                         exit_price = getattr(db_pos, "_mt5_exit_price", None) or db_pos.entry_price
                         closed_at = db_pos.closed_at
@@ -752,7 +747,7 @@ class OrderReconciler:
                             )
                             holding_duration = max(0.0, (c_utc - o_utc).total_seconds() / 3600.0)
 
-                        outcome = TradeOutcome(
+                        await store.add_trade_outcome(
                             analysis_id=db_pos.analysis_id,
                             position_id=db_pos.id,
                             symbol=db_pos.symbol,
@@ -772,8 +767,8 @@ class OrderReconciler:
                             exit_reason="external_terminal_close",
                             was_debate_modified=bool(getattr(related_analysis, "was_debate_modified", False)),
                             decision_source=getattr(related_analysis, "decision_source", None),
+                            tx=session,
                         )
-                        session.add(outcome)
 
                         strat_id = getattr(related_analysis, "source_strategy_id", None) if related_analysis else None
                         if strat_id:
@@ -832,9 +827,7 @@ class OrderReconciler:
         known_tickets = {p.mt5_ticket for p in open_db_positions if p.mt5_ticket is not None}
         for t_ticket, t_pos in term_positions_by_ticket.items():
             if t_ticket not in known_tickets:
-                existing_any = (
-                    await session.execute(select(Position).where(Position.mt5_ticket == t_ticket))
-                ).scalar_one_or_none()
+                existing_any = await store.find_position_by_ticket(broker_ticket=t_ticket, tx=session)
 
                 if existing_any is None:
                     raw_dir = t_pos.get("direction")
@@ -853,8 +846,10 @@ class OrderReconciler:
                             raw_type,
                         )
                         continue
-                    adopted_pos = Position(
-                        mt5_ticket=t_ticket,
+                    adopted_pos: Any = await store.create_position_record(
+                        order_id=None,
+                        analysis_id=None,
+                        broker_ticket=t_ticket,
                         symbol=t_pos.get("symbol", ""),
                         direction=adopted_dir,
                         volume=float(t_pos.get("volume", 0.1)),
@@ -864,8 +859,9 @@ class OrderReconciler:
                         opened_at=t_pos.get("time") or clock.now(),
                         status="open",
                         is_paper=False,
+                        tx=session,
+                        flush=False,
                     )
-                    session.add(adopted_pos)
                     stats["untracked_adopted"] += 1
                     stats["delta_classification"][ReconciliationDeltaType.UNKNOWN_FILL.value] += 1
                     logger.warning(
@@ -875,7 +871,7 @@ class OrderReconciler:
 
         return stats
 
-    async def reconcile_once(self, session: Optional[AsyncSession] = None) -> dict:
+    async def reconcile_once(self, session: Optional[Any] = None) -> dict:
         """
         Execute one full reconciliation cycle across orders and positions.
         """

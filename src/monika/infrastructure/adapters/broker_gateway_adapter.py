@@ -264,6 +264,11 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
 
         return MT5Client(settings=dict(settings))
 
+    def create_heartbeat_manager(self, common_path: str = "") -> object:
+        from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
+
+        return HeartbeatManager(mt5_common_path=common_path)
+
     def create_live_broker(
         self,
         client: object,
@@ -284,6 +289,13 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
         from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
 
         return isinstance(adapter, MT5LiveAdapter)
+
+    async def fetch_terminal_deal_history(self, client: object, broker_ticket: int) -> list[object]:
+        from monika.infrastructure.brokers.mt5 import client as mt5_client_mod
+
+        cli: Any = client
+        deals = await cli._run(mt5_client_mod._get_deal_history, broker_ticket)
+        return list(deals) if deals else []
 
     @property
     def clock(self) -> BrokerClockPort:

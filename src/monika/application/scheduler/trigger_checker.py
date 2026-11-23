@@ -16,24 +16,30 @@ import json
 import logging
 import math
 from datetime import datetime, timedelta, timezone
-from typing import Optional
-
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from typing import Any, AsyncContextManager, Optional
 
 import monika.core.primitives.clock as clock
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import (
-    ActivityLog,
-    AssetAnalysis,
-    PriceOHLCV,
-    TechnicalIndicator,
-    TradeTrigger,
-)
-from monika.infrastructure.database.safe_ops import safe_commit
+from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+from monika.domain.ports.notification_port import NotificationPort
+from monika.domain.ports.scheduler_trigger_store_port import SchedulerTriggerStorePort
 
 logger = logging.getLogger("TradingAgent.TriggerChecker")
+
+
+def _trigger_store() -> SchedulerTriggerStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_trigger_store", SchedulerTriggerStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerTriggerStorePort."""
+    return _trigger_store().open_tx(read_only=read_only)
+
+
+async def safe_commit(session: Any, label: str = "") -> None:
+    """Commit transaction safely via SchedulerTriggerStorePort."""
+    await _trigger_store().commit_tx(session, label=label)
 
 
 class TriggerChecker:
@@ -118,21 +124,18 @@ class TriggerChecker:
         fired_count = 0
         reanalyzed = []
 
+        store = _trigger_store()
         for trigger in pending:
             try:
                 eval_result = await self._evaluate_trigger(trigger)
                 if eval_result == "invalid":
                     async with get_session() as session:
-                        await session.execute(
-                            update(TradeTrigger).where(TradeTrigger.id == trigger.id).values(status="invalid")
-                        )
+                        await store.update_trigger_status(trigger_id=trigger.id, status="invalid", tx=session)
                         await safe_commit(session, label="trigger_invalid")
                     continue
                 elif eval_result == "expired":
                     async with get_session() as session:
-                        await session.execute(
-                            update(TradeTrigger).where(TradeTrigger.id == trigger.id).values(status="expired")
-                        )
+                        await store.update_trigger_status(trigger_id=trigger.id, status="expired", tx=session)
                         await safe_commit(session, label="trigger_expired")
                     continue
                 elif eval_result is True:
@@ -179,14 +182,10 @@ class TriggerChecker:
                                 if cur_px is None:
                                     try:
                                         async with get_session() as s_px:
-                                            lb = (
-                                                await s_px.execute(
-                                                    select(PriceOHLCV)
-                                                    .where(PriceOHLCV.symbol == resolved_sym)
-                                                    .order_by(PriceOHLCV.timestamp.desc())
-                                                    .limit(1)
-                                                )
-                                            ).scalar_one_or_none()
+                                            lb: Any = await store.get_latest_price_bar(
+                                                symbols=[resolved_sym],
+                                                tx=s_px,
+                                            )
                                             if lb and getattr(lb, "close", None) is not None:
                                                 cur_px = float(lb.close)
                                     except Exception:
@@ -204,10 +203,8 @@ class TriggerChecker:
                                     f"Trigger {trigger.id} price condition met, but invalidated by Jev System One check (risk={jev_val.get('invalidation_risk')})"
                                 )
                                 async with get_session() as session:
-                                    await session.execute(
-                                        update(TradeTrigger)
-                                        .where(TradeTrigger.id == trigger.id)
-                                        .values(status="invalid")
+                                    await store.update_trigger_status(
+                                        trigger_id=trigger.id, status="invalid", tx=session
                                     )
                                     await safe_commit(session, label="trigger_jev_invalidated")
                                 continue
@@ -245,7 +242,7 @@ class TriggerChecker:
                     # User-level price alert notification dispatch
                     if trigger_cond.get("is_user_alert"):
                         try:
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                            from monika.application.bootstrap import resolve_port
 
                             p_level = trigger_cond.get("price") or trigger_cond.get("target_price")
                             cond_dir = trigger_cond.get("direction") or trigger_cond.get("condition", "")
@@ -253,7 +250,8 @@ class TriggerChecker:
                             alert_msg = f" <b>Price Alert Triggered!</b>\n\n<b>Symbol:</b> {symbol}\n<b>Condition:</b> Price reached {cond_dir} {p_level}"
                             if note_text:
                                 alert_msg += f"\n<b>Note:</b> {note_text}"
-                            await AgentNotifier().send_message(alert_msg)
+                            notifier_alert: Any = resolve_port("notification_port", NotificationPort).create_notifier()
+                            await notifier_alert.send_message(alert_msg)
                             logger.info(f"User price alert notification sent for trigger #{trigger.id} ({symbol})")
                         except Exception as alert_notify_err:
                             logger.error(f"Failed to send user alert notification: {alert_notify_err}")
@@ -281,14 +279,12 @@ class TriggerChecker:
                                     f"Preplanned order result for {symbol}: {exec_res.summary() if hasattr(exec_res, 'summary') else exec_res}"
                                 )
                                 try:
-                                    from monika.infrastructure.database.event_store import TradingEventStore
-
-                                    await TradingEventStore.emit(
-                                        session=session,
+                                    await store.emit_trading_event(
                                         event_type="trigger.price_level",
                                         payload={"symbol": symbol, "trigger_id": trigger.id, "preplanned": True},
                                         correlation_id=f"trigger_{trigger.id}",
                                         actor="trigger_checker",
+                                        tx=session,
                                     )
                                 except Exception:
                                     logging.getLogger("monika.suppressed").debug("suppressed")
@@ -356,9 +352,11 @@ class TriggerChecker:
                                             f"auto_execute=false — sending trade proposal for {symbol} (analysis #{analysis_res.get('analysis_id')}) from trigger re-analysis"
                                         )
                                     try:
-                                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                                        from monika.application.bootstrap import resolve_port
 
-                                        notifier = AgentNotifier()
+                                        notif_port = resolve_port("notification_port", NotificationPort)
+                                        notifier: Any = notif_port.create_notifier()
+                                        notifier_cls: Any = notif_port.get_notifier_factory()
                                         ana_id = analysis_res.get("analysis_id")
                                         dec = analysis_res.get("decision", "").upper()
                                         conf = analysis_res.get("confidence", 0.0)
@@ -367,7 +365,7 @@ class TriggerChecker:
 
                                         keyboard = None
                                         try:
-                                            keyboard = AgentNotifier.build_trade_proposal_keyboard(str(ana_id))
+                                            keyboard = notifier_cls.build_trade_proposal_keyboard(str(ana_id))
                                         except Exception as kb_err:
                                             logger.debug(
                                                 f"Could not build inline keyboard for trade proposal: {kb_err}"
@@ -409,36 +407,22 @@ class TriggerChecker:
         }
 
     async def check_invalidation_conditions(self) -> list[dict]:
-        from sqlalchemy import select as _select
-
-        from monika.infrastructure.database.models import AssetAnalysis, Position, PriceOHLCV, SystemConfig
-
         alerts = []
+        store = _trigger_store()
 
         async with get_session() as session:
-            open_positions = (
-                (
-                    await session.execute(
-                        _select(Position)
-                        .where(Position.status == "open")
-                        .where(Position.is_paper.is_(bool(self.dry_run)))
-                    )
-                )
-                .scalars()
-                .all()
+            open_positions: list[Any] = await store.list_open_positions(
+                is_paper=bool(self.dry_run),
+                status="open",
+                tx=session,
             )
 
             for pos in open_positions:
-                analysis = (
-                    await session.execute(
-                        _select(AssetAnalysis)
-                        .where(AssetAnalysis.symbol == pos.symbol)
-                        .where(AssetAnalysis.generated_at <= pos.opened_at)
-                        .where(AssetAnalysis.decision.in_(["buy", "sell"]))
-                        .order_by(AssetAnalysis.generated_at.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                analysis: Any = await store.get_latest_actionable_analysis_before(
+                    symbol=pos.symbol,
+                    opened_at=pos.opened_at,
+                    tx=session,
+                )
 
                 if not analysis:
                     continue
@@ -458,15 +442,11 @@ class TriggerChecker:
                         logger.debug(f"Failed to fetch live tick for {pos.symbol}: {tick_err}")
 
                 if current_price is None:
-                    last_bar = (
-                        await session.execute(
-                            _select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol == pos.symbol)
-                            .where(PriceOHLCV.timeframe.in_(["H1", "H4", "M15"]))
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(1)
-                        )
-                    ).scalar_one_or_none()
+                    last_bar: Any = await store.get_latest_price_bar(
+                        symbols=[pos.symbol],
+                        timeframes=["H1", "H4", "M15"],
+                        tx=session,
+                    )
 
                     if not last_bar:
                         continue
@@ -560,15 +540,13 @@ class TriggerChecker:
 
                 # Dedup alert (max once per 4h)
                 alert_key = f"invalidation_alerted_{pos.id}"
-                last_alert = (
-                    await session.execute(_select(SystemConfig).where(SystemConfig.key == alert_key))
-                ).scalar_one_or_none()
+                last_alert_val = await store.get_system_config_value(key=alert_key, tx=session)
                 now_str = datetime.now(timezone.utc).isoformat()
 
                 should_alert = True
-                if last_alert and last_alert.value:
+                if last_alert_val:
                     try:
-                        last_time = datetime.fromisoformat(last_alert.value)
+                        last_time = datetime.fromisoformat(last_alert_val)
                         if last_time.tzinfo is None:
                             last_time = last_time.replace(tzinfo=timezone.utc)
                         if (datetime.now(timezone.utc) - last_time).total_seconds() < 14400:  # 4h
@@ -585,17 +563,13 @@ class TriggerChecker:
                         f"Consider closing position manually."
                     )
                     # Persist alert timestamp FIRST to prevent spam loop
-                    if last_alert:
-                        last_alert.value = now_str
-                    else:
-                        session.add(SystemConfig(key=alert_key, value=now_str))
-                    await session.commit()
+                    await store.upsert_system_config(key=alert_key, value=now_str, tx=session, commit=True)
 
                     # Send notification (non-blocking, failure won't cause resend)
                     try:
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                        from monika.application.bootstrap import resolve_port
 
-                        await AgentNotifier().send_warning(alert_msg)
+                        await resolve_port("notification_port", NotificationPort).send_warning(alert_msg)
                         logger.warning(f"Invalidation alert sent for {pos.symbol} position {pos.id}")
                     except Exception as e:
                         logger.error(f"Failed to send invalidation alert (state saved, no resend): {e}")
@@ -677,38 +651,30 @@ class TriggerChecker:
     # DB helpers
     # ------------------------------------------------------------------
 
-    async def _handle_force_close(self, trigger: TradeTrigger) -> bool:
+    async def _handle_force_close(self, trigger: Any) -> bool:
         """Execute time-based force close and return True only when broker and paper state are closed."""
         from monika.domain.market.instrument_identity import symbol_query_aliases
         from monika.domain.risk.position_math import validated_stop_distance
-        from monika.infrastructure.database.models import PaperTradeRecord, Position
 
         now_utc = clock.now()
         if now_utc.tzinfo is None:
             now_utc = now_utc.replace(tzinfo=timezone.utc)
 
+        store = _trigger_store()
         async with get_session() as session:
-            open_positions = list(
-                (
-                    await session.execute(
-                        select(Position)
-                        .where(Position.analysis_id == trigger.asset_analysis_id)
-                        .where(Position.status == "open")
-                    )
-                )
-                .scalars()
-                .all()
+            open_positions: list[Any] = await store.list_open_positions(
+                analysis_id=trigger.asset_analysis_id,
+                status="open",
+                tx=session,
             )
-            open_papers = list(
-                (
-                    await session.execute(
-                        select(PaperTradeRecord)
-                        .where(PaperTradeRecord.analysis_id == trigger.asset_analysis_id)
-                        .where(PaperTradeRecord.status == "open")
-                    )
+            open_papers: list[Any] = (
+                await store.list_paper_trades_for_analysis(
+                    analysis_id=int(trigger.asset_analysis_id),
+                    status="open",
+                    tx=session,
                 )
-                .scalars()
-                .all()
+                if trigger.asset_analysis_id is not None
+                else []
             )
 
             if not open_positions and not open_papers:
@@ -735,7 +701,13 @@ class TriggerChecker:
                                 )
                                 return False
                             ana_id = getattr(pos, "analysis_id", None)
-                            if is_paper_pos and isinstance(ana_id, int) and not isinstance(ana_id, bool):
+                            if (
+                                is_paper_pos
+                                and isinstance(close_res, dict)
+                                and close_res.get("paper_record_id") is not None
+                                and isinstance(ana_id, int)
+                                and not isinstance(ana_id, bool)
+                            ):
                                 closed_paper_analysis_ids.add(int(ana_id))
                             logger.info(
                                 f"[TriggerChecker] Force-closed {pos.symbol} ticket={pos.mt5_ticket} (edge max-hold)"
@@ -756,16 +728,12 @@ class TriggerChecker:
                 exit_px = None
                 sym_aliases = symbol_query_aliases(pt.symbol)
                 for tf in ("M15", "H1", "H4", "D1"):
-                    bar = (
-                        await session.execute(
-                            select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol.in_(sym_aliases))
-                            .where(PriceOHLCV.timeframe == tf)
-                            .where(PriceOHLCV.timestamp <= now_utc)
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(1)
-                        )
-                    ).scalar_one_or_none()
+                    bar: Any = await store.get_latest_price_bar(
+                        symbols=sym_aliases,
+                        timeframes=[tf],
+                        before_or_at=now_utc,
+                        tx=session,
+                    )
                     if bar and getattr(bar, "close", None):
                         exit_px = float(bar.close)
                         break
@@ -789,23 +757,16 @@ class TriggerChecker:
             await safe_commit(session, label="force_close_positions")
             return True
 
-    async def _handle_cancel_pending_order(self, trigger: TradeTrigger) -> bool:
+    async def _handle_cancel_pending_order(self, trigger: Any) -> bool:
         """Batalkan pending live order atau pending paper trade yang telah melewati TTL."""
-        from monika.infrastructure.database.models import PaperTradeRecord, Position
-
         all_cancelled = True
+        store = _trigger_store()
         async with get_session() as session:
             # 1. Batalkan pending live order
-            pending_pos = (
-                (
-                    await session.execute(
-                        select(Position)
-                        .where(Position.analysis_id == trigger.asset_analysis_id)
-                        .where(Position.status == "pending")
-                    )
-                )
-                .scalars()
-                .all()
+            pending_pos: list[Any] = await store.list_open_positions(
+                analysis_id=trigger.asset_analysis_id,
+                status="pending",
+                tx=session,
             )
             for p in pending_pos:
                 broker_cancelled = True
@@ -831,16 +792,14 @@ class TriggerChecker:
                     all_cancelled = False
 
             # 2. Batalkan pending paper trade
-            pending_paper = (
-                (
-                    await session.execute(
-                        select(PaperTradeRecord)
-                        .where(PaperTradeRecord.analysis_id == trigger.asset_analysis_id)
-                        .where(PaperTradeRecord.status == "pending")
-                    )
+            pending_paper: list[Any] = (
+                await store.list_paper_trades_for_analysis(
+                    analysis_id=int(trigger.asset_analysis_id),
+                    status="pending",
+                    tx=session,
                 )
-                .scalars()
-                .all()
+                if trigger.asset_analysis_id is not None
+                else []
             )
             for pt in pending_paper:
                 pt.status = "cancelled"
@@ -886,40 +845,36 @@ class TriggerChecker:
         finally:
             self._reanalyzing_symbols.discard(symbol)
 
-    async def _expire_stale_triggers(self, session: AsyncSession) -> int:
+    async def _expire_stale_triggers(self, session: Any) -> int:
         """Batch auto-expire stale triggers that exceeded max_age_hours."""
         cutoff_time = datetime.now(timezone.utc) - timedelta(hours=self.max_age_hours)
-        result = await session.execute(
-            update(TradeTrigger)
-            .where(TradeTrigger.status == "pending")
-            .where(TradeTrigger.trigger_type.in_(["price_level", "indicator", "news"]))
-            .where(TradeTrigger.created_at < cutoff_time)
-            .values(status="expired")
+        expired_count = await _trigger_store().expire_stale_triggers(
+            cutoff_time=cutoff_time,
+            trigger_types=["price_level", "indicator", "news"],
+            tx=session,
         )
-        expired_count = int(getattr(result, "rowcount", 0) or 0)
         if expired_count > 0:
-            await session.commit()
             logger.info(f"Auto-expired {expired_count} stale pending triggers (age > {self.max_age_hours}h)")
         return expired_count
 
-    async def _get_pending_triggers(self, session: AsyncSession) -> list[TradeTrigger]:
+    async def _get_pending_triggers(self, session: Any) -> list[Any]:
         """Ambil pending triggers with eagerly loaded analysis relationship."""
-        result = await session.execute(
-            select(TradeTrigger).options(selectinload(TradeTrigger.analysis)).where(TradeTrigger.status == "pending")
-        )
-        return list(result.scalars().all())
+        return await _trigger_store().list_pending_triggers_with_analysis(tx=session)
 
-    async def _fire_trigger(self, session: AsyncSession, trigger: TradeTrigger) -> Optional[str]:
+    async def _fire_trigger(self, session: Any, trigger: Any) -> Optional[str]:
         """Update status menjadi 'fired' & log ke activity_log."""
         now = datetime.now(timezone.utc)
+        store = _trigger_store()
 
         # Mark fired
-        await session.execute(
-            update(TradeTrigger).where(TradeTrigger.id == trigger.id).values(status="fired", fired_at=now)
-        )
+        await store.update_trigger_status(trigger_id=trigger.id, status="fired", fired_at=now, tx=session)
 
         # Get the symbol from the linked AssetAnalysis or condition_json
-        analysis = await session.get(AssetAnalysis, trigger.asset_analysis_id) if trigger.asset_analysis_id else None
+        analysis: Any = (
+            await store.get_asset_analysis_by_id(analysis_id=int(trigger.asset_analysis_id), tx=session)
+            if trigger.asset_analysis_id
+            else None
+        )
         symbol = analysis.symbol if analysis else None
         if not symbol:
             try:
@@ -935,16 +890,15 @@ class TriggerChecker:
         except Exception as json_err:
             logger.debug(f"Failed to parse trigger {trigger.id} condition_json for activity log: {json_err}")
 
-        session.add(
-            ActivityLog(
-                category="trading",
-                description=(
-                    f"Trigger FIRED: id={trigger.id} type={trigger.trigger_type} "
-                    f"symbol={symbol} condition={json.dumps(condition)[:200]}"
-                ),
-                related_id=trigger.id,
-                actor="trigger_checker",
-            )
+        await store.log_activity(
+            category="trading",
+            description=(
+                f"Trigger FIRED: id={trigger.id} type={trigger.trigger_type} "
+                f"symbol={symbol} condition={json.dumps(condition)[:200]}"
+            ),
+            related_id=trigger.id,
+            actor="trigger_checker",
+            tx=session,
         )
         await safe_commit(session, label="fire_trigger")
         logger.info(f"Trigger {trigger.id} fired: {trigger.trigger_type} for {symbol}")
@@ -954,7 +908,7 @@ class TriggerChecker:
     # Condition evaluators (pure logic, no LLM call)
     # ------------------------------------------------------------------
 
-    async def _evaluate_trigger(self, trigger: TradeTrigger) -> "bool | str":
+    async def _evaluate_trigger(self, trigger: Any) -> "bool | str":
         """Evaluasi apakah kondisi terpenuhi (True), belum (False), kedaluwarsa ('expired'), atau cacat ('invalid')."""
         trigger_type = trigger.trigger_type
         if trigger_type and trigger_type.startswith("price_") and trigger_type not in ("price_level", "price"):
@@ -986,7 +940,7 @@ class TriggerChecker:
             logger.debug(f"Unknown trigger type: {trigger_type}")
             return "invalid"
 
-    def _check_macro_event(self, trigger: TradeTrigger, condition: dict) -> "bool | str":
+    def _check_macro_event(self, trigger: Any, condition: dict) -> "bool | str":
         """
         Evaluates macro_event triggers (e.g. post-NFP/CPI settlement).
         Fires only after the post-event settlement window (default 15 minutes) has elapsed.
@@ -1018,11 +972,12 @@ class TriggerChecker:
             logger.debug(f"Error checking macro_event trigger {trigger.id}: {e}")
             return False
 
-    async def _check_price_level(self, trigger: TradeTrigger, condition: dict) -> "bool | str":
+    async def _check_price_level(self, trigger: Any, condition: dict) -> "bool | str":
         """Evaluasi harga crossing level (above/below)."""
         raw_price = condition.get("price") if condition.get("price") is not None else condition.get("target_price")
         direction = condition.get("direction") or condition.get("condition")  # "above" or "below"
         symbol = condition.get("symbol")
+        store = _trigger_store()
         if not symbol:
             try:
                 if hasattr(trigger, "analysis") and trigger.analysis:
@@ -1032,7 +987,10 @@ class TriggerChecker:
             if not symbol and getattr(trigger, "asset_analysis_id", None):
                 try:
                     async with get_session() as s:
-                        row = await s.get(AssetAnalysis, trigger.asset_analysis_id)
+                        row: Any = await store.get_asset_analysis_by_id(
+                            analysis_id=int(trigger.asset_analysis_id),
+                            tx=s,
+                        )
                         if row:
                             symbol = row.symbol
                 except Exception:
@@ -1069,16 +1027,15 @@ class TriggerChecker:
 
         async with get_session() as session:
             from monika.domain.market.instrument_identity import symbol_query_aliases
-            from monika.infrastructure.database.models import PriceOHLCV
 
             sym_aliases = symbol_query_aliases(symbol)
             tf = condition.get("timeframe")
-            stmt = select(PriceOHLCV).where(PriceOHLCV.symbol.in_(sym_aliases))
-            if tf:
-                stmt = stmt.where(PriceOHLCV.timeframe == str(tf).strip().upper())
-            stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(1)
-
-            last_bar = (await session.execute(stmt)).scalar_one_or_none()
+            tf_list = [str(tf).strip().upper()] if tf else None
+            last_bar: Any = await store.get_latest_price_bar(
+                symbols=sym_aliases,
+                timeframes=tf_list,
+                tx=session,
+            )
 
             if last_bar is None:
                 return False
@@ -1130,10 +1087,11 @@ class TriggerChecker:
 
         return False
 
-    async def _check_indicator(self, trigger: TradeTrigger, condition: dict) -> "bool | str":
+    async def _check_indicator(self, trigger: Any, condition: dict) -> "bool | str":
         """Evaluasi nilai indikator crossing threshold."""
         indicator_name = condition.get("indicator")
         symbol = condition.get("symbol")
+        store = _trigger_store()
         if not symbol:
             try:
                 if hasattr(trigger, "analysis") and trigger.analysis:
@@ -1143,7 +1101,10 @@ class TriggerChecker:
             if not symbol and getattr(trigger, "asset_analysis_id", None):
                 try:
                     async with get_session() as s:
-                        row = await s.get(AssetAnalysis, trigger.asset_analysis_id)
+                        row: Any = await store.get_asset_analysis_by_id(
+                            analysis_id=int(trigger.asset_analysis_id),
+                            tx=s,
+                        )
                         if row:
                             symbol = row.symbol
                 except Exception:
@@ -1166,16 +1127,12 @@ class TriggerChecker:
             from monika.domain.market.instrument_identity import symbol_query_aliases
 
             sym_aliases = symbol_query_aliases(symbol)
-            row = (
-                await session.execute(
-                    select(TechnicalIndicator)
-                    .where(TechnicalIndicator.symbol.in_(sym_aliases))
-                    .where(TechnicalIndicator.timeframe == timeframe)
-                    .where(TechnicalIndicator.indicator_name == indicator_name)
-                    .order_by(TechnicalIndicator.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            row: Any = await store.get_latest_indicator_row(
+                symbols=sym_aliases,
+                timeframe=timeframe,
+                indicator_name=indicator_name,
+                tx=session,
+            )
 
             if row is None:
                 return False
@@ -1243,7 +1200,7 @@ class TriggerChecker:
         return False
 
     @staticmethod
-    def _check_time(trigger: TradeTrigger, condition: dict) -> "bool | str":
+    def _check_time(trigger: Any, condition: dict) -> "bool | str":
         """Evaluasi waktu tercapai (time-based)."""
         fire_at_str = condition.get("fire_at")
         if fire_at_str:
@@ -1258,7 +1215,7 @@ class TriggerChecker:
         return TriggerChecker._trigger_age_exceeded(trigger, max_hours=6)
 
     @staticmethod
-    def _trigger_age_exceeded(trigger: TradeTrigger, max_hours: float) -> bool:
+    def _trigger_age_exceeded(trigger: Any, max_hours: float) -> bool:
         """Safety net: True jika usia trigger melebihi `max_hours`."""
         if trigger.created_at is None:
             return False
@@ -1270,7 +1227,7 @@ class TriggerChecker:
 
     async def validate_trigger_with_jev(
         self,
-        trigger: TradeTrigger,
+        trigger: Any,
         current_price: Optional[float] = None,
         symbol: Optional[str] = None,
         macro_context: Optional[str] = None,
@@ -1282,9 +1239,11 @@ class TriggerChecker:
         try:
             from typesafe_sdk import Noul, Score
 
-            from monika.infrastructure.providers.llm_factory import get_client_for_task
+            from monika.application.bootstrap import resolve_port
 
-            client = get_client_for_task("jev_trigger_validator", self.settings)
+            client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
+                "jev_trigger_validator", self.settings
+            )
 
             created = trigger.created_at
             if created and created.tzinfo is None:

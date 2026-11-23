@@ -97,5 +97,57 @@ class InfrastructureLlmRuntimeAdapter(LlmRuntimePort):
             approaching_limit=bool(tracker.is_approaching_limit()),
         )
 
+    def reset_context_tracker(self, *, cycle_id: str) -> None:
+        tracker = self._tracker or get_context_tracker()
+        tracker.reset(cycle_id=cycle_id)
+
+    def create_cache_warmer(self, settings: Mapping[str, object]) -> object:
+        from monika.infrastructure.llm.cache_warmer import CacheWarmer
+
+        cfg = settings if isinstance(settings, dict) else dict(settings)
+        return CacheWarmer(cfg)
+
+    def create_graph_checkpoint_saver(self, db_path: str) -> object:
+        from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
+
+        return SqliteCheckpointSaver(db_path=db_path)
+
+    async def get_gemini_rate_usage(self, *, tx: object) -> dict[str, dict[str, object]]:
+        from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+
+        limiter = GeminiRateLimiter(tx)
+        await GeminiRateLimiter._ensure_initialized(tx)
+        flash_usage = await limiter.get_usage("flash")
+        lite_usage = await limiter.get_usage("flash_lite")
+        return {
+            "flash": dict(flash_usage) if isinstance(flash_usage, Mapping) else {},
+            "flash_lite": dict(lite_usage) if isinstance(lite_usage, Mapping) else {},
+        }
+
+    async def run_timesfm_universe_forecasts(
+        self,
+        *,
+        settings: Mapping[str, object],
+        symbols: list[str],
+        tx: object,
+        timeframe: str = "H1",
+        horizon_steps: int = 24,
+    ) -> None:
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
+
+        if not isinstance(tx, AsyncSession):
+            return
+        cfg = settings if isinstance(settings, dict) else dict(settings)
+        tfm_engine = TimesFMEngine(cfg)
+        if tfm_engine.enabled:
+            await tfm_engine.generate_and_store_universe_forecasts(
+                tx,
+                symbols,
+                timeframe=timeframe,
+                horizon_steps=horizon_steps,
+            )
+
 
 __all__ = ["InfrastructureLlmRuntimeAdapter"]

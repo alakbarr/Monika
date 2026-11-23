@@ -173,69 +173,25 @@ class ActivePositionStateCache:
             if self.is_fresh() and self.is_kill_fresh():
                 return
 
+            from monika.application.bootstrap import resolve_port
             from monika.core.paths import get_data_dir
-            from monika.infrastructure.database.models import Position, SystemConfig
-            from sqlalchemy import select
+            from monika.domain.ports.scheduler_risk_store_port import SchedulerRiskStorePort
 
             disk_flag = (get_data_dir() / "kill_switch.flag").exists()
-
-            if session_factory is None:
-                from monika.infrastructure.database.db import get_session
-
-                target_factory = get_session
-            else:
-                target_factory = session_factory
+            store = resolve_port("scheduler_risk_store", SchedulerRiskStorePort)
+            target_factory = store.open_tx if session_factory is None else session_factory
 
             try:
                 async with target_factory() as session:
-                    # 1. Kill switch config
-                    stmt_cfg = select(SystemConfig).where(SystemConfig.key == "kill_switch")
-                    res_cfg = await session.execute(stmt_cfg)
-                    cfg_item = getattr(res_cfg, "scalar_one_or_none", None)
-                    if callable(cfg_item):
-                        cfg_val = cfg_item()
-                    else:
-                        cfg_val = None
-                    db_kill = bool(cfg_val and str(getattr(cfg_val, "value", "")).lower() in ("true", "1", "yes"))
+                    snap = await store.fetch_position_cache_snapshot(is_paper=eff_is_paper, tx=session)
 
-                    # 2. Open and orphan positions (filtered by mode when known)
-                    stmt_pos = select(Position.symbol, Position.status).where(
-                        Position.status.in_(["open", "orphan_pending_close"])
-                    )
-                    if eff_is_paper is not None:
-                        stmt_pos = stmt_pos.where(Position.is_paper.is_(bool(eff_is_paper)))
-                    res_pos = await session.execute(stmt_pos)
-
-                    # Support both ORM models, scalar results, and mock tuples
-                    rows = []
-                    if hasattr(res_pos, "all"):
-                        rows = res_pos.all()
-                    elif hasattr(res_pos, "scalars"):
-                        sc = res_pos.scalars()
-                        rows = sc.all() if hasattr(sc, "all") else []
-
-                new_open: Set[str] = set()
-                new_orphan: Set[str] = set()
-                for item in rows:
-                    if isinstance(item, (tuple, list)) and len(item) >= 2:
-                        sym = str(item[0] or "")
-                        stat = str(item[1] or "")
-                    else:
-                        sym = str(getattr(item, "symbol", "") or "")
-                        stat = str(getattr(item, "status", "") or "")
-
-                    clean_sym = self._normalize(sym)
-                    if not clean_sym:
-                        continue
-                    if stat == "open":
-                        new_open.add(clean_sym)
-                    elif stat == "orphan_pending_close":
-                        new_orphan.add(clean_sym)
+                new_open: Set[str] = {self._normalize(s) for s in snap.open_symbols if self._normalize(s)}
+                new_orphan: Set[str] = {self._normalize(s) for s in snap.orphan_symbols if self._normalize(s)}
 
                 self._open_symbols = new_open
                 self._orphan_symbols = new_orphan
                 self._disk_kill_active = disk_flag
-                self._kill_switch_active = db_kill
+                self._kill_switch_active = snap.db_kill_active
                 now = time.monotonic()
                 self._last_positions_refresh_mono = now
                 self._last_kill_refresh_mono = now

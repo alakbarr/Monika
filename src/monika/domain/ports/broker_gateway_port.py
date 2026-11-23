@@ -203,6 +203,10 @@ class BrokerGatewayPort(Protocol):
         """Instantiate the default broker terminal transport client for execution services."""
         ...
 
+    def create_heartbeat_manager(self, common_path: str = "") -> object:
+        """Instantiate the EA bridge heartbeat manager bound to `common_path`."""
+        ...
+
     def create_live_broker(
         self,
         client: object,
@@ -220,6 +224,10 @@ class BrokerGatewayPort(Protocol):
 
     def is_live_terminal_broker(self, adapter: object) -> bool:
         """Return True when `adapter` is a live terminal broker adapter."""
+        ...
+
+    async def fetch_terminal_deal_history(self, client: object, broker_ticket: int) -> list[object]:
+        """Fetch raw terminal deal history records for `broker_ticket` using `client`."""
         ...
 
     @property

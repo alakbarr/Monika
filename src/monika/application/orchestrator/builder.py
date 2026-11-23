@@ -37,10 +37,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
     from monika.application.scheduler.trigger_checker import TriggerChecker
     from monika.core.telemetry.activity_logger import ActivityLogger
-    from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
-    from monika.infrastructure.brokers.ea_bridge.watchdog import EAWatchdog
-    from monika.infrastructure.brokers.mt5.client import MT5Client
-    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+    from monika.domain.ports.notifier import NotifierPort
 
 logger = logging.getLogger("TradingAgent.Main")
 
@@ -55,13 +52,13 @@ class AgentBuilderMixin:
     _activity_log: ActivityLogger
     event_bus: Optional[Any]
     task_registry: Optional[Any]
-    mt5_client: Optional[MT5Client]
+    mt5_client: Optional[Any]
     mt5_health_checker: Optional[Any]
     market_data_scheduler: Optional[MarketDataScheduler]
     macro_data_scheduler: Optional[MacroDataScheduler]
     execution_service: Optional[ExecutionService]
-    heartbeat_mgr: Optional[HeartbeatManager]
-    ea_watchdog: Optional[EAWatchdog]
+    heartbeat_mgr: Optional[Any]
+    ea_watchdog: Optional[Any]
     edge_strategy_runner: Optional[EdgeStrategyRunner]
     fundamental_stage: Optional[FundamentalStage]
     per_asset_stage: Optional[PerAssetStage]
@@ -79,7 +76,7 @@ class AgentBuilderMixin:
     post_release_analyzer: Optional[PostReleaseAnalyzer]
     trigger_checker: Optional[TriggerChecker]
     telegram_bot: Optional[Any]
-    notifier: Optional[AgentNotifier]
+    notifier: Optional[NotifierPort]
     flash_crash_detector: Optional[FlashCrashDetector]
     risk_parameter_reloader: Optional[Any]
     config_manager: Optional[Any]
@@ -122,8 +119,12 @@ class AgentBuilderMixin:
         from monika.application.scheduler.position_guardian import PositionGuardian
         from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
         from monika.application.scheduler.trigger_checker import TriggerChecker
-        from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
-        from monika.infrastructure.brokers.mt5.client import MT5Client
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+        from monika.domain.ports.notification_port import NotificationPort
+
+        broker_gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
+        notification_port = resolve_port("notification_port", NotificationPort)
 
         if not container.has("task_registry"):
             self.task_registry = TaskRegistry(self.shutdown_event)
@@ -138,7 +139,7 @@ class AgentBuilderMixin:
             self.event_bus = container.get("event_bus")
 
         if not container.has("mt5_client"):
-            self.mt5_client = MT5Client(settings=self.settings)
+            self.mt5_client = broker_gateway.create_terminal_client(self.settings)
             container.register_instance("mt5_client", self.mt5_client)
         else:
             self.mt5_client = container.get("mt5_client")
@@ -155,9 +156,7 @@ class AgentBuilderMixin:
 
         broker_adapter = container.get("broker_adapter")
         if broker_adapter is None:
-            from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
-
-            broker_adapter = create_broker_adapter_from_settings(self.settings)
+            broker_adapter = broker_gateway.resolve_broker(self.settings)
             if broker_adapter is not None:
                 container.register_instance("broker_adapter", broker_adapter)
 
@@ -182,8 +181,9 @@ class AgentBuilderMixin:
         if shared_risk_gate is None:
             shared_risk_gate = getattr(self.execution_service, "risk_gate", None)
         mt5_common = self.settings.get("execution", {}).get("mt5_common_dir", "")
-        self.heartbeat_mgr = HeartbeatManager(mt5_common_path=mt5_common)
-        self.ea_watchdog = self.heartbeat_mgr.get_watchdog()
+        hb_mgr: Any = broker_gateway.create_heartbeat_manager(common_path=mt5_common)
+        self.heartbeat_mgr = hb_mgr
+        self.ea_watchdog = hb_mgr.get_watchdog()
 
         self.edge_strategy_runner = EdgeStrategyRunner(
             self.settings,
@@ -382,9 +382,7 @@ class AgentBuilderMixin:
             self.telegram_bot._activity_log = self._activity_log
             self.telegram_bot.task_registry = self.task_registry
 
-        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-        self.notifier = AgentNotifier()
+        self.notifier = notification_port.create_notifier()
 
         fc_det = container.get("flash_crash_detector") if container.has("flash_crash_detector") else None
         if fc_det is None:

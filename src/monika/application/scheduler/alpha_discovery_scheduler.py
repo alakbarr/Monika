@@ -13,9 +13,7 @@ import logging
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
-
-from sqlalchemy import select, update
+from typing import Any, AsyncContextManager, Dict, List, Optional
 
 import monika.application.analysis.strategies
 from monika.application.analysis.calculators.quant_plateau_optimizer import (
@@ -26,10 +24,21 @@ from monika.application.analysis.calculators.quant_plateau_optimizer import (
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
 from monika.application.backtest.walk_forward_engine import WalkForwardEngine, WalkForwardResult
-from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import ActivityLog, SystemConfig
+from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
 logger = logging.getLogger("TradingAgent.AlphaDiscoveryScheduler")
+
+
+def _research_store() -> SchedulerResearchStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_research_store", SchedulerResearchStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerResearchStorePort."""
+    return _research_store().open_tx(read_only=read_only)
+
 
 STRATEGY_PARAM_SPACES: Dict[str, List[ParameterSpec]] = {
     "donchian_breakout": [
@@ -468,36 +477,18 @@ class AlphaDiscoveryScheduler:
     async def _persist_proposal(self, proposal: CandidateAlphaProposal) -> None:
         """Persists vetted candidate proposal into DB SystemConfig and ActivityLog."""
         try:
+            store = _research_store()
             async with get_session() as session:
                 config_key = f"candidate_alpha_{proposal.proposal_id}"
                 config_val = json.dumps(proposal.to_dict())
-
-                existing = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == config_key))
-                ).scalar_one_or_none()
-
-                if existing:
-                    await session.execute(
-                        update(SystemConfig).where(SystemConfig.key == config_key).values(value=config_val)
-                    )
-                else:
-                    session.add(SystemConfig(key=config_key, value=config_val))
+                await store.upsert_system_config(key=config_key, value=config_val, tx=session)
 
                 # Auto-deployment: If status is PAPER_ACTIVE, persist dynamic parameters and hot-reload
                 if proposal.status == "PAPER_ACTIVE":
                     # 1. Persist isolated per-symbol parameter key to prevent cross-asset overwrites
                     sym_param_key = f"strategy_params_{proposal.hypothesis.strategy_type}_{proposal.hypothesis.symbol}"
                     param_val = json.dumps(proposal.hypothesis.parameters)
-                    existing_sym = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == sym_param_key))
-                    ).scalar_one_or_none()
-
-                    if existing_sym:
-                        await session.execute(
-                            update(SystemConfig).where(SystemConfig.key == sym_param_key).values(value=param_val)
-                        )
-                    else:
-                        session.add(SystemConfig(key=sym_param_key, value=param_val))
+                    await store.upsert_system_config(key=sym_param_key, value=param_val, tx=session)
 
                     # Isolated per-symbol parameters are loaded dynamically; avoid cross-asset global clobbering
 
@@ -552,19 +543,18 @@ class AlphaDiscoveryScheduler:
                             f"[AlphaDiscovery] Failed to register incubating strategy in decay monitor: {d_err}"
                         )
 
-                session.add(
-                    ActivityLog(
-                        category="strategy",
-                        description=(
-                            f"Autonomous Alpha Discovered [{proposal.status}]: {proposal.hypothesis.name} "
-                            f"WFE={proposal.overall_wfe:.2f}, OOS_Sharpe={proposal.aggregate_oos_sharpe:.2f}, "
-                            f"Trades={proposal.total_oos_trades} (ID={proposal.proposal_id})"
-                        ),
-                        actor="alpha_discovery_scheduler",
-                        related_id=None,
-                    )
+                await store.add_activity_log(
+                    category="strategy",
+                    description=(
+                        f"Autonomous Alpha Discovered [{proposal.status}]: {proposal.hypothesis.name} "
+                        f"WFE={proposal.overall_wfe:.2f}, OOS_Sharpe={proposal.aggregate_oos_sharpe:.2f}, "
+                        f"Trades={proposal.total_oos_trades} (ID={proposal.proposal_id})"
+                    ),
+                    actor="alpha_discovery_scheduler",
+                    related_id=None,
+                    tx=session,
                 )
-                await session.commit()
+                await store.commit_tx(session)
                 logger.debug(
                     f"[AlphaDiscovery] Successfully persisted proposal {proposal.proposal_id} ({proposal.status}) to DB."
                 )
@@ -592,14 +582,13 @@ class AlphaDiscoveryScheduler:
         """Promotes a candidate proposal to PAPER_ACTIVE and hot-reloads into EdgeStrategyRunner."""
         target_prop = next((p for p in self.candidate_proposals if p.proposal_id == proposal_id), None)
         try:
+            store = _research_store()
             async with get_session() as session:
                 if not target_prop:
                     config_key = f"candidate_alpha_{proposal_id}"
-                    row = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == config_key))
-                    ).scalar_one_or_none()
-                    if row and row.value:
-                        d = json.loads(row.value)
+                    row_val = await store.get_system_config_value(key=config_key, tx=session)
+                    if row_val:
+                        d = json.loads(row_val)
                         target_prop = CandidateAlphaProposal(
                             proposal_id=d["proposal_id"],
                             hypothesis=AlphaHypothesis(**d["hypothesis"]),

@@ -1,43 +1,45 @@
+from __future__ import annotations
+
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from monika.application.bootstrap import resolve_port
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
-from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord
+from monika.domain.ports.protocol_store_port import ProtocolStorePort
 
 logger = logging.getLogger("TradingAgent.CoherenceFlagTracker")
 
 
-async def compute_coherence_override_impact(session: AsyncSession, days_back: int = 30) -> dict:
-    """Bandingkan win rate trade yang RASIONALE-nya mengandung
-    '[SYSTEM COHERENCE FLAG' (Stage2 melawan bias Stage1) vs yang tidak."""
+async def compute_coherence_override_impact(
+    session: Any,
+    days_back: int = 30,
+    *,
+    store: Optional[ProtocolStorePort] = None,
+) -> dict[str, Any]:
+    """Compare win rate of trades whose rationale contains '[SYSTEM COHERENCE FLAG' vs aligned trades."""
     since = datetime.now(timezone.utc) - timedelta(days=days_back)
-    records = (
-        await session.execute(
-            select(PaperTradeRecord, AssetAnalysis)
-            .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-            .where(PaperTradeRecord.closed_at >= since)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.exit_reason.in_(MARKET_OUTCOME_EXIT_REASONS))
-        )
-    ).all()
+    repo = resolve_port("protocol_store", ProtocolStorePort, store)
+    records = await repo.list_coherence_override_trades(
+        since=since,
+        exit_reasons=list(MARKET_OUTCOME_EXIT_REASONS),
+        tx=session,
+    )
     if not records:
         return {"insufficient_data": True}
 
-    flagged, clean = [], []
-    for record, analysis in records:
-        rationale = (analysis.rationale or "") if analysis else ""
+    flagged: list[Optional[float]] = []
+    clean: list[Optional[float]] = []
+    for pnl_pct, rationale in records:
         if "SYSTEM COHERENCE FLAG" in rationale:
-            flagged.append(record)
+            flagged.append(pnl_pct)
         else:
-            clean.append(record)
+            clean.append(pnl_pct)
 
-    def _stats(lst):
+    def _stats(lst: list[Optional[float]]) -> dict[str, Any]:
         if not lst:
             return {"total": 0, "win_rate": 0.0}
-        wins = sum(1 for r in lst if (r.pnl_pct or 0) > 0)
+        wins = sum(1 for pnl in lst if (pnl or 0.0) > 0)
         return {"total": len(lst), "win_rate": round(wins / len(lst) * 100, 1)}
 
     return {

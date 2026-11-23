@@ -38,10 +38,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
     from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
     from monika.application.scheduler.trigger_checker import TriggerChecker
-    from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
-    from monika.infrastructure.brokers.ea_bridge.watchdog import EAWatchdog
-    from monika.infrastructure.brokers.mt5.client import MT5Client
-    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+    from monika.domain.ports.notifier import NotifierPort
 
 
 class TradingAgent(AgentBuilderMixin, AgentRecoveryMixin, AgentMonitorsMixin, AgentLifecycleMixin):
@@ -56,8 +53,8 @@ class TradingAgent(AgentBuilderMixin, AgentRecoveryMixin, AgentMonitorsMixin, Ag
     digest_slice_scheduler: Optional[DigestSliceScheduler]
     trigger_checker: Optional[TriggerChecker]
     telegram_bot: Optional[Any]
-    heartbeat_mgr: Optional[HeartbeatManager]
-    ea_watchdog: Optional[EAWatchdog]
+    heartbeat_mgr: Optional[Any]
+    ea_watchdog: Optional[Any]
     market_data_scheduler: Optional[MarketDataScheduler]
     macro_data_scheduler: Optional[MacroDataScheduler]
     edge_strategy_runner: Optional[EdgeStrategyRunner]
@@ -77,8 +74,8 @@ class TradingAgent(AgentBuilderMixin, AgentRecoveryMixin, AgentMonitorsMixin, Ag
     per_asset_stage: Optional[PerAssetStage]
     flash_crash_detector: Optional[FlashCrashDetector]
     turn_lease_manager: Optional[Any]
-    notifier: Optional[AgentNotifier]
-    mt5_client: Optional[MT5Client]
+    notifier: Optional[NotifierPort]
+    mt5_client: Optional[Any]
     position_supervisor: Optional[PositionSupervisor]
     event_bus: Optional[Any]
     mt5_health_checker: Optional[Any]

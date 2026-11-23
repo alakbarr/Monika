@@ -795,6 +795,9 @@ def register_canonical_ports_in_container(container: Any) -> None:
         SqlAlchemyPersistenceAdapter,
         SqlAlchemyUnitOfWorkFactory,
     )
+    from monika.infrastructure.adapters.scheduler_ingestion_adapter import (
+        InfrastructureSchedulerIngestionAdapter,
+    )
     from monika.infrastructure.database.repositories.analytics_query_repository import (
         SqlAlchemyAnalyticsQueryRepository,
     )
@@ -807,8 +810,32 @@ def register_canonical_ports_in_container(container: Any) -> None:
     from monika.infrastructure.database.repositories.market_structure_repository import (
         SqlAlchemyMarketStructureRepository,
     )
+    from monika.infrastructure.database.repositories.orchestrator_repository import (
+        SqlAlchemyOrchestratorRepository,
+    )
     from monika.infrastructure.database.repositories.paper_tracker_repository import (
         SqlAlchemyPaperTrackerRepository,
+    )
+    from monika.infrastructure.database.repositories.protocol_repository import (
+        SqlAlchemyProtocolRepository,
+    )
+    from monika.infrastructure.database.repositories.scheduler_market_repository import (
+        SqlAlchemySchedulerMarketRepository,
+    )
+    from monika.infrastructure.database.repositories.scheduler_cycle_repository import (
+        SqlAlchemySchedulerCycleRepository,
+    )
+    from monika.infrastructure.database.repositories.scheduler_research_repository import (
+        SqlAlchemySchedulerResearchRepository,
+    )
+    from monika.infrastructure.database.repositories.scheduler_risk_repository import (
+        SqlAlchemySchedulerRiskRepository,
+    )
+    from monika.infrastructure.database.repositories.scheduler_trade_repository import (
+        SqlAlchemySchedulerTradeRepository,
+    )
+    from monika.infrastructure.database.repositories.scheduler_trigger_repository import (
+        SqlAlchemySchedulerTriggerRepository,
     )
     from monika.infrastructure.database.repositories.service_benchmark_store_repository import (
         SqlAlchemyServiceBenchmarkStoreRepository,
@@ -874,6 +901,15 @@ def register_canonical_ports_in_container(container: Any) -> None:
     )
     container.register_factory("service_trading_store", lambda c: SqlAlchemyServiceTradingStoreRepository())
     container.register_factory("service_telegram_query_store", lambda c: SqlAlchemyServiceTelegramQueryRepository())
+    container.register_factory("protocol_store", lambda c: SqlAlchemyProtocolRepository())
+    container.register_factory("orchestrator_store", lambda c: SqlAlchemyOrchestratorRepository())
+    container.register_factory("scheduler_research_store", lambda c: SqlAlchemySchedulerResearchRepository())
+    container.register_factory("scheduler_market_store", lambda c: SqlAlchemySchedulerMarketRepository())
+    container.register_factory("scheduler_ingestion_port", lambda c: InfrastructureSchedulerIngestionAdapter())
+    container.register_factory("scheduler_risk_store", lambda c: SqlAlchemySchedulerRiskRepository())
+    container.register_factory("scheduler_trade_store", lambda c: SqlAlchemySchedulerTradeRepository())
+    container.register_factory("scheduler_trigger_store", lambda c: SqlAlchemySchedulerTriggerRepository())
+    container.register_factory("scheduler_cycle_store", lambda c: SqlAlchemySchedulerCycleRepository())
 
 
 def resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT] = None) -> _PortT:

@@ -39,6 +39,10 @@ class NotificationPort(Protocol):
         """Send an informational notification."""
         ...
 
+    async def send_markdown(self, message: str) -> NotificationDeliveryResult:
+        """Send a Markdown-formatted notification."""
+        ...
+
     async def send_warning(self, message: str) -> NotificationDeliveryResult:
         """Send a warning notification."""
         ...

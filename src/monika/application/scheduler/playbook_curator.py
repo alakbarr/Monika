@@ -10,7 +10,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, AsyncContextManager, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.memory.lesson_consolidator import (
@@ -19,9 +19,21 @@ from monika.application.analysis.memory.lesson_consolidator import (
 )
 from monika.application.analysis.memory.playbook_ledger import PlaybookLedger, get_playbook_async_lock
 from monika.application.analysis.memory.playbook_linter import PlaybookLinter
-from monika.infrastructure.database.db import get_session
+from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
 logger = logging.getLogger("TradingAgent.PlaybookCurator")
+
+
+def _research_store() -> SchedulerResearchStorePort:
+    from monika.application.bootstrap import resolve_port
+
+    return resolve_port("scheduler_research_store", SchedulerResearchStorePort)
+
+
+def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerResearchStorePort."""
+    return _research_store().open_tx(read_only=read_only)
+
 
 from monika.core.paths import (
     atomic_write_text,
@@ -64,10 +76,6 @@ class PlaybookCurator:
             return await self._curate_all(new_session)
 
     async def _curate_all(self, session) -> Dict[str, Any]:
-        from sqlalchemy import desc, select
-
-        from monika.infrastructure.database.models import DecisionReflection, PaperTradeRecord
-
         universe = self.settings.get("trading", {}).get(
             "asset_universe", ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD"]
         )
@@ -87,35 +95,24 @@ class PlaybookCurator:
         """
         Scans closed trades with positive PnL for a symbol and generates a validated playbook.
         """
-        from sqlalchemy import desc, select
-
-        from monika.infrastructure.database.models import DecisionReflection, PaperTradeRecord
-
+        store = _research_store()
         clean_sym = symbol.strip().upper()
         now = clock.now()
         since = now - timedelta(days=60)
 
         # 1. Fetch profitable paper trades
-        trades = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.symbol == clean_sym)
-                    .where(PaperTradeRecord.status == "closed")
-                    .where(PaperTradeRecord.closed_at >= since)
-                    .order_by(desc(PaperTradeRecord.closed_at))
-                    .limit(50)
-                )
-            )
-            .scalars()
-            .all()
+        trade_pnls = await store.fetch_closed_paper_trade_pnls(
+            symbol=clean_sym,
+            since=since,
+            limit=50,
+            tx=session,
         )
 
-        if not trades:
+        if not trade_pnls:
             return None
 
-        winning_trades = [t for t in trades if (t.pnl_pct or 0.0) > 0]
-        total_count = len(trades)
+        winning_trades = [pnl for pnl in trade_pnls if pnl > 0]
+        total_count = len(trade_pnls)
         win_count = len(winning_trades)
         win_rate = win_count / total_count if total_count > 0 else 0.0
 
@@ -125,30 +122,11 @@ class PlaybookCurator:
             return None
 
         # 2. Fetch reflections for winning trades
-        reflections = (
-            (
-                await session.execute(
-                    select(DecisionReflection)
-                    .where(DecisionReflection.symbol == clean_sym)
-                    .where(DecisionReflection.status == "resolved")
-                    .where(DecisionReflection.was_profitable == True)
-                    .order_by(desc(DecisionReflection.resolved_at))
-                    .limit(30)
-                )
-            )
-            .scalars()
-            .all()
+        raw_lessons = await store.fetch_profitable_reflection_lessons(
+            symbol=clean_sym,
+            limit=30,
+            tx=session,
         )
-
-        raw_lessons = []
-        for r in reflections:
-            txt = (
-                getattr(r, "specific_lesson", None)
-                or getattr(r, "alpha_lesson", None)
-                or getattr(r, "reflection_text", "")
-            )
-            if txt:
-                raw_lessons.append(txt)
 
         if not raw_lessons:
             logger.info(f"[{clean_sym}] No reflections found for winning trades; skipping playbook curation.")

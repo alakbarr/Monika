@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
     from monika.application.scheduler.order_reconciler import OrderReconciler
     from monika.application.scheduler.position_guardian import PositionGuardian
-    from monika.infrastructure.brokers.mt5.client import MT5Client
 
 logger = logging.getLogger("TradingAgent.Main")
 
@@ -32,7 +31,7 @@ class AgentMonitorsMixin:
     settings: dict[str, Any]
     shutdown_event: asyncio.Event
     _recovery_complete: asyncio.Event
-    mt5_client: Optional[MT5Client]
+    mt5_client: Optional[Any]
     mt5_health_checker: Optional[Any]
     execution_service: Optional[ExecutionService]
     cycle_scheduler: Optional[GraphCycleScheduler]
@@ -120,8 +119,10 @@ class AgentMonitorsMixin:
 
     async def _run_flash_crash_detector(self) -> None:
         """Dedicated loop to monitor flash crashes and extreme volatility spikes."""
-        from monika.infrastructure.database.db import get_session
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
+        orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
         interval = int(
             self.settings.get("trading", {}).get("risk", {}).get("flash_crash", {}).get("check_interval_seconds", 30)
         )
@@ -133,9 +134,10 @@ class AgentMonitorsMixin:
                 logging.getLogger("monika.suppressed").debug("suppressed")
         while not self.shutdown_event.is_set():
             try:
-                async with get_session() as session:
+                async with orch_store.open_tx() as session:
+                    session_tx: Any = session
                     if self.flash_crash_detector:
-                        await self.flash_crash_detector.check(session)
+                        await self.flash_crash_detector.check(session_tx)
             except Exception as e:
                 logger.error(f"Flash crash detector loop error: {e}")
             try:
@@ -149,14 +151,17 @@ class AgentMonitorsMixin:
         logger.info("What-If resolver started (interval: 1h)")
 
         from monika.application.analysis.memory.outcome_linker import OutcomeLinker
-        from monika.infrastructure.database.db import get_session
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
+        orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
         linker = OutcomeLinker()
 
         while not self.shutdown_event.is_set():
             try:
-                async with get_session() as session:
-                    await linker.process_paper_whatifs(session)
+                async with orch_store.open_tx() as session:
+                    session_tx: Any = session
+                    await linker.process_paper_whatifs(session_tx)
             except Exception as e:
                 logger.error(f"Error in What-If resolver loop: {e}")
 
@@ -178,15 +183,18 @@ class AgentMonitorsMixin:
         Evaluates trade memories and promotes high-performing strategies (>=3 consecutive wins or >=65% win rate).
         """
         from monika.application.analysis.memory.skill_evolution import MicroPlaybookCompiler
-        from monika.infrastructure.database.db import get_session
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
+        orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
         compiler = MicroPlaybookCompiler(self.settings)
         check_interval_seconds = 21600  # Run every 6 hours
         logger.info("Micro-playbook compiler loop started (interval: 6h)")
         while not self.shutdown_event.is_set():
             try:
-                async with get_session() as session:
-                    promoted = await compiler.evaluate_and_compile(session, settings=self.settings)
+                async with orch_store.open_tx() as session:
+                    session_tx: Any = session
+                    promoted = await compiler.evaluate_and_compile(session_tx, settings=self.settings)
                     if promoted:
                         logger.info(
                             f"[MicroPlaybookCompiler] Promoted {len(promoted)} autonomous micro-playbooks: {promoted}"
@@ -204,8 +212,10 @@ class AgentMonitorsMixin:
         Periodically audits and archives stale playbooks and deduplicates redundant conditions (every 24 hours).
         """
         from monika.application.analysis.memory.playbook_lifecycle_orchestrator import PlaybookLifecycleOrchestrator
-        from monika.infrastructure.database.db import get_session
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
+        orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
         orchestrator = PlaybookLifecycleOrchestrator(self.settings)
         check_interval_seconds = 86400  # Run every 24 hours
         logger.info("Skill curator loop started via PlaybookLifecycleOrchestrator (interval: 24h)")
@@ -217,8 +227,9 @@ class AgentMonitorsMixin:
 
         while not self.shutdown_event.is_set():
             try:
-                async with get_session() as session:
-                    res = await orchestrator.run_curation_cycle(session)
+                async with orch_store.open_tx() as session:
+                    session_tx: Any = session
+                    res = await orchestrator.run_curation_cycle(session_tx)
                     logger.info(f"[PlaybookLifecycleOrchestrator] Completed cycle: {res}")
             except Exception as e:
                 logger.warning(f"[SkillCurator] Loop iteration error (non-fatal): {e}")
@@ -303,9 +314,10 @@ class AgentMonitorsMixin:
                     if consecutive_failures == max_failures_before_alert:
                         if self.mt5_health_checker is not None:
                             self.mt5_health_checker.record_failure()
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                        from monika.application.bootstrap import resolve_port
+                        from monika.domain.ports.notification_port import NotificationPort
 
-                        await AgentNotifier().send_critical(
+                        await resolve_port("notification_port", NotificationPort).send_critical(
                             f"[PLUGIN] <b>MT5 Connection Lost</b>\n"
                             f"MT5 has been disconnected for ~{consecutive_failures} minutes.\n"
                             f"[PERINGATAN] EA dead-man switch may trigger in ~2 minutes if not reconnected!\n"
@@ -328,9 +340,10 @@ class AgentMonitorsMixin:
                             self._background_tasks.add(sync_task)
                             sync_task.add_done_callback(self._background_tasks.discard)
                         try:
-                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                            from monika.application.bootstrap import resolve_port
+                            from monika.domain.ports.notification_port import NotificationPort
 
-                            await AgentNotifier().send_info(
+                            await resolve_port("notification_port", NotificationPort).send_info(
                                 "[OK] <b>MT5 Reconnected</b> — Market data auto-healing sync dispatched."
                             )
                         except Exception:
