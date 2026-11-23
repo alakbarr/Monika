@@ -49,8 +49,10 @@ Monika/
 │       │   │   │   ├── subagent_coordinator.py
 │       │   │   │   ├── summary_compactor.py
 │       │   │   │   ├── symbol_segment_planner.py
+│       │   │   │   ├── tool_argument_coercion.py
 │       │   │   │   ├── tool_batch_executor.py
 │       │   │   │   ├── tool_batch_planner.py
+│       │   │   │   ├── tool_deep_repair.py
 │       │   │   │   ├── tool_dispatch_coordinator.py
 │       │   │   │   ├── tool_outcome_processor.py
 │       │   │   │   ├── tool_repair.py
@@ -67,7 +69,9 @@ Monika/
 │       │   │   │   ├── turn_runner.py
 │       │   │   │   ├── turn_state.py
 │       │   │   │   ├── turn_stop_auditor.py
+│       │   │   │   ├── turn_tool_guards.py
 │       │   │   │   ├── turn_tool_pipeline.py
+│       │   │   │   ├── turn_tool_postprocess.py
 │       │   │   │   ├── unified_agent_loop.py
 │       │   │   │   ├── user_approval_service.py
 │       │   │   │   └── verification_evidence_ledger.py
@@ -332,6 +336,7 @@ Monika/
 │       │   │   ├── tools/
 │       │   │   │   ├── definitions/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _system_extended.py
 │       │   │   │   │   ├── base.py
 │       │   │   │   │   ├── files.py
 │       │   │   │   │   ├── groups.py
@@ -404,6 +409,8 @@ Monika/
 │       │   │   │   │   │   ├── reporting.py
 │       │   │   │   │   │   └── simulation.py
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _advanced_quant_regime_tools.py
+│       │   │   │   │   ├── _smc_structural_tools.py
 │       │   │   │   │   ├── advanced_quant_tools.py
 │       │   │   │   │   ├── analysis_submit.py
 │       │   │   │   │   ├── analytical_query_builder.py
@@ -435,6 +442,7 @@ Monika/
 │       │   │   │   │   └── verified_snapshot.py
 │       │   │   │   ├── kernel/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _ptc_sdk_executor.py
 │       │   │   │   │   ├── code_execution_rpc.py
 │       │   │   │   │   ├── env_sanitizer.py
 │       │   │   │   │   ├── output_spiller.py
@@ -443,6 +451,7 @@ Monika/
 │       │   │   │   │   └── sandbox_runner.py
 │       │   │   │   ├── mixins/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _system_tools_delegates.py
 │       │   │   │   │   ├── analysis_submission.py
 │       │   │   │   │   ├── analysis_validation.py
 │       │   │   │   │   ├── base.py
@@ -456,6 +465,10 @@ Monika/
 │       │   │   │   │   ├── validation_coherence.py
 │       │   │   │   │   └── validation_structural.py
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _executor_dispatch.py
+│       │   │   │   ├── _file_patch_applier.py
+│       │   │   │   ├── _guardrail_evaluators.py
+│       │   │   │   ├── _registry_schema_views.py
 │       │   │   │   ├── base_handler.py
 │       │   │   │   ├── composite_tools.py
 │       │   │   │   ├── executor.py
@@ -674,6 +687,7 @@ Monika/
 │       │   │   │   │   ├── _analysis_order_builder.py
 │       │   │   │   │   ├── _analysis_preflight_checks.py
 │       │   │   │   │   ├── _analysis_preflight_sizing.py
+│       │   │   │   │   ├── _preplanned_order_helpers.py
 │       │   │   │   │   ├── analysis_executor.py
 │       │   │   │   │   ├── analysis_preflight.py
 │       │   │   │   │   ├── analysis_submission.py
@@ -682,6 +696,7 @@ Monika/
 │       │   │   │   │   ├── proposal_executor.py
 │       │   │   │   │   └── tranche_executor.py
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _position_breakeven_reconciler.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── emergency_manager.py
 │       │   │   │   ├── fortress_pipeline.py
@@ -774,6 +789,7 @@ Monika/
 │       │   │   │   ├── contract.py
 │       │   │   │   ├── discovery.py
 │       │   │   │   ├── engine.py
+│       │   │   │   ├── engine_lifecycle.py
 │       │   │   │   ├── hooks.py
 │       │   │   │   ├── installer.py
 │       │   │   │   └── lifecycle.py
@@ -792,12 +808,16 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _cycle_maintenance.py
 │       │   │   ├── _cycle_reporting.py
+│       │   │   ├── _edge_strategy_evaluators.py
 │       │   │   ├── _graph_cycle_helpers.py
 │       │   │   ├── _graph_cycle_maintenance.py
+│       │   │   ├── _guardian_threat_friday.py
 │       │   │   ├── _news_responder.py
 │       │   │   ├── _news_state_filter.py
+│       │   │   ├── _order_reconciler_helpers.py
 │       │   │   ├── _strategy_code_sanitizer.py
 │       │   │   ├── _strategy_sandbox.py
+│       │   │   ├── _trailing_stop_evaluators.py
 │       │   │   ├── _trigger_actions.py
 │       │   │   ├── _trigger_evaluators.py
 │       │   │   ├── active_calendar_poller.py
@@ -891,10 +911,13 @@ Monika/
 │       │   │   └── data_validator.py
 │       │   ├── __init__.py
 │       │   ├── bootstrap.py
+│       │   ├── bootstrap_resolvers.py
+│       │   ├── bootstrap_runtime_net.py
 │       │   └── main.py
 │       ├── core/
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
+│       │   │   ├── _pricing_catalog.py
 │       │   │   ├── paper_analytics.py
 │       │   │   ├── pricing.py
 │       │   │   └── trade_metrics.py
@@ -903,6 +926,8 @@ Monika/
 │       │   │   └── cot_thresholds.py
 │       │   ├── config/
 │       │   │   ├── __init__.py
+│       │   │   ├── _schemas_platform.py
+│       │   │   ├── _schemas_trading.py
 │       │   │   ├── atomic_writer.py
 │       │   │   ├── config_manager.py
 │       │   │   ├── env_file_manager.py
@@ -1023,6 +1048,7 @@ Monika/
 │       │   │   └── trailing_math.py
 │       │   ├── security/
 │       │   │   ├── __init__.py
+│       │   │   ├── _tool_safety_predicates.py
 │       │   │   ├── credential_vault.py
 │       │   │   ├── env_sanitizer.py
 │       │   │   ├── estop.py
@@ -1411,6 +1437,7 @@ Monika/
 │       │   │   │   ├── structure_breaks.py
 │       │   │   │   └── swings.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _classic_extended.py
 │       │   │   ├── candlestick_patterns.py
 │       │   │   ├── chart_patterns.py
 │       │   │   ├── classic.py
@@ -1561,6 +1588,7 @@ Monika/
 │       │   │   └── tool_trade_intel_runtime_adapter.py
 │       │   ├── auth/
 │       │   │   ├── __init__.py
+│       │   │   ├── _antigravity_bridge_launcher.py
 │       │   │   ├── acp_protocol.py
 │       │   │   ├── acp_server.py
 │       │   │   ├── acp_worker.py
@@ -1575,6 +1603,7 @@ Monika/
 │       │   │   │   └── watchdog.py
 │       │   │   ├── mt5/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _market_data_ticks_dom.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── broker_time.py
 │       │   │   │   ├── client.py
@@ -1585,6 +1614,7 @@ Monika/
 │       │   │   │   ├── order_ops.py
 │       │   │   │   └── primitives.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _ibkr_execution_helpers.py
 │       │   │   ├── audit_logger.py
 │       │   │   ├── broker_adapter.py
 │       │   │   ├── ibkr_adapter.py
@@ -1731,11 +1761,14 @@ Monika/
 │       │   │   │   └── script.py.mako
 │       │   │   ├── repositories/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _analysis_macro_queries.py
 │       │   │   │   ├── _graph_repository_helpers.py
+│       │   │   │   ├── _memory_reflection_queries.py
 │       │   │   │   ├── _risk_base.py
 │       │   │   │   ├── _risk_exposure_mixin.py
 │       │   │   │   ├── _risk_market_context_mixin.py
 │       │   │   │   ├── _risk_state_mixin.py
+│       │   │   │   ├── _risk_trade_queries.py
 │       │   │   │   ├── _tool_market_macro_mixin.py
 │       │   │   │   ├── _tool_submission_market_queries.py
 │       │   │   │   ├── _tool_submission_queries.py
@@ -1791,6 +1824,7 @@ Monika/
 │       │   │   │   ├── unit_of_work.py
 │       │   │   │   └── user_preference_repository.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _cleanup_maintenance.py
 │       │   │   ├── adapters.py
 │       │   │   ├── backup.py
 │       │   │   ├── cleanup.py
@@ -1990,7 +2024,8 @@ Monika/
 │       │   │   ├── pending_action.py
 │       │   │   ├── playbook_catalog_repository.py
 │       │   │   └── spill_store.py
-│       │   └── __init__.py
+│       │   ├── __init__.py
+│       │   └── di_registry.py
 │       ├── interfaces/
 │       │   ├── cli/
 │       │   │   ├── chat/
@@ -3733,4 +3768,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 339 | **Total Tracked Files**: 3363
+**Total Tracked Directories**: 339 | **Total Tracked Files**: 3398

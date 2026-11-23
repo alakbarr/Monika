@@ -18,13 +18,13 @@ import hashlib
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from monika.application.scheduler.cron_outbox import CronOutboxManager, run_coro_sync
@@ -51,6 +51,7 @@ from monika.core.container import (
 )
 
 logger = logging.getLogger("TradingAgent.Scheduler.UnifiedCronEngine")
+_EXPORTED_SEAMS = (hashlib, sys)
 
 _ANTI_SUICIDE_PATTERNS = [
     re.compile(r"\brm\s+-(?:r|f|rf|fr)\s+(?:/|~|\$HOME|trading-agent|\*)", re.IGNORECASE),
@@ -369,118 +370,16 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
 
     def _evaluate_due_jobs(self, async_dispatch: bool = False) -> None:
         """Advance due jobs under at-most-once pending_slot lock and dispatch them."""
-        now = time.time()
-        due_jobs: List[UnifiedCronJob] = []
-
-        with self._lock:
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    f"SELECT {CRON_JOB_SELECT_COLS} FROM cron_jobs WHERE is_active = 1 AND pending_slot = 0 AND next_run_at <= ?",
-                    (now,),
-                )
-                for row in cursor.fetchall():
-                    job = self._row_to_job(row)
-                    try:
-                        job_tzid = job.metadata.get("tzid", "UTC") if isinstance(job.metadata, dict) else "UTC"
-                        next_timestamp, _ = self.parse_schedule_expression(
-                            job.schedule_expression, from_timestamp=now, tzid=job_tzid
-                        )
-                    except ValueError as parse_err:
-                        logger.error(
-                            f"[UnifiedCronEngine] Deactivating job '{job.job_id}': schedule expression '{job.schedule_expression}' cannot be parsed ({parse_err})."
-                        )
-                        cursor.execute(
-                            "UPDATE cron_jobs SET is_active = 0, last_output = ? WHERE job_id = ?",
-                            (
-                                f"Deactivated due to invalid schedule expression: '{job.schedule_expression}'",
-                                job.job_id,
-                            ),
-                        )
-                        continue
-
-                    cursor.execute(
-                        "UPDATE cron_jobs SET next_run_at = ?, last_run_at = ?, pending_slot = 1 WHERE job_id = ?",
-                        (next_timestamp, now, job.job_id),
-                    )
-                    due_jobs.append(job)
-                conn.commit()
-            finally:
-                conn.close()
-
-        for job in due_jobs:
-            if async_dispatch:
-                if self._dispatch_executor is not None:
-                    self._dispatch_executor.submit(self._dispatch_job, job)
-                else:
-                    threading.Thread(target=self._dispatch_job, args=(job,), daemon=True).start()
-            else:
-                self._dispatch_job(job)
+        self._outbox.evaluate_due_jobs(async_dispatch=async_dispatch)
 
     def _run_monitor_script(self, job: UnifiedCronJob) -> Tuple[bool, Optional[str]]:
         """Run optional monitor_script; returns (should_skip_execution, reason_msg)."""
-        from monika.core.security.terminal_guard import is_hardline_blocked_command
-
-        if not job.monitor_script:
-            return False, None
-        if not self._allow_shell_execution:
-            logger.error(
-                f"[UnifiedCronEngine] Refused monitor_script for '{job.job_id}': cron.allow_shell_execution=false"
-            )
-            self._release_pending_slot(job.job_id, exit_code=-1, output="Blocked: cron.allow_shell_execution is false")
-            return True, None
-        blocked, reason = is_hardline_blocked_command(job.monitor_script)
-        if blocked:
-            logger.error(f"[UnifiedCronEngine] TerminalGuard blocked monitor_script '{job.job_id}': {reason}")
-            self._release_pending_slot(job.job_id, exit_code=-1, output=f"Blocked by TerminalGuard: {reason}")
-            return True, None
-        try:
-            stdout_val, _, _ = self._run_subprocess_command(job.job_id, job.monitor_script, job.workdir, timeout=30)
-            current_hash = hashlib.sha256((stdout_val or "").encode()).hexdigest()
-            if job.last_monitor_hash and current_hash == job.last_monitor_hash:
-                logger.info(
-                    f"[UnifiedCronEngine] Output hash unchanged for job '{job.job_id}'. "
-                    "Skipping execution to suppress unnecessary token consumption."
-                )
-                self._release_pending_slot(job.job_id, exit_code=0, output="Skipped: Monitor hash unchanged.")
-                return True, None
-            with self._lock:
-                conn = self._get_connection()
-                try:
-                    conn.execute(
-                        "UPDATE cron_jobs SET last_monitor_hash = ? WHERE job_id = ?", (current_hash, job.job_id)
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
-        except Exception as exc:
-            logger.warning(f"[UnifiedCronEngine] Monitor script check failed for '{job.job_id}': {exc}")
-        return False, None
+        return self._outbox.run_monitor_script(job)
 
     def _run_subprocess_command(
         self, job_id: str, command: str, workdir: Optional[str], *, timeout: float
     ) -> Tuple[str, str, int]:
-        shell = ["powershell.exe", "-NoProfile", "-Command"] if sys.platform == "win32" else ["/bin/bash", "-c"]
-        proc = subprocess.Popen(
-            shell + [command],
-            cwd=workdir or os.getcwd(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        with self._lock:
-            self._running_procs[job_id] = proc
-        try:
-            stdout_val, stderr_val = proc.communicate(timeout=timeout)
-            return stdout_val, stderr_val, int(proc.returncode or 0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            raise
-        finally:
-            with self._lock:
-                self._running_procs.pop(job_id, None)
+        return self._outbox.run_subprocess_command(job_id, command, workdir, timeout=timeout)
 
     def _dispatch_job(self, job: UnifiedCronJob) -> None:
         """Evaluates zero-cost monitor output hashing, executes callbacks/UnifiedAgentLoop/shell, and delivers output."""
@@ -648,42 +547,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
             self._release_pending_slot(job.job_id, exit_code=exit_code, output=execution_output)
 
     def _deliver_job_output(self, job: UnifiedCronJob, execution_output: str) -> None:
-        if job.target_delivery == "session":
-            self.enqueue_session_cron_delivery(
-                job_id=job.job_id,
-                target_session_id=job.target_destination or "default",
-                payload=execution_output,
-            )
-            return
-
-        del_id = self.enqueue_outbox_delivery(
-            job_id=job.job_id,
-            channel=job.target_delivery,
-            destination=job.target_destination,
-            payload=execution_output,
-        )
-        try:
-            delivered = False
-            if self._channel_dispatcher:
-                self._channel_dispatcher(job, execution_output)
-                delivered = True
-            elif job.target_delivery == "telegram":
-                from monika.application.bootstrap import resolve_port
-                from monika.domain.ports.notification_port import NotificationPort
-
-                notifier: Any = resolve_port("notification_port", NotificationPort).create_notifier()
-                msg = f"<b>[JADWAL OTOMATIS: {job.name or job.job_id}]</b>\n\n{execution_output}"
-                run_coro_sync(notifier.send(msg), self._loop, timeout=30.0)
-                delivered = True
-            if delivered:
-                self.mark_outbox_sent(del_id)
-            else:
-                self.mark_outbox_failed(
-                    del_id, f"No channel dispatcher configured for target_delivery='{job.target_delivery}'"
-                )
-        except Exception as dist_exc:
-            logger.warning(f"[UnifiedCronEngine] Result dispatch error: {dist_exc}")
-            self.mark_outbox_failed(del_id, str(dist_exc))
+        self._outbox.deliver_job_output(job, execution_output)
 
     def enqueue_session_cron_delivery(
         self, job_id: str, target_session_id: str, payload: str, db_path: Optional[Path] = None
@@ -723,55 +587,10 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
         return self._outbox.flush_outbox(batch_size=batch_size)
 
     def _release_pending_slot(self, job_id: str, exit_code: int = 0, output: Optional[str] = None) -> None:
-        with self._lock:
-            conn = self._get_connection()
-            try:
-                conn.execute(
-                    "UPDATE cron_jobs SET pending_slot = 0, last_exit_code = ?, last_output = ? WHERE job_id = ?",
-                    (exit_code, output, job_id),
-                )
-                conn.commit()
-            except Exception as exc:
-                logger.error(f"[UnifiedCronEngine] Failed releasing pending slot for '{job_id}': {exc}")
-            finally:
-                conn.close()
+        self._outbox.release_pending_slot(job_id, exit_code=exit_code, output=output)
 
     def check_hung_jobs(self, max_runtime_sec: float = 600.0) -> List[str]:
-        now = time.time()
-        hung_jobs: List[str] = []
-
-        with self._lock:
-            for job_id, start_time in list(self._running_jobs.items()):
-                if now - start_time > max_runtime_sec:
-                    hung_jobs.append(job_id)
-                    logger.warning(
-                        f"[UnifiedCronWatchdog] Job '{job_id}' hung (running for {now - start_time:.1f}s > {max_runtime_sec}s). "
-                        "Evicting and recording timeout."
-                    )
-                    self._running_jobs.pop(job_id, None)
-                    proc = self._running_procs.pop(job_id, None)
-                    if proc is not None and proc.poll() is None:
-                        try:
-                            proc.kill()
-                        except Exception as kill_err:
-                            logger.error(
-                                f"[UnifiedCronWatchdog] Failed killing hung process for '{job_id}': {kill_err}"
-                            )
-
-            if hung_jobs:
-                try:
-                    conn = self._get_connection()
-                    for jid in hung_jobs:
-                        conn.execute(
-                            "UPDATE cron_jobs SET pending_slot = 0, last_exit_code = -1, last_output = 'Job timed out by watchdog' WHERE job_id = ?",
-                            (jid,),
-                        )
-                    conn.commit()
-                    conn.close()
-                except Exception as exc:
-                    logger.error(f"[UnifiedCronWatchdog] Failed updating hung jobs status: {exc}")
-
-        return hung_jobs
+        return self._outbox.check_hung_jobs(max_runtime_sec=max_runtime_sec)
 
     def _row_to_job(self, row: Any) -> UnifiedCronJob:
         return row_to_cron_job(row)

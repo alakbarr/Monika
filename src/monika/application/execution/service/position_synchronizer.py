@@ -3,20 +3,24 @@
 # ==============================================================================
 
 import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import logging
 import math
 import sys
 import time
-import uuid
-from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+import uuid
 
-import monika.core.primitives.clock as clock
 from monika.application.bootstrap import resolve_port
+from monika.application.execution.service._position_breakeven_reconciler import (
+    apply_immediate_breakeven as _apply_immediate_breakeven_helper,
+    reconcile_inflight_orders as _reconcile_inflight_orders_helper,
+)
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
 from monika.application.execution.service.order_lifecycle_service import OrderLifecycleService
+import monika.core.primitives.clock as clock
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 from monika.domain.ports.execution_store_port import (
@@ -34,6 +38,23 @@ DEAL_REASON_SL = 4
 DEAL_REASON_TP = 5
 
 logger = logging.getLogger("TradingAgent.ExecutionService.PositionSynchronizer")
+_EXPORTED_SEAMS = (
+    dataclass,
+    sys,
+    time,
+    uuid,
+    Dict,
+    List,
+    Tuple,
+    OrderLifecycleService,
+    clock,
+    OrderStatus,
+    quantize_price,
+    PositionSizer,
+    SizingResult,
+    get_instrument_spec,
+    RiskGate,
+)
 
 
 def get_session() -> Any:
@@ -428,402 +449,9 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
         requested_by: str = "user_chat",
         ticket: Optional[int] = None,
     ) -> dict:
-        """
-        Moves Stop Loss to entry price (Breakeven) on open positions.
-        Used for 'secure positions' / 'amankan posisi' / 'tarik SL ke BE'.
-        """
-        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
-        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
-        async with get_session() as session:
-            positions = await sync_store.list_open_positions(
-                symbol=symbol,
-                broker_ticket_or_id=ticket,
-                tx=session,
-            )
-
-            if not positions:
-                return {"success": True, "updated_count": 0, "message": "No open positions found to secure."}
-
-            updated = []
-            skipped = []
-
-            for pos in positions:
-                entry = float(pos.entry_price or 0.0)
-                current_sl = float(pos.sl or 0.0) if pos.sl is not None else None
-                direction = (pos.direction or "").lower()
-
-                # Get current market quote/price if available
-                quote = None
-                if hasattr(self.mt5, "get_current_price"):
-                    try:
-                        quote = await self.mt5.get_current_price(pos.symbol)
-                    except Exception:
-                        quote = None
-                current_price = (
-                    float(quote.get("bid" if direction == "buy" else "ask", entry))
-                    if quote and isinstance(quote, dict)
-                    else entry
-                )
-
-                is_in_profit = False
-                if direction == "buy":
-                    is_in_profit = current_price > entry
-                elif direction == "sell":
-                    is_in_profit = current_price < entry
-
-                if only_profit and not is_in_profit:
-                    skipped.append(
-                        {"ticket": pos.mt5_ticket or pos.id, "symbol": pos.symbol, "reason": "Not in profit"}
-                    )
-                    continue
-
-                # Already at or better than BE?
-                if current_sl is not None:
-                    if direction == "buy" and current_sl >= entry:
-                        skipped.append(
-                            {
-                                "ticket": pos.mt5_ticket or pos.id,
-                                "symbol": pos.symbol,
-                                "reason": "SL already at/above BE",
-                            }
-                        )
-                        continue
-                    elif direction == "sell" and current_sl <= entry:
-                        skipped.append(
-                            {
-                                "ticket": pos.mt5_ticket or pos.id,
-                                "symbol": pos.symbol,
-                                "reason": "SL already at/below BE",
-                            }
-                        )
-                        continue
-
-                # Modify position under canonical ticket lock & adapter/PaperTracker sync
-                ticket_id = pos.mt5_ticket or pos.id
-                spec = get_instrument_spec(pos.symbol)
-                raw_tick = float(getattr(spec, "tick_size", 0.0) or 0.0) if spec is not None else 0.0
-                eff_digits = int(spec.digits) if spec is not None and spec.digits >= 0 else 5
-                eff_be_price = (
-                    quantize_price(
-                        entry,
-                        tick_size=raw_tick if raw_tick > 0 else 0.0,
-                        digits=eff_digits,
-                    )
-                    if entry > 0
-                    else entry
-                )
-                ticket_lock = (
-                    self.get_ticket_lock(int(ticket_id))
-                    if (ticket_id is not None and hasattr(self, "get_ticket_lock"))
-                    else asyncio.Lock()
-                )
-                async with ticket_lock:
-                    if hasattr(self, "_closing_tickets") and ticket_id in self._closing_tickets:
-                        skipped.append(
-                            {"ticket": ticket_id, "symbol": pos.symbol, "reason": "Position close in progress"}
-                        )
-                        continue
-
-                    if getattr(pos, "is_paper", False):
-                        pos.sl = eff_be_price
-                        ana_id = getattr(pos, "analysis_id", None)
-                        if isinstance(ana_id, int) and not isinstance(ana_id, bool):
-                            from monika.application.analytics.paper_tracker import PaperTracker
-
-                            await PaperTracker(self.settings).update_paper_trade_sl(session, ana_id, eff_be_price)
-                        be_entry = {"ticket": ticket_id, "symbol": pos.symbol, "new_sl": eff_be_price, "mode": "paper"}
-                        updated.append(be_entry)
-                        sync_store.add_order_log(
-                            action="breakeven",
-                            symbol=pos.symbol,
-                            params_json=json.dumps(
-                                {"ticket": ticket_id, "sl": eff_be_price, "tp": pos.tp, "mode": "paper"}
-                            ),
-                            requested_by=requested_by,
-                            approved_by="execution_service",
-                            result_json=json.dumps({"success": True, **be_entry}),
-                            tx=session,
-                        )
-                    else:
-                        throttler = getattr(self, "rate_throttler", None)
-                        if throttler is not None:
-                            throttle_verdict = await throttler.acquire()
-                            if not throttle_verdict.allowed:
-                                err_res = {
-                                    "ticket": pos.mt5_ticket,
-                                    "symbol": pos.symbol,
-                                    "reason": f"Rate throttled: {throttle_verdict.reason}",
-                                }
-                                skipped.append(err_res)
-                                sync_store.add_order_log(
-                                    action="breakeven",
-                                    symbol=pos.symbol,
-                                    params_json=json.dumps(
-                                        {"ticket": pos.mt5_ticket, "sl": eff_be_price, "tp": pos.tp, "mode": "live"}
-                                    ),
-                                    requested_by=requested_by,
-                                    approved_by="REJECTED",
-                                    result_json=json.dumps({"success": False, **err_res}),
-                                    tx=session,
-                                )
-                                continue
-                        adapter = getattr(self, "broker_adapter", None)
-                        if adapter is not None and hasattr(adapter, "modify_position"):
-                            res = await asyncio.wait_for(
-                                adapter.modify_position(pos.mt5_ticket, sl=eff_be_price, tp=pos.tp),
-                                timeout=10.0,
-                            )
-                        else:
-                            res = await asyncio.wait_for(
-                                self.mt5.modify_position(pos.mt5_ticket, sl=eff_be_price, tp=pos.tp),
-                                timeout=10.0,
-                            )
-                        if isinstance(res, dict) and res.get("success"):
-                            pos.sl = eff_be_price
-                            updated.append(
-                                {"ticket": pos.mt5_ticket, "symbol": pos.symbol, "new_sl": eff_be_price, "mode": "live"}
-                            )
-                        else:
-                            err_txt = (
-                                res.get("error", "MT5 modify failed") if isinstance(res, dict) else "MT5 modify failed"
-                            )
-                            skipped.append(
-                                {
-                                    "ticket": pos.mt5_ticket,
-                                    "symbol": pos.symbol,
-                                    "reason": err_txt,
-                                }
-                            )
-                        sync_store.add_order_log(
-                            action="breakeven",
-                            symbol=pos.symbol,
-                            params_json=json.dumps(
-                                {"ticket": pos.mt5_ticket, "sl": eff_be_price, "tp": pos.tp, "mode": "live"}
-                            ),
-                            requested_by=requested_by,
-                            approved_by="execution_service"
-                            if (isinstance(res, dict) and res.get("success"))
-                            else "REJECTED",
-                            result_json=json.dumps(res if isinstance(res, dict) else {"success": bool(res)}),
-                            tx=session,
-                        )
-
-            await order_store.commit_tx(tx=session)
-
-            return {
-                "success": True,
-                "updated_count": len(updated),
-                "skipped_count": len(skipped),
-                "updated": updated,
-                "skipped": skipped,
-                "message": f"Secured {len(updated)} position(s) to Breakeven.",
-            }
+        return await _apply_immediate_breakeven_helper(
+            self, only_profit=only_profit, symbol=symbol, requested_by=requested_by, ticket=ticket
+        )
 
     async def reconcile_inflight_orders(self) -> dict:
-        """
-        Reconcile in-flight orders stuck in INTENT_COMMITTED or SUBMITTED state (C-4).
-        replay_policy='never' guarantees we NEVER blindly re-execute on restart.
-
-        Algorithm:
-        1. Query DB for orders in (INTENT_COMMITTED, SUBMITTED).
-        2. Match against broker open positions (by symbol, direction, volume).
-        3. If matched at broker -> settle as FILLED, record settlement timestamp.
-        4. If not found at broker -> mark as INTERRUPTED (terminal state).
-        5. Log critical notification.
-        """
-        logger.info("[Recovery] Scanning for in-flight orders (INTENT_COMMITTED, SUBMITTED)...")
-        reconciled_count = 0
-        interrupted_count = 0
-
-        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
-        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
-        async with get_session() as session:
-            inflight_orders = await sync_store.list_inflight_orders(tx=session)
-
-            if not inflight_orders:
-                logger.info("[Recovery] No in-flight orders found. Clean state.")
-                return {"reconciled": 0, "interrupted": 0, "total": 0}
-
-            logger.warning(f"[Recovery] Found {len(inflight_orders)} in-flight order(s) pending reconciliation.")
-
-            # Get open positions and pending orders from broker
-            broker_positions = []
-            broker_orders = []
-            broker_fetch_ok = False
-            try:
-                if hasattr(self, "broker_adapter") and self.broker_adapter:
-                    broker_positions = await self.broker_adapter.get_positions()
-                    if hasattr(self.broker_adapter, "get_orders"):
-                        broker_orders = await self.broker_adapter.get_orders()
-                    broker_fetch_ok = True
-                elif hasattr(self, "mt5") and self.mt5:
-                    broker_positions = await self.mt5.get_open_positions()
-                    if hasattr(self.mt5, "get_orders"):
-                        broker_orders = await self.mt5.get_orders()
-                    broker_fetch_ok = True
-            except Exception as e:
-                logger.error(f"[Recovery] Failed to fetch broker positions/orders for in-flight reconciliation: {e}")
-
-            if not broker_fetch_ok:
-                logger.critical(
-                    "[Recovery] Aborting in-flight order termination: Broker position query failed! Preserving in-flight state."
-                )
-                return {
-                    "reconciled": 0,
-                    "interrupted": 0,
-                    "total": len(inflight_orders),
-                    "error": "broker_query_failed",
-                }
-
-            for order in inflight_orders:
-                matched_pos = None
-                order_dir = (order.direction or "").lower()
-                order_vol = float(order.requested_volume or 0.0)
-
-                order_cid = str(getattr(order, "client_order_id", "") or "").strip()
-                # Prefer deterministic client_order_id / comment nonce match before fuzzy (symbol, dir, vol)
-                if order_cid:
-                    for bp in broker_positions:
-                        bp_cid = str(bp.get("client_order_id") or "").strip()
-                        bp_comment = str(bp.get("comment") or "")
-                        if bp_cid == order_cid or order_cid in bp_comment:
-                            matched_pos = bp
-                            break
-
-                if matched_pos is None:
-                    for bp in broker_positions:
-                        bp_sym = bp.get("symbol", "")
-                        raw_type = bp.get("type")
-                        bp_type = str(
-                            bp.get("direction")
-                            or ("buy" if raw_type == 0 else "sell" if raw_type == 1 else raw_type or "")
-                        ).lower()
-                        bp_vol = float(bp.get("volume", 0.0))
-
-                        if bp_sym == order.symbol and bp_type == order_dir and abs(bp_vol - order_vol) < 0.001:
-                            matched_pos = bp
-                            break
-
-                if matched_pos:
-                    ticket = matched_pos.get("ticket")
-                    fill_price = float(
-                        matched_pos.get("price_open") or matched_pos.get("open_price") or order.requested_price or 0.0
-                    )
-                    logger.critical(
-                        f"[Recovery] In-flight order {order.client_order_id} ({order.symbol}) "
-                        f"MATCHED broker position ticket={ticket} price={fill_price}. Settling as FILLED."
-                    )
-                    await OrderLifecycleService.transition_order_state(
-                        session=session,
-                        order=order,
-                        new_status=OrderStatus.FILLED,
-                        reason="Reconciled on restart: Found matching open position at broker",
-                        details={"reconciled": True, "ticket": ticket, "price": fill_price},
-                        executed_price=fill_price,
-                        ticket=ticket,
-                        filled_volume=order_vol,
-                    )
-                    # Persist corresponding Position in database if not already existing
-                    order_sl = getattr(order, "stop_loss_price", None) or getattr(order, "sl", None)
-                    order_tp = getattr(order, "take_profit_price", None) or getattr(order, "tp", None)
-                    raw_params = getattr(order, "params_json", None)
-                    if (order_sl is None or order_tp is None) and raw_params:
-                        try:
-                            import json
-
-                            params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
-                            if isinstance(params, dict):
-                                order_sl = order_sl or params.get("sl") or params.get("stop_loss")
-                                order_tp = order_tp or params.get("tp") or params.get("take_profit")
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
-
-                    created_pos = await sync_store.ensure_reconciled_position(
-                        {
-                            "order_id": order.id,
-                            "analysis_id": order.analysis_id,
-                            "mt5_ticket": ticket,
-                            "symbol": order.symbol,
-                            "direction": order_dir,
-                            "volume": order_vol,
-                            "entry_price": fill_price,
-                            "sl": order_sl,
-                            "tp": order_tp,
-                            "opened_at": datetime.now(timezone.utc),
-                            "status": "open",
-                            "is_paper": bool(getattr(order, "is_paper", False)),
-                            "source_strategy_id": getattr(order, "source_strategy_id", None),
-                            "decision_source": getattr(order, "decision_source", None),
-                        },
-                        broker_ticket=ticket,
-                        tx=session,
-                    )
-                    if created_pos:
-                        logger.info(
-                            f"[Recovery] Created and persisted Position record for ticket={ticket}, order={order.client_order_id}"
-                        )
-
-                    reconciled_count += 1
-                    try:
-                        notifier = AgentNotifier()
-                        await notifier.send_critical(
-                            f"[PERINGATAN] <b>IN-FLIGHT ORDER RECONCILED</b>\n"
-                            f"Order <code>{order.client_order_id}</code> ({order.symbol} {order_dir.upper()} {order_vol} lots)\n"
-                            f"terbukti sudah dieksekusi di broker (Ticket: <code>{ticket}</code> @ {fill_price}).\n"
-                            f"Status order disinkronkan ke FILLED."
-                        )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-                else:
-                    # Check if found as pending order at broker (e.g. LIMIT/STOP order)
-                    matched_pending = None
-                    for bo in broker_orders:
-                        bo_sym = bo.get("symbol", "")
-                        bo_vol = float(bo.get("volume", 0.0) or bo.get("volume_initial", 0.0))
-                        if bo_sym == order.symbol and abs(bo_vol - order_vol) < 0.001:
-                            matched_pending = bo
-                            break
-
-                    if matched_pending:
-                        pending_ticket = matched_pending.get("ticket")
-                        logger.info(
-                            f"[Recovery] In-flight order {order.client_order_id} ({order.symbol}) "
-                            f"FOUND as pending order at broker (ticket={pending_ticket}). Retaining SUBMITTED status."
-                        )
-                        if pending_ticket and not getattr(order, "mt5_ticket", None):
-                            order.mt5_ticket = pending_ticket
-                        reconciled_count += 1
-                    else:
-                        logger.warning(
-                            f"[Recovery] In-flight order {order.client_order_id} ({order.symbol}) "
-                            f"NOT found at broker. Marking as INTERRUPTED (replay_policy='never')."
-                        )
-                        await OrderLifecycleService.transition_order_state(
-                            session=session,
-                            order=order,
-                            new_status=OrderStatus.INTERRUPTED,
-                            reason=(
-                                "Process crashed or restarted while order was in-flight. "
-                                "Replay policy is 'never'. Order was NOT found at broker. Safely terminated."
-                            ),
-                            details={"reconciled": False, "replay_policy": order.replay_policy},
-                        )
-                        interrupted_count += 1
-                        try:
-                            notifier = AgentNotifier()
-                            await notifier.send_critical(
-                                f" <b>IN-FLIGHT ORDER INTERRUPTED</b>\n"
-                                f"Order <code>{order.client_order_id}</code> ({order.symbol} {order_dir.upper()})\n"
-                                f"berada dalam status in-flight saat crash/restart.\n"
-                                f"Tidak ditemukan di broker. Diberi status INTERRUPTED (tidak di-re-execute)."
-                            )
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
-
-            await order_store.commit_tx(tx=session)
-
-        logger.info(
-            f"[Recovery] In-flight reconciliation finished: "
-            f"{reconciled_count} reconciled as filled, {interrupted_count} marked interrupted."
-        )
-        return {"reconciled": reconciled_count, "interrupted": interrupted_count, "total": len(inflight_orders)}
+        return await _reconcile_inflight_orders_helper(self)

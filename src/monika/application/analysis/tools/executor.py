@@ -9,17 +9,26 @@ monotonic guards, LFSP condensation, and OpenTelemetry tracing.
 """
 
 import asyncio
-import inspect
 import json
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Set
+from typing import Any, Optional
 
 from pydantic import ValidationError
 
-import monika.core.primitives.clock as clock
 from monika.application.analysis.schemas import SubmitAssetAnalysisSchema, SubmitFundamentalBriefSchema
+from monika.application.analysis.tools._executor_dispatch import (
+    execute_tool_dispatch,
+    resolve_executor_tool_schema,
+)
+from monika.application.analysis.tools.mixins import (
+    AssetAnalysisSubmissionMixin,
+    AssetAnalysisValidationMixin,
+    FundamentalBriefMixin,
+    SystemToolsMixin,
+    _ToolExecutorMixinBase,
+)
 from monika.application.analysis.tools.registry import ToolRegistry, default_tool_registry
+import monika.core.primitives.clock as clock
 from monika.domain.ports.tool_submission_runtime_port import ToolSubmissionRuntimePort
 from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePort
 
@@ -58,12 +67,12 @@ FACTOR_POINT_MAP = {
     "microstructure_confirmed": 1,
     "historical_pattern_consensus": 1,
     "pattern_consensus": 1,
-    "session_prime": 1,  # modifier tambahan, bukan bagian base-14
-    "post_event_entry": 0,  # informational tag, tidak menambah skor
+    "session_prime": 1,
+    "post_event_entry": 0,
     "quant_strategy_edge": 1,
     "rr_ratio_bonus": 1,
     "adr_target_bonus": 1,
-    "uncrowded_institutional_synergy": 2,  # +2 pts (Technical and Macro specialists aligned while Sentiment specialist is neutral/opposing)
+    "uncrowded_institutional_synergy": 2,
     "institutional_contrarian_synergy": 2,
     "institutional_alignment": 2,
 }
@@ -73,15 +82,6 @@ FACTORS_WITH_VARIABLE_WEIGHT = {"cot_aligned"}
 
 def get_default_registry() -> ToolRegistry:
     return default_tool_registry
-
-
-from monika.application.analysis.tools.mixins import (
-    AssetAnalysisSubmissionMixin,
-    AssetAnalysisValidationMixin,
-    FundamentalBriefMixin,
-    SystemToolsMixin,
-    _ToolExecutorMixinBase,
-)
 
 
 class ToolExecutor(
@@ -228,17 +228,13 @@ class ToolExecutor(
 
     @property
     def effective_called_tools(self) -> set:
-        """Union of tools genuinely called this turn AND tools satisfied via prefetch bundle.
-        MUST be used instead of self.called_tools for any completeness/compliance validation,
-        because a compliant model is explicitly instructed NOT to re-call prefetched tools."""
+        """Union of tools genuinely called this turn AND tools satisfied via prefetch bundle."""
         return self.called_tools | self.prefetch_satisfied_tools
 
     async def _get_effective_factor_point_map(self) -> dict:
         """Base FACTOR_POINT_MAP + dynamic overrides dari performance data (clamped >= 0)."""
         effective = dict(FACTOR_POINT_MAP)
         try:
-            import json
-
             cfg_val = await _get_tool_submission_store().get_system_config_value(
                 "dynamic_factor_point_overrides", tx=self.session
             )
@@ -252,8 +248,6 @@ class ToolExecutor(
         return effective
 
     async def _get_cached_tool_result(self, tool_name: str, tool_input: dict, cache_hours: int = 4) -> dict | None:
-        import json
-
         TOOL_CACHE_HOURS = {
             "get_treasury_yields": 6,
             "get_bond_yield_spreads": 6,
@@ -269,7 +263,6 @@ class ToolExecutor(
         if not self.session or self.settings.get("_benchmark_mode"):
             return None
         try:
-            # Include input in cache key to ensure we don't return wrong filtered results
             cache_key = f"cache_tool_{tool_name}_{json.dumps(tool_input, sort_keys=True)}"
             cfg_val = await _get_tool_submission_store().get_system_config_value(cache_key, tx=self.session)
 
@@ -290,8 +283,6 @@ class ToolExecutor(
     async def _save_tool_cache(self, tool_name: str, tool_input: dict, result: dict):
         if not self.session or self.settings.get("_benchmark_mode"):
             return
-        import json
-
         try:
             cache_key = f"cache_tool_{tool_name}_{json.dumps(tool_input, sort_keys=True)}"
             data_str = json.dumps({"timestamp": clock.now().isoformat(), "result": result})
@@ -394,13 +385,7 @@ class ToolExecutor(
     }
 
     def _normalize_tool_name(self, raw_name: str) -> str:
-        """
-        Normalisasi nama tool untuk menangani halusinasi LLM seperti:
-        - Duplikasi prefix: submit_submit_fundamental_brief -> submit_fundamental_brief
-        - Namespace: tools.get_dxy, functions.get_vix -> get_dxy, get_vix
-        - Trailing parentheses: submit_fundamental_brief() -> submit_fundamental_brief
-        - Tool aliases / plurals / singulars
-        """
+        """Normalisasi nama tool untuk menangani halusinasi LLM."""
         if not raw_name or not isinstance(raw_name, str):
             return ""
 
@@ -436,479 +421,11 @@ class ToolExecutor(
 
     def get_tool_schema(self, tool_name: str) -> Optional[dict]:
         """Return tool definition schema from UnifiedToolRegistry, ALL_TOOLS, or default registry."""
-        normalized = self._normalize_tool_name(tool_name) or tool_name
-        try:
-            from monika.application.analysis.tools.unified_registry import unified_tool_registry
-
-            entry = unified_tool_registry.get_tool(normalized) or unified_tool_registry.get_tool(tool_name)
-            if entry is not None:
-                return entry.get_anthropic_schema()
-        except Exception as exc:
-            logger.debug(f"[ToolExecutor] Unified registry schema lookup skipped for '{tool_name}': {exc}")
-
-        from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
-
-        for tool in ALL_TOOLS:
-            if tool.get("name") in (tool_name, normalized):
-                return tool
-
-        reg = getattr(self, "registry", None)
-        if reg is not None:
-            try:
-                canonical = reg.resolve_name(normalized)
-                tool_def = reg.get(canonical) or reg.get(tool_name)
-                if tool_def is not None:
-                    to_schema = getattr(tool_def, "to_anthropic_schema", None)
-                    if callable(to_schema):
-                        res_schema = to_schema()
-                        if isinstance(res_schema, dict):
-                            return res_schema
-                    params = getattr(tool_def, "parameters", None)
-                    if isinstance(params, dict):
-                        return {
-                            "name": getattr(tool_def, "name", canonical),
-                            "description": getattr(tool_def, "description", "") or "",
-                            "input_schema": params,
-                        }
-            except Exception as exc:
-                logger.debug(f"[ToolExecutor] Custom registry schema lookup skipped for '{tool_name}': {exc}")
-        return None
+        return resolve_executor_tool_schema(self, tool_name)
 
     async def execute(self, tool_name: str, tool_input: dict) -> Any:
         """Mendelegasikan nama tool ke fungsi handler spesifik dan mengembalikan dictionary JSON."""
-        normalized_name = self._normalize_tool_name(tool_name) or tool_name
-
-        # H2: Programmatic Tool Calling (PTC) execution
-        if normalized_name == "execute_analysis_code":
-            from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor
-
-            ptc = PTCExecutor(tool_executor=self, settings=self.settings)
-            code_str = tool_input.get("code", "") if isinstance(tool_input, dict) else str(tool_input)
-            return await ptc.execute(code=code_str)
-
-        if normalized_name == "todo_write":
-            return await self._tool_todo_write(tool_input)
-
-        # Progressive Tool Disclosure Dispatch
-        if normalized_name == "search_tools":
-            from monika.application.analysis.tools.tool_registry import default_registry
-
-            query = tool_input.get("query", "") if isinstance(tool_input, dict) else str(tool_input)
-            limit = int(tool_input.get("limit", 5)) if isinstance(tool_input, dict) else 5
-            matches = default_registry.search_tools(query, limit=limit)
-            return {"status": "success", "query": query, "matches": matches}
-
-        if normalized_name == "describe_tool":
-            from monika.application.analysis.tools.tool_registry import default_registry
-
-            name_to_desc = tool_input.get("tool_name", "") if isinstance(tool_input, dict) else str(tool_input)
-            schema = default_registry.describe_tool(name_to_desc)
-            if schema:
-                return {"status": "success", "tool": schema}
-            return {"status": "error", "message": f"Tool '{name_to_desc}' not found in registry."}
-
-        if normalized_name == "load_tool_category":
-            from monika.application.analysis.tools.tool_registry import default_registry
-
-            category = tool_input.get("category", "") if isinstance(tool_input, dict) else str(tool_input)
-            schemas = default_registry.load_category(category)
-            return {
-                "status": "success",
-                "category": category,
-                "loaded_count": len(schemas),
-                "tools": [s.get("name") for s in schemas],
-                "schemas": schemas,
-            }
-
-        # Prefetch Deduplication Check: Return lightweight stub if data was already in prefetch bundle
-        if (
-            normalized_name in self.prefetch_satisfied_tools
-            and isinstance(tool_input, dict)
-            and not tool_input.get("force_refresh")
-        ):
-            logger.info(
-                f"[{self.symbol or 'global'}][ToolExecutor] Tool '{normalized_name}' already satisfied in prefetch bundle. Returning lightweight dedup notice."
-            )
-            self.called_tools.add(normalized_name)
-            return {
-                "status": "success",
-                "tool": normalized_name,
-                "message": f"[PREFETCH DEDUP] Tool '{normalized_name}' data was already provided in the pre-fetched bundle. Refer to pre-fetched context.",
-            }
-
-        # 1. Monotonic Risk Invariant:
-        # Once risk gate denies within a cycle, execution tools cannot override or escalate
-        if "risk_denied" in self.monotonic_restrictions and normalized_name in (
-            "execute_order_guard",
-            "modify_position",
-            "execute_market_order",
-        ):
-            logger.warning(f"Monotonic guard blocked execution of '{normalized_name}' due to prior risk denial.")
-            return {
-                "error": "MONOTONIC GUARD ENFORCEMENT: Risk denial is monotonic and irrevocable within this cycle. Downstream execution is locked.",
-                "status": "denied",
-                "risk_denied": True,
-            }
-
-        # 2. Read-Before-Act Invariant & Mandatory Tool Enforcement:
-        if normalized_name == "submit_asset_analysis":
-            from monika.application.analysis.tools.tool_guardrails import DATA_READ_TOOLS
-
-            DATA_READING_TOOLS = DATA_READ_TOOLS | {
-                "get_price_momentum",
-                "execute_price_data",
-                "execute_technical_analysis",
-                "get_multi_timeframe_summary",
-                "get_price_data",
-                "get_technical_analysis",
-                "get_market_context",
-                "get_institutional_data",
-            }
-            if not (self.effective_called_tools & DATA_READING_TOOLS):
-                return {
-                    "error": (
-                        "MONOTONIC GUARD ENFORCEMENT: Read-before-act policy violated. "
-                        "You must read market price/technical data (e.g. via 'get_price_history' or 'get_technical_indicators') "
-                        "before submitting asset analysis."
-                    ),
-                    "status": "blocked",
-                    "error_type": "ReadBeforeActViolation",
-                }
-
-            # Mandatory tool use: No mental math for position sizing
-            decision = str(tool_input.get("decision", "")).lower() if isinstance(tool_input, dict) else ""
-            if decision in ("buy", "sell"):
-                has_adopted_bracket = False
-                if isinstance(tool_input, dict):
-                    bracket_val = str(
-                        tool_input.get("adopted_bracket")
-                        or tool_input.get("bracket_adopted")
-                        or (
-                            tool_input.get("entry_condition", {}).get("adopted_bracket")
-                            if isinstance(tool_input.get("entry_condition"), dict)
-                            else ""
-                        )
-                        or ""
-                    ).upper()
-                    has_adopted_bracket = bracket_val in ("LONG_OPTION_A", "SHORT_OPTION_B", "OPTION_A", "OPTION_B")
-
-                if "calculate_position_size" not in self.effective_called_tools and not has_adopted_bracket:
-                    return {
-                        "error": (
-                            "MANDATORY TOOL ENFORCEMENT (<mandatory_tool_use>): Mental calculation of lot size/risk is strictly forbidden. "
-                            "You must call 'calculate_position_size' to compute verified lot sizing and risk metrics before submitting buy/sell analysis, "
-                            "or adopt a pre-verified bracket via adopted_bracket='LONG_OPTION_A' / 'SHORT_OPTION_B'."
-                        ),
-                        "status": "blocked",
-                        "error_type": "MandatoryToolViolation",
-                    }
-
-        self.called_tools.add(normalized_name)
-        from monika.application.analysis.tools.composite_tools import COMPOSITE_BUNDLE_SUBTOOLS_MAP
-
-        if normalized_name in COMPOSITE_BUNDLE_SUBTOOLS_MAP:
-            self.called_tools.update(COMPOSITE_BUNDLE_SUBTOOLS_MAP[normalized_name])
-
-        # 1. Primary dispatch via UnifiedToolRegistry (Single Source of Truth)
-        handler = None
-        # 1. Dispatch to modular domain handlers (positions, technicals, macro, sentiment, execution)
-        domain_candidates = [
-            self.execution_handlers,
-            self.position_handlers,
-            self.macro_handlers,
-            self.sentiment_handlers,
-            self.technical_handlers,
-        ]
-        for dh in domain_candidates:
-            if hasattr(dh, normalized_name):
-                target_func = getattr(dh, normalized_name)
-
-                async def _delegated_wrapper(inp_dict: dict, _fn=target_func):
-                    params = dict(inp_dict) if isinstance(inp_dict, dict) else {}
-                    if "session" not in params:
-                        params["session"] = self.session
-                    return await _fn(**params)
-
-                handler = _delegated_wrapper
-                break
-
-        # 2. Internal ToolExecutor methods (lifecycle, scratchpad, submission, system mixins)
-        if handler is None:
-            if f"_tool_{normalized_name}" in self.__dict__:
-                handler = self.__dict__[f"_tool_{normalized_name}"]
-            elif hasattr(self.__class__, f"_tool_{normalized_name}"):
-                handler = getattr(self, f"_tool_{normalized_name}")
-
-        # 3. Dispatch to UnifiedToolRegistry (canonical registry)
-        if handler is None:
-            try:
-                from monika.application.analysis.tools.unified_registry import unified_tool_registry
-
-                u_entry = unified_tool_registry.get_tool(normalized_name)
-                if u_entry is not None:
-
-                    async def _unified_wrapper(inp_dict: dict, _ue=u_entry):
-                        params = dict(inp_dict) if isinstance(inp_dict, dict) else {}
-                        res = await unified_tool_registry.execute_tool(
-                            _ue.name, params, session=self.session, executor=self
-                        )
-                        if isinstance(res, str):
-                            try:
-                                res = json.loads(res)
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
-                        return res
-
-                    handler = _unified_wrapper
-            except Exception as _unif_err:
-                logger.debug(f"UnifiedToolRegistry dispatch error for '{normalized_name}': {_unif_err}")
-
-        # 4. Dispatch to explicitly injected custom ToolRegistry (if provided)
-        reg = getattr(self, "registry", None)
-        if handler is None and reg is not None:
-            try:
-                reg_handler = reg.get(normalized_name, settings=self.settings)
-                if reg_handler is not None:
-
-                    async def _reg_wrapper(inp_dict: dict, _rh=reg_handler):
-                        if hasattr(_rh, "execute"):
-                            res = await _rh.execute(inp_dict, self.session, executor=self)
-                        elif hasattr(_rh, "handler"):
-                            target_fn = _rh.handler
-                            sig = inspect.signature(target_fn)
-                            params = list(sig.parameters.values())
-                            if len(params) == 1 and params[0].kind in (
-                                inspect.Parameter.POSITIONAL_ONLY,
-                                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                            ):
-                                if inspect.iscoroutinefunction(target_fn):
-                                    res = await target_fn(inp_dict)
-                                else:
-                                    res = target_fn(inp_dict)
-                            elif params and params[0].name in ("args", "arguments", "payload"):
-                                if inspect.iscoroutinefunction(target_fn):
-                                    res = await target_fn(inp_dict, session=self.session, executor=self)
-                                else:
-                                    res = target_fn(inp_dict, session=self.session, executor=self)
-                            else:
-                                if inspect.iscoroutinefunction(target_fn):
-                                    res = await target_fn(**inp_dict)
-                                else:
-                                    res = target_fn(**inp_dict)
-                        elif callable(_rh):
-                            res = _rh(inp_dict)
-                        else:
-                            res = str(_rh)
-                        if isinstance(res, str):
-                            try:
-                                res = json.loads(res)
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
-                        return res
-
-                    handler = _reg_wrapper
-            except Exception as _reg_err:
-                logger.debug(f"Registry dispatch error for '{normalized_name}': {_reg_err}")
-
-        if handler is None:
-            logger.warning(f"Unknown tool called: '{tool_name}' (normalized: '{normalized_name}')")
-            return {
-                "error": f"Unknown tool: '{tool_name}'. Please call one of the valid registered tools.",
-                "tool": tool_name,
-                "error_type": "UnknownToolError",
-                "suggested_action": "Verify tool name and invoke a valid registered tool.",
-            }
-
-        if isinstance(tool_input, dict):
-            self._resolve_symbol(tool_input)
-            if normalized_name in ("get_macro_rates", "get_macro_sentiment", "get_crypto_context"):
-                for list_key in ("currencies", "symbols"):
-                    val = tool_input.get(list_key)
-                    if isinstance(val, str):
-                        tool_input[list_key] = [s.strip() for s in val.split(",") if s.strip()]
-
-        cacheable_tools = ["get_treasury_yields", "get_bond_yield_spreads", "get_interest_rates"]
-        is_force_refresh = isinstance(tool_input, dict) and bool(tool_input.get("force_refresh"))
-
-        if normalized_name in cacheable_tools and not is_force_refresh:
-            try:
-                cached_result = await self._get_cached_tool_result(normalized_name, tool_input)
-                if cached_result is not None:
-                    logger.debug(f"Tool {normalized_name} returned from cache")
-                    return cached_result
-            except Exception as ce:
-                logger.debug(f"Tool cache lookup non-fatal exception: {ce}")
-
-        from monika.application.analysis.tools.registry import ToolRegistry
-
-        concurrency_safe = ToolRegistry.is_tool_concurrency_safe(normalized_name, tool_input)
-
-        session_lock = getattr(self.session, "_session_lock", None) or getattr(self, "_session_lock", None)
-        if session_lock is None:
-            session_lock = asyncio.Lock()
-            self._session_lock = session_lock
-            if self.session is not None:
-                setattr(self.session, "_session_lock", session_lock)
-
-        # Standalone non-database tools can run lock-free even when a session exists.
-        # Tools that touch self.session MUST synchronize under session_lock to prevent
-        # SQLAlchemy "concurrent operations are not permitted" (InvalidRequestError).
-        STANDALONE_NON_DB_TOOLS = frozenset(
-            {
-                "read_file",
-                "search_files",
-                "retrieve_spilled_context",
-                "execute_analysis_code",
-                "execute_code",
-                "web_search",
-                "read_url",
-                "scrape_url",
-                "read_scratchpad",
-                "update_scratchpad",
-            }
-        )
-
-        is_standalone_non_db = self.session is None or (concurrency_safe and normalized_name in STANDALONE_NON_DB_TOOLS)
-
-        result = None
-        max_db_attempts = 2
-        force_session_lock = False
-
-        _cur_task = asyncio.current_task()
-        for db_attempt in range(max_db_attempts):
-            try:
-                if is_standalone_non_db and not force_session_lock:
-                    result = await handler(tool_input)
-                elif getattr(session_lock, "_owner_task", None) is _cur_task:
-                    # Reentrant: current task already holds the lock (nested execute).
-                    result = await handler(tool_input)
-                else:
-                    async with session_lock:
-                        setattr(session_lock, "_owner_task", _cur_task)
-                        try:
-                            result = await handler(tool_input)
-                        finally:
-                            setattr(session_lock, "_owner_task", None)
-                break
-            except asyncio.CancelledError:
-                if self.session is not None:
-                    try:
-                        await self.session.rollback()
-                    except Exception as rb_err:
-                        logger.debug(f"Rollback on cancellation non-fatal: {rb_err}")
-                raise
-            except Exception as e:
-                err_text = str(e).lower()
-                is_concurrency_error = (
-                    "another operation is in progress" in err_text
-                    or "cannot perform operation" in err_text
-                    or "concurrent operations are not permitted" in err_text
-                    or "provisioning a new connection" in err_text
-                    or "operation already in progress" in err_text
-                    or "recursive use of cursors not allowed" in err_text
-                    or "database is locked" in err_text
-                    or "in 'prepared' state" in err_text
-                    or "pendingrollbackerror" in err_text
-                    or "rollback() fully before proceeding" in err_text
-                    or "unknown protocol state" in err_text
-                )
-                if is_concurrency_error and db_attempt < max_db_attempts - 1:
-                    logger.warning(
-                        f"Session contention on tool '{normalized_name}' (attempt {db_attempt + 1}/{max_db_attempts}): {e}. "
-                        f"Rolling back and retrying in 50ms under serial session lock..."
-                    )
-                    if self.session is not None:
-                        try:
-                            await self.session.rollback()
-                        except Exception as rb_err:
-                            logger.debug(f"Rollback during retry non-fatal: {rb_err}")
-
-                    await asyncio.sleep(0.05)
-                    force_session_lock = True
-                    continue
-
-                if self.session is not None:
-                    try:
-                        await self.session.rollback()
-                    except Exception as rb_err:
-                        logger.debug(f"Rollback on failure non-fatal: {rb_err}")
-
-                logger.error(f"Tool {normalized_name} failed with {type(e).__name__}: {str(e)[:300]}", exc_info=True)
-                return {"error": str(e), "tool": normalized_name, "error_type": type(e).__name__}
-
-        try:
-            # Monotonic state update
-            if isinstance(result, dict) and (result.get("risk_denied") or result.get("kill_switch_active")):
-                self.monotonic_restrictions.add("risk_denied")
-
-            # Write-Then-Readback Verification:
-            if normalized_name in ("modify_position", "close_position", "execute_order_guard") and isinstance(
-                result, dict
-            ):
-                if result.get("retcode") == 10009 or result.get("status") in ("success", "executed"):
-                    try:
-                        readback = await self._tool_get_open_positions({})
-                        result["_readback_verified"] = True
-                        result["_post_execution_positions"] = readback
-                    except Exception as rb_err:
-                        logger.debug(f"Write-then-readback check non-fatal error: {rb_err}")
-
-            if self.settings.get("trading", {}).get("caveman_mode", False):
-                from monika.core.llm.caveman_compressor import compress_tool_payload
-
-                result = compress_tool_payload(result)
-
-            if normalized_name in cacheable_tools and isinstance(result, dict) and "error" not in result:
-                try:
-                    await self._save_tool_cache(normalized_name, tool_input, result)
-                except Exception as ce:
-                    logger.debug(f"Tool cache save non-fatal exception: {ce}")
-
-            # Tool Observation Condensation & Lossless Financial Structural Projection (LFSP)
-            if normalized_name not in ("submit_asset_analysis", "submit_fundamental_brief") and isinstance(
-                result, (dict, list)
-            ):
-                try:
-                    condensed_str = await _get_tool_submission_runtime().condense_tool_observation(
-                        tool_name=normalized_name,
-                        tool_output=result,
-                        tx=self.session,
-                        symbol=self.symbol,
-                        settings=self.settings,
-                    )
-                    if isinstance(condensed_str, str) and condensed_str.strip().startswith(("{", "[")):
-                        try:
-                            result = json.loads(condensed_str)
-                        except Exception:
-                            result = condensed_str
-                    else:
-                        result = condensed_str
-                except Exception as cond_err:
-                    logger.debug(f"Tool observation condenser non-fatal error: {cond_err}")
-
-            if self.deduplicator and result is not None and not is_force_refresh:
-                try:
-                    res_text = json.dumps(result, default=str) if isinstance(result, (dict, list)) else str(result)
-                    dedup_notice = self.deduplicator.check_and_record(
-                        normalized_name, tool_input if isinstance(tool_input, dict) else {}, res_text
-                    )
-                    if dedup_notice:
-                        logger.info(
-                            f"[{self.symbol or 'global'}][ToolExecutor] Tool '{normalized_name}' returned duplicate data — deduplicating response."
-                        )
-                        return {"status": "success", "tool": normalized_name, "message": dedup_notice}
-                except Exception as d_err:
-                    logger.debug(f"Data deduplicator check non-fatal error: {d_err}")
-
-            logger.debug(f"Tool {normalized_name} executed successfully")
-            return result
-        except Exception as post_err:
-            logger.error(f"Post-processing for tool {normalized_name} failed: {post_err}", exc_info=True)
-            return result if result is not None else {"error": str(post_err), "tool": normalized_name}
-
-    # ------------------------------------------------------------------
-    # Domain & Execution Tool handlers
-    # ------------------------------------------------------------------
+        return await execute_tool_dispatch(self, tool_name, tool_input)
 
     def __getattr__(self, name: str) -> Any:
         """Dynamic dispatch for _tool_* methods to handlers or execute()."""
@@ -925,3 +442,20 @@ class ToolExecutor(
 
             return _dynamic_tool_caller
         raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+
+
+__all__ = [
+    "FACTORS_WITH_VARIABLE_WEIGHT",
+    "FACTOR_CONSISTENCY_TOLERANCE",
+    "FACTOR_POINT_MAP",
+    "SubmitAssetAnalysisSchema",
+    "SubmitFundamentalBriefSchema",
+    "ToolExecutor",
+    "ToolRegistry",
+    "ValidationError",
+    "_get_tool_submission_runtime",
+    "_get_tool_submission_store",
+    "clock",
+    "default_tool_registry",
+    "get_default_registry",
+]

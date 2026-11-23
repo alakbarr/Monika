@@ -487,319 +487,41 @@ class SystemDoctor:
             )
 
     async def check_database_migrations(self) -> None:
-        """Verify database connectivity, active DBA transaction locks, and schema migrations."""
-        try:
-            from monika.application.bootstrap import resolve_port
-            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
+        from monika.application.diagnostics._doctor_db_probes import check_database_migrations
 
-            db_diag = await resolve_port(
-                "diagnostics_runtime_port", DiagnosticsRuntimePort
-            ).probe_database_and_migrations()
-            if not db_diag.connected:
-                self._record(
-                    "Database",
-                    db_diag.backend_label,
-                    "FAIL",
-                    f"Database connection failed: {db_diag.error or 'unknown error'}",
-                )
-                if self.fix:
-                    self._record(
-                        "Database",
-                        "AutoFix",
-                        "WARN",
-                        "Automatic DB migrations are disabled for safety. Run 'alembic upgrade head' manually.",
-                    )
-                return
-
-            if db_diag.blocked_transactions is not None:
-                if db_diag.blocked_transactions > 0:
-                    self._record(
-                        "Database",
-                        "PostgreSQL-Locks",
-                        "WARN",
-                        f"Detected {db_diag.blocked_transactions} blocked transaction(s) in PostgreSQL.",
-                    )
-                else:
-                    self._record("Database", "PostgreSQL-Locks", "OK", "No deadlocks or blocked transactions detected.")
-
-            if db_diag.alembic_table_missing:
-                self._record("Database", "Alembic-Version", "WARN", "alembic_version table not initialized.")
-            elif db_diag.alembic_version:
-                self._record(
-                    "Database", "Alembic-Version", "OK", f"Current migration head revision: {db_diag.alembic_version}"
-                )
-            else:
-                self._record("Database", "Alembic-Version", "WARN", "alembic_version table is empty.")
-
-            self._record(
-                "Database",
-                db_diag.backend_label,
-                "OK",
-                f"{db_diag.backend_label} connection successful (SELECT 1 passed).",
-            )
-        except Exception as e:
-            db_type_label = "SQLite" if "sqlite" in os.getenv("DATABASE_URL", "") else "PostgreSQL"
-            self._record("Database", db_type_label, "FAIL", f"Database connection failed: {str(e)[:150]}")
-            if self.fix:
-                self._record(
-                    "Database",
-                    "AutoFix",
-                    "WARN",
-                    "Automatic DB migrations are disabled for safety. Run 'alembic upgrade head' manually.",
-                )
+        await check_database_migrations(self)
 
     async def check_startup_checker_suite(self, settings: dict) -> None:
-        """Execute unified 11-step StartupChecker from agent/startup_checks.py."""
-        from monika.application.agent.startup_checks import StartupChecker
+        from monika.application.diagnostics._doctor_db_probes import check_startup_checker_suite
 
-        checker = StartupChecker(settings=settings, read_only=not self.fix)
-        try:
-            ok, warnings = await checker.run_all_checks()
-            if ok:
-                self._record("PreFlight", "StartupCheckerSuite", "OK", "All 11 pre-flight verification checks passed.")
-            else:
-                self._record("PreFlight", "StartupCheckerSuite", "FAIL", "One or more critical startup checks failed.")
-
-            for w in warnings:
-                if w.startswith("FAIL:"):
-                    self._record("PreFlight", "Check", "FAIL", w[5:].strip())
-                elif w.startswith("WARN:"):
-                    self._record("PreFlight", "Check", "WARN", w[5:].strip())
-                else:
-                    self._record("PreFlight", "Check", "WARN", w.strip())
-        except Exception as e:
-            self._record("PreFlight", "StartupCheckerSuite", "FAIL", f"StartupChecker error: {e}")
+        await check_startup_checker_suite(self, settings)
 
     def check_wal_integrity_and_repair(self) -> None:
-        """Verify SQLite WAL database files integrity and clear stale locks."""
-        import sqlite3
+        from monika.application.diagnostics._doctor_db_probes import check_wal_integrity_and_repair
 
-        from monika.core.paths import (
-            DATA_DIR,
-            get_checkpoints_db_path,
-            get_harness_state_db_path,
-            get_session_db_path,
-        )
-
-        wal_dbs = [
-            get_session_db_path(),
-            get_checkpoints_db_path(),
-            get_harness_state_db_path(),
-            DATA_DIR / "universal_cron.db",
-        ]
-        for db_file in wal_dbs:
-            if not db_file.exists():
-                continue
-            try:
-                conn = sqlite3.connect(str(db_file), timeout=5.0)
-                cursor = conn.cursor()
-                cursor.execute("PRAGMA integrity_check;")
-                res = cursor.fetchone()
-                conn.close()
-                if res and res[0] == "ok":
-                    self._record(
-                        "DatabaseWAL", f"wal:{db_file.name}", "OK", f"Integrity check passed ({db_file.name})."
-                    )
-                else:
-                    self._record("DatabaseWAL", f"wal:{db_file.name}", "WARN", f"Integrity check returned: {res}")
-            except Exception as e:
-                self._record("DatabaseWAL", f"wal:{db_file.name}", "WARN", f"WAL check error: {e}")
+        check_wal_integrity_and_repair(self)
 
     def check_database_url_and_offline_integrity(self, settings: Optional[dict] = None) -> None:
-        """Validate DATABASE_URL formatting and perform offline file/integrity checks."""
-        import sqlite3
-
-        db_url = os.getenv("DATABASE_URL")
-        if not db_url and isinstance(settings, dict):
-            db_cfg = settings.get("database", {})
-            if isinstance(db_cfg, dict):
-                db_url = db_cfg.get("url")
-
-        if not db_url:
-            self._record("DatabaseConfig", "DATABASE_URL", "WARN", "DATABASE_URL is not set (will default to SQLite).")
-            return
-
-        parsed = urllib.parse.urlparse(db_url)
-        scheme = parsed.scheme.lower()
-        valid_schemes = (
-            "sqlite",
-            "sqlite+aiosqlite",
-            "postgresql",
-            "postgresql+asyncpg",
-            "postgresql+psycopg2",
+        from monika.application.diagnostics._doctor_db_probes import (
+            check_database_url_and_offline_integrity,
         )
 
-        if not any(
-            scheme == s or scheme.startswith("sqlite") or scheme.startswith("postgresql") for s in valid_schemes
-        ):
-            self._record("DatabaseConfig", "DATABASE_URL", "FAIL", f"Unsupported database scheme: '{scheme}'.")
-            return
-
-        self._record("DatabaseConfig", "DATABASE_URL", "OK", f"Database URI scheme validated: {scheme}")
-
-        if "sqlite" in scheme:
-            db_path = parsed.path
-            if db_path.startswith("///"):
-                file_path = Path(db_path[3:])
-            elif db_path.startswith("/"):
-                file_path = Path(db_path[1:]) if os.name == "nt" and ":" in db_path else Path(db_path)
-            else:
-                file_path = Path(db_path)
-
-            if file_path.exists():
-                try:
-                    conn = sqlite3.connect(str(file_path), timeout=5.0)
-                    cursor = conn.cursor()
-                    cursor.execute("PRAGMA integrity_check;")
-                    res = cursor.fetchone()
-                    conn.close()
-                    if res and res[0] == "ok":
-                        self._record(
-                            "DatabaseConfig",
-                            "SQLite-Integrity",
-                            "OK",
-                            f"Offline SQLite integrity verified ({file_path.name}).",
-                        )
-                    else:
-                        self._record("DatabaseConfig", "SQLite-Integrity", "WARN", f"Integrity check returned: {res}")
-                except Exception as e:
-                    self._record("DatabaseConfig", "SQLite-Integrity", "WARN", f"Offline SQLite check failed: {e}")
-            else:
-                parent_dir = file_path.parent
-                if parent_dir.exists() and os.access(parent_dir, os.W_OK):
-                    self._record(
-                        "DatabaseConfig",
-                        "SQLite-Path",
-                        "OK",
-                        f"SQLite target file will be initialized in {parent_dir}.",
-                    )
-                else:
-                    self._record(
-                        "DatabaseConfig",
-                        "SQLite-Path",
-                        "WARN",
-                        f"SQLite directory not writable or missing: {parent_dir}",
-                    )
-        elif "postgresql" in scheme:
-            if not parsed.hostname:
-                self._record("DatabaseConfig", "PostgreSQL-Config", "WARN", "PostgreSQL URI lacks a valid hostname.")
-            else:
-                self._record(
-                    "DatabaseConfig",
-                    "PostgreSQL-Config",
-                    "OK",
-                    f"Target host: {parsed.hostname}:{parsed.port or 5432}, DB: {parsed.path.lstrip('/')}",
-                )
-
-        # Offline Alembic Head Verification
-        try:
-            from alembic.config import Config
-            from alembic.script import ScriptDirectory
-            from monika.core.paths import get_repo_root
-
-            alembic_ini = get_repo_root() / "alembic.ini"
-            if alembic_ini.exists():
-                cfg = Config(str(alembic_ini))
-                script = ScriptDirectory.from_config(cfg)
-                head = script.get_current_head()
-                self._record("DatabaseConfig", "Alembic-Head", "OK", f"Alembic canonical head: {head}")
-            else:
-                self._record("DatabaseConfig", "Alembic-Head", "WARN", f"alembic.ini missing at {alembic_ini}")
-        except Exception as exc:
-            self._record("DatabaseConfig", "Alembic-Head", "WARN", f"Unable to read Alembic head: {exc}")
+        check_database_url_and_offline_integrity(self, settings)
 
     async def check_redis(self, settings: dict) -> None:
-        """Verify Redis cache connectivity if configured or using localhost."""
-        from urllib.parse import urlparse
+        from monika.application.diagnostics._doctor_db_probes import check_redis
 
-        redis_cfg = settings.get("redis", {}) if isinstance(settings, dict) else {}
-        redis_url = os.getenv("REDIS_URL") or redis_cfg.get("url") or "redis://localhost:6379/0"
-        parsed_r = urlparse(redis_url)
-        safe_redis = (
-            f"{parsed_r.scheme}://{parsed_r.hostname or 'localhost'}:{parsed_r.port or 6379}{parsed_r.path or ''}"
-        )
-        try:
-            import redis.asyncio as aioredis
-
-            client = aioredis.from_url(redis_url, socket_connect_timeout=1.0)
-            await client.ping()
-            await client.aclose()
-            self._record("Cache", "Redis", "OK", f"Redis connection verified ({safe_redis}).")
-        except Exception as e:
-            self._record(
-                "Cache",
-                "Redis",
-                "WARN",
-                f"Redis offline or unreachable ({str(e)[:70]}). Local in-memory cache active.",
-            )
+        await check_redis(self, settings)
 
     async def check_price_data_integrity(self) -> None:
-        """Verify that price_ohlcv has 0 duplicate bars and canonical timestamps."""
-        try:
-            from monika.application.bootstrap import resolve_port
-            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
+        from monika.application.diagnostics._doctor_db_probes import check_price_data_integrity
 
-            integrity = await resolve_port(
-                "diagnostics_runtime_port", DiagnosticsRuntimePort
-            ).check_price_ohlcv_integrity()
-            if integrity.error:
-                self._record(
-                    "DataIntegrity",
-                    "price_ohlcv",
-                    "WARN",
-                    f"Could not verify price data integrity: {integrity.error}",
-                )
-                return
-            if not integrity.table_exists:
-                self._record("DataIntegrity", "price_ohlcv", "INFO", "price_ohlcv table not yet created.")
-                return
-            if not integrity.canonical_column_exists:
-                self._record(
-                    "DataIntegrity",
-                    "price_ohlcv",
-                    "FAIL",
-                    "canonical_timestamp column missing in price_ohlcv.",
-                    details="Run scripts/repair_price_ohlcv.py --execute to repair.",
-                )
-                return
-            if integrity.duplicate_groups == 0:
-                self._record(
-                    "DataIntegrity",
-                    "price_ohlcv",
-                    "OK",
-                    "Canonical bar grid clean: 0 duplicate bars in price_ohlcv.",
-                )
-            else:
-                self._record(
-                    "DataIntegrity",
-                    "price_ohlcv",
-                    "FAIL",
-                    f"Detected {integrity.duplicate_groups} duplicate timestamp groups in price_ohlcv.",
-                    details="Run scripts/repair_price_ohlcv.py --execute to repair.",
-                )
-        except Exception as e:
-            self._record("DataIntegrity", "price_ohlcv", "WARN", f"Could not verify price data integrity: {e}")
+        await check_price_data_integrity(self)
 
     async def check_delivery_dead_letters(self) -> None:
-        """Non-blocking diagnostic check for notification delivery dead-letter queue."""
-        try:
-            from monika.application.bootstrap import resolve_port
-            from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
+        from monika.application.diagnostics._doctor_db_probes import check_delivery_dead_letters
 
-            dead_count = await resolve_port(
-                "diagnostics_runtime_port", DiagnosticsRuntimePort
-            ).count_delivery_dead_letters()
-            if dead_count > 0:
-                self._record(
-                    "Notifications",
-                    "Delivery-DeadLetters",
-                    "WARN",
-                    f"{dead_count} notification delivery dead-letter record(s) failed permanently.",
-                )
-            else:
-                self._record("Notifications", "Delivery-DeadLetters", "OK", "Zero dead-letter notification records.")
-        except Exception as e:
-            self._record("Notifications", "Delivery-DeadLetters", "WARN", f"Dead-letter check skipped: {str(e)[:120]}")
+        await check_delivery_dead_letters(self)
 
     async def run_diagnostics(self) -> List[DiagnosticItem]:
         """Runs the entire unified battery of doctor checks."""

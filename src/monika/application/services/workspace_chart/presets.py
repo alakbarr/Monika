@@ -15,7 +15,7 @@ from typing import Any, Optional
 from monika.core.paths import resolve_config_path
 
 _PRESETS_PATH = resolve_config_path("workspace_presets.json")
-_PRESETS_LOCK = threading.Lock()
+_PRESETS_LOCK = threading.RLock()
 
 
 def _load_presets() -> dict[str, dict[str, Any]]:

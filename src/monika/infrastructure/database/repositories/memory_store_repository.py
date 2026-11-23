@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.infrastructure.database.models import DecisionReflection, MarketChronicle, PlaybookRuleAttribution
+from monika.infrastructure.database.models import (
+    ActivityLog,
+    CandidateLesson,
+    DecisionReflection,
+    MarketChronicle,
+    PlaybookRuleAttribution,
+)
+from monika.infrastructure.database.repositories import _memory_reflection_queries
+from monika.infrastructure.database.safe_ops import safe_commit
 
 
 class SqlAlchemyMemoryStoreRepository:
@@ -123,24 +131,18 @@ class SqlAlchemyMemoryStoreRepository:
         await self._session.flush()
 
     async def save_candidate_lesson(self, payload: Dict[str, Any]) -> Optional[int]:
-        from monika.infrastructure.database.models import CandidateLesson
-
         row = CandidateLesson(**payload)
         self._session.add(row)
         await self._session.commit()
         return getattr(row, "id", None)
 
     async def create_decision_reflection(self, payload: Dict[str, Any]) -> Optional[int]:
-        from monika.infrastructure.database.safe_ops import safe_commit
-
         row = DecisionReflection(**payload)
         self._session.add(row)
         await safe_commit(self._session, label="create_decision_reflection")
         return getattr(row, "id", None)
 
     async def get_aged_activity_logs(self, cutoff: datetime) -> List[Dict[str, Any]]:
-        from monika.infrastructure.database.models import ActivityLog
-
         query = (
             select(ActivityLog)
             .where(
@@ -169,10 +171,6 @@ class SqlAlchemyMemoryStoreRepository:
         succeeded_ids: List[int],
         delete_raw: bool,
     ) -> None:
-        from sqlalchemy import delete, update
-
-        from monika.infrastructure.database.models import ActivityLog
-
         for entry in compressed_entries:
             self._session.add(ActivityLog(**entry))
 
@@ -197,8 +195,6 @@ class SqlAlchemyMemoryStoreRepository:
     async def get_candidate_lessons(
         self, statuses: Optional[List[str]] = None, limit: int = 200
     ) -> List[Dict[str, Any]]:
-        from monika.infrastructure.database.models import CandidateLesson
-
         stmt = select(CandidateLesson)
         if statuses:
             stmt = stmt.where(CandidateLesson.status.in_(statuses))
@@ -221,10 +217,6 @@ class SqlAlchemyMemoryStoreRepository:
         ]
 
     async def curate_playbook_rules(self, now: datetime, similarity_fn: Any) -> Dict[str, int]:
-        from datetime import timedelta
-
-        from sqlalchemy import update
-
         stale_threshold = now - timedelta(days=30)
         archive_threshold = now - timedelta(days=90)
 
@@ -296,8 +288,6 @@ class SqlAlchemyMemoryStoreRepository:
         }
 
     async def log_activity(self, payload: Dict[str, Any]) -> None:
-        from monika.infrastructure.database.models import ActivityLog
-
         self._session.add(ActivityLog(**payload))
         await self._session.commit()
 
@@ -344,8 +334,6 @@ class SqlAlchemyMemoryStoreRepository:
         retire_ids: List[int],
         now: datetime,
     ) -> Dict[str, int]:
-        from sqlalchemy import delete
-
         merged_count = 0
         for m in merges:
             regime = await self._session.get(MarketChronicle, m["id"])
@@ -400,8 +388,6 @@ class SqlAlchemyMemoryStoreRepository:
         include_ongoing: bool = True,
         limit: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        from sqlalchemy import or_
-
         stmt = select(MarketChronicle)
         if category is not None:
             stmt = stmt.where(MarketChronicle.category == category)
@@ -433,8 +419,6 @@ class SqlAlchemyMemoryStoreRepository:
         tactical_cutoff: datetime,
         policy_cutoff: Optional[datetime] = None,
     ) -> None:
-        from sqlalchemy import update
-
         if policy_cutoff is not None:
             await self._session.execute(
                 update(MarketChronicle)
@@ -540,15 +524,10 @@ class SqlAlchemyMemoryStoreRepository:
         return inserted
 
     async def count_chronicles(self) -> int:
-        from sqlalchemy import func
-
         res = await self._session.execute(select(func.count(MarketChronicle.id)))
         return int(res.scalar_one() or 0)
 
     async def update_candidate_lesson(self, cand_id: int, updates: Dict[str, Any]) -> None:
-        from monika.infrastructure.database.models import CandidateLesson
-        from monika.infrastructure.database.safe_ops import safe_commit
-
         row = await self._session.get(CandidateLesson, cand_id)
         if row is None:
             return
@@ -570,242 +549,47 @@ class SqlAlchemyMemoryStoreRepository:
         deprecation_win_rate: float,
         golden_win_rate: float,
     ) -> Dict[str, Any]:
-        from monika.infrastructure.database.safe_ops import safe_commit
-
-        stmt = select(PlaybookRuleAttribution).where(
-            PlaybookRuleAttribution.rule_hash == rule_hash,
-            PlaybookRuleAttribution.symbol == symbol,
+        return await _memory_reflection_queries.record_playbook_rule_outcome_db(
+            self,
+            rule_hash=rule_hash,
+            symbol=symbol,
+            rule_text=rule_text,
+            was_profitable=was_profitable,
+            pnl=pnl,
+            now=now,
+            min_eval_deprecate=min_eval_deprecate,
+            deprecation_win_rate=deprecation_win_rate,
+            golden_win_rate=golden_win_rate,
         )
-        attr = (await self._session.execute(stmt)).scalars().first()
-        if not attr:
-            attr = PlaybookRuleAttribution(
-                rule_hash=rule_hash,
-                symbol=symbol,
-                rule_text=rule_text,
-                status="active",
-                times_triggered=0,
-                wins_count=0,
-                losses_count=0,
-                total_pnl=0.0,
-                win_rate=0.0,
-                promoted_at=now,
-            )
-            self._session.add(attr)
-
-        attr.times_triggered += 1
-        if was_profitable:
-            attr.wins_count += 1
-        else:
-            attr.losses_count += 1
-        attr.total_pnl += float(pnl)
-        attr.win_rate = float(attr.wins_count) / float(attr.times_triggered)
-        attr.last_triggered_at = now
-
-        if attr.times_triggered >= min_eval_deprecate:
-            if attr.win_rate < deprecation_win_rate and attr.status != "deprecated":
-                attr.status = "deprecated"
-                attr.deprecated_at = now
-                attr.deprecation_reason = f"low_win_rate_{attr.win_rate:.2f}_after_{attr.times_triggered}_trades"
-            elif attr.win_rate >= golden_win_rate and attr.status == "active":
-                attr.status = "golden"
-
-        await safe_commit(self._session, label="record_playbook_rule_outcome")
-        return {
-            "rule_hash": attr.rule_hash,
-            "symbol": attr.symbol,
-            "status": attr.status,
-            "times_triggered": attr.times_triggered,
-            "wins_count": attr.wins_count,
-            "losses_count": attr.losses_count,
-            "total_pnl": attr.total_pnl,
-            "win_rate": attr.win_rate,
-            "deprecated_at": getattr(attr, "deprecated_at", None),
-            "deprecation_reason": getattr(attr, "deprecation_reason", None),
-        }
 
     async def get_reflection_by_id(self, reflection_id: int) -> Optional[Dict[str, Any]]:
-        r = await self._session.get(DecisionReflection, reflection_id)
-        if r is None:
-            return None
-        return {
-            "id": r.id,
-            "analysis_id": getattr(r, "analysis_id", None),
-            "position_id": getattr(r, "position_id", None),
-            "symbol": r.symbol,
-            "decision": r.decision,
-            "status": r.status,
-            "confidence": getattr(r, "confidence", None),
-            "confluence_score": getattr(r, "confluence_score", None),
-            "rationale_summary": getattr(r, "rationale_summary", None),
-            "outcome_pnl_usd": r.outcome_pnl_usd,
-            "pnl_r": getattr(r, "pnl_r", None),
-            "pnl_pct": getattr(r, "pnl_pct", None),
-            "was_profitable": r.was_profitable,
-            "holding_hours": getattr(r, "holding_hours", None),
-            "exit_reason": getattr(r, "exit_reason", None),
-            "benchmark_name": getattr(r, "benchmark_name", None),
-            "alpha_return": getattr(r, "alpha_return", None),
-            "process_was_sound": getattr(r, "process_was_sound", None),
-            "outcome_process_classification": getattr(r, "outcome_process_classification", None),
-            "reflection_text": getattr(r, "reflection_text", None),
-            "lesson_tags": getattr(r, "lesson_tags", None),
-            "next_trade_adjustment": getattr(r, "next_trade_adjustment", None),
-            "specific_lesson": getattr(r, "specific_lesson", None),
-            "alpha_lesson": getattr(r, "alpha_lesson", None),
-            "is_paper_whatif": getattr(r, "is_paper_whatif", False),
-            "whatif_hypothetical_pnl_pips": getattr(r, "whatif_hypothetical_pnl_pips", None),
-            "whatif_sl_would_hit": getattr(r, "whatif_sl_would_hit", None),
-            "whatif_tp_would_hit": getattr(r, "whatif_tp_would_hit", None),
-            "whatif_direction_correct": getattr(r, "whatif_direction_correct", None),
-            "created_at": getattr(r, "created_at", None),
-            "resolved_at": getattr(r, "resolved_at", None),
-        }
+        return await _memory_reflection_queries.get_reflection_by_id(self, reflection_id)
 
     async def update_reflection(
         self, reflection_id: int, updates: Dict[str, Any], label: str = "update_reflection"
     ) -> None:
-        from monika.infrastructure.database.safe_ops import safe_commit
-
-        r = await self._session.get(DecisionReflection, reflection_id)
-        if r is None:
-            return
-        for k, v in updates.items():
-            if hasattr(r, k):
-                setattr(r, k, v)
-        await safe_commit(self._session, label=label)
+        return await _memory_reflection_queries.update_reflection(self, reflection_id, updates, label)
 
     async def get_pending_reflection_by_analysis(self, analysis_id: int) -> Optional[Dict[str, Any]]:
-        stmt = select(DecisionReflection).where(
-            DecisionReflection.analysis_id == analysis_id,
-            DecisionReflection.status == "pending",
-            DecisionReflection.is_paper_whatif == False,
-        )
-        r = (await self._session.execute(stmt)).scalar_one_or_none()
-        if r is None:
-            return None
-        return await self.get_reflection_by_id(r.id)
+        return await _memory_reflection_queries.get_pending_reflection_by_analysis(self, analysis_id)
 
     async def get_pending_whatifs(self, cutoff: datetime) -> List[Dict[str, Any]]:
-        from monika.infrastructure.database.models import AssetAnalysis
-
-        stmt = (
-            select(DecisionReflection, AssetAnalysis)
-            .join(AssetAnalysis, DecisionReflection.analysis_id == AssetAnalysis.id)
-            .where(
-                DecisionReflection.status == "pending_whatif",
-                AssetAnalysis.generated_at <= cutoff,
-            )
-        )
-        rows = (await self._session.execute(stmt)).all()
-        out: List[Dict[str, Any]] = []
-        for r, a in rows:
-            out.append(
-                {
-                    "reflection": {
-                        "id": r.id,
-                        "analysis_id": getattr(r, "analysis_id", None),
-                        "symbol": r.symbol,
-                        "decision": r.decision,
-                        "whatif_entry_price": getattr(r, "whatif_entry_price", None),
-                        "status": r.status,
-                    },
-                    "analysis": {
-                        "id": a.id,
-                        "generated_at": getattr(a, "generated_at", None),
-                        "price_24h_after": getattr(a, "price_24h_after", None),
-                        "stop_loss": getattr(a, "stop_loss", None),
-                        "take_profit": getattr(a, "take_profit", None),
-                    },
-                }
-            )
-        return out
+        return await _memory_reflection_queries.get_pending_whatifs(self, cutoff)
 
     async def get_resolved_reflections_with_regime(
         self, symbol: Optional[str] = None, limit: int = 50
     ) -> List[Dict[str, Any]]:
-        from monika.infrastructure.database.models import AssetAnalysis
-
-        stmt = (
-            select(DecisionReflection, AssetAnalysis.market_regime_at_analysis)
-            .outerjoin(AssetAnalysis, DecisionReflection.analysis_id == AssetAnalysis.id)
-            .where(DecisionReflection.status == "resolved")
-            .where(DecisionReflection.outcome_pnl_usd.is_not(None))
-            .order_by(desc(DecisionReflection.resolved_at))
-            .limit(limit)
-        )
-        if symbol:
-            stmt = stmt.where(DecisionReflection.symbol == symbol)
-        rows = (await self._session.execute(stmt)).all()
-        out: List[Dict[str, Any]] = []
-        for r, regime_raw in rows:
-            d = self._reflection_full_dict(r)
-            d["market_regime_at_analysis"] = regime_raw
-            out.append(d)
-        return out
+        return await _memory_reflection_queries.get_resolved_reflections_with_regime(self, symbol, limit)
 
     @staticmethod
     def _reflection_full_dict(r: Any) -> Dict[str, Any]:
-        return {
-            "id": getattr(r, "id", None),
-            "analysis_id": getattr(r, "analysis_id", None),
-            "position_id": getattr(r, "position_id", None),
-            "symbol": getattr(r, "symbol", None),
-            "decision": getattr(r, "decision", None),
-            "status": getattr(r, "status", None),
-            "confidence": getattr(r, "confidence", None),
-            "confluence_score": getattr(r, "confluence_score", None),
-            "rationale_summary": getattr(r, "rationale_summary", None),
-            "outcome_pnl_usd": getattr(r, "outcome_pnl_usd", None),
-            "pnl_r": getattr(r, "pnl_r", None),
-            "pnl_pct": getattr(r, "pnl_pct", None),
-            "was_profitable": getattr(r, "was_profitable", None),
-            "holding_hours": getattr(r, "holding_hours", None),
-            "exit_reason": getattr(r, "exit_reason", None),
-            "benchmark_name": getattr(r, "benchmark_name", None),
-            "alpha_return": getattr(r, "alpha_return", None),
-            "process_was_sound": getattr(r, "process_was_sound", None),
-            "outcome_process_classification": getattr(r, "outcome_process_classification", None),
-            "reflection_text": getattr(r, "reflection_text", None),
-            "lesson_tags": getattr(r, "lesson_tags", None),
-            "next_trade_adjustment": getattr(r, "next_trade_adjustment", None),
-            "specific_lesson": getattr(r, "specific_lesson", None),
-            "alpha_lesson": getattr(r, "alpha_lesson", None),
-            "is_paper_whatif": getattr(r, "is_paper_whatif", False),
-            "whatif_hypothetical_pnl_pips": getattr(r, "whatif_hypothetical_pnl_pips", None),
-            "whatif_sl_would_hit": getattr(r, "whatif_sl_would_hit", None),
-            "whatif_tp_would_hit": getattr(r, "whatif_tp_would_hit", None),
-            "whatif_direction_correct": getattr(r, "whatif_direction_correct", None),
-            "created_at": getattr(r, "created_at", None),
-            "resolved_at": getattr(r, "resolved_at", None),
-            "embedding": getattr(r, "embedding", None),
-            "market_regime": getattr(r, "market_regime", None),
-            "whatif_reason": getattr(r, "whatif_reason", None),
-            "whatif_direction_correct": getattr(r, "whatif_direction_correct", None),
-            "whatif_hypothetical_pnl_pips": getattr(r, "whatif_hypothetical_pnl_pips", None),
-        }
+        return _memory_reflection_queries._reflection_full_dict(r)
 
     def is_postgres_session(self) -> bool:
-        try:
-            bind = (
-                self._session.get_bind() if hasattr(self._session, "get_bind") else getattr(self._session, "bind", None)
-            )
-            dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
-            return bool(dialect_name and "postgres" in dialect_name)
-        except Exception:
-            return False
+        return _memory_reflection_queries.is_postgres_session(self)
 
     async def detect_pgvector(self) -> bool:
-        if not isinstance(self._session, AsyncSession):
-            return False
-        try:
-            if not self.is_postgres_session():
-                return False
-            from sqlalchemy import text
-
-            res = await self._session.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'"))
-            return res.scalar() is not None
-        except Exception:
-            return False
+        return await _memory_reflection_queries.detect_pgvector(self)
 
     async def query_symbol_precedents(
         self,
@@ -814,70 +598,7 @@ class SqlAlchemyMemoryStoreRepository:
         regime: Optional[str] = None,
         as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
-        import re
-
-        from sqlalchemy import or_
-
-        base_stmt = (
-            select(DecisionReflection)
-            .where(DecisionReflection.symbol == clean_sym)
-            .where(DecisionReflection.decision.in_(["buy", "sell", "BUY", "SELL"]))
-        )
-        if as_of is not None:
-            base_stmt = base_stmt.where(DecisionReflection.created_at <= as_of)
-
-        rows: List[Any] = []
-        if regime and str(regime).strip():
-            raw_reg = str(regime).strip()
-            if self.is_postgres_session():
-                from sqlalchemy import func
-
-                clean_terms = " & ".join(re.findall(r"\w+", raw_reg))
-                ts_filter = (
-                    func.to_tsquery("english", clean_terms) if clean_terms else func.plainto_tsquery("english", raw_reg)
-                )
-                reg_stmt = (
-                    base_stmt.where(
-                        or_(
-                            DecisionReflection.search_vector.op("@@")(ts_filter),
-                            DecisionReflection.reflection_text.ilike(f"%{raw_reg.lower()}%"),
-                        )
-                    )
-                    .order_by(desc(DecisionReflection.created_at))
-                    .limit(limit)
-                )
-                try:
-                    rows.extend((await self._session.execute(reg_stmt)).scalars().all())
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
-            if not rows:
-                tokens = [
-                    t.strip().lower()
-                    for t in raw_reg.replace("|", ",").replace(";", ",").split(",")
-                    if len(t.strip()) >= 3
-                ]
-                conditions = [
-                    DecisionReflection.reflection_text.ilike(f"%{raw_reg.lower()}%"),
-                    DecisionReflection.rationale_summary.ilike(f"%{raw_reg.lower()}%"),
-                ]
-                for tok in tokens:
-                    conditions.append(DecisionReflection.reflection_text.ilike(f"%{tok}%"))
-                    conditions.append(DecisionReflection.rationale_summary.ilike(f"%{tok}%"))
-                reg_stmt = base_stmt.where(or_(*conditions)).order_by(desc(DecisionReflection.created_at)).limit(limit)
-                rows.extend((await self._session.execute(reg_stmt)).scalars().all())
-
-        if len(rows) < limit:
-            seen_ids = {r.id for r in rows}
-            general_stmt = base_stmt.order_by(desc(DecisionReflection.created_at)).limit(limit * 2)
-            for gr in (await self._session.execute(general_stmt)).scalars().all():
-                if gr.id not in seen_ids:
-                    rows.append(gr)
-                    seen_ids.add(gr.id)
-                    if len(rows) >= limit:
-                        break
-        return [self._reflection_full_dict(r) for r in rows]
+        return await _memory_reflection_queries.query_symbol_precedents(self, clean_sym, limit, regime, as_of)
 
     async def query_search_sparse_and_dense(
         self,
@@ -886,68 +607,7 @@ class SqlAlchemyMemoryStoreRepository:
         query_vector: Optional[List[float]] = None,
         as_of: Optional[datetime] = None,
     ) -> Dict[str, List[Dict[str, Any]]]:
-        import math
-        import re
-
-        from sqlalchemy import bindparam, or_, text
-
-        if self.is_postgres_session():
-            from sqlalchemy import func
-
-            clean_terms = " & ".join(re.findall(r"\w+", query))
-            ts_filter = (
-                func.to_tsquery("english", clean_terms) if clean_terms else func.plainto_tsquery("english", query)
-            )
-            stmt = select(DecisionReflection).where(
-                or_(
-                    DecisionReflection.search_vector.op("@@")(ts_filter),
-                    DecisionReflection.symbol == query.strip().upper(),
-                )
-            )
-        else:
-            search_pattern = f"%{query}%"
-            stmt = select(DecisionReflection).where(
-                or_(
-                    DecisionReflection.symbol.ilike(search_pattern),
-                    DecisionReflection.rationale_summary.ilike(search_pattern),
-                    DecisionReflection.reflection_text.ilike(search_pattern),
-                    DecisionReflection.alpha_lesson.ilike(search_pattern),
-                )
-            )
-        if as_of is not None:
-            stmt = stmt.where(DecisionReflection.created_at <= as_of)
-        stmt = stmt.order_by(desc(DecisionReflection.created_at)).limit(limit * 2)
-        sparse_rows = (await self._session.execute(stmt)).scalars().all()
-
-        dense_rows: List[Any] = []
-        if query_vector:
-            if await self.detect_pgvector():
-                try:
-                    if not all(math.isfinite(float(x)) for x in query_vector):
-                        raise ValueError("Non-finite query_vector element")
-                    vec_literal = "[" + ",".join(str(float(x)) for x in query_vector) + "]"
-                    pgv_stmt = select(DecisionReflection).where(DecisionReflection.embedding.isnot(None))
-                    if as_of is not None:
-                        pgv_stmt = pgv_stmt.where(DecisionReflection.created_at <= as_of)
-                    pgv_stmt = pgv_stmt.order_by(
-                        text("cast(embedding as text)::vector <=> cast(:vec as vector)").bindparams(
-                            bindparam("vec", value=vec_literal)
-                        )
-                    ).limit(limit * 2)
-                    dense_rows = list((await self._session.execute(pgv_stmt)).scalars().all())
-                except Exception:
-                    dense_rows = []
-            if not dense_rows:
-                dense_stmt = select(DecisionReflection).where(DecisionReflection.embedding.isnot(None))
-                if as_of is not None:
-                    dense_stmt = dense_stmt.where(DecisionReflection.created_at <= as_of)
-                dense_stmt = dense_stmt.order_by(DecisionReflection.created_at.desc()).limit(1000)
-                dense_rows = list((await self._session.execute(dense_stmt)).scalars().all())
-
-        return {
-            "sparse": [self._reflection_full_dict(r) for r in sparse_rows],
-            "dense": [self._reflection_full_dict(r) for r in dense_rows],
-        }
+        return await _memory_reflection_queries.query_search_sparse_and_dense(self, query, limit, query_vector, as_of)
 
     async def query_symbol_precedents_candidates(
         self,
@@ -955,125 +615,13 @@ class SqlAlchemyMemoryStoreRepository:
         query_vector: Optional[List[float]] = None,
         as_of: Optional[datetime] = None,
     ) -> Dict[str, List[Dict[str, Any]]]:
-        import math
-
-        from sqlalchemy import bindparam, text
-
-        stmt = (
-            select(DecisionReflection)
-            .where(DecisionReflection.symbol == clean_sym)
-            .where(DecisionReflection.decision.in_(["buy", "sell", "BUY", "SELL"]))
-        )
-        if as_of is not None:
-            stmt = stmt.where(DecisionReflection.created_at <= as_of)
-        stmt = stmt.order_by(desc(DecisionReflection.created_at)).limit(30)
-        candidates = list((await self._session.execute(stmt)).scalars().all())
-
-        pgv_rows: List[Any] = []
-        if query_vector and await self.detect_pgvector():
-            try:
-                if not all(math.isfinite(float(x)) for x in query_vector):
-                    raise ValueError("Non-finite query_vector element")
-                vec_str = "[" + ",".join(str(float(x)) for x in query_vector) + "]"
-                pgv_cand_stmt = (
-                    select(DecisionReflection)
-                    .where(DecisionReflection.symbol == clean_sym)
-                    .where(DecisionReflection.embedding.isnot(None))
-                    .order_by(
-                        text("cast(embedding as text)::vector <=> cast(:vec as vector)").bindparams(
-                            bindparam("vec", value=vec_str)
-                        )
-                    )
-                    .limit(30)
-                )
-                pgv_rows = list((await self._session.execute(pgv_cand_stmt)).scalars().all())
-            except Exception:
-                pgv_rows = []
-
-        return {
-            "candidates": [self._reflection_full_dict(r) for r in candidates],
-            "pgv_dense": [self._reflection_full_dict(r) for r in pgv_rows],
-        }
+        return await _memory_reflection_queries.query_symbol_precedents_candidates(self, clean_sym, query_vector, as_of)
 
     async def index_reflection_fts(self, reflection_id: int, custom_text: Optional[str] = None) -> bool:
-        from monika.infrastructure.database.safe_ops import safe_commit
-
-        try:
-            r = await self._session.get(DecisionReflection, reflection_id)
-            if not r:
-                return False
-            parts = [
-                r.symbol or "",
-                r.decision or "",
-                r.rationale_summary or "",
-                r.exit_reason or "",
-                r.reflection_text or "",
-                r.alpha_lesson or "",
-                r.specific_lesson or "",
-                custom_text or "",
-            ]
-            combined_text = " ".join(filter(None, parts)).strip()
-            if self.is_postgres_session():
-                from sqlalchemy import func
-
-                r.search_vector = func.to_tsvector("english", combined_text)
-            else:
-                r.search_vector = combined_text
-            await safe_commit(self._session, label="index_reflection")
-            return True
-        except Exception:
-            await self._session.rollback()
-            return False
+        return await _memory_reflection_queries.index_reflection_fts(self, reflection_id, custom_text)
 
     async def update_reflection_outcome_db(self, reflection_id: int, outcome_data: Dict[str, Any]) -> bool:
-        from datetime import timezone
-
-        from monika.infrastructure.database.safe_ops import safe_commit
-
-        try:
-            r = await self._session.get(DecisionReflection, reflection_id)
-            if not r:
-                return False
-            if "outcome_pnl_usd" in outcome_data:
-                r.outcome_pnl_usd = float(outcome_data["outcome_pnl_usd"])
-            if "exit_reason" in outcome_data:
-                r.exit_reason = str(outcome_data["exit_reason"])
-            if "was_profitable" in outcome_data:
-                r.was_profitable = bool(outcome_data["was_profitable"])
-            if "reflection_text" in outcome_data:
-                r.reflection_text = str(outcome_data["reflection_text"])
-            if "alpha_lesson" in outcome_data:
-                r.alpha_lesson = str(outcome_data["alpha_lesson"])
-            if "status" in outcome_data:
-                r.status = str(outcome_data["status"])
-            r.resolved_at = outcome_data.get("resolved_at") or datetime.now(timezone.utc)
-            await safe_commit(self._session, label="update_reflection_outcome")
-            return await self.index_reflection_fts(reflection_id)
-        except Exception:
-            await self._session.rollback()
-            return False
+        return await _memory_reflection_queries.update_reflection_outcome_db(self, reflection_id, outcome_data)
 
     async def get_activity_logs_by_category(self, category: str, limit: int = 3) -> List[Dict[str, Any]]:
-        from monika.infrastructure.database.models import ActivityLog
-
-        rows = (
-            (
-                await self._session.execute(
-                    select(ActivityLog)
-                    .where(ActivityLog.category == category)
-                    .order_by(desc(ActivityLog.timestamp))
-                    .limit(limit)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        return [
-            {
-                "id": getattr(r, "id", None),
-                "category": getattr(r, "category", ""),
-                "description": getattr(r, "description", ""),
-                "timestamp": getattr(r, "timestamp", None),
-            }
-            for r in rows
-        ]
+        return await _memory_reflection_queries.get_activity_logs_by_category(self, category, limit)

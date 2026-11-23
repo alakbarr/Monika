@@ -1,0 +1,480 @@
+# ==============================================================================
+# File: analysis/tools/_guardrail_evaluators.py
+# ==============================================================================
+
+"""
+Internal guardrail classes (CategoryTurnCapGuard, DenialCircuitBreakerGuard,
+ReadBeforeMutateGuard, PlanModeGuard) and ToolGuardrailController evaluation helpers.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
+
+if TYPE_CHECKING:
+    from monika.application.analysis.tools.tool_guardrails import (
+        GuardrailVerdict,
+        ToolGuardrailController,
+    )
+
+logger = logging.getLogger("TradingAgent.ToolGuardrails")
+
+
+def _verdict(
+    *,
+    allowed: bool,
+    guard_name: str,
+    reason: str,
+    action: str = "allow",
+    suggested_fix: Optional[str] = None,
+    modified_args: Optional[Dict[str, Any]] = None,
+) -> GuardrailVerdict:
+    from monika.application.analysis.tools.tool_guardrails import GuardrailVerdict
+
+    return GuardrailVerdict(
+        allowed=allowed,
+        guard_name=guard_name,
+        reason=reason,
+        action=action,
+        suggested_fix=suggested_fix,
+        modified_args=modified_args,
+    )
+
+
+class CategoryTurnCapGuard:
+    """Membatasi frekuensi pemanggilan tool per kategori dalam satu giliran."""
+
+    def __init__(self, caps: Optional[Dict[str, int]] = None):
+        self.caps = caps or {
+            "macro": 15,
+            "news": 15,
+            "sentiment": 15,
+            "technical": 25,
+            "order": 10,
+        }
+        self._category_counts: Dict[str, int] = {k: 0 for k in self.caps}
+
+    def _get_category(self, tool_name: str) -> Optional[str]:
+        from monika.application.analysis.tools.tool_guardrails import TOOL_CATEGORIES
+
+        for cat, tools in TOOL_CATEGORIES.items():
+            if tool_name in tools:
+                return cat
+        return None
+
+    def evaluate(self, tool_name: str) -> GuardrailVerdict:
+        cat = self._get_category(tool_name)
+        if cat and cat in self.caps:
+            current = self._category_counts.get(cat, 0)
+            max_allowed = self.caps[cat]
+            if current >= max_allowed:
+                return _verdict(
+                    allowed=False,
+                    guard_name="CategoryTurnCapGuard",
+                    reason=f"Turn quota exceeded for '{cat}' tools ({current}/{max_allowed}). Proceed to synthesis.",
+                    action="suppress",
+                )
+        return _verdict(allowed=True, guard_name="CategoryTurnCapGuard", reason="OK")
+
+    def record_call(self, tool_name: str) -> None:
+        cat = self._get_category(tool_name)
+        if cat and cat in self._category_counts:
+            self._category_counts[cat] = self._category_counts.get(cat, 0) + 1
+
+    def reset(self) -> None:
+        for k in self._category_counts:
+            self._category_counts[k] = 0
+
+
+class DenialCircuitBreakerGuard:
+    """
+    Tracks consecutive rejections or guardrail denials within a cycle.
+    If the agent triggers threshold (default: 3) consecutive rejections without an advancing successful step,
+    it trips the circuit breaker to force a WAIT decision and prevent oscillation.
+    """
+
+    def __init__(self, threshold: int = 3):
+        self.threshold = threshold
+        self._consecutive_denials: int = 0
+        self._is_tripped: bool = False
+
+    def evaluate(self, tool_name: str) -> GuardrailVerdict:
+        if self._is_tripped:
+            return _verdict(
+                allowed=False,
+                guard_name="DenialCircuitBreakerGuard",
+                reason=(
+                    f"Circuit breaker tripped after {self.threshold} consecutive denials/rejections. "
+                    f"Further tool calls for '{tool_name}' are blocked. Finalize analysis with WAIT verdict."
+                ),
+                action="reject",
+                suggested_fix="Conclude analysis cycle and submit WAIT verdict.",
+            )
+        return _verdict(allowed=True, guard_name="DenialCircuitBreakerGuard", reason="OK")
+
+    def record_denial(self) -> bool:
+        """Record a denial/rejection event. Returns True if breaker just tripped."""
+        self._consecutive_denials += 1
+        if self._consecutive_denials >= self.threshold:
+            self._is_tripped = True
+            logger.warning(
+                f"[DenialCircuitBreakerGuard] Tripped: {self._consecutive_denials} consecutive rejections reached."
+            )
+            return True
+        return False
+
+    def record_success(self) -> None:
+        """Reset consecutive denials upon successful action."""
+        self._consecutive_denials = 0
+
+    def reset(self) -> None:
+        self._consecutive_denials = 0
+        self._is_tripped = False
+
+
+class ReadBeforeMutateGuard:
+    """
+    Enforces that existing files must be observed/read before being modified in the current session.
+    Eliminates ungrounded code and configuration mutation hallucinations.
+    """
+
+    MUTATION_TOOLS: Set[str] = {
+        "write_file",
+        "patch_file",
+        "edit_file",
+        "modify_file",
+        "patch_source_file",
+        "write_source_file",
+        "apply_file_patch",
+        "create_file",
+        "patch",
+    }
+
+    READ_TOOLS: Set[str] = {
+        "read_file",
+        "view_file",
+        "get_source_code",
+        "read_source_file",
+        "inspect_file",
+    }
+
+    def __init__(self):
+        self.observed_paths: Set[str] = set()
+
+    def record_read(self, path: str) -> None:
+        """Record path read and sync with FilePatchEngine observation tracker."""
+        if not path:
+            return
+        norm = os.path.normcase(os.path.abspath(str(path)))
+        self.observed_paths.add(norm)
+        try:
+            from monika.application.analysis.tools.file_patch_engine import record_file_observation
+
+            record_file_observation(norm)
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+    def evaluate(self, tool_name: str, args: Dict[str, Any]) -> GuardrailVerdict:
+        if tool_name not in self.MUTATION_TOOLS:
+            return _verdict(allowed=True, guard_name="ReadBeforeMutateGuard", reason="OK")
+
+        target_paths: List[str] = []
+        if tool_name == "apply_file_patch":
+            patch_text = str(args.get("patch_text") or "")
+            if not patch_text.strip():
+                return _verdict(
+                    allowed=False,
+                    guard_name="ReadBeforeMutateGuard",
+                    reason="Mechanical Invariant Rejection: Tool 'apply_file_patch' requires non-empty 'patch_text'.",
+                    action="reject",
+                    suggested_fix="Provide valid unified patch text.",
+                )
+            from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+            try:
+                parsed_ops = V4APatchParser.parse(patch_text)
+                target_paths = [op.path for op in parsed_ops if op.path]
+                if not target_paths:
+                    return _verdict(
+                        allowed=False,
+                        guard_name="ReadBeforeMutateGuard",
+                        reason="Mechanical Invariant Rejection: No target file paths found in patch_text.",
+                        action="reject",
+                        suggested_fix="Ensure patch header contains valid file paths.",
+                    )
+            except Exception as e:
+                return _verdict(
+                    allowed=False,
+                    guard_name="ReadBeforeMutateGuard",
+                    reason=f"Mechanical Invariant Rejection: Invalid patch format ({e}).",
+                    action="reject",
+                    suggested_fix="Ensure patch adheres to unified patch format.",
+                )
+        else:
+            raw_path = (
+                args.get("path")
+                or args.get("Path")
+                or args.get("file_path")
+                or args.get("filepath")
+                or args.get("target_file")
+                or args.get("filename")
+                or args.get("file")
+            )
+            if not raw_path or not str(raw_path).strip():
+                return _verdict(
+                    allowed=False,
+                    guard_name="ReadBeforeMutateGuard",
+                    reason=f"Mechanical Invariant Rejection: Tool '{tool_name}' requires a valid target file path parameter.",
+                    action="reject",
+                    suggested_fix=f"Specify target file path in arguments for '{tool_name}'.",
+                )
+            target_paths = [str(raw_path).strip()]
+
+        for tp in target_paths:
+            norm = os.path.normcase(os.path.abspath(tp))
+            if not os.path.exists(norm):
+                continue
+
+            if norm not in self.observed_paths:
+                return _verdict(
+                    allowed=False,
+                    guard_name="ReadBeforeMutateGuard",
+                    reason=(
+                        f"[READ-BEFORE-MUTATE VIOLATION]: File '{tp}' exists on disk but has not been read "
+                        f"in this session. You must call read_file or view_file before editing it."
+                    ),
+                    action="reject",
+                    suggested_fix=f"Call read_file on '{tp}' first to verify existing content before modifying.",
+                )
+
+        return _verdict(allowed=True, guard_name="ReadBeforeMutateGuard", reason="OK")
+
+    def validate_mutation(self, tool_name: str, args: Dict[str, Any]) -> GuardrailVerdict:
+        """Alias for evaluate to provide direct, expressive guard checking."""
+        return self.evaluate(tool_name, args)
+
+    def reset(self) -> None:
+        self.observed_paths.clear()
+
+
+class PlanModeGuard:
+    """
+    Enforces that only exploration, read-only inspection, and analytical calculation tools
+    execute when Plan Mode is active.
+    """
+
+    def __init__(self):
+        self.is_plan_mode: bool = False
+
+    def evaluate(
+        self, tool_name: str, args: Dict[str, Any], context: Optional[Dict[str, Any]] = None
+    ) -> GuardrailVerdict:
+        from monika.core.security.tool_classification import (
+            PLAN_MODE_EXTRA_TOOLS,
+            PLAN_MODE_READONLY_TOOLS,
+            is_in_plan_mode,
+        )
+
+        ctx_plan = is_in_plan_mode(context)
+        if ctx_plan is False:
+            return _verdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode disabled in context")
+        effective_plan = self.is_plan_mode or (ctx_plan is True)
+        if not effective_plan:
+            return _verdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode inactive")
+
+        if tool_name in PLAN_MODE_EXTRA_TOOLS or tool_name in PLAN_MODE_READONLY_TOOLS:
+            return _verdict(
+                allowed=True, guard_name="PlanModeGuard", reason="Plan Mode control or read-only tool allowed"
+            )
+
+        if any(
+            tool_name.startswith(p)
+            for p in (
+                "get_",
+                "fetch_",
+                "list_",
+                "inspect_",
+                "search_",
+                "view_",
+                "read_",
+                "check_",
+                "git_status",
+                "git_diff",
+                "git_log",
+            )
+        ):
+            return _verdict(allowed=True, guard_name="PlanModeGuard", reason="Read-only tool allowed in Plan Mode")
+
+        if any(
+            tool_name.startswith(p)
+            for p in (
+                "calculate_",
+                "calc_",
+                "eval_",
+                "simulate_",
+                "validate_",
+                "estimate_",
+                "derive_",
+            )
+        ):
+            return _verdict(
+                allowed=True, guard_name="PlanModeGuard", reason="Analytical calculation tool allowed in Plan Mode"
+            )
+
+        return _verdict(
+            allowed=False,
+            guard_name="PlanModeGuard",
+            reason=(
+                f"Plan Mode Violation: Tool '{tool_name}' performs system mutations or executes actions with side-effects. "
+                f"While Plan Mode is active, only exploration, read-only inspection, and analytical calculations are permitted. "
+                f"Please formulate your plan, call 'propose_plan', and obtain user approval to exit plan mode before executing mutations."
+            ),
+            action="reject",
+            suggested_fix="Formulate plan or request plan mode exit before calling mutation tools.",
+        )
+
+
+def validate_controller_tool_call(
+    controller: ToolGuardrailController,
+    tool_name: str,
+    args: Dict[str, Any],
+    context: Optional[Dict[str, Any]] = None,
+) -> GuardrailVerdict:
+    """Sequential validation of tool call across all guards on ToolGuardrailController."""
+    from monika.application.analysis.tools.tool_guardrails import (
+        DATABASE_IMMUTABLE_TABLES,
+        ToolCallSignature,
+    )
+
+    v_breaker = controller.denial_breaker.evaluate(tool_name)
+    if not v_breaker.allowed:
+        logger.warning(f"[Guardrails] BLOCKED by {v_breaker.guard_name}: {v_breaker.reason}")
+        return v_breaker
+
+    v_plan = controller.plan_mode.evaluate(tool_name, args, context)
+    if not v_plan.allowed:
+        logger.warning(f"[Guardrails] BLOCKED by {v_plan.guard_name}: {v_plan.reason}")
+        return v_plan
+
+    if tool_name in ("inspect_database_schema", "read_database_records"):
+        if context is None or not context.get("is_admin", False):
+            return _verdict(
+                allowed=False,
+                guard_name="AdminOnlyGuard",
+                reason=f"Tool '{tool_name}' is strictly restricted to Admin.",
+                action="reject",
+            )
+
+    if tool_name == "propose_action":
+        action_type = args.get("action_type")
+        params = args.get("params") or {}
+        if action_type == "db_mutation":
+            if context is None or not context.get("is_admin", False):
+                return _verdict(
+                    allowed=False,
+                    guard_name="AdminOnlyGuard",
+                    reason="Database mutation proposals are strictly restricted to Admin.",
+                    action="reject",
+                )
+            table_name = str(params.get("table_name", "")).strip().lower()
+            op = str(params.get("operation", "")).strip().lower()
+            if table_name in DATABASE_IMMUTABLE_TABLES:
+                return _verdict(
+                    allowed=False,
+                    guard_name="ImmutableTableGuard",
+                    reason=f"Table '{table_name}' is an immutable audit trail and cannot be modified or deleted.",
+                    action="reject",
+                )
+            if op not in ("insert", "update", "delete"):
+                return _verdict(
+                    allowed=False,
+                    guard_name="ValidOperationGuard",
+                    reason=f"Unsupported database operation '{op}'. Supported: insert, update, delete.",
+                    action="reject",
+                )
+            if op in ("update", "delete") and not params.get("target_id"):
+                return _verdict(
+                    allowed=False,
+                    guard_name="TargetIdRequiredGuard",
+                    reason=f"Operation '{op}' on table '{table_name}' requires explicit 'target_id'.",
+                    action="reject",
+                )
+
+    v_risk = controller.monotonic_risk.evaluate(tool_name, args, context)
+    if not v_risk.allowed:
+        logger.warning(f"[Guardrails] BLOCKED by {v_risk.guard_name}: {v_risk.reason}")
+        return v_risk
+
+    v_cap = controller.category_turn_cap.evaluate(tool_name)
+    if not v_cap.allowed:
+        logger.warning(f"[Guardrails] BLOCKED by {v_cap.guard_name}: {v_cap.reason}")
+        return v_cap
+
+    v_read = controller.read_before_act.evaluate(tool_name, args, context)
+    if not v_read.allowed:
+        logger.warning(f"[Guardrails] BLOCKED by {v_read.guard_name}: {v_read.reason}")
+        return v_read
+
+    v_size = controller.mandatory_sizing.evaluate(tool_name, args, context)
+    if not v_size.allowed:
+        logger.warning(f"[Guardrails] BLOCKED by {v_size.guard_name}: {v_size.reason}")
+        return v_size
+
+    sig = ToolCallSignature.compute(tool_name, args)
+    v_osc = controller.anti_oscillation.evaluate(sig, tool_name)
+    if not v_osc.allowed:
+        logger.warning(f"[Guardrails] SUPPRESSED by {v_osc.guard_name}: {v_osc.reason}")
+        return v_osc
+
+    v_mutate = controller.read_before_mutate.evaluate(tool_name, args)
+    if not v_mutate.allowed:
+        logger.warning(f"[Guardrails] BLOCKED by {v_mutate.guard_name}: {v_mutate.reason}")
+        return v_mutate
+
+    return _verdict(allowed=True, guard_name="AllGuards", reason="Passed all guardrails")
+
+
+def record_controller_tool_call(
+    controller: ToolGuardrailController,
+    tool_name: str,
+    args: Dict[str, Any],
+    result: Any = None,
+) -> None:
+    """Record tool execution on ToolGuardrailController guards."""
+    from monika.application.analysis.tools.tool_guardrails import ToolCallSignature
+
+    sig = ToolCallSignature.compute(tool_name, args)
+    controller.anti_oscillation.record(sig)
+    controller.read_before_act.record_call(tool_name)
+    controller.category_turn_cap.record_call(tool_name)
+
+    if (
+        tool_name in controller.read_before_mutate.READ_TOOLS
+        or tool_name in controller.read_before_mutate.MUTATION_TOOLS
+    ):
+        if tool_name == "apply_file_patch":
+            patch_text = str(args.get("patch_text") or "")
+            if patch_text.strip():
+                from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+                try:
+                    parsed_ops = V4APatchParser.parse(patch_text)
+                    for op in parsed_ops:
+                        if op.path:
+                            controller.read_before_mutate.record_read(str(op.path))
+                except Exception:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
+        else:
+            raw_path = (
+                args.get("path")
+                or args.get("Path")
+                or args.get("file_path")
+                or args.get("filepath")
+                or args.get("target_file")
+                or args.get("filename")
+                or args.get("file")
+            )
+            if raw_path:
+                controller.read_before_mutate.record_read(str(raw_path))

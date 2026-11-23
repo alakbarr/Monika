@@ -1,0 +1,546 @@
+# ==============================================================================
+# File: analysis/tools/_registry_schema_views.py
+# ==============================================================================
+
+"""
+Internal registry resolution, schema view projection, security interceptor pipeline,
+and execution dispatch helpers for UnifiedToolRegistry.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import re
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Type
+
+from pydantic import BaseModel
+
+from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
+from monika.core.security.tool_classification import ToolCapability
+
+if TYPE_CHECKING:
+    from monika.application.analysis.tools.unified_registry import ToolEntry, UnifiedToolRegistry
+
+logger = logging.getLogger("TradingAgent.Tools.UnifiedRegistry")
+
+
+def run_security_interceptors_impl(name: str, arguments: Dict[str, Any]) -> None:
+    """
+    Centralized Security Interceptor Pipeline:
+    1. PromptInjectionScanner: Evaluates prompt and user message inputs.
+    2. SSRFGuard: Validates outbound network URLs against private/metadata IPs.
+    3. TerminalGuard: Blocks prohibited host execution commands.
+    4. PathReadWriteGuard: Blocks unauthorized read/write access to secret credentials (.env*, *.key, *.pem).
+    """
+    if not isinstance(arguments, dict):
+        return
+
+    try:
+        from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
+        for k, v in arguments.items():
+            if isinstance(v, str) and len(v) > 20:
+                if k in ("prompt", "query", "text", "message", "instruction", "content", "news_text"):
+                    PromptInjectionScanner.assert_safe(v, threshold=0.85)
+    except Exception as pi_err:
+        if "PromptInjectionThreatDetected" in type(pi_err).__name__:
+            raise
+
+    try:
+        from monika.core.security.ssrf_guard import validate_request_url
+
+        for k, v in arguments.items():
+            if isinstance(v, str) and (
+                k in ("url", "uri", "endpoint", "target_url") or v.startswith(("http://", "https://"))
+            ):
+                validate_request_url(v)
+    except Exception as ssrf_err:
+        if "SSRFViolationError" in type(ssrf_err).__name__:
+            raise
+
+    try:
+        from monika.core.security.terminal_guard import CommandSecurityViolationError, is_hardline_blocked_command
+
+        for k, v in arguments.items():
+            if isinstance(v, str) and k in ("command", "cmd", "exec_cmd"):
+                is_blocked, reason = is_hardline_blocked_command(v)
+                if is_blocked:
+                    raise CommandSecurityViolationError(f"Prohibited terminal command: {reason}")
+    except Exception as term_err:
+        if "CommandSecurityViolationError" in type(term_err).__name__:
+            raise
+
+    try:
+        from monika.core.security.terminal_guard import assert_safe_read_path, assert_safe_write_path
+        from monika.core.security.tool_classification import FILE_WRITE_TOOLS
+
+        is_write_tool = name in FILE_WRITE_TOOLS or name in ("delete_file", "append_file", "save_file")
+        if name == "apply_file_patch":
+            patch_text = str(arguments.get("patch_text") or "")
+            if patch_text.strip():
+                from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+                for op in V4APatchParser.parse(patch_text):
+                    if op.path:
+                        assert_safe_write_path(op.path)
+                    if op.new_path:
+                        assert_safe_write_path(op.new_path)
+                for header_m in re.finditer(
+                    r"^\*{3}\s+(?:Update File|Add File|Delete File|Move File|Move to):\s*(.+?)(?:\s*\*{3})?$",
+                    patch_text,
+                    re.MULTILINE,
+                ):
+                    raw_target = header_m.group(1).strip()
+                    for part in raw_target.split("->"):
+                        cand = part.strip()
+                        if cand:
+                            assert_safe_write_path(cand)
+
+        for k, v in arguments.items():
+            if isinstance(v, str) and k in ("path", "file_path", "filepath", "source_path", "target_path"):
+                if is_write_tool:
+                    assert_safe_write_path(v)
+                elif name in ("read_file", "view_file", "inspect_file", "get_file"):
+                    assert_safe_read_path(v)
+    except Exception as path_err:
+        if "SecurityViolationError" in type(path_err).__name__:
+            raise
+
+
+def resolve_registry_name(registry: UnifiedToolRegistry, name: str) -> str:
+    """Resolve an alias or legacy tool name to its canonical registered name."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    clean = (name or "").strip()
+    if not clean:
+        return ""
+    visited: Set[str] = set()
+    curr = clean
+    while curr and curr not in visited:
+        visited.add(curr)
+        with registry._lock:
+            if curr in registry._tools:
+                return curr
+            aliased = registry._aliases.get(curr)
+        if aliased:
+            curr = aliased
+            continue
+        compat = _ur._COMPAT_TOOL_ALIASES.get(curr)
+        if compat:
+            curr = compat
+            continue
+        try:
+            from monika.application.analysis.tools.registry import default_tool_registry
+
+            def_resolved = default_tool_registry.resolve_name(curr)
+            if def_resolved and def_resolved != curr:
+                curr = def_resolved
+                continue
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+        break
+    return curr
+
+
+def unregister_tool(registry: UnifiedToolRegistry, name: str) -> None:
+    """Remove a tool and its aliases from the registry."""
+    with registry._lock:
+        registry._tools.pop(name, None)
+        to_del = [alias for alias, target in registry._aliases.items() if target == name or alias == name]
+        for alias in to_del:
+            registry._aliases.pop(alias, None)
+
+
+def register_decorator(
+    registry: UnifiedToolRegistry,
+    name: str,
+    category: str,
+    input_model: Type[BaseModel],
+    check_fn: Optional[Callable[[], bool]] = None,
+    aliases: Optional[List[str]] = None,
+    timeout_seconds: float = 30.0,
+    parallel_safe: Optional[bool] = None,
+    capability: Optional[ToolCapability] = None,
+) -> Callable:
+    """Decorator to register a tool handler function with a Pydantic model."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    def decorator(fn: Callable) -> Callable:
+        desc = (input_model.__doc__ or fn.__doc__ or "").strip()
+        is_async = inspect.iscoroutinefunction(fn)
+        entry = _ur.ToolEntry(
+            name=name,
+            category=category,
+            description=desc,
+            input_model=input_model,
+            handler=fn,
+            check_fn=check_fn,
+            is_async=is_async,
+            aliases=aliases,
+            timeout_seconds=timeout_seconds,
+            parallel_safe=parallel_safe,
+            capability=capability,
+        )
+        with registry._lock:
+            registry._tools[name] = entry
+            if aliases:
+                for alias in aliases:
+                    registry._aliases[alias] = name
+        return fn
+
+    return decorator
+
+
+def register_tool_entry(
+    registry: UnifiedToolRegistry,
+    name: str,
+    category: str,
+    handler: Callable,
+    input_model: Optional[Type[BaseModel]] = None,
+    parameters_schema: Optional[Dict[str, Any]] = None,
+    description: str = "",
+    is_async: Optional[bool] = None,
+    check_fn: Optional[Callable[[], bool]] = None,
+    aliases: Optional[List[str]] = None,
+    timeout_seconds: float = 30.0,
+    parallel_safe: Optional[bool] = None,
+    capability: Optional[ToolCapability] = None,
+) -> ToolEntry:
+    """Imperative method to register a tool handler function or MCP bridge."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    if is_async is None:
+        is_async = inspect.iscoroutinefunction(handler)
+    if not description and input_model:
+        description = (input_model.__doc__ or "").strip()
+    if not description and hasattr(handler, "__doc__") and handler.__doc__:
+        description = handler.__doc__.strip()
+
+    entry = _ur.ToolEntry(
+        name=name,
+        category=category,
+        description=description,
+        handler=handler,
+        input_model=input_model,
+        parameters_schema=parameters_schema,
+        check_fn=check_fn,
+        is_async=is_async,
+        aliases=aliases,
+        timeout_seconds=timeout_seconds,
+        parallel_safe=parallel_safe,
+        capability=capability,
+    )
+    with registry._lock:
+        registry._tools[name] = entry
+        if aliases:
+            for alias in aliases:
+                registry._aliases[alias] = name
+    return entry
+
+
+def make_fail_closed_or_executor_handler(tool_name: str, reason: str) -> Callable[..., Any]:
+    """Bind real ToolExecutor fallback where supported; otherwise fail closed instead of returning None."""
+
+    async def _unbound_or_delegated_handler(arguments: Dict[str, Any], **kwargs: Any) -> Any:
+        payload = dict(arguments) if isinstance(arguments, dict) else {}
+        executor = kwargs.get("executor") or kwargs.get("context")
+        method_name = f"_tool_{tool_name}"
+        if executor is not None:
+            bound_fn = executor.__dict__.get(method_name)
+            if callable(bound_fn):
+                res = bound_fn(payload)
+                return await res if inspect.isawaitable(res) else res
+            cls_fn = getattr(type(executor), method_name, None)
+            if callable(cls_fn):
+                res = cls_fn(executor, payload)
+                return await res if inspect.isawaitable(res) else res
+        if tool_name == "delegate_specialist_analysis":
+            from monika.application.analysis.tools.mixins.system_tools import (
+                execute_delegate_specialist_analysis,
+            )
+
+            raw_settings = kwargs.get("settings")
+            settings_dict = raw_settings if isinstance(raw_settings, dict) else {}
+            return await execute_delegate_specialist_analysis(
+                payload,
+                settings=settings_dict,
+                session=kwargs.get("session"),
+            )
+        raise RuntimeError(f"Tool '{tool_name}' has no executable handler bound in UnifiedToolRegistry ({reason}).")
+
+    setattr(_unbound_or_delegated_handler, "_is_unbound_schema_handler", tool_name != "delegate_specialist_analysis")
+    return _unbound_or_delegated_handler
+
+
+def get_unbound_schema_tools_impl(registry: UnifiedToolRegistry) -> List[str]:
+    """Return registered tool names backed only by fail-closed unbound schema handlers."""
+    registry._ensure_builtins_loaded()
+    unbound: List[str] = []
+    with registry._lock:
+        entries = list(registry._tools.values())
+    for entry in entries:
+        if getattr(entry.handler, "_is_unbound_schema_handler", False):
+            unbound.append(entry.name)
+    return sorted(unbound)
+
+
+def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[ToolEntry]:
+    """Retrieve registered tool entry by canonical name or alias."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    canonical_req = registry.resolve_name(name)
+    with registry._lock:
+        if name in registry._tools:
+            return registry._tools[name]
+        if canonical_req in registry._tools:
+            return registry._tools[canonical_req]
+    if registry._load_builtins_on_demand and not registry._builtins_loaded:
+        registry._ensure_builtins_loaded()
+        canonical_req = registry.resolve_name(name)
+        with registry._lock:
+            if canonical_req in registry._tools:
+                return registry._tools[canonical_req]
+
+    try:
+        from monika.application.analysis.tools.registry import default_tool_registry
+
+        canonical = default_tool_registry.resolve_name(canonical_req or name)
+        def_tool = (
+            default_tool_registry._tools.get(canonical)
+            or default_tool_registry._handlers.get(canonical)
+            or default_tool_registry._handler_classes.get(canonical)
+        )
+        if def_tool is not None:
+            desc = getattr(def_tool, "description", "") or (getattr(def_tool, "__doc__", "") or "").strip()
+            raw_handler = getattr(def_tool, "handler", def_tool)
+            if inspect.isclass(raw_handler):
+                try:
+                    raw_handler = raw_handler()
+                except Exception:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
+            exec_attr = getattr(raw_handler, "execute", None)
+            is_async_handler = True
+            if callable(exec_attr):
+                handler: Callable[..., Any] = exec_attr
+                is_async_handler = inspect.iscoroutinefunction(handler)
+            elif callable(raw_handler):
+                handler = raw_handler
+                is_async_handler = inspect.iscoroutinefunction(handler)
+            else:
+                handler = registry._make_fail_closed_or_executor_handler(
+                    canonical,
+                    reason="missing callable handler on default_tool_registry entry",
+                )
+            params_schema = getattr(def_tool, "parameters", {})
+            cat = getattr(def_tool, "category", None) or getattr(def_tool, "toolset", "TRADING")
+            entry = _ur.ToolEntry(
+                name=canonical,
+                category=str(cat).upper(),
+                description=desc,
+                handler=handler,
+                parameters_schema=params_schema,
+                is_async=is_async_handler,
+                aliases=list(getattr(def_tool, "aliases", []) or []),
+                parallel_safe=getattr(def_tool, "parallel_safe", None),
+                capability=getattr(def_tool, "capability", None),
+            )
+            with registry._lock:
+                registry._tools[canonical] = entry
+                if canonical != name:
+                    registry._aliases.setdefault(name, canonical)
+            return entry
+    except Exception:
+        logging.getLogger("monika.suppressed").debug("suppressed")
+
+    try:
+        from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
+
+        target_names = {n for n in (name, canonical_req) if n}
+        for schema in ALL_TOOLS:
+            if isinstance(schema, dict) and schema.get("name") in target_names:
+                sname = str(schema["name"])
+                entry = _ur.ToolEntry(
+                    name=sname,
+                    category="TRADING",
+                    description=str(schema.get("description") or ""),
+                    handler=registry._make_fail_closed_or_executor_handler(
+                        sname,
+                        reason="schema-only ALL_TOOLS entry with no registered handler",
+                    ),
+                    parameters_schema=schema.get("input_schema") or {"type": "object", "properties": {}},
+                    is_async=True,
+                )
+                with registry._lock:
+                    registry._tools[sname] = entry
+                    if sname != name:
+                        registry._aliases.setdefault(name, sname)
+                return entry
+    except Exception:
+        logging.getLogger("monika.suppressed").debug("suppressed")
+    return None
+
+
+def list_registry_tools(
+    registry: UnifiedToolRegistry, category: Optional[str] = None, only_available: bool = True
+) -> List[ToolEntry]:
+    """List all registered tools, optionally filtered by category and availability."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    registry._ensure_builtins_loaded()
+    seen_names: Set[str] = set()
+    res: List[ToolEntry] = []
+    with registry._lock:
+        tool_entries = list(registry._tools.values())
+    for t in tool_entries:
+        if t.name in seen_names:
+            continue
+        seen_names.add(t.name)
+        if category and t.category.upper() != category.upper():
+            continue
+        if only_available and not t.is_available():
+            continue
+        res.append(t)
+
+    if not getattr(_ur._LIST_BRIDGE_TLS, "active", False):
+        _ur._LIST_BRIDGE_TLS.active = True
+        try:
+            from monika.application.analysis.tools.registry import default_tool_registry
+
+            if not default_tool_registry._tools and not default_tool_registry._handlers:
+                default_tool_registry.auto_discover()
+
+            for def_name in default_tool_registry.list_tools(include_unified=False):
+                if def_name in seen_names or def_name in registry._aliases:
+                    continue
+                entry = registry.get_tool(def_name)
+                if entry:
+                    seen_names.add(def_name)
+                    if category and entry.category.upper() != category.upper():
+                        continue
+                    if only_available and not entry.is_available():
+                        continue
+                    res.append(entry)
+        except Exception as e:
+            logger.debug(f"[UnifiedToolRegistry] Error bridging default tools: {e}")
+        finally:
+            _ur._LIST_BRIDGE_TLS.active = False
+
+    return sorted(res, key=lambda t: t.name)
+
+
+def list_toolset_names_impl(registry: UnifiedToolRegistry, toolset: str) -> List[str]:
+    """Return canonical list of tool names belonging to the given toolset."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    key = toolset.upper()
+    allowed = _ur.TOOLSETS.get(key)
+    if allowed is None:
+        raise ValueError(f"Unknown toolset: '{toolset}'. Available: {list(_ur.TOOLSETS.keys())}")
+    return [t.name for t in registry.list_tools(only_available=False) if t.name in allowed]
+
+
+def get_toolset_impl(registry: UnifiedToolRegistry, toolset: str, format: str = "openai") -> List[Dict[str, Any]]:
+    """Return serialized tool schemas for specified toolset in specified provider format."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    key = toolset.upper()
+    allowed = _ur.TOOLSETS.get(key)
+    if allowed is None:
+        raise ValueError(f"Unknown toolset: '{toolset}'. Available: {list(_ur.TOOLSETS.keys())}")
+    tools = [t for t in registry.list_tools(only_available=True) if t.name in allowed]
+    fmt = format.lower()
+    if fmt == "anthropic":
+        return [t.get_anthropic_schema() for t in tools]
+    if fmt == "gemini":
+        return [t.get_gemini_schema() for t in tools]
+    return [t.get_openai_schema() for t in tools]
+
+
+async def execute_registry_tool(
+    registry: UnifiedToolRegistry,
+    name: str,
+    arguments: Dict[str, Any],
+    context: Any = None,
+    session: Any = None,
+    executor: Any = None,
+    **extra_kwargs: Any,
+) -> Any:
+    """Execute tool natively, passing validated arguments and context as appropriate."""
+    entry = registry.get_tool(name)
+    if not entry:
+        raise KeyError(f"Tool '{name}' is not registered in UnifiedToolRegistry.")
+
+    registry._run_security_interceptors(name, arguments or {})
+
+    args_payload: Any = arguments or {}
+    if entry.input_model is not None:
+        try:
+            args_payload = entry.input_model.model_validate(arguments or {})
+        except Exception as val_err:
+            logger.warning(f"Validation failed for {name} with {arguments}: {val_err}")
+            raise ValueError(f"Invalid arguments for tool '{name}': {val_err}")
+
+    sig = inspect.signature(entry.handler)
+    has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    call_kwargs: Dict[str, Any] = {}
+    ctx_val = context if context is not None else executor
+    if ("context" in sig.parameters or has_var_keyword) and ctx_val is not None:
+        call_kwargs["context"] = ctx_val
+    if ("session" in sig.parameters or has_var_keyword) and session is not None:
+        call_kwargs["session"] = session
+    if ("executor" in sig.parameters or has_var_keyword) and executor is not None:
+        call_kwargs["executor"] = executor
+    for k, v in extra_kwargs.items():
+        if k in sig.parameters or has_var_keyword:
+            call_kwargs[k] = v
+
+    coro_or_val: Any
+    params_list = list(sig.parameters.values())
+    if entry.input_model is not None:
+        coro_or_val = entry.handler(args_payload, **call_kwargs)
+    elif len(params_list) == 1 and params_list[0].kind in (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    ):
+        coro_or_val = entry.handler(args_payload, **call_kwargs)
+    elif (
+        params_list
+        and params_list[0].name in ("args", "arguments", "payload", "params")
+        and params_list[0].kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+    ):
+        coro_or_val = entry.handler(args_payload, **call_kwargs)
+    else:
+        merged = {**args_payload} if isinstance(args_payload, dict) else {}
+        merged.update(call_kwargs)
+        coro_or_val = entry.handler(**merged)
+
+    if inspect.isawaitable(coro_or_val):
+        return await asyncio.wait_for(coro_or_val, timeout=entry.timeout_seconds)
+    return coro_or_val
+
+
+async def dispatch_registry_tool(
+    registry: UnifiedToolRegistry, name: str, arguments: Dict[str, Any], context: Any = None, **kwargs: Any
+) -> str:
+    """Validate input via Pydantic model, execute handler, and truncate/spill output."""
+    entry = registry.get_tool(name)
+    if not entry:
+        return f"Error: Tool '{name}' is not registered in UnifiedToolRegistry."
+
+    try:
+        raw_result = await registry.execute_tool(name, arguments, context=context, **kwargs)
+        result_str = raw_result if isinstance(raw_result, str) else str(raw_result)
+    except asyncio.TimeoutError:
+        result_str = f"Error: Tool '{name}' timed out after {entry.timeout_seconds}s deadline."
+    except Exception as exec_err:
+        logger.error(f"Execution of tool '{name}' failed: {exec_err}", exc_info=True)
+        result_str = f"Error executing tool '{name}': {exec_err}"
+
+    processed_result, _ = truncate_and_spill_output(result_str, tool_name=name)
+    return processed_result

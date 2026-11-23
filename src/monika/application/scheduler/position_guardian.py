@@ -12,16 +12,23 @@ Opsi perlindungan (diatur di settings.yaml):
 """
 
 import asyncio
-import logging
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any, AsyncContextManager, Optional
 
+from monika.application.scheduler._guardian_threat_friday import (
+    check_friday_close_protection as _check_friday_close_protection_helper,
+    evaluate_position_threat_with_jev as _evaluate_position_threat_with_jev_helper,
+    handle_threat_policy as _handle_threat_policy_helper,
+    on_tick as _on_tick_helper,
+)
 import monika.core.primitives.clock as clock
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
 
 logger = logging.getLogger("TradingAgent.PositionGuardian")
+_EXPORTED_SEAMS = (datetime, timezone, ModelProviderGatewayPort)
 
 
 def _trade_store() -> SchedulerTradeStorePort:
@@ -340,14 +347,12 @@ class PositionGuardian:
         and enable trailing ATR protection.
         """
         if len(open_legs) != 1:
-            # Either both still open (waiting for TP1), or both closed
             return
 
         runner_leg = open_legs[0]
         if not runner_leg.entry_price:
             return
 
-        # Check if the other tranche leg is already closed
         store = _trade_store()
         closed_legs = await store.list_positions_by_status(
             statuses=["closed"],
@@ -358,12 +363,10 @@ class PositionGuardian:
         if not closed_legs:
             return
 
-        # Closed leg exists -> Leg 1 closed at TP. Move Leg 2 SL to Breakeven
         be_price = runner_leg.entry_price
         current_sl = runner_leg.sl
         is_buy = (runner_leg.direction or "").lower() == "buy"
 
-        # Check if SL is already at or past breakeven
         is_at_be = False
         if current_sl is not None:
             if is_buy and current_sl >= be_price:
@@ -429,7 +432,6 @@ class PositionGuardian:
         minutes_to_event: float,
     ) -> dict:
         """Mengeksekusi tindakan proteksi pada posisi terkait."""
-
         msg = (
             f"[PERINGATAN] <b>News Alert — Open Position</b>\n\n"
             f"Position: {position.symbol} {position.direction.upper()} "
@@ -492,7 +494,6 @@ class PositionGuardian:
         except Exception as e:
             logger.warning(f"Position guardian alert failed: {e}")
 
-        # Log to activity_log
         store = _trade_store()
         await store.log_activity(
             category="risk",
@@ -531,319 +532,16 @@ class PositionGuardian:
         }
 
     async def check_friday_close_protection(self) -> dict:
-        """
-        Executed between 20:00-21:30 UTC every Friday.
-        Ensures all non-exempt positions trigger notifications or are automatically liquidated.
-
-        Evaluates auto_close_friday_positions configuration: if True, positions at risk
-        are automatically liquidated (rather than alert-only). Defaults to False for safety.
-        """
-        now = clock.now()
-        weekday = now.weekday()
-        hour = now.hour
-
-        # Hanya aktif Jumat 20:00-21:30 UTC
-        if not (weekday == 4 and 20 <= hour <= 21):
-            return {"skipped": True}
-
-        weekend_cfg = self.settings.get("trading", {}).get("weekend_management", {})
-        # Baca setting strategy atau boolean legacy auto_close_friday_positions
-        strategy = weekend_cfg.get("strategy", "alert_only")
-        auto_close_enabled = weekend_cfg.get("auto_close_friday_positions", False) or (
-            strategy in ("close_positions", "close_if_profitable")
-        )
-
-        from monika.core.config.settings import get_paper_trading_config
-
-        current_is_paper = bool(get_paper_trading_config(self.settings).get("enabled", True))
-        store = _trade_store()
-        async with get_session() as session:
-            open_positions: list[Any] = await store.list_positions_by_status(
-                statuses=["open"],
-                is_paper=current_is_paper,
-                tx=session,
-            )
-
-            raw_exempted = weekend_cfg.get("exempted_symbols") or ["BTCUSD", "ETHUSD"]
-            exempted = {s.upper() for s in raw_exempted}
-            # 24/7 crypto assets trade continuously and are never subject to forex weekend gaps
-            exempted.update({"BTCUSD", "ETHUSD", "SOLUSD", "LTCUSD"})
-            min_int = now.minute if isinstance(getattr(now, "minute", None), int) else 0
-            hhmm_now = f"{hour:02d}:{min_int:02d}"
-
-            import json as _json
-
-            at_risk = []
-            for p in open_positions:
-                p_is_paper = getattr(p, "is_paper", None)
-                if isinstance(p_is_paper, bool) and p_is_paper != current_is_paper:
-                    continue
-                if (p.symbol or "").upper() in exempted:
-                    continue
-                raw_ov = getattr(p, "trailing_override_json", None)
-                if isinstance(raw_ov, str) and raw_ov:
-                    try:
-                        ov = _json.loads(raw_ov)
-                        if isinstance(ov, dict):
-                            if ov.get("exempt_friday_close"):
-                                continue
-                            cutoff = ov.get("friday_close_utc")
-                            if isinstance(cutoff, str) and cutoff and hhmm_now < cutoff:
-                                continue
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-                at_risk.append(p)
-
-            if not at_risk:
-                return {"positions_at_risk": 0}
-
-            closed_count = 0
-            close_errors = []
-
-            if auto_close_enabled:
-                # AUTO-CLOSE MODE: Tutup posisi at-risk sesuai strategi
-                logger.warning(
-                    f"[PositionGuardian] Friday auto-close AKTIF (strategi={strategy}): mengevaluasi {len(at_risk)} posisi "
-                    f"sebelum weekend gap risk (21:00 UTC)."
-                )
-                for p in at_risk:
-                    pnl_val = getattr(p, "unrealized_pnl", None)
-                    pnl = float(pnl_val if pnl_val is not None else (getattr(p, "pnl", 0.0) or 0.0))
-                    if strategy == "close_if_profitable" and pnl <= 0:
-                        logger.info(
-                            f"[PositionGuardian] Skipping {p.symbol} ticket={p.mt5_ticket} (Friday close_if_profitable: PnL={pnl:.2f} <= 0)"
-                        )
-                        continue
-                    try:
-                        if self.execution_service and p.mt5_ticket:
-                            await self.execution_service.close_position_by_ticket(
-                                p.mt5_ticket,
-                                requested_by="position_guardian_friday",
-                                reason=f"Friday auto-close ({strategy}): weekend gap protection",
-                            )
-                            closed_count += 1
-                            logger.info(
-                                f"[PositionGuardian] Closed {p.symbol} ticket={p.mt5_ticket} (Friday auto-close, pnl={pnl:.2f})"
-                            )
-                        else:
-                            close_errors.append(f"{p.symbol}: no execution_service or ticket")
-                    except Exception as e:
-                        close_errors.append(f"{p.symbol}: {e}")
-                        logger.error(f"[PositionGuardian] Friday auto-close failed for {p.symbol}: {e}")
-
-                # Log ke ActivityLog
-                await store.log_activity(
-                    category="risk",
-                    description=(
-                        f"PositionGuardian Friday auto-close: "
-                        f"closed={closed_count}, errors={len(close_errors)} "
-                        f"symbols={[p.symbol for p in at_risk]}"
-                    ),
-                    actor="position_guardian",
-                    tx=session,
-                    commit=True,
-                )
-
-                # Notifikasi hasil
-                lines = [f" <b>Friday Auto-Close Selesai</b>\n"]
-                lines.append(f"Posisi ditutup: <b>{closed_count}/{len(at_risk)}</b>")
-                if close_errors:
-                    lines.append(f"\n[PERINGATAN] Gagal: {', '.join(close_errors[:3])}")
-                lines.append("\nSemua posisi at-risk telah diamankan dari weekend gap.")
-
-                try:
-                    from monika.application.bootstrap import resolve_port
-
-                    await resolve_port("notification_port", NotificationPort).send_info("\n".join(lines))
-                except Exception as e:
-                    logger.error(f"Friday auto-close notification failed: {e}")
-
-                return {
-                    "positions_at_risk": len(at_risk),
-                    "auto_closed": closed_count,
-                    "close_errors": close_errors,
-                }
-
-            else:
-                # ALERT-ONLY MODE (default): Kirim alert kritis
-                lines = [" <b>CRITICAL: Market closing in <60 minutes</b>\n"]
-                lines.append("Open positions at weekend gap risk:")
-                for p in at_risk:
-                    lines.append(f"• {p.symbol} {p.direction.upper()} {p.volume}L @ {p.entry_price} | SL:{p.sl}")
-                lines.append(
-                    f"\nAction required before 21:00 UTC Friday. "
-                    f"Use /close <ticket> if needed.\n"
-                    f"<i>Tip: Set weekend_management.auto_close_friday_positions: true "
-                    f"in settings.yaml to auto-close next time.</i>"
-                )
-
-                try:
-                    from monika.application.bootstrap import resolve_port
-
-                    await resolve_port("notification_port", NotificationPort).send_critical("\n".join(lines))
-                except Exception as e:
-                    logger.error(f"Friday close alert failed: {e}")
-
-                return {"positions_alerted": len(at_risk)}
+        """Executed between 20:00-21:30 UTC every Friday."""
+        return await _check_friday_close_protection_helper(self)
 
     async def on_tick(self, event: Any) -> None:
-        """
-        EventBus subscriber handler for TickPriceEvent.
-        Provides sub-second event-driven position health and risk boundary surveillance.
-        """
-        if not self.enabled:
-            return
-
-        if self.recovery_event and not self.recovery_event.is_set():
-            return
-
-        symbol = getattr(event, "symbol", "")
-        if not symbol:
-            return
-
-        from monika.domain.market.instrument_identity import canonical_tick_symbol, symbol_query_aliases
-
-        sym_clean = canonical_tick_symbol(symbol)
-
-        # Throttle checks per symbol to at most once per second to prevent DB pool thrashing
-        if not hasattr(self, "_last_tick_check"):
-            self._last_tick_check = {}
-        evt_time = getattr(event, "timestamp", None) or clock.now()
-        now_ts = evt_time.timestamp()
-        if now_ts - self._last_tick_check.get(sym_clean, 0) < 1.0:
-            return
-        self._last_tick_check[sym_clean] = now_ts
-
-        # Fast path 1: Check physical disk kill switch (0 DB sessions, instant fail-closed)
-        from monika.core.paths import get_data_dir
-
-        disk_kill_active = (get_data_dir() / "kill_switch.flag").exists()
-        kill_active = disk_kill_active or (self.state_cache.is_fresh() and self.state_cache.kill_switch_active)
-        if kill_active:
-            if not getattr(self, "_kill_switch_triggered", False):
-                self._kill_switch_triggered = True
-                logger.critical(
-                    f"[PositionGuardian][on_tick] Emergency kill switch ACTIVE (disk={disk_kill_active}) on tick {sym_clean}! Liquidating."
-                )
-                if self.execution_service:
-                    await self.execution_service.kill_switch("Emergency kill switch triggered via tick surveillance")
-            return
-        elif self.state_cache.is_fresh() and not self.state_cache.kill_switch_active and not disk_kill_active:
-            self._kill_switch_triggered = False
-
-            # Fast path 2: If no orphan positions for this symbol in fresh cache, return immediately (0 DB sessions)
-            if not self.state_cache.has_orphan_position(sym_clean):
-                return
-
-        if not self.state_cache.is_fresh():
-            await self.state_cache.ensure_fresh(session_factory=get_session)
-            if self.state_cache.is_fresh():
-                if self.state_cache.kill_switch_active:
-                    if not getattr(self, "_kill_switch_triggered", False):
-                        self._kill_switch_triggered = True
-                        logger.critical(
-                            f"[PositionGuardian][on_tick] Emergency kill switch ACTIVE (disk={self.state_cache.disk_kill_active}) on tick {sym_clean}! Liquidating."
-                        )
-                        if self.execution_service:
-                            await self.execution_service.kill_switch(
-                                "Emergency kill switch triggered via tick surveillance"
-                            )
-                    return
-                self._kill_switch_triggered = False
-                if not self.state_cache.has_orphan_position(sym_clean):
-                    return
-
-        try:
-            async with get_session() as session:
-                # Fast check for DB and Disk emergency kill switch
-                kill_active, disk_kill_active = await self._check_kill_switch_active(session)
-                if kill_active:
-                    if not getattr(self, "_kill_switch_triggered", False):
-                        self._kill_switch_triggered = True
-                        logger.critical(
-                            f"[PositionGuardian][on_tick] Emergency kill switch ACTIVE (disk={disk_kill_active}) on tick {sym_clean}! Liquidating."
-                        )
-                        if self.execution_service:
-                            await self.execution_service.kill_switch(
-                                "Emergency kill switch triggered via tick surveillance"
-                            )
-                    return
-                else:
-                    self._kill_switch_triggered = False
-
-                # Check if we have active positions for this symbol
-                positions: list[Any] = await _trade_store().list_positions_by_status(
-                    statuses=["open", "orphan_pending_close"],
-                    symbols=symbol_query_aliases(symbol),
-                    tx=session,
-                )
-
-                if not positions:
-                    self.state_cache.mark_symbol_closed(sym_clean)
-                    return
-
-                # Retry orphan closes with bounded attempts and backoff
-                if not hasattr(self, "_orphan_retries"):
-                    self._orphan_retries = {}
-
-                for pos in positions:
-                    if pos.status == "orphan_pending_close" and pos.mt5_ticket:
-                        ticket = pos.mt5_ticket
-                        retries, last_attempt = self._orphan_retries.get(ticket, (0, 0.0))
-                        if retries >= 3 or (now_ts - last_attempt < 5.0):
-                            continue
-                        if self.execution_service:
-                            if len(self._orphan_retries) > 500:
-                                excess = len(self._orphan_retries) - 250
-                                for ok in list(self._orphan_retries.keys())[:excess]:
-                                    self._orphan_retries.pop(ok, None)
-                            self._orphan_retries[ticket] = (retries + 1, now_ts)
-                            res = await self.execution_service.close_position_by_ticket(
-                                pos.mt5_ticket,
-                                requested_by="position_guardian_tick",
-                                reason="Emergency orphan retry close on tick",
-                            )
-                            if res and res.get("success"):
-                                pos.status = "closed"
-                                pos.closed_at = clock.now()
-                                self._orphan_retries.pop(ticket, None)
-                                self.state_cache.mark_symbol_closed(sym_clean)
-                                await session.commit()
-        except Exception as e:
-            logger.debug(f"[PositionGuardian] on_tick error for {sym_clean}: {e}")
+        """EventBus subscriber handler for TickPriceEvent."""
+        await _on_tick_helper(self, event)
 
     async def evaluate_position_threat_with_jev(self, position: Any, current_price: Optional[float] = None) -> dict:
-        """
-        Sub-100ms real-time position threat assessment via TypeSafe Jev System One.
-        Evaluates adverse momentum and stop-loss vulnerability without generating text.
-        """
-        try:
-            from monika.application.bootstrap import resolve_port
-            from monika.core.primitives.jev_primitives import build_position_guard_questions
-
-            client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
-                "jev_position_guard", self.settings
-            )
-            if not hasattr(client, "classify_json"):
-                return {}
-
-            direction = (getattr(position, "direction", "") or "").lower()
-            symbol = getattr(position, "symbol", "UNKNOWN")
-            state = {
-                "symbol": symbol,
-                "direction": direction,
-                "entry_price": getattr(position, "entry_price", None),
-                "current_price": current_price,
-                "sl": getattr(position, "sl", None),
-                "tp": getattr(position, "tp", None),
-                "volume": getattr(position, "volume", None),
-            }
-            questions = build_position_guard_questions(symbol, direction)
-            res = await client.classify_json(prompt="", state=state, jev_questions=questions)
-            return res or {}
-        except Exception as e:
-            logger.debug(f"[PositionGuardian] Jev position threat assessment bypassed: {e}")
-            return {}
+        """Sub-100ms real-time position threat assessment via TypeSafe Jev System One."""
+        return await _evaluate_position_threat_with_jev_helper(self, position, current_price=current_price)
 
     async def _handle_threat_policy(
         self,
@@ -853,48 +551,4 @@ class PositionGuardian:
         actions_taken: list[Any],
     ) -> None:
         """Apply defensive SL tightening per scheduler.position_guardian_threat_policy."""
-        entry_px = float(getattr(position, "entry_price", 0.0) or 0.0)
-        cur_sl = float(getattr(position, "sl", 0.0) or 0.0)
-        is_buy = str(getattr(position, "direction", "")).lower() == "buy"
-        if entry_px <= 0.0 or current_price <= 0.0:
-            return
-        # Only tighten defensively when position is in profit or SL is wider than breakeven
-        can_tighten = (
-            (current_price > entry_px and cur_sl < entry_px)
-            if is_buy
-            else (current_price < entry_px and (cur_sl <= 0.0 or cur_sl > entry_px))
-        )
-        if not can_tighten:
-            return
-        # PRD NFR-4: Deterministic capital protection routes through locked ExecutionService without blocking on HITL.
-        if self.execution_service is not None and hasattr(self.execution_service, "modify_position_sl_tp"):
-            try:
-                res = await self.execution_service.modify_position_sl_tp(
-                    position.mt5_ticket,
-                    sl=entry_px,
-                    tp=getattr(position, "tp", None),
-                    requested_by="position_guardian_threat",
-                )
-                if isinstance(res, dict) and res.get("success"):
-                    actions_taken.append({"symbol": position.symbol, "action": "defensive_sl_tighten", "sl": entry_px})
-            except Exception as mod_err:
-                logger.warning(f"[PositionGuardian] Defensive SL tighten failed for {position.symbol}: {mod_err}")
-            return
-        elif self.mt5 is not None and hasattr(self.mt5, "modify_position"):
-            try:
-                res = await self.mt5.modify_position(
-                    position.mt5_ticket,
-                    sl=entry_px,
-                    tp=getattr(position, "tp", None),
-                )
-                if isinstance(res, dict) and res.get("success"):
-                    actions_taken.append({"symbol": position.symbol, "action": "defensive_sl_tighten", "sl": entry_px})
-            except Exception as mod_err:
-                logger.warning(
-                    f"[PositionGuardian] Defensive SL tighten via mt5 failed for {position.symbol}: {mod_err}"
-                )
-            return
-        logger.warning(
-            f"[PositionGuardian] ExecutionService missing or lacks modify_position_sl_tp; "
-            f"failing closed for defensive SL tighten on {position.symbol} (ticket {position.mt5_ticket})."
-        )
+        await _handle_threat_policy_helper(self, position, current_price, threat_policy, actions_taken)

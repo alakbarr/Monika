@@ -1,0 +1,555 @@
+"""
+Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4, Wave 5 strict extra='forbid').
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Union
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+
+from monika.core.config.risk_defaults import (
+    DEFAULT_AI_RISK_MULTIPLIER,
+    DEFAULT_ALLOW_HEDGING,
+    DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
+    DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
+    DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
+    DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
+    DEFAULT_MIN_RR_RATIO,
+    DEFAULT_VIX_THRESHOLDS,
+)
+
+
+class SubscriptableConfig(BaseModel):
+    """Strict dictionary-subscriptable Pydantic configuration base model."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    @staticmethod
+    def _resolve_attr_name(item: str) -> str:
+        return "config_version" if item == "_config_version" else item
+
+    def __getitem__(self, item: str) -> Any:
+        attr = self._resolve_attr_name(item)
+        try:
+            return getattr(self, attr)
+        except AttributeError as exc:
+            raise KeyError(item) from exc
+
+    def __contains__(self, item: str) -> bool:
+        attr = self._resolve_attr_name(item)
+        return hasattr(self, attr) and getattr(self, attr) is not None
+
+    def get(self, item: str, default: Any = None) -> Any:
+        attr = self._resolve_attr_name(item)
+        val = getattr(self, attr, default)
+        return val if val is not None else default
+
+    def keys(self) -> list[str]:
+        return [k for k, v in self if v is not None]
+
+    def values(self) -> list[Any]:
+        return [v for _k, v in self if v is not None]
+
+    def items(self) -> list[tuple[str, Any]]:
+        return [(k, v) for k, v in self if v is not None]
+
+
+class VixThresholdsConfig(SubscriptableConfig):
+    normal: float = Field(default=float(DEFAULT_VIX_THRESHOLDS["normal"]), ge=5.0, le=100.0)
+    caution: float = Field(default=float(DEFAULT_VIX_THRESHOLDS["caution"]), ge=5.0, le=100.0)
+    defensive: float = Field(default=float(DEFAULT_VIX_THRESHOLDS["defensive"]), ge=5.0, le=100.0)
+    pause: float = Field(default=float(DEFAULT_VIX_THRESHOLDS["pause"]), ge=5.0, le=120.0)
+
+    @model_validator(mode="after")
+    def validate_ascending_thresholds(self) -> VixThresholdsConfig:
+        if not (self.normal < self.caution < self.defensive < self.pause):
+            raise ValueError(
+                "vix_thresholds must be strictly ascending: normal < caution < defensive < pause "
+                f"(got {self.normal}, {self.caution}, {self.defensive}, {self.pause})"
+            )
+        return self
+
+
+class FlashCrashSymbolRuleConfig(SubscriptableConfig):
+    atr_multiplier: float = Field(default=5.0, gt=0.0)
+    min_pct_move: float = Field(default=2.0, gt=0.0)
+
+
+class FlashCrashConfig(SubscriptableConfig):
+    enabled: bool = True
+    lookback_minutes: int = Field(default=15, ge=1, le=1440)
+    cooldown_minutes: int = Field(default=30, ge=1, le=10080)
+    check_interval_seconds: int = Field(default=30, ge=1, le=3600)
+    default_atr_multiplier: float = Field(default=5.0, gt=0.0)
+    default_min_pct_move: float = Field(default=2.0, gt=0.0)
+    symbol_rules: dict[str, FlashCrashSymbolRuleConfig] | None = Field(default_factory=dict)
+
+
+class VolatilityParityConfig(SubscriptableConfig):
+    enabled: bool = False
+
+
+class RiskConfig(SubscriptableConfig):
+    risk_percent_per_trade: float | None = Field(default=1.0, ge=0.1, le=5.0)
+    max_risk_per_trade_percent: float | None = Field(default=None, ge=0.1, le=5.0)
+    risk_per_trade_pct: float | None = Field(default=None, ge=0.1, le=5.0)
+    max_risk_per_trade_pct: float | None = Field(default=None, ge=0.1, le=5.0)
+    max_risk_amount_usd: float | None = Field(default=1000.0, ge=0.0)
+    dynamic_risk_scaling: bool | None = True
+    dynamic_risk_min_pct: float | None = Field(default=0.25, ge=0.05, le=5.0)
+    dynamic_risk_max_pct: float | None = Field(default=1.0, ge=0.1, le=5.0)
+    dynamic_risk_lookback_trades: int | None = Field(default=20, ge=1, le=500)
+    max_daily_drawdown_percent: float | None = Field(default=DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT, ge=0.5, le=15.0)
+    max_weekly_drawdown_percent: float | None = Field(default=DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT, ge=1.0, le=25.0)
+    daily_rollover_utc_hour: int | None = Field(default=21, ge=0, le=23)
+    strategy_min_sample_size: int | None = Field(default=50, ge=1)
+    min_verifiable_confluence: int | None = Field(default=4, ge=0, le=20)
+    max_lot_per_symbol: float | None = Field(default=1.0, gt=0.0, le=100.0)
+    max_daily_sl_hits: int | None = Field(default=3, ge=1, le=50)
+    intraday_range_strategy_enabled: bool | None = True
+    adr_baseline_lookback_days: int | None = Field(default=20, ge=1, le=365)
+    strict_structural_mapping: bool | None = True
+    structural_snap_tolerance_atr_mult: float | None = Field(default=0.4, ge=0.0, le=5.0)
+    adr_lookback_days_fx: int | None = Field(default=5, ge=1, le=90)
+    adr_lookback_days_247: int | None = Field(default=7, ge=1, le=90)
+    intraday_tp_min_adr_pct: float | None = Field(default=0.4, gt=0.0, le=5.0)
+    intraday_tp_max_adr_pct: float | None = Field(default=0.9, gt=0.0, le=5.0)
+    intraday_max_sl_adr_pct: float | None = Field(default=0.75, gt=0.0, le=5.0)
+    intraday_adr_band_tolerance_pct: float | None = Field(default=0.15, ge=0.0, le=1.0)
+    max_position_holding_hours_intraday: int | None = Field(default=30, ge=1, le=720)
+    min_sl_atr_multiplier_by_symbol: dict[str, float] | None = None
+    max_concurrent_positions: int | None = Field(default=5, ge=1, le=50)
+    us_equity_max_concurrent: int | None = Field(default=12, ge=0, le=30)
+    metals_max_concurrent: int | None = Field(default=2, ge=1, le=6)
+    metals_risk_multiplier: float | None = Field(default=1.5, ge=0.5, le=3.0)
+    ai_risk_multiplier: float | None = Field(default=DEFAULT_AI_RISK_MULTIPLIER, ge=0.1, le=1.5)
+    slot_decay_weights: list[float] | None = None
+    max_portfolio_heat_pct: float | None = Field(default=4.0, ge=0.5, le=25.0)
+    max_daily_trades: int | None = Field(default=10, ge=1, le=100)
+    correlation_limit: int | None = Field(default=3, ge=1, le=50)
+    news_window_minutes: int | None = Field(default=15, ge=0, le=240)
+    post_loss_cooldown_minutes: int | None = Field(default=120, ge=0, le=1440)
+    post_sl_cooldown_hours: float | None = Field(default=2.0, ge=0.0, le=72.0)
+    consecutive_loss_pause_threshold: int | None = Field(default=3, ge=1, le=20)
+    max_consecutive_losses_per_symbol: int | None = Field(default=3, ge=1, le=20)
+    suspension_hours_after_consecutive_losses: int | None = Field(default=12, ge=1, le=168)
+    min_rr_ratio: float | None = Field(default=DEFAULT_MIN_RR_RATIO, ge=0.5, le=10.0)
+    daily_drawdown_limit: float | None = Field(default=None, ge=0.5, le=15.0)
+    vix_risk_adjustment: bool | None = True
+    vix_thresholds: VixThresholdsConfig | None = None
+    confluence_verifier_enabled: bool | None = True
+    max_score_discrepancy_allowed: int | None = Field(default=3, ge=0, le=20)
+    max_score_discrepancy_by_symbol: dict[str, int | float] | None = None
+    max_spread_points: dict[str, float] | None = None
+    flash_crash: FlashCrashConfig | None = None
+    max_positions_per_factor_family: int | None = Field(default=None, ge=1, le=50)
+    metals_breakout_max_concurrent: int | None = Field(default=1, ge=0, le=10)
+    metals_trend_max_concurrent: int | None = Field(default=1, ge=0, le=10)
+    is_cent_account: bool | None = False
+    broker_timezone: str | None = Field(default="America/New_York", min_length=1, max_length=64)
+    broker_rollover_hour: int | None = Field(default=17, ge=0, le=23)
+    correlation_rolling_days: int | None = Field(default=30, ge=5, le=365)
+    correlation_threshold: float | None = Field(default=0.65, gt=0.0, le=1.0)
+    volatility_parity: VolatilityParityConfig | None = None
+    min_edge_to_slippage_ratio: float | None = Field(default=1.1, ge=0.1, le=20.0)
+    slippage_sandbox_enabled: bool | None = True
+    min_risk_multiplier_floor: float | None = Field(default=0.20, ge=0.05, le=1.0)
+    min_margin_level_pct: float | None = Field(default=200.0, ge=0.0, le=5000.0)
+
+
+class PaperTradingConfig(SubscriptableConfig):
+    enabled: bool | None = True
+    initial_balance: float | None = Field(default=10000.0, ge=1.0)
+    allow_offline_spread_skip: bool | None = False
+    streak_loss_policy: str | None = Field(default="warn_and_scale", pattern="^(warn_and_scale|disabled|strict|block)$")
+    pause_system_on_daily_sl_limit: bool | None = False
+    streak_risk_scale_factor: float | None = Field(default=0.5, ge=0.1, le=1.0)
+    suspension_hours: int | None = Field(default=12, ge=1, le=168)
+    tp_detection_method: str | None = Field(default="close_price")
+    realistic_sl_tp_conflict: str | None = Field(default="sl_wins")
+    max_paper_trade_holding_hours: float | None = Field(default=24.0, ge=1.0)
+    spread_realistic_multiplier: float | None = Field(default=2.0, ge=0.0)
+    spread_multipliers: dict[str, float] | None = None
+    min_trades_for_live: int | None = Field(default=None, ge=0)
+    min_win_rate_for_live: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class TaskRoleConfig(SubscriptableConfig):
+    primary: str
+    provider: Union[str, dict[str, Any]] | None = None
+    fallback_1: str | None = None
+    fallback_2: str | None = None
+    fallback_3: str | None = None
+    fallback_4: str | None = None
+    fallback_5: str | None = None
+    fallback_6: str | None = None
+    fallback_7: str | None = None
+    fallback_8: str | None = None
+    fallback: Union[list[str], str] | None = None
+    fallbacks: list[str] | None = None
+    max_cost_per_call: float | None = None
+    max_turn_cost_usd: float | None = Field(default=None, ge=0.0)
+    max_wall_clock_seconds: float | None = Field(default=None, ge=0.0)
+    per_model_timeout_seconds: float | None = Field(default=None, ge=1.0)
+    max_tokens: int | None = Field(default=8192, ge=256, le=131072)
+    max_tool_turns: int | None = Field(default=15, ge=1, le=100)
+    temperature: float | None = Field(default=0.0, ge=0.0, le=2.0)
+    thinking: Any | None = None
+    thinking_budget: int | None = Field(default=None, ge=0)
+    batch_size: int | None = Field(default=None, ge=1)
+
+
+class SmallRolesAnchorConfig(SubscriptableConfig):
+    enabled: bool = Field(default=True, description="Enable shared static anchor system for small-prompt roles")
+    opt_out_roles: list[str] = Field(default_factory=list, description="Roles excluded from shared static anchor")
+
+
+class CacheWarmingConfig(SubscriptableConfig):
+    enabled: bool = Field(default=True, description="Enable economic background cache warming")
+    min_savings_threshold_usd: float = Field(
+        default=0.05, ge=0.0, description="Minimum expected savings to trigger warm"
+    )
+
+
+class CycleBudgetConfig(SubscriptableConfig):
+    enforce: bool = Field(default=True, description="Enforce per-cycle AI cost and token ceilings")
+    max_cycle_cost_usd: float | None = Field(default=None, ge=0.0)
+    max_cycle_tokens: int | None = Field(default=None, ge=0)
+
+
+class CostBucketConfig(SubscriptableConfig):
+    enforce: bool = Field(default=True, description="Enable budget circuit breaker for this bucket")
+    daily_budget_usd: float | None = Field(default=3.0, ge=0.0)
+    weekly_budget_usd: float | None = Field(default=18.0, ge=0.0)
+    monthly_budget_usd: float | None = Field(default=60.0, ge=0.0)
+
+
+class CostTrackingConfig(SubscriptableConfig):
+    enforce: bool = Field(default=True, description="Master toggle for budget circuit breaker enforcement")
+    daily_budget_usd: float | None = Field(default=3.0, ge=0.0)
+    weekly_budget_usd: float | None = Field(default=18.0, ge=0.0)
+    monthly_budget_usd: float | None = Field(default=60.0, ge=0.0)
+    alert_threshold_pct: float = Field(default=80.0, ge=0.0, le=100.0)
+    daily_anthropic_limit: int = Field(default=10_000_000, ge=0)
+    daily_gemini_limit: int = Field(default=4_000_000, ge=0)
+    trading: CostBucketConfig | None = None
+    general: CostBucketConfig | None = None
+
+
+class LLMConfig(SubscriptableConfig):
+    default_model: str | None = None
+    default_provider: str | None = None
+    embedding_model: str | None = None
+    active_profile: str | None = None
+    daily_token_budget: int | None = Field(default=None, ge=0)
+    task_roles: dict[str, TaskRoleConfig] | None = None
+    providers: dict[str, Any] | None = None
+    model_catalog: dict[str, Any] | None = None
+    credential_pool: dict[str, Any] | None = None
+    per_turn_timeout_seconds: float | None = Field(default=360.0, ge=5.0, le=600.0)
+    stage_timeout_seconds: float | None = Field(default=900.0, ge=5.0)
+    chat_sticky_model: bool | None = Field(
+        default=True, description="Keep model affinity consistent across chat turns to maximize KV cache reuse"
+    )
+    small_roles_anchor: SmallRolesAnchorConfig | None = Field(default_factory=SmallRolesAnchorConfig)
+    cache_warming: CacheWarmingConfig | None = Field(default_factory=CacheWarmingConfig)
+    cycle_budget: CycleBudgetConfig | None = Field(default_factory=CycleBudgetConfig)
+
+
+class SchedulerConfig(SubscriptableConfig):
+    cycle_interval_hours: float | None = Field(default=8.0, ge=0.1, le=72.0)
+    news_check_minutes: int | None = Field(default=5, ge=1, le=120)
+    trigger_check_minutes: int | None = Field(default=2, ge=1, le=60)
+    cron_expression: str | None = Field(default=None)
+    position_guardian_threat_policy: Literal["approval_then_tighten", "auto_tighten_sl", "advisory_only"] = (
+        "approval_then_tighten"
+    )
+
+
+class IBKRConfig(SubscriptableConfig):
+    """Interactive Brokers TWS / IB Gateway configuration (paper port 7497 default, live blocked by default)."""
+
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = Field(default=7497, ge=1, le=65535)
+    client_id: int = Field(default=1, ge=0, le=999999)
+    account: str = ""
+    timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+    fill_wait_timeout_seconds: float = Field(default=10.0, ge=0.5, le=120.0)
+    allow_live_ports: bool = False
+    require_bracket_sl: bool = True
+    max_active_tickers: int = Field(default=32, ge=1, le=100)
+
+
+class ExecutionConfig(SubscriptableConfig):
+    max_price_staleness_seconds: int | None = Field(default=120, ge=5, le=3600)
+    max_analysis_age_for_execute_minutes: int | None = Field(default=30, ge=1, le=1440)
+    max_analysis_age_hours: float | None = Field(default=0.5, ge=0.1, le=72.0)
+    max_brief_age_hours: float | None = Field(default=12.0, ge=0.5, le=168.0)
+    adapter_type: str | None = "live"
+    remote_gateway_url: str | None = "http://127.0.0.1:8080"
+    remote_gateway_token: SecretStr | None = None
+    mt5_common_dir: str | None = ""
+    mt5_linux_host: str | None = "127.0.0.1"
+    mt5_linux_port: int | None = Field(default=18812, ge=1024, le=65535)
+    max_spread_multiplier: dict[str, Any] | None = None
+    force_live_override: bool | None = False
+    ibkr: IBKRConfig | None = None
+
+
+class IndicatorsConfig(SubscriptableConfig):
+    ma_periods: list[int] | None = Field(default_factory=lambda: [20, 50, 200])
+    rsi_period: int | None = Field(default=14, ge=2, le=100)
+    stochastic_k: int | None = Field(default=14, ge=2, le=100)
+    stochastic_d: int | None = Field(default=3, ge=1, le=50)
+    macd_fast: int | None = Field(default=12, ge=1, le=100)
+    macd_slow: int | None = Field(default=26, ge=1, le=200)
+    macd_signal: int | None = Field(default=9, ge=1, le=100)
+    bollinger_period: int | None = Field(default=20, ge=2, le=100)
+    bollinger_std: float | None = Field(default=2.0, ge=0.5, le=5.0)
+    swing_window: int | None = Field(default=5, ge=1, le=50)
+    sr_tolerance: float | None = Field(default=0.002, ge=0.0001, le=0.05)
+    sr_min_touches: int | None = Field(default=2, ge=1, le=10)
+
+
+class PositionReviewConfig(SubscriptableConfig):
+    auto_close_on_invalidation: bool = True
+    auto_close_min_holding_hours: float = Field(default=2.0, ge=0.0)
+    auto_close_max_loss_pct: float = Field(default=0.5, ge=0.0, le=100.0)
+    auto_close_require_negative_pnl: bool = True
+
+
+class PositionGuardianConfig(SubscriptableConfig):
+    enabled: bool = True
+    strategy: str = "close_before_news"
+    close_if_near_event_minutes: int = Field(default=15, ge=0, le=1440)
+    check_interval_seconds: int = Field(default=300, ge=1, le=86400)
+    warning_minutes: int = Field(default=30, ge=0, le=1440)
+    impact_levels: list[str] = Field(default_factory=lambda: ["high"])
+
+
+class WeekendManagementConfig(SubscriptableConfig):
+    enabled: bool = True
+    strategy: str = "close_if_profitable"
+    gap_protection_hours: int = Field(default=2, ge=0, le=48)
+    exempted_symbols: list[str] = Field(default_factory=lambda: ["BTCUSD"])
+    profit_threshold_pct: float = Field(default=0.5, ge=0.0, le=100.0)
+    alert_hour_utc: int = Field(default=17, ge=0, le=23)
+    auto_close_friday_positions: bool = False
+
+
+class SignalArbitrationConfig(SubscriptableConfig):
+    enabled: bool = True
+    concordant_boost_conf: float = Field(default=0.05, ge=0.0, le=1.0)
+    concordant_risk_multiplier: float = Field(default=1.0, gt=0.0)
+    max_risk_multiplier: float = Field(default=1.25, gt=0.0)
+    quant_priority_risk_multiplier: float = Field(default=0.7, gt=0.0)
+    min_quant_confidence_for_trend_override: float = Field(default=0.75, ge=0.0, le=1.0)
+    vix_defensive_override_threshold: float = Field(default=35.0, ge=5.0, le=120.0)
+    empirical_joint_pooling: bool = True
+    min_sample_size: int = Field(default=50, ge=1)
+
+
+class EdgeStatsTrackerConfig(SubscriptableConfig):
+    min_sample_size: int = Field(default=20, ge=1)
+    min_profit_factor: float = Field(default=1.0, ge=0.0)
+    review_days_back: int = Field(default=60, ge=1)
+
+
+class EdgeTrendTrailingConfig(SubscriptableConfig):
+    sl_atr_multiplier: float = Field(default=1.5, gt=0.0)
+    tp_sl_multiplier: float = Field(default=2.5, gt=0.0)
+    use_adr_cap: bool = True
+    max_tp_adr_multiple: float = Field(default=1.5, gt=0.0)
+
+
+class EdgeGapFadeConfig(SubscriptableConfig):
+    enabled: bool = True
+    min_gap_pips: dict[str, float] | None = None
+    assumed_spread_pips: dict[str, float] | None = None
+    assumed_slippage_pips: float = Field(default=0.5, ge=0.0)
+    max_hold_minutes: int = Field(default=60, ge=1)
+
+
+class EdgeTsmMomentumConfig(SubscriptableConfig):
+    enabled: bool = True
+    lookbacks_days: list[int] = Field(default_factory=lambda: [63, 126, 252])
+
+
+class EdgeXauTrendEngineConfig(SubscriptableConfig):
+    enabled: bool = True
+    ema_fast: int = Field(default=20, ge=1)
+    ema_slow: int = Field(default=50, ge=1)
+    donchian_period: int = Field(default=20, ge=1)
+
+
+class EdgeBtcDonchianBreakoutConfig(SubscriptableConfig):
+    enabled: bool = True
+    donchian_period: int = Field(default=20, ge=1)
+    volume_zscore_min: float = Field(default=1.5)
+    size_multiplier: float = Field(default=0.6, gt=0.0)
+
+
+class EdgeXtiPairsReadinessConfig(SubscriptableConfig):
+    enabled: bool = True
+    brent_symbol: str = "XBRUSD"
+    lookback_bars: int = Field(default=60, ge=2)
+    z_entry_threshold: float = Field(default=2.0, gt=0.0)
+    z_tp_target: float = Field(default=0.5, ge=0.0)
+    z_sl_threshold: float = Field(default=3.0, gt=0.0)
+    max_hold_minutes: int = Field(default=14400, ge=1)
+    adf_max_pvalue: float = Field(default=0.15, ge=0.0, le=1.0)
+
+
+class EdgeLiquiditySweepConfig(SubscriptableConfig):
+    enabled: bool = True
+    asian_session_start_utc: int = Field(default=0, ge=0, le=23)
+    asian_session_end_utc: int = Field(default=8, ge=0, le=23)
+
+
+class EdgeMacroBiasConfig(SubscriptableConfig):
+    enabled: bool = True
+    strong_misalignment_threshold: float = Field(default=0.8, ge=0.0)
+    yield_lookback_days: int = Field(default=5, ge=1)
+
+
+class EdgeVolumeProfileConfig(SubscriptableConfig):
+    enabled: bool = True
+    profile_lookback_bars: int = Field(default=30, ge=1)
+    value_area_pct: float = Field(default=0.7, gt=0.0, le=1.0)
+
+
+class EdgeVolatilityRegimeConfig(SubscriptableConfig):
+    enabled: bool = True
+    chop_atr_percentile_max: int = Field(default=25, ge=0, le=100)
+    lookback_bars: int = Field(default=20, ge=1)
+
+
+class EdgeStrategyConfig(SubscriptableConfig):
+    signal_cooldown_seconds: int = Field(default=3600, ge=0)
+    macro_gate_exempt_strategies: list[str] = Field(default_factory=lambda: ["gap_fade"])
+    stats_tracker: EdgeStatsTrackerConfig | None = None
+    swap_modeling_enabled: bool = True
+    trend_trailing: EdgeTrendTrailingConfig | None = None
+    gap_fade: EdgeGapFadeConfig | None = None
+    tsm_momentum: EdgeTsmMomentumConfig | None = None
+    xau_trend_engine: EdgeXauTrendEngineConfig | None = None
+    btc_donchian_breakout: EdgeBtcDonchianBreakoutConfig | None = None
+    xti_pairs_readiness: EdgeXtiPairsReadinessConfig | None = None
+    liquidity_sweep: EdgeLiquiditySweepConfig | None = None
+    macro_bias: EdgeMacroBiasConfig | None = None
+    volume_profile: EdgeVolumeProfileConfig | None = None
+    volatility_regime: EdgeVolatilityRegimeConfig | None = None
+    strategies: dict[str, Any] | None = None
+
+
+class TradingScheduleConfig(SubscriptableConfig):
+    weekend_btc_only_mode: bool = True
+    min_reanalysis_minutes: int = Field(default=30, ge=1)
+    analysis_cycle_hours: float = Field(default=8.0, ge=0.1)
+    trigger_check_minutes: int = Field(default=2, ge=1)
+    news_check_minutes: int = Field(default=5, ge=1)
+    price_fetch_minutes: int = Field(default=2, ge=1)
+    scraper_stagger_seconds: int = Field(default=10, ge=0)
+    max_news_reruns_per_day: int = Field(default=8, ge=0)
+    warmup_timeout_seconds: int = Field(default=360, ge=1)
+    timezone: str = "Asia/Jakarta"
+    cycle_times_local: list[str] = Field(default_factory=list)
+    session_trigger_enabled: bool = False
+    daily_report_time_local: str = "08:00"
+    weekly_report_weekday: int = Field(default=5, ge=0, le=6)
+    run_immediately_on_first_start: bool = False
+    catch_up_missed_cycles: bool = True
+    catch_up_overdue_multiplier: float = Field(default=1.5, gt=0.0)
+    cron_expression: str | None = None
+
+
+class TriggerCheckerConfig(SubscriptableConfig):
+    max_trigger_age_hours: float = Field(default=18.0, ge=0.1)
+    auto_close_on_invalidation: bool = False
+
+
+class TrailingStopConfig(SubscriptableConfig):
+    enabled: bool = True
+    breakeven_atr_multiple: float = Field(default=1.8, ge=0.0)
+    trail_atr_multiple: float = Field(default=1.8, ge=0.0)
+    timeframe: str = "H1"
+    check_interval_minutes: int = Field(default=5, ge=1)
+
+
+class TimesFMExpectancyGateConfig(SubscriptableConfig):
+    enabled: bool = True
+    min_probabilistic_expectancy: float = Field(default=1.05, ge=0.0)
+    default_horizon_steps: int = Field(default=6, ge=1)
+    noise_cone_buffer_ratio: float = Field(default=0.2, ge=0.0, le=1.0)
+
+
+class TimesFMConfig(SubscriptableConfig):
+    enabled: bool = True
+    mode: str = "sidecar"
+    autospawn: bool = True
+    sidecar_url: str = "http://127.0.0.1:8002"
+    sidecar_timeout: float = Field(default=3.0, gt=0.0)
+    device: str = "cpu"
+    model_id: str = "google/timesfm-3.0-pytorch"
+    context_length: int = Field(default=512, ge=16)
+    horizon_hours: int = Field(default=24, ge=1)
+    cache_ttl_hours: float = Field(default=8.0, ge=0.0)
+    multivariate_covariates: list[str] = Field(default_factory=list)
+    expectancy_gate: TimesFMExpectancyGateConfig | None = None
+    volatility_trailing_adjustment: bool = True
+    sizing_tail_risk_adjustment: bool = True
+    stat_arb_confirmation: bool = True
+    momentum_anti_exhaustion: bool = True
+    allow_statistical_fallback: bool = False
+
+
+class MT5Config(SubscriptableConfig):
+    broker_utc_offset_hours: int = Field(default=3, ge=-12, le=14)
+    timeframes: list[str] = Field(default_factory=lambda: ["M15", "H1", "H4", "D1", "W1"])
+
+
+class TradingConfig(SubscriptableConfig):
+    strategy_profile: str | None = Field(default="ai_only")
+    decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="ai_only")
+    allow_hedging: bool | None = Field(default=DEFAULT_ALLOW_HEDGING)
+    cost_mode: str | None = "standard"
+    stage1_self_consistency_enabled: bool | None = True
+    caveman_mode: bool | None = True
+    parallel_asset_analysis: bool | None = True
+    parallel_max_concurrency: int | None = Field(default=2, ge=1, le=32)
+    on_skill_load_failure: str | None = "abort"
+    auto_execute: bool | None = False
+    force_live_override: bool | None = False
+    auto_execute_min_confluence: int | None = Field(default=DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE, ge=1, le=20)
+    auto_execute_min_confidence: float | None = Field(default=DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE, ge=0.0, le=1.0)
+    auto_execute_active_hours_utc_start: int | None = Field(default=6, ge=0, le=23)
+    auto_execute_active_hours_utc_end: int | None = Field(default=22, ge=0, le=23)
+    position_review_interval_hours: float | None = Field(default=4.0, ge=0.1, le=168.0)
+    position_review: PositionReviewConfig | None = None
+    min_reanalysis_minutes: int | None = Field(default=30, ge=1, le=1440)
+    min_paper_trades_before_live: int | None = Field(default=50, ge=0, le=1000)
+    min_paper_win_rate_pct: float | None = Field(default=55.0, ge=0.0, le=100.0)
+    asset_universe: list[str] | None = None
+    quant_universe: list[str] | None = None
+    quant_universe_file: str | None = None
+    symbols: list[str] | None = None
+    lot_size: float | None = Field(default=None, ge=0.01, le=100.0)
+    risk: RiskConfig | None = None
+    paper_trading: PaperTradingConfig | None = None
+    position_guardian: PositionGuardianConfig | None = None
+    weekend_management: WeekendManagementConfig | None = None
+    signal_arbitration: SignalArbitrationConfig | None = None
+    edge_strategy: EdgeStrategyConfig | None = None
+    schedule: TradingScheduleConfig | None = None
+    trigger_checker: TriggerCheckerConfig | None = None
+    trailing_stop: TrailingStopConfig | None = None
+    timesfm: TimesFMConfig | None = None
+    mt5: MT5Config | None = None
+    indicators: IndicatorsConfig | None = None
+
+
+class UIConfig(SubscriptableConfig):
+    theme: str | None = Field(default="retro_vintage")
+    steer_mode: str | None = Field(default="one-at-a-time")
