@@ -27,7 +27,7 @@
   --token-accent-muted: #1E3A5F;
   --token-status-profit: #10B981;
   --token-status-profit-bg: #082F27;
-  --token-status-loss: #F43F5E;
+  --token-status-loss: #FB7185;
   --token-status-loss-bg: #38101C;
   --token-status-warn: #F59E0B;
   --token-status-warn-bg: #362407;
@@ -76,7 +76,7 @@
   /* Semantic Accent & Financial Status */
   --token-accent-primary: #0369A1;
   --token-accent-muted: #E0F2FE;
-  --token-status-profit: #0D7A52;
+  --token-status-profit: #0A6A46;
   --token-status-profit-bg: #DCFCE7;
   --token-status-loss: #C82838;
   --token-status-loss-bg: #FEE2E2;

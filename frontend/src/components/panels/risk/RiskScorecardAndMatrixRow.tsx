@@ -32,7 +32,8 @@ export const RiskScorecardAndMatrixRow: React.FC<RiskScorecardAndMatrixRowProps>
                 className="touch-target-expand"
                 onClick={() => setScorecardSymbol(s)}
                 style={{
-                  padding: '2px 7px',
+                  padding: '4px 9px',
+                  minHeight: '24px',
                   background: scorecardSymbol === s ? 'var(--color-ink)' : 'transparent',
                   color: scorecardSymbol === s ? 'var(--color-on-inverted)' : 'var(--color-ink)',
                   border: '1px solid var(--color-rule)',

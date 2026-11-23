@@ -37,7 +37,7 @@ export const TechnicalSmcCard: React.FC<TechnicalSmcCardProps> = ({
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
                       <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', fontWeight: 700 }}>{formatted.label}</span>
                       {formatted.direction && formatted.direction !== 'flat' && (
-                        <span style={{ fontSize: '10px', color: formatted.direction === 'rising' ? 'var(--color-profit)' : 'var(--color-loss)' }}>
+                        <span style={{ fontSize: '11px', color: formatted.direction === 'rising' ? 'var(--color-profit)' : 'var(--color-loss)' }}>
                           {formatted.direction === 'rising' ? '▲' : '▼'}
                         </span>
                       )}
@@ -46,7 +46,7 @@ export const TechnicalSmcCard: React.FC<TechnicalSmcCardProps> = ({
                       {formatted.primary}
                     </div>
                     {formatted.sub && (
-                      <div style={{ fontSize: '10px', color: 'var(--color-ink-muted)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
                         {formatted.sub}
                       </div>
                     )}

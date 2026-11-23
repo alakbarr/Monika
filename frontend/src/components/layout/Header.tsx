@@ -153,7 +153,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </div>
 
-          <span style={{ color: 'var(--color-rule)', userSelect: 'none' }}>/</span>
+          <span aria-hidden="true" style={{ color: 'var(--color-ink-muted)', userSelect: 'none' }}>/</span>
 
           <div
             className={`monika-mode-pill ${isPaper ? 'monika-mode-pill--paper' : 'monika-mode-pill--live'}`}

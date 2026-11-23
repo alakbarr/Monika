@@ -8,8 +8,8 @@ from monika.interfaces.cli.theme import THEMES, get_theme, ThemePack, build_tui_
 
 
 def test_theme_presets_exist():
-    """Verify the 4 required presets exist."""
-    required = ["retro_vintage", "modern_dark", "high_contrast", "daylight"]
+    """Verify the canonical Swiss Precision and compatibility presets exist."""
+    required = ["swiss_precision", "retro_vintage", "modern_dark", "high_contrast", "daylight"]
     for r in required:
         assert r in THEMES
         theme = get_theme(r)
@@ -20,12 +20,12 @@ def test_theme_presets_exist():
 
 
 def test_get_theme_fallback():
-    """Unknown theme falls back to retro_vintage."""
+    """Unknown theme falls back to swiss_precision."""
     theme = get_theme("non_existent_theme")
-    assert theme.name == "retro_vintage"
+    assert theme.name == "swiss_precision"
 
     theme_none = get_theme(None)
-    assert theme_none.name == "retro_vintage"
+    assert theme_none.name == "swiss_precision"
 
 
 def test_theme_tui_css_custom():

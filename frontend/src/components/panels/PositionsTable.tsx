@@ -251,11 +251,12 @@ export const PositionsTable: React.FC = () => {
                 <button
                   key={u}
                   type="button"
+                  aria-label={u === 'usd' ? 'Show P&L in USD' : u === 'pips' ? 'Show P&L in Pips' : 'Show P&L in R-multiples'}
                   onClick={() => {
                     sounds.playClick('toggle');
                     setPnlUnit(u);
                   }}
-                  style={{ padding: '3px 8px', minHeight: '24px', fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: pnlUnit === u ? 600 : 500, background: pnlUnit === u ? 'var(--color-ink)' : 'transparent', color: pnlUnit === u ? 'var(--color-surface)' : 'var(--color-ink-muted)', border: 'none', borderRight: u !== 'r' ? '1px solid var(--color-border)' : 'none', cursor: 'pointer', textTransform: 'uppercase', display: 'inline-flex', alignItems: 'center' }}
+                  style={{ padding: '4px 10px', minWidth: '28px', minHeight: '24px', fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: pnlUnit === u ? 600 : 500, background: pnlUnit === u ? 'var(--color-ink)' : 'transparent', color: pnlUnit === u ? 'var(--color-surface)' : 'var(--color-ink-muted)', border: 'none', borderRight: u !== 'r' ? '1px solid var(--color-border)' : 'none', cursor: 'pointer', textTransform: 'uppercase', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   {u === 'usd' ? '$ USD' : u.toUpperCase()}
                 </button>

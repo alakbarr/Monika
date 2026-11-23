@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ISeriesApi, Time } from 'lightweight-charts';
 import { api } from '../../../lib/api';
 import {
@@ -58,7 +58,16 @@ export function useChartWorkspaceData(
 
   const lastTick = useDashboardStore((s) => s.lastTickBySymbol[symbol]);
 
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const loadData = useCallback(async () => {
+    if (!isMountedRef.current) return;
     setLoading(true);
     setFetchError(null);
     try {
@@ -122,6 +131,7 @@ export function useChartWorkspaceData(
         fetchedStructure = sRes;
       }
 
+      if (!isMountedRef.current) return;
       if (fetchedCandles.length > 0) {
         const sorted = [...fetchedCandles].sort((a, b) => a.time - b.time);
         setCandles(sorted);
@@ -142,6 +152,7 @@ export function useChartWorkspaceData(
       setSource(detectedSource);
     } catch (err) {
       console.error('Failed to load chart data:', err);
+      if (!isMountedRef.current) return;
       setCandles([]);
       candlesRef.current = [];
       setServerSeries({});
@@ -151,7 +162,7 @@ export function useChartWorkspaceData(
       setSource('unavailable');
       setFetchError(`Unable to load market workspace for ${symbol} (${timeframe}).`);
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) setLoading(false);
     }
   }, [symbol, timeframe, candlesRef]);
 

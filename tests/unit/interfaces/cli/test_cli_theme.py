@@ -30,7 +30,7 @@ def test_theme_color_constants():
     assert PHOSPHOR_AMBER == "#F3F4F6"
     assert BRASS == "#38BDF8"
     assert BULL_PROFIT == "#10B981"
-    assert BEAR_LOSS == "#F43F5E"
+    assert BEAR_LOSS == "#FB7185"
     assert CHARCOAL == "#121316"
     assert LEDGER_BOX in (box.ROUNDED, box.ASCII)
 

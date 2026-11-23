@@ -206,9 +206,7 @@ async def _cmd_positions(args: Any) -> int:
                     include_ticket=True,
                 )
             else:
-                console.print(
-                    f"[{MUTED}]--- OPEN REAL POSITIONS: No active positions — Ledger clear (0 open exposure). ---[/]"
-                )
+                console.print(f"[{MUTED}]--- OPEN REAL POSITIONS: 0 active (ledger clear) ---[/]")
             console.print()
 
         if open_paper:
@@ -220,9 +218,7 @@ async def _cmd_positions(args: Any) -> int:
                 include_ticket=False,
             )
         else:
-            console.print(
-                f"[{MUTED}]--- OPEN PAPER POSITIONS: No active positions — Ledger clear (0 open exposure). ---[/]"
-            )
+            console.print(f"[{MUTED}]--- OPEN PAPER POSITIONS: 0 active (ledger clear) ---[/]")
         console.print()
     return 0
 

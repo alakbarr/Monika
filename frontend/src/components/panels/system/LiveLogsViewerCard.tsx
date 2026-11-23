@@ -119,7 +119,7 @@ export const LiveLogsViewerCard: React.FC = () => {
                     padding: '3px 8px',
                     cursor: 'pointer',
                     background: logStreamActive ? 'var(--color-profit)' : 'var(--color-surface)',
-                    color: logStreamActive ? '#fff' : 'var(--color-ink)',
+                    color: logStreamActive ? 'var(--color-on-inverted)' : 'var(--color-ink)',
                     border: '1px solid var(--color-border)',
                   }}
                 >

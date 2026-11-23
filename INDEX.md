@@ -18189,7 +18189,7 @@
 - **Top-Level Functions**:
   - `get_ledger_box() -> box.Box`: Return box border style dynamically honoring MONIKA_ASCII_ONLY (UX-078).
   - `resolve_terminal_color_system(explicit: Optional[str]) -> str`: Detect active terminal color capability ('truecolor', '256', '16', or 'no_color').
-  - `get_theme(name: Optional[str]) -> ThemePack`: Retrieve ThemePack by name; defaults to retro_vintage (Obsidian); honors NO_COLOR and color_system.
+  - `get_theme(name: Optional[str]) -> ThemePack`: Retrieve ThemePack by name; defaults to swiss_precision (Obsidian); honors NO_COLOR and color_system.
   - `reset_console() -> None`: Clear cached Rich Console instances (useful for tests after env changes).
   - `get_console() -> Console`: Return a cached Rich Console preconfigured with Monika's unified Swiss Precision theme.
   - `get_err_console() -> Console`: Return a cached stderr Rich Console for diagnostics, warnings, and errors.
@@ -18459,6 +18459,7 @@
 - **Path**: [`src/monika/interfaces/cli/overlays/command_palette.py`](src/monika/interfaces/cli/overlays/command_palette.py)
 - **Classes**:
   - `class CommandPaletteModalScreen(ModalScreen[Optional[str]])`: Modal screen for searching and executing TUI commands.
+    - `on_mount() -> None`
     - `compose() -> ComposeResult`
     - `on_input_changed(event: Input.Changed) -> None`
     - `on_option_list_option_selected(event: OptionList.OptionSelected) -> None`
@@ -18644,6 +18645,7 @@
 - **Classes**:
   - `class TuiActionDispatcher`: Handles user keybindings, pause/kill circuit breakers, command bar, and palette.
     - `__init__(app: Any) -> None`
+    - `async close() -> None`
     - `safe_write_log(message: str, selector: str) -> None`
     - `async dispatch_steer(msg: str, mode: str) -> None`
     - `async action_pause(force_hotkey: bool) -> None`

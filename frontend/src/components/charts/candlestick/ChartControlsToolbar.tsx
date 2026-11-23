@@ -165,6 +165,7 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                 <button
                   key={tf}
                   type="button"
+                  aria-label={`Select ${tf} timeframe`}
                   onClick={() => onSelectTimeframe(tf)}
                   className="touch-target-expand"
                   style={{

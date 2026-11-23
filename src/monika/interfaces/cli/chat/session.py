@@ -123,7 +123,7 @@ class ChatReplSession:
         session_id: Optional[str] = None,
         offline: bool = False,
         model: str = "auto",
-        theme: str = "retro_vintage",
+        theme: str = "swiss_precision",
     ):
         self.api_url = api_url.rstrip("/")
         self.api_key = api_key or os.getenv("DASHBOARD_API_KEY", "")

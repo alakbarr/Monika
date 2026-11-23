@@ -105,14 +105,23 @@ export const GraphVisualizerPanel: React.FC = () => {
     });
   }, [graphData, layoutMode]);
 
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const loadGraphState = useCallback(async (cycleId?: string, symbol?: string, isBackground: boolean = false) => {
     try {
-      if (!isBackground) setLoading(true);
+      if (!isBackground && isMountedRef.current) setLoading(true);
       const [res, traceRes, tokensRes] = await Promise.all([
         api.graphState(cycleId, symbol || undefined),
         cycleId ? api.cycleTraceSummary(cycleId).catch(() => null) : Promise.resolve(null),
         api.tokenCycles(cycleId).catch(() => null),
       ]);
+      if (!isMountedRef.current) return;
       setGraphData(res);
       setCycleTrace(traceRes);
       setCycleTokens(tokensRes);
@@ -122,7 +131,7 @@ export const GraphVisualizerPanel: React.FC = () => {
     } catch (err) {
       console.error('Failed to load graph state:', err);
     } finally {
-      if (!isBackground) setLoading(false);
+      if (!isBackground && isMountedRef.current) setLoading(false);
     }
   }, [selectedCycle]);
 

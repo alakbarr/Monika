@@ -291,6 +291,7 @@ class TradingDashboard(App):
             if not task.done():
                 task.cancel()
         await self.ws_client.close()
+        await self.action_ctrl.close()
 
     # Delegated Controller Entrypoints
     def _is_input_focused(self) -> bool:
@@ -392,9 +393,15 @@ class TradingDashboard(App):
             self.ws_client.safe_write_log(f"[cyan]Restored {len(restored)} message(s) from queue.[/]")
             self._refresh_status_bar()
 
+    def _get_action_ctrl(self) -> TuiActionDispatcher:
+        ctrl = getattr(self, "action_ctrl", None)
+        if ctrl is None:
+            ctrl = TuiActionDispatcher(self)
+            self.action_ctrl = ctrl
+        return ctrl
+
     async def action_pause(self, force_hotkey: bool = False) -> None:
-        ctrl = getattr(self, "action_ctrl", None) or TuiActionDispatcher(self)
-        await ctrl.action_pause(force_hotkey=force_hotkey)
+        await self._get_action_ctrl().action_pause(force_hotkey=force_hotkey)
 
     async def action_toggle_pause(self) -> None:
         await self.action_pause()
@@ -403,16 +410,13 @@ class TradingDashboard(App):
         await self.action_pause(force_hotkey=True)
 
     def action_kill(self, force_hotkey: bool = False) -> None:
-        ctrl = getattr(self, "action_ctrl", None) or TuiActionDispatcher(self)
-        ctrl.action_kill(force_hotkey=force_hotkey)
+        self._get_action_ctrl().action_kill(force_hotkey=force_hotkey)
 
     async def _execute_kill(self) -> None:
-        ctrl = getattr(self, "action_ctrl", None) or TuiActionDispatcher(self)
-        await ctrl.execute_kill()
+        await self._get_action_ctrl().execute_kill()
 
     async def _send_inline_chat(self, prompt: str) -> None:
-        ctrl = getattr(self, "action_ctrl", None) or TuiActionDispatcher(self)
-        await ctrl.send_inline_chat(prompt)
+        await self._get_action_ctrl().send_inline_chat(prompt)
 
     def action_emergency_kill(self) -> None:
         self.action_kill()

@@ -200,7 +200,7 @@ export const SystemPanel: React.FC = () => {
         </div>
       </Card>
 
-      {geminiQuota && (
+      {geminiQuota && (geminiQuota.flash || geminiQuota.flash_lite) && (
         <Card
           header={
             <div
@@ -221,8 +221,10 @@ export const SystemPanel: React.FC = () => {
             {[
               { label: 'Flash', data: geminiQuota.flash },
               { label: 'Flash Lite', data: geminiQuota.flash_lite },
-            ].map(({ label, data }) => {
-              const pctUsed = data.pct_used ?? 0;
+            ]
+              .filter((item): item is { label: string; data: NonNullable<typeof item.data> } => Boolean(item.data))
+              .map(({ label, data }) => {
+                const pctUsed = data.pct_used ?? 0;
               return (
                 <div key={label}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', alignItems: 'baseline' }}>

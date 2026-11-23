@@ -21,9 +21,10 @@ export const SessionBrowserPanel: React.FC = () => {
     setError(null);
     try {
       const data = await api.sessions(filterSource === 'all' ? undefined : filterSource, 100);
-      setSessions(data || []);
-      if (data && data.length > 0) {
-        setSelectedSessionId((prev) => prev || data[0].session_id);
+      const sessionList = Array.isArray(data) ? data : [];
+      setSessions(sessionList);
+      if (sessionList.length > 0) {
+        setSelectedSessionId((prev) => prev || sessionList[0].session_id);
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -49,7 +50,7 @@ export const SessionBrowserPanel: React.FC = () => {
       try {
         const msgs = await api.sessionMessages(selectedSessionId, 200);
         if (isMounted) {
-          setMessages(msgs || []);
+          setMessages(Array.isArray(msgs) ? msgs : []);
         }
       } catch (err: unknown) {
         if (isMounted) {
@@ -113,7 +114,7 @@ export const SessionBrowserPanel: React.FC = () => {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              height: '28px',
+              minHeight: '30px',
               boxSizing: 'border-box',
               background: 'var(--color-surface)',
               borderRadius: 'var(--radius-sm)',
@@ -125,13 +126,14 @@ export const SessionBrowserPanel: React.FC = () => {
             {(['all', 'dashboard', 'telegram'] as const).map((src) => (
               <button
                 key={src}
+                type="button"
                 onClick={() => setFilterSource(src)}
                 style={{
-                  height: '100%',
+                  minHeight: '24px',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  padding: '0 10px',
+                  padding: '2px 10px',
                   borderRadius: '1px',
                   border: 'none',
                   cursor: 'pointer',
@@ -140,7 +142,7 @@ export const SessionBrowserPanel: React.FC = () => {
                   textTransform: 'uppercase',
                   letterSpacing: '0.04em',
                   background: filterSource === src ? 'var(--color-brass)' : 'transparent',
-                  color: filterSource === src ? 'var(--color-paper-dark)' : 'var(--color-ink-muted)',
+                  color: filterSource === src ? 'var(--color-on-inverted)' : 'var(--color-ink-muted)',
                   fontFamily: 'var(--font-precision)',
                 }}
               >

@@ -66,7 +66,7 @@ export const WatchlistVixRow: React.FC<WatchlistVixRowProps> = ({
                     style={{
                       borderBottom: '1px solid var(--color-rule)',
                       cursor: 'pointer',
-                      background: isSelected ? 'rgba(232, 185, 74, 0.12)' : undefined,
+                      background: isSelected ? 'var(--color-surface-well)' : undefined,
                     }}
                     title="Click to view Technical Indicators & SMC Structure"
                   >
@@ -81,18 +81,18 @@ export const WatchlistVixRow: React.FC<WatchlistVixRowProps> = ({
                       {row.bid != null && Number.isFinite(row.bid) ? (
                         row.bid.toLocaleString(undefined, { minimumFractionDigits: row.symbol === 'XAUUSD' ? 2 : row.symbol === 'BTCUSD' ? 1 : 5 })
                       ) : (
-                        <span style={{ color: 'var(--text-muted, var(--color-ink-muted))' }}>UNVERIFIED</span>
+                        <span style={{ color: 'var(--color-ink-soft)' }}>UNVERIFIED</span>
                       )}
                     </td>
                     <td className="tabular-nums" style={{ textAlign: 'right', padding: '8px 10px', fontWeight: 700, color: 'var(--color-ink)' }}>
                       {row.ask != null && Number.isFinite(row.ask) ? (
                         row.ask.toLocaleString(undefined, { minimumFractionDigits: row.symbol === 'XAUUSD' ? 2 : row.symbol === 'BTCUSD' ? 1 : 5 })
                       ) : (
-                        <span style={{ color: 'var(--text-muted, var(--color-ink-muted))' }}>UNVERIFIED</span>
+                        <span style={{ color: 'var(--color-ink-soft)' }}>UNVERIFIED</span>
                       )}
                     </td>
                     <td className="tabular-nums" style={{ textAlign: 'right', padding: '8px 10px', color: 'var(--color-ink-soft)' }}>
-                      {row.spread != null && Number.isFinite(row.spread) ? `${row.spread} p` : <span style={{ color: 'var(--text-muted, var(--color-ink-muted))' }}>—</span>}
+                      {row.spread != null && Number.isFinite(row.spread) ? `${row.spread} p` : <span style={{ color: 'var(--color-ink-soft)' }}>—</span>}
                     </td>
                     <td
                       className="tabular-nums"
@@ -105,7 +105,7 @@ export const WatchlistVixRow: React.FC<WatchlistVixRowProps> = ({
                             ? row.chgPct >= 0
                               ? 'var(--color-ledger-green)'
                               : 'var(--color-ledger-red)'
-                            : 'var(--text-muted, var(--color-ink-muted))',
+                            : 'var(--color-ink-soft)',
                       }}
                     >
                       {row.chgPct != null && Number.isFinite(row.chgPct) ? `${row.chgPct >= 0 ? '+' : ''}${row.chgPct.toFixed(2)}%` : '—'}

@@ -79,7 +79,7 @@ class LiveTickerBanner(Static):
         for sym, price in quotes.items():
             prev = self._prev_quotes.get(sym)
             if prev is None or price == prev:
-                trend = f"[dim {t.muted}]{flat_glyph}[/]"
+                trend = f"[{t.muted}]{flat_glyph}[/]"
             elif price > prev:
                 trend = f"[bold {t.profit}]{up_glyph}[/]"
             else:
@@ -92,7 +92,7 @@ class LiveTickerBanner(Static):
         sep = " │ " if compact else "  │  "
 
         if not quote_strs:
-            quotes_part = f"[dim {t.muted}]MARKET FEED: AWAITING ACTIVE TICK DATA...[/]"
+            quotes_part = f"[{t.muted}]MARKET FEED: AWAITING ACTIVE TICK DATA...[/]"
         else:
             quotes_part = sep.join(quote_strs)
 
@@ -120,7 +120,7 @@ class LiveTickerBanner(Static):
             else (
                 f"[bold {t.warn}]{glyph('mode_paper')} \\[PAPER·AUTO][/]"
                 if auto_execute
-                else f"[dim {t.muted}]{glyph('mode_paper')} \\[MANUAL][/]"
+                else f"[{t.muted}]{glyph('mode_paper')} \\[MANUAL][/]"
             )
         )
 
@@ -180,7 +180,7 @@ class StatusBar(Static):
 
         # Budget Tier
         tier_color = t.profit if "T1" in budget_tier else (t.warn if "T2" in budget_tier else t.loss)
-        budget_str = f"  │  [dim {t.muted}]Budget:[/] [{tier_color}]{rich_escape_brackets(budget_tier)}[/]"
+        budget_str = f"  │  [{t.muted}]Budget:[/] [{tier_color}]{rich_escape_brackets(budget_tier)}[/]"
 
         # Busy input indicator
         busy_str = f"  │  [{t.accent}]{rich_escape_brackets(busy_status)}[/]" if busy_status else ""
@@ -189,20 +189,20 @@ class StatusBar(Static):
         # Width-budget aware formatting: compact when terminal is constrained (< 90 cols)
         if terminal_width < 90:
             content = (
-                f"[dim {t.muted}]Tok:[/] [{t.text}]{tok_str}[/] │ "
-                f"[dim {t.muted}]Hit:[/] {cache_str} │ "
-                f"[dim {t.muted}]Cost:[/] [{t.accent}]${cost_usd:.3f}[/] │ "
-                f"[dim {t.muted}]Feed:[/] {safe_ws}{busy_str}"
+                f"[{t.muted}]Tok:[/] [{t.text}]{tok_str}[/] │ "
+                f"[{t.muted}]Hit:[/] {cache_str} │ "
+                f"[{t.muted}]Cost:[/] [{t.accent}]${cost_usd:.3f}[/] │ "
+                f"[{t.muted}]Feed:[/] {safe_ws}{busy_str}"
             )
         else:
             content = (
-                f"[dim {t.muted}]Tokens:[/] [{t.text}]{tok_str}[/]  │  "
-                f"[dim {t.muted}]Cache:[/] {cache_str}  │  "
-                f"[dim {t.muted}]Context:[/] {ctx_str}  │  "
-                f"[dim {t.muted}]Cost:[/] [{t.accent}]${cost_usd:.4f}[/]  │  "
-                f"[dim {t.muted}]Uptime:[/] [{t.text}]{uptime_str}[/]"
+                f"[{t.muted}]Tokens:[/] [{t.text}]{tok_str}[/]  │  "
+                f"[{t.muted}]Cache:[/] {cache_str}  │  "
+                f"[{t.muted}]Context:[/] {ctx_str}  │  "
+                f"[{t.muted}]Cost:[/] [{t.accent}]${cost_usd:.4f}[/]  │  "
+                f"[{t.muted}]Uptime:[/] [{t.text}]{uptime_str}[/]"
                 f"{budget_str}  │  "
-                f"[dim {t.muted}]Feed:[/] {safe_ws}{busy_str}"
+                f"[{t.muted}]Feed:[/] {safe_ws}{busy_str}"
             )
         self.update(content)
 

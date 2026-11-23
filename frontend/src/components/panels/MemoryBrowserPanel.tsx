@@ -43,10 +43,11 @@ export const MemoryBrowserPanel: React.FC = () => {
         setSearchResults(null);
         if (viewMode === 'playbooks') {
           const pData = await api.memoryPlaybooks(50);
-          setPlaybooks(selectedSymbol === 'ALL' ? pData : pData.filter((p) => p.symbol === selectedSymbol));
+          const pList = Array.isArray(pData) ? pData : [];
+          setPlaybooks(selectedSymbol === 'ALL' ? pList : pList.filter((p) => p.symbol === selectedSymbol));
         } else if (viewMode === 'lessons') {
           const lData = await api.memoryLessons({ symbol: selectedSymbol === 'ALL' ? undefined : selectedSymbol, limit: 50 });
-          setLessons(lData);
+          setLessons(Array.isArray(lData) ? lData : []);
         } else {
           const rData = await api.memoryReflections({
             symbol: selectedSymbol === 'ALL' ? undefined : selectedSymbol,
@@ -54,7 +55,7 @@ export const MemoryBrowserPanel: React.FC = () => {
             whatif_only: viewMode === 'whatif' ? true : undefined,
             limit: 50,
           });
-          setReflections(rData);
+          setReflections(Array.isArray(rData) ? rData : []);
         }
       }
     } catch (err) {
@@ -162,8 +163,8 @@ export const MemoryBrowserPanel: React.FC = () => {
                 placeholder="Search reflections & lessons..."
                 style={{ height: '28px', width: '210px', padding: '0 8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', borderRadius: 'var(--radius-sm)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', outline: 'none' }}
               />
-              <TypewriterButton size="sm" type="submit"><Search size={12} /></TypewriterButton>
-              {searchQuery && <TypewriterButton size="sm" onClick={clearSearch}>✕</TypewriterButton>}
+              <TypewriterButton size="sm" type="submit" aria-label="Search memory reflections"><Search size={12} /></TypewriterButton>
+              {searchQuery && <TypewriterButton size="sm" aria-label="Clear search" onClick={clearSearch}>✕</TypewriterButton>}
             </form>
           </div>
         </div>

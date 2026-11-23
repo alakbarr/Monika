@@ -7,10 +7,21 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, getStoredToken } from '../lib/api';
 import type { ChatMessage, ChatToolEvent, ChatProposedAction } from '../types/ui';
 
-const newMessageId = (): string =>
-  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+let fallbackMessageSeq = 0;
+
+const newMessageId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `msg-${Date.now()}-${hex}`;
+  }
+  fallbackMessageSeq += 1;
+  return `msg-${Date.now()}-${fallbackMessageSeq}`;
+};
 
 const DEFAULT_WELCOME: ChatMessage = {
   id: 'welcome',

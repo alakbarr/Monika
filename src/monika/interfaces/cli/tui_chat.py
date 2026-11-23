@@ -337,7 +337,7 @@ async def run_cli_chat(
     session_id: Optional[str] = None,
     offline: bool = False,
     model: str = "auto",
-    theme: str = "retro_vintage",
+    theme: str = "swiss_precision",
 ) -> None:
     """Interactive standalone REPL chat with AI Trading Agent."""
     from monika.interfaces.cli.chat import run_cli_chat as _run_chat

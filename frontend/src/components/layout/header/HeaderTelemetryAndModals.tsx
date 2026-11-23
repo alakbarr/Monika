@@ -49,7 +49,17 @@ export const HeaderTelemetryStrip: React.FC<HeaderTelemetryStripProps> = ({
       >
         {health?.db_connected ? '●' : '○'}
       </span>
-      <span>PGSQL</span>
+      <span>
+        {(() => {
+          const rec = health as unknown as Record<string, unknown> | null;
+          const rawEngine = String(rec?.db_engine ?? rec?.database_engine ?? rec?.db_type ?? '');
+          const engine = rawEngine.trim().toLowerCase();
+          if (engine.includes('sqlite')) return 'SQLITE';
+          if (engine.includes('postgres')) return 'PGSQL';
+          if (engine) return engine.toUpperCase();
+          return health?.db_connected ? 'DB' : 'PGSQL';
+        })()}
+      </span>
     </span>
 
     <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>

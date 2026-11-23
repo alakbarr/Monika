@@ -54,12 +54,13 @@ class DesksSubcommand(Subcommand):
                 title="Institutional Specialized Swarm Trading Desks",
                 show_header=True,
                 box=get_ledger_box(),
+                expand=is_compact,
             )
 
             if is_compact:
-                table.add_column("Desk", style="cyan", no_wrap=True)
-                table.add_column("Lead Role", style="bold", no_wrap=True)
-                table.add_column("Protocol", style="yellow", no_wrap=True)
+                table.add_column("Desk", style="cyan", ratio=2, overflow="ellipsis", no_wrap=True)
+                table.add_column("Lead Role", style="bold", ratio=3, overflow="ellipsis", no_wrap=True)
+                table.add_column("Protocol", style="yellow", ratio=2, overflow="ellipsis", no_wrap=True)
             else:
                 table.add_column("Desk ID", style="cyan", no_wrap=True)
                 table.add_column("Desk Name", style="bold")

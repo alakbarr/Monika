@@ -859,7 +859,31 @@ input::placeholder {
   font-family: var(--font-mono);
 }
 
-/* Minimum 24px interactive buttons for header, breadcrumb & status bar */
+/* Minimum 24px interactive buttons & controls across desktop/dashboard (UX Iter-04 S3-3) */
+button,
+[role="button"],
+[role="tab"],
+select,
+input:not([type="hidden"]) {
+  min-height: 24px;
+}
+
+button,
+[role="button"],
+[role="tab"],
+input[type="checkbox"],
+input[type="radio"] {
+  min-width: 24px;
+}
+
+a#tv-attr-logo {
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
 .header-btn,
 .floating-dock-bar button,
 .chapter-subtab-bar button {

@@ -158,7 +158,7 @@ export const OverviewDeskView: React.FC<OverviewDeskViewProps> = ({
                   <span
                     style={{
                       padding: '2px 7px',
-                      fontSize: '10px',
+                      fontSize: '11px',
                       fontFamily: 'var(--font-mono)',
                       fontWeight: 600,
                       background:
@@ -188,17 +188,17 @@ export const OverviewDeskView: React.FC<OverviewDeskViewProps> = ({
                   </span>
                 )}
                 {brief.structured.yield_curve_regime && (
-                  <span style={{ padding: '2px 7px', fontSize: '10px', fontFamily: 'var(--font-mono)', fontWeight: 600, background: 'var(--color-surface-well)', border: '1px solid var(--color-rule)', borderRadius: '2px', color: 'var(--color-ink)', letterSpacing: '0.04em' }}>
+                  <span style={{ padding: '2px 7px', fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: 600, background: 'var(--color-surface-well)', border: '1px solid var(--color-rule)', borderRadius: '2px', color: 'var(--color-ink)', letterSpacing: '0.04em' }}>
                     CURVE: {brief.structured.yield_curve_regime.toUpperCase().replace(/_/g, ' ')}
                   </span>
                 )}
                 {brief.structured.systemic_liquidity_trend && (
-                  <span style={{ padding: '2px 7px', fontSize: '10px', fontFamily: 'var(--font-mono)', fontWeight: 600, background: 'var(--color-surface-well)', border: '1px solid var(--color-rule)', borderRadius: '2px', color: 'var(--color-ink)', letterSpacing: '0.04em' }}>
+                  <span style={{ padding: '2px 7px', fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: 600, background: 'var(--color-surface-well)', border: '1px solid var(--color-rule)', borderRadius: '2px', color: 'var(--color-ink)', letterSpacing: '0.04em' }}>
                     LIQUIDITY: {brief.structured.systemic_liquidity_trend.toUpperCase()}
                   </span>
                 )}
                 {brief.structured.key_data_points_used?.vix_close != null && (
-                  <span style={{ padding: '2px 7px', fontSize: '10px', fontFamily: 'var(--font-mono)', fontWeight: 600, background: 'var(--color-surface-well)', border: '1px solid var(--color-rule)', borderRadius: '2px', color: 'var(--color-ink-muted)', letterSpacing: '0.04em' }}>
+                  <span style={{ padding: '2px 7px', fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: 600, background: 'var(--color-surface-well)', border: '1px solid var(--color-rule)', borderRadius: '2px', color: 'var(--color-ink-muted)', letterSpacing: '0.04em' }}>
                     VIX REF: {String(brief.structured.key_data_points_used.vix_close)}
                   </span>
                 )}
@@ -225,7 +225,7 @@ export const OverviewDeskView: React.FC<OverviewDeskViewProps> = ({
                   </h4>
                 ),
                 h4: ({ children }) => (
-                  <h5 style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-ink-secondary)', margin: '10px 0 4px 0' }}>
+                  <h5 style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-ink-secondary)', margin: '10px 0 4px 0' }}>
                     {children}
                   </h5>
                 ),

@@ -19,6 +19,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Label, OptionList
 from textual.widgets.option_list import Option
 
+from monika.interfaces.cli.theme import get_theme
+
 
 class CommandPaletteModalScreen(ModalScreen[Optional[str]]):
     """Modal screen for searching and executing TUI commands."""
@@ -34,8 +36,6 @@ class CommandPaletteModalScreen(ModalScreen[Optional[str]]):
         width: 70;
         height: auto;
         max-height: 20;
-        background: #141820;
-        border: heavy #2d3748;
         padding: 1 2;
     }
 
@@ -48,6 +48,12 @@ class CommandPaletteModalScreen(ModalScreen[Optional[str]]):
         max-height: 12;
     }
     """
+
+    def on_mount(self) -> None:
+        theme = getattr(self.app, "theme_pack", None) or get_theme()
+        dialog = self.query_one("#palette_dialog", Container)
+        dialog.styles.background = theme.surface_raised
+        dialog.styles.border = ("heavy", theme.border)
 
     BINDINGS = [
         Binding("escape", "dismiss_modal", "Close", show=True),

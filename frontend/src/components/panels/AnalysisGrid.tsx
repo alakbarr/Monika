@@ -45,7 +45,8 @@ export const AnalysisGrid: React.FC = () => {
               type="button"
               onClick={() => setViewMode('unique')}
               style={{
-                padding: '3px 10px',
+                padding: '4px 10px',
+                minHeight: '24px',
                 fontSize: 'var(--text-xs)',
                 fontFamily: 'var(--font-precision)',
                 fontWeight: viewMode === 'unique' ? 700 : 500,
@@ -62,7 +63,8 @@ export const AnalysisGrid: React.FC = () => {
               type="button"
               onClick={() => setViewMode('all')}
               style={{
-                padding: '3px 10px',
+                padding: '4px 10px',
+                minHeight: '24px',
                 fontSize: 'var(--text-xs)',
                 fontFamily: 'var(--font-precision)',
                 fontWeight: viewMode === 'all' ? 700 : 500,

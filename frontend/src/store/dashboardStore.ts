@@ -166,8 +166,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       } else {
         set({
           overview: overview.status === 'fulfilled' ? overview.value : get().overview,
-          positions: positions.status === 'fulfilled' ? positions.value : get().positions,
-          activity: activity.status === 'fulfilled' ? activity.value : get().activity,
+          positions: positions.status === 'fulfilled' && Array.isArray(positions.value) ? positions.value : get().positions,
+          activity: activity.status === 'fulfilled' && Array.isArray(activity.value) ? activity.value : get().activity,
           health: health.status === 'fulfilled' ? health.value : get().health,
           lastRefresh: new Date(),
           error: null,
@@ -196,7 +196,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
 
       set((state) => ({
         overview: overview.status === 'fulfilled' ? overview.value : state.overview,
-        positions: positions.status === 'fulfilled' ? positions.value : state.positions,
+        positions: positions.status === 'fulfilled' && Array.isArray(positions.value) ? positions.value : state.positions,
         riskState: riskState.status === 'fulfilled' ? riskState.value : state.riskState,
         health: health.status === 'fulfilled' ? health.value : state.health,
         loading: false,
@@ -232,15 +232,15 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
             analysisQuality,
           ]) => {
             set((state) => ({
-              activity: activity.status === 'fulfilled' ? activity.value : state.activity,
-              analyses: analyses.status === 'fulfilled' ? analyses.value : state.analyses,
+              activity: activity.status === 'fulfilled' && Array.isArray(activity.value) ? activity.value : state.activity,
+              analyses: analyses.status === 'fulfilled' && Array.isArray(analyses.value) ? analyses.value : state.analyses,
               paperStats: paperStats.status === 'fulfilled' ? paperStats.value : state.paperStats,
               factorAnalysis: factorAnalysis.status === 'fulfilled' ? factorAnalysis.value : state.factorAnalysis,
               edgeMetrics: edgeMetrics.status === 'fulfilled' ? edgeMetrics.value : state.edgeMetrics,
-              vixHistory: vixHistory.status === 'fulfilled' ? vixHistory.value : state.vixHistory,
+              vixHistory: vixHistory.status === 'fulfilled' && Array.isArray(vixHistory.value) ? vixHistory.value : state.vixHistory,
               brief: briefRes.status === 'fulfilled' ? briefRes.value.brief : state.brief,
               geminiQuota: geminiQuota.status === 'fulfilled' ? geminiQuota.value : state.geminiQuota,
-              decisionDist: decisionDist.status === 'fulfilled' ? decisionDist.value : state.decisionDist,
+              decisionDist: decisionDist.status === 'fulfilled' && Array.isArray(decisionDist.value) ? decisionDist.value : state.decisionDist,
               analysisQuality: analysisQuality.status === 'fulfilled' ? analysisQuality.value : state.analysisQuality,
             }));
           },

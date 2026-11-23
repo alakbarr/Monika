@@ -46,13 +46,18 @@ TabbedContent {{
 
 Tabs {{
     background: {t.surface};
-    color: {t.muted};
+    color: {t.text};
     border-bottom: solid {t.border};
 }}
 
 Tab {{
     padding: 0 2;
     color: {t.muted};
+}}
+
+Tab:hover {{
+    color: {t.text};
+    background: {t.surface_raised};
 }}
 
 Tabs > Tab.-active,
@@ -293,7 +298,20 @@ Toast.-error {{
 
 Footer {{
     background: {t.surface_raised};
-    color: {t.muted};
+    color: {t.text};
+    border-top: solid {t.border};
+}}
+
+Footer > .footer--key,
+FooterKey > .footer-key--key {{
+    background: {t.surface_overlay};
+    color: {t.primary};
+    text-style: bold;
+}}
+
+Footer > .footer--description,
+FooterKey > .footer-key--description {{
+    color: {t.text};
 }}
 
 KillConfirmModalScreen, ApprovalModalScreen, PluginInstallModalScreen {{

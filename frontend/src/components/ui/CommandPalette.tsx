@@ -134,7 +134,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     if (isOpen) {
       setQuery('');
       setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
+      const frameId = requestAnimationFrame(() => inputRef.current?.focus());
+      return () => cancelAnimationFrame(frameId);
     }
   }, [isOpen]);
 

@@ -4,13 +4,9 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { api } from '../../lib/api';
 import { useDashboardStore } from '../../store/dashboardStore';
-import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME } from '../../theme/tokens';
+import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME_ADJUSTED } from '../../theme/tokens';
 
-const LIGHT_TERMINAL_THEME_ADJUSTED = {
-  ...LIGHT_TERMINAL_THEME,
-  yellow: '#92400E',
-  brightYellow: '#B45309',
-};
+const TERMINAL_SCROLLBACK_LINES = 500;
 
 interface TerminalPanelProps {
   className?: string;
@@ -32,6 +28,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
     const initialIsLight = useDashboardStore.getState().theme === 'light';
     const term = new Terminal({
       cursorBlink: true,
+      scrollback: TERMINAL_SCROLLBACK_LINES,
       fontFamily: 'var(--font-precision), Consolas, "Fira Code", monospace',
       fontSize: 13,
       lineHeight: 1.2,
@@ -144,6 +141,9 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
         wsRef.current.close();
       }
+      wsRef.current = null;
+      fitAddonRef.current = null;
+      termRef.current = null;
       term.dispose();
     };
   }, []);
@@ -194,9 +194,9 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
             style={{
               padding: '2px 8px',
               borderRadius: '2px',
-              background: 'var(--color-loss-bg, rgba(220, 38, 38, 0.15))',
-              color: 'var(--color-loss, #DC2626)',
-              border: '1px solid var(--color-loss, #DC2626)',
+              background: 'var(--color-loss-bg)',
+              color: 'var(--color-loss)',
+              border: '1px solid var(--color-loss)',
               fontSize: '11px',
               fontWeight: 700,
               letterSpacing: '0.04em',

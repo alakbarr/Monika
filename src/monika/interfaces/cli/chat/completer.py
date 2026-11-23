@@ -29,7 +29,16 @@ SLASH_COMMANDS: List[Tuple[str, str, List[str]]] = [
     (
         "/theme",
         "Switch color palette theme",
-        ["obsidian", "swiss_precision_v5", "alabaster", "high_contrast", "no_color", "light", "retro_vintage"],
+        [
+            "swiss_precision",
+            "obsidian",
+            "swiss_precision_v5",
+            "alabaster",
+            "high_contrast",
+            "no_color",
+            "light",
+            "retro_vintage",
+        ],
     ),
     ("/mode", "Inspect or switch trading execution mode", ["paper", "live"]),
     ("/close", "Close specific position ticket, all positions, or symbol", ["all"]),

@@ -99,7 +99,8 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
                 type="button"
                 onClick={() => setSelectedCategory(cat)}
                 style={{
-                  padding: '3px 10px',
+                  padding: '4px 10px',
+                  minHeight: '24px',
                   borderRadius: '12px',
                   fontSize: 'var(--text-xs)',
                   fontWeight: selectedCategory === cat ? 'bold' : 'normal',
@@ -133,7 +134,7 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
               <strong style={{ fontSize: 'var(--text-body-md)', color: 'var(--color-ink)' }}>SELECT CANDIDATE MODELS</strong>
               <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>({selectedModels.length} models selected)</span>
             </div>
-            <button type="button" onClick={onResetModels} style={{ background: 'none', border: 'none', color: 'var(--color-coral)', fontSize: 'var(--text-xs)', cursor: 'pointer' }}>
+            <button type="button" onClick={onResetModels} style={{ background: 'none', border: 'none', color: 'var(--color-coral)', fontSize: 'var(--text-xs)', cursor: 'pointer', padding: '4px 8px', minHeight: '24px' }}>
               Reset Selection
             </button>
           </div>
@@ -157,7 +158,7 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
                       style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', background: 'none', border: 'none', padding: '2px 0', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}
                     >
                       <span>{family.toUpperCase()} ({selectedCount}/{models.length})</span>
-                      <span style={{ fontSize: '10px' }}>{isExpanded ? '▲' : '▼'}</span>
+                      <span style={{ fontSize: '11px' }}>{isExpanded ? '▲' : '▼'}</span>
                     </button>
                     {isExpanded && (
                       <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginTop: '4px' }}>
@@ -241,7 +242,7 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '12px', borderTop: '1px solid var(--color-rule-soft)', flexWrap: 'wrap', gap: '12px' }}>
           <div style={{ display: 'flex', gap: '18px', alignItems: 'center' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: 'var(--text-body-sm)' }}>
-              <input type="checkbox" checked={useFixtures} onChange={(e) => setUseFixtures(e.target.checked)} />
+              <input type="checkbox" checked={useFixtures} onChange={(e) => setUseFixtures(e.target.checked)} style={{ minWidth: '24px', minHeight: '24px', margin: 0, cursor: 'pointer' }} />
               <span>Use Realistic Benchmark Fixture (250 News Items + Full Multi-Asset Context)</span>
             </label>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

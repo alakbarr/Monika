@@ -172,12 +172,25 @@ def show_auth_status() -> int:
     logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
     console.print(f"\n[bold {BRASS}]=== MONIKA SUBSCRIPTION & OAUTH PROVIDERS STATUS ===[/]\n")
 
-    table = Table(show_header=True, header_style=f"bold {CYAN}", box=get_ledger_box())
-    table.add_column("Provider", min_width=12, no_wrap=True)
-    table.add_column("Type / Protocol", min_width=18, ratio=2)
-    table.add_column("Auth Status", min_width=16, no_wrap=True)
-    table.add_column("Session / Expiry", min_width=16, ratio=1)
-    table.add_column("Details", min_width=20, ratio=2)
+    is_compact = (getattr(console, "width", 120) or 120) < 100
+    table = Table(
+        show_header=True,
+        header_style=f"bold {CYAN}",
+        box=get_ledger_box(),
+        expand=is_compact,
+    )
+    if is_compact:
+        table.add_column("Provider", min_width=8, max_width=13, no_wrap=True)
+        table.add_column("Protocol", min_width=10, ratio=2, overflow="fold")
+        table.add_column("Auth Status", min_width=11, ratio=2, overflow="fold")
+        table.add_column("Session", min_width=9, ratio=1, overflow="fold")
+        table.add_column("Details", min_width=14, ratio=2, overflow="fold")
+    else:
+        table.add_column("Provider", min_width=12, no_wrap=True)
+        table.add_column("Type / Protocol", min_width=18, ratio=2)
+        table.add_column("Auth Status", min_width=16, no_wrap=True)
+        table.add_column("Session / Expiry", min_width=16, ratio=1)
+        table.add_column("Details", min_width=20, ratio=2)
 
     # 1. Z.AI / GLM
     zai_key = vault.get_secret("ZAI_API_KEY") or vault.get_secret("GLM_API_KEY")

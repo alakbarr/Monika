@@ -24,7 +24,7 @@ async def run_cli_chat(
     session_id: Optional[str] = None,
     offline: bool = False,
     model: str = "auto",
-    theme: str = "retro_vintage",
+    theme: str = "swiss_precision",
 ) -> None:
     """
     Launch interactive standalone CLI Chat trading desk session.
@@ -35,7 +35,7 @@ async def run_cli_chat(
         session_id: Unique chat session identifier.
         offline: If True, bypass WebSocket connection and run local ChatAgent.
         model: Initial LLM model routing tier or name.
-        theme: UI theme palette ('retro_vintage', 'matrix_terminal', etc.).
+        theme: UI theme palette ('swiss_precision', 'alabaster', etc.).
     """
     session = ChatReplSession(
         api_url=api_url,

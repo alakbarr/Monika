@@ -154,9 +154,9 @@ export const PluginManagerPanel: React.FC = () => {
       </div>
 
       {statusBanner && (
-        <div style={{ padding: '10px 14px', borderRadius: '4px', background: statusBanner.type === 'ok' ? 'var(--color-profit-bg, #065f4622)' : 'var(--color-loss-bg, #991b1b22)', color: statusBanner.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)', border: `1px solid ${statusBanner.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', fontFamily: 'var(--font-precision)' }}>
+        <div style={{ padding: '10px 14px', borderRadius: '4px', background: statusBanner.type === 'ok' ? 'var(--color-profit-bg)' : 'var(--color-loss-bg)', color: statusBanner.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)', border: `1px solid ${statusBanner.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', fontFamily: 'var(--font-precision)' }}>
           <span>{statusBanner.message}</span>
-          <button type="button" onClick={() => setStatusBanner(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700 }}>✕</button>
+          <button type="button" aria-label="Dismiss status message" onClick={() => setStatusBanner(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700, minWidth: '24px', minHeight: '24px' }}>✕</button>
         </div>
       )}
 

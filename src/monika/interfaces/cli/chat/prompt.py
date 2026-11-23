@@ -57,7 +57,7 @@ class ChatPromptManager:
 
     def __init__(
         self,
-        theme_name: str = "retro_vintage",
+        theme_name: str = "swiss_precision",
         history_path: Optional[str] = None,
         interrupt_callback: Optional[Callable[[], None]] = None,
     ):

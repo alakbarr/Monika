@@ -316,7 +316,9 @@ async def test_tui_action_pause_and_resume_headers():
         patch("monika.infrastructure.database.db.get_session"),
     ):
         session = MagicMock()
-        mock_session_cls.return_value.__aenter__.return_value = session
+        session.closed = False
+        session.close = AsyncMock()
+        mock_session_cls.return_value = session
         post_resp = MagicMock()
         post_resp.status = 200
         post_resp.json = AsyncMock(return_value={"status": "ok"})
@@ -327,10 +329,14 @@ async def test_tui_action_pause_and_resume_headers():
 
         # Test pause action
         await app.action_pause()
-        session_init = mock_session_cls.call_args
-        assert session_init[1]["headers"]["X-API-Key"] == "my_tui_secret"
-        assert session.post.call_args[0][0] == "http://remote-server:9000/api/v1/actions/pause"
+        assert mock_session_cls.call_count == 1
+        pause_call = session.post.call_args
+        assert pause_call[0][0] == "http://remote-server:9000/api/v1/actions/pause"
+        assert pause_call[1]["headers"]["X-API-Key"] == "my_tui_secret"
 
-        # Test kill action
+        # Test kill action (reuses persistent ClientSession)
         await app._execute_kill()
-        assert session.post.call_args[0][0] == "http://remote-server:9000/api/v1/kill"
+        assert mock_session_cls.call_count == 1
+        kill_call = session.post.call_args
+        assert kill_call[0][0] == "http://remote-server:9000/api/v1/kill"
+        assert kill_call[1]["headers"]["X-API-Key"] == "my_tui_secret"

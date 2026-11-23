@@ -135,13 +135,15 @@ export const TokenAuditPanel: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', height: '28px', boxSizing: 'border-box', background: 'var(--color-surface)', padding: '2px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-rule)' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', minHeight: '30px', boxSizing: 'border-box', background: 'var(--color-surface)', padding: '2px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-rule)' }}>
             {[{ label: '6H', val: 6 }, { label: '24H', val: 24 }, { label: '7D', val: 168 }, { label: '30D', val: 720 }].map((t) => (
               <button
                 key={t.val}
+                type="button"
+                aria-label={`Filter token ledger to last ${t.label}`}
                 onClick={() => setHours(t.val)}
                 className="typewriter-btn"
-                style={{ height: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 10px', background: hours === t.val ? 'var(--color-brass)' : 'transparent', color: hours === t.val ? 'var(--color-paper-dark)' : 'var(--color-ink)', border: 'none', borderRadius: '1px', fontSize: '11px', fontWeight: hours === t.val ? 700 : 500, cursor: 'pointer', fontFamily: 'var(--font-precision)' }}
+                style={{ minWidth: '28px', minHeight: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '2px 10px', background: hours === t.val ? 'var(--color-brass)' : 'transparent', color: hours === t.val ? 'var(--color-on-inverted)' : 'var(--color-ink)', border: 'none', borderRadius: '1px', fontSize: '11px', fontWeight: hours === t.val ? 700 : 500, cursor: 'pointer', fontFamily: 'var(--font-precision)' }}
               >
                 {t.label}
               </button>

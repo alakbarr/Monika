@@ -105,6 +105,7 @@ class HelpModalScreen(ModalScreen[None]):
                         " • [bold white]7[/]  Chat           [dim]Autonomous AI Desk Console[/]\n"
                         " • [bold white]8[/]  Market         [dim]Macro calendar, sentiment & yield curve[/]\n"
                         " • [bold white]9[/]  Benchmark      [dim]LLM lab & model leaderboard[/]\n"
+                        " • [bold white]F2–F7[/] Quick Tabs   [dim]F2 Desk · F3 Intel · F4 Perf · F5 Chat · F6 Plugins · F7 Market[/]\n"
                         " • [bold white]Tab[/] / [bold white]Shift+Tab[/] Cycle active workspace tab",
                         classes="help_entry",
                     )
@@ -120,6 +121,7 @@ class HelpModalScreen(ModalScreen[None]):
                     yield Label("[bold green]INTERACTIVE ACTIONS[/]", classes="section_heading")
                     yield Static(
                         " • [bold white]F1[/] / [bold white]?[/]          Show this help & shortcuts reference\n"
+                        " • [bold white]Ctrl+P[/]          Open Command Palette modal\n"
                         " • [bold white]c[/]               Full-screen interactive desk chat console\n"
                         " • [bold white]t[/]               Toggle ON/OFF selected plugin (Plugins tab)\n"
                         " • [bold white]i[/]               Install new plugin via pip (Plugins tab)\n"

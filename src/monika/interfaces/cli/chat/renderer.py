@@ -160,7 +160,7 @@ class ThinkingScrubber:
 class ChatRenderer:
     """Institutional-grade CLI Chat formatter with rich styling and design tokens."""
 
-    def __init__(self, theme_name: str = "retro_vintage", console: Optional[Console] = None):
+    def __init__(self, theme_name: str = "swiss_precision", console: Optional[Console] = None):
         self.theme_name = theme_name
         self.palette: ChatPalette = get_chat_palette(theme_name)
         self.console: Console = console or get_console()

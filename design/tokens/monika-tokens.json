@@ -27,7 +27,7 @@
       "status": {
         "profit": { "$value": "#10B981", "$type": "color", "$description": "Positive PnL, BUY direction, NOMINAL, PASS (7.4:1 contrast)" },
         "profit_bg": { "$value": "#082F27", "$type": "color", "$description": "Profit badge/banner background" },
-        "loss": { "$value": "#F43F5E", "$type": "color", "$description": "Negative PnL, SELL direction, BREACH, HALTED (5.1:1 contrast)" },
+        "loss": { "$value": "#FB7185", "$type": "color", "$description": "Negative PnL, SELL direction, BREACH, HALTED (>=5.5:1 contrast)" },
         "loss_bg": { "$value": "#38101C", "$type": "color", "$description": "Loss/danger badge/banner background" },
         "warn": { "$value": "#F59E0B", "$type": "color", "$description": "Warning threshold, STALE, PAPER mode, PENDING (8.6:1 contrast)" },
         "warn_bg": { "$value": "#362407", "$type": "color", "$description": "Warning badge/banner background" },
@@ -57,7 +57,7 @@
         "muted": { "$value": "#E0F2FE", "$type": "color", "$description": "Subtle accent background fill" }
       },
       "status": {
-        "profit": { "$value": "#0D7A52", "$type": "color", "$description": "Positive PnL, BUY direction, NOMINAL, PASS (5.4:1 contrast)" },
+        "profit": { "$value": "#0A6A46", "$type": "color", "$description": "Positive PnL, BUY direction, NOMINAL, PASS (>=5.1:1 contrast)" },
         "profit_bg": { "$value": "#DCFCE7", "$type": "color", "$description": "Profit badge/banner background" },
         "loss": { "$value": "#C82838", "$type": "color", "$description": "Negative PnL, SELL direction, BREACH, HALTED (5.8:1 contrast)" },
         "loss_bg": { "$value": "#FEE2E2", "$type": "color", "$description": "Loss/danger badge/banner background" },

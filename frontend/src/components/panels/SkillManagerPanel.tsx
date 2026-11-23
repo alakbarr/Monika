@@ -244,7 +244,10 @@ export const SkillManagerPanel: React.FC = () => {
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                padding: '4px 8px',
+                justifyContent: 'center',
+                padding: '5px 8px',
+                minWidth: '28px',
+                minHeight: '26px',
                 fontSize: 'var(--text-xs)',
                 background: 'var(--color-paper-raised)',
                 color: 'var(--color-ink)',
@@ -253,6 +256,7 @@ export const SkillManagerPanel: React.FC = () => {
                 cursor: 'pointer',
               }}
               title="Refresh skills catalog"
+              aria-label="Refresh skills catalog"
             >
               <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             </button>
@@ -297,7 +301,8 @@ export const SkillManagerPanel: React.FC = () => {
                   type="button"
                   onClick={() => setFilterSymbol(sym)}
                   style={{
-                    padding: '2px 8px',
+                    padding: '4px 10px',
+                    minHeight: '24px',
                     fontSize: '11px',
                     fontFamily: 'var(--font-precision)',
                     fontWeight: filterSymbol === sym ? 700 : 500,
@@ -322,7 +327,8 @@ export const SkillManagerPanel: React.FC = () => {
                 type="button"
                 onClick={() => setFilterStatus(st)}
                 style={{
-                  padding: '2px 8px',
+                  padding: '4px 10px',
+                  minHeight: '24px',
                   fontSize: '11px',
                   fontFamily: 'var(--font-precision)',
                   fontWeight: filterStatus === st ? 700 : 500,

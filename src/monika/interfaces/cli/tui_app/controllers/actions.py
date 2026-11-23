@@ -27,6 +27,36 @@ class TuiActionDispatcher:
 
     def __init__(self, app: Any) -> None:
         self.app = app
+        self._http_session: Optional[aiohttp.ClientSession] = None
+
+    def _resolve_api_base_url(self) -> str:
+        raw = getattr(self.app, "api_url", None)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().rstrip("/")
+        try:
+            settings = getattr(self.app, "settings", None) or load_settings()
+            dash = (settings.get("dashboard") or {}) if isinstance(settings, dict) else {}
+            url = dash.get("url") or dash.get("base_url")
+            if isinstance(url, str) and url.strip():
+                return url.strip().rstrip("/")
+            port = dash.get("port")
+            if port:
+                return f"http://127.0.0.1:{int(port)}"
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+        from monika.interfaces.cli.tui_app.constants import DEFAULT_API_URL
+
+        return DEFAULT_API_URL.rstrip("/")
+
+    async def _get_http_session(self) -> aiohttp.ClientSession:
+        if self._http_session is None or self._http_session.closed:
+            self._http_session = aiohttp.ClientSession()
+        return self._http_session
+
+    async def close(self) -> None:
+        if self._http_session is not None and not self._http_session.closed:
+            await self._http_session.close()
+        self._http_session = None
 
     def safe_write_log(self, message: str, selector: str = "#activity_log") -> None:
         ws_client = getattr(self.app, "ws_client", None)
@@ -41,15 +71,20 @@ class TuiActionDispatcher:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
     async def dispatch_steer(self, msg: str, mode: str = "steer") -> None:
-        headers = {"X-API-Key": self.app.api_key} if self.app.api_key else {}
+        base_url = self._resolve_api_base_url()
         dispatched = False
         if not self.app.standalone:
             try:
-                timeout = aiohttp.ClientTimeout(total=2.0)
-                async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
-                    res = await session.post(
-                        f"{self.app.api_url}/api/v1/actions/steer", json={"message": msg, "mode": mode}
-                    )
+                from monika.interfaces.cli.context import resolve_api_headers
+
+                headers = resolve_api_headers(token=getattr(self.app, "api_key", None), api_url=base_url)
+                http_sess = await self._get_http_session()
+                async with http_sess.post(
+                    f"{base_url}/api/v1/actions/steer",
+                    json={"message": msg, "mode": mode},
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=2.0),
+                ) as res:
                     if res.status == 200:
                         dispatched = True
             except Exception:
@@ -82,13 +117,15 @@ class TuiActionDispatcher:
         async def _api_pause() -> tuple[bool, Optional[int]]:
             if is_standalone:
                 return False, None
-            base_url = (getattr(self.app, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
+            base_url = self._resolve_api_base_url()
             headers = resolve_api_headers(token=getattr(self.app, "api_key", None), api_url=base_url)
-            async with aiohttp.ClientSession(headers=headers) as http_sess:
-                async with http_sess.post(
-                    f"{base_url}/api/v1/actions/pause", timeout=aiohttp.ClientTimeout(total=2.0)
-                ) as resp:
-                    return resp.status < 400, resp.status
+            http_sess = await self._get_http_session()
+            async with http_sess.post(
+                f"{base_url}/api/v1/actions/pause",
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=2.0),
+            ) as resp:
+                return resp.status < 400, resp.status
 
         tasks = [_db_pause()] + ([] if is_standalone else [_api_pause()])
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -131,11 +168,15 @@ class TuiActionDispatcher:
                 return True
 
         async def _api_kill() -> tuple[bool, Optional[int]]:
-            base_url = (getattr(self.app, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
+            base_url = self._resolve_api_base_url()
             headers = resolve_api_headers(token=getattr(self.app, "api_key", None), api_url=base_url)
-            async with aiohttp.ClientSession(headers=headers) as http_sess:
-                async with http_sess.post(f"{base_url}/api/v1/kill", timeout=aiohttp.ClientTimeout(total=3.0)) as resp:
-                    return resp.status < 300, resp.status
+            http_sess = await self._get_http_session()
+            async with http_sess.post(
+                f"{base_url}/api/v1/kill",
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=3.0),
+            ) as resp:
+                return resp.status < 300, resp.status
 
         is_standalone = bool(getattr(self.app, "standalone", False))
         tasks = [_db_kill()] + ([] if is_standalone else [_api_kill()])
@@ -191,10 +232,17 @@ class TuiActionDispatcher:
         await CliRuntimeService.resume_trading(actor="tui_operator")
         if not self.app.standalone:
             try:
-                headers = {"X-API-Key": self.app.api_key} if getattr(self.app, "api_key", None) else {}
-                base_url = (getattr(self.app, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
-                async with aiohttp.ClientSession(headers=headers) as http_sess:
-                    await http_sess.post(f"{base_url}/api/v1/actions/resume", timeout=aiohttp.ClientTimeout(total=1.0))
+                from monika.interfaces.cli.context import resolve_api_headers
+
+                base_url = self._resolve_api_base_url()
+                headers = resolve_api_headers(token=getattr(self.app, "api_key", None), api_url=base_url)
+                http_sess = await self._get_http_session()
+                async with http_sess.post(
+                    f"{base_url}/api/v1/actions/resume",
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=1.0),
+                ) as _resp:
+                    pass
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
         await self.app.refresh_data()

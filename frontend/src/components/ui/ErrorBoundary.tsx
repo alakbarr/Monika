@@ -56,9 +56,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           style={{
             margin: '24px auto',
             maxWidth: '1200px',
-            border: '1px solid var(--color-loss, #F43F5E)',
+            border: '1px solid var(--color-loss)',
             borderRadius: 'var(--radius-card, 4px)',
-            background: 'var(--token-surface-1, var(--color-well, #181A20))',
+            background: 'var(--token-surface-1, var(--color-surface))',
             padding: '24px',
             color: 'var(--color-ink)',
             fontFamily: 'var(--font-sans)',
@@ -71,7 +71,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               alignItems: 'center',
               justifyContent: 'space-between',
               paddingBottom: '14px',
-              borderBottom: '1px solid var(--color-loss-border, rgba(244, 63, 94, 0.32))',
+              borderBottom: '1px solid var(--color-loss-border)',
               marginBottom: '16px',
             }}
           >
@@ -82,7 +82,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                   width: '8px',
                   height: '8px',
                   borderRadius: '50%',
-                  background: 'var(--color-loss, #F43F5E)',
+                  background: 'var(--color-loss)',
                 }}
               />
               <span
@@ -90,7 +90,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                   fontFamily: 'var(--font-mono)',
                   fontSize: '12px',
                   fontWeight: 700,
-                  color: 'var(--color-loss, #F43F5E)',
+                  color: 'var(--color-loss)',
                   letterSpacing: '0.08em',
                   textTransform: 'uppercase',
                 }}
@@ -106,9 +106,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 fontSize: '12px',
                 fontWeight: 600,
                 padding: '6px 14px',
-                background: 'var(--color-loss-bg, rgba(244, 63, 94, 0.12))',
-                color: 'var(--color-loss, #F43F5E)',
-                border: '1px solid var(--color-loss, #F43F5E)',
+                background: 'var(--color-loss-bg)',
+                color: 'var(--color-loss)',
+                border: '1px solid var(--color-loss)',
                 borderRadius: 'var(--radius-xs, 2px)',
                 cursor: 'pointer',
                 letterSpacing: '0.04em',
@@ -134,12 +134,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <pre
               style={{
                 padding: '12px',
-                background: 'var(--color-canvas, #121316)',
-                border: '1px solid var(--token-border-default, #2E323D)',
+                background: 'var(--color-canvas)',
+                border: '1px solid var(--token-border-default, var(--color-rule))',
                 borderRadius: '2px',
                 fontFamily: 'var(--font-mono)',
                 fontSize: '11px',
-                color: 'var(--color-loss, #F43F5E)',
+                color: 'var(--color-loss)',
                 overflowX: 'auto',
                 margin: 0,
                 whiteSpace: 'pre-wrap',

@@ -101,7 +101,7 @@ class AnalysisCycleTree(Widget):
     def __init__(self, theme: Optional[ThemePack] = None, **kwargs):
         super().__init__(**kwargs)
         self._start_time: Optional[float] = None
-        self.theme: ThemePack = theme or get_theme("retro_vintage")
+        self.theme: ThemePack = theme or get_theme("swiss_precision")
 
     def set_theme(self, theme: ThemePack) -> None:
         """Update active theme pack for analysis tree rendering."""
@@ -236,7 +236,7 @@ class AnalysisCycleTree(Widget):
             elapsed_str = f"{time.time() - start:.1f}s" if start else "0.0s"
 
             lines.append(
-                f"[{t.primary}]◉ Analysis Cycle #{cid}[/] — [bold {t.text}]{sym}[/] [dim {t.muted}]({elapsed_str})[/]"
+                f"[{t.primary}]◉ Analysis Cycle #{cid}[/] — [bold {t.text}]{sym}[/] [{t.muted}]({elapsed_str})[/]"
             )
 
             steps = cycle.get("steps", {})
@@ -254,15 +254,15 @@ class AnalysisCycleTree(Widget):
                 dur = float(raw_dur) if raw_dur is not None else 0.0
                 if dur > 0.0:
                     dots_count = max(2, 24 - len(label))
-                    parts.append(f" [dim {t.muted}]{'.' * dots_count}[/] [{t.accent}]{dur:.1f}s[/]")
+                    parts.append(f" [{t.muted}]{'.' * dots_count}[/] [{t.accent}]{dur:.1f}s[/]")
                 else:
                     dots_count = max(2, 24 - len(label))
-                    parts.append(f" [dim {t.muted}]{'.' * dots_count}[/]")
+                    parts.append(f" [{t.muted}]{'.' * dots_count}[/]")
 
                 inp = int(step.get("input_tokens", 0) or 0)
                 out = int(step.get("output_tokens", 0) or 0)
                 if inp or out:
-                    parts.append(f"  [dim {t.muted}]↑{inp / 1000:.1f}k ↓{out / 1000:.1f}k[/]")
+                    parts.append(f"  [{t.muted}]↑{inp / 1000:.1f}k ↓{out / 1000:.1f}k[/]")
 
                 history = step.get("token_history")
                 if history:
@@ -271,13 +271,13 @@ class AnalysisCycleTree(Widget):
                 lines.append("".join(parts))
         else:
             lines.append(
-                f"[dim {t.muted}]○ No active analysis cycle. Standing by for market trigger or scheduled dispatch...[/]"
+                f"[{t.muted}]○ No active analysis cycle. Standing by for market trigger or scheduled dispatch...[/]"
             )
 
         # 2. Historical completed cycles (Last 3 collapsed)
         if self.history_cycles:
             lines.append("")
-            lines.append(f"[dim {t.accent}]── Historical Execution Cycles (Last 3) ──[/]")
+            lines.append(f"[{t.accent}]── Historical Execution Cycles (Last 3) ──[/]")
             for h in self.history_cycles:
                 hcid = h.get("id", "?")
                 hsym = h.get("symbol", "N/A")
@@ -296,7 +296,7 @@ class AnalysisCycleTree(Widget):
 
                 lines.append(
                     f"  [{t.accent}]{exp_glyph}[/] [bold {t.text}]#{hcid}[/] {hsym} ({helapsed}) "
-                    f"[{dec_color}]\\[{safe_dec}][/] [dim {t.muted}]{tok_summary}[/]"
+                    f"[{dec_color}]\\[{safe_dec}][/] [{t.muted}]{tok_summary}[/]"
                 )
 
                 if is_expanded:

@@ -64,7 +64,7 @@ export const MacroCalendarBiasRow: React.FC<MacroCalendarBiasRowProps> = ({
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--color-warn)', background: 'var(--color-rule)', padding: '2px 5px', borderRadius: '2px' }}>
+                  <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--color-warn)', background: 'var(--color-warn-bg)', padding: '2px 5px', borderRadius: '2px' }}>
                     {evt.time}
                   </span>
                   <span style={{ fontWeight: 800, color: 'var(--color-brass)', background: 'var(--color-surface)', padding: '2px 6px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>

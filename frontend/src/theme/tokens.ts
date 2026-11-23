@@ -279,3 +279,9 @@ export const LIGHT_TERMINAL_THEME: ITheme = {
   brightCyan: '#0D9488',
   brightWhite: '#FFFFFF',
 };
+
+export const LIGHT_TERMINAL_THEME_ADJUSTED: ITheme = {
+  ...LIGHT_TERMINAL_THEME,
+  yellow: '#92400E',
+  brightYellow: '#B45309',
+};

@@ -82,6 +82,7 @@ def register_ops_subparsers(subparsers: Any, default_api_url: str) -> None:
         type=str,
         default=None,
         choices=[
+            "swiss_precision",
             "obsidian",
             "swiss_precision_v5",
             "alabaster",

@@ -83,13 +83,13 @@ export const FedWatchCotRow: React.FC<FedWatchCotRowProps> = ({ fedwatch, sentim
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '10px', marginBottom: '12px' }}>
                 <div style={{ background: 'var(--color-surface)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-                  <div style={{ fontSize: '10px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>Current Rate Ref</div>
+                  <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>Current Rate Ref</div>
                   <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 900, fontFamily: 'var(--font-mono)', marginTop: '2px', color: 'var(--color-ink)' }}>
                     {currentRateRef != null ? `${currentRateRef.toFixed(2)}%` : 'UNVERIFIED'}
                   </div>
                 </div>
                 <div style={{ background: 'var(--color-surface)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-                  <div style={{ fontSize: '10px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>Most Likely Decision</div>
+                  <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>Most Likely Decision</div>
                   <div style={{ fontSize: '13px', fontWeight: 800, marginTop: '4px', color: mostLikelyOutcome ? 'var(--color-warn)' : 'var(--color-ink-muted)' }}>
                     {mostLikelyOutcome ?? 'UNVERIFIED'}
                   </div>
@@ -98,22 +98,22 @@ export const FedWatchCotRow: React.FC<FedWatchCotRowProps> = ({ fedwatch, sentim
 
               {rateBuckets.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--color-ink-soft)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--color-ink-soft)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                     Target Rate Probabilities Breakdown
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(rateBuckets.length, 5)}, 1fr)`, gap: '6px' }}>
                     {rateBuckets.slice(0, 5).map((b) => {
                       const isTop = b.prob === maxProb && b.prob > 0;
                       return (
-                        <div key={b.bucket} style={{ background: isTop ? 'rgba(232, 185, 74, 0.12)' : 'var(--color-surface)', border: isTop ? '1px solid var(--color-brass)' : '1px solid var(--color-rule)', padding: '6px 8px', borderRadius: '2px', textAlign: 'center', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-                          <div style={{ fontSize: '10px', fontWeight: 700, color: isTop ? 'var(--color-brass)' : 'var(--color-ink-soft)' }}>{b.label}</div>
-                          <div className="tabular-nums" style={{ fontSize: '14px', fontWeight: 900, fontFamily: 'var(--font-mono)', margin: '3px 0', color: isTop ? 'var(--color-win-yellow)' : 'var(--color-ink)' }}>
+                        <div key={b.bucket} style={{ background: isTop ? 'var(--color-warn-bg)' : 'var(--color-surface)', border: isTop ? '1px solid var(--color-brass)' : '1px solid var(--color-rule)', padding: '6px 8px', borderRadius: '2px', textAlign: 'center', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                          <div style={{ fontSize: '11px', fontWeight: 700, color: isTop ? 'var(--color-brass)' : 'var(--color-ink-soft)' }}>{b.label}</div>
+                          <div className="tabular-nums" style={{ fontSize: '14px', fontWeight: 900, fontFamily: 'var(--font-mono)', margin: '3px 0', color: isTop ? 'var(--color-warn)' : 'var(--color-ink)' }}>
                             {b.prob.toFixed(1)}%
                           </div>
                           <div style={{ width: '100%', height: '3px', background: 'var(--color-rule)', borderRadius: '2px', overflow: 'hidden' }}>
                             <div style={{ width: `${Math.min(b.prob, 100)}%`, height: '100%', background: isTop ? 'var(--color-brass)' : 'var(--color-ink-muted)' }} />
                           </div>
-                          {b.action && <div style={{ fontSize: '9px', color: 'var(--color-ink-muted)', marginTop: '4px', textTransform: 'uppercase' }}>{b.action}</div>}
+                          {b.action && <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', marginTop: '4px', textTransform: 'uppercase' }}>{b.action}</div>}
                         </div>
                       );
                     })}

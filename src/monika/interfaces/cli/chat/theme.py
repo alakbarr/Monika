@@ -81,7 +81,7 @@ class ChatPalette:
     background: str = CHARCOAL
 
 
-def get_chat_palette(theme_name: str = "retro_vintage") -> ChatPalette:
+def get_chat_palette(theme_name: str = "swiss_precision") -> ChatPalette:
     """Derive chat color tokens from active system ThemePack."""
     tp: ThemePack = get_theme(theme_name)
     return ChatPalette(

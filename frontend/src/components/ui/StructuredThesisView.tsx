@@ -121,12 +121,12 @@ export const StructuredThesisView: React.FC<{
       {falsificationTriggers.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <AlertTriangle size={12} color="var(--color-text-warn, #d97706)" />
-            <span style={{ fontFamily: 'var(--font-precision)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-warn, #d97706)', letterSpacing: '0.04em' }}>FALSIFICATION TRIGGERS</span>
+            <AlertTriangle size={12} color="var(--color-warn)" />
+            <span style={{ fontFamily: 'var(--font-precision)', fontSize: '11px', fontWeight: 700, color: 'var(--color-warn)', letterSpacing: '0.04em' }}>FALSIFICATION TRIGGERS</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
             {falsificationTriggers.map((trig, idx) => (
-              <div key={idx} style={{ padding: '6px 10px', background: 'var(--color-paper-subtle, rgba(0,0,0,0.02))', borderLeft: '2px solid var(--color-text-warn, #d97706)', borderTop: '1px solid var(--color-rule)', borderRight: '1px solid var(--color-rule)', borderBottom: '1px solid var(--color-rule)', borderRadius: 'var(--radius-xs, 2px)', fontSize: '12px', lineHeight: 1.5, color: 'var(--color-ink-soft)', fontFamily: 'var(--font-sans)' }}>
+              <div key={idx} style={{ padding: '6px 10px', background: 'var(--color-surface-well)', borderLeft: '2px solid var(--color-warn)', borderTop: '1px solid var(--color-rule)', borderRight: '1px solid var(--color-rule)', borderBottom: '1px solid var(--color-rule)', borderRadius: 'var(--radius-xs, 2px)', fontSize: '12px', lineHeight: 1.5, color: 'var(--color-ink-soft)', fontFamily: 'var(--font-sans)' }}>
                 {trig}
               </div>
             ))}

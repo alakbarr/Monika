@@ -107,48 +107,63 @@ export const GraphControls: React.FC<GraphControlsProps> = ({
           <span>{autoFit ? 'AUTO-FIT' : 'FIT'}</span>
         </button>
         <button
+          type="button"
           onClick={() => onZoom(1.15)}
           title="Zoom In"
+          aria-label="Zoom In"
           style={{
             background: 'transparent',
             border: 'none',
             borderRight: '1px solid var(--color-rule)',
             color: 'var(--color-ink)',
             padding: '5px 8px',
+            minWidth: '28px',
+            minHeight: '26px',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'center',
           }}
         >
           <ZoomIn size={13} />
         </button>
         <button
+          type="button"
           onClick={() => onZoom(0.85)}
           title="Zoom Out"
+          aria-label="Zoom Out"
           style={{
             background: 'transparent',
             border: 'none',
             borderRight: '1px solid var(--color-rule)',
             color: 'var(--color-ink)',
             padding: '5px 8px',
+            minWidth: '28px',
+            minHeight: '26px',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'center',
           }}
         >
           <ZoomOut size={13} />
         </button>
         <button
+          type="button"
           onClick={onReset}
           title="Reset Viewport"
+          aria-label="Reset Viewport"
           style={{
             background: 'transparent',
             border: 'none',
             color: 'var(--color-ink)',
             padding: '5px 8px',
+            minWidth: '28px',
+            minHeight: '26px',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'center',
           }}
         >
           <RotateCcw size={13} />

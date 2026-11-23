@@ -77,7 +77,7 @@ LEDGER_BOX: box.Box = (
 class ThemePack:
     """Semantic color token palette for CLI and Textual UI."""
 
-    name: str = "retro_vintage"
+    name: str = "swiss_precision"
     primary: str = _OBSIDIAN["text/primary"]
     accent: str = _OBSIDIAN["accent/primary"]
     profit: str = _OBSIDIAN["status/profit"]
@@ -160,6 +160,7 @@ def _pack_from_mapping(
 
 
 THEMES: Dict[str, ThemePack] = {
+    "swiss_precision": _pack_from_mapping("swiss_precision", _OBSIDIAN),
     "retro_vintage": _pack_from_mapping("retro_vintage", _OBSIDIAN),
     "obsidian": _pack_from_mapping("obsidian", _OBSIDIAN),
     "swiss_precision_v5": _pack_from_mapping("swiss_precision_v5", _OBSIDIAN),
@@ -236,15 +237,15 @@ def resolve_terminal_color_system(explicit: Optional[str] = None) -> str:
 
 
 def get_theme(name: Optional[str] = None, *, color_system: Optional[str] = None) -> ThemePack:
-    """Retrieve ThemePack by name; defaults to retro_vintage (Obsidian); honors NO_COLOR and color_system."""
+    """Retrieve ThemePack by name; defaults to swiss_precision (Obsidian); honors NO_COLOR and color_system."""
     if os.environ.get("NO_COLOR") or color_system == "no_color":
         return THEMES["no_color"]
     theme_key = name or os.environ.get("MONIKA_THEME")
     if not theme_key:
-        base_pack = THEMES["retro_vintage"]
+        base_pack = THEMES["swiss_precision"]
     else:
         normalized = theme_key.strip().lower().replace("-", "_")
-        base_pack = THEMES.get(normalized, THEMES["retro_vintage"])
+        base_pack = THEMES.get(normalized, THEMES["swiss_precision"])
 
     active_system = color_system or os.environ.get("MONIKA_COLOR_SYSTEM", "").strip().lower()
     if active_system in ("256", "256color", "16", "16color", "ansi"):
