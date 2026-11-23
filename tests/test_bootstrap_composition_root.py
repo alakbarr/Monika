@@ -39,12 +39,16 @@ def test_build_application_container_default():
     assert container.get("task_registry") is not None
     assert container.get("activity_logger") is not None
 
-    # Application services
-    assert container.get("portfolio_service") is not None
-    assert container.get("trading_service") is not None
-    assert container.get("market_data_service") is not None
-    assert container.get("system_status_service") is not None
-    assert container.get("market_intel_service") is not None
+    # Core risk, execution, and registry wiring (zero-arg dummy service factories removed in R4.1)
+    assert container.get("position_sizer") is not None
+    assert container.get("risk_gate") is not None
+    assert container.get("execution_service") is not None
+    assert container.get("broker_registry") is not None
+    assert container.get("execution_service").sizer is container.get("position_sizer")
+    assert container.get("execution_service").risk_gate is container.get("risk_gate")
+    assert container.get("risk_gate")._get_sizer() is container.get("position_sizer")
+    assert not hasattr(ServiceContainer, "event_store")
+    assert not hasattr(ServiceContainer, "plugin_manager")
 
 
 def test_build_application_container_with_overrides():
@@ -70,3 +74,31 @@ def test_bootstrap_application_one_shot():
         container = bootstrap_application(settings=settings)
         mock_boot.assert_called_once()
         assert container.get("settings") == settings
+
+
+def test_shared_resolvers_and_broker_registry_wiring():
+    from monika.application.bootstrap import (
+        resolve_shared_execution_service,
+        resolve_shared_position_sizer,
+        resolve_shared_risk_gate,
+    )
+    from monika.application.execution.broker_registry import BrokerAdapterRegistry, _register_builtins
+    from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
+
+    BrokerAdapterRegistry.reset()
+    _register_builtins()
+    try:
+        settings = {"trading": {"symbols": ["EURUSD"]}, "paper_trading": {"enabled": True}}
+        container = build_application_container(settings=settings)
+
+        reg = container.get("broker_registry")
+        assert reg is BrokerAdapterRegistry
+        active = BrokerAdapterRegistry.get_active()
+        assert isinstance(active, SimulatedBrokerAdapter)
+
+        assert resolve_shared_position_sizer(settings=settings) is container.get("position_sizer")
+        assert resolve_shared_risk_gate(settings=settings) is container.get("risk_gate")
+        assert resolve_shared_execution_service(settings=settings) is container.get("execution_service")
+    finally:
+        BrokerAdapterRegistry.reset()
+        _register_builtins()

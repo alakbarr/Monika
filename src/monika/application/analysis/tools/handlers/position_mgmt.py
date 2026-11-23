@@ -286,9 +286,9 @@ async def handle_set_trailing_stop(
     try:
         import inspect
 
-        from monika.domain.risk.risk_gate import RiskGate
+        from monika.application.bootstrap import resolve_shared_risk_gate
 
-        rg = RiskGate(settings=settings or {})
+        rg = getattr(executor, "risk_gate", None) or resolve_shared_risk_gate(settings=settings or {})
         pause_fn = getattr(rg, "_check_system_paused", None)
         if callable(pause_fn):
             maybe_coro = pause_fn(effective_session)

@@ -704,9 +704,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                     heat_this_position = 0.0
                     position_details.append(f"{pos_sym_str}: $0 (breakeven)")
                 else:
-                    from monika.domain.risk.position_sizing import PositionSizer
-
-                    sizer = PositionSizer(self.settings, mt5_client=self._mt5)
+                    sizer = self._get_sizer()
                     try:
                         spec = await sizer._get_instrument_spec_dynamic(session, pos_sym_str)
                     except Exception:

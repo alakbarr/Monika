@@ -126,16 +126,8 @@ class ServiceContainer:
         return self.get("activity_logger")
 
     @property
-    def event_store(self) -> Any:
-        return self.get("event_store")
-
-    @property
     def mt5_client(self) -> Any:
         return self.get("mt5_client")
-
-    @property
-    def plugin_manager(self) -> Any:
-        return self.get("plugin_manager")
 
     @property
     def plugin_engine(self) -> Any:

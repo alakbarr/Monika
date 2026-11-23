@@ -175,12 +175,14 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
         else:
             logger.info("[Step 7b] auto_execute=true — executing orders immediately...")
 
-            exec_svc = getattr(scheduler, "execution_service", None)
+            exec_svc = getattr(scheduler, "execution_service", None) or getattr(scheduler, "_execution_service", None)
             if exec_svc is None:
-                from monika.application.execution.execution_service import ExecutionService
+                from monika.application.bootstrap import resolve_shared_execution_service
 
-                exec_svc = ExecutionService(
-                    scheduler.settings, scheduler._mt5, dry_run=getattr(scheduler, "dry_run", False)
+                exec_svc = resolve_shared_execution_service(
+                    settings=scheduler.settings,
+                    mt5_client=scheduler._mt5,
+                    dry_run=getattr(scheduler, "dry_run", False),
                 )
             equity = None
             try:

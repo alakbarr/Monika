@@ -203,9 +203,7 @@
     - `clear() -> None` - *Clear all registered services in this container.*
     - `settings() -> dict`
     - `activity_logger() -> Any`
-    - `event_store() -> Any`
     - `mt5_client() -> Any`
-    - `plugin_manager() -> Any`
     - `plugin_engine() -> Any`
     - `get_instance() -> 'ServiceContainer'`
     - `reset() -> None`
@@ -5727,7 +5725,9 @@
   - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently.
   - `register_interface_overrides_builder(builder: Callable[..., dict[str, Any]]) -> None`: Register presentation-layer interface overrides factory without creating upward imports.
   - `get_registered_interface_overrides() -> dict[str, Any]`: Build interface overrides if registered, defaulting cleanly to dry_run flag.
-  - `resolve_shared_risk_gate(settings: Optional[dict[str, Any]], mt5_client: Any) -> Any`: Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed.
+  - `resolve_shared_position_sizer(settings: Optional[dict[str, Any]], mt5_client: Any) -> Any`: Resolve the singleton PositionSizer from ServiceContainer, falling back cleanly for custom contexts.
+  - `resolve_shared_risk_gate(settings: Optional[dict[str, Any]], mt5_client: Any, data_provider: Any, ...) -> Any`: Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed.
+  - `resolve_shared_execution_service(settings: Optional[dict[str, Any]], mt5_client: Any, dry_run: Any, ...) -> Any`: Resolve the singleton ExecutionService from ServiceContainer or build for isolated context.
   - `bootstrap_application(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Unified one-shot application composition root.
   - `async preseed_market_state(container: Any) -> None`: Pre-seeds OHLCV bars and technical indicators on startup for all universe symbols.
   - `resolve_execution_environment(settings: Optional[dict[str, Any]]) -> Any`: Resolve the active sandboxed code execution environment (Tier 3 Docker or Tier 2 Kernel).

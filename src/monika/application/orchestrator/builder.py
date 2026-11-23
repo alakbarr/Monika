@@ -109,7 +109,6 @@ class AgentBuilderMixin:
         from monika.application.agent.task_registry import TaskRegistry
         from monika.application.analysis.stages.fundamental_stage import FundamentalStage
         from monika.application.analysis.stages.per_asset import PerAssetStage
-        from monika.application.execution.execution_service import ExecutionService
         from monika.core.primitives.event_bus import get_event_bus
         from monika.application.scheduler.edge_strategy_runner import EdgeStrategyRunner
         from monika.application.scheduler.graph_cycle_scheduler import GraphCycleScheduler
@@ -165,15 +164,31 @@ class AgentBuilderMixin:
                 f"ExecutionService configured with {type(broker_adapter).__name__} ({getattr(broker_adapter, 'gateway_url', 'custom')})"
             )
 
+        from monika.application.bootstrap import (
+            resolve_shared_execution_service,
+            resolve_shared_position_sizer,
+            resolve_shared_risk_gate,
+        )
+
+        shared_position_sizer = container.get("position_sizer")
+        if shared_position_sizer is None:
+            shared_position_sizer = resolve_shared_position_sizer(settings=self.settings, mt5_client=self.mt5_client)
+            container.register_instance("position_sizer", shared_position_sizer)
+
         shared_risk_gate = container.get("risk_gate")
+        if shared_risk_gate is None:
+            shared_risk_gate = resolve_shared_risk_gate(settings=self.settings, mt5_client=self.mt5_client)
+            container.register_instance("risk_gate", shared_risk_gate)
+
         self.execution_service = container.get("execution_service")
         if self.execution_service is None:
-            self.execution_service = ExecutionService(
-                self.settings,
+            self.execution_service = resolve_shared_execution_service(
+                settings=self.settings,
                 mt5_client=self.mt5_client,
                 dry_run=self.dry_run,
                 broker_adapter=broker_adapter,
                 risk_gate=shared_risk_gate,
+                position_sizer=shared_position_sizer,
             )
             container.register_instance("execution_service", self.execution_service)
         else:
@@ -318,6 +333,7 @@ class AgentBuilderMixin:
             macro_data_scheduler=self.macro_data_scheduler,
             execution_service=self.execution_service,
             risk_gate=shared_risk_gate,
+            position_sizer=shared_position_sizer,
         )
         # Wire ActivityLogger to key components
         self.cycle_scheduler._activity_log = self._activity_log

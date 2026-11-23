@@ -192,11 +192,10 @@ async def _isolated_harness_simulation_run_simulation(
     parity_sizer = None
     parity_gate = None
     if self.parity_mode:
-        from monika.domain.risk.position_sizing import PositionSizer
-        from monika.domain.risk.risk_gate import RiskGate
+        from monika.application.bootstrap import resolve_shared_position_sizer, resolve_shared_risk_gate
 
-        parity_sizer = PositionSizer(self.settings)
-        parity_gate = RiskGate(self.settings)
+        parity_sizer = resolve_shared_position_sizer(settings=self.settings, mt5_client=None)
+        parity_gate = resolve_shared_risk_gate(settings=self.settings, mt5_client=None)
 
     primary_opens = np.array([float(c.open) for c in primary_candles], dtype=np.float64)
     primary_highs = np.array([float(c.high) for c in primary_candles], dtype=np.float64)

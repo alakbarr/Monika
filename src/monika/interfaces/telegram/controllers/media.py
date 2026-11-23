@@ -61,7 +61,12 @@ class MediaController:
         if existing is None or bool(getattr(existing, "is_admin", False)) != bool(is_admin_user):
             from monika.interfaces.telegram.chat_agent import ChatAgent
 
-            existing = ChatAgent(bot.settings, agent_key, is_admin=is_admin_user)
+            existing = ChatAgent(
+                bot.settings,
+                agent_key,
+                is_admin=is_admin_user,
+                execution_service=getattr(bot, "execution_service", None),
+            )
             bot._chat_agents[agent_key] = existing
         existing.last_active = datetime.now(timezone.utc)
         return existing

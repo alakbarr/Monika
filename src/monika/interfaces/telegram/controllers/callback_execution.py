@@ -50,9 +50,9 @@ async def handle_position_callback(bot: Any, update: Update, query: Any, data: s
             return True
         ticket = int(data.split(":", 1)[1])
         await query.edit_message_text(f"[MEMPROSES] Menggeser Stop Loss #{ticket} ke breakeven...")
-        from monika.application.execution.execution_service import ExecutionService
+        from monika.application.bootstrap import resolve_shared_execution_service
 
-        sync = ExecutionService(bot.settings)
+        sync = getattr(bot, "execution_service", None) or resolve_shared_execution_service(settings=bot.settings)
         res = await sync.apply_immediate_breakeven(ticket=ticket)
         if res.get("status") == "success":
             await query.edit_message_text(f"[BERHASIL] SL #{ticket} dipindahkan ke breakeven.")
@@ -65,9 +65,9 @@ async def handle_position_callback(bot: Any, update: Update, query: Any, data: s
             await query.answer("[AKSES DITOLAK] Hanya Admin yang dapat memindahkan SL ke breakeven.", show_alert=True)
             return True
         await query.edit_message_text("[MEMPROSES] Menggeser seluruh posisi profit ke breakeven...")
-        from monika.application.execution.execution_service import ExecutionService
+        from monika.application.bootstrap import resolve_shared_execution_service
 
-        sync = ExecutionService(bot.settings)
+        sync = getattr(bot, "execution_service", None) or resolve_shared_execution_service(settings=bot.settings)
         res = await sync.apply_immediate_breakeven(only_profit=True)
         await query.edit_message_text(
             f"[BERHASIL] Bulk Breakeven diterapkan pada {res.get('breakeven_count', 0)} posisi."

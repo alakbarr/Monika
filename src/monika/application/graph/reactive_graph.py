@@ -25,7 +25,6 @@ from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
 from langchain_core.runnables.config import RunnableConfig
 
 import monika.core.primitives.clock as clock
-from monika.application.execution.execution_service import ExecutionService
 from monika.application.graph.state import TradingState, merge_dicts, merge_lists
 from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, is_quantitative_source
 from monika.domain.ports.graph_store_port import GraphStorePort
@@ -412,7 +411,9 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
         or configurable.get("execution_service")
     )
     if not exec_svc:
-        exec_svc = ExecutionService(settings, mt5_client=mt5_client, dry_run=dry_run)
+        from monika.application.bootstrap import resolve_shared_execution_service
+
+        exec_svc = resolve_shared_execution_service(settings=settings, mt5_client=mt5_client, dry_run=dry_run)
 
     equity = None
     if mt5_client:

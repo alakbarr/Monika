@@ -100,6 +100,7 @@ class RiskGate(
         collaborators: Any | None = None,
         is_kill_switch_active: Any | None = None,
         clear_kill_switch_callback: Any | None = None,
+        position_sizer: Any | None = None,
     ):
         """
         Args:
@@ -110,6 +111,7 @@ class RiskGate(
         modular_risk_registry: Optional shared ModularRiskRegistry instance (defaults to global singleton).
         collaborators: Optional RiskCollaborators bundle injected via DI container.
         is_kill_switch_active: Optional synchronous emergency kill-switch probe callback.
+        position_sizer: Optional shared PositionSizer instance injected via DI container.
         """
         if collaborators is not None:
             if data_provider is None and getattr(collaborators, "data_provider", None) is not None:
@@ -148,6 +150,7 @@ class RiskGate(
         self._collaborators = collaborators
         self._kill_switch_callback = is_kill_switch_active
         self._clear_kill_switch_callback = clear_kill_switch_callback
+        self._sizer = position_sizer
         from monika.domain.risk.correlation_matrix import DynamicCorrelationMatrix
 
         self.dynamic_correlation_matrix = DynamicCorrelationMatrix(

@@ -65,6 +65,7 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
         risk_gate: Optional[RiskGate] = None,
         *,
         broker_gateway: Optional[BrokerGatewayPort] = None,
+        position_sizer: Optional[PositionSizer] = None,
     ):
         """
         Args:
@@ -73,7 +74,11 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
             dry_run:        If True, skips actual live order placement.
             broker_adapter: Standardized broker adapter interface.
             risk_gate:      Optional existing RiskGate instance.
+            position_sizer: Optional shared PositionSizer instance.
         """
+        from monika.application.bootstrap import resolve_shared_position_sizer, resolve_shared_risk_gate
+        from monika.application.execution.broker_registry import BrokerAdapterRegistry
+
         self.settings = settings
         gateway = resolve_port("broker_gateway_port", BrokerGatewayPort, broker_gateway)
         self._broker_gateway = gateway
@@ -82,8 +87,14 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
         else:
             self.mt5 = gateway.create_terminal_client(self.settings)
         self.mt5_client = self.mt5  # Parity attribute alias
-        self.sizer = PositionSizer(settings, mt5_client=self.mt5)
-        self.gate = risk_gate if risk_gate is not None else RiskGate(settings, mt5_client=self.mt5)
+        self.sizer = (
+            position_sizer
+            if position_sizer is not None
+            else resolve_shared_position_sizer(settings=settings, mt5_client=self.mt5)
+        )
+        self.gate = (
+            risk_gate if risk_gate is not None else resolve_shared_risk_gate(settings=settings, mt5_client=self.mt5)
+        )
         self.risk_gate = self.gate  # Backward-compatible alias
         self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=dry_run)
         self._execution_lock = asyncio.Lock()
@@ -91,12 +102,22 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
         if broker_adapter is not None:
             self.broker_adapter = broker_adapter
         else:
-            self.broker_adapter = gateway.create_live_broker(
-                self.mt5,
-                settings=self.settings,
-                dry_run=self.dry_run,
-                service=self,
+            exec_cfg = self.settings.get("execution", {}) if isinstance(self.settings, dict) else {}
+            adapter_key = str(exec_cfg.get("adapter_type", "") or "").strip().lower()
+            registered_adapter = (
+                BrokerAdapterRegistry.get(adapter_key)
+                if adapter_key and adapter_key not in ("live", "mt5", "mt5_live")
+                else None
             )
+            if registered_adapter is not None:
+                self.broker_adapter = registered_adapter
+            else:
+                self.broker_adapter = gateway.create_live_broker(
+                    self.mt5,
+                    settings=self.settings,
+                    dry_run=self.dry_run,
+                    service=self,
+                )
 
         from monika.application.benchmark.trade_trajectory_logger import TradeTrajectoryLogger
         from monika.application.execution.effect_gate import EffectGate

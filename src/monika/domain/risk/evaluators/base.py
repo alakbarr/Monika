@@ -39,9 +39,20 @@ class _RiskGateMixinBase:
         dry_run: bool
         _mt5: Any
         _data_provider: Any
+        _sizer: Any
         _pending_auto_unpause: Optional[Dict[str, Any]]
         flash_crash_detector: Any
         dynamic_correlation_matrix: Any
+
+    def _get_sizer(self) -> Any:
+        """Return injected PositionSizer or lazily construct one for this RiskGate."""
+        sizer = getattr(self, "_sizer", None)
+        if sizer is None:
+            from monika.domain.risk.position_sizing import PositionSizer
+
+            sizer = PositionSizer(getattr(self, "settings", {}) or {}, mt5_client=getattr(self, "_mt5", None))
+            self._sizer = sizer
+        return sizer
 
     def _resolve_risk_provider(self, session: Any = None) -> Any:
         """Return injected RiskRepositoryPort / data provider or resolve via domain port registry."""

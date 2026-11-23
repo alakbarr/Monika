@@ -28,7 +28,6 @@ from monika.domain.ports.runtime_ports import (
     create_simulated_broker_adapter,
     get_pip_size,
 )
-from monika.domain.risk.position_sizing import PositionSizer
 
 logger = logging.getLogger("TradingAgent.PointInTimeBacktest")
 
@@ -270,14 +269,14 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
         if cls_obj is not None:
             strat_instances[sid] = cls_obj(eff_settings)
 
-    eff_sizer = PositionSizer(eff_settings)
+    from monika.application.bootstrap import resolve_shared_position_sizer, resolve_shared_risk_gate
+
+    eff_sizer = resolve_shared_position_sizer(settings=eff_settings, mt5_client=None)
     enforce_gate = bool(eff_settings.get("backtest", {}).get("enforce_risk_gate", True))
     eff_gate = None
     if enforce_gate:
         try:
-            from monika.domain.risk.risk_gate import RiskGate
-
-            eff_gate = RiskGate(settings=eff_settings, mt5_client=None)
+            eff_gate = resolve_shared_risk_gate(settings=eff_settings, mt5_client=None)
         except Exception:
             eff_gate = self.gate
 

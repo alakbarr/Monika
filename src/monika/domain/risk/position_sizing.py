@@ -1345,10 +1345,13 @@ async def calculate_lot_size(
     settings: dict | None = None,
     mt5_client: Any | None = None,
     account_equity: float | None = None,
+    position_sizer: PositionSizer | None = None,
     **kwargs,
 ) -> dict:
     """Helper fungsi publik untuk perhitungan lot size deterministik (fail-closed)."""
-    sizer = PositionSizer(settings=settings or {}, mt5_client=mt5_client)
+    sizer = (
+        position_sizer if position_sizer is not None else PositionSizer(settings=settings or {}, mt5_client=mt5_client)
+    )
 
     raw_atr = kwargs.get("avg_atr") if "avg_atr" in kwargs else kwargs.get("atr")
     if raw_atr is not None:

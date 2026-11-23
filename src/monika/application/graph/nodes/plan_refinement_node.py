@@ -196,9 +196,11 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
             if adjusted:
                 # Recalculate position sizing fail-closed
                 try:
-                    from monika.domain.risk.position_sizing import PositionSizer
+                    from monika.application.bootstrap import resolve_shared_position_sizer
 
-                    sizer = PositionSizer(settings)
+                    sizer = (
+                        configurable.get("position_sizer") if isinstance(configurable, dict) else None
+                    ) or resolve_shared_position_sizer(settings=settings)
                     raw_eq = trade.get("account_equity")
                     if raw_eq is None:
                         raw_eq = state.get("account_equity")

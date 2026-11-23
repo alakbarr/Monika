@@ -530,9 +530,11 @@ async def handle_close_positions_batch(
                 }
 
             # Delegate safely through ExecutionService with audit logging
-            from monika.application.execution.execution_service import ExecutionService
+            from monika.application.bootstrap import resolve_shared_execution_service
 
-            exec_svc = ExecutionService(settings=settings)
+            exec_svc = getattr(executor, "execution_service", None) or resolve_shared_execution_service(
+                settings=settings
+            )
             res = await exec_svc.close_positions_batch(
                 filter_type=filter_type,
                 requested_by="tool_call",

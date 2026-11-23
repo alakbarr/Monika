@@ -27,7 +27,6 @@ from monika.domain.ports.runtime_ports import (
     get_db_session_scope as get_session,
     get_pip_size,
 )
-from monika.domain.risk.position_sizing import PositionSizer
 
 logger = logging.getLogger("TradingAgent.PointInTimeBacktest")
 
@@ -68,6 +67,8 @@ class PointInTimeBacktestEngine:
         use_execution_service: Optional[bool] = None,
         symbols: Optional[List[str]] = None,
         strategies: Optional[List[str]] = None,
+        position_sizer: Optional[Any] = None,
+        risk_gate: Optional[Any] = None,
     ):
         if start_date.tzinfo is None:
             start_date = start_date.replace(tzinfo=timezone.utc)
@@ -91,13 +92,25 @@ class PointInTimeBacktestEngine:
         self._unsettled_trades: List[tuple[BacktestTrade, Dict[str, Any]]] = []
         self._simulated_daily_pnl: Dict[Any, float] = {}
         self.equity_curve: List[Dict[str, Any]] = [{"timestamp": start_date, "equity": initial_equity}]
+        from monika.application.bootstrap import (
+            resolve_shared_execution_service,
+            resolve_shared_position_sizer,
+            resolve_shared_risk_gate,
+        )
+
         self.run_record = None
-        self.sizer = PositionSizer(self.settings)
+        self.sizer = (
+            position_sizer
+            if position_sizer is not None
+            else resolve_shared_position_sizer(settings=self.settings, mt5_client=None)
+        )
         enforce_risk_gate = bool(self.settings.get("backtest", {}).get("enforce_risk_gate", True))
         try:
-            from monika.domain.risk.risk_gate import RiskGate
-
-            self.gate = RiskGate(settings=self.settings, mt5_client=None)
+            self.gate = (
+                risk_gate
+                if risk_gate is not None
+                else resolve_shared_risk_gate(settings=self.settings, mt5_client=None)
+            )
         except Exception as gate_err:
             if enforce_risk_gate:
                 raise RuntimeError(
@@ -122,12 +135,13 @@ class PointInTimeBacktestEngine:
             self.execution_service = execution_service
         else:
             try:
-                from monika.application.execution.execution_service import ExecutionService
-
-                self.execution_service = ExecutionService(
+                self.execution_service = resolve_shared_execution_service(
                     settings=self.settings,
+                    mt5_client=None,
                     dry_run=True,
                     broker_adapter=self.broker_adapter,
+                    risk_gate=self.gate,
+                    position_sizer=self.sizer,
                 )
             except Exception as svc_err:
                 logger.debug(f"ExecutionService in backtest init fallback: {svc_err}")

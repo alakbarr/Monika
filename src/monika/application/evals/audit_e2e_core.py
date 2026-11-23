@@ -13,13 +13,13 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
 
     import monika.core.primitives.clock as clock
     from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
+    from monika.application.bootstrap import resolve_shared_risk_gate
     from monika.domain.ports import (
         RiskPortRegistry,
         register_data_freshness_validator,
         register_evidence_store_factory,
         register_risk_data_provider_factory,
     )
-    from monika.domain.risk.risk_gate import RiskGate
     from monika.domain.risk.trade_proposal import TradeProposal
     from monika.domain.ports.runtime_ports import (
         create_order_request as OrderRequest,
@@ -131,8 +131,9 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
         register_risk_data_provider_factory(lambda session=None, settings=None: audit_repo)
         register_data_freshness_validator(_fresh_ok)
         register_evidence_store_factory(lambda: _AuditEvidenceStore())
-        gate = RiskGate(
+        gate = resolve_shared_risk_gate(
             settings={"trading": {"risk": {"max_daily_drawdown_percent": 4.0}}},
+            mt5_client=None,
             data_provider=audit_repo,
         )
         with clock.frozen_time(market_open_ts):

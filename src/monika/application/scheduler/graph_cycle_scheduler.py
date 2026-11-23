@@ -53,6 +53,7 @@ class GraphCycleScheduler(CycleScheduler):
         macro_data_scheduler: Optional[Any] = None,
         execution_service: Optional[Any] = None,
         risk_gate: Optional[Any] = None,
+        position_sizer: Optional[Any] = None,
     ):
         super().__init__(
             settings,
@@ -62,8 +63,9 @@ class GraphCycleScheduler(CycleScheduler):
             dry_run=dry_run,
             macro_data_scheduler=macro_data_scheduler,
             risk_gate=risk_gate,
+            execution_service=execution_service,
+            position_sizer=position_sizer,
         )
-        self.execution_service = execution_service
         db_url = os.getenv("DATABASE_URL", "").replace("+asyncpg", "")
         if sys.platform == "win32":
             from monika.core.paths import get_checkpoints_db_path

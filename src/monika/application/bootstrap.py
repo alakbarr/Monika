@@ -288,7 +288,57 @@ def clear_kill_switch_and_estop() -> None:
     disarm_estop()
 
 
-def _build_risk_gate(c: Any) -> Any:
+_UNSET = object()
+
+
+def _settings_compatible_with_container(container: Any, settings: Optional[dict[str, Any]]) -> bool:
+    """Return True if caller omitted settings or container holds identical settings."""
+    if not settings:
+        return True
+    if not container.has("settings"):
+        return False
+    return bool(container.get("settings") == settings)
+
+
+def _sync_broker_registry(
+    cfg: dict[str, Any],
+    *,
+    dry_run: bool = False,
+    adapter: Any = None,
+) -> Any:
+    """Connect BrokerAdapterRegistry to application container settings and active adapter."""
+    from monika.application.execution.broker_registry import BrokerAdapterRegistry, _register_builtins
+    from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
+
+    if not BrokerAdapterRegistry.list_registered():
+        _register_builtins()
+
+    exec_cfg = cfg.get("execution", {}) if isinstance(cfg, dict) else {}
+    raw_type = str(exec_cfg.get("adapter_type", "") or "").strip().lower()
+    resolved = adapter if adapter is not None else create_broker_adapter_from_settings(cfg)
+    if resolved is None and raw_type and raw_type not in ("live", "mt5", "mt5_live"):
+        resolved = BrokerAdapterRegistry.get(raw_type)
+    if resolved is not None and raw_type:
+        BrokerAdapterRegistry.register(raw_type, resolved)
+    active_key = raw_type if raw_type else ("simulated" if dry_run else "mt5_live")
+    if active_key in BrokerAdapterRegistry.list_registered():
+        BrokerAdapterRegistry.set_active(active_key)
+    return resolved
+
+
+def _build_position_sizer(c: Any) -> Any:
+    from monika.domain.risk.position_sizing import PositionSizer
+
+    return PositionSizer(settings=c.get("settings", {}), mt5_client=c.get("mt5_client"))
+
+
+def _build_risk_gate(
+    c: Any,
+    *,
+    data_provider: Any = None,
+    position_sizer: Any = None,
+    flash_crash_detector: Any = _UNSET,
+) -> Any:
     from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
     from monika.domain.ports import RiskCollaborators, get_default_audit_ledger
     from monika.domain.risk.risk_gate import RiskGate
@@ -297,18 +347,26 @@ def _build_risk_gate(c: Any) -> Any:
 
     rg_settings = c.get("settings", {})
     mt5_cli = c.get("mt5_client")
-    data_provider = c.get("risk_repository")
-    if data_provider is None:
-        data_provider = SqlAlchemyRiskRepository(settings=rg_settings)
-        c.register_instance("risk_repository", data_provider)
+    resolved_provider = data_provider if data_provider is not None else c.get("risk_repository")
+    if resolved_provider is None:
+        resolved_provider = SqlAlchemyRiskRepository(settings=rg_settings)
+        c.register_instance("risk_repository", resolved_provider)
 
-    fc_det = c.get("flash_crash_detector")
-    if fc_det is None:
-        fc_det = FlashCrashDetector(settings=rg_settings, mt5_client=mt5_cli)
-        c.register_instance("flash_crash_detector", fc_det)
+    if flash_crash_detector is _UNSET:
+        fc_det = c.get("flash_crash_detector")
+        if fc_det is None:
+            fc_det = FlashCrashDetector(settings=rg_settings, mt5_client=mt5_cli)
+            c.register_instance("flash_crash_detector", fc_det)
+    else:
+        fc_det = flash_crash_detector
+
+    resolved_sizer = position_sizer if position_sizer is not None else c.get("position_sizer")
+    if resolved_sizer is None:
+        resolved_sizer = _build_position_sizer(c)
+        c.register_instance("position_sizer", resolved_sizer)
 
     collaborators = RiskCollaborators(
-        data_provider=data_provider,
+        data_provider=resolved_provider,
         broker_client=mt5_cli,
         audit_ledger=get_default_audit_ledger(),
     )
@@ -316,11 +374,12 @@ def _build_risk_gate(c: Any) -> Any:
         settings=rg_settings,
         mt5_client=mt5_cli,
         flash_crash_detector=fc_det,
-        data_provider=data_provider,
+        data_provider=resolved_provider,
         modular_risk_registry=ModularRiskRegistry.get_instance(),
         collaborators=collaborators,
         is_kill_switch_active=default_is_kill_switch_active,
         clear_kill_switch_callback=clear_kill_switch_and_estop,
+        position_sizer=resolved_sizer,
     )
 
 
@@ -396,11 +455,17 @@ def build_application_container(
     initial_dry_run = bool((overrides or {}).get("dry_run", resolve_paper_trading_enabled(cfg)))
     container.register("dry_run", initial_dry_run)
 
-    from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
+    from monika.application.execution.broker_registry import BrokerAdapterRegistry
+
+    container.register_instance("broker_registry", BrokerAdapterRegistry)
+    _sync_broker_registry(cfg, dry_run=initial_dry_run)
 
     container.register_factory(
         "broker_adapter",
-        lambda c: create_broker_adapter_from_settings(c.get("settings", {})),
+        lambda c: _sync_broker_registry(
+            c.get("settings", {}),
+            dry_run=bool(c.get("dry_run", False)),
+        ),
     )
 
     from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
@@ -417,6 +482,7 @@ def build_application_container(
         lambda c: FlashCrashDetector(settings=c.get("settings", {}), mt5_client=c.get("mt5_client")),
     )
 
+    container.register_factory("position_sizer", _build_position_sizer)
     container.register_factory("risk_gate", _build_risk_gate)
 
     from monika.domain.market.playbook_screener import PlaybookRegistry
@@ -425,19 +491,6 @@ def build_application_container(
     container.register_factory("playbook_repository", lambda c: PlaybookCatalogRepository())
     PlaybookRegistry.register_default_repository_factory(lambda: PlaybookCatalogRepository())
     PlaybookRegistry.set_repository(PlaybookCatalogRepository())
-
-    # Canonical application services (registered as instance factories, never raw classes)
-    from monika.application.services.market_data_service import MarketDataService
-    from monika.application.services.market_intel_service import MarketIntelService
-    from monika.application.services.portfolio_service import PortfolioService
-    from monika.application.services.system_status_service import SystemStatusService
-    from monika.application.services.trading_service import TradingService
-
-    container.register_factory("portfolio_service", lambda c: PortfolioService())
-    container.register_factory("trading_service", lambda c: TradingService())
-    container.register_factory("market_data_service", lambda c: MarketDataService())
-    container.register_factory("system_status_service", lambda c: SystemStatusService())
-    container.register_factory("market_intel_service", lambda c: MarketIntelService())
 
     # Execution service
     from monika.application.execution.execution_service import ExecutionService
@@ -450,6 +503,7 @@ def build_application_container(
             risk_gate=c.get("risk_gate"),
             broker_adapter=c.get("broker_adapter"),
             dry_run=bool(c.get("dry_run", False)),
+            position_sizer=c.get("position_sizer"),
         )
 
     container.register_factory("execution_service", _build_execution_service)
@@ -1148,34 +1202,198 @@ def get_registered_interface_overrides(*, is_dry_run: bool) -> dict[str, Any]:
     return {"dry_run": bool(is_dry_run)}
 
 
+def _ensure_bootstrap_settings(container: Any, settings: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if not container.has("settings"):
+        if settings is not None:
+            container.register("settings", settings)
+        else:
+            from monika.core.config.settings import load_settings
+
+            container.register("settings", load_settings())
+    return container.get("settings", {})
+
+
+def resolve_shared_position_sizer(
+    settings: Optional[dict[str, Any]] = None,
+    mt5_client: Any = _UNSET,
+) -> Any:
+    """Resolve the singleton PositionSizer from ServiceContainer, falling back cleanly for custom contexts."""
+    from monika.core.container import ServiceContainer, get_container
+
+    container = get_container()
+    existing = container.get("position_sizer")
+    if existing is not None:
+        settings_ok = _settings_compatible_with_container(container, settings)
+        mt5_ok = mt5_client is _UNSET or getattr(existing, "mt5", None) is mt5_client
+        if settings_ok and mt5_ok:
+            return existing
+        eff_cfg = settings if settings is not None else container.get("settings", {})
+        isolated = ServiceContainer()
+        isolated.register("settings", eff_cfg)
+        isolated.register("mt5_client", None if mt5_client is _UNSET else mt5_client)
+        return _build_position_sizer(isolated)
+
+    if settings is not None and container.has("settings") and container.get("settings") != settings:
+        isolated = ServiceContainer()
+        isolated.register("settings", settings)
+        isolated.register("mt5_client", None if mt5_client is _UNSET else mt5_client)
+        return _build_position_sizer(isolated)
+
+    _ensure_bootstrap_settings(container, settings)
+    if mt5_client is not _UNSET and mt5_client is not None and not container.has("mt5_client"):
+        container.register("mt5_client", mt5_client)
+    elif mt5_client is not _UNSET and mt5_client is not container.get("mt5_client"):
+        isolated = ServiceContainer()
+        isolated.register("settings", settings if settings is not None else container.get("settings", {}))
+        isolated.register("mt5_client", mt5_client)
+        return _build_position_sizer(isolated)
+
+    sizer = _build_position_sizer(container)
+    container.register_instance("position_sizer", sizer)
+    return sizer
+
+
 def resolve_shared_risk_gate(
     settings: Optional[dict[str, Any]] = None,
-    mt5_client: Any = None,
+    mt5_client: Any = _UNSET,
+    data_provider: Any = None,
+    flash_crash_detector: Any = _UNSET,
 ) -> Any:
     """Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed."""
-    from monika.core.container import get_container
+    from monika.core.container import ServiceContainer, get_container
 
     container = get_container()
     existing = container.get("risk_gate")
     if existing is not None:
-        return existing
+        settings_ok = _settings_compatible_with_container(container, settings)
+        mt5_ok = mt5_client is _UNSET or getattr(existing, "_mt5", None) is mt5_client
+        dp_ok = data_provider is None or getattr(existing, "_data_provider", None) is data_provider
+        fc_ok = (
+            flash_crash_detector is _UNSET or getattr(existing, "flash_crash_detector", None) is flash_crash_detector
+        )
+        if settings_ok and mt5_ok and dp_ok and fc_ok:
+            return existing
+        eff_cfg = settings if settings is not None else container.get("settings", {})
+        ensure_risk_ports_registered(eff_cfg)
+        isolated = ServiceContainer()
+        isolated.register("settings", eff_cfg)
+        isolated.register("mt5_client", None if mt5_client is _UNSET else mt5_client)
+        return _build_risk_gate(
+            isolated,
+            data_provider=data_provider,
+            flash_crash_detector=flash_crash_detector,
+        )
 
-    if settings is not None:
-        container.register("settings", settings)
-    elif not container.has("settings"):
-        from monika.core.config.settings import load_settings
+    custom_deps = data_provider is not None or flash_crash_detector is not _UNSET
+    if custom_deps or (settings is not None and container.has("settings") and container.get("settings") != settings):
+        eff_cfg = settings if settings is not None else container.get("settings", {})
+        ensure_risk_ports_registered(eff_cfg)
+        isolated = ServiceContainer()
+        isolated.register("settings", eff_cfg)
+        isolated.register("mt5_client", None if mt5_client is _UNSET else mt5_client)
+        return _build_risk_gate(
+            isolated,
+            data_provider=data_provider,
+            flash_crash_detector=flash_crash_detector,
+        )
 
-        container.register("settings", load_settings())
-
-    if mt5_client is not None:
+    eff_settings = _ensure_bootstrap_settings(container, settings)
+    if mt5_client is not _UNSET and mt5_client is not None and not container.has("mt5_client"):
         container.register("mt5_client", mt5_client)
+    elif mt5_client is not _UNSET and mt5_client is not container.get("mt5_client"):
+        ensure_risk_ports_registered(eff_settings)
+        isolated = ServiceContainer()
+        isolated.register("settings", eff_settings)
+        isolated.register("mt5_client", mt5_client)
+        return _build_risk_gate(isolated)
 
-    eff_settings = container.get("settings", {})
     ensure_risk_ports_registered(eff_settings)
+    if not container.has("position_sizer"):
+        container.register_instance("position_sizer", _build_position_sizer(container))
 
     rg = _build_risk_gate(container)
     container.register_instance("risk_gate", rg)
     return rg
+
+
+def resolve_shared_execution_service(
+    settings: Optional[dict[str, Any]] = None,
+    mt5_client: Any = _UNSET,
+    dry_run: Any = _UNSET,
+    broker_adapter: Any = _UNSET,
+    risk_gate: Any = _UNSET,
+    position_sizer: Any = _UNSET,
+) -> Any:
+    """Resolve the singleton ExecutionService from ServiceContainer or build for isolated context."""
+    from monika.application.execution.execution_service import ExecutionService
+    from monika.core.container import get_container
+    from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
+    container = get_container()
+    existing = container.get("execution_service")
+    if existing is not None:
+        settings_ok = _settings_compatible_with_container(container, settings)
+        mt5_ok = mt5_client is _UNSET or getattr(existing, "mt5", None) is mt5_client
+        dry_ok = dry_run is _UNSET or bool(getattr(existing, "dry_run", False)) == bool(dry_run)
+        adapter_ok = broker_adapter is _UNSET or getattr(existing, "broker_adapter", None) is broker_adapter
+        rg_ok = risk_gate is _UNSET or getattr(existing, "gate", None) is risk_gate
+        sizer_ok = position_sizer is _UNSET or getattr(existing, "sizer", None) is position_sizer
+        if settings_ok and mt5_ok and dry_ok and adapter_ok and rg_ok and sizer_ok:
+            return existing
+        eff_cfg = settings if settings is not None else container.get("settings", {})
+        eff_mt5 = getattr(existing, "mt5", None) if mt5_client is _UNSET else mt5_client
+        eff_dry = resolve_paper_trading_enabled(eff_cfg) if dry_run is _UNSET else bool(dry_run)
+        eff_rg = resolve_shared_risk_gate(eff_cfg, mt5_client=eff_mt5) if risk_gate is _UNSET else risk_gate
+        eff_sizer = (
+            resolve_shared_position_sizer(eff_cfg, mt5_client=eff_mt5) if position_sizer is _UNSET else position_sizer
+        )
+        return ExecutionService(
+            settings=eff_cfg,
+            mt5_client=eff_mt5,
+            dry_run=eff_dry,
+            broker_adapter=None if broker_adapter is _UNSET else broker_adapter,
+            risk_gate=eff_rg,
+            position_sizer=eff_sizer,
+        )
+
+    eff_cfg = settings if settings is not None else (container.get("settings", {}) if container.has("settings") else {})
+    eff_mt5 = container.get("mt5_client") if mt5_client is _UNSET else mt5_client
+    eff_dry = (
+        bool(container.get("dry_run"))
+        if dry_run is _UNSET and container.has("dry_run")
+        else (resolve_paper_trading_enabled(eff_cfg) if dry_run is _UNSET else bool(dry_run))
+    )
+    eff_adapter = container.get("broker_adapter") if broker_adapter is _UNSET else broker_adapter
+    eff_rg = (
+        resolve_shared_risk_gate(eff_cfg, mt5_client=eff_mt5 if eff_mt5 is not None else _UNSET)
+        if risk_gate is _UNSET
+        else risk_gate
+    )
+    eff_sizer = (
+        resolve_shared_position_sizer(eff_cfg, mt5_client=eff_mt5 if eff_mt5 is not None else _UNSET)
+        if position_sizer is _UNSET
+        else position_sizer
+    )
+    svc = ExecutionService(
+        settings=eff_cfg,
+        mt5_client=eff_mt5,
+        dry_run=eff_dry,
+        broker_adapter=eff_adapter,
+        risk_gate=eff_rg,
+        position_sizer=eff_sizer,
+    )
+    if (
+        not container.has("execution_service")
+        and _settings_compatible_with_container(container, settings)
+        and mt5_client is _UNSET
+        and dry_run is _UNSET
+        and broker_adapter is _UNSET
+        and risk_gate is _UNSET
+        and position_sizer is _UNSET
+    ):
+        _ensure_bootstrap_settings(container, eff_cfg)
+        container.register_instance("execution_service", svc)
+    return svc
 
 
 def bootstrap_application(

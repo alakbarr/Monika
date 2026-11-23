@@ -26,10 +26,9 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
 
     async def _execute_action(self, action: PendingAction) -> str:
         """Meneruskan aksi yang dikonfirmasi ke ExecutionService."""
-        from monika.application.execution.execution_service import ExecutionService
-        from monika.core.config.settings import load_settings
+        from monika.application.bootstrap import resolve_shared_execution_service
 
-        svc = getattr(self, "execution_service", None) or ExecutionService(self.settings)
+        svc = getattr(self, "execution_service", None) or resolve_shared_execution_service(settings=self.settings)
         params = action.params
 
         if action.action_type == "place_order":

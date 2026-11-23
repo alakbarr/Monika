@@ -61,6 +61,8 @@ class CycleScheduler:
         dry_run: bool = False,
         macro_data_scheduler: Optional[Any] = None,
         risk_gate: Optional[Any] = None,
+        execution_service: Optional[Any] = None,
+        position_sizer: Optional[Any] = None,
     ) -> None:
         self.settings = settings
         self._mt5 = mt5_client
@@ -91,7 +93,8 @@ class CycleScheduler:
         from monika.application.analytics.paper_tracker import PaperTracker
 
         self._paper_tracker = PaperTracker(settings)
-        self._execution_service: Optional[Any] = None
+        self._execution_service: Optional[Any] = execution_service
+        self._position_sizer: Optional[Any] = position_sizer
         self._risk_gate: Optional[Any] = risk_gate
         self._activity_log: Optional[Any] = None
         self._running = False
@@ -452,10 +455,16 @@ class CycleScheduler:
                 )
             if strategy == "close_positions":
                 msg_lines.append(f"\n<b>AUTO-CLOSING non-exempt positions before weekend.</b>")
-                from monika.application.execution.execution_service import ExecutionService
+                from monika.application.bootstrap import resolve_shared_execution_service
 
-                exec_svc = getattr(self, "_execution_service", None) or ExecutionService(
-                    self.settings, self._mt5, dry_run=self.dry_run
+                exec_svc = (
+                    getattr(self, "_execution_service", None)
+                    or getattr(self, "execution_service", None)
+                    or resolve_shared_execution_service(
+                        settings=self.settings,
+                        mt5_client=self._mt5,
+                        dry_run=self.dry_run,
+                    )
                 )
                 for p in positions_at_risk:
                     if p.mt5_ticket and exec_svc:
@@ -468,10 +477,16 @@ class CycleScheduler:
             elif strategy == "close_if_profitable":
                 msg_lines.append(f"\n<b>Applying close_if_profitable strategy.</b>")
                 threshold = weekend_cfg.get("profit_threshold_pct", 0.5)
-                from monika.application.execution.execution_service import ExecutionService
+                from monika.application.bootstrap import resolve_shared_execution_service
 
-                exec_svc = getattr(self, "_execution_service", None) or ExecutionService(
-                    self.settings, self._mt5, dry_run=self.dry_run
+                exec_svc = (
+                    getattr(self, "_execution_service", None)
+                    or getattr(self, "execution_service", None)
+                    or resolve_shared_execution_service(
+                        settings=self.settings,
+                        mt5_client=self._mt5,
+                        dry_run=self.dry_run,
+                    )
                 )
                 for p in positions_at_risk:
                     if p.mt5_ticket and exec_svc and self._mt5:

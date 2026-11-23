@@ -273,9 +273,9 @@ async def compute_actual_risk_state(session, settings: dict, mt5_client=None) ->
 
     portfolio_heat_pct = 0.0
     try:
-        from monika.domain.risk.position_sizing import PositionSizer
+        from monika.application.bootstrap import resolve_shared_position_sizer
 
-        sizer = PositionSizer(settings, mt5_client=mt5_client)
+        sizer = resolve_shared_position_sizer(settings=settings, mt5_client=mt5_client)
         heat_usd = 0.0
         for pos in open_pos_rows:
             if pos.entry_price and pos.stop_loss:

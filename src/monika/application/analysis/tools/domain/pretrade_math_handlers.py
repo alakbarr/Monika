@@ -34,6 +34,7 @@ class ExecutionToolHandlers:
         Deterministic position sizing implementation.
         Computes exact lot size based on account balance and risk formula.
         """
+        from monika.application.bootstrap import resolve_shared_position_sizer
         from monika.domain.risk.position_sizing import calculate_lot_size
 
         mt5 = kwargs.pop("mt5_client", None) or self.mt5_client
@@ -42,6 +43,8 @@ class ExecutionToolHandlers:
                 mt5 = _runtime().get_broker_client(self.settings)
             except Exception:
                 mt5 = None
+        if "position_sizer" not in kwargs:
+            kwargs["position_sizer"] = resolve_shared_position_sizer(settings=self.settings, mt5_client=mt5)
 
         return await calculate_lot_size(
             symbol=symbol,

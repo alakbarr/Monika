@@ -264,7 +264,7 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                         sizing_res = None
                         if calc_lots <= 0.0:
                             try:
-                                from monika.domain.risk.position_sizing import PositionSizer
+                                from monika.application.bootstrap import resolve_shared_position_sizer
 
                                 s_cfg = scheduler.settings if scheduler else {}
                                 r_cfg = s_cfg.get("trading", {}).get("risk", {}) if isinstance(s_cfg, dict) else {}
@@ -290,7 +290,12 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                                     "london_gold_breakout",
                                 ) and isinstance(r_cfg, dict):
                                     pre_slot_mult = float(r_cfg.get("metals_risk_multiplier", 0.85))
-                                sizer = PositionSizer(s_cfg)
+                                sizer = (
+                                    (configurable.get("position_sizer") if isinstance(configurable, dict) else None)
+                                    or getattr(scheduler, "position_sizer", None)
+                                    or getattr(scheduler, "_position_sizer", None)
+                                    or resolve_shared_position_sizer(settings=s_cfg)
+                                )
                                 sizing_res = await sizer.calculate_with_session(
                                     session=rg_session,
                                     symbol=sym,
