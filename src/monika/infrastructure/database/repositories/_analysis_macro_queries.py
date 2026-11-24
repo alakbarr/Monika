@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -202,6 +201,11 @@ async def resolve_chart_workspace_config(repo: Any, symbol: str) -> Dict[str, An
     return await SqlAlchemyUserPreferenceRepository(repo._session).resolve_chart_workspace_config(symbol)
 
 
+def _extract_currency_bias(row: Any) -> Dict[str, Any]:
+    raw_bias = getattr(row, "currency_bias", None)
+    return raw_bias if isinstance(raw_bias, dict) else {}
+
+
 async def get_latest_fundamental_brief(repo: Any, as_of: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
     from monika.infrastructure.database.models import FundamentalBrief
 
@@ -213,12 +217,7 @@ async def get_latest_fundamental_brief(repo: Any, as_of: Optional[datetime] = No
     ).scalar_one_or_none()
     if row is None:
         return None
-    cur_bias = getattr(row, "currency_bias", None)
-    if not isinstance(cur_bias, dict):
-        try:
-            cur_bias = json.loads(getattr(row, "structured_json", None) or "{}").get("currency_bias", {})
-        except Exception:
-            cur_bias = {}
+    cur_bias = _extract_currency_bias(row)
     return {
         "id": getattr(row, "id", None),
         "generated_at": getattr(row, "generated_at", None),
@@ -239,12 +238,7 @@ async def create_fundamental_brief(repo: Any, payload: Dict[str, Any]) -> Dict[s
     repo._session.add(row)
     await repo._session.commit()
     await repo._session.refresh(row)
-    cur_bias = getattr(row, "currency_bias", None)
-    if not isinstance(cur_bias, dict):
-        try:
-            cur_bias = json.loads(getattr(row, "structured_json", None) or "{}").get("currency_bias", {})
-        except Exception:
-            cur_bias = {}
+    cur_bias = _extract_currency_bias(row)
     return {
         "id": getattr(row, "id", None),
         "generated_at": getattr(row, "generated_at", None),

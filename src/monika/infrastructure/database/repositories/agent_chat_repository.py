@@ -256,8 +256,7 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
         trade.exit_reason = exit_reason
         trade.closed_at = closed_at
         trade.pnl_pct = round(pnl_pct, 4)
-        if trade.opened_at:
-            trade.holding_hours = round((closed_at - trade.opened_at).total_seconds() / 3600.0, 2)
+        trade.holding_hours = round((closed_at - trade.opened_at).total_seconds() / 3600.0, 2)
 
         raw_lots = getattr(trade, "lots", 0.01)
         lots = float(raw_lots) if isinstance(raw_lots, (int, float)) else 0.01
