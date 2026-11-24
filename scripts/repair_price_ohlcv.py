@@ -107,12 +107,11 @@ async def backfill_canonical_timestamps(session, broker_offset_sec: int) -> int:
         batch_updates.append({"_id": r_id, "_canon_ts": canon_ts})
         updated += 1
 
-    if batch_updates:
-        update_stmt = text("UPDATE price_ohlcv SET canonical_timestamp = :_canon_ts WHERE id = :_id")
-        for chunk_start in range(0, len(batch_updates), 1000):
-            chunk = batch_updates[chunk_start : chunk_start + 1000]
-            await session.execute(update_stmt, chunk)
-        await session.commit()
+    update_stmt = text("UPDATE price_ohlcv SET canonical_timestamp = :_canon_ts WHERE id = :_id")
+    for chunk_start in range(0, len(batch_updates), 1000):
+        chunk = batch_updates[chunk_start : chunk_start + 1000]
+        await session.execute(update_stmt, chunk)
+    await session.commit()
 
     return updated
 
