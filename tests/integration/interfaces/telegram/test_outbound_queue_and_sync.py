@@ -265,22 +265,20 @@ async def test_telegram_idle_polling_recovery_observation(tmp_path):
     assert "RECOVERED OFFLINE ALERT" in item["text"]
 
 
-def test_action_close_batch_contract_synchronization():
+@pytest.mark.asyncio
+async def test_action_close_batch_contract_synchronization(db_session):
     """Verify POST /api/actions/close-batch aligns contract with frontend expectations."""
-    client = TestClient(app, headers={"X-API-Key": "test_adm_key"})
+    import httpx
+
     env = {"DASHBOARD_API_KEYS": "admin:test_adm_key"}
-
+    transport = httpx.ASGITransport(app=app)
     with patch.dict(os.environ, env):
-        with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_sess_cls:
-            mock_session = create_mock_async_session()
-            mock_sess_cls.return_value.__aenter__.return_value = mock_session
-
-            mock_res = MagicMock()
-            mock_res.scalars.return_value.all.return_value = []
-            mock_session.execute = AsyncMock(return_value=mock_res)
-            mock_session.commit = AsyncMock()
-
-            resp = client.post(
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://test",
+            headers={"X-API-Key": "test_adm_key"},
+        ) as client:
+            resp = await client.post(
                 "/api/v1/actions/close-batch",
                 json={"tickets": [101, 102], "reason": "Test close batch"},
             )

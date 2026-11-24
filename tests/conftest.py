@@ -73,16 +73,9 @@ hypothesis_settings.load_profile(os.getenv("HYPOTHESIS_PROFILE", "ci"))
 
 _INFRA_PORTS_REGISTERED_ONCE = False
 
-# Explicit transitional allowlist of legacy tests that call get_sessionmaker() implicitly
-# without requesting db_session / setup_sqlite_concurrency_db / wal_db_engine.
-# New tests and tests/e2e/ ALWAYS fail closed with RuntimeError.
-_LEGACY_IMPLICIT_MOCK_DB_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        "tests/integration/interfaces/runtime_wiring/test_security_hardening.py",
-        "tests/integration/interfaces/telegram/test_outbound_queue_and_sync.py",
-        "tests/unit/interfaces/telegram/test_telegram_streaming_tools.py",
-    }
-)
+# Permanently locked at zero: implicit mock-DB fallback is completely removed across all tests.
+# Every test that touches the database must request `db_session` / `wal_db_engine` or mock `AsyncSessionLocal` explicitly.
+_LEGACY_IMPLICIT_MOCK_DB_ALLOWLIST: frozenset[str] = frozenset()
 
 
 def _test_notifier_factory():
@@ -430,12 +423,10 @@ def protect_external_boundaries(monkeypatch, request):
             sm = getattr(database_db, "AsyncSessionLocal", None)
             if sm is not None and not isinstance(sm, database_db._AsyncSessionLocalProxy):
                 return sm
-            if rel_test_path.startswith("tests/e2e/") or rel_test_path not in _LEGACY_IMPLICIT_MOCK_DB_ALLOWLIST:
-                raise RuntimeError(
-                    f"Implicit DB sessionmaker access blocked (fail-closed) in '{nodeid}'. "
-                    "Request the `db_session` fixture or mock `AsyncSessionLocal` explicitly."
-                )
-            return lambda *a, **kw: create_mock_async_session()
+            raise RuntimeError(
+                f"Implicit DB sessionmaker access blocked (fail-closed) in '{nodeid}'. "
+                "Request the `db_session` fixture or mock `AsyncSessionLocal` explicitly."
+            )
 
         monkeypatch.setattr(database_db, "get_sessionmaker", safe_get_sessionmaker)
 

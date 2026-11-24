@@ -28,7 +28,7 @@ def test_telegram_bot_chunk_text_html():
 
 @pytest.mark.asyncio
 @patch("monika.application.agent.chat_agent.get_client_for_task")
-async def test_chat_agent_streaming_routes_tools(_mock_get_client):
+async def test_chat_agent_streaming_routes_tools(_mock_get_client, db_session):
     settings = {
         "trading": {"symbols": ["XAUUSD", "EURUSD"]},
         "llm": {"provider": "gemini"},

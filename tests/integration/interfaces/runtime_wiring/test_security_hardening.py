@@ -127,33 +127,36 @@ def test_ws_terminal_disabled_by_default_and_no_task_leak(monkeypatch: pytest.Mo
         assert close_calls == ["test_pty_1"]
 
 
-def test_uploads_chart_config_and_memory_rbac() -> None:
+@pytest.mark.asyncio
+async def test_uploads_chart_config_and_memory_rbac(db_session) -> None:
+    import httpx
     from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 
-    client = TestClient(assemble_unified_dashboard_app())
+    transport = httpx.ASGITransport(app=assemble_unified_dashboard_app())
     env = {"DASHBOARD_API_KEYS": "viewer:view_k,operator:ops_k", "DASHBOARD_API_KEY": ""}
     with patch.dict("os.environ", env):
-        # VIEWER blocked on POST /uploads
-        res_up = client.post(
-            "/api/v1/uploads",
-            headers={"X-API-Key": "view_k"},
-            files={"file": ("test.png", b"\x89PNG\r\n\x1a\n", "image/png")},
-        )
-        assert res_up.status_code == 403
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # VIEWER blocked on POST /uploads
+            res_up = await client.post(
+                "/api/v1/uploads",
+                headers={"X-API-Key": "view_k"},
+                files={"file": ("test.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+            )
+            assert res_up.status_code == 403
 
-        # VIEWER blocked on PUT /market/chart-config
-        res_cc = client.put(
-            "/api/v1/market/chart-config",
-            headers={"X-API-Key": "view_k"},
-            json={"scope": "global", "config": {}},
-        )
-        assert res_cc.status_code == 403
+            # VIEWER blocked on PUT /market/chart-config
+            res_cc = await client.put(
+                "/api/v1/market/chart-config",
+                headers={"X-API-Key": "view_k"},
+                json={"scope": "global", "config": {}},
+            )
+            assert res_cc.status_code == 403
 
-        # Unauthenticated blocked on GET /memory/reflections and POST /memory/search
-        res_get = client.get("/api/v1/memory/reflections")
-        assert res_get.status_code == 401
-        res_search = client.post("/api/v1/memory/search", json={"query": "gold"})
-        assert res_search.status_code == 401
+            # Unauthenticated blocked on GET /memory/reflections and POST /memory/search
+            res_get = await client.get("/api/v1/memory/reflections")
+            assert res_get.status_code == 401
+            res_search = await client.post("/api/v1/memory/search", json={"query": "gold"})
+            assert res_search.status_code == 401
 
 
 def test_config_masking_handles_plural_keys_and_lists() -> None:
