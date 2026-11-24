@@ -3292,7 +3292,8 @@ Monika/
 │   │   │   │   ├── test_data_freshness_macro_expansion.py
 │   │   │   │   ├── test_data_validator.py
 │   │   │   │   └── test_validation_full_coverage.py
-│   │   │   └── test_bulkhead_isolation.py
+│   │   │   ├── test_bulkhead_isolation.py
+│   │   │   └── test_root_wiring_full_coverage.py
 │   │   ├── core/
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analytics_full_coverage.py
@@ -4060,4 +4061,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3589
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3590
