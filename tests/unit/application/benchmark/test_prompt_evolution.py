@@ -6,12 +6,14 @@ from monika.application.benchmark.judge import JUDGE_PERSONAS, judge_output_ense
 
 @pytest.mark.asyncio
 async def test_gepa_lite_evolver():
-    mock_client = AsyncMock()
-    mock_client.generate.return_value = (
-        "Mutated prompt variant with all safety rules preserved and compact instructions.\n"
-        "Must preserve all risk invariants and trading criteria."
+    mock_client = MagicMock(spec=["generate"])
+    mock_client.generate = AsyncMock(
+        return_value=(
+            "Mutated prompt variant with all safety rules preserved and compact instructions.\n"
+            "Must preserve all risk invariants and trading criteria."
+        )
     )
-    with patch("monika.infrastructure.providers.llm_factory.get_client_for_task", return_value=mock_client):
+    with patch("monika.application.benchmark.prompt_evolution.get_llm_client_for_task", return_value=mock_client):
         evolver = GEPALiteEvolver()
         res = await evolver.evolve_round(session=None, population_size=2, generations=1)
         assert "prompt" in res

@@ -1164,10 +1164,22 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
     muts3 = await lite._generate_mutations(_MutFailClient(), "base prompt", 1, "devops")
     assert len(muts1) == 1 and muts2 == ["base prompt"] and muts3 == ["base prompt"]
 
-    # evolve_round skipping invalid mutations + non-trading role invariant check
+    # evolve_round skipping invalid mutations + valid non-trading mutation without evaluator_fn
     monkeypatch.setattr(prompt_evolution, "get_llm_client_for_task", lambda r, s: _MutGenClient())
     res_skip_inv = await lite.evolve_round(population_size=1, generations=1, target_component="trading")
     assert res_skip_inv["generation"] == 0
+
+    class _ValidMutGenClient:
+        async def generate(self, prompt: str, system: str = "", temperature: float = 0.0) -> str:
+            return "calculate_position_size priced_in untrusted_external_content " + (
+                "verified debate rubric clause " * 12
+            )
+
+    monkeypatch.setattr(prompt_evolution, "get_llm_client_for_task", lambda r, s: _ValidMutGenClient())
+    res_no_eval = await lite.evolve_round(
+        population_size=1, generations=1, target_component="debate_judge", evaluator_fn=None
+    )
+    assert res_no_eval["generation"] == 0
 
     # _load_current fallbacks when prompt_compiler / per_asset raise
     with monkeypatch.context() as mp:

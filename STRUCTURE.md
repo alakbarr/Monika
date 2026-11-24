@@ -3089,19 +3089,25 @@ Monika/
 │   │   │   ├── benchmark/
 │   │   │   │   ├── test_alpha_arena.py
 │   │   │   │   ├── test_benchmark_and_fail_closed_swarm.py
+│   │   │   │   ├── test_benchmark_full_coverage.py
 │   │   │   │   ├── test_eval_harness_and_gepa_ssot.py
 │   │   │   │   ├── test_gepa_full.py
 │   │   │   │   ├── test_paired_evaluator.py
 │   │   │   │   ├── test_prompt_evolution.py
+│   │   │   │   ├── test_task_specs_full_coverage.py
 │   │   │   │   └── test_trade_trajectory.py
 │   │   │   ├── calibration/
+│   │   │   │   ├── test_calibration_full_coverage.py
 │   │   │   │   ├── test_cds_threshold_calibrator.py
 │   │   │   │   ├── test_confidence_calibrator.py
 │   │   │   │   └── test_platt_isotonic_calibration.py
+│   │   │   ├── diagnostics/
+│   │   │   │   └── test_diagnostics_full_coverage.py
 │   │   │   ├── evals/
 │   │   │   │   ├── test_eval_metrics_and_ab_runner.py
 │   │   │   │   ├── test_eval_reliability.py
 │   │   │   │   ├── test_evals_and_observability.py
+│   │   │   │   ├── test_evals_full_coverage.py
 │   │   │   │   ├── test_harness_audit.py
 │   │   │   │   ├── test_llm_replay.py
 │   │   │   │   ├── test_offline_evals.py
@@ -3124,6 +3130,8 @@ Monika/
 │   │   │   │   │   ├── test_service_base.py
 │   │   │   │   │   └── test_tranche_execution.py
 │   │   │   │   └── test_execution_100pct_coverage.py
+│   │   │   ├── governance/
+│   │   │   │   └── test_run_manifest_full_coverage.py
 │   │   │   ├── graph/
 │   │   │   │   ├── test_context_hygiene.py
 │   │   │   │   ├── test_data_node_recovery.py
@@ -3150,7 +3158,8 @@ Monika/
 │   │   │   │   ├── test_orchestrator_entrypoints_and_builder.py
 │   │   │   │   └── test_orchestrator_monitors_and_recovery.py
 │   │   │   ├── planning/
-│   │   │   │   └── test_session_plan.py
+│   │   │   │   ├── test_session_plan.py
+│   │   │   │   └── test_session_plan_full_coverage.py
 │   │   │   ├── plugins/
 │   │   │   │   ├── test_broker_plugins.py
 │   │   │   │   ├── test_functional_compatibility.py
@@ -3228,7 +3237,8 @@ Monika/
 │   │   │   │   └── test_unified_skills.py
 │   │   │   ├── validation/
 │   │   │   │   ├── test_data_freshness_macro_expansion.py
-│   │   │   │   └── test_data_validator.py
+│   │   │   │   ├── test_data_validator.py
+│   │   │   │   └── test_validation_full_coverage.py
 │   │   │   └── test_bulkhead_isolation.py
 │   │   ├── core/
 │   │   │   ├── analytics/
@@ -3937,4 +3947,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 432 | **Total Tracked Files**: 3474
+**Total Tracked Directories**: 434 | **Total Tracked Files**: 3482

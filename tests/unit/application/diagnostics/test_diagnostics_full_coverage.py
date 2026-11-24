@@ -166,32 +166,43 @@ async def test_system_doctor_runtime_fs_deps_config_creds_mt5(monkeypatch: pytes
         mp.setattr("monika.application.validation.data_validator.is_forex_market_closed", lambda dt: False)
         doc.check_market_session()
 
-    doc.check_configuration(
-        {
-            "paper_trading": {"enabled": True},
-            "llm": {"task_roles": {"r": {}}},
-            "guardian": {"port": 8001},
-            "dashboard": {"port": 8000},
-            "timesfm": {"sidecar_url": "http://127.0.0.1:8002"},
-        }
-    )
-    doc.check_configuration(
-        {
-            "paper_trading": {},
-            "llm": {},
-            "guardian": SimpleNamespace(port=8002),
-            "dashboard": {"port": 8000},
-            "timesfm": {"sidecar_url": "http://127.0.0.1:8002"},
-        }
-    )
-    doc.check_configuration(
-        {"guardian": {"port": 8000}, "dashboard": {"port": 8000}, "timesfm": {"sidecar_url": "http://127.0.0.1:8002"}}
-    )
-    doc.check_configuration(
-        {"guardian": {"port": 8001}, "dashboard": {"port": 8002}, "timesfm": {"sidecar_url": "http://127.0.0.1:8002"}}
-    )
-    bad_settings: Any = None
-    doc.check_configuration(bad_settings)  # hits except Exception
+    with monkeypatch.context() as mp:
+        for k in ("GUARDIAN_PORT", "DASHBOARD_PORT", "TIMESFM_SIDECAR_URL", "TIMESFM_PORT"):
+            mp.delenv(k, raising=False)
+        doc.check_configuration(
+            {
+                "paper_trading": {"enabled": True},
+                "llm": {"task_roles": {"r": {}}},
+                "guardian": {"port": 8001},
+                "dashboard": {"port": 8000},
+                "timesfm": {"sidecar_url": "http://127.0.0.1:8002"},
+            }
+        )
+        doc.check_configuration(
+            {
+                "paper_trading": {},
+                "llm": {},
+                "guardian": SimpleNamespace(port=8002),
+                "dashboard": {"port": 8000},
+                "timesfm": {"sidecar_url": "http://127.0.0.1:8002"},
+            }
+        )
+        doc.check_configuration(
+            {
+                "guardian": {"port": 8000},
+                "dashboard": {"port": 8000},
+                "timesfm": {"sidecar_url": "http://127.0.0.1:8002"},
+            }
+        )
+        doc.check_configuration(
+            {
+                "guardian": {"port": 8001},
+                "dashboard": {"port": 8002},
+                "timesfm": {"sidecar_url": "http://127.0.0.1:8002"},
+            }
+        )
+        bad_settings: Any = None
+        doc.check_configuration(bad_settings)  # hits except Exception
 
     # 5. check_credentials across env keys, CLI auth variants, claude CLI, and all missing
     with monkeypatch.context() as mp:
@@ -245,13 +256,16 @@ async def test_system_doctor_runtime_fs_deps_config_creds_mt5(monkeypatch: pytes
         port.auth_exc = None
 
     # 6. check_mt5 across path exists, paper, non-paper warn, offset ok/error
-    mt5_exe = tmp_path / "terminal64.exe"
-    mt5_exe.write_text("bin", encoding="utf-8")
-    doc.check_mt5({"mt5": {"path": str(mt5_exe), "login": "123"}, "paper_trading": {"enabled": True}})
-    doc.check_mt5({"paper_trading": {"enabled": True}})
-    port.offset_exc = RuntimeError("no offset")
-    doc.check_mt5({"paper_trading": {"enabled": False}, "mt5": {}})
-    port.offset_exc = None
+    with monkeypatch.context() as mp:
+        for k in ("MT5_PATH", "MT5_ACCOUNT", "MT5_LOGIN"):
+            mp.delenv(k, raising=False)
+        mt5_exe = tmp_path / "terminal64.exe"
+        mt5_exe.write_text("bin", encoding="utf-8")
+        doc.check_mt5({"mt5": {"path": str(mt5_exe), "login": "123"}, "paper_trading": {"enabled": True}})
+        doc.check_mt5({"paper_trading": {"enabled": True}})
+        port.offset_exc = RuntimeError("no offset")
+        doc.check_mt5({"paper_trading": {"enabled": False}, "mt5": {}})
+        port.offset_exc = None
 
 
 @pytest.mark.asyncio
