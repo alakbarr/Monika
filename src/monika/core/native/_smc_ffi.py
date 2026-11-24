@@ -195,7 +195,7 @@ def find_fvg_f64(
     if lib is None:
         return None
     n = len(highs)
-    if n < 3 or len(lows) != n or len(atr) != n:
+    if n < 3 or len(lows) != n or len(atr) != n or not math.isfinite(min_atr_factor) or min_atr_factor < 0.0:
         return None
 
     h_arr = np.ascontiguousarray(highs, dtype=np.float64)
@@ -266,6 +266,15 @@ def find_order_blocks_f64(
     h_arr = np.ascontiguousarray(highs, dtype=np.float64)
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
+    if not (
+        np.all(np.isfinite(o_arr))
+        and np.all(np.isfinite(h_arr))
+        and np.all(np.isfinite(l_arr))
+        and np.all(np.isfinite(c_arr))
+    ):
+        return None
+    if not is_scalar_atr and (np.isinf(atr_arr).any() or np.any(atr_arr < 0.0)):
+        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None:
@@ -320,6 +329,7 @@ def find_order_blocks_f64(
                 out_confirmed[:c],
                 out_mitigated[:c],
             )
+        return None
 
     # Pure NumPy fallback matching causal Rust kernel
     indices_list: list[int] = []
@@ -401,11 +411,13 @@ def find_sr_zones_f64(
     Returns: (price_high, price_low, touches, last_touched_timestamps)
     """
     n = len(prices)
-    if n == 0 or len(timestamps) != n:
+    if n == 0 or len(timestamps) != n or not math.isfinite(tolerance) or tolerance < 0.0 or min_touches < 0:
         return None
 
     p_arr = np.ascontiguousarray(prices, dtype=np.float64)
     t_arr = np.ascontiguousarray(timestamps, dtype=np.float64)
+    if not np.all(np.isfinite(p_arr)) or not np.all(np.isfinite(t_arr)):
+        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None:
@@ -429,6 +441,7 @@ def find_sr_zones_f64(
         if count >= 0:
             c = int(count)
             return out_p_high[:c], out_p_low[:c], out_touches[:c], out_last_ts[:c]
+        return None
 
     # Pure NumPy fallback
     order = np.argsort(p_arr)
@@ -452,8 +465,6 @@ def find_sr_zones_f64(
         cluster_t = [t_i]
 
         for j in range(i + 1, n):
-            if used[j]:
-                continue
             p_j = sorted_p[j]
             t_j = sorted_t[j]
             denom = max(1e-8, abs(p_i))
@@ -499,6 +510,8 @@ def detect_structure_breaks_f64(
     s_idx = np.ascontiguousarray(swing_indices, dtype=np.uintp)
     s_p = np.ascontiguousarray(swing_prices, dtype=np.float64)
     s_t = np.ascontiguousarray(swing_types, dtype=np.uint8)
+    if not np.all(np.isfinite(c_arr)) or not np.all(np.isfinite(s_p)) or np.any((s_t != 1) & (s_t != 2)):
+        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None:
@@ -525,6 +538,7 @@ def detect_structure_breaks_f64(
         if count >= 0:
             c = int(count)
             return out_b_idx[:c], out_b_type[:c], out_dir[:c], out_prices[:c]
+        return None
 
     # Pure NumPy fallback
     current_trend = 0  # 0 = ranging, 1 = bullish, 2 = bearish
@@ -601,7 +615,14 @@ def find_wick_fvg_f64(
     if lib is None or not hasattr(lib, "monika_find_wick_fvg_f64"):
         return None
 
-    if highs.ndim != 1 or lows.ndim != 1 or len(highs) != len(lows) or len(highs) < 3:
+    if (
+        highs.ndim != 1
+        or lows.ndim != 1
+        or len(highs) != len(lows)
+        or len(highs) < 3
+        or not math.isfinite(min_atr)
+        or min_atr < 0.0
+    ):
         return None
 
     n = len(highs)

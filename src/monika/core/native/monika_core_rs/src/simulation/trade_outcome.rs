@@ -51,6 +51,7 @@ pub fn simulate_single_trade_outcome(
 ) -> Result<SimulatedTradeOutcome, MonikaError> {
     let n = future_opens.len();
     if n == 0
+        || n > i32::MAX as usize
         || future_highs.len() != n
         || future_lows.len() != n
         || future_closes.len() != n
@@ -67,9 +68,27 @@ pub fn simulate_single_trade_outcome(
         ));
     }
 
-    if entry_price.is_nan() || sl.is_nan() || tp.is_nan() {
+    if !entry_price.is_finite()
+        || entry_price <= 0.0
+        || !sl.is_finite()
+        || sl <= 0.0
+        || !tp.is_finite()
+        || tp <= 0.0
+        || !slippage_cost.is_finite()
+        || slippage_cost < 0.0
+    {
         return Err(MonikaError::InvalidDimensions(
-            "Trade price parameters must not be NaN".to_string(),
+            "Trade price parameters must be finite and strictly positive, slippage >= 0".to_string(),
+        ));
+    }
+
+    if !future_opens.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !future_highs.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !future_lows.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !future_closes.iter().all(|v| v.is_finite() && *v > 0.0)
+    {
+        return Err(MonikaError::MathError(
+            "Future OHLC slices must contain finite positive prices".to_string(),
         ));
     }
 
@@ -202,11 +221,56 @@ pub fn simulate_batch_trade_outcomes(
     }
 
     let total_candles = opens.len();
+    if total_candles == 0
+        || total_candles > i32::MAX as usize
+        || highs.len() != total_candles
+        || lows.len() != total_candles
+        || closes.len() != total_candles
+        || timestamps.len() != total_candles
+    {
+        return Err(MonikaError::InvalidDimensions(
+            "Candle slices must have equal, non-zero length".to_string(),
+        ));
+    }
+    if !slippage_cost.is_finite() || slippage_cost < 0.0 {
+        return Err(MonikaError::InvalidDimensions(
+            "slippage_cost must be finite and non-negative".to_string(),
+        ));
+    }
+    if !opens.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !highs.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !lows.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !closes.iter().all(|v| v.is_finite() && *v > 0.0)
+    {
+        return Err(MonikaError::MathError(
+            "Candle OHLC slices must contain finite positive prices".to_string(),
+        ));
+    }
+
     let mut outcomes = Vec::with_capacity(m);
 
     for k in 0..m {
+        if directions[k] != 1 && directions[k] != -1 {
+            return Err(MonikaError::InvalidDimensions(
+                "Direction must be 1 (Buy) or -1 (Sell)".to_string(),
+            ));
+        }
+        if !entry_prices[k].is_finite()
+            || entry_prices[k] <= 0.0
+            || !sls[k].is_finite()
+            || sls[k] <= 0.0
+            || !tps[k].is_finite()
+            || tps[k] <= 0.0
+        {
+            return Err(MonikaError::InvalidDimensions(
+                "Trade price parameters must be finite and strictly positive".to_string(),
+            ));
+        }
+
         let sig_idx = signal_bar_indices[k];
-        let exec_start = sig_idx + 1;
+        let Some(exec_start) = sig_idx.checked_add(1) else {
+            return Err(MonikaError::InvalidLength);
+        };
 
         if exec_start >= total_candles {
             // Signal at or beyond end of candle history; cannot evaluate outcome
@@ -432,5 +496,89 @@ mod tests {
         assert_eq!(outcome.exit_reason, 2); // Time exit at bar 1 close
         assert_eq!(outcome.exit_price, 1.0998);
         assert_eq!(outcome.bars_held, 2);
+    }
+
+    #[test]
+    fn test_simulate_all_branches_and_c_abi_fail_closed() {
+        let o = [1.1000, 1.0900];
+        let h = [1.1200, 1.1200];
+        let l = [1.0800, 1.0800];
+        let c = [1.1000, 1.1000];
+        let t = [1000i64, 1060];
+
+        // Buy gap open past SL
+        let g_buy = simulate_single_trade_outcome(1, 1.1000, 1.1050, 1.1500, 0.0001, 0, &o, &h, &l, &c, &t).unwrap();
+        assert_eq!(g_buy.exit_reason, 0);
+        // Buy intrabar SL+TP collision -> SL wins
+        let col_buy = simulate_single_trade_outcome(1, 1.1000, 1.0950, 1.1100, 0.0001, 1, &o, &h, &l, &c, &t).unwrap();
+        assert_eq!(col_buy.exit_reason, 0);
+        // Sell gap open past SL, intrabar collision, SL, TP, risk_dist <= 1e-7
+        let g_sell = simulate_single_trade_outcome(-1, 1.1000, 1.0950, 1.0500, 0.0001, 1, &o, &h, &l, &c, &t).unwrap();
+        assert_eq!(g_sell.exit_reason, 0);
+        let col_sell = simulate_single_trade_outcome(-1, 1.1000, 1.1100, 1.0900, 0.0001, 1, &o, &h, &l, &c, &t).unwrap();
+        assert_eq!(col_sell.exit_reason, 0);
+        let sl_sell = simulate_single_trade_outcome(-1, 1.1000, 1.1100, 1.0500, 0.0001, 1, &o, &h, &l, &c, &t).unwrap();
+        assert_eq!(sl_sell.exit_reason, 0);
+        let tp_sell = simulate_single_trade_outcome(-1, 1.1000, 1.1500, 1.0900, 0.0001, 1, &o, &h, &l, &c, &t).unwrap();
+        assert_eq!(tp_sell.exit_reason, 1);
+        let tiny_r = simulate_single_trade_outcome(1, 1.1000, 1.1000, 1.1500, 0.0, 1, &[1.1000], &[1.1600], &[1.1000], &[1.1500], &[1000]).unwrap();
+        assert_eq!(tiny_r.exit_reason, 0);
+
+        // C-ABI single trade null ptrs, len=0, invalid params, NaN/+Inf/-Inf
+        let mut out = SimulatedTradeOutcome::default();
+        assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, std::ptr::null(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+        assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), std::ptr::null(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+        assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), std::ptr::null(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+        assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), std::ptr::null(), t.as_ptr(), 2, &mut out), -1);
+        assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), std::ptr::null(), 2, &mut out), -1);
+        assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, std::ptr::null_mut()), -1);
+        assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 0, &mut out), -1);
+        assert_eq!(monika_sim_trade_outcome_f64(0, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_sim_trade_outcome_f64(1, bad, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+            assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, bad, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+            assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, bad, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+            let bad_slice = [1.1, bad];
+            assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, bad_slice.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+            assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), bad_slice.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+            assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), bad_slice.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+            assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, 0.0, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), bad_slice.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+        }
+        for bad_slip in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, bad_slip, 1, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, &mut out), -1);
+        }
+
+        // Batch C-ABI: valid + every null ptr + len=0 + sig_idx overflow + invalid trade + NaN
+        let dirs = [1i32, -1];
+        let sigs = [0usize, 1];
+        let eps = [1.1, 1.1];
+        let sls = [1.05, 1.15];
+        let tps = [1.11, 1.05];
+        let mut outs = [SimulatedTradeOutcome::default(); 2];
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), 0);
+        assert_eq!(outs[1].bars_held, 0);
+
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(std::ptr::null(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), std::ptr::null(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), std::ptr::null(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), std::ptr::null(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), std::ptr::null(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, std::ptr::null(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), std::ptr::null(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), std::ptr::null(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), std::ptr::null(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), std::ptr::null(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, std::ptr::null_mut()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 0, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 0, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), [usize::MAX, 0].as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64([0, 1].as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), [1.1, f64::NAN].as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, -0.1, 2, o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_batch_trade_outcomes_f64(dirs.as_ptr(), sigs.as_ptr(), eps.as_ptr(), sls.as_ptr(), tps.as_ptr(), 2, 0.0, 2, [1.1, f64::INFINITY].as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), t.as_ptr(), 2, outs.as_mut_ptr()), -1);
+
+        assert!(simulate_batch_trade_outcomes(&[], &sigs, &eps, &sls, &tps, 0.0, 2, &o, &h, &l, &c, &t).is_err());
+        assert!(simulate_batch_trade_outcomes(&dirs, &sigs, &eps, &sls, &tps, 0.0, 2, &[], &h, &l, &c, &t).is_err());
     }
 }

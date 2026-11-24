@@ -74,12 +74,17 @@ pub extern "C" fn monika_find_sr_zones_f64(
         || out_touches_ptr.is_null()
         || out_last_touched_ptr.is_null()
         || len == 0
+        || !tolerance.is_finite()
+        || tolerance < 0.0
     {
         return -1;
     }
 
     let prices = unsafe { slice::from_raw_parts(prices_ptr, len) };
     let timestamps = unsafe { slice::from_raw_parts(timestamps_ptr, len) };
+    if !prices.iter().all(|v| v.is_finite()) || !timestamps.iter().all(|v| v.is_finite()) {
+        return -1;
+    }
 
     let out_price_high = unsafe { slice::from_raw_parts_mut(out_price_high_ptr, len) };
     let out_price_low = unsafe { slice::from_raw_parts_mut(out_price_low_ptr, len) };
@@ -229,6 +234,13 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
     let swing_prices = unsafe { slice::from_raw_parts(swing_prices_ptr, n_swings) };
     let swing_types = unsafe { slice::from_raw_parts(swing_types_ptr, n_swings) };
 
+    if !closes.iter().all(|v| v.is_finite())
+        || !swing_prices.iter().all(|v| v.is_finite())
+        || swing_types.iter().any(|&t| t != 1 && t != 2)
+    {
+        return -1;
+    }
+
     let out_break_indices = unsafe { slice::from_raw_parts_mut(out_break_indices_ptr, n_swings) };
     let out_break_types = unsafe { slice::from_raw_parts_mut(out_break_types_ptr, n_swings) };
     let out_directions = unsafe { slice::from_raw_parts_mut(out_directions_ptr, n_swings) };
@@ -244,6 +256,9 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
 
     for s in 0..n_swings {
         let s_idx = swing_indices[s];
+        let Some(end_i) = s_idx.checked_add(1).map(|v| v.min(len)) else {
+            return -1;
+        };
         let price = swing_prices[s];
         let typ = swing_types[s]; // 1 = high, 2 = low
 
@@ -251,7 +266,6 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
             if let Some(lh) = last_high {
                 if price > lh {
                     let start_i = last_high_idx;
-                    let end_i = (s_idx + 1).min(len);
                     let mut break_idx: Option<usize> = None;
 
                     for c in start_i..end_i {
@@ -280,7 +294,6 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
             if let Some(ll) = last_low {
                 if price < ll {
                     let start_i = last_low_idx;
-                    let end_i = (s_idx + 1).min(len);
                     let mut break_idx: Option<usize> = None;
 
                     for c in start_i..end_i {
@@ -321,5 +334,82 @@ mod tests {
         let timestamps = [1.0, 2.0, 3.0, 4.0, 5.0];
         let res = find_sr_zones(&prices, &timestamps, 0.01, 2).unwrap();
         assert_eq!(res.len(), 2);
+    }
+
+    #[test]
+    fn test_structure_breaks_and_sr_c_abi_fail_closed() {
+        // Exercise BOS + CHoCH in both bullish and bearish directions
+        let closes = [100.0, 102.0, 99.0, 105.0, 95.0, 100.0, 106.0];
+        let s_idx = [1usize, 2, 3, 4, 5, 6];
+        let s_p = [102.0, 99.0, 105.0, 95.0, 100.0, 106.0];
+        let s_t = [1u8, 2, 1, 2, 1, 1];
+        let breaks = detect_structure_breaks(&closes, &s_idx, &s_p, &s_t).unwrap();
+        assert!(breaks.iter().any(|b| b.direction == 1 && b.break_type == 1)); // bullish BOS
+        assert!(breaks.iter().any(|b| b.direction == 2 && b.break_type == 2)); // bearish CHoCH
+        assert!(breaks.iter().any(|b| b.direction == 1 && b.break_type == 2)); // bullish CHoCH
+
+        // Bearish BOS + higher-low trend switch
+        let closes2 = [100.0, 105.0, 102.0, 95.0, 98.0];
+        let b2 = detect_structure_breaks(&closes2, &[1, 2, 3, 4], &[105.0, 102.0, 95.0, 98.0], &[1, 2, 2, 2]).unwrap();
+        assert!(b2.iter().any(|b| b.direction == 2 && b.break_type == 1));
+
+        // C-ABI fail closed for monika_find_sr_zones_f64
+        let prices = [100.0, 100.1];
+        let ts = [1.0, 2.0];
+        let mut ph = [0.0; 2];
+        let mut pl = [0.0; 2];
+        let mut touches = [0usize; 2];
+        let mut last = [0.0; 2];
+        assert_eq!(monika_find_sr_zones_f64(std::ptr::null(), ts.as_ptr(), 2, 0.01, 2, ph.as_mut_ptr(), pl.as_mut_ptr(), touches.as_mut_ptr(), last.as_mut_ptr()), -1);
+        assert_eq!(monika_find_sr_zones_f64(prices.as_ptr(), std::ptr::null(), 2, 0.01, 2, ph.as_mut_ptr(), pl.as_mut_ptr(), touches.as_mut_ptr(), last.as_mut_ptr()), -1);
+        assert_eq!(monika_find_sr_zones_f64(prices.as_ptr(), ts.as_ptr(), 2, 0.01, 2, std::ptr::null_mut(), pl.as_mut_ptr(), touches.as_mut_ptr(), last.as_mut_ptr()), -1);
+        assert_eq!(monika_find_sr_zones_f64(prices.as_ptr(), ts.as_ptr(), 2, 0.01, 2, ph.as_mut_ptr(), std::ptr::null_mut(), touches.as_mut_ptr(), last.as_mut_ptr()), -1);
+        assert_eq!(monika_find_sr_zones_f64(prices.as_ptr(), ts.as_ptr(), 2, 0.01, 2, ph.as_mut_ptr(), pl.as_mut_ptr(), std::ptr::null_mut(), last.as_mut_ptr()), -1);
+        assert_eq!(monika_find_sr_zones_f64(prices.as_ptr(), ts.as_ptr(), 2, 0.01, 2, ph.as_mut_ptr(), pl.as_mut_ptr(), touches.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_find_sr_zones_f64(prices.as_ptr(), ts.as_ptr(), 0, 0.01, 2, ph.as_mut_ptr(), pl.as_mut_ptr(), touches.as_mut_ptr(), last.as_mut_ptr()), -1);
+        for bad in [-0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_find_sr_zones_f64(prices.as_ptr(), ts.as_ptr(), 2, bad, 2, ph.as_mut_ptr(), pl.as_mut_ptr(), touches.as_mut_ptr(), last.as_mut_ptr()), -1);
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_find_sr_zones_f64([100.0, bad].as_ptr(), ts.as_ptr(), 2, 0.01, 2, ph.as_mut_ptr(), pl.as_mut_ptr(), touches.as_mut_ptr(), last.as_mut_ptr()), -1);
+            assert_eq!(monika_find_sr_zones_f64(prices.as_ptr(), [1.0, bad].as_ptr(), 2, 0.01, 2, ph.as_mut_ptr(), pl.as_mut_ptr(), touches.as_mut_ptr(), last.as_mut_ptr()), -1);
+        }
+        assert!(find_sr_zones(&[], &[], 0.01, 2).is_err());
+        assert!(find_sr_zones(&prices, &ts, -0.1, 2).is_err());
+    }
+
+    #[test]
+    fn test_monika_detect_structure_breaks_c_abi_fail_closed() {
+        let closes = [100.0, 102.0, 99.0, 105.0, 95.0, 100.0, 106.0];
+        let s_idx = [1usize, 2, 3, 4, 5, 6];
+        let s_p = [102.0, 99.0, 105.0, 95.0, 100.0, 106.0];
+        let s_t = [1u8, 2, 1, 2, 1, 1];
+
+        let mut bi = [0usize; 8];
+        let mut bt = [0u8; 8];
+        let mut bd = [0u8; 8];
+        let mut bp = [0.0; 8];
+        assert_eq!(monika_detect_structure_breaks_f64(std::ptr::null(), 7, s_idx.as_ptr(), s_p.as_ptr(), s_t.as_ptr(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, std::ptr::null(), s_p.as_ptr(), s_t.as_ptr(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, s_idx.as_ptr(), std::ptr::null(), s_t.as_ptr(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, s_idx.as_ptr(), s_p.as_ptr(), std::ptr::null(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, s_idx.as_ptr(), s_p.as_ptr(), s_t.as_ptr(), 6, std::ptr::null_mut(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, s_idx.as_ptr(), s_p.as_ptr(), s_t.as_ptr(), 6, bi.as_mut_ptr(), std::ptr::null_mut(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, s_idx.as_ptr(), s_p.as_ptr(), s_t.as_ptr(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), std::ptr::null_mut(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, s_idx.as_ptr(), s_p.as_ptr(), s_t.as_ptr(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 0, s_idx.as_ptr(), s_p.as_ptr(), s_t.as_ptr(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, s_idx.as_ptr(), s_p.as_ptr(), s_t.as_ptr(), 0, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, [usize::MAX, 1].as_ptr(), [10.0, 11.0].as_ptr(), [1, 1].as_ptr(), 2, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, [0, 1].as_ptr(), [10.0, 11.0].as_ptr(), [9, 1].as_ptr(), 2, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bc = closes;
+            bc[0] = bad;
+            assert_eq!(monika_detect_structure_breaks_f64(bc.as_ptr(), 7, s_idx.as_ptr(), s_p.as_ptr(), s_t.as_ptr(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+            let mut bsp = s_p;
+            bsp[0] = bad;
+            assert_eq!(monika_detect_structure_breaks_f64(closes.as_ptr(), 7, s_idx.as_ptr(), bsp.as_ptr(), s_t.as_ptr(), 6, bi.as_mut_ptr(), bt.as_mut_ptr(), bd.as_mut_ptr(), bp.as_mut_ptr()), -1);
+        }
+        assert!(detect_structure_breaks(&[], &s_idx, &s_p, &s_t).is_err());
+        assert!(detect_structure_breaks(&closes, &[usize::MAX], &[10.0], &[1]).is_err());
     }
 }

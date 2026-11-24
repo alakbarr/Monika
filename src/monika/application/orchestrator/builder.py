@@ -196,7 +196,9 @@ class AgentBuilderComponent:
         if shared_risk_gate is None:
             shared_risk_gate = getattr(self.execution_service, "risk_gate", None)
         mt5_common = self.settings.get("execution", {}).get("mt5_common_dir", "")
-        hb_mgr: Any = broker_gateway.create_heartbeat_manager(common_path=mt5_common)
+        raw_magic = self.settings.get("trading", {}).get("mt5", {}).get("magic")
+        expected_magic = int(raw_magic) if raw_magic is not None and not isinstance(raw_magic, bool) else None
+        hb_mgr: Any = broker_gateway.create_heartbeat_manager(common_path=mt5_common, expected_magic=expected_magic)
         self.heartbeat_mgr = hb_mgr
         self.ea_watchdog = hb_mgr.get_watchdog()
 

@@ -7,7 +7,7 @@ disconnects, or fails to write its heartbeat within threshold.
 
 import asyncio
 import logging
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import EA_STALE_THRESHOLD_SECONDS, HeartbeatManager
 
@@ -28,8 +28,16 @@ class EAWatchdog:
         on_trip_callback: Optional[Callable[[str], Any]] = None,
         on_recover_callback: Optional[Callable[[], Any]] = None,
         consecutive_failures_threshold: int = 1,
+        expected_magic: Optional[int] = None,
+        settings: Optional[Mapping[str, Any]] = None,
     ):
-        self.hb_manager = heartbeat_manager or HeartbeatManager()
+        self.hb_manager = heartbeat_manager or HeartbeatManager(
+            expected_magic=expected_magic,
+            settings=settings,
+        )
+        self.expected_magic: Optional[int] = (
+            int(expected_magic) if expected_magic is not None else getattr(self.hb_manager, "expected_magic", None)
+        )
         self.stale_threshold = stale_threshold_seconds
         self.check_interval = check_interval_seconds
         self.on_trip_callback = on_trip_callback
@@ -71,13 +79,22 @@ class EAWatchdog:
         Returns:
             (is_healthy: bool, stale_seconds: int)
         """
-        alive, stale = self.hb_manager.check_ea_alive(stale_threshold_seconds=self.stale_threshold)
+        if self.expected_magic is not None and isinstance(self.hb_manager, HeartbeatManager):
+            alive, stale = self.hb_manager.check_ea_alive(
+                stale_threshold_seconds=self.stale_threshold,
+                expected_magic=self.expected_magic,
+            )
+        else:
+            alive, stale = self.hb_manager.check_ea_alive(stale_threshold_seconds=self.stale_threshold)
         self._last_stale_seconds = stale
 
         if not alive or stale < 0 or stale > self.stale_threshold:
             self._consecutive_failures += 1
             self._is_ea_alive = False
-            if stale < -1:
+            hb_reason = getattr(self.hb_manager, "last_failure_reason", None)
+            if isinstance(hb_reason, str) and hb_reason:
+                reason = hb_reason
+            elif stale < -1:
                 reason = f"EA heartbeat clock skewed ({stale}s)"
             elif stale >= 0:
                 reason = f"EA heartbeat stale ({stale}s > {self.stale_threshold}s)"

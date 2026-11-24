@@ -516,7 +516,8 @@ void WriteEAHeartbeat()
         return;
     }
 
-    if(!AtomicWriteCommonText(HEARTBEAT_FILE_EA, IntegerToString((long)TimeGMT())))
+    string payload = IntegerToString((long)TimeGMT()) + "|magic=" + IntegerToString(AI_MAGIC_NUMBER);
+    if(!AtomicWriteCommonText(HEARTBEAT_FILE_EA, payload))
     {
         Print("[AIAgent EA] Cannot write EA heartbeat file.");
     }

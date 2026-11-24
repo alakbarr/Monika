@@ -47,6 +47,7 @@ def register_signatures(lib: ctypes.CDLL) -> None:
     lib.monika_monte_carlo_simulate_f64.restype = c_i32
 
     if hasattr(lib, "monika_sim_trade_outcome_f64"):
+        sim_out_p = ctypes.POINTER(CSimulatedTradeOutcome)
         lib.monika_sim_trade_outcome_f64.argtypes = [
             c_i32,
             c_f64,
@@ -60,11 +61,12 @@ def register_signatures(lib: ctypes.CDLL) -> None:
             f64_p,
             i64_p,
             c_sz,
-            ctypes.POINTER(CSimulatedTradeOutcome),
+            sim_out_p,
         ]
         lib.monika_sim_trade_outcome_f64.restype = c_i32
 
     if hasattr(lib, "monika_sim_batch_trade_outcomes_f64"):
+        sim_out_p = ctypes.POINTER(CSimulatedTradeOutcome)
         lib.monika_sim_batch_trade_outcomes_f64.argtypes = [
             i32_p,
             usize_p,
@@ -80,7 +82,7 @@ def register_signatures(lib: ctypes.CDLL) -> None:
             f64_p,
             i64_p,
             c_sz,
-            ctypes.POINTER(CSimulatedTradeOutcome),
+            sim_out_p,
         ]
         lib.monika_sim_batch_trade_outcomes_f64.restype = c_i32
 
@@ -121,6 +123,19 @@ def _outcome_to_dict(c_outcome: CSimulatedTradeOutcome) -> dict[str, Any]:
     }
 
 
+def _valid_mc_bounds(initial_equity: float, ruin_drawdown_pct: float) -> bool:
+    return (
+        math.isfinite(initial_equity)
+        and initial_equity > 0.0
+        and math.isfinite(ruin_drawdown_pct)
+        and 0.0 <= ruin_drawdown_pct <= 1.0
+    )
+
+
+def _valid_pos_finite_arrays(*arrs: np.ndarray) -> bool:
+    return all(bool(np.all(np.isfinite(arr)) and np.all(arr > 0.0)) for arr in arrs)
+
+
 def eval_equity_paths_f64(
     sampled_matrix: np.ndarray,
     initial_equity: float,
@@ -137,9 +152,7 @@ def eval_equity_paths_f64(
     if sampled_matrix.ndim != 2:
         return None
     num_simulations, n_trades = sampled_matrix.shape
-    if num_simulations == 0 or n_trades == 0:
-        return None
-    if initial_equity <= 0.0 or not math.isfinite(initial_equity):
+    if num_simulations == 0 or n_trades == 0 or not _valid_mc_bounds(initial_equity, ruin_drawdown_pct):
         return None
 
     mat_arr = np.ascontiguousarray(sampled_matrix, dtype=np.float64)
@@ -185,7 +198,7 @@ def monte_carlo_simulate_f64(
         return None
     if returns.ndim != 1 or len(returns) == 0 or num_simulations == 0:
         return None
-    if initial_equity <= 0.0 or not math.isfinite(initial_equity):
+    if not _valid_mc_bounds(initial_equity, ruin_drawdown_pct) or mode_code not in (0, 1, 2) or block_size < 0:
         return None
 
     ret_arr = np.ascontiguousarray(returns, dtype=np.float64)
@@ -242,7 +255,25 @@ def sim_trade_outcome_f64(
         or len(future_lows) != n
         or len(future_closes) != n
         or len(future_timestamps) != n
+        or direction not in (1, -1)
+        or not math.isfinite(entry_price)
+        or entry_price <= 0.0
+        or not math.isfinite(sl)
+        or sl <= 0.0
+        or not math.isfinite(tp)
+        or tp <= 0.0
+        or not math.isfinite(slippage_cost)
+        or slippage_cost < 0.0
+        or max_hold_bars < 0
     ):
+        return None
+
+    o_arr = np.ascontiguousarray(future_opens, dtype=np.float64)
+    h_arr = np.ascontiguousarray(future_highs, dtype=np.float64)
+    l_arr = np.ascontiguousarray(future_lows, dtype=np.float64)
+    c_arr = np.ascontiguousarray(future_closes, dtype=np.float64)
+    t_arr = np.ascontiguousarray(future_timestamps, dtype=np.int64)
+    if not _valid_pos_finite_arrays(o_arr, h_arr, l_arr, c_arr):
         return None
 
     lib = _ffi_loader._load_library()
@@ -250,11 +281,6 @@ def sim_trade_outcome_f64(
         f64_p = ctypes.POINTER(ctypes.c_double)
         i64_p = ctypes.POINTER(ctypes.c_int64)
         c_outcome = CSimulatedTradeOutcome()
-        o_arr = np.ascontiguousarray(future_opens, dtype=np.float64)
-        h_arr = np.ascontiguousarray(future_highs, dtype=np.float64)
-        l_arr = np.ascontiguousarray(future_lows, dtype=np.float64)
-        c_arr = np.ascontiguousarray(future_closes, dtype=np.float64)
-        t_arr = np.ascontiguousarray(future_timestamps, dtype=np.int64)
 
         res = lib.monika_sim_trade_outcome_f64(
             ctypes.c_int32(int(direction)),
@@ -273,8 +299,39 @@ def sim_trade_outcome_f64(
         )
         if res == 0:
             return _outcome_to_dict(c_outcome)
+        return None
 
     # Pure Python fallback
+    return _sim_trade_outcome_py(
+        direction=direction,
+        entry_price=entry_price,
+        sl=sl,
+        tp=tp,
+        future_opens=o_arr,
+        future_highs=h_arr,
+        future_lows=l_arr,
+        future_closes=c_arr,
+        future_timestamps=t_arr,
+        slippage_cost=slippage_cost,
+        max_hold_bars=max_hold_bars,
+    )
+
+
+def _sim_trade_outcome_py(
+    direction: int,
+    entry_price: float,
+    sl: float,
+    tp: float,
+    future_opens: np.ndarray,
+    future_highs: np.ndarray,
+    future_lows: np.ndarray,
+    future_closes: np.ndarray,
+    future_timestamps: np.ndarray,
+    slippage_cost: float,
+    max_hold_bars: int,
+) -> dict[str, Any]:
+    """Pure Python forward intra-bar simulator matching Rust trade_outcome.rs."""
+    n = len(future_opens)
     max_bars = min(max_hold_bars, n) if max_hold_bars > 0 else n
     exit_price = entry_price
     exit_reason = "time_exit"
@@ -381,6 +438,7 @@ def sim_batch_trade_outcomes_f64(
         or len(timestamps) != n
         or not math.isfinite(slippage_cost)
         or slippage_cost < 0.0
+        or max_hold_bars < 0
     ):
         return None
 
@@ -398,6 +456,10 @@ def sim_batch_trade_outcomes_f64(
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
     t_arr = np.ascontiguousarray(timestamps, dtype=np.int64)
+    if np.any((dir_arr != 1) & (dir_arr != -1)) or not _valid_pos_finite_arrays(
+        ep_arr, sl_arr, tp_arr, o_arr, h_arr, l_arr, c_arr
+    ):
+        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None and hasattr(lib, "monika_sim_batch_trade_outcomes_f64"):
@@ -444,22 +506,21 @@ def sim_batch_trade_outcomes_f64(
                 }
             )
             continue
-        single = sim_trade_outcome_f64(
-            direction=int(dir_arr[k]),
-            entry_price=float(ep_arr[k]),
-            sl=float(sl_arr[k]),
-            tp=float(tp_arr[k]),
-            future_opens=o_arr[exec_start:],
-            future_highs=h_arr[exec_start:],
-            future_lows=l_arr[exec_start:],
-            future_closes=c_arr[exec_start:],
-            future_timestamps=t_arr[exec_start:],
-            slippage_cost=slippage_cost,
-            max_hold_bars=max_hold_bars,
+        outcomes.append(
+            _sim_trade_outcome_py(
+                direction=int(dir_arr[k]),
+                entry_price=float(ep_arr[k]),
+                sl=float(sl_arr[k]),
+                tp=float(tp_arr[k]),
+                future_opens=o_arr[exec_start:],
+                future_highs=h_arr[exec_start:],
+                future_lows=l_arr[exec_start:],
+                future_closes=c_arr[exec_start:],
+                future_timestamps=t_arr[exec_start:],
+                slippage_cost=slippage_cost,
+                max_hold_bars=max_hold_bars,
+            )
         )
-        if single is None:
-            return None
-        outcomes.append(single)
     return outcomes
 
 
@@ -685,6 +746,12 @@ def risk_drawdown_breaker_f64(
                 "current_drawdown_pct": float(c_status.current_drawdown_pct),
                 "daily_drawdown_pct": float(c_status.daily_drawdown_pct),
             }
+        return {
+            "is_breached": True,
+            "breach_reason": "invalid_state",
+            "current_drawdown_pct": 100.0,
+            "daily_drawdown_pct": 100.0,
+        }
 
     # Python fallback
     effective_peak = max(peak_equity, current_equity)
@@ -697,10 +764,10 @@ def risk_drawdown_breaker_f64(
 
     is_breached = False
     reasons_list: list[str] = []
-    if max_drawdown_pct > 0.0 and current_dd_pct >= max_drawdown_pct:
+    if current_dd_pct >= max_drawdown_pct:
         is_breached = True
         reasons_list.append("max_drawdown")
-    if daily_loss_limit_pct > 0.0 and daily_dd_pct >= daily_loss_limit_pct:
+    if daily_dd_pct >= daily_loss_limit_pct:
         is_breached = True
         reasons_list.append("daily_loss_limit")
 

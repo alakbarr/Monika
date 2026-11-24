@@ -83,7 +83,7 @@ class DashboardQueryService:
         mt5_connected = False
         try:
             if ea_hb_file.exists():
-                ts = int(ea_hb_file.read_text().strip())
+                ts = int(ea_hb_file.read_text().replace("\x00", "").strip().split("|", 1)[0])
                 mt5_connected = (int(time.time()) - ts) < 120
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
@@ -111,7 +111,7 @@ class DashboardQueryService:
         mt5_connected = False
         try:
             if ea_hb_file.exists():
-                ts = int(ea_hb_file.read_text().strip())
+                ts = int(ea_hb_file.read_text().replace("\x00", "").strip().split("|", 1)[0])
                 heartbeat_age = int(time.time()) - ts
                 mt5_connected = heartbeat_age < 120
         except Exception:

@@ -203,7 +203,7 @@ class BrokerGatewayPort(Protocol):
         """Instantiate the default broker terminal transport client for execution services."""
         ...
 
-    def create_heartbeat_manager(self, common_path: str = "") -> object:
+    def create_heartbeat_manager(self, common_path: str = "", expected_magic: Optional[int] = None) -> object:
         """Instantiate the EA bridge heartbeat manager bound to `common_path`."""
         ...
 

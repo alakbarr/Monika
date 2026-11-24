@@ -23,7 +23,13 @@ pub fn find_order_blocks(
     atr: f64,
 ) -> Result<Vec<OrderBlockRecord>> {
     let len = opens.len();
-    if len != highs.len() || len != lows.len() || len != closes.len() || len < 10 || atr <= 0.0 {
+    if len != highs.len()
+        || len != lows.len()
+        || len != closes.len()
+        || len < 10
+        || !atr.is_finite()
+        || atr <= 0.0
+    {
         return Err(MonikaError::InvalidLength);
     }
     let mut out_indices = vec![0usize; len];
@@ -151,6 +157,15 @@ pub extern "C" fn monika_find_order_blocks_causal_f64(
     let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
     let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
     let atr_series = unsafe { slice::from_raw_parts(atr_ptr, len) };
+
+    if !opens.iter().all(|v| v.is_finite())
+        || !highs.iter().all(|v| v.is_finite())
+        || !lows.iter().all(|v| v.is_finite())
+        || !closes.iter().all(|v| v.is_finite())
+        || atr_series.iter().any(|v| v.is_infinite() || *v < 0.0)
+    {
+        return -1;
+    }
 
     let out_indices = unsafe { slice::from_raw_parts_mut(out_indices_ptr, len) };
     let out_directions = unsafe { slice::from_raw_parts_mut(out_directions_ptr, len) };
@@ -281,6 +296,7 @@ pub extern "C" fn monika_find_order_blocks_f64(
         || out_confirmed_ptr.is_null()
         || out_mitigated_ptr.is_null()
         || len < 10
+        || !atr.is_finite()
         || atr <= 0.0
     {
         return -1;
@@ -290,6 +306,13 @@ pub extern "C" fn monika_find_order_blocks_f64(
     let highs = unsafe { slice::from_raw_parts(highs_ptr, len) };
     let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
     let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
+    if !opens.iter().all(|v| v.is_finite())
+        || !highs.iter().all(|v| v.is_finite())
+        || !lows.iter().all(|v| v.is_finite())
+        || !closes.iter().all(|v| v.is_finite())
+    {
+        return -1;
+    }
 
     let out_indices = unsafe { slice::from_raw_parts_mut(out_indices_ptr, len) };
     let out_directions = unsafe { slice::from_raw_parts_mut(out_directions_ptr, len) };
@@ -440,5 +463,101 @@ mod tests {
         let early_prefix: Vec<_> = obs_prefix.iter().filter(|o| o.confirmed_idx < 30).map(|o| o.index).collect();
         let early_extended: Vec<_> = obs_extended.iter().filter(|o| o.confirmed_idx < 30).map(|o| o.index).collect();
         assert_eq!(early_prefix, early_extended);
+    }
+
+    #[test]
+    fn test_order_blocks_bearish_mitigation_and_c_abi_fail_closed() {
+        let mut opens = vec![20.0; 20];
+        let mut highs = vec![21.0; 20];
+        let mut lows = vec![19.0; 20];
+        let mut closes = vec![20.0; 20];
+        let mut atrs = vec![1.0; 20];
+        atrs[2] = f64::NAN; // Warmup NaN skipped safely in causal kernel
+
+        // Bearish OB at index 4: bullish candle followed by sharp drop, later mitigated at index 18
+        opens[4] = 20.0;
+        closes[4] = 21.0;
+        highs[4] = 22.0;
+        lows[4] = 19.0;
+        opens[5] = 20.0;
+        closes[5] = 14.0;
+        highs[5] = 20.0;
+        lows[5] = 13.0;
+        for k in 6..18 {
+            opens[k] = 15.0;
+            closes[k] = 14.5;
+            highs[k] = 16.0;
+            lows[k] = 14.0;
+        }
+        highs[18] = 22.0; // mitigates ob_mid = 20.5
+
+        let c_obs = find_order_blocks_causal(&opens, &highs, &lows, &closes, &atrs).unwrap();
+        assert!(c_obs.iter().any(|o| o.direction == 2 && o.mitigated_idx == 18));
+        let s_obs = find_order_blocks(&opens, &highs, &lows, &closes, 1.0).unwrap();
+        assert!(s_obs.iter().any(|o| o.direction == 2 && o.mitigated_idx == 18));
+
+        // Bullish OB in scalar kernel too
+        let mut bo = vec![10.0; 20];
+        let mut bh = vec![11.0; 20];
+        let mut bl = vec![9.0; 20];
+        let mut bc = vec![10.0; 20];
+        bo[4] = 10.0; bc[4] = 9.0; bh[4] = 12.0; bl[4] = 8.0;
+        bo[5] = 10.0; bc[5] = 15.0; bh[5] = 18.0; bl[5] = 10.5;
+        for k in 6..18 { bo[k] = 16.0; bc[k] = 16.5; bh[k] = 17.0; bl[k] = 15.0; }
+        bl[18] = 9.5;
+        let b_res = find_order_blocks(&bo, &bh, &bl, &bc, 1.0).unwrap();
+        assert!(b_res.iter().any(|o| o.direction == 1 && o.mitigated_idx == 18));
+
+        let mut idx = [0usize; 20];
+        let mut dir = [0u8; 20];
+        let mut ph = [0.0; 20];
+        let mut pl = [0.0; 20];
+        let mut conf = [0usize; 20];
+        let mut mit = [0isize; 20];
+
+        // Every null ptr + len=0/<10 on both C-ABI functions
+        assert_eq!(monika_find_order_blocks_f64(std::ptr::null(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), std::ptr::null(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), std::ptr::null(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), std::ptr::null(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, std::ptr::null_mut(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), std::ptr::null_mut(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), std::ptr::null_mut(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), std::ptr::null_mut(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), std::ptr::null_mut(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 0, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+
+        assert_eq!(monika_find_order_blocks_causal_f64(std::ptr::null(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), std::ptr::null(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), std::ptr::null(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), std::ptr::null(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, std::ptr::null(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), std::ptr::null_mut(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), std::ptr::null_mut(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), std::ptr::null_mut(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), std::ptr::null_mut(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), std::ptr::null_mut(), mit.as_mut_ptr()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 0, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+
+        // NaN / +Inf / -Inf / <=0 ATR
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_find_order_blocks_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, bad, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+            assert!(find_order_blocks(&opens, &highs, &lows, &closes, bad).is_err());
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad_o = opens.clone();
+            bad_o[0] = bad;
+            assert_eq!(monika_find_order_blocks_f64(bad_o.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, 1.0, idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+            assert_eq!(monika_find_order_blocks_causal_f64(bad_o.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, atrs.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+            assert!(find_order_blocks_causal(&bad_o, &highs, &lows, &closes, &atrs).is_err());
+        }
+        for bad_atr in [-0.5, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad_a = atrs.clone();
+            bad_a[0] = bad_atr;
+            assert_eq!(monika_find_order_blocks_causal_f64(opens.as_ptr(), highs.as_ptr(), lows.as_ptr(), closes.as_ptr(), 20, bad_a.as_ptr(), idx.as_mut_ptr(), dir.as_mut_ptr(), ph.as_mut_ptr(), pl.as_mut_ptr(), conf.as_mut_ptr(), mit.as_mut_ptr()), -1);
+        }
+        assert!(find_order_blocks_causal(&opens[..5], &highs[..5], &lows[..5], &closes[..5], &atrs[..5]).is_err());
     }
 }

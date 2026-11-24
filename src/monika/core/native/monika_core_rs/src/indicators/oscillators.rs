@@ -55,7 +55,10 @@ fn sma_seeded_ema_slice(arr: &[f64], period: usize) -> Vec<f64> {
 // ============================================================================
 
 pub fn rsi(arr: &[f64], period: usize) -> Result<Vec<f64>> {
-    if period == 0 || arr.len() < period + 1 {
+    let Some(min_len) = period.checked_add(1) else {
+        return Err(MonikaError::InvalidWindow);
+    };
+    if period == 0 || arr.len() < min_len {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out = vec![f64::NAN; arr.len()];
@@ -73,7 +76,10 @@ pub extern "C" fn monika_rsi_f64(
     period: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < period + 1 || period == 0 {
+    let Some(min_len) = period.checked_add(1) else {
+        return -1;
+    };
+    if arr_ptr.is_null() || out_ptr.is_null() || len < min_len || period == 0 {
         return -1;
     }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
@@ -222,12 +228,12 @@ pub extern "C" fn monika_stochastic_f64(
         };
     }
 
-    let min_d_idx = k_period - 1 + d_period - 1;
+    let min_d_idx = (k_period - 1).saturating_add(d_period - 1);
     if len > min_d_idx {
         for i in min_d_idx..len {
             let mut sum_k = 0.0_f64;
             let mut has_nan = false;
-            for j in (i + 1 - d_period)..=i {
+            for j in (i - (d_period - 1))..=i {
                 if !out_k[j].is_finite() {
                     has_nan = true;
                     break;
@@ -377,5 +383,78 @@ mod tests {
         let res = macd(&prices, 3, 6, 2).unwrap();
         assert!(res.macd[5].is_finite());
         assert!(res.signal[6].is_finite());
+    }
+
+    #[test]
+    fn test_stochastic_and_oscillators_fail_closed_and_edges() {
+        let h = [12.0, 12.0, 13.0, 14.0, 15.0];
+        let l = [10.0, 10.0, 11.0, 12.0, 13.0];
+        let c = [11.0, 11.0, 12.0, 13.0, 14.0];
+        let res = stochastic(&h, &l, &c, 2, 2).unwrap();
+        assert!(res.k[1].is_finite());
+        assert!(res.d[2].is_finite());
+
+        // Flat market + pure down + NaN/Inf propagation in RSI & Stochastic
+        let down = [20.0, 18.0, 16.0, 14.0, 12.0, 10.0];
+        let rsi_dn = rsi(&down, 3).unwrap();
+        assert_eq!(rsi_dn[3], 0.0);
+        let up = [10.0, 12.0, 14.0, 16.0, 18.0, 20.0];
+        let rsi_up = rsi(&up, 3).unwrap();
+        assert_eq!(rsi_up[3], 100.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let r = rsi(&[bad, 11.0, 12.0, 13.0, 14.0], 2).unwrap();
+            assert!(r[2].is_nan() && r[3].is_nan());
+            let st = stochastic(&[10.0, bad, 12.0, 13.0], &[9.0, 9.0, 10.0, 11.0], &[9.5, 9.5, 11.0, 12.0], 2, 2).unwrap();
+            assert!(st.k[1].is_nan() && st.d[2].is_nan());
+        }
+        let flat = [10.0, 10.0, 10.0, 10.0];
+        let st_flat = stochastic(&flat, &flat, &flat, 2, 2).unwrap();
+        assert_eq!(st_flat.k[1], 50.0);
+
+        // C-ABI fail closed: nulls, len=0, bad periods, overflow period
+        let mut out1 = [0.0; 5];
+
+        assert_eq!(monika_rsi_f64(std::ptr::null(), 5, 2, out1.as_mut_ptr()), -1);
+        assert_eq!(monika_rsi_f64(c.as_ptr(), 5, 2, std::ptr::null_mut()), -1);
+        assert_eq!(monika_rsi_f64(c.as_ptr(), 0, 2, out1.as_mut_ptr()), -1);
+        assert_eq!(monika_rsi_f64(c.as_ptr(), 5, 0, out1.as_mut_ptr()), -1);
+        assert_eq!(monika_rsi_f64(c.as_ptr(), 5, usize::MAX, out1.as_mut_ptr()), -1);
+        assert!(rsi(&c, 0).is_err());
+        assert!(rsi(&c, usize::MAX).is_err());
+    }
+
+    #[test]
+    fn test_monika_stochastic_c_abi_fail_closed() {
+        let h = [12.0, 12.0, 13.0, 14.0, 15.0];
+        let l = [10.0, 10.0, 11.0, 12.0, 13.0];
+        let c = [11.0, 11.0, 12.0, 13.0, 14.0];
+        let mut out1 = [0.0; 5];
+        let mut out2 = [0.0; 5];
+        assert_eq!(monika_stochastic_f64(std::ptr::null(), l.as_ptr(), c.as_ptr(), 5, 2, 2, out1.as_mut_ptr(), out2.as_mut_ptr()), -1);
+        assert_eq!(monika_stochastic_f64(h.as_ptr(), std::ptr::null(), c.as_ptr(), 5, 2, 2, out1.as_mut_ptr(), out2.as_mut_ptr()), -1);
+        assert_eq!(monika_stochastic_f64(h.as_ptr(), l.as_ptr(), std::ptr::null(), 5, 2, 2, out1.as_mut_ptr(), out2.as_mut_ptr()), -1);
+        assert_eq!(monika_stochastic_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 2, 2, std::ptr::null_mut(), out2.as_mut_ptr()), -1);
+        assert_eq!(monika_stochastic_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 2, 2, out1.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_stochastic_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 0, 2, 2, out1.as_mut_ptr(), out2.as_mut_ptr()), -1);
+        assert_eq!(monika_stochastic_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 0, 2, out1.as_mut_ptr(), out2.as_mut_ptr()), -1);
+        assert_eq!(monika_stochastic_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 2, 0, out1.as_mut_ptr(), out2.as_mut_ptr()), -1);
+        assert!(stochastic(&h, &[1.0], &c, 2, 2).is_err());
+    }
+
+    #[test]
+    fn test_monika_macd_c_abi_fail_closed() {
+        let c = [11.0, 11.0, 12.0, 13.0, 14.0];
+        let mut out1 = [0.0; 5];
+        let mut out2 = [0.0; 5];
+        let mut out3 = [0.0; 5];
+        assert_eq!(monika_macd_f64(std::ptr::null(), 5, 2, 4, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_macd_f64(c.as_ptr(), 5, 2, 4, 2, std::ptr::null_mut(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_macd_f64(c.as_ptr(), 5, 2, 4, 2, out1.as_mut_ptr(), std::ptr::null_mut(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_macd_f64(c.as_ptr(), 5, 2, 4, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_macd_f64(c.as_ptr(), 0, 2, 4, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_macd_f64(c.as_ptr(), 5, 0, 4, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_macd_f64(c.as_ptr(), 5, 4, 4, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_macd_f64(c.as_ptr(), 5, 2, 4, 0, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert!(macd(&c, 4, 3, 2).is_err());
     }
 }

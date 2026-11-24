@@ -112,8 +112,10 @@ pub extern "C" fn monika_resample_candles_f64(
         || out_closes_ptr.is_null()
         || out_volumes_ptr.is_null()
         || len == 0
+        || len > isize::MAX as usize
         || factor == 0
         || max_out == 0
+        || max_out > isize::MAX as usize
     {
         return -1;
     }
@@ -125,6 +127,28 @@ pub extern "C" fn monika_resample_candles_f64(
     let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
     let volumes = unsafe { slice::from_raw_parts(volumes_ptr, len) };
 
+    for idx in 0..len {
+        let o = opens[idx];
+        let h = highs[idx];
+        let l = lows[idx];
+        let c = closes[idx];
+        let v = volumes[idx];
+        if !o.is_finite()
+            || !h.is_finite()
+            || !l.is_finite()
+            || !c.is_finite()
+            || !v.is_finite()
+            || o <= 0.0
+            || h <= 0.0
+            || l <= 0.0
+            || c <= 0.0
+            || v < 0.0
+            || h < l
+        {
+            return -1;
+        }
+    }
+
     let out_ts = unsafe { slice::from_raw_parts_mut(out_timestamps_ptr, max_out) };
     let out_o = unsafe { slice::from_raw_parts_mut(out_opens_ptr, max_out) };
     let out_h = unsafe { slice::from_raw_parts_mut(out_highs_ptr, max_out) };
@@ -135,7 +159,7 @@ pub extern "C" fn monika_resample_candles_f64(
     let mut out_count = 0usize;
     let mut i = 0usize;
 
-    while i + factor <= len && out_count < max_out {
+    while len - i >= factor && out_count < max_out {
         let chunk_end = i + factor;
         let c_open = opens[i];
         let mut c_high = highs[i];
@@ -146,6 +170,9 @@ pub extern "C" fn monika_resample_candles_f64(
             if highs[k] > c_high { c_high = highs[k]; }
             if lows[k] < c_low { c_low = lows[k]; }
             c_vol += volumes[k];
+        }
+        if !c_vol.is_finite() {
+            return -1;
         }
 
         let c_close = closes[chunk_end - 1];
@@ -159,7 +186,7 @@ pub extern "C" fn monika_resample_candles_f64(
         out_v[out_count] = c_vol;
 
         out_count += 1;
-        i += factor;
+        i = chunk_end;
     }
 
     out_count as isize
@@ -185,5 +212,54 @@ mod tests {
         assert_eq!(res.lows[0], 9.0);
         assert_eq!(res.closes[0], 12.0);
         assert_eq!(res.volumes[0], 3.0);
+    }
+
+    #[test]
+    fn test_resample_candles_c_abi_fail_closed() {
+        let ts = [100i64, 200, 300, 400];
+        let o = [10.0, 11.0, 12.0, 13.0];
+        let h = [12.0, 13.0, 14.0, 15.0];
+        let l = [9.0, 10.0, 11.0, 12.0];
+        let c = [11.0, 12.0, 13.0, 14.0];
+        let v = [1.0, 2.0, 3.0, 4.0];
+        let mut ots = [0i64; 4];
+        let mut oo = [0.0; 4];
+        let mut oh = [0.0; 4];
+        let mut ol = [0.0; 4];
+        let mut oc = [0.0; 4];
+        let mut ov = [0.0; 4];
+
+        // Null pointer checks for every one of the 12 pointers
+        assert_eq!(monika_resample_candles_f64(std::ptr::null(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), std::ptr::null(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), std::ptr::null(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), std::ptr::null(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), std::ptr::null(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), std::ptr::null(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, std::ptr::null_mut(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), std::ptr::null_mut(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), std::ptr::null_mut(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), std::ptr::null_mut(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), std::ptr::null_mut(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), std::ptr::null_mut(), 4), -1);
+
+        // Zero len / factor / max_out & factor=usize::MAX without overflow
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 0, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 0, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 0), -1);
+        assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, usize::MAX, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), 0);
+
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bo = o; bo[1] = bad;
+            assert_eq!(monika_resample_candles_f64(ts.as_ptr(), bo.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), v.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+            assert!(resample_candles(&ts, &bo, &h, &l, &c, &v, 2).is_err());
+        }
+        for bad_v in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            let mut bv = v; bv[1] = bad_v;
+            if bad_v == f64::MAX { bv[0] = f64::MAX; }
+            assert_eq!(monika_resample_candles_f64(ts.as_ptr(), o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), bv.as_ptr(), 4, 2, ots.as_mut_ptr(), oo.as_mut_ptr(), oh.as_mut_ptr(), ol.as_mut_ptr(), oc.as_mut_ptr(), ov.as_mut_ptr(), 4), -1);
+        }
+        assert!(resample_candles(&ts[..2], &o, &h, &l, &c, &v, 2).is_err());
+        assert!(resample_candles(&[], &[], &[], &[], &[], &[], 2).is_err());
     }
 }

@@ -13,7 +13,10 @@ pub fn yang_zhang(
     window: usize,
 ) -> Result<Vec<f64>> {
     let len = opens.len();
-    if len != highs.len() || len != lows.len() || len != closes.len() || len < window + 1 || window < 2 {
+    let Some(min_len) = window.checked_add(1) else {
+        return Err(MonikaError::InvalidWindow);
+    };
+    if len != highs.len() || len != lows.len() || len != closes.len() || len < min_len || window < 2 {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out = vec![f64::NAN; len];
@@ -42,12 +45,15 @@ pub extern "C" fn monika_yang_zhang_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
+    let Some(min_len) = window.checked_add(1) else {
+        return -1;
+    };
     if opens_ptr.is_null()
         || highs_ptr.is_null()
         || lows_ptr.is_null()
         || closes_ptr.is_null()
         || out_ptr.is_null()
-        || len < window + 1
+        || len < min_len
         || window < 2
     {
         return -1;
@@ -155,5 +161,32 @@ mod tests {
         let res = yang_zhang(&opens, &highs, &lows, &closes, 3).unwrap();
         assert!(res[3].is_finite());
         assert!(res[3] > 0.0);
+    }
+
+    #[test]
+    fn test_yang_zhang_c_abi_fail_closed_and_non_finite() {
+        let o = [100.0, 101.0, 102.0, 101.5, 103.0];
+        let h = [102.0, 103.0, 104.0, 103.5, 105.0];
+        let l = [99.0, 100.0, 101.0, 100.0, 102.0];
+        let c = [101.0, 102.0, 101.5, 103.0, 104.0];
+        let mut out = [0.0; 5];
+
+        assert_eq!(monika_yang_zhang_f64(std::ptr::null(), h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_yang_zhang_f64(o.as_ptr(), std::ptr::null(), l.as_ptr(), c.as_ptr(), 5, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_yang_zhang_f64(o.as_ptr(), h.as_ptr(), std::ptr::null(), c.as_ptr(), 5, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_yang_zhang_f64(o.as_ptr(), h.as_ptr(), l.as_ptr(), std::ptr::null(), 5, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_yang_zhang_f64(o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 2, std::ptr::null_mut()), -1);
+        assert_eq!(monika_yang_zhang_f64(o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), 0, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_yang_zhang_f64(o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 1, out.as_mut_ptr()), -1);
+        assert_eq!(monika_yang_zhang_f64(o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 5, out.as_mut_ptr()), -1);
+        assert_eq!(monika_yang_zhang_f64(o.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, usize::MAX, out.as_mut_ptr()), -1);
+
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bo = o; bo[1] = bad;
+            assert_eq!(monika_yang_zhang_f64(bo.as_ptr(), h.as_ptr(), l.as_ptr(), c.as_ptr(), 5, 2, out.as_mut_ptr()), 0);
+            assert!(out[2].is_nan());
+        }
+        assert!(yang_zhang(&o, &h, &l, &c, usize::MAX).is_err());
+        assert!(yang_zhang(&o[..2], &h, &l, &c, 2).is_err());
     }
 }

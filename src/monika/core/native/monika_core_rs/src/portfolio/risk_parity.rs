@@ -14,12 +14,18 @@ pub fn solve_risk_parity(cov: &[f64], n: usize, max_iter: usize) -> Result<Vec<f
     if n == 0 {
         return Err(MonikaError::InvalidDimensions("Asset count n must be > 0".into()));
     }
-    if cov.len() < n * n {
+    let Some(cov_len) = n.checked_mul(n) else {
+        return Err(MonikaError::InvalidDimensions("n * n overflow".into()));
+    };
+    if cov.len() < cov_len {
         return Err(MonikaError::InvalidDimensions(format!(
             "Covariance matrix length {} < n*n {}",
             cov.len(),
-            n * n
+            cov_len
         )));
+    }
+    if !cov[..cov_len].iter().all(|v| v.is_finite()) {
+        return Err(MonikaError::MathError("Covariance matrix contains non-finite value".into()));
     }
 
     if n == 1 {
@@ -37,12 +43,15 @@ pub fn solve_risk_parity(cov: &[f64], n: usize, max_iter: usize) -> Result<Vec<f
             for j in 0..n {
                 cov_w_i += cov[row_offset + j] * w[j];
             }
+            if !cov_w_i.is_finite() {
+                return Err(MonikaError::MathError("Non-finite covariance product".into()));
+            }
 
             let a = cov[row_offset + i];
             let big_b = cov_w_i - a * w[i];
             let disc = big_b * big_b + 4.0 * a * b;
 
-            if disc >= 0.0 && a > 1e-12 {
+            if disc >= 0.0 && disc.is_finite() && a > 1e-12 {
                 w[i] = (-big_b + disc.sqrt()) / (2.0 * a);
             }
         }
@@ -57,7 +66,7 @@ pub fn solve_risk_parity(cov: &[f64], n: usize, max_iter: usize) -> Result<Vec<f
     }
 
     let mut out_weights = vec![0.0; n];
-    if sum_w > 1e-12 {
+    if sum_w.is_finite() && sum_w > 1e-12 {
         for i in 0..n {
             out_weights[i] = w[i] / sum_w;
         }
@@ -79,8 +88,11 @@ pub extern "C" fn monika_solve_risk_parity_f64(
     if cov_ptr.is_null() || out_weights_ptr.is_null() || n == 0 {
         return -1;
     }
+    let Some(cov_len) = n.checked_mul(n) else {
+        return -1;
+    };
 
-    let cov = unsafe { slice::from_raw_parts(cov_ptr, n * n) };
+    let cov = unsafe { slice::from_raw_parts(cov_ptr, cov_len) };
     let out_weights = unsafe { slice::from_raw_parts_mut(out_weights_ptr, n) };
 
     match solve_risk_parity(cov, n, max_iter) {
@@ -127,5 +139,23 @@ mod tests {
         assert_eq!(rc, 0);
         assert!((out[0] - 0.5).abs() < 1e-4);
         assert!((out[1] - 0.5).abs() < 1e-4);
+
+        // Zero max_iter defaults to 100
+        let rc_zero_iter = monika_solve_risk_parity_f64(cov.as_ptr(), 2, 0, out.as_mut_ptr());
+        assert_eq!(rc_zero_iter, 0);
+
+        // Fail-closed C-ABI & Tier 1 tests
+        assert_eq!(monika_solve_risk_parity_f64(std::ptr::null(), 2, 10, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_risk_parity_f64(cov.as_ptr(), 2, 10, std::ptr::null_mut()), -1);
+        assert_eq!(monika_solve_risk_parity_f64(cov.as_ptr(), 0, 10, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_risk_parity_f64(cov.as_ptr(), usize::MAX, 10, out.as_mut_ptr()), -1);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_cov = [0.04, bad, 0.0, 0.04];
+            assert_eq!(monika_solve_risk_parity_f64(bad_cov.as_ptr(), 2, 10, out.as_mut_ptr()), -1);
+            assert!(solve_risk_parity(&bad_cov, 2, 10).is_err());
+        }
+        assert!(solve_risk_parity(&cov, 0, 10).is_err());
+        assert!(solve_risk_parity(&cov, usize::MAX, 10).is_err());
+        assert!(solve_risk_parity(&[0.04], 2, 10).is_err());
     }
 }

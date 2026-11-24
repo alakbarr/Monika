@@ -198,7 +198,7 @@ def solve_risk_parity_f64(
     if lib is None or not hasattr(lib, "monika_solve_risk_parity_f64"):
         return None
 
-    if cov_matrix.ndim != 2 or cov_matrix.shape[0] != cov_matrix.shape[1] or cov_matrix.shape[0] == 0:
+    if cov_matrix.ndim != 2 or cov_matrix.shape[0] != cov_matrix.shape[1] or cov_matrix.shape[0] == 0 or max_iter < 0:
         return None
 
     n = cov_matrix.shape[0]
@@ -244,6 +244,7 @@ def solve_turnover_aware_f64(
         or len(asset_bounds) != n
         or len(group_indices) != n
         or len(group_caps) == 0
+        or max_iter <= 0
     ):
         return None
 
@@ -452,7 +453,7 @@ class NativeRingBufferHandle:
 
     def get_latest_candles(self, count: int, out_array: np.ndarray) -> int:
         """Copies directly into a NumPy structured array with CANDLE_DTYPE."""
-        if not self._ptr or len(out_array) == 0:
+        if not self._ptr or count <= 0 or len(out_array) == 0:
             return 0
         read_count = self._lib.monika_ring_buffer_get_latest_candles(
             self._ptr,
@@ -544,6 +545,7 @@ def sim_align_timeframes_i64(
         )
         if res == 0:
             return out
+        return None
 
     # Python monotonic two-pointer fallback
     p_arr = np.ascontiguousarray(primary_timestamps, dtype=np.int64)
@@ -568,7 +570,7 @@ def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]
     if n == 0:
         return None
     r_arr = np.asarray(returns, dtype=np.float64)
-    if np.isnan(r_arr).any():
+    if not np.all(np.isfinite(r_arr)):
         return None
 
     lib = _ffi_loader._load_library()
@@ -595,6 +597,7 @@ def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]
                 "std_return": float(c_metrics.std_return),
                 "per_trade_sharpe": float(c_metrics.per_trade_sharpe),
             }
+        return None
 
     # Python fallback
     r_arr = np.asarray(returns, dtype=np.float64)
@@ -610,7 +613,7 @@ def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]
     peak = 1.0
     max_dd = 0.0
     for r in r_arr:
-        equity *= 1.0 + float(r)
+        equity = max(0.0, equity * (1.0 + float(r)))
         if equity > peak:
             peak = equity
         dd = ((peak - equity) / peak) * 100.0 if peak > 0.0 else 0.0
@@ -618,7 +621,8 @@ def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]
             max_dd = dd
 
     mean_ret = float(np.mean(r_arr))
-    std_ret = float(np.std(r_arr, ddof=1)) if len(r_arr) > 1 else 1e-6
+    raw_std = float(np.std(r_arr, ddof=1)) if len(r_arr) > 1 else 0.0
+    std_ret = raw_std if raw_std > 0.0 else 1e-6
     per_trade_sharpe = mean_ret / std_ret
     total_pnl_pct = (equity - 1.0) * 100.0
     calmar_ratio = (total_pnl_pct / max_dd) if max_dd > 0.01 else (10.0 if total_pnl_pct > 0 else 0.0)
@@ -647,7 +651,7 @@ def sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarra
     if n == 0:
         return None
     r_arr = np.asarray(returns, dtype=np.float64)
-    if np.isnan(r_arr).any():
+    if not np.all(np.isfinite(r_arr)):
         return None
 
     lib = _ffi_loader._load_library()
@@ -667,6 +671,7 @@ def sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarra
         )
         if res == 0:
             return out_equity, out_drawdown, float(max_dd.value)
+        return None
 
     # Python fallback
     r_arr = np.asarray(returns, dtype=np.float64)
@@ -676,7 +681,7 @@ def sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarra
     peak = 1.0
     max_dd = 0.0
     for i, r in enumerate(r_arr):
-        equity *= 1.0 + float(r)
+        equity = max(0.0, equity * (1.0 + float(r)))
         if equity > peak:
             peak = equity
         dd = ((peak - equity) / peak) * 100.0 if peak > 0.0 else 0.0

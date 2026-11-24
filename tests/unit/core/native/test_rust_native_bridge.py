@@ -6,12 +6,19 @@
 from __future__ import annotations
 
 import math
+import shutil
+import subprocess
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
+import monika.core.native._ffi_loader as ffi_loader
+import monika.core.native._indicators_ffi as indicators_ffi
+import monika.core.native._portfolio_ffi as portfolio_ffi
+import monika.core.native._smc_ffi as smc_ffi
 import monika.core.native.rust_bridge as rb
 from monika.application.backtest.monte_carlo_engine import MonteCarloStressTester
 from monika.application.backtest.statistical_tests import probability_of_backtest_overfitting
@@ -19,25 +26,46 @@ from monika.core.native.rust_bridge import (
     adx_f64,
     atr_f64,
     bollinger_bands_f64,
+    correlation_edge_density_f64,
+    create_native_ring_buffer,
     cscv_pbo_from_chunks_f64,
+    decay_linear_f64,
+    detect_structure_breaks_f64,
     donchian_f64,
     dtw_distance_f64,
     ema_f64,
     eval_equity_paths_f64,
     find_fvg_f64,
+    find_order_blocks_f64,
+    find_sr_zones_f64,
     find_swing_pivots_f64,
     find_swings_f64,
     find_wick_fvg_f64,
     is_rust_accelerator_available,
+    keltner_channels_f64,
     kyle_lambda_ols_f64,
+    macd_f64,
+    NativeRingBufferHandle,
     resample_candles_f64,
+    rolling_corr_f64,
     rsi_f64,
     sma_f64,
     solve_risk_parity_f64,
     solve_turnover_aware_f64,
+    stochastic_f64,
     supertrend_f64,
     tick_rule_cvd_f64,
+    ts_argmax_f64,
+    ts_argmin_f64,
+    ts_max_f64,
+    ts_mean_f64,
+    ts_min_f64,
+    ts_rank_f64,
+    ts_std_f64,
+    ts_sum_f64,
     vpin_fractional_f64,
+    wma_f64,
+    yang_zhang_f64,
 )
 from monika.application.backtest.isolated_strategy_harness import CandleDict, resample_candles
 from monika.domain.indicators.classic import compute_adx
@@ -815,3 +843,551 @@ def test_rust_bridge_respects_monika_rust_lib_path_override(tmp_path, monkeypatc
 
     monkeypatch.setenv("MONIKA_RUST_LIB_PATH", str(custom_dir))
     assert rb._get_shared_lib_path() == custom_lib
+
+    # Non-existent dir override falls through cleanly, and darwin/linux platform branches resolve distinct filenames
+    monkeypatch.setenv("MONIKA_RUST_LIB_PATH", str(tmp_path / "missing_dir"))
+    for plat, fname in (("darwin", "libmonika_core_rs.dylib"), ("linux", "libmonika_core_rs.so")):
+        monkeypatch.setattr(ffi_loader.sys, "platform", plat)
+        plat_dir = tmp_path / plat
+        plat_dir.mkdir()
+        monkeypatch.setenv("MONIKA_RUST_LIB_PATH", str(plat_dir))
+        assert rb._get_shared_lib_path() is None or rb._get_shared_lib_path().name != fname
+        plat_lib = plat_dir / fname
+        plat_lib.write_bytes(b"so")
+        assert rb._get_shared_lib_path() == plat_lib
+
+
+def test_ffi_loader_on_demand_build_shadow_copy_and_facade_proxy(tmp_path, monkeypatch):
+    """Cover _ffi_loader build/shadow/error branches and _RustBridgeFacadeModule setattr/delattr."""
+    saved_inst = ffi_loader._LIB_INSTANCE
+    saved_init = ffi_loader._LIB_INITIALIZED
+    try:
+        # 1. Facade setattr/delattr synchronization (loader state + submodule proxy attrs)
+        sentinel = object()
+        rb._LIB_INSTANCE = sentinel
+        assert ffi_loader._LIB_INSTANCE is sentinel
+        del rb._LIB_INSTANCE
+        assert not hasattr(ffi_loader, "_LIB_INSTANCE")
+        del rb._LIB_INSTANCE  # deleting missing loader attr is a safe no-op
+        rb._LIB_INSTANCE = saved_inst
+
+        rb.MONIKA_PROXY_TEST = 123
+        assert rb.MONIKA_PROXY_TEST == 123
+        del rb.MONIKA_PROXY_TEST
+        assert not hasattr(rb, "MONIKA_PROXY_TEST")
+
+        orig_helper = getattr(indicators_ffi, "_run_1d_window_kernel")
+        rb._run_1d_window_kernel = orig_helper
+        assert indicators_ffi._run_1d_window_kernel is orig_helper
+        delattr(rb, "_run_1d_window_kernel")
+        assert not hasattr(indicators_ffi, "_run_1d_window_kernel")
+        indicators_ffi._run_1d_window_kernel = orig_helper
+        rb._run_1d_window_kernel = orig_helper
+
+        # 2. Default target/release lookup (line 92) and on-demand cargo build paths when release binary absent
+        monkeypatch.delenv("MONIKA_RUST_LIB_PATH", raising=False)
+        resolved_default = ffi_loader._get_shared_lib_path()
+        assert resolved_default is not None and resolved_default.name.startswith(
+            ("monika_core_rs", "libmonika_core_rs")
+        )
+
+        orig_is_file = Path.is_file
+        built = {"done": False}
+        crate_target = Path(ffi_loader.__file__).resolve().parent / "monika_core_rs" / "target" / "release"
+
+        def fake_is_file(self: Path) -> bool:
+            if self.parent == crate_target:
+                return built["done"]
+            return orig_is_file(self)
+
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_BUILD", raising=False)
+        monkeypatch.setattr(Path, "is_file", fake_is_file)
+        monkeypatch.setattr(shutil, "which", lambda _cmd: "cargo")
+
+        def fake_build_ok(*_a, **_kw):
+            built["done"] = True
+            return subprocess.CompletedProcess(args=[], returncode=0)
+
+        monkeypatch.setattr(subprocess, "run", fake_build_ok)
+        assert ffi_loader._get_shared_lib_path() is not None
+
+        # Cargo succeeds without creating file -> loop finishes cleanly and returns None
+        built["done"] = False
+        monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: subprocess.CompletedProcess(args=[], returncode=0))
+        assert ffi_loader._get_shared_lib_path() is None
+
+        built["done"] = False
+        monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("cargo fail")))
+        assert ffi_loader._get_shared_lib_path() is None
+
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_BUILD", "1")
+        assert ffi_loader._get_shared_lib_path() is None
+        monkeypatch.setattr(Path, "is_file", orig_is_file)
+
+        # 3. _load_library_unlocked missing binary
+        ffi_loader._LIB_INITIALIZED = False
+        ffi_loader._LIB_INSTANCE = None
+        monkeypatch.setattr(ffi_loader, "_get_shared_lib_path", lambda: None)
+        assert ffi_loader._load_library_unlocked() is None
+
+        # 4. Non-Windows load path skipping shadow copy + Windows shadow SHA match/mismatch & unlink cleanup
+        fake_lib = tmp_path / "dummy.dll"
+        fake_lib.write_bytes(b"dummy-binary-payload")
+        monkeypatch.setattr(ffi_loader, "_get_shared_lib_path", lambda: fake_lib)
+        monkeypatch.setattr(ffi_loader.sys, "platform", "linux")
+        monkeypatch.setattr(ffi_loader.ctypes, "CDLL", lambda _p: (_ for _ in ()).throw(OSError("bad elf")))
+        assert ffi_loader._load_library_unlocked() is None
+
+        monkeypatch.setattr(ffi_loader.sys, "platform", "win32")
+        monkeypatch.setattr(ffi_loader.tempfile, "gettempdir", lambda: str(tmp_path))
+        import hashlib
+
+        full_sha = hashlib.sha256(b"dummy-binary-payload").hexdigest()
+        shadow = tmp_path / f"monika_core_rs_{full_sha[:24]}.dll"
+        shadow.write_bytes(b"X" * len(b"dummy-binary-payload"))
+        assert ffi_loader._load_library_unlocked() is None  # SHA mismatch -> rewrites shadow -> CDLL raises
+        assert ffi_loader._load_library_unlocked() is None  # SHA match -> skips copy -> CDLL raises
+
+        shadow.unlink()
+        monkeypatch.setattr(ffi_loader.os, "replace", lambda *_a: (_ for _ in ()).throw(PermissionError("locked")))
+        assert ffi_loader._load_library_unlocked() is None  # hits finally os.unlink(tmp_name)
+    finally:
+        ffi_loader._LIB_INSTANCE = saved_inst
+        ffi_loader._LIB_INITIALIZED = saved_init
+
+
+def test_keltner_wma_ring_buffer_and_indicator_fail_closed_branches(monkeypatch):
+    """Cover keltner_channels_f64, wma_f64, CandleRingBuffer fallback, and all _indicators_ffi edge branches."""
+    n = 30
+    o = np.linspace(100.0, 110.0, n)
+    h = o + 1.5
+    l = o - 1.2
+    c = o + 0.3
+    v = np.full(n, 100.0)
+
+    # Keltner channels Rust parity with ema_f64 + atr_f64
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    kc = keltner_channels_f64(h, l, c, window=10, window_atr=10, multiplier=2.0)
+    assert kc is not None
+    upper, mid, lower = kc
+    ema_ref = ema_f64(c, 10)
+    atr_ref = atr_f64(h, l, c, 10)
+    assert ema_ref is not None and atr_ref is not None
+    np.testing.assert_allclose(mid[~np.isnan(mid)], ema_ref[~np.isnan(ema_ref)])
+    np.testing.assert_allclose(upper[~np.isnan(upper)], (ema_ref + 2.0 * atr_ref)[~np.isnan(upper)])
+    np.testing.assert_allclose(lower[~np.isnan(lower)], (ema_ref - 2.0 * atr_ref)[~np.isnan(lower)])
+
+    # Keltner invalid params / NaN / disabled
+    assert keltner_channels_f64(h.reshape(2, -1), l, c) is None
+    assert keltner_channels_f64(h, l, c, window=0) is None
+    assert keltner_channels_f64(h, l, c, window_atr=0) is None
+    assert keltner_channels_f64(h, l, c, multiplier=float("nan")) is None
+    assert keltner_channels_f64(h, l, c, multiplier=-1.0) is None
+    assert keltner_channels_f64(h[:5], l[:5], c[:5], window=10) is None
+
+    # wma_f64 (decay_linear alias) parity & strict NaN propagation
+    wma_out = wma_f64(c, 5)
+    dec_out = decay_linear_f64(c, 5)
+    assert wma_out is not None and dec_out is not None
+    np.testing.assert_allclose(wma_out, dec_out)
+    c_nan = c.copy()
+    c_nan[5] = float("nan")
+    wma_nan = wma_f64(c_nan, 5)
+    assert wma_nan is not None and np.isnan(wma_nan[5:10]).all() and ~np.isnan(wma_nan[10:]).all()
+    assert sma_f64(c, 0) is None
+
+    # Cover all invalid input / error code branches across _indicators_ffi
+    assert vpin_fractional_f64(c, -v, 50.0, 4) is None
+    assert vpin_fractional_f64(c[:1], v[:1], 50.0, 4) is None
+    assert kyle_lambda_ols_f64(c, o, window=2) is None
+    assert kyle_lambda_ols_f64(c, np.where(np.arange(n) == 2, np.nan, o), window=5) is None
+    assert tick_rule_cvd_f64(c, -v) is None
+    assert tick_rule_cvd_f64(np.array([]), np.array([])) is None
+    assert rolling_corr_f64(c, o, 1) is None
+    assert rolling_corr_f64(c.reshape(2, -1), o.reshape(2, -1), 5) is None
+    assert atr_f64(h, l, c, 0) is None
+    assert bollinger_bands_f64(c, 0) is None
+    assert yang_zhang_f64(o, h, l, c, window=1) is None
+    assert stochastic_f64(h, l, c, k_period=0) is None
+    assert macd_f64(c, fast_period=12, slow_period=10) is None
+    assert donchian_f64(h, l, window=1) is None
+    assert supertrend_f64(h, l, c, period=1) is None
+    assert adx_f64(h, l, c, period=1) is None
+    assert dtw_distance_f64(c, np.array([1.0, float("inf")]), radius=2) is None
+
+    # Mock C-ABI returning error (-1) -> all wrappers fail closed
+    class _SymCallable:
+        def __call__(self, *_args):
+            return -1
+
+    class _ErrIndLib:
+        def __getattr__(self, _name: str):
+            return _SymCallable()
+
+    # Cover register_signatures optional loop False branch + error code returns
+    indicators_ffi.register_signatures(
+        type(
+            "_MinInd",
+            (),
+            {
+                name: _SymCallable()
+                for name in (
+                    "monika_vpin_fractional_f64",
+                    "monika_kyle_lambda_ols_f64",
+                    "monika_tick_rule_cvd_f64",
+                    "monika_ts_rank_f64",
+                    "monika_decay_linear_f64",
+                    "monika_rolling_corr_f64",
+                    "monika_sma_f64",
+                    "monika_ema_f64",
+                    "monika_rsi_f64",
+                    "monika_atr_f64",
+                    "monika_bollinger_bands_f64",
+                    "monika_yang_zhang_f64",
+                    "monika_stochastic_f64",
+                    "monika_macd_f64",
+                    "monika_ts_argmax_f64",
+                    "monika_ts_argmin_f64",
+                    "monika_donchian_f64",
+                    "monika_supertrend_f64",
+                    "monika_dtw_distance_f64",
+                    "monika_adx_f64",
+                )
+            },
+        )()
+    )
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ffi_loader, "_load_library", lambda: _ErrIndLib())
+        assert kyle_lambda_ols_f64(c, o, window=5) is None
+        assert tick_rule_cvd_f64(c, v) is None
+        assert rolling_corr_f64(c, o, window=5) is None
+        assert atr_f64(h, l, c, period=5) is None
+        assert bollinger_bands_f64(c, period=5) is None
+        assert yang_zhang_f64(o, h, l, c, window=5) is None
+        assert stochastic_f64(h, l, c, k_period=5, d_period=3) is None
+        assert macd_f64(c, fast_period=4, slow_period=8, signal_period=3) is None
+        assert donchian_f64(h, l, window=5) is None
+        assert supertrend_f64(h, l, c, period=5) is None
+        assert keltner_channels_f64(h, l, c, window=5, window_atr=5) is None
+        assert dtw_distance_f64(c, o, radius=2) is None
+        assert adx_f64(h, l, c, period=5) is None
+        assert ts_mean_f64(c, 5) is None
+        assert ts_sum_f64(c, 5) is None
+        assert ts_std_f64(c, 5) is None
+        assert ts_max_f64(c, 5) is None
+        assert ts_min_f64(c, 5) is None
+
+    # Disabled Rust mode returns None cleanly for pure Rust indicators + falls back for CandleRingBuffer
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    assert vpin_fractional_f64(c, v, 50.0, 4) is None
+    assert kyle_lambda_ols_f64(c, o, window=5) is None
+    assert tick_rule_cvd_f64(c, v) is None
+    assert rolling_corr_f64(c, o, window=5) is None
+    assert atr_f64(h, l, c, period=5) is None
+    assert bollinger_bands_f64(c, period=5) is None
+    assert yang_zhang_f64(o, h, l, c, window=5) is None
+    assert stochastic_f64(h, l, c, k_period=5, d_period=3) is None
+    assert macd_f64(c, fast_period=4, slow_period=8, signal_period=3) is None
+    assert donchian_f64(h, l, window=5) is None
+    assert supertrend_f64(h, l, c, period=5) is None
+    assert keltner_channels_f64(h, l, c, window=5, window_atr=5) is None
+    assert wma_f64(c, 5) is None
+    assert dtw_distance_f64(c, o, radius=2) is None
+    assert adx_f64(h, l, c, period=5) is None
+    assert create_native_ring_buffer(5) is None
+    with pytest.raises(RuntimeError, match="Native ring buffer not available"):
+        NativeRingBufferHandle(5)
+
+    from monika.domain.market.candle_ring_buffer import CandleRingBuffer
+
+    py_buf = CandleRingBuffer(capacity=3)
+    assert not py_buf.is_native_accelerated
+    py_buf.append_or_update(100, 10.0, 12.0, 9.0, 11.0, 50.0)
+    py_buf.append_or_update(160, 11.0, 13.0, 10.5, 12.0, 60.0)
+    py_buf.append_or_update(160, 11.0, 13.5, 10.5, 12.5, 70.0)
+    py_buf.append_or_update(220, 12.5, 14.0, 12.0, 13.0, 80.0)
+    py_buf.append_or_update(280, 13.0, 15.0, 12.5, 14.0, 90.0)
+    assert len(py_buf) == 3 and py_buf.latest_timestamp == 280
+    assert py_buf.get_latest(2)["close"][-1] == 14.0
+
+
+def test_portfolio_and_smc_wrappers_fallback_parity_and_fail_closed(monkeypatch):
+    """Cover remaining branches in _portfolio_ffi.py and _smc_ffi.py."""
+    # Portfolio invalid shapes / C-ABI fail-closed / ring buffer ptr edges
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    s2 = np.ones((2, 2))
+    c2 = np.array([5, 5], dtype=np.uintp)
+    cb = np.array([[0]], dtype=np.uintp)
+    assert cscv_pbo_from_chunks_f64(np.ones(2), s2, c2, cb) is None
+    assert cscv_pbo_from_chunks_f64(s2, np.ones((2, 3)), c2, cb) is None
+    assert cscv_pbo_from_chunks_f64(s2, s2, np.array([5]), cb) is None
+    assert cscv_pbo_from_chunks_f64(s2, s2, c2, np.empty((0, 1), dtype=np.uintp)) is None
+    assert cscv_pbo_from_chunks_f64(s2, s2, c2, np.array([[9]], dtype=np.uintp)) is None
+    assert cscv_pbo_from_chunks_f64(np.array([[np.nan, 1.0], [1.0, 1.0]]), s2, c2, cb) is None
+    assert cscv_pbo_from_chunks_f64(s2, s2, np.array([0, 5], dtype=np.uintp), cb) is None
+
+    assert solve_risk_parity_f64(np.array([1.0, 2.0])) is None
+    assert solve_risk_parity_f64(np.array([[np.nan, 0.0], [0.0, 1.0]])) is None
+    assert (
+        solve_turnover_aware_f64(
+            np.array([0.1, 0.2]),
+            s2,
+            np.array([0.5, 0.5]),
+            np.array([[0.0, 1.0], [0.0, 1.0]]),
+            np.array([0, 0]),
+            np.array([1.0]),
+            max_iter=0,
+        )
+        is None
+    )
+    assert (
+        solve_turnover_aware_f64(
+            np.array([np.nan, 0.2]),
+            s2,
+            np.array([0.5, 0.5]),
+            np.array([[0.0, 1.0], [0.0, 1.0]]),
+            np.array([0, 0]),
+            np.array([1.0]),
+        )
+        is None
+    )
+    assert correlation_edge_density_f64(np.array([1.0, 2.0])) is None
+    assert correlation_edge_density_f64(np.array([[1.0, 2.0]])) is None
+    assert correlation_edge_density_f64(s2, threshold=2.0) is None
+    assert (
+        resample_candles_f64(
+            np.array([1, 2]),
+            np.array([1.0, 1.0]),
+            np.array([2.0, 2.0]),
+            np.array([0.5, 0.5]),
+            np.array([1.5, 1.5]),
+            np.array([10.0, 10.0]),
+            factor=4,
+        )
+        is None
+    )
+    assert (
+        resample_candles_f64(
+            np.array([1, 2]),
+            np.array([1.0, 1.0]),
+            np.array([2.0, 2.0]),
+            np.array([0.5, 0.5]),
+            np.array([1.5, 1.5]),
+            np.array([10.0, 10.0]),
+            factor=0,
+        )
+        is None
+    )
+    assert (
+        resample_candles_f64(
+            np.array([1, 2]),
+            np.array([-1.0, 1.0]),
+            np.array([2.0, 2.0]),
+            np.array([0.5, 0.5]),
+            np.array([1.5, 1.5]),
+            np.array([10.0, 10.0]),
+            factor=2,
+        )
+        is None
+    )
+
+    # RingBuffer handle edge paths
+    assert create_native_ring_buffer(1) is None
+    h_rb = create_native_ring_buffer(3)
+    assert h_rb is not None
+    assert h_rb.append_or_update(100, float("nan"), 12.0, 9.0, 11.0, 10.0) is False
+    empty_out = np.zeros(0, dtype=[("timestamp", "i8")])
+    assert h_rb.get_latest_candles(1, empty_out) == 0
+    h_rb.clear()
+    h_rb._ptr = None
+    assert h_rb.size() == 0
+    assert h_rb.latest_timestamp() is None
+    assert h_rb.append_or_update(100, 10.0, 12.0, 9.0, 11.0, 10.0) is False
+    assert h_rb.get_latest_candles(1, np.zeros(1, dtype=[("timestamp", "i8")])) == 0
+    assert h_rb.get_latest_arrays(1) is None
+    h_rb.clear()
+
+    # Portfolio optional register_signatures + __del__ error + alloc null
+    class _PortCallable:
+        def __call__(self, *_args):
+            return 0
+
+    portfolio_ffi.register_signatures(
+        type(
+            "_MinPort",
+            (),
+            {
+                "monika_cscv_pbo_from_chunks_f64": _PortCallable(),
+                "monika_solve_risk_parity_f64": _PortCallable(),
+                "monika_solve_turnover_aware_f64": _PortCallable(),
+                "monika_correlation_edge_density_f64": _PortCallable(),
+                "monika_resample_candles_f64": _PortCallable(),
+            },
+        )()
+    )
+
+    class _BadAllocLib:
+        def monika_ring_buffer_create(self, _cap):
+            return 0
+
+        def monika_ring_buffer_free(self, _ptr):
+            raise RuntimeError("free error")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ffi_loader, "_load_library", lambda: _BadAllocLib())
+        with pytest.raises(RuntimeError, match="Failed to allocate"):
+            NativeRingBufferHandle(5)
+    bad_del = NativeRingBufferHandle.__new__(NativeRingBufferHandle)
+    bad_del._lib = _BadAllocLib()
+    bad_del._ptr = 12345
+    bad_del.__del__()
+    assert bad_del._ptr is None
+
+    # SMC Rust + Fallback Parity & Fail-Closed (Swings, FVG, Order Blocks, SR Zones, Structure Breaks, Wick FVG)
+    closes = np.array([100.0, 102.0, 99.0, 105.0, 95.0, 100.0, 106.0, 94.0], dtype=np.float64)
+    highs = closes + 1.0
+    lows = closes - 1.0
+    s_idx = np.array([1, 2, 3, 4, 5, 6, 7], dtype=np.uintp)
+    s_p = np.array([102.0, 99.0, 105.0, 95.0, 100.0, 106.0, 94.0], dtype=np.float64)
+    s_t = np.array([1, 2, 1, 2, 1, 1, 2], dtype=np.uint8)
+
+    r_sb = detect_structure_breaks_f64(closes, s_idx, s_p, s_t)
+    assert r_sb is not None and len(r_sb[0]) >= 3
+    assert detect_structure_breaks_f64(np.array([]), s_idx, s_p, s_t) is None
+    assert detect_structure_breaks_f64(np.array([np.nan, 1.0]), [0], [1.0], [1]) is None
+    assert detect_structure_breaks_f64(closes, [0], [1.0], [9]) is None
+
+    # SR Zones parity + edges
+    sr_p = np.array([100.0, 100.1, 100.15, 150.0, 150.1], dtype=np.float64)
+    sr_t = np.array([1.0, 2.0, 3.0, 4.0, 5.0], dtype=np.float64)
+    r_sr = find_sr_zones_f64(sr_p, sr_t, tolerance=0.01, min_touches=2)
+    assert r_sr is not None and len(r_sr[0]) == 2
+    assert find_sr_zones_f64(np.array([]), np.array([])) is None
+    assert find_sr_zones_f64(np.array([np.nan, 100.0]), np.array([1.0, 2.0])) is None
+
+    # Swings / Pivots / FVG / Wick FVG / OB invalid & error branches
+    assert find_swings_f64(highs, np.where(np.arange(len(lows)) == 2, np.nan, lows), 1) is None
+    assert find_swing_pivots_f64(highs[:2], lows[:2], 1) is None
+    assert find_swing_pivots_f64(highs, np.where(np.arange(len(lows)) == 2, np.nan, lows), 1) is None
+    assert find_fvg_f64(highs[:2], lows[:2], np.ones(2)) is None
+    assert find_fvg_f64(np.array([1.0, np.nan, 2.0]), np.array([0.5, 1.0, 1.5]), np.array([0.1, 0.1, 0.1])) is None
+    assert find_wick_fvg_f64(np.array([1.0, np.nan, 2.0]), np.array([0.5, 1.0, 1.5]), min_atr=0.0) is None
+    assert find_wick_fvg_f64(highs[:2], lows[:2], 0.0) is None
+
+    # Order blocks invalid & legacy fallback stub
+    bo = np.full(20, 10.0)
+    bh = np.full(20, 11.0)
+    bl = np.full(20, 9.0)
+    bc = np.full(20, 10.0)
+    bo[4], bc[4], bh[4], bl[4] = 10.0, 9.0, 12.0, 8.0
+    bo[5], bc[5], bh[5], bl[5] = 10.0, 15.0, 18.0, 10.5
+    for k in range(6, 18):
+        bo[k], bc[k], bh[k], bl[k] = 16.0, 16.5, 17.0, 15.0
+    bl[18] = 9.5
+    # Bearish OB inside second half of larger series or separate array
+    assert find_order_blocks_f64(bo[:5], bh[:5], bl[:5], bc[:5], 1.0) is None
+    assert find_order_blocks_f64(bo, bh, bl, bc, float("nan")) is None
+    assert find_order_blocks_f64(bo, bh, bl, bc, np.full(5, 1.0)) is None
+    assert find_order_blocks_f64(bo, bh, np.where(np.arange(20) == 0, np.nan, bl), bc, 1.0) is None
+    assert find_order_blocks_f64(bo, bh, bl, bc, np.where(np.arange(20) == 0, -1.0, 1.0)) is None
+
+    # Legacy symbol without monika_find_order_blocks_causal_f64 & error code -1 across all SMC wrappers
+    class _LegacyErrSmcLib:
+        def monika_find_swings_f64(self, *_a):
+            return -1
+
+        def monika_find_swing_pivots_f64(self, *_a):
+            return -1
+
+        def monika_find_fvg_f64(self, *_a):
+            return -1
+
+        def monika_find_order_blocks_f64(self, *_a):
+            return -1
+
+        def monika_find_sr_zones_f64(self, *_a):
+            return -1
+
+        def monika_detect_structure_breaks_f64(self, *_a):
+            return -1
+
+        def monika_find_wick_fvg_f64(self, *_a):
+            return -1
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ffi_loader, "_load_library", lambda: _LegacyErrSmcLib())
+        assert find_swings_f64(highs, lows, 1) is None
+        assert find_swing_pivots_f64(highs, lows, 1) is None
+        assert find_fvg_f64(highs, lows, np.ones_like(highs)) is None
+        assert find_order_blocks_f64(bo, bh, bl, bc, 1.0) is None
+        assert find_sr_zones_f64(sr_p, sr_t) is None
+        assert detect_structure_breaks_f64(closes, s_idx, s_p, s_t) is None
+        assert find_wick_fvg_f64(highs, lows, 0.0) is None
+
+    # Pure Python fallbacks (MONIKA_DISABLE_RUST_ACCEL=1)
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    f_sb = detect_structure_breaks_f64(closes, s_idx, s_p, s_t)
+    assert f_sb is not None
+    for arr_r, arr_f in zip(r_sb, f_sb):
+        np.testing.assert_allclose(arr_r, arr_f)
+    # Higher-low switch + wick-only higher-high/lower-low without close break (break_idx is None)
+    wick_only = detect_structure_breaks_f64(
+        np.array([100.0, 100.0, 100.0, 100.0]),
+        np.array([0, 1, 2, 3], dtype=np.uintp),
+        np.array([101.0, 99.0, 102.0, 98.0], dtype=np.float64),
+        np.array([1, 2, 1, 2], dtype=np.uint8),
+    )
+    assert wick_only is not None and len(wick_only[0]) == 0
+    hl_switch = detect_structure_breaks_f64(
+        np.array([100.0, 98.0, 99.0, 103.0]),
+        np.array([1, 2, 3], dtype=np.uintp),
+        np.array([98.0, 99.0, 103.0], dtype=np.float64),
+        np.array([2, 2, 1], dtype=np.uint8),
+    )
+    assert hl_switch is not None
+    f_sr = find_sr_zones_f64(sr_p, sr_t, tolerance=0.01, min_touches=2)
+    assert f_sr is not None
+    for arr_r, arr_f in zip(r_sr, f_sr):
+        np.testing.assert_allclose(arr_r, arr_f)
+
+    # Fallback OB (bullish + bearish + warmup NaN ATR)
+    atr_ob = np.ones(20)
+    atr_ob[2] = float("nan")
+    bull_ob = find_order_blocks_f64(bo, bh, bl, bc, atr_ob)
+    assert bull_ob is not None and len(bull_ob[0]) >= 1
+    bear_o = np.full(20, 20.0)
+    bear_h = np.full(20, 21.0)
+    bear_l = np.full(20, 19.0)
+    bear_c = np.full(20, 20.0)
+    bear_o[4], bear_c[4], bear_h[4], bear_l[4] = 20.0, 21.0, 22.0, 19.0
+    bear_o[5], bear_c[5], bear_h[5], bear_l[5] = 20.0, 14.0, 20.0, 13.0
+    for k in range(6, 18):
+        bear_o[k], bear_c[k], bear_h[k], bear_l[k] = 15.0, 14.5, 16.0, 14.0
+    bear_h[18] = 22.0
+    bear_ob = find_order_blocks_f64(bear_o, bear_h, bear_l, bear_c, 1.0)
+    assert bear_ob is not None and any(d == 2 for d in bear_ob[1])
+
+    assert find_swings_f64(highs, lows, 1) is None
+    assert find_swing_pivots_f64(highs, lows, 1) is None
+    assert find_fvg_f64(highs, lows, np.ones_like(highs)) is None
+    assert find_wick_fvg_f64(highs, lows, 0.0) is None
+    assert solve_risk_parity_f64(s2) is None
+    assert (
+        solve_turnover_aware_f64(
+            np.array([0.1, 0.2]),
+            s2,
+            np.array([0.5, 0.5]),
+            np.array([[0.0, 1.0], [0.0, 1.0]]),
+            np.array([0, 0]),
+            np.array([1.0]),
+        )
+        is None
+    )
+    assert correlation_edge_density_f64(s2) is None
+    assert (
+        resample_candles_f64(
+            np.array([1, 2, 3, 4]), np.ones(4), np.ones(4), np.ones(4), np.ones(4), np.ones(4), factor=2
+        )
+        is None
+    )

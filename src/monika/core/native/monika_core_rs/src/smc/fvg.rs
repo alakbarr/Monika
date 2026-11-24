@@ -81,12 +81,22 @@ pub extern "C" fn monika_find_fvg_f64(
         || out_gap_low_ptr.is_null()
         || out_filled_idx_ptr.is_null()
         || len < 3
+        || len > isize::MAX as usize
+        || !min_atr_factor.is_finite()
+        || min_atr_factor < 0.0
     {
         return -1;
     }
     let highs = unsafe { slice::from_raw_parts(highs_ptr, len) };
     let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
     let atr = unsafe { slice::from_raw_parts(atr_ptr, len) };
+
+    if !highs.iter().all(|v| v.is_finite())
+        || !lows.iter().all(|v| v.is_finite())
+        || !atr.iter().all(|v| v.is_finite() && *v >= 0.0)
+    {
+        return -1;
+    }
 
     let out_indices = unsafe { slice::from_raw_parts_mut(out_indices_ptr, len) };
     let out_types = unsafe { slice::from_raw_parts_mut(out_types_ptr, len) };
@@ -233,12 +243,18 @@ pub extern "C" fn monika_find_wick_fvg_f64(
         || out_midpoints_ptr.is_null()
         || len < 3
         || max_out == 0
+        || max_out > isize::MAX as usize
+        || !min_atr.is_finite()
+        || min_atr < 0.0
     {
         return -1;
     }
 
     let highs = unsafe { slice::from_raw_parts(highs_ptr, len) };
     let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
+    if !highs.iter().all(|v| v.is_finite()) || !lows.iter().all(|v| v.is_finite()) {
+        return -1;
+    }
     let out_indices = unsafe { slice::from_raw_parts_mut(out_indices_ptr, max_out) };
     let out_types = unsafe { slice::from_raw_parts_mut(out_types_ptr, max_out) };
     let out_gap_lows = unsafe { slice::from_raw_parts_mut(out_gap_lows_ptr, max_out) };
@@ -256,10 +272,6 @@ pub extern "C" fn monika_find_wick_fvg_f64(
         let c1_l = lows[i - 2];
         let c3_h = highs[i];
         let c3_l = lows[i];
-
-        if !c1_h.is_finite() || !c1_l.is_finite() || !c3_h.is_finite() || !c3_l.is_finite() {
-            continue;
-        }
 
         // Bullish Implied FVG: c3.low > c1.high
         if c3_l > c1_h {
@@ -303,5 +315,91 @@ mod tests {
         let res = find_fvg(&highs, &lows, &atr, 0.5).unwrap();
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].fvg_type, 1);
+
+        // Bearish FVG + filled check
+        let b_highs = [20.0, 15.0, 10.0, 18.0];
+        let b_lows = [18.0, 12.0, 8.0, 9.0];
+        let b_res = find_fvg(&b_highs, &b_lows, &atr, 0.5).unwrap();
+        assert_eq!(b_res.len(), 1);
+        assert_eq!(b_res[0].fvg_type, 2);
+        assert_eq!(b_res[0].filled_idx, 3);
+
+        // Bullish filled FVG
+        let f_highs = [10.0, 15.0, 20.0, 15.0];
+        let f_lows = [8.0, 12.0, 14.0, 10.0];
+        let f_res = find_fvg(&f_highs, &f_lows, &atr, 0.5).unwrap();
+        assert_eq!(f_res[0].filled_idx, 3);
+    }
+
+    #[test]
+    fn test_fvg_and_wick_fvg_c_abi_fail_closed() {
+        let h = [10.0, 15.0, 20.0, 12.0, 8.0];
+        let l = [8.0, 12.0, 14.0, 9.0, 5.0];
+        let a = [1.0; 5];
+        let mut idx = [0usize; 5];
+        let mut typ = [0u8; 5];
+        let mut gh = [0.0; 5];
+        let mut gl = [0.0; 5];
+        let mut fi = [0isize; 5];
+
+        // Wick FVG basic + max_out cap
+        let w_res = find_wick_fvg(&h, &l, 0.5, 1).unwrap();
+        assert_eq!(w_res.len(), 1);
+        let w_bear = find_wick_fvg(&[20.0, 15.0, 10.0], &[18.0, 12.0, 8.0], 0.0, 3).unwrap();
+        assert_eq!(w_bear[0].fvg_type, 2);
+
+        // monika_find_fvg_f64 nulls, len=0/<3, negative/NaN/Inf
+        assert_eq!(monika_find_fvg_f64(std::ptr::null(), l.as_ptr(), a.as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), std::ptr::null(), a.as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), std::ptr::null(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), a.as_ptr(), 5, 0.3, std::ptr::null_mut(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), a.as_ptr(), 5, 0.3, idx.as_mut_ptr(), std::ptr::null_mut(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), a.as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), std::ptr::null_mut(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), a.as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), std::ptr::null_mut(), fi.as_mut_ptr()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), a.as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), a.as_ptr(), 0, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), a.as_ptr(), 2, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+    }
+
+    #[test]
+    fn test_monika_find_wick_fvg_c_abi_fail_closed() {
+        let h = [10.0, 15.0, 20.0, 12.0, 8.0];
+        let l = [8.0, 12.0, 14.0, 9.0, 5.0];
+        let a = [1.0; 5];
+        let mut idx = [0usize; 5];
+        let mut typ = [0u8; 5];
+        let mut gh = [0.0; 5];
+        let mut gl = [0.0; 5];
+        let mut fi = [0isize; 5];
+        let mut mid = [0.0; 5];
+
+        // monika_find_wick_fvg_f64 nulls, len=0/<3, max_out=0
+        assert_eq!(monika_find_wick_fvg_f64(std::ptr::null(), l.as_ptr(), 5, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+        assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), std::ptr::null(), 5, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+        assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), l.as_ptr(), 5, 0.1, std::ptr::null_mut(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+        assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), l.as_ptr(), 5, 0.1, idx.as_mut_ptr(), std::ptr::null_mut(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+        assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), l.as_ptr(), 5, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), std::ptr::null_mut(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+        assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), l.as_ptr(), 5, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), std::ptr::null_mut(), mid.as_mut_ptr(), 5), -1);
+        assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), l.as_ptr(), 5, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), std::ptr::null_mut(), 5), -1);
+        assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), l.as_ptr(), 0, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+        assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), l.as_ptr(), 5, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 0), -1);
+
+        for bad in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), a.as_ptr(), 5, bad, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+            assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), l.as_ptr(), 5, bad, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+            assert!(find_fvg(&h, &l, &a, bad).is_err());
+            assert!(find_wick_fvg(&h, &l, bad, 5).is_err());
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bh = [10.0, bad, 20.0, 12.0, 8.0];
+            assert_eq!(monika_find_fvg_f64(bh.as_ptr(), l.as_ptr(), a.as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+            assert_eq!(monika_find_fvg_f64(h.as_ptr(), bh.as_ptr(), a.as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+            assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), bh.as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+            assert_eq!(monika_find_wick_fvg_f64(bh.as_ptr(), l.as_ptr(), 5, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+            assert_eq!(monika_find_wick_fvg_f64(h.as_ptr(), bh.as_ptr(), 5, 0.1, idx.as_mut_ptr(), typ.as_mut_ptr(), gl.as_mut_ptr(), gh.as_mut_ptr(), mid.as_mut_ptr(), 5), -1);
+        }
+        assert_eq!(monika_find_fvg_f64(h.as_ptr(), l.as_ptr(), [1.0, -1.0, 1.0, 1.0, 1.0].as_ptr(), 5, 0.3, idx.as_mut_ptr(), typ.as_mut_ptr(), gh.as_mut_ptr(), gl.as_mut_ptr(), fi.as_mut_ptr()), -1);
+        assert!(find_fvg(&h[..2], &l[..2], &a[..2], 0.3).is_err());
+        assert!(find_wick_fvg(&h[..2], &l[..2], 0.1, 1).is_err());
     }
 }

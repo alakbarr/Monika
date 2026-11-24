@@ -39,7 +39,7 @@ pub extern "C" fn monika_kyle_lambda_ols_f64(
 
     let w_f = window as f64;
     for i in (window - 1)..len {
-        let start = i + 1 - window;
+        let start = i - (window - 1);
         let y_sl = &y[start..=i];
         let x_sl = &x[start..=i];
 
@@ -85,12 +85,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_kyle_lambda_basic() {
+    fn test_kyle_lambda_basic_and_edges() {
         let y = [1.0, 2.0, 3.0, 4.0, 5.0];
         let x = [10.0, 20.0, 30.0, 40.0, 50.0];
         let res = kyle_lambda_ols(&y, &x, 3).unwrap();
         assert_eq!(res[0], 0.0);
         assert_eq!(res[1], 0.0);
         assert!((res[2] - 0.1).abs() < 1e-6);
+
+        let flat_x = [5.0, 5.0, 5.0, 5.0];
+        let y4 = [1.0, 2.0, 3.0, 4.0];
+        let res_flat = kyle_lambda_ols(&y4, &flat_x, 3).unwrap();
+        assert_eq!(res_flat[2], 0.0);
+
+        let y_huge = [1e308, -1e308, 1e308];
+        let x_huge = [1e308, -1e308, 1e308];
+        let res_huge = kyle_lambda_ols(&y_huge, &x_huge, 3).unwrap();
+        assert!(res_huge[2].is_nan());
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let y_bad = [1.0, bad, 3.0, 4.0];
+            let res_bad = kyle_lambda_ols(&y_bad, &y4, 3).unwrap();
+            assert!(res_bad[2].is_nan());
+        }
+    }
+
+    #[test]
+    fn test_kyle_lambda_c_abi_fail_closed() {
+        let y = [1.0, 2.0, 3.0];
+        let x = [1.0, 2.0, 3.0];
+        let mut out = [0.0; 3];
+
+        assert_eq!(monika_kyle_lambda_ols_f64(std::ptr::null(), x.as_ptr(), 3, 3, out.as_mut_ptr()), -1);
+        assert_eq!(monika_kyle_lambda_ols_f64(y.as_ptr(), std::ptr::null(), 3, 3, out.as_mut_ptr()), -1);
+        assert_eq!(monika_kyle_lambda_ols_f64(y.as_ptr(), x.as_ptr(), 3, 3, std::ptr::null_mut()), -1);
+        assert_eq!(monika_kyle_lambda_ols_f64(y.as_ptr(), x.as_ptr(), 0, 3, out.as_mut_ptr()), -1);
+        assert_eq!(monika_kyle_lambda_ols_f64(y.as_ptr(), x.as_ptr(), 3, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_kyle_lambda_ols_f64(y.as_ptr(), x.as_ptr(), 2, 3, out.as_mut_ptr()), -1);
+        assert_eq!(monika_kyle_lambda_ols_f64(y.as_ptr(), x.as_ptr(), 3, usize::MAX, out.as_mut_ptr()), -1);
+
+        assert!(kyle_lambda_ols(&[1.0, 2.0], &[1.0, 2.0], 3).is_err());
+        assert!(kyle_lambda_ols(&[1.0, 2.0, 3.0], &[1.0, 2.0], 3).is_err());
     }
 }

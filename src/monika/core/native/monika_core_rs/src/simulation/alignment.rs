@@ -38,7 +38,8 @@ pub fn align_monotonic_timestamps(
             out.push(-1);
         } else {
             // sec_idx - 1 is the latest secondary bar closed on or before p_time
-            out.push((sec_idx - 1) as i64);
+            let idx_i64 = i64::try_from(sec_idx - 1).map_err(|_| MonikaError::InvalidLength)?;
+            out.push(idx_i64);
         }
     }
 
@@ -109,5 +110,23 @@ mod tests {
         let aligned = align_monotonic_timestamps(&h1_times, &m15_times).unwrap();
         assert_eq!(aligned[0], -1); // 500 is before 600
         assert_eq!(aligned[1], 2); // 1000 matches m15[2]
+    }
+
+    #[test]
+    fn test_align_monotonic_c_abi_fail_closed() {
+        let p = [500i64, 1000];
+        let s = [600i64, 800, 1000];
+        let mut out = [0i64; 2];
+
+        assert_eq!(monika_sim_align_timeframes_i64(std::ptr::null(), 2, s.as_ptr(), 3, out.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_align_timeframes_i64(p.as_ptr(), 2, std::ptr::null(), 3, out.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_align_timeframes_i64(p.as_ptr(), 2, s.as_ptr(), 3, std::ptr::null_mut()), -1);
+        assert_eq!(monika_sim_align_timeframes_i64(p.as_ptr(), 0, s.as_ptr(), 3, out.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_align_timeframes_i64(p.as_ptr(), 2, s.as_ptr(), 0, out.as_mut_ptr()), -1);
+        assert_eq!(monika_sim_align_timeframes_i64(p.as_ptr(), 2, s.as_ptr(), 3, out.as_mut_ptr()), 0);
+        assert_eq!(out, [-1, 2]);
+
+        assert!(align_monotonic_timestamps(&[], &s).is_err());
+        assert!(align_monotonic_timestamps(&p, &[]).is_err());
     }
 }

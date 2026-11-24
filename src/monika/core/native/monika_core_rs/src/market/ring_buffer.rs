@@ -25,7 +25,10 @@ pub struct NativeCandleRingBuffer {
 impl NativeCandleRingBuffer {
     /// Creates a new NativeCandleRingBuffer with specified capacity (>= 2).
     pub fn new(capacity: usize) -> Result<Self> {
-        if capacity < 2 {
+        let Some(bytes) = capacity.checked_mul(std::mem::size_of::<Candle>()) else {
+            return Err(MonikaError::InvalidLength);
+        };
+        if capacity < 2 || bytes > isize::MAX as usize {
             return Err(MonikaError::InvalidLength);
         }
         Ok(Self {
@@ -76,7 +79,21 @@ impl NativeCandleRingBuffer {
         low: f64,
         close: f64,
         volume: f64,
-    ) {
+    ) -> Result<()> {
+        if !open.is_finite()
+            || !high.is_finite()
+            || !low.is_finite()
+            || !close.is_finite()
+            || !volume.is_finite()
+            || open <= 0.0
+            || high <= 0.0
+            || low <= 0.0
+            || close <= 0.0
+            || volume < 0.0
+            || high < low
+        {
+            return Err(MonikaError::MathError("Invalid non-finite or negative OHLCV candle".into()));
+        }
         if self.size > 0 {
             let last_idx = (self.write_idx + self.capacity - 1) % self.capacity;
             if self.buffer[last_idx].timestamp == timestamp {
@@ -85,7 +102,7 @@ impl NativeCandleRingBuffer {
                 self.buffer[last_idx].low = self.buffer[last_idx].low.min(low);
                 self.buffer[last_idx].close = close;
                 self.buffer[last_idx].volume = volume;
-                return;
+                return Ok(());
             }
         }
 
@@ -101,6 +118,7 @@ impl NativeCandleRingBuffer {
         if self.size < self.capacity {
             self.size += 1;
         }
+        Ok(())
     }
 
     /// Retrieves latest candles ordered chronologically (oldest to newest).
@@ -280,8 +298,10 @@ pub extern "C" fn monika_ring_buffer_append_or_update(
         return -1;
     }
     let buf = unsafe { &mut *ptr };
-    buf.append_or_update(timestamp, open, high, low, close, volume);
-    0
+    match buf.append_or_update(timestamp, open, high, low, close, volume) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
 }
 
 #[no_mangle]
@@ -339,9 +359,9 @@ mod tests {
         assert_eq!(buf.latest_timestamp(), None);
 
         // Append 3 candles
-        buf.append_or_update(1000, 10.0, 12.0, 9.0, 11.0, 100.0);
-        buf.append_or_update(1060, 11.0, 13.0, 10.5, 12.5, 150.0);
-        buf.append_or_update(1120, 12.5, 14.0, 12.0, 13.0, 200.0);
+        buf.append_or_update(1000, 10.0, 12.0, 9.0, 11.0, 100.0).unwrap();
+        buf.append_or_update(1060, 11.0, 13.0, 10.5, 12.5, 150.0).unwrap();
+        buf.append_or_update(1120, 12.5, 14.0, 12.0, 13.0, 200.0).unwrap();
 
         assert_eq!(buf.len(), 3);
         assert_eq!(buf.latest_timestamp(), Some(1120));
@@ -355,11 +375,11 @@ mod tests {
     #[test]
     fn test_ring_buffer_in_place_update() {
         let mut buf = NativeCandleRingBuffer::new(5).unwrap();
-        buf.append_or_update(1000, 10.0, 11.0, 9.5, 10.5, 50.0);
+        buf.append_or_update(1000, 10.0, 11.0, 9.5, 10.5, 50.0).unwrap();
         assert_eq!(buf.len(), 1);
 
         // Update same bar with higher high, lower low, new close & volume
-        buf.append_or_update(1000, 10.0, 12.5, 9.0, 12.0, 80.0);
+        buf.append_or_update(1000, 10.0, 12.5, 9.0, 12.0, 80.0).unwrap();
         assert_eq!(buf.len(), 1);
 
         let latest = buf.get_latest(1);
@@ -373,7 +393,7 @@ mod tests {
     fn test_ring_buffer_circular_wrap() {
         let mut buf = NativeCandleRingBuffer::new(3).unwrap();
         for i in 0..6 {
-            buf.append_or_update(1000 + i * 60, 10.0 + i as f64, 15.0, 5.0, 11.0, 10.0);
+            buf.append_or_update(1000 + i * 60, 10.0 + i as f64, 15.0, 5.0, 11.0, 10.0).unwrap();
         }
 
         assert_eq!(buf.len(), 3);
@@ -381,37 +401,135 @@ mod tests {
         assert_eq!(latest[0].timestamp, 1180);
         assert_eq!(latest[1].timestamp, 1240);
         assert_eq!(latest[2].timestamp, 1300);
+
+        // Wrap-around split copy (write_idx=0 -> append 1 more so write_idx=1, get_latest(3))
+        buf.append_or_update(1360, 16.0, 17.0, 15.0, 16.5, 12.0).unwrap();
+        let wrapped = buf.get_latest(3);
+        assert_eq!(wrapped[0].timestamp, 1240);
+        assert_eq!(wrapped[2].timestamp, 1360);
     }
 
     #[test]
-    fn test_c_abi_pointers() {
+    fn test_c_abi_pointers_and_fail_closed_guards() {
+        assert!(NativeCandleRingBuffer::new(1).is_err());
+        assert!(NativeCandleRingBuffer::new(usize::MAX).is_err());
+        assert!(monika_ring_buffer_create(1).is_null());
+        assert!(monika_ring_buffer_create(usize::MAX).is_null());
+
+        // Null pointer guards for all C-ABI exports
+        monika_ring_buffer_free(std::ptr::null_mut());
+        assert_eq!(monika_ring_buffer_clear(std::ptr::null_mut()), -1);
+        assert_eq!(monika_ring_buffer_size(std::ptr::null()), 0);
+        let mut out_ts_single = 0i64;
+        assert_eq!(monika_ring_buffer_latest_timestamp(std::ptr::null(), &mut out_ts_single), -1);
+        assert_eq!(monika_ring_buffer_append_or_update(std::ptr::null_mut(), 1000, 1.0, 2.0, 0.5, 1.5, 10.0), -1);
+        let mut dummy_candle = [Candle::default(); 1];
+        assert_eq!(monika_ring_buffer_get_latest_candles(std::ptr::null(), 1, dummy_candle.as_mut_ptr(), 1), 0);
+        assert_eq!(monika_ring_buffer_get_latest_arrays(std::ptr::null(), 1, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 1), 0);
+
         let ptr = monika_ring_buffer_create(5);
         assert!(!ptr.is_null());
+        assert_eq!(monika_ring_buffer_latest_timestamp(ptr, std::ptr::null_mut()), -1);
+        assert_eq!(monika_ring_buffer_latest_timestamp(ptr, &mut out_ts_single), -1); // empty
+        assert_eq!(monika_ring_buffer_get_latest_candles(ptr, 1, std::ptr::null_mut(), 1), 0);
+        assert_eq!(monika_ring_buffer_get_latest_candles(ptr, 1, dummy_candle.as_mut_ptr(), 0), 0);
+        assert_eq!(monika_ring_buffer_get_latest_arrays(ptr, 0, &mut out_ts_single, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 1), 0);
+        assert_eq!(monika_ring_buffer_get_latest_arrays(ptr, 1, &mut out_ts_single, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0), 0);
 
-        monika_ring_buffer_append_or_update(ptr, 1000, 1.0, 2.0, 0.5, 1.5, 10.0);
-        monika_ring_buffer_append_or_update(ptr, 1060, 1.5, 2.5, 1.0, 2.0, 20.0);
+        // Reject NaN / +Inf / -Inf / <=0 prices / negative volume / high < low
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
+            assert_eq!(monika_ring_buffer_append_or_update(ptr, 1000, bad, 2.0, 0.5, 1.5, 10.0), -1);
+            assert_eq!(monika_ring_buffer_append_or_update(ptr, 1000, 1.0, bad, 0.5, 1.5, 10.0), -1);
+            assert_eq!(monika_ring_buffer_append_or_update(ptr, 1000, 1.0, 2.0, bad, 1.5, 10.0), -1);
+            assert_eq!(monika_ring_buffer_append_or_update(ptr, 1000, 1.0, 2.0, 0.5, bad, 10.0), -1);
+        }
+        for bad_v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1] {
+            assert_eq!(monika_ring_buffer_append_or_update(ptr, 1000, 1.0, 2.0, 0.5, 1.5, bad_v), -1);
+        }
+        assert_eq!(monika_ring_buffer_append_or_update(ptr, 1000, 1.0, 0.4, 0.5, 1.5, 10.0), -1); // high < low
+        assert_eq!(monika_ring_buffer_size(ptr), 0);
 
+        assert_eq!(monika_ring_buffer_append_or_update(ptr, 1000, 1.0, 2.0, 0.5, 1.5, 10.0), 0);
+        assert_eq!(monika_ring_buffer_append_or_update(ptr, 1060, 1.5, 2.5, 1.0, 2.0, 20.0), 0);
+        assert_eq!(monika_ring_buffer_latest_timestamp(ptr, &mut out_ts_single), 0);
+        assert_eq!(out_ts_single, 1060);
         assert_eq!(monika_ring_buffer_size(ptr), 2);
 
         let mut out_ts = [0i64; 2];
+        let mut out_o = [0.0f64; 2];
+        let mut out_h = [0.0f64; 2];
+        let mut out_l = [0.0f64; 2];
         let mut out_c = [0.0f64; 2];
+        let mut out_v = [0.0f64; 2];
         let read = monika_ring_buffer_get_latest_arrays(
             ptr,
             2,
             out_ts.as_mut_ptr(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
+            out_o.as_mut_ptr(),
+            out_h.as_mut_ptr(),
+            out_l.as_mut_ptr(),
             out_c.as_mut_ptr(),
-            std::ptr::null_mut(),
+            out_v.as_mut_ptr(),
             2,
         );
         assert_eq!(read, 2);
-        assert_eq!(out_ts[0], 1000);
-        assert_eq!(out_ts[1], 1060);
-        assert_eq!(out_c[0], 1.5);
-        assert_eq!(out_c[1], 2.0);
+        assert_eq!(out_ts, [1000, 1060]);
+        assert_eq!(out_o, [1.0, 1.5]);
+        assert_eq!(out_h, [2.0, 2.5]);
+        assert_eq!(out_l, [0.5, 1.0]);
+        assert_eq!(out_c, [1.5, 2.0]);
+        assert_eq!(out_v, [10.0, 20.0]);
+
+        assert_eq!(monika_ring_buffer_clear(ptr), 0);
+        assert_eq!(monika_ring_buffer_size(ptr), 0);
+        unsafe { assert_eq!((*ptr).capacity(), 5); }
+        unsafe { assert!((*ptr).get_latest(2).is_empty()); }
 
         monika_ring_buffer_free(ptr);
+    }
+
+    #[test]
+    fn test_monika_ring_buffer_create_free_clear_size_c_abi() {
+        assert!(monika_ring_buffer_create(1).is_null());
+        monika_ring_buffer_free(std::ptr::null_mut());
+        assert_eq!(monika_ring_buffer_clear(std::ptr::null_mut()), -1);
+        assert_eq!(monika_ring_buffer_size(std::ptr::null()), 0);
+        let p = monika_ring_buffer_create(2);
+        assert!(!p.is_null());
+        assert_eq!(monika_ring_buffer_append_or_update(p, 100, 1.0, 2.0, 0.5, 1.5, 10.0), 0);
+        assert_eq!(monika_ring_buffer_size(p), 1);
+        assert_eq!(monika_ring_buffer_clear(p), 0);
+        assert_eq!(monika_ring_buffer_size(p), 0);
+        monika_ring_buffer_free(p);
+    }
+
+    #[test]
+    fn test_monika_ring_buffer_latest_and_append_c_abi() {
+        let p = monika_ring_buffer_create(2);
+        let mut ts = 0i64;
+        assert_eq!(monika_ring_buffer_latest_timestamp(p, &mut ts), -1);
+        assert_eq!(monika_ring_buffer_append_or_update(p, 100, f64::NEG_INFINITY, 2.0, 0.5, 1.5, 10.0), -1);
+        assert_eq!(monika_ring_buffer_append_or_update(p, 100, 1.0, 2.0, 0.5, 1.5, 0.0), 0);
+        assert_eq!(monika_ring_buffer_latest_timestamp(p, &mut ts), 0);
+        assert_eq!(ts, 100);
+        monika_ring_buffer_free(p);
+    }
+
+    #[test]
+    fn test_monika_ring_buffer_get_latest_candles_and_arrays_c_abi() {
+        let p = monika_ring_buffer_create(2);
+        assert_eq!(monika_ring_buffer_append_or_update(p, 100, 1.0, 2.0, 0.5, 1.5, 5.0), 0);
+        let mut out_c = [Candle::default(); 2];
+        assert_eq!(monika_ring_buffer_get_latest_candles(p, 2, out_c.as_mut_ptr(), 2), 1);
+        assert_eq!(out_c[0].timestamp, 100);
+        let mut t = [0i64; 1];
+        let mut o = [0.0; 1];
+        let mut h = [0.0; 1];
+        let mut l = [0.0; 1];
+        let mut c = [0.0; 1];
+        let mut v = [0.0; 1];
+        assert_eq!(monika_ring_buffer_get_latest_arrays(p, 1, t.as_mut_ptr(), o.as_mut_ptr(), h.as_mut_ptr(), l.as_mut_ptr(), c.as_mut_ptr(), v.as_mut_ptr(), 1), 1);
+        assert_eq!(t[0], 100);
+        monika_ring_buffer_free(p);
     }
 }

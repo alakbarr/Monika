@@ -104,7 +104,8 @@ pub extern "C" fn monika_decay_linear_f64(
         out[i] = f64::NAN;
     }
 
-    let sum_w = (window * (window + 1) / 2) as f64;
+    let w_f = window as f64;
+    let sum_w = w_f * (w_f + 1.0) * 0.5;
 
     for t in (window - 1)..len {
         let win_start = t + 1 - window;
@@ -263,7 +264,7 @@ pub extern "C" fn monika_ts_argmax_f64(
 
         for offset in 0..window {
             let v = arr[start + offset];
-            if v.is_nan() {
+            if !v.is_finite() {
                 has_nan = true;
                 break;
             }
@@ -315,7 +316,7 @@ pub extern "C" fn monika_ts_argmin_f64(
 
         for offset in 0..window {
             let v = arr[start + offset];
-            if v.is_nan() {
+            if !v.is_finite() {
                 has_nan = true;
                 break;
             }
@@ -646,5 +647,103 @@ mod tests {
         assert!(min[0].is_nan());
         assert_eq!(min[1], 10.0);
         assert_eq!(min[2], 20.0);
+    }
+
+    fn assert_rolling_kernel_c_abi(
+        name: &str,
+        f: extern "C" fn(*const f64, usize, usize, *mut f64) -> i32,
+        min_w: usize,
+    ) {
+        let arr = [1.0, 2.0, 2.0, 4.0];
+        let mut out = [0.0; 4];
+        assert_eq!(f(std::ptr::null(), 4, 2, out.as_mut_ptr()), -1, "{name}");
+        assert_eq!(f(arr.as_ptr(), 4, 2, std::ptr::null_mut()), -1, "{name}");
+        assert_eq!(f(arr.as_ptr(), 0, 2, out.as_mut_ptr()), -1, "{name}");
+        assert_eq!(f(arr.as_ptr(), 4, min_w - 1, out.as_mut_ptr()), -1, "{name}");
+        assert_eq!(f(arr.as_ptr(), 1, 2, out.as_mut_ptr()), -1, "{name}");
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_arr = [1.0, bad, 3.0, 4.0];
+            assert_eq!(f(bad_arr.as_ptr(), 4, 2, out.as_mut_ptr()), 0, "{name}");
+            assert!(out[1].is_nan() && out[2].is_nan(), "{name} failed to emit NaN on {bad}");
+        }
+    }
+
+    #[test]
+    fn test_monika_ts_rank_c_abi_fail_closed() {
+        assert_rolling_kernel_c_abi("ts_rank", monika_ts_rank_f64, 1);
+        assert!(ts_rank(&[1.0, 2.0], 0).is_err());
+    }
+
+    #[test]
+    fn test_monika_decay_linear_c_abi_fail_closed() {
+        let arr = [1.0, 2.0, 2.0, 4.0];
+        assert!(decay_linear(&arr, 2).unwrap()[1].is_finite());
+        assert_rolling_kernel_c_abi("decay_linear", monika_decay_linear_f64, 1);
+        assert!(decay_linear(&arr, 0).is_err());
+    }
+
+    #[test]
+    fn test_monika_ts_argmax_c_abi_fail_closed() {
+        assert_rolling_kernel_c_abi("ts_argmax", monika_ts_argmax_f64, 1);
+        assert!(ts_argmax(&[1.0, 2.0], 0).is_err());
+    }
+
+    #[test]
+    fn test_monika_ts_argmin_c_abi_fail_closed() {
+        assert_rolling_kernel_c_abi("ts_argmin", monika_ts_argmin_f64, 1);
+        assert!(ts_argmin(&[1.0, 2.0], 0).is_err());
+    }
+
+    #[test]
+    fn test_monika_ts_mean_c_abi_fail_closed() {
+        assert_rolling_kernel_c_abi("ts_mean", monika_ts_mean_f64, 1);
+        assert!(ts_mean(&[1.0, 2.0], 0).is_err());
+    }
+
+    #[test]
+    fn test_monika_ts_sum_c_abi_fail_closed() {
+        assert_rolling_kernel_c_abi("ts_sum", monika_ts_sum_f64, 1);
+        assert!(ts_sum(&[1.0, 2.0], 0).is_err());
+    }
+
+    #[test]
+    fn test_monika_ts_std_c_abi_fail_closed() {
+        assert_rolling_kernel_c_abi("ts_std", monika_ts_std_f64, 2);
+        assert!(ts_std(&[1.0, 2.0], 1).is_err());
+    }
+
+    #[test]
+    fn test_monika_ts_max_c_abi_fail_closed() {
+        assert_rolling_kernel_c_abi("ts_max", monika_ts_max_f64, 1);
+        assert!(ts_max(&[1.0, 2.0], 0).is_err());
+    }
+
+    #[test]
+    fn test_monika_ts_min_c_abi_fail_closed() {
+        assert_rolling_kernel_c_abi("ts_min", monika_ts_min_f64, 1);
+        assert!(ts_min(&[1.0, 2.0], 0).is_err());
+    }
+
+    #[test]
+    fn test_monika_rolling_corr_c_abi_fail_closed() {
+        let arr = [1.0, 2.0, 2.0, 4.0];
+        let y = [2.0, 4.0, 6.0, 8.0];
+        let mut out = [0.0; 4];
+
+        assert!(rolling_corr(&arr, &y, 2).unwrap()[1].is_finite());
+        assert!(rolling_corr(&[1.0, 1.0, 1.0], &y[..3], 2).unwrap()[1].is_nan());
+        assert!(rolling_corr(&arr, &y[..2], 2).is_err());
+
+        assert_eq!(monika_rolling_corr_f64(std::ptr::null(), y.as_ptr(), 4, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_rolling_corr_f64(arr.as_ptr(), std::ptr::null(), 4, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_rolling_corr_f64(arr.as_ptr(), y.as_ptr(), 4, 2, std::ptr::null_mut()), -1);
+        assert_eq!(monika_rolling_corr_f64(arr.as_ptr(), y.as_ptr(), 0, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_rolling_corr_f64(arr.as_ptr(), y.as_ptr(), 4, 1, out.as_mut_ptr()), -1);
+        assert_eq!(monika_rolling_corr_f64(arr.as_ptr(), y.as_ptr(), 1, 2, out.as_mut_ptr()), -1);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_arr = [1.0, bad, 3.0, 4.0];
+            assert_eq!(monika_rolling_corr_f64(bad_arr.as_ptr(), y.as_ptr(), 4, 2, out.as_mut_ptr()), 0);
+            assert!(out[1].is_nan() && out[2].is_nan());
+        }
     }
 }

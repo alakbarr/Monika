@@ -26,3 +26,29 @@ impl fmt::Display for MonikaError {
 impl std::error::Error for MonikaError {}
 
 pub type Result<T> = std::result::Result<T, MonikaError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn test_monika_error_display_and_traits() {
+        let cases = [
+            (MonikaError::NullPointer, "Null pointer"),
+            (MonikaError::InvalidLength, "Invalid slice length"),
+            (MonikaError::InvalidDimensions("bad shape".into()), "bad shape"),
+            (MonikaError::InvalidWindow, "Invalid rolling window"),
+            (MonikaError::EmptyInput, "Input slice is empty"),
+            (MonikaError::MathError("div zero".into()), "div zero"),
+        ];
+        for (err, substr) in cases {
+            let msg = err.to_string();
+            assert!(msg.contains(substr), "unexpected message: {msg}");
+            let cloned = err.clone();
+            assert_eq!(err, cloned);
+            assert!(format!("{err:?}").len() > 0);
+            assert!(err.source().is_none());
+        }
+    }
+}

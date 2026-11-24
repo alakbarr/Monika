@@ -11,7 +11,12 @@ pub fn vpin_fractional(
     bucket_volume: f64,
     n_buckets: usize,
 ) -> Result<f64> {
-    if prices.len() != volumes.len() || prices.len() < 2 || bucket_volume <= 0.0 || !bucket_volume.is_finite() {
+    if prices.len() != volumes.len()
+        || prices.len() < 2
+        || bucket_volume <= 0.0
+        || !bucket_volume.is_finite()
+        || n_buckets == 0
+    {
         return Err(MonikaError::InvalidLength);
     }
     let res = monika_vpin_fractional_f64(
@@ -78,7 +83,11 @@ pub extern "C" fn monika_vpin_fractional_f64(
 
             b_left -= b_left * frac;
             s_left -= s_left * frac;
-            v_left -= rem_space;
+            let next_v = v_left - rem_space;
+            if next_v >= v_left {
+                return f64::NAN;
+            }
+            v_left = next_v;
 
             curr_b = 0.0;
             curr_s = 0.0;
@@ -127,10 +136,40 @@ mod tests {
 
     #[test]
     fn test_vpin_invalid_inputs_and_zero_volume_fail_closed() {
-        assert!(monika_vpin_fractional_f64(std::ptr::null(), std::ptr::null(), 0, 0.0, 0).is_nan());
         let prices = [100.0; 20];
+        let vols = [10.0; 20];
+        assert!(monika_vpin_fractional_f64(std::ptr::null(), vols.as_ptr(), 20, 10.0, 5).is_nan());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), std::ptr::null(), 20, 10.0, 5).is_nan());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), vols.as_ptr(), 0, 10.0, 5).is_nan());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), vols.as_ptr(), 1, 10.0, 5).is_nan());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), vols.as_ptr(), 20, 0.0, 5).is_nan());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), vols.as_ptr(), 20, -1.0, 5).is_nan());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), vols.as_ptr(), 20, f64::NAN, 5).is_nan());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), vols.as_ptr(), 20, f64::INFINITY, 5).is_nan());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), vols.as_ptr(), 20, 10.0, 0).is_nan());
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad_p = prices;
+            bad_p[3] = bad;
+            assert!(monika_vpin_fractional_f64(bad_p.as_ptr(), vols.as_ptr(), 20, 10.0, 5).is_nan());
+            let mut bad_v = vols;
+            bad_v[3] = bad;
+            assert!(monika_vpin_fractional_f64(prices.as_ptr(), bad_v.as_ptr(), 20, 10.0, 5).is_nan());
+        }
+
+        let mut neg_v = vols;
+        neg_v[2] = -0.1;
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), neg_v.as_ptr(), 20, 10.0, 5).is_nan());
+
         let zero_vols = [0.0; 20];
         assert!(vpin_fractional(&prices, &zero_vols, 10.0, 10).is_err());
+        assert!(vpin_fractional(&[1.0, 2.0], &[1.0], 10.0, 1).is_err());
+        assert!(vpin_fractional(&[1.0, 2.0], &[1.0, 1.0], 10.0, 0).is_err());
         assert!(monika_vpin_fractional_f64(prices.as_ptr(), zero_vols.as_ptr(), 20, 10.0, 10).is_nan());
+
+        // Huge volume vs tiny bucket_volume underflows v_left - rem_space == v_left -> fails closed without hang
+        let two_p = [100.0, 101.0];
+        let two_v = [1e30, 1e30];
+        assert!(monika_vpin_fractional_f64(two_p.as_ptr(), two_v.as_ptr(), 2, 1.0, 2).is_nan());
     }
 }

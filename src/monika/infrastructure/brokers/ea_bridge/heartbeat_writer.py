@@ -18,11 +18,36 @@ import os
 import platform
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from monika.core.paths import atomic_write_text, get_data_dir
 
 logger = logging.getLogger("TradingAgent.Heartbeat")
+
+
+def parse_ea_heartbeat_payload(content: str) -> tuple[int, Optional[int]]:
+    """Parse `<unix_ts>` or `<unix_ts>|magic=<int>` payload from `ea_heartbeat.txt`."""
+    cleaned = content.replace("\x00", "").strip()
+    if not cleaned:
+        raise ValueError("Empty EA heartbeat payload")
+    parts = [part.strip() for part in cleaned.split("|") if part.strip()]
+    ea_ts = int(parts[0])
+    ea_magic: Optional[int] = None
+    for part in parts[1:]:
+        if part.startswith("magic="):
+            ea_magic = int(part.split("=", 1)[1].strip())
+    return ea_ts, ea_magic
+
+
+def _extract_expected_magic(settings: Optional[Mapping[str, Any]]) -> Optional[int]:
+    if not isinstance(settings, Mapping):
+        return None
+    trading = settings.get("trading")
+    mt5_cfg = trading.get("mt5") if isinstance(trading, Mapping) else None
+    raw_magic = mt5_cfg.get("magic") if isinstance(mt5_cfg, Mapping) else None
+    if raw_magic is None or isinstance(raw_magic, bool):
+        return None
+    return int(raw_magic)
 
 
 # MT5 uses the Common folder for file sharing between EA and Python
@@ -47,7 +72,12 @@ class HeartbeatManager:
     Berjalan sebagai background task untuk terus memperbarui timestamp.
     """
 
-    def __init__(self, mt5_common_path: Optional[str] = None):
+    def __init__(
+        self,
+        mt5_common_path: Optional[str] = None,
+        expected_magic: Optional[int] = None,
+        settings: Optional[Mapping[str, Any]] = None,
+    ):
         self.common_path = Path(mt5_common_path or _DEFAULT_MT5_COMMON)
         self.heartbeat_file = self.common_path / HEARTBEAT_FILENAME
         self.ea_heartbeat_file = self.common_path / EA_HEARTBEAT_FILENAME
@@ -55,6 +85,11 @@ class HeartbeatManager:
         self._stop_event = asyncio.Event()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._consecutive_write_failures = 0
+        self.expected_magic: Optional[int] = (
+            int(expected_magic) if expected_magic is not None else _extract_expected_magic(settings)
+        )
+        self.last_ea_magic: Optional[int] = None
+        self.last_failure_reason: Optional[str] = None
 
     def get_common_path(self) -> str:
         """Return path to MT5 common files directory as string."""
@@ -133,10 +168,17 @@ class HeartbeatManager:
                 self._dispatch_to_loop(lambda msg=err_msg: self._publish_write_failure_event(msg))
                 self.stop()
 
-    def check_ea_alive(self, stale_threshold_seconds: Optional[float] = None) -> tuple[bool, int]:
+    def check_ea_alive(
+        self,
+        stale_threshold_seconds: Optional[float] = None,
+        expected_magic: Optional[int] = None,
+    ) -> tuple[bool, int]:
         """Periksa apakah EA baru-baru ini menulis file heartbeat-nya (EA masih aktif)."""
+        self.last_ea_magic = None
+        self.last_failure_reason = None
         try:
             if not self.ea_heartbeat_file.exists():
+                self.last_failure_reason = "EA heartbeat file missing"
                 return False, -1
 
             # Baca file heartbeat EA (support UTF-8 dan UTF-16LE fallback dengan retry jika kosong akibat race truncating)
@@ -156,21 +198,35 @@ class HeartbeatManager:
                 time.sleep(0.05)
 
             if not content:
+                self.last_failure_reason = "EA heartbeat file empty"
                 return False, -1
 
-            ea_ts = int(content)
+            ea_ts, ea_magic = parse_ea_heartbeat_payload(content)
+            self.last_ea_magic = ea_magic
             stale = int(time.time()) - ea_ts
             if stale < -30:
-                logger.warning(f"EA heartbeat clock skewed into future ({stale}s); failing closed")
+                reason = f"EA heartbeat clock skewed into future ({stale}s)"
+                self.last_failure_reason = reason
+                logger.warning(f"{reason}; failing closed")
+                return False, stale
+
+            target_magic = int(expected_magic) if expected_magic is not None else self.expected_magic
+            if target_magic is not None and ea_magic is not None and ea_magic != target_magic:
+                reason = f"EA magic number mismatch: expected={target_magic}, reported={ea_magic}"
+                self.last_failure_reason = reason
+                logger.error(reason)
                 return False, stale
 
             threshold = stale_threshold_seconds if stale_threshold_seconds is not None else EA_STALE_THRESHOLD_SECONDS
             if stale > threshold:
+                reason = f"EA heartbeat stale ({stale}s > {threshold}s)"
+                self.last_failure_reason = reason
                 logger.warning(f"EA heartbeat stale: {stale}s old (threshold={threshold}s)")
                 return False, stale
 
             return True, stale
         except Exception as e:
+            self.last_failure_reason = f"EA heartbeat parse error: {e}"
             logger.debug(f"EA heartbeat check error: {e}")
             return False, -1
 

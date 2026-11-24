@@ -264,10 +264,10 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
 
         return MT5Client(settings=dict(settings))
 
-    def create_heartbeat_manager(self, common_path: str = "") -> object:
+    def create_heartbeat_manager(self, common_path: str = "", expected_magic: Optional[int] = None) -> object:
         from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
 
-        return HeartbeatManager(mt5_common_path=common_path)
+        return HeartbeatManager(mt5_common_path=common_path, expected_magic=expected_magic)
 
     def create_live_broker(
         self,

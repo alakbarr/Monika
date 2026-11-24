@@ -8,6 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from monika.core.native import _ffi_loader
 from monika.core.native.rust_bridge import (
     is_rust_accelerator_available,
     sim_align_timeframes_i64,
@@ -249,3 +250,114 @@ def test_sim_batch_trade_outcomes_rust_vs_fallback_parity(monkeypatch, require_r
         )
         is None
     )
+
+
+def test_sim_all_functions_fallback_parity_and_fail_closed_edges(monkeypatch, require_rust):
+    o = np.array([1.100, 1.090, 1.110, 1.102, 1.103], dtype=np.float64)
+    h = np.array([1.106, 1.115, 1.118, 1.110, 1.108], dtype=np.float64)
+    l = np.array([1.095, 1.088, 1.092, 1.096, 1.099], dtype=np.float64)
+    c = np.array([1.102, 1.101, 1.096, 1.104, 1.101], dtype=np.float64)
+    t = np.array([10, 20, 30, 40, 50], dtype=np.int64)
+
+    scenarios = [
+        dict(direction=1, entry_price=1.100, sl=1.096, tp=1.112, slippage_cost=0.0001, max_hold_bars=0),  # BUY SL
+        dict(direction=1, entry_price=1.100, sl=1.080, tp=1.105, slippage_cost=0.0, max_hold_bars=0),  # BUY TP
+        dict(
+            direction=1, entry_price=1.100, sl=1.096, tp=1.105, slippage_cost=0.0, max_hold_bars=0
+        ),  # BUY SL+TP same bar
+        dict(
+            direction=1, entry_price=1.085, sl=1.098, tp=1.120, slippage_cost=0.0, max_hold_bars=0
+        ),  # BUY gap below SL? Wait f_open=1.100 -> bar 1 f_open=1.090 <= sl=1.092
+        dict(
+            direction=1, entry_price=1.105, sl=1.092, tp=1.120, slippage_cost=0.0, max_hold_bars=0
+        ),  # BUY SL at bar 1 open
+        dict(
+            direction=-1, entry_price=1.100, sl=1.095, tp=1.080, slippage_cost=0.0001, max_hold_bars=0
+        ),  # SELL gap open >= SL
+        dict(
+            direction=-1, entry_price=1.100, sl=1.104, tp=1.096, slippage_cost=0.0, max_hold_bars=0
+        ),  # SELL SL+TP same bar
+        dict(direction=-1, entry_price=1.100, sl=1.104, tp=1.080, slippage_cost=0.0, max_hold_bars=0),  # SELL SL
+        dict(direction=-1, entry_price=1.100, sl=1.120, tp=1.096, slippage_cost=0.0, max_hold_bars=0),  # SELL TP
+        dict(direction=-1, entry_price=1.100, sl=1.120, tp=1.080, slippage_cost=0.0, max_hold_bars=2),  # time_exit
+        dict(direction=1, entry_price=1.100, sl=1.100, tp=1.120, slippage_cost=0.0, max_hold_bars=1),  # risk_dist == 0
+    ]
+    for kw in scenarios:
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+        r_res = sim_trade_outcome_f64(
+            future_opens=o, future_highs=h, future_lows=l, future_closes=c, future_timestamps=t, **kw
+        )
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        f_res = sim_trade_outcome_f64(
+            future_opens=o, future_highs=h, future_lows=l, future_closes=c, future_timestamps=t, **kw
+        )
+        assert r_res is not None and f_res is not None
+        assert r_res["exit_reason"] == f_res["exit_reason"]
+        assert r_res["bars_held"] == f_res["bars_held"]
+        assert r_res["exit_timestamp"] == f_res["exit_timestamp"]
+        assert np.isclose(r_res["exit_price"], f_res["exit_price"])
+        assert np.isclose(r_res["r_multiple"], f_res["r_multiple"])
+
+    # Validation / NaN / Inf checks for sim_trade_outcome_f64 & sim_batch_trade_outcomes_f64
+    assert (
+        sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, np.array([]), np.array([]), np.array([]), np.array([]), np.array([]))
+        is None
+    )
+    assert sim_trade_outcome_f64(0, 1.1, 1.09, 1.12, o, h, l, c, t) is None
+    assert sim_trade_outcome_f64(1, float("nan"), 1.09, 1.12, o, h, l, c, t) is None
+    assert sim_trade_outcome_f64(1, 1.1, -1.0, 1.12, o, h, l, c, t) is None
+    o_bad = o.copy()
+    o_bad[0] = float("inf")
+    assert sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, o_bad, h, l, c, t) is None
+    assert sim_batch_trade_outcomes_f64([1], [0], [1.1], [1.09], [1.12], o_bad, h, l, c, t) is None
+
+    # Alignment, summary, equity/drawdown fallback parity (including negative Inf & wipeout)
+    p = np.array([100, 200, 300, 500], dtype=np.int64)
+    s = np.array([150, 250, 400], dtype=np.int64)
+    for disable in (False, True):
+        if disable:
+            monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        else:
+            monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+
+        assert list(sim_align_timeframes_i64(p, s)) == [-1, 0, 1, 2]
+        assert sim_align_timeframes_i64(np.array([], dtype=np.int64), s) is None
+
+        for rets in (
+            np.array([0.05, -0.02, 0.04, -0.01], dtype=np.float64),
+            np.array([0.05], dtype=np.float64),
+            np.array([0.0, 0.0], dtype=np.float64),
+            np.array([-1.2, 0.1], dtype=np.float64),
+        ):
+            summ = sim_performance_summary_f64(rets)
+            eq_dd = sim_equity_and_drawdown_f64(rets)
+            assert summ is not None and eq_dd is not None
+        assert sim_performance_summary_f64(np.array([], dtype=np.float64)) is None
+        assert sim_equity_and_drawdown_f64(np.array([], dtype=np.float64)) is None
+        assert sim_performance_summary_f64(np.array([0.01, float("inf")])) is None
+        assert sim_equity_and_drawdown_f64(np.array([0.01, float("-inf")])) is None
+
+    # Mock C-ABI returning error (-1) -> all sim wrappers must fail closed (never silently fall back)
+    class _ErrSimLib:
+        def monika_sim_trade_outcome_f64(self, *_args):
+            return -1
+
+        def monika_sim_batch_trade_outcomes_f64(self, *_args):
+            return -1
+
+        def monika_sim_align_timeframes_i64(self, *_args):
+            return -1
+
+        def monika_sim_performance_summary_f64(self, *_args):
+            return -1
+
+        def monika_sim_equity_and_drawdown_f64(self, *_args):
+            return -1
+
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: _ErrSimLib())
+    assert sim_trade_outcome_f64(1, 1.1, 1.09, 1.12, o, h, l, c, t) is None
+    assert sim_batch_trade_outcomes_f64([1], [0], [1.1], [1.09], [1.12], o, h, l, c, t) is None
+    assert sim_align_timeframes_i64(p, s) is None
+    assert sim_performance_summary_f64(np.array([0.01, -0.01])) is None
+    assert sim_equity_and_drawdown_f64(np.array([0.01, -0.01])) is None

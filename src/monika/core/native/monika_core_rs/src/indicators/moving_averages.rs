@@ -151,33 +151,17 @@ pub fn donchian_channels(highs: &[f64], lows: &[f64], window: usize) -> Result<D
     let mut upper = vec![f64::NAN; len];
     let mut lower = vec![f64::NAN; len];
     let mut middle = vec![f64::NAN; len];
-
-    for i in (window - 1)..len {
-        let start = i + 1 - window;
-        let mut max_h = f64::NEG_INFINITY;
-        let mut min_l = f64::INFINITY;
-        let mut has_nan = false;
-
-        for k in start..=i {
-            let h = highs[k];
-            let l = lows[k];
-            if h.is_nan() || l.is_nan() {
-                has_nan = true;
-                break;
-            }
-            if h > max_h {
-                max_h = h;
-            }
-            if l < min_l {
-                min_l = l;
-            }
-        }
-
-        if !has_nan {
-            upper[i] = max_h;
-            lower[i] = min_l;
-            middle[i] = (max_h + min_l) / 2.0;
-        }
+    let code = monika_donchian_f64(
+        highs.as_ptr(),
+        lows.as_ptr(),
+        len,
+        window,
+        upper.as_mut_ptr(),
+        lower.as_mut_ptr(),
+        middle.as_mut_ptr(),
+    );
+    if code != 0 {
+        return Err(MonikaError::MathError("Donchian calculation failed".into()));
     }
     Ok(DonchianChannels { upper, lower, middle })
 }
@@ -197,6 +181,7 @@ pub extern "C" fn monika_donchian_f64(
         || out_upper_ptr.is_null()
         || out_lower_ptr.is_null()
         || out_mid_ptr.is_null()
+        || len == 0
         || len < window
         || window < 2
     {
@@ -208,6 +193,10 @@ pub extern "C" fn monika_donchian_f64(
     let out_lower = unsafe { slice::from_raw_parts_mut(out_lower_ptr, len) };
     let out_mid = unsafe { slice::from_raw_parts_mut(out_mid_ptr, len) };
 
+    if !highs.iter().all(|v| v.is_finite()) || !lows.iter().all(|v| v.is_finite()) {
+        return -1;
+    }
+
     for i in 0..(window - 1) {
         out_upper[i] = f64::NAN;
         out_lower[i] = f64::NAN;
@@ -215,18 +204,13 @@ pub extern "C" fn monika_donchian_f64(
     }
 
     for i in (window - 1)..len {
-        let start = i + 1 - window;
+        let start = i - (window - 1);
         let mut max_h = f64::NEG_INFINITY;
         let mut min_l = f64::INFINITY;
-        let mut has_nan = false;
 
         for k in start..=i {
             let h = highs[k];
             let l = lows[k];
-            if h.is_nan() || l.is_nan() {
-                has_nan = true;
-                break;
-            }
             if h > max_h {
                 max_h = h;
             }
@@ -235,15 +219,13 @@ pub extern "C" fn monika_donchian_f64(
             }
         }
 
-        if has_nan {
-            out_upper[i] = f64::NAN;
-            out_lower[i] = f64::NAN;
-            out_mid[i] = f64::NAN;
-        } else {
-            out_upper[i] = max_h;
-            out_lower[i] = min_l;
-            out_mid[i] = (max_h + min_l) / 2.0;
+        let mid = (max_h + min_l) / 2.0;
+        if !mid.is_finite() {
+            return -1;
         }
+        out_upper[i] = max_h;
+        out_lower[i] = min_l;
+        out_mid[i] = mid;
     }
     0
 }
@@ -313,6 +295,7 @@ pub extern "C" fn monika_supertrend_f64(
         || closes_ptr.is_null()
         || out_st_ptr.is_null()
         || out_dir_ptr.is_null()
+        || len == 0
         || len < period
         || period < 2
         || !multiplier.is_finite()
@@ -325,6 +308,13 @@ pub extern "C" fn monika_supertrend_f64(
     let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
     let out_st = unsafe { slice::from_raw_parts_mut(out_st_ptr, len) };
     let out_dir = unsafe { slice::from_raw_parts_mut(out_dir_ptr, len) };
+
+    if !highs.iter().all(|v| v.is_finite())
+        || !lows.iter().all(|v| v.is_finite())
+        || !closes.iter().all(|v| v.is_finite())
+    {
+        return -1;
+    }
 
     // Compute ATR via Wilder's smoothing
     let mut atr = vec![0.0_f64; len];
@@ -457,8 +447,101 @@ mod tests {
     }
 
     #[test]
-    fn test_invalid_parameters() {
-        assert_eq!(monika_sma_f64(std::ptr::null(), 0, 0, std::ptr::null_mut()), -1);
-        assert_eq!(monika_ema_f64(std::ptr::null(), 0, 0, std::ptr::null_mut()), -1);
+    fn test_supertrend_basic_and_branches() {
+        let highs = [12.0, 13.0, 14.0, 13.5, 11.0, 10.5, 13.0, 15.0];
+        let lows = [10.0, 11.0, 12.0, 11.5, 9.0, 8.5, 11.0, 13.0];
+        let closes = [11.0, 12.5, 13.5, 12.0, 9.5, 9.0, 12.5, 14.5];
+        let res = supertrend(&highs, &lows, &closes, 3, 2.0).unwrap();
+        assert!(res.supertrend[0].is_nan());
+        assert!(res.supertrend[1].is_nan());
+        assert!(res.supertrend[2..].iter().all(|v| v.is_finite()));
+        assert!(res.direction.iter().all(|&d| d == 1 || d == -1));
+
+        // Flip branches: start bullish (close > upper), dip to bearish, rally back to bullish
+        let highs2 = [10.0, 12.0, 14.0, 12.0, 10.0, 9.0, 16.0, 18.0];
+        let lows2 = [9.0, 10.0, 11.0, 9.0, 7.0, 6.0, 12.0, 15.0];
+        let closes2 = [9.5, 11.5, 13.9, 9.1, 7.2, 6.5, 15.9, 17.8];
+        let res2 = supertrend(&highs2, &lows2, &closes2, 2, 0.5).unwrap();
+        assert!(res2.direction.contains(&1));
+        assert!(res2.direction.contains(&-1));
+    }
+
+    #[test]
+    fn test_monika_sma_c_abi_fail_closed() {
+        let arr = [1.0, 2.0, 3.0, 4.0];
+        let mut out = [0.0; 4];
+        assert_eq!(monika_sma_f64(std::ptr::null(), 4, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_sma_f64(arr.as_ptr(), 4, 2, std::ptr::null_mut()), -1);
+        assert_eq!(monika_sma_f64(arr.as_ptr(), 0, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_sma_f64(arr.as_ptr(), 4, 0, out.as_mut_ptr()), -1);
+        assert_eq!(monika_sma_f64(arr.as_ptr(), 2, 3, out.as_mut_ptr()), -1);
+        assert!(sma(&arr, 0).is_err());
+        assert!(sma(&[1.0], 2).is_err());
+        let sma_nan = sma(&[f64::NAN, 2.0, 3.0, f64::INFINITY, 5.0], 2).unwrap();
+        assert!(sma_nan[1].is_nan() && sma_nan[3].is_nan());
+    }
+
+    #[test]
+    fn test_monika_ema_c_abi_fail_closed() {
+        let arr = [1.0, 2.0, 3.0, 4.0];
+        let mut out = [0.0; 4];
+        assert_eq!(monika_ema_f64(std::ptr::null(), 4, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_ema_f64(arr.as_ptr(), 4, 2, std::ptr::null_mut()), -1);
+        assert_eq!(monika_ema_f64(arr.as_ptr(), 0, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_ema_f64(arr.as_ptr(), 4, 0, out.as_mut_ptr()), -1);
+        assert_eq!(monika_ema_f64(arr.as_ptr(), 2, 3, out.as_mut_ptr()), -1);
+        assert!(ema(&arr, 0).is_err());
+        let ema_nan = ema(&[f64::NAN, 2.0, 3.0, 4.0], 2).unwrap();
+        assert!(ema_nan[1].is_nan() && ema_nan[2].is_nan());
+    }
+
+    #[test]
+    fn test_monika_donchian_c_abi_fail_closed() {
+        let arr = [1.0, 2.0, 3.0, 4.0];
+        let mut out = [0.0; 4];
+        let mut out2 = [0.0; 4];
+        let mut out3 = [0.0; 4];
+        assert_eq!(monika_donchian_f64(std::ptr::null(), arr.as_ptr(), 4, 2, out.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_donchian_f64(arr.as_ptr(), std::ptr::null(), 4, 2, out.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_donchian_f64(arr.as_ptr(), arr.as_ptr(), 4, 2, std::ptr::null_mut(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_donchian_f64(arr.as_ptr(), arr.as_ptr(), 4, 2, out.as_mut_ptr(), std::ptr::null_mut(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_donchian_f64(arr.as_ptr(), arr.as_ptr(), 4, 2, out.as_mut_ptr(), out2.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_donchian_f64(arr.as_ptr(), arr.as_ptr(), 0, 2, out.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_donchian_f64(arr.as_ptr(), arr.as_ptr(), 4, 1, out.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_donchian_f64(arr.as_ptr(), arr.as_ptr(), 2, 3, out.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert!(donchian_channels(&arr, &[1.0, 2.0], 2).is_err());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_arr = [1.0, bad, 3.0, 4.0];
+            assert_eq!(monika_donchian_f64(bad_arr.as_ptr(), arr.as_ptr(), 4, 2, out.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+            assert_eq!(monika_donchian_f64(arr.as_ptr(), bad_arr.as_ptr(), 4, 2, out.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+            assert!(donchian_channels(&bad_arr, &arr, 2).is_err());
+        }
+    }
+
+    #[test]
+    fn test_monika_supertrend_c_abi_fail_closed() {
+        let arr = [1.0, 2.0, 3.0, 4.0];
+        let mut out = [0.0; 4];
+        let mut out_dir = [0i32; 4];
+        assert_eq!(monika_supertrend_f64(std::ptr::null(), arr.as_ptr(), arr.as_ptr(), 4, 2, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), std::ptr::null(), arr.as_ptr(), 4, 2, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), std::ptr::null(), 4, 2, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 4, 2, 3.0, std::ptr::null_mut(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 4, 2, 3.0, out.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 0, 2, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 4, 1, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 2, 3, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 4, 2, 0.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 4, 2, -1.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 4, 2, f64::NAN, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 4, 2, f64::INFINITY, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+        assert!(supertrend(&arr, &[1.0, 2.0], &arr, 2, 3.0).is_err());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_arr = [1.0, bad, 3.0, 4.0];
+            assert_eq!(monika_supertrend_f64(bad_arr.as_ptr(), arr.as_ptr(), arr.as_ptr(), 4, 2, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+            assert_eq!(monika_supertrend_f64(arr.as_ptr(), bad_arr.as_ptr(), arr.as_ptr(), 4, 2, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+            assert_eq!(monika_supertrend_f64(arr.as_ptr(), arr.as_ptr(), bad_arr.as_ptr(), 4, 2, 3.0, out.as_mut_ptr(), out_dir.as_mut_ptr()), -1);
+            assert!(supertrend(&bad_arr, &arr, &arr, 2, 3.0).is_err());
+        }
     }
 }

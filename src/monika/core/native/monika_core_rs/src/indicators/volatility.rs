@@ -219,7 +219,10 @@ pub fn adx(
     period: usize,
 ) -> Result<AdxResult> {
     let len = highs.len();
-    if len != lows.len() || len != closes.len() || len == 0 || period < 1 || len < period * 2 {
+    let Some(min_len) = period.checked_mul(2) else {
+        return Err(MonikaError::InvalidWindow);
+    };
+    if len != lows.len() || len != closes.len() || len == 0 || period < 1 || len < min_len {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out_adx = vec![f64::NAN; len];
@@ -257,6 +260,9 @@ pub extern "C" fn monika_adx_f64(
     out_plus_di_ptr: *mut f64,
     out_minus_di_ptr: *mut f64,
 ) -> i32 {
+    let Some(min_len) = period.checked_mul(2) else {
+        return -1;
+    };
     if highs_ptr.is_null()
         || lows_ptr.is_null()
         || closes_ptr.is_null()
@@ -265,7 +271,7 @@ pub extern "C" fn monika_adx_f64(
         || out_minus_di_ptr.is_null()
         || len == 0
         || period < 1
-        || len < period * 2
+        || len < min_len
     {
         return -1;
     }
@@ -404,5 +410,86 @@ mod tests {
         assert_eq!(res.middle[2], 12.0);
         assert!(res.upper[2] > res.middle[2]);
         assert!(res.lower[2] < res.middle[2]);
+    }
+
+    #[test]
+    fn test_monika_atr_c_abi_fail_closed() {
+        let h = [11.0, 12.0, 13.0, 14.0, 15.0, 16.0];
+        let l = [9.0, 10.0, 11.0, 12.0, 13.0, 14.0];
+        let c = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0];
+        let mut out1 = [0.0; 6];
+
+        assert_eq!(monika_atr_f64(std::ptr::null(), l.as_ptr(), c.as_ptr(), 6, 3, out1.as_mut_ptr()), -1);
+        assert_eq!(monika_atr_f64(h.as_ptr(), std::ptr::null(), c.as_ptr(), 6, 3, out1.as_mut_ptr()), -1);
+        assert_eq!(monika_atr_f64(h.as_ptr(), l.as_ptr(), std::ptr::null(), 6, 3, out1.as_mut_ptr()), -1);
+        assert_eq!(monika_atr_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 6, 3, std::ptr::null_mut()), -1);
+        assert_eq!(monika_atr_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 0, 3, out1.as_mut_ptr()), -1);
+        assert_eq!(monika_atr_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 6, 0, out1.as_mut_ptr()), -1);
+        assert_eq!(monika_atr_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 2, 3, out1.as_mut_ptr()), -1);
+        assert!(atr(&h, &[9.0], &c, 3).is_err());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_h = [bad, 11.0, 12.0, 13.0, 14.0, 15.0];
+            let res = atr(&bad_h, &l, &c, 3).unwrap();
+            assert!(res[2].is_nan() && res[3].is_nan());
+        }
+    }
+
+    #[test]
+    fn test_monika_bollinger_bands_c_abi_fail_closed() {
+        let c = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0];
+        let mut out1 = [0.0; 6];
+        let mut out2 = [0.0; 6];
+        let mut out3 = [0.0; 6];
+
+        assert_eq!(monika_bollinger_bands_f64(std::ptr::null(), 6, 3, 2.0, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 6, 3, 2.0, std::ptr::null_mut(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 6, 3, 2.0, out1.as_mut_ptr(), std::ptr::null_mut(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 6, 3, 2.0, out1.as_mut_ptr(), out2.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 0, 3, 2.0, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 6, 0, 2.0, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 2, 3, 2.0, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 6, 3, -1.0, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 6, 3, f64::NAN, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_bollinger_bands_f64(c.as_ptr(), 6, 3, f64::INFINITY, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert!(bollinger_bands(&c, 0, 2.0).is_err());
+        let bb_nan = bollinger_bands(&[f64::NAN, 10.0, 12.0, 14.0], 2, 2.0).unwrap();
+        assert!(bb_nan.middle[1].is_nan() && bb_nan.middle[2].is_finite());
+    }
+
+    #[test]
+    fn test_monika_adx_c_abi_fail_closed() {
+        let h = [11.0, 12.0, 13.0, 14.0, 15.0, 16.0];
+        let l = [9.0, 10.0, 11.0, 12.0, 13.0, 14.0];
+        let c = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0];
+        let mut out1 = [0.0; 6];
+        let mut out2 = [0.0; 6];
+        let mut out3 = [0.0; 6];
+        assert_eq!(monika_adx_f64(std::ptr::null(), l.as_ptr(), c.as_ptr(), 6, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), std::ptr::null(), c.as_ptr(), 6, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), std::ptr::null(), 6, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 6, 2, std::ptr::null_mut(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 6, 2, out1.as_mut_ptr(), std::ptr::null_mut(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 6, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 0, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 6, 0, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 3, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), c.as_ptr(), 6, usize::MAX / 2 + 1, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        assert!(adx(&h, &l, &c, usize::MAX).is_err());
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bh = h;
+            bh[2] = bad;
+            assert_eq!(monika_adx_f64(bh.as_ptr(), l.as_ptr(), c.as_ptr(), 6, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+            let mut bl = l;
+            bl[2] = bad;
+            assert_eq!(monika_adx_f64(h.as_ptr(), bl.as_ptr(), c.as_ptr(), 6, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+            let mut bc = c;
+            bc[2] = bad;
+            assert_eq!(monika_adx_f64(h.as_ptr(), l.as_ptr(), bc.as_ptr(), 6, 2, out1.as_mut_ptr(), out2.as_mut_ptr(), out3.as_mut_ptr()), -1);
+        }
+
+        let flat = [10.0; 6];
+        let flat_adx = adx(&flat, &flat, &flat, 2).unwrap();
+        assert_eq!(flat_adx.adx[3], 0.0);
     }
 }

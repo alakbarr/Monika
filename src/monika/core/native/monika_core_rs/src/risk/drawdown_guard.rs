@@ -160,4 +160,34 @@ mod tests {
         assert_eq!(neg_lim.is_breached, 1);
         assert_eq!(neg_lim.breach_reason, 4);
     }
+
+    #[test]
+    fn test_drawdown_guard_c_abi_and_all_fail_closed_branches() {
+        let def = CircuitBreakerStatus::default();
+        assert_eq!(def.is_breached, 0);
+        assert_eq!(def.breach_reason, 0);
+
+        assert_eq!(monika_risk_drawdown_breaker_f64(9700.0, 10000.0, 9800.0, 5.0, 3.0, std::ptr::null_mut()), -1);
+
+        let mut status = CircuitBreakerStatus::default();
+        assert_eq!(monika_risk_drawdown_breaker_f64(10500.0, 10000.0, 10000.0, 5.0, 3.0, &mut status), 0);
+        assert_eq!(status.is_breached, 0);
+        assert_eq!(status.current_drawdown_pct, 0.0);
+        assert_eq!(status.daily_drawdown_pct, 0.0);
+
+        // Daily loss only breach
+        assert_eq!(monika_risk_drawdown_breaker_f64(9600.0, 10000.0, 10000.0, 10.0, 3.0, &mut status), 0);
+        assert_eq!(status.is_breached, 1);
+        assert_eq!(status.breach_reason, 2);
+
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for idx in 0..5 {
+                let mut args = [9700.0, 10000.0, 9800.0, 5.0, 3.0];
+                args[idx] = bad;
+                assert_eq!(monika_risk_drawdown_breaker_f64(args[0], args[1], args[2], args[3], args[4], &mut status), 0);
+                assert_eq!(status.is_breached, 1);
+                assert_eq!(status.breach_reason, 4);
+            }
+        }
+    }
 }

@@ -319,4 +319,58 @@ mod tests {
         assert!((sum - 1.0).abs() < 1e-4);
         assert!(w[0] > 0.0 && w[1] > 0.0);
     }
+
+    #[test]
+    fn test_solve_turnover_aware_c_abi_and_fail_closed() {
+        let r = [0.08, 0.04, 0.02];
+        let cov = [0.04, 0.0, 0.0, 0.0, 0.04, 0.0, 0.0, 0.0, 0.04];
+        let w_prev = [0.6, 0.2, 0.2];
+        let bounds = [0.8, 0.8, 0.8];
+        let grp_idx = [0usize, 0, 1];
+        let grp_caps = [0.4, 0.8]; // triggers group cap redistribution across groups
+        let mut out = [0.0; 3];
+
+        let rc = monika_solve_turnover_aware_f64(
+            r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(),
+            grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr(),
+        );
+        assert_eq!(rc, 0);
+        assert!((out.iter().sum::<f64>() - 1.0).abs() < 1e-4);
+
+        // Null pointer for every pointer arg
+        assert_eq!(monika_solve_turnover_aware_f64(std::ptr::null(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), std::ptr::null(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), std::ptr::null(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), std::ptr::null(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), std::ptr::null(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), std::ptr::null(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, std::ptr::null_mut()), -1);
+
+        // len=0, num_groups=0, max_iter=0, overflow
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 0, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 0, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 0, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, usize::MAX, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+
+        // Negative / non-finite params & OOB group
+        for bad in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, bad, 1.0, 50, out.as_mut_ptr()), -1);
+            assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, bad, 50, out.as_mut_ptr()), -1);
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_r = [bad, 0.04, 0.02];
+            assert_eq!(monika_solve_turnover_aware_f64(bad_r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        }
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), [0usize, 0, 9].as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), [0.8, -0.1, 0.8].as_ptr(), grp_idx.as_ptr(), grp_caps.as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+        assert_eq!(monika_solve_turnover_aware_f64(r.as_ptr(), cov.as_ptr(), w_prev.as_ptr(), bounds.as_ptr(), grp_idx.as_ptr(), [0.0, 0.8].as_ptr(), 2, 3, 0.1, 1.0, 50, out.as_mut_ptr()), -1);
+
+        // Tier-1 length mismatch & infeasible small upper_bounds fallback
+        assert!(solve_turnover_aware(&[], &cov, &w_prev, &bounds, &grp_idx, &grp_caps, 0.1, 1.0, 10).is_err());
+        assert!(solve_turnover_aware(&r, &cov[..2], &w_prev, &bounds, &grp_idx, &grp_caps, 0.1, 1.0, 10).is_err());
+        assert!(solve_turnover_aware(&r, &cov, &w_prev[..1], &bounds, &grp_idx, &grp_caps, 0.1, 1.0, 10).is_err());
+        let tiny_bounds = [0.1, 0.1, 0.1];
+        let w_tiny = solve_turnover_aware(&r, &cov, &w_prev, &tiny_bounds, &grp_idx, &grp_caps, 0.1, 1.0, 10).unwrap();
+        assert!((w_tiny.iter().sum::<f64>() - 1.0).abs() < 1e-4);
+    }
 }

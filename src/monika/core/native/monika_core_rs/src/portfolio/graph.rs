@@ -17,19 +17,26 @@ pub fn correlation_edge_density(
     m_cols: usize,
     threshold: f64,
 ) -> Result<f64> {
-    if t_rows < 2 || m_cols < 2 || !threshold.is_finite() {
+    if t_rows < 2
+        || m_cols < 2
+        || !threshold.is_finite()
+        || threshold < -1.0
+        || threshold > 1.0
+    {
         return Err(MonikaError::InvalidDimensions(
-            "t_rows and m_cols must both be >= 2 with finite threshold".into(),
+            "t_rows and m_cols must both be >= 2 with finite threshold in [-1, 1]".into(),
         ));
     }
-    if matrix.len() < t_rows * m_cols {
+    let Some(slice_len) = t_rows.checked_mul(m_cols) else {
+        return Err(MonikaError::InvalidDimensions("t_rows * m_cols overflow".into()));
+    };
+    if matrix.len() < slice_len {
         return Err(MonikaError::InvalidDimensions(format!(
             "Matrix length {} < t_rows * m_cols {}",
             matrix.len(),
-            t_rows * m_cols
+            slice_len
         )));
     }
-    let slice_len = t_rows * m_cols;
     if !matrix[..slice_len].iter().all(|v| v.is_finite()) {
         return Err(MonikaError::MathError(
             "Non-finite value in correlation matrix input".into(),
@@ -105,8 +112,11 @@ pub extern "C" fn monika_correlation_edge_density_f64(
     if matrix_ptr.is_null() || out_density_ptr.is_null() || t_rows < 2 || m_cols < 2 {
         return -1;
     }
+    let Some(slice_len) = t_rows.checked_mul(m_cols) else {
+        return -1;
+    };
 
-    let matrix = unsafe { slice::from_raw_parts(matrix_ptr, t_rows * m_cols) };
+    let matrix = unsafe { slice::from_raw_parts(matrix_ptr, slice_len) };
 
     match correlation_edge_density(matrix, t_rows, m_cols, threshold) {
         Ok(density) => {
@@ -161,7 +171,28 @@ mod tests {
         assert!((density - 0.0).abs() < 1e-6);
 
         // Non-finite input must fail closed with Err
-        let nan_matrix = [1.0, f64::NAN, 2.0, 4.0, 3.0, 6.0];
-        assert!(correlation_edge_density(&nan_matrix, 3, 2, 0.65).is_err());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_matrix = [1.0, bad, 2.0, 4.0, 3.0, 6.0];
+            assert!(correlation_edge_density(&bad_matrix, 3, 2, 0.65).is_err());
+            let mut out = 0.0;
+            assert_eq!(monika_correlation_edge_density_f64(bad_matrix.as_ptr(), 3, 2, 0.65, &mut out), -1);
+            assert_eq!(monika_correlation_edge_density_f64(hedge_matrix.as_ptr(), 3, 2, bad, &mut out), -1);
+        }
+
+        // Threshold outside [-1, 1], overflow, zero-variance, nulls, len=0
+        let mut out = 0.0;
+        assert_eq!(monika_correlation_edge_density_f64(std::ptr::null(), 3, 2, 0.5, &mut out), -1);
+        assert_eq!(monika_correlation_edge_density_f64(hedge_matrix.as_ptr(), 3, 2, 0.5, std::ptr::null_mut()), -1);
+        assert_eq!(monika_correlation_edge_density_f64(hedge_matrix.as_ptr(), 0, 2, 0.5, &mut out), -1);
+        assert_eq!(monika_correlation_edge_density_f64(hedge_matrix.as_ptr(), 3, 1, 0.5, &mut out), -1);
+        assert_eq!(monika_correlation_edge_density_f64(hedge_matrix.as_ptr(), usize::MAX, 2, 0.5, &mut out), -1);
+        assert_eq!(monika_correlation_edge_density_f64(hedge_matrix.as_ptr(), 3, 2, 1.5, &mut out), -1);
+        assert_eq!(monika_correlation_edge_density_f64(hedge_matrix.as_ptr(), 3, 2, -1.5, &mut out), -1);
+
+        let frozen = [1.0, 2.0, 1.0, 4.0, 1.0, 6.0];
+        assert!(correlation_edge_density(&frozen, 3, 2, 0.5).is_err());
+        assert_eq!(monika_correlation_edge_density_f64(frozen.as_ptr(), 3, 2, 0.5, &mut out), -1);
+        assert!(correlation_edge_density(&[1.0, 2.0], 3, 2, 0.5).is_err());
+        assert!(correlation_edge_density(&frozen, usize::MAX, 2, 0.5).is_err());
     }
 }

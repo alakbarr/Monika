@@ -63,6 +63,9 @@ pub fn compute_equity_and_drawdown(
             return Err(MonikaError::InvalidDimensions("Returns must be finite (no NaN or Inf)".to_string()));
         }
         equity = (equity * (1.0 + r)).max(0.0);
+        if !equity.is_finite() {
+            return Err(MonikaError::MathError("Equity overflowed to non-finite".to_string()));
+        }
         if equity > peak {
             peak = equity;
         }
@@ -89,6 +92,9 @@ pub fn compute_performance_summary(
     if n == 0 {
         return Ok(PerformanceSummaryMetrics::default());
     }
+    if n > i32::MAX as usize {
+        return Err(MonikaError::InvalidLength);
+    }
 
     let mut winning_trades = 0i32;
     let mut losing_trades = 0i32;
@@ -105,6 +111,9 @@ pub fn compute_performance_summary(
             return Err(MonikaError::InvalidDimensions("Returns must be finite (no NaN or Inf)".to_string()));
         }
         sum_ret += r;
+        if !sum_ret.is_finite() {
+            return Err(MonikaError::MathError("Return sum overflowed to non-finite".to_string()));
+        }
         if r > 0.0 {
             winning_trades += 1;
             sum_wins += r;
@@ -114,6 +123,9 @@ pub fn compute_performance_summary(
         }
 
         equity = (equity * (1.0 + r)).max(0.0);
+        if !equity.is_finite() {
+            return Err(MonikaError::MathError("Equity overflowed to non-finite".to_string()));
+        }
         if equity > peak {
             peak = equity;
         }
@@ -183,7 +195,12 @@ pub extern "C" fn monika_sim_performance_summary_f64(
     len: usize,
     out_metrics: *mut PerformanceSummaryMetrics,
 ) -> i32 {
-    if returns.is_null() || out_metrics.is_null() || len == 0 {
+    if returns.is_null()
+        || out_metrics.is_null()
+        || len == 0
+        || len > (i32::MAX as usize)
+        || len > (isize::MAX as usize) / std::mem::size_of::<f64>()
+    {
         return -1;
     }
 
@@ -213,6 +230,7 @@ pub extern "C" fn monika_sim_equity_and_drawdown_f64(
         || out_drawdown.is_null()
         || out_max_dd.is_null()
         || len == 0
+        || len > (isize::MAX as usize) / std::mem::size_of::<f64>()
     {
         return -1;
     }
@@ -261,5 +279,50 @@ mod tests {
         // Bar 2: eq = 1.045 * 0.90 = 0.9405, peak = 1.10, dd = (0.1595 / 1.10) * 100 = 14.5%
         // Bar 3: eq = 0.9405 * 1.20 = 1.1286, peak = 1.1286, dd = 0.0
         assert!((max_dd - 14.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_monika_sim_performance_summary_c_abi_fail_closed() {
+        let rets = [0.02, -0.01, 0.03];
+        let mut metrics = PerformanceSummaryMetrics::default();
+
+        assert_eq!(monika_sim_performance_summary_f64(std::ptr::null(), 3, &mut metrics), -1);
+        assert_eq!(monika_sim_performance_summary_f64(rets.as_ptr(), 3, std::ptr::null_mut()), -1);
+        assert_eq!(monika_sim_performance_summary_f64(rets.as_ptr(), 0, &mut metrics), -1);
+        assert_eq!(monika_sim_performance_summary_f64(rets.as_ptr(), (i32::MAX as usize) + 1, &mut metrics), -1);
+        assert_eq!(monika_sim_performance_summary_f64(rets.as_ptr(), 3, &mut metrics), 0);
+        assert_eq!(metrics.total_trades, 3);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            let bad_arr = [bad, bad];
+            assert_eq!(monika_sim_performance_summary_f64(bad_arr.as_ptr(), 2, &mut metrics), -1);
+        }
+
+        // Empty, single all-win, all-zero, all-loss branches
+        assert_eq!(compute_performance_summary(&[]).unwrap().total_trades, 0);
+        assert_eq!(compute_performance_summary(&[0.05]).unwrap().profit_factor, 10.0);
+        assert_eq!(compute_performance_summary(&[0.0, 0.0]).unwrap().profit_factor, 0.0);
+        assert!((compute_performance_summary(&[-0.05, -0.05]).unwrap().calmar_ratio + 1.0).abs() < 1e-12);
+        assert_eq!(compute_performance_summary(&[-0.00005]).unwrap().calmar_ratio, 0.0);
+    }
+
+    #[test]
+    fn test_monika_sim_equity_and_drawdown_c_abi_fail_closed() {
+        let rets = [0.02, -0.01, 0.03];
+        let mut eq = [0.0; 3];
+        let mut dd = [0.0; 3];
+        let mut max_dd = 0.0;
+
+        assert_eq!(monika_sim_equity_and_drawdown_f64(std::ptr::null(), 3, eq.as_mut_ptr(), dd.as_mut_ptr(), &mut max_dd), -1);
+        assert_eq!(monika_sim_equity_and_drawdown_f64(rets.as_ptr(), 3, std::ptr::null_mut(), dd.as_mut_ptr(), &mut max_dd), -1);
+        assert_eq!(monika_sim_equity_and_drawdown_f64(rets.as_ptr(), 3, eq.as_mut_ptr(), std::ptr::null_mut(), &mut max_dd), -1);
+        assert_eq!(monika_sim_equity_and_drawdown_f64(rets.as_ptr(), 3, eq.as_mut_ptr(), dd.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_sim_equity_and_drawdown_f64(rets.as_ptr(), 0, eq.as_mut_ptr(), dd.as_mut_ptr(), &mut max_dd), -1);
+        assert_eq!(monika_sim_equity_and_drawdown_f64(rets.as_ptr(), 3, eq.as_mut_ptr(), dd.as_mut_ptr(), &mut max_dd), 0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            let bad_arr = [bad, bad];
+            assert_eq!(monika_sim_equity_and_drawdown_f64(bad_arr.as_ptr(), 2, eq.as_mut_ptr(), dd.as_mut_ptr(), &mut max_dd), -1);
+        }
+        assert!(compute_equity_and_drawdown(&[], &mut [], &mut []).is_err());
+        assert!(compute_equity_and_drawdown(&rets, &mut [0.0; 2], &mut dd).is_err());
     }
 }

@@ -185,20 +185,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_cscv_null_ptr() {
-        assert_eq!(
-            monika_cscv_pbo_from_chunks_f64(
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                0,
-                std::ptr::null(),
-                0,
-                0,
-                std::ptr::null_mut()
-            ),
-            -1
-        );
+    fn test_cscv_null_ptr_and_fail_closed_edges() {
+        let sums = [0.1, -0.05, 0.2, 0.1, -0.1, 0.05, 0.15, 0.2]; // 4x2
+        let sq = [0.02, 0.01, 0.04, 0.02, 0.02, 0.01, 0.03, 0.04];
+        let counts = [10usize, 10, 10, 10];
+        let combos = [0usize, 1, 2, 3];
+        let mut out = [0.0; 2];
+
+        // Basic valid run via Tier 1
+        let (under, ranks) = cscv_pbo_from_chunks(&sums, &sq, &counts, 4, 2, &combos, 2, 2).unwrap();
+        assert!(under >= 0);
+        assert_eq!(ranks.len(), 2);
+
+        // Null pointer for every pointer param
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(std::ptr::null(), sq.as_ptr(), counts.as_ptr(), 4, 2, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), std::ptr::null(), counts.as_ptr(), 4, 2, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), std::ptr::null(), 4, 2, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, std::ptr::null(), 2, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, combos.as_ptr(), 2, 2, std::ptr::null_mut()), -1);
+
+        // Zero / invalid dims & overflow
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 1, 2, combos.as_ptr(), 2, 1, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 0, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, combos.as_ptr(), 0, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, combos.as_ptr(), 2, 0, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, combos.as_ptr(), 2, 4, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), usize::MAX, 2, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, combos.as_ptr(), usize::MAX, 2, out.as_mut_ptr()), -1);
+
+        // Zero chunk count & overflow total count
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), [10, 0, 10, 10].as_ptr(), 4, 2, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), [usize::MAX, 1, 10, 10].as_ptr(), 4, 2, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums[..6].as_ptr(), sq[..6].as_ptr(), [10, 10, 1].as_ptr(), 3, 2, [0, 1].as_ptr(), 1, 2, out[..1].as_mut_ptr()), -1); // tot_count <= is_n + 1 (oos_n == 1)
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), [1, 10, 10, 10].as_ptr(), 4, 2, [0, 1, 2, 3].as_ptr(), 1, 1, out.as_mut_ptr()), -1); // is_n <= 1
+
+        // NaN / +Inf / -Inf in sums and sq_sums
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bs = sums;
+            bs[0] = bad;
+            assert_eq!(monika_cscv_pbo_from_chunks_f64(bs.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+            let mut bq = sq;
+            bq[0] = bad;
+            assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), bq.as_ptr(), counts.as_ptr(), 4, 2, combos.as_ptr(), 2, 2, out.as_mut_ptr()), -1);
+        }
+
+        // OOB or duplicate partition index in combo
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, [0, 99].as_ptr(), 1, 2, out.as_mut_ptr()), -1);
+        assert_eq!(monika_cscv_pbo_from_chunks_f64(sums.as_ptr(), sq.as_ptr(), counts.as_ptr(), 4, 2, [1, 1].as_ptr(), 1, 2, out.as_mut_ptr()), -1);
+
+        // Tier-1 length mismatch & overflow
+        assert!(cscv_pbo_from_chunks(&sums, &sq, &counts, usize::MAX, 2, &combos, 2, 2).is_err());
+        assert!(cscv_pbo_from_chunks(&sums, &sq, &counts, 4, 2, &combos, usize::MAX, 2).is_err());
+        assert!(cscv_pbo_from_chunks(&sums[..2], &sq, &counts, 4, 2, &combos, 2, 2).is_err());
+        assert!(cscv_pbo_from_chunks(&sums, &sq, &[0, 10, 10, 10], 4, 2, &combos, 2, 2).is_err());
     }
 }

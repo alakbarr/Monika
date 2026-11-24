@@ -20,7 +20,10 @@ pub fn eval_equity_paths(
     initial_equity: f64,
     ruin_drawdown_pct: f64,
 ) -> Result<EquityPathsResult> {
-    if sampled_matrix.len() != num_simulations * n_trades || num_simulations == 0 || n_trades == 0 {
+    let Some(mat_len) = num_simulations.checked_mul(n_trades) else {
+        return Err(MonikaError::InvalidLength);
+    };
+    if sampled_matrix.len() != mat_len || num_simulations == 0 || n_trades == 0 {
         return Err(MonikaError::InvalidLength);
     }
     let mut out_max_dds = vec![0.0_f64; num_simulations];
@@ -64,12 +67,24 @@ pub extern "C" fn monika_eval_equity_paths_f64(
         || out_ruin_count_ptr.is_null()
         || num_simulations == 0
         || n_trades == 0
+        || !initial_equity.is_finite()
+        || initial_equity <= 0.0
+        || !ruin_drawdown_pct.is_finite()
+        || ruin_drawdown_pct < 0.0
+        || ruin_drawdown_pct > 1.0
     {
         return -1;
     }
-    let mat = unsafe { slice::from_raw_parts(sampled_matrix_ptr, num_simulations * n_trades) };
+    let Some(mat_len) = num_simulations.checked_mul(n_trades) else {
+        return -1;
+    };
+    let mat = unsafe { slice::from_raw_parts(sampled_matrix_ptr, mat_len) };
     let out_max_dds = unsafe { slice::from_raw_parts_mut(out_max_dds_ptr, num_simulations) };
     let out_final_eqs = unsafe { slice::from_raw_parts_mut(out_final_eqs_ptr, num_simulations) };
+
+    if !mat.iter().all(|v| v.is_finite()) {
+        return -1;
+    }
 
     let ruin_barrier = initial_equity * (1.0 - ruin_drawdown_pct);
     let mut ruin_count: usize = 0;
@@ -84,6 +99,9 @@ pub extern "C" fn monika_eval_equity_paths_f64(
         for &r in row {
             let mult = (1.0 + r).max(0.0);
             eq *= mult;
+            if !eq.is_finite() {
+                return -1;
+            }
             if eq > running_max {
                 running_max = eq;
             }
@@ -175,6 +193,13 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
         || out_ruin_count_ptr.is_null()
         || n_trades == 0
         || num_simulations == 0
+        || !initial_equity.is_finite()
+        || initial_equity <= 0.0
+        || !ruin_drawdown_pct.is_finite()
+        || ruin_drawdown_pct < 0.0
+        || ruin_drawdown_pct > 1.0
+        || mode_code > 2
+        || num_simulations.checked_mul(n_trades).is_none()
     {
         return -1;
     }
@@ -182,11 +207,15 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
     let out_max_dds = unsafe { slice::from_raw_parts_mut(out_max_dds_ptr, num_simulations) };
     let out_final_eqs = unsafe { slice::from_raw_parts_mut(out_final_eqs_ptr, num_simulations) };
 
+    if !returns.iter().all(|v| v.is_finite()) {
+        return -1;
+    }
+
     let mut rng = SplitMix64::new(seed ^ 0xA5A5_5A5A_F0F0_0F0F);
     let mut buf = returns.to_vec();
     let ruin_barrier = initial_equity * (1.0 - ruin_drawdown_pct);
     let mut ruin_count: usize = 0;
-    let b_size = block_size.max(2);
+    let b_size = block_size.max(2).min(n_trades);
 
     for sim in 0..num_simulations {
         let mut eq = initial_equity;
@@ -203,6 +232,9 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
             for &r in &buf {
                 let mult = (1.0 + r).max(0.0);
                 eq *= mult;
+                if !eq.is_finite() {
+                    return -1;
+                }
                 if eq > running_max {
                     running_max = eq;
                 }
@@ -222,6 +254,9 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
                 let r = returns[rng.next_usize(n_trades)];
                 let mult = (1.0 + r).max(0.0);
                 eq *= mult;
+                if !eq.is_finite() {
+                    return -1;
+                }
                 if eq > running_max {
                     running_max = eq;
                 }
@@ -247,6 +282,9 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
                     let r = returns[(start_idx + b) % n_trades];
                     let mult = (1.0 + r).max(0.0);
                     eq *= mult;
+                    if !eq.is_finite() {
+                        return -1;
+                    }
                     if eq > running_max {
                         running_max = eq;
                     }
@@ -282,12 +320,72 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_monte_carlo_positive_equity() {
+    fn test_monte_carlo_positive_equity_all_modes() {
         let returns = [0.01, -0.005, 0.02, 0.015, -0.01];
-        let res = monte_carlo_simulate(&returns, 10, 10000.0, 0.20, 0, 2, 42).unwrap();
-        assert_eq!(res.final_equities.len(), 10);
-        for &eq in &res.final_equities {
-            assert!(eq > 0.0);
+        for mode in [0u32, 1, 2] {
+            let res = monte_carlo_simulate(&returns, 10, 10000.0, 0.20, mode, 2, 42).unwrap();
+            assert_eq!(res.final_equities.len(), 10);
+            for &eq in &res.final_equities {
+                assert!(eq > 0.0);
+            }
         }
+        // Ruin detection
+        let crash = [-0.6, -0.6];
+        let res_ruin = eval_equity_paths(&crash, 1, 2, 100.0, 0.5).unwrap();
+        assert_eq!(res_ruin.ruin_count, 1);
+    }
+
+    #[test]
+    fn test_monte_carlo_c_abi_fail_closed() {
+        let returns = [0.01, -0.01, 0.02];
+        let mut dds = [0.0; 2];
+        let mut eqs = [0.0; 2];
+        let mut ruin = 0usize;
+
+        // eval_equity_paths nulls / len=0 / overflow / invalid params / NaN / +Inf / -Inf
+        assert_eq!(monika_eval_equity_paths_f64(std::ptr::null(), 1, 3, 100.0, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 3, 100.0, 0.5, std::ptr::null_mut(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 3, 100.0, 0.5, dds.as_mut_ptr(), std::ptr::null_mut(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 3, 100.0, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 0, 3, 100.0, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 0, 100.0, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), usize::MAX, 2, 100.0, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 3, 0.0, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 3, -10.0, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 3, f64::NAN, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 3, f64::INFINITY, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        for bad_r in [-0.1, 1.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_eval_equity_paths_f64(returns.as_ptr(), 1, 3, 100.0, bad_r, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+            assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 2, 100.0, bad_r, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        }
+
+        // monte_carlo_simulate nulls / len=0 / overflow / invalid mode / NaN / +Inf / -Inf
+        assert_eq!(monika_monte_carlo_simulate_f64(std::ptr::null(), 3, 2, 100.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 2, 100.0, 0.5, 0, 2, 42, std::ptr::null_mut(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 2, 100.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), std::ptr::null_mut(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 2, 100.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), std::ptr::null_mut()), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 0, 2, 100.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 0, 100.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, usize::MAX, 100.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 2, 0.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 2, f64::NAN, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 2, f64::INFINITY, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(returns.as_ptr(), 3, 2, 100.0, 0.5, 99, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad_rets = [0.01, bad, 0.02];
+            assert_eq!(monika_eval_equity_paths_f64(bad_rets.as_ptr(), 1, 3, 100.0, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+            assert_eq!(monika_monte_carlo_simulate_f64(bad_rets.as_ptr(), 3, 2, 100.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        }
+
+        // Eq overflow to Inf from huge initial_equity * return
+        let huge_rets = [1e10, 1e10];
+        assert_eq!(monika_eval_equity_paths_f64(huge_rets.as_ptr(), 1, 2, 1e300, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(huge_rets.as_ptr(), 2, 1, 1e300, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+
+        assert!(eval_equity_paths(&returns, usize::MAX, 2, 100.0, 0.5).is_err());
+        assert!(eval_equity_paths(&returns, 0, 0, 100.0, 0.5).is_err());
+        assert!(monte_carlo_simulate(&[], 2, 100.0, 0.5, 0, 2, 42).is_err());
+        assert!(monte_carlo_simulate(&returns, 2, -1.0, 0.5, 0, 2, 42).is_err());
     }
 }

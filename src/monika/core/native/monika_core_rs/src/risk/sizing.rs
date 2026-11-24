@@ -18,6 +18,9 @@ pub fn round_lot_down(raw_lots: f64, lot_step: f64) -> Result<f64, MonikaError> 
 
     // Add tiny ULP compensation before flooring exact binary-float multiples (e.g. 0.29 / 0.01)
     let ratio = raw_lots / lot_step;
+    if !ratio.is_finite() {
+        return Ok(0.0);
+    }
     let steps = (ratio + 1e-12).floor();
     if steps <= 0.0 {
         return Ok(0.0);
@@ -26,6 +29,9 @@ pub fn round_lot_down(raw_lots: f64, lot_step: f64) -> Result<f64, MonikaError> 
     // Preserve full arbitrary step resolution (e.g. 0.25, 0.05, 0.0001) without rounding up
     let scale = 1e8;
     let mut quantized = ((steps * lot_step) * scale).round() / scale;
+    if !quantized.is_finite() {
+        return Ok(0.0);
+    }
     if quantized > raw_lots + 1e-12 && steps >= 1.0 {
         quantized = (((steps - 1.0) * lot_step) * scale).round() / scale;
     }
@@ -189,7 +195,14 @@ pub extern "C" fn monika_risk_calculate_lots_f64(
     max_lot: f64,
     out_lots: *mut f64,
 ) -> i32 {
-    if out_lots.is_null() {
+    if out_lots.is_null()
+        || !lot_step.is_finite()
+        || lot_step <= 0.0
+        || !min_lot.is_finite()
+        || min_lot < 0.0
+        || !max_lot.is_finite()
+        || max_lot < 0.0
+    {
         return -1;
     }
 
@@ -285,5 +298,63 @@ mod tests {
         // Buy with inverted SL (SL >= Entry) -> must fail
         assert!(validate_sl_tp(1, 1.1000, 1.1050, 1.1100, 0.0001).is_err());
         assert!(validate_sl_tp(1, 1.1000, 1.0950, f64::INFINITY, 0.0001).is_err());
+        assert!(validate_sl_tp(1, 1.1000, 1.0950, 1.0900, 0.0001).is_err());
+        // Sell valid & invalid
+        let (_sp, _spi, s_rr) = validate_sl_tp(-1, 1.1000, 1.1050, 1.0900, 0.0001).unwrap();
+        assert!((s_rr - 2.0).abs() < 1e-4);
+        let (_, _, zero_tp_rr) = validate_sl_tp(-1, 1.1000, 1.1050, 0.0, 0.0001).unwrap();
+        assert_eq!(zero_tp_rr, 0.0);
+        assert!(validate_sl_tp(-1, 1.1000, 1.0950, 1.0900, 0.0001).is_err());
+        assert!(validate_sl_tp(-1, 1.1000, 1.1050, 1.1100, 0.0001).is_err());
+        assert!(validate_sl_tp(0, 1.1000, 1.0950, 1.1100, 0.0001).is_err());
+    }
+
+    #[test]
+    fn test_monika_risk_round_lot_down_c_abi_fail_closed() {
+        assert_eq!(monika_risk_round_lot_down_f64(f64::NEG_INFINITY, 0.01), 0.0);
+        assert_eq!(monika_risk_round_lot_down_f64(1e308, 1e-20), 0.0);
+        assert_eq!(monika_risk_round_lot_down_f64(10.0 - 5e-12, 10.0), 0.0);
+    }
+
+    #[test]
+    fn test_monika_risk_calculate_lots_c_abi_fail_closed() {
+        let mut out_lots = 0.0;
+        assert_eq!(monika_risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, 0.01, 0.01, 5.0, std::ptr::null_mut()), -1);
+        assert_eq!(monika_risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, 0.01, 0.01, 5.0, &mut out_lots), 0);
+        assert!((out_lots - 0.5).abs() < 1e-9);
+        assert_eq!(monika_risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, 0.01, 0.01, 0.2, &mut out_lots), 0);
+        assert_eq!(out_lots, 0.2);
+
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_risk_calculate_lots_f64(bad, 1.0, 20.0, 10.0, 0.01, 0.01, 5.0, &mut out_lots), -1);
+            assert_eq!(monika_risk_calculate_lots_f64(10000.0, bad, 20.0, 10.0, 0.01, 0.01, 5.0, &mut out_lots), -1);
+            assert_eq!(monika_risk_calculate_lots_f64(10000.0, 1.0, bad, 10.0, 0.01, 0.01, 5.0, &mut out_lots), -1);
+            assert_eq!(monika_risk_calculate_lots_f64(10000.0, 1.0, 20.0, bad, 0.01, 0.01, 5.0, &mut out_lots), -1);
+            assert_eq!(monika_risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, bad, 0.01, 5.0, &mut out_lots), -1);
+        }
+        for bad_opt in [-0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, 0.01, bad_opt, 5.0, &mut out_lots), -1);
+            assert_eq!(monika_risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, 0.01, 0.01, bad_opt, &mut out_lots), -1);
+        }
+        assert_eq!(monika_risk_calculate_lots_f64(1e308, 100.0, 1e300, 1e300, 0.01, 0.01, 5.0, &mut out_lots), -1);
+        assert_eq!(monika_risk_calculate_lots_f64(1e308, 100.0, 1e-10, 1e-10, 0.01, 0.01, 5.0, &mut out_lots), -1);
+    }
+
+    #[test]
+    fn test_monika_risk_validate_sl_tp_c_abi_fail_closed() {
+        let mut sl_p = 0.0;
+        let mut sl_pi = 0.0;
+        let mut rr = 0.0;
+        assert_eq!(monika_risk_validate_sl_tp_f64(1, 1.1, 1.09, 1.12, 0.0001, std::ptr::null_mut(), &mut sl_pi, &mut rr), -1);
+        assert_eq!(monika_risk_validate_sl_tp_f64(1, 1.1, 1.09, 1.12, 0.0001, &mut sl_p, std::ptr::null_mut(), &mut rr), -1);
+        assert_eq!(monika_risk_validate_sl_tp_f64(1, 1.1, 1.09, 1.12, 0.0001, &mut sl_p, &mut sl_pi, std::ptr::null_mut()), -1);
+        assert_eq!(monika_risk_validate_sl_tp_f64(1, 1.1, 1.09, 1.12, 0.0001, &mut sl_p, &mut sl_pi, &mut rr), 0);
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(monika_risk_validate_sl_tp_f64(1, bad, 1.09, 1.12, 0.0001, &mut sl_p, &mut sl_pi, &mut rr), -1);
+            assert_eq!(monika_risk_validate_sl_tp_f64(1, 1.1, bad, 1.12, 0.0001, &mut sl_p, &mut sl_pi, &mut rr), -1);
+            assert_eq!(monika_risk_validate_sl_tp_f64(1, 1.1, 1.09, 1.12, bad, &mut sl_p, &mut sl_pi, &mut rr), -1);
+        }
+        assert_eq!(monika_risk_validate_sl_tp_f64(1, 1.1, 1.09, -1.0, 0.0001, &mut sl_p, &mut sl_pi, &mut rr), -1);
+        assert_eq!(monika_risk_validate_sl_tp_f64(1, 1.1, 1.09, f64::NAN, 0.0001, &mut sl_p, &mut sl_pi, &mut rr), -1);
     }
 }

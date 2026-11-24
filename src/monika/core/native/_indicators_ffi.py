@@ -548,6 +548,7 @@ def supertrend_f64(
         or len(lows) != n
         or period < 2
         or n < period
+        or not math.isfinite(multiplier)
         or multiplier <= 0.0
     ):
         return None
@@ -593,6 +594,10 @@ def keltner_channels_f64(
         or closes.ndim != 1
         or len(highs) != len(lows)
         or len(highs) != len(closes)
+        or window < 1
+        or window_atr < 1
+        or not math.isfinite(multiplier)
+        or multiplier <= 0.0
         or len(closes) < max(window, window_atr)
     ):
         return None
@@ -622,7 +627,7 @@ def dtw_distance_f64(
     if lib is None or not hasattr(lib, "monika_dtw_distance_f64"):
         return None
 
-    if series_a.ndim != 1 or series_b.ndim != 1 or len(series_a) == 0 or len(series_b) == 0:
+    if series_a.ndim != 1 or series_b.ndim != 1 or len(series_a) == 0 or len(series_b) == 0 or radius < 0:
         return None
 
     a_arr = np.ascontiguousarray(series_a, dtype=np.float64)
