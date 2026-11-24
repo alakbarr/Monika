@@ -79,6 +79,30 @@ def test_key_health_status_headers_and_failures() -> None:
 @pytest.mark.asyncio
 async def test_credential_pool_full_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     CredentialPool.reset()
+    for env_key in (
+        "GEMINI_API_KEYS",
+        "GEMINI_PAID_API_KEY",
+        "GEMINI_API_KEY",
+        "ANTHROPIC_API_KEYS",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEYS",
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEYS",
+        "DEEPSEEK_API_KEY",
+        "GROQ_API_KEYS",
+        "GROQ_API_KEY",
+        "ZAI_API_KEYS",
+        "ZAI_API_KEY",
+        "GLM_API_KEY",
+        "OPENCODE_API_KEYS",
+        "OPENCODE_API_KEY",
+        "OPENROUTER_PAID_API_KEY",
+        "OPENROUTER_API_KEYS",
+        "OPENROUTER_API_KEY",
+        "TYPESAFE_API_KEYS",
+        "TYPESAFE_API_KEY",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
 
     # _initialize_from_env reading from vault and env fallback
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env-key-1, sk-env-key-2")

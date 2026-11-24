@@ -3447,6 +3447,9 @@ Monika/
 │   │   │       ├── test_trade_proposal.py
 │   │   │       └── test_w3d_fortress_security.py
 │   │   ├── infrastructure/
+│   │   │   ├── adapters/
+│   │   │   │   ├── test_adapters_part1_full_coverage.py
+│   │   │   │   └── test_adapters_part2_full_coverage.py
 │   │   │   ├── auth/
 │   │   │   │   ├── test_antigravity_bridge.py
 │   │   │   │   ├── test_antigravity_pool.py
@@ -3478,10 +3481,14 @@ Monika/
 │   │   │   │   ├── test_rate_throttler.py
 │   │   │   │   └── test_system_wiring_audit.py
 │   │   │   ├── browser/
+│   │   │   │   ├── test_browser_full_coverage.py
 │   │   │   │   └── test_session_browser.py
+│   │   │   ├── catalogs/
+│   │   │   │   └── test_alpha_catalog_loader.py
 │   │   │   ├── credentials/
 │   │   │   │   ├── test_credential_pool.py
 │   │   │   │   ├── test_credential_pool_routing.py
+│   │   │   │   ├── test_credentials_full_coverage.py
 │   │   │   │   ├── test_error_taxonomy.py
 │   │   │   │   └── test_providers_and_cost_engine.py
 │   │   │   ├── data_ingestion/
@@ -3582,6 +3589,8 @@ Monika/
 │   │   │   │   ├── test_unified_state_and_compression.py
 │   │   │   │   ├── test_user_market_intel.py
 │   │   │   │   └── test_utility_upgrades.py
+│   │   │   ├── graph/
+│   │   │   │   └── test_sqlite_checkpointer_full_coverage.py
 │   │   │   ├── llm/
 │   │   │   │   ├── test_agentic_architecture_and_prompt_audit_fixes.py
 │   │   │   │   ├── test_budget_guard.py
@@ -3621,16 +3630,21 @@ Monika/
 │   │   │   │   ├── test_token_efficiency_architectural.py
 │   │   │   │   └── test_tool_condenser.py
 │   │   │   ├── lsp/
+│   │   │   │   ├── test_lsp_full_coverage.py
 │   │   │   │   └── test_lsp_service.py
 │   │   │   ├── mcp/
 │   │   │   │   ├── test_bidirectional_mcp.py
 │   │   │   │   ├── test_builtin_mcp_servers.py
 │   │   │   │   └── test_mcp.py
+│   │   │   ├── ml/
+│   │   │   │   └── test_ml_full_coverage.py
 │   │   │   ├── network/
-│   │   │   │   └── test_http_client_factory.py
+│   │   │   │   ├── test_http_client_factory.py
+│   │   │   │   └── test_http_client_factory_full_coverage.py
 │   │   │   ├── notifications/
 │   │   │   │   ├── test_notifications_hardening.py
-│   │   │   │   └── test_notifier.py
+│   │   │   │   ├── test_notifier.py
+│   │   │   │   └── test_telegram_notifier_full_coverage.py
 │   │   │   ├── providers/
 │   │   │   │   ├── test_capabilities.py
 │   │   │   │   ├── test_capabilities_and_structured.py
@@ -3682,10 +3696,13 @@ Monika/
 │   │   │   │   ├── test_universal_cache_telemetry.py
 │   │   │   │   ├── test_universal_provider.py
 │   │   │   │   └── test_zai_provider.py
+│   │   │   ├── sandboxes/
+│   │   │   │   └── test_sandboxes_full_coverage.py
 │   │   │   └── storage/
 │   │   │       ├── test_ledger_concurrency.py
 │   │   │       ├── test_pending_action.py
-│   │   │       └── test_spill_store.py
+│   │   │       ├── test_spill_store.py
+│   │   │       └── test_storage_full_coverage.py
 │   │   ├── interfaces/
 │   │   │   ├── cli/
 │   │   │   │   ├── test_analysis_tree.py
@@ -3966,4 +3983,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 434 | **Total Tracked Files**: 3501
+**Total Tracked Directories**: 439 | **Total Tracked Files**: 3513

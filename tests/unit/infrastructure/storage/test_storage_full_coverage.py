@@ -177,7 +177,9 @@ async def test_crypto_audit_ledger_full_coverage(tmp_path: Path) -> None:
             lt.append("LOCKED", {})
 
 
-def test_journal_helper_full_coverage(tmp_path: Path) -> None:
+def test_journal_helper_full_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OBSIDIAN_VAULT_PATH", raising=False)
+    monkeypatch.delenv("EXCEL_JOURNAL_PATH", raising=False)
     assert jh_mod._safe_confidence(None, 0.5) == 0.5
     assert jh_mod._safe_confidence(True, 0.5) == 0.5
     assert jh_mod._safe_confidence(float("nan"), 0.5) == 0.5
