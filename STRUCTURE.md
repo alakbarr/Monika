@@ -3800,26 +3800,33 @@ Monika/
 │   │   │   │   ├── test_dashboard_ws_routes_coverage.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
-│   │   │   │   └── test_interfaces_gateway_remediation.py
-│   │   │   └── telegram/
-│   │   │       ├── test_backtest_command.py
-│   │   │       ├── test_bot.py
-│   │   │       ├── test_chat_agent.py
-│   │   │       ├── test_chat_agent_stress_challenge.py
-│   │   │       ├── test_chat_agent_tool_understanding.py
-│   │   │       ├── test_command_fixes_regression.py
-│   │   │       ├── test_command_handlers_descriptors.py
-│   │   │       ├── test_command_router.py
-│   │   │       ├── test_cron_cli_rbac_and_telegram_lifecycle.py
-│   │   │       ├── test_engine_critical_fixes.py
-│   │   │       ├── test_gap_analysis_remediation.py
-│   │   │       ├── test_paper_trading_streak_policy.py
-│   │   │       ├── test_plugins_telegram.py
-│   │   │       ├── test_session_approval.py
-│   │   │       ├── test_telegram_message_formatter.py
-│   │   │       ├── test_telegram_pairing.py
-│   │   │       ├── test_telegram_streaming_tools.py
-│   │   │       └── test_voice_handler.py
+│   │   │   │   ├── test_interfaces_gateway_remediation.py
+│   │   │   │   └── test_phase4c_gateway.py
+│   │   │   ├── telegram/
+│   │   │   │   ├── test_backtest_command.py
+│   │   │   │   ├── test_bot.py
+│   │   │   │   ├── test_chat_agent.py
+│   │   │   │   ├── test_chat_agent_stress_challenge.py
+│   │   │   │   ├── test_chat_agent_tool_understanding.py
+│   │   │   │   ├── test_command_fixes_regression.py
+│   │   │   │   ├── test_command_handlers_descriptors.py
+│   │   │   │   ├── test_command_router.py
+│   │   │   │   ├── test_cron_cli_rbac_and_telegram_lifecycle.py
+│   │   │   │   ├── test_engine_critical_fixes.py
+│   │   │   │   ├── test_gap_analysis_remediation.py
+│   │   │   │   ├── test_paper_trading_streak_policy.py
+│   │   │   │   ├── test_phase4c_controllers_1.py
+│   │   │   │   ├── test_phase4c_controllers_2.py
+│   │   │   │   ├── test_phase4c_controllers_3.py
+│   │   │   │   ├── test_phase4c_core.py
+│   │   │   │   ├── test_phase4c_voice_chat_bot.py
+│   │   │   │   ├── test_plugins_telegram.py
+│   │   │   │   ├── test_session_approval.py
+│   │   │   │   ├── test_telegram_message_formatter.py
+│   │   │   │   ├── test_telegram_pairing.py
+│   │   │   │   ├── test_telegram_streaming_tools.py
+│   │   │   │   └── test_voice_handler.py
+│   │   │   └── test_phase4c_runtime_wiring.py
 │   │   ├── perf/
 │   │   │   └── test_microstructure_perf.py
 │   │   └── scripts/
@@ -4061,4 +4068,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3590
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3597

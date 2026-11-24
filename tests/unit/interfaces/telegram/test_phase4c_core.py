@@ -155,39 +155,39 @@ async def test_command_router_remaining_branches(monkeypatch: pytest.MonkeyPatch
     # wrap_handler branches:
     # 1) allow_unauthorized=True
     raw_ok = AsyncMock(return_value="ok")
-    wrapped_unauth_ok = reg.wrap_handler(SimpleNamespace(), reg.get("hidden"), raw_ok)  # type: ignore[arg-type]
+    wrapped_unauth_ok = reg.wrap_handler(SimpleNamespace(), reg.get("hidden"), raw_ok)
     assert await wrapped_unauth_ok("u", "c") == "ok"
 
     # 2) unauthorized with async, sync, non-callable _reject_unauthorized
     bot_async_rej = SimpleNamespace(_is_authorized=lambda _u: False, _reject_unauthorized=AsyncMock(return_value="rej"))
-    wrapped_rej = reg.wrap_handler(bot_async_rej, reg.get("ping"), raw_ok)  # type: ignore[arg-type]
+    wrapped_rej = reg.wrap_handler(bot_async_rej, reg.get("ping"), raw_ok)
     assert await wrapped_rej("u", "c") == "rej"
 
     bot_sync_rej = SimpleNamespace(_is_authorized=lambda _u: False, _reject_unauthorized=lambda _u: "sync_rej")
-    wrapped_sync_rej = reg.wrap_handler(bot_sync_rej, reg.get("ping"), raw_ok)  # type: ignore[arg-type]
+    wrapped_sync_rej = reg.wrap_handler(bot_sync_rej, reg.get("ping"), raw_ok)
     assert await wrapped_sync_rej("u", "c") is None
 
     bot_no_rej = SimpleNamespace(_is_authorized=lambda _u: False, _reject_unauthorized=None)
-    wrapped_no_rej = reg.wrap_handler(bot_no_rej, reg.get("ping"), raw_ok)  # type: ignore[arg-type]
+    wrapped_no_rej = reg.wrap_handler(bot_no_rej, reg.get("ping"), raw_ok)
     assert await wrapped_no_rej("u", "c") is None
     bot_auth_user = SimpleNamespace(_is_authorized=lambda _u: True)
-    wrapped_user_ok = reg.wrap_handler(bot_auth_user, reg.get("ping"), raw_ok)  # type: ignore[arg-type]
+    wrapped_user_ok = reg.wrap_handler(bot_auth_user, reg.get("ping"), raw_ok)
     assert await wrapped_user_ok("u", "c") == "ok"
 
     # 3) admin_only=True: non-admin with no message, non-admin with message, admin passes, non-callable _is_admin
     bot_non_admin = SimpleNamespace(_is_authorized=lambda _u: True, _is_admin=lambda _u: False)
-    wrapped_adm = reg.wrap_handler(bot_non_admin, reg.get("adm"), raw_ok)  # type: ignore[arg-type]
+    wrapped_adm = reg.wrap_handler(bot_non_admin, reg.get("adm"), raw_ok)
     assert await wrapped_adm(SimpleNamespace(effective_message=None, message=None), "c") is None
     msg = SimpleNamespace(reply_text=AsyncMock())
     assert await wrapped_adm(SimpleNamespace(effective_message=msg, message=None), "c") is None
     msg.reply_text.assert_awaited_once()
 
     bot_admin = SimpleNamespace(_is_authorized=lambda _u: True, _is_admin=lambda _u: True)
-    wrapped_adm_ok = reg.wrap_handler(bot_admin, reg.get("adm"), raw_ok)  # type: ignore[arg-type]
+    wrapped_adm_ok = reg.wrap_handler(bot_admin, reg.get("adm"), raw_ok)
     assert await wrapped_adm_ok("u", "c") == "ok"
 
     bot_no_admin_fn = SimpleNamespace(_is_authorized=lambda _u: True, _is_admin=None)
-    wrapped_no_adm = reg.wrap_handler(bot_no_admin_fn, reg.get("adm"), raw_ok)  # type: ignore[arg-type]
+    wrapped_no_adm = reg.wrap_handler(bot_no_admin_fn, reg.get("adm"), raw_ok)
     assert await wrapped_no_adm("u", "c") == "ok"
 
     # register_ptb_handlers with missing handler_attr
@@ -239,16 +239,16 @@ def test_message_formatter_and_slips_all_branches() -> None:
 
     assert message_formatter.convert_usd_to_idr(10.0, None) is None
     assert message_formatter.convert_usd_to_idr(10.0, -1.0) is None
-    assert message_formatter.convert_usd_to_idr("bad", 15000.0) is None  # type: ignore[arg-type]
+    assert message_formatter.convert_usd_to_idr("bad", 15000.0) is None
     assert message_formatter.convert_usd_to_idr(2.0, 15000.0) == 30000.0
 
     assert message_formatter.format_idr_currency(1500000) == "Rp 1.500.000"
     assert message_formatter.format_idr_currency(-5000) == "-Rp 5.000"
-    assert "Rp bad" == message_formatter.format_idr_currency("bad")  # type: ignore[arg-type]
+    assert "Rp bad" == message_formatter.format_idr_currency("bad")
 
     assert "IDR unavailable" in message_formatter.format_currency_dual(10.0, None)
     assert "Rp" in message_formatter.format_currency_dual(10.0, 15000.0)
-    assert message_formatter.format_currency_dual("bad", 15000.0) == "$bad"  # type: ignore[arg-type]
+    assert message_formatter.format_currency_dual("bad", 15000.0) == "$bad"
 
     slip_status = message_formatter.format_status_slip(
         "active", 2, "+10", "1%", "ok", now_str=None, balance="$100", equity="$110", margin_level="500%"

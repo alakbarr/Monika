@@ -75,9 +75,9 @@ async def test_admin_ops_all_branches() -> None:
     assert admin_ops.parse_cron_add_args(["add", "job2", "@hourly", "do", "x"]) == ("job2", "@hourly", "do x")
 
     # cmd_counterfactual
-    await admin_ops.cmd_counterfactual(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_counterfactual(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_counterfactual(bot, _make_upd(), SimpleNamespace(args=["abc"]))  # type: ignore[arg-type]
+    await admin_ops.cmd_counterfactual(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_ops.cmd_counterfactual(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
+    await admin_ops.cmd_counterfactual(bot, _make_upd(), SimpleNamespace(args=["abc"]))
     with patch(
         "monika.application.services.telegram_command_service.TelegramCommandService.simulate_counterfactual",
         new_callable=AsyncMock,
@@ -101,14 +101,14 @@ async def test_admin_ops_all_branches() -> None:
             RuntimeError("cf err"),
         ],
     ):
-        await admin_ops.cmd_counterfactual(bot, _make_upd(), SimpleNamespace(args=["1"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_counterfactual(bot, _make_upd(), SimpleNamespace(args=["1", "10", "5"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_counterfactual(bot, _make_upd(), SimpleNamespace(args=["1"]))  # type: ignore[arg-type]
+        await admin_ops.cmd_counterfactual(bot, _make_upd(), SimpleNamespace(args=["1"]))
+        await admin_ops.cmd_counterfactual(bot, _make_upd(), SimpleNamespace(args=["1", "10", "5"]))
+        await admin_ops.cmd_counterfactual(bot, _make_upd(), SimpleNamespace(args=["1"]))
 
     # cmd_chronicle
-    await admin_ops.cmd_chronicle(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_chronicle(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan", "bad_yr"]))  # type: ignore[arg-type]
+    await admin_ops.cmd_chronicle(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_ops.cmd_chronicle(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
+    await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan", "bad_yr"]))
     with patch(
         "monika.application.analysis.tools.handlers.trade_intel.handle_get_market_chronicle",
         new_callable=AsyncMock,
@@ -122,12 +122,12 @@ async def test_admin_ops_all_branches() -> None:
             },
         ],
     ):
-        await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan", "2026"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan", "2026"]))  # type: ignore[arg-type]
+        await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan", "2026"]))
+        await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan", "2026"]))
 
     # cmd_export_chat & cmd_undo
-    await admin_ops.cmd_export_chat(bot, SimpleNamespace(message=None, effective_user=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_export_chat(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_ops.cmd_export_chat(bot, SimpleNamespace(message=None, effective_user=None), SimpleNamespace(args=[]))
+    await admin_ops.cmd_export_chat(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
     with (
         patch(
             "monika.application.services.telegram_command_service.TelegramCommandService.export_user_chat",
@@ -139,28 +139,28 @@ async def test_admin_ops_all_branches() -> None:
             return_value=[{"conversations": []}],
         ),
     ):
-        await admin_ops.cmd_export_chat(bot, _make_upd(), SimpleNamespace(args=["bad_limit"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_export_chat(bot, _make_upd(), SimpleNamespace(args=["10"]))  # type: ignore[arg-type]
+        await admin_ops.cmd_export_chat(bot, _make_upd(), SimpleNamespace(args=["bad_limit"]))
+        await admin_ops.cmd_export_chat(bot, _make_upd(), SimpleNamespace(args=["10"]))
 
-    await admin_ops.cmd_undo(bot, SimpleNamespace(message=None, effective_user=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_undo(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_ops.cmd_undo(bot, SimpleNamespace(message=None, effective_user=None), SimpleNamespace(args=[]))
+    await admin_ops.cmd_undo(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
     with patch(
         "monika.application.services.telegram_command_service.TelegramCommandService.undo_user_chat",
         new_callable=AsyncMock,
         side_effect=[0, 2],
     ):
-        await admin_ops.cmd_undo(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_ops.cmd_undo(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_ops.cmd_undo(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_ops.cmd_undo(bot, _make_upd(), SimpleNamespace(args=[]))
 
     # cmd_reset (topic cached + uncached temp ChatAgent)
-    await admin_ops.cmd_reset(bot, SimpleNamespace(message=None, effective_user=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_reset(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_ops.cmd_reset(bot, SimpleNamespace(message=None, effective_user=None), SimpleNamespace(args=[]))
+    await admin_ops.cmd_reset(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
     bot._chat_agents["topic_1"] = SimpleNamespace(reset=AsyncMock(return_value=3))
-    await admin_ops.cmd_reset(bot, _make_upd(thread_id=9), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_ops.cmd_reset(bot, _make_upd(thread_id=9), SimpleNamespace(args=[]))
     with patch(
         "monika.interfaces.telegram.chat_agent.ChatAgent", return_value=SimpleNamespace(reset=AsyncMock(return_value=0))
     ):
-        await admin_ops.cmd_reset(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_ops.cmd_reset(bot, _make_upd(), SimpleNamespace(args=[]))
 
     # cmd_backup, cmd_playbooks, cmd_rollback, cmd_crystallized
     with patch(
@@ -171,19 +171,19 @@ async def test_admin_ops_all_branches() -> None:
             {"success": False, "error": "disk"},
         ],
     ):
-        await admin_ops.cmd_backup(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_ops.cmd_backup(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_ops.cmd_backup(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_ops.cmd_backup(bot, _make_upd(), SimpleNamespace(args=[]))
 
-    await admin_ops.cmd_playbooks(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_playbooks(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_playbooks(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_ops.cmd_playbooks(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_ops.cmd_playbooks(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
+    await admin_ops.cmd_playbooks(bot, _make_upd(), SimpleNamespace(args=[]))
 
-    await admin_ops.cmd_rollback(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_rollback(bot, _make_upd(), SimpleNamespace(args=["pb1"]))  # type: ignore[arg-type]
+    await admin_ops.cmd_rollback(bot, _make_upd(), SimpleNamespace(args=[]))
+    await admin_ops.cmd_rollback(bot, _make_upd(), SimpleNamespace(args=["pb1"]))
 
-    await admin_ops.cmd_crystallized(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_crystallized(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_ops.cmd_crystallized(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_ops.cmd_crystallized(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_ops.cmd_crystallized(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
+    await admin_ops.cmd_crystallized(bot, _make_upd(), SimpleNamespace(args=[]))
 
     # cmd_cron: list (empty, unified engine + exception), remove (ok, not found), add (empty prompt, ok, fail), invalid, outer exception
     fake_job = SimpleNamespace(name="u1", schedule_expression="0 * * * *", prompt="p", description="d", enabled=True)
@@ -206,15 +206,15 @@ async def test_admin_ops_all_branches() -> None:
             side_effect=[RuntimeError("no engine"), SimpleNamespace(list_jobs=lambda: [fake_job])],
         ),
     ):
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["list"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["remove", "c1"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["remove", "c2"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["add", "j", "@daily", ""]))  # type: ignore[arg-type]
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["add", "j", "@daily", "run"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["add", "j", "@daily", "run"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["unknown"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["list"]))  # type: ignore[arg-type]
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["list"]))
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["remove", "c1"]))
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["remove", "c2"]))
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["add", "j", "@daily", ""]))
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["add", "j", "@daily", "run"]))
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["add", "j", "@daily", "run"]))
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["unknown"]))
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["list"]))
 
     # Extra admin_ops branches: valid year + empty narrative, 1 arg, export no args, update.message=None for backup/rollback/cron (via __wrapped__), cron duplicate job name
     with patch(
@@ -225,16 +225,16 @@ async def test_admin_ops_all_branches() -> None:
             "year": 2026,
         },
     ):
-        await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan", "2026"]))  # type: ignore[arg-type]
-        await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan"]))  # type: ignore[arg-type]
+        await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan", "2026"]))
+        await admin_ops.cmd_chronicle(bot, _make_upd(), SimpleNamespace(args=["Jan"]))
     with patch(
         "monika.application.services.telegram_command_service.TelegramCommandService.export_user_chat",
         new_callable=AsyncMock,
         return_value=[],
     ):
-        await admin_ops.cmd_export_chat(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_ops.cmd_export_chat(bot, _make_upd(), SimpleNamespace(args=[]))
     for fn_adm in (admin_ops.cmd_backup, admin_ops.cmd_rollback, admin_ops.cmd_cron):
-        await fn_adm.__wrapped__(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[attr-defined]
+        await fn_adm.__wrapped__(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
     dup_job = SimpleNamespace(name="c1", schedule_expression="* * * * *", prompt="p", description="d", enabled=True)
     with (
         patch(
@@ -249,7 +249,7 @@ async def test_admin_ops_all_branches() -> None:
             return_value=SimpleNamespace(list_jobs=lambda: [dup_job]),
         ),
     ):
-        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["list"]))  # type: ignore[arg-type]
+        await admin_ops.cmd_cron(bot, _make_upd(), SimpleNamespace(args=["list"]))
 
 
 @pytest.mark.asyncio
@@ -283,51 +283,51 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
             return_value={"llm": {"task_roles": {"chat_telegram": {"primary": "g"}}}},
         ),
     ):
-        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=[]))
         await admin_plugins.cmd_model(
             bot, _make_upd(), SimpleNamespace(args=["set", "chat_telegram", "m2", "bad_slot"])
-        )  # type: ignore[arg-type]
-        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=["reset", "chat_telegram"]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=["bad"]))  # type: ignore[arg-type]
+        )
+        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=["reset", "chat_telegram"]))
+        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=["bad"]))
     with patch(
         "monika.application.services.telegram_command_service.TelegramCommandService.get_runtime_model_registry",
         side_effect=RuntimeError("m err"),
     ):
-        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=[]))
 
     # cmd_skills
-    await admin_plugins.cmd_skills(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_plugins.cmd_skills(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_plugins.cmd_skills(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_plugins.cmd_skills(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
     with patch(
         "monika.application.skills.loader.list_skills",
         return_value=[f"c{i}" for i in range(10)] + [f"alpha_{i}" for i in range(10)],
     ):
-        await admin_plugins.cmd_skills(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_skills(bot, _make_upd(), SimpleNamespace(args=[]))
     with patch("monika.application.skills.loader.list_skills", side_effect=RuntimeError("sk err")):
-        await admin_plugins.cmd_skills(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_skills(bot, _make_upd(), SimpleNamespace(args=[]))
 
     # cmd_plugins & cmd_plugin_catalog
-    await admin_plugins.cmd_plugins(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_plugins.cmd_plugins(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_plugins.cmd_plugins(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_plugins.cmd_plugins(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
     with patch(
         "monika.application.plugins.engine.installer.list_all_plugins_status",
         side_effect=[[], [{"id": "p1"}], RuntimeError("p err")],
     ):
-        await admin_plugins.cmd_plugins(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_plugins(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_plugins(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_plugins(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_plugins.cmd_plugins(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_plugins.cmd_plugins(bot, _make_upd(), SimpleNamespace(args=[]))
 
-    await admin_plugins.cmd_plugin_catalog(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_plugins.cmd_plugin_catalog(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_plugins.cmd_plugin_catalog(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_plugins.cmd_plugin_catalog(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
     with patch(
         "monika.application.plugins.engine.installer.get_community_catalog",
         side_effect=[[{"name": "P", "package": "pkg", "description": "d"}], RuntimeError("cat err")],
     ):
-        await admin_plugins.cmd_plugin_catalog(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_plugin_catalog(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_plugin_catalog(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_plugins.cmd_plugin_catalog(bot, _make_upd(), SimpleNamespace(args=[]))
 
     # cmd_plugin_install, cmd_plugin_uninstall, cmd_plugin_toggle
-    await admin_plugins.cmd_plugin_install(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_plugins.cmd_plugin_install(bot, _make_upd(), SimpleNamespace(args=[]))
     with (
         patch(
             "monika.application.plugins.engine.installer.validate_package_spec",
@@ -335,10 +335,10 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
         ),
         patch("monika.application.plugins.engine.installer.run_pip_install", return_value=(True, "ok")),
     ):
-        await admin_plugins.cmd_plugin_install(bot, _make_upd(), SimpleNamespace(args=["badpkg"]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_plugin_install(bot, _make_upd(), SimpleNamespace(args=["goodpkg"]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_plugin_install(bot, _make_upd(), SimpleNamespace(args=["badpkg"]))
+        await admin_plugins.cmd_plugin_install(bot, _make_upd(), SimpleNamespace(args=["goodpkg"]))
 
-    await admin_plugins.cmd_plugin_uninstall(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_plugins.cmd_plugin_uninstall(bot, _make_upd(), SimpleNamespace(args=[]))
     with (
         patch(
             "monika.application.plugins.engine.installer.validate_package_spec",
@@ -346,10 +346,10 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
         ),
         patch("monika.application.plugins.engine.installer.run_pip_uninstall", return_value=(False, "fail")),
     ):
-        await admin_plugins.cmd_plugin_uninstall(bot, _make_upd(), SimpleNamespace(args=["bad"]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_plugin_uninstall(bot, _make_upd(), SimpleNamespace(args=["good"]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_plugin_uninstall(bot, _make_upd(), SimpleNamespace(args=["bad"]))
+        await admin_plugins.cmd_plugin_uninstall(bot, _make_upd(), SimpleNamespace(args=["good"]))
 
-    await admin_plugins.cmd_plugin_toggle(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_plugins.cmd_plugin_toggle(bot, _make_upd(), SimpleNamespace(args=[]))
     with (
         patch(
             "monika.application.plugins.engine.installer.list_all_plugins_status",
@@ -360,13 +360,13 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
         ),
         patch("monika.application.plugins.engine.installer.toggle_plugin_state", return_value=(True, "toggled")),
     ):
-        await admin_plugins.cmd_plugin_toggle(bot, _make_upd(), SimpleNamespace(args=["core"]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_plugin_toggle(bot, _make_upd(), SimpleNamespace(args=["ext"]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_plugin_toggle(bot, _make_upd(), SimpleNamespace(args=["missing"]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_plugin_toggle(bot, _make_upd(), SimpleNamespace(args=["core"]))
+        await admin_plugins.cmd_plugin_toggle(bot, _make_upd(), SimpleNamespace(args=["ext"]))
+        await admin_plugins.cmd_plugin_toggle(bot, _make_upd(), SimpleNamespace(args=["missing"]))
 
     # cmd_memory
-    await admin_plugins.cmd_memory(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_plugins.cmd_memory(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_plugins.cmd_memory(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_plugins.cmd_memory(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
     with patch(
         "monika.application.services.telegram_command_service.TelegramCommandService.search_memory_reflections",
         new_callable=AsyncMock,
@@ -380,13 +380,13 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
             RuntimeError("mem err"),
         ],
     ):
-        await admin_plugins.cmd_memory(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_memory(bot, _make_upd(), SimpleNamespace(args=["XAUUSD"]))  # type: ignore[arg-type]
-        await admin_plugins.cmd_memory(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_memory(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_plugins.cmd_memory(bot, _make_upd(), SimpleNamespace(args=["XAUUSD"]))
+        await admin_plugins.cmd_memory(bot, _make_upd(), SimpleNamespace(args=[]))
 
     # admin_strategies: cmd_strategies & cmd_profile
-    await admin_strategies.cmd_strategies(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_strategies.cmd_strategies(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+    await admin_strategies.cmd_strategies(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_strategies.cmd_strategies(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
     with (
         patch("monika.application.analysis.strategies.load_all_strategies"),
         patch(
@@ -399,17 +399,17 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
             ],
         ),
     ):
-        await admin_strategies.cmd_strategies(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_strategies.cmd_strategies(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-        await admin_strategies.cmd_strategies(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_strategies.cmd_strategies(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_strategies.cmd_strategies(bot, _make_upd(), SimpleNamespace(args=[]))
+        await admin_strategies.cmd_strategies(bot, _make_upd(), SimpleNamespace(args=[]))
 
-    await admin_strategies.cmd_profile(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_strategies.cmd_profile(bot_unauth, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
-    await admin_strategies.cmd_profile(bot_nonadm, _make_upd(), SimpleNamespace(args=["a"]))  # type: ignore[arg-type]
-    await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["invalid_prof"]))  # type: ignore[arg-type]
-    await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["a", "invalid_dm"]))  # type: ignore[arg-type]
-    await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["a", "quant_profile"]))  # type: ignore[arg-type]
+    await admin_strategies.cmd_profile(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
+    await admin_strategies.cmd_profile(bot_unauth, _make_upd(), SimpleNamespace(args=[]))
+    await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=[]))
+    await admin_strategies.cmd_profile(bot_nonadm, _make_upd(), SimpleNamespace(args=["a"]))
+    await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["invalid_prof"]))
+    await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["a", "invalid_dm"]))
+    await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["a", "quant_profile"]))
     with (
         patch(
             "monika.core.config.strategy_profiles.StrategyProfileService.apply_profile", return_value="settings.yaml"
@@ -419,13 +419,13 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
             "monika.application.services.config_management_service.ConfigManagementService.reload_runtime_components"
         ),
     ):
-        await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["b", "hybrid", "-y"]))  # type: ignore[arg-type]
-        await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["a", "ai_only", "-y"]))  # type: ignore[arg-type]
+        await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["b", "hybrid", "-y"]))
+        await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["a", "ai_only", "-y"]))
     with patch(
         "monika.core.config.strategy_profiles.StrategyProfileService.apply_profile",
         side_effect=RuntimeError("apply err"),
     ):
-        await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["a", "-y"]))  # type: ignore[arg-type]
+        await admin_strategies.cmd_profile(bot, _make_upd(), SimpleNamespace(args=["a", "-y"]))
 
     # Extra admin_plugins & admin_strategies branches:
     for fn_p in (
@@ -434,14 +434,14 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
         admin_plugins.cmd_plugin_uninstall,
         admin_plugins.cmd_plugin_toggle,
     ):
-        await fn_p.__wrapped__(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))  # type: ignore[attr-defined]
+        await fn_p.__wrapped__(bot, SimpleNamespace(message=None), SimpleNamespace(args=[]))
     with patch(
         "monika.application.services.telegram_command_service.TelegramCommandService.get_runtime_model_registry",
         return_value=reg_mock,
     ):
-        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=["set", "chat_telegram", "m3"]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_model(bot, _make_upd(), SimpleNamespace(args=["set", "chat_telegram", "m3"]))
     with patch("monika.application.skills.loader.list_skills", return_value=["core1", "playbook_x"]):
-        await admin_plugins.cmd_skills(bot, _make_upd(), SimpleNamespace(args=[]))  # type: ignore[arg-type]
+        await admin_plugins.cmd_skills(bot, _make_upd(), SimpleNamespace(args=[]))
     bot_noset = SimpleNamespace(_is_authorized=lambda _u: True, _is_admin=lambda _u: True, settings=None)
     with (
         patch(
@@ -452,7 +452,7 @@ async def test_admin_plugins_and_strategies_all_branches() -> None:
             "monika.application.services.config_management_service.ConfigManagementService.reload_runtime_components"
         ),
     ):
-        await admin_strategies.cmd_profile(bot_noset, _make_upd(), SimpleNamespace(args=["b", "-y"]))  # type: ignore[arg-type]
+        await admin_strategies.cmd_profile(bot_noset, _make_upd(), SimpleNamespace(args=["b", "-y"]))
     assert reg_mock.set_role_model.call_count == 2
     assert reg_mock.clear_overrides.call_count == 1
 
@@ -497,10 +497,10 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
         return SimpleNamespace(data=data, message=msg, answer=AsyncMock(), edit_message_text=AsyncMock())
 
     # No query, unauthorized, cancel
-    await callback_dispatch.handle_callback_query(bot, SimpleNamespace(callback_query=None), MagicMock())  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot_unauth, _make_upd(query=_q("cancel")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, SimpleNamespace(callback_query=None), MagicMock())
+    await callback_dispatch.handle_callback_query(bot_unauth, _make_upd(query=_q("cancel")), MagicMock())
     q_ccl = _q("cancel")
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=q_ccl), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=q_ccl), MagicMock())
     q_ccl.edit_message_text.assert_awaited()
 
     # cmd:*
@@ -508,33 +508,33 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
     upd_cmd = SimpleNamespace(
         message=None, effective_user=SimpleNamespace(id=100), callback_query=_q("cmd:status", msg=real_msg)
     )
-    await callback_dispatch.handle_callback_query(bot, upd_cmd, MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, upd_cmd, MagicMock())
     bot._cmd_status.assert_awaited_once()
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("cmd:nope")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("cmd:nope")), MagicMock())
 
     # closeall:confirm:*
     n_ca = store_nonce(bot, user_id=100, payload={"action": "closeall"})
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("closeall:confirm:bad")), MagicMock())  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(f"closeall:confirm:{n_ca}")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("closeall:confirm:bad")), MagicMock())
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(f"closeall:confirm:{n_ca}")), MagicMock())
     bot_ks = _make_bot(execution_service=SimpleNamespace(kill_switch=AsyncMock(return_value={"closed": 1, "total": 1})))
     n_ks = store_nonce(bot_ks, user_id=100, payload={})
-    await callback_dispatch.handle_callback_query(bot_ks, _make_upd(query=_q(f"closeall:confirm:{n_ks}")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot_ks, _make_upd(query=_q(f"closeall:confirm:{n_ks}")), MagicMock())
     bot_no_es = _make_bot(execution_service=SimpleNamespace())
     n_ne = store_nonce(bot_no_es, user_id=100, payload={})
     await callback_dispatch.handle_callback_query(
         bot_no_es, _make_upd(query=_q(f"closeall:confirm:{n_ne}")), MagicMock()
-    )  # type: ignore[arg-type]
+    )
     bot_none_es = _make_bot(execution_service=None)
     n_n0 = store_nonce(bot_none_es, user_id=100, payload={})
     await callback_dispatch.handle_callback_query(
         bot_none_es, _make_upd(query=_q(f"closeall:confirm:{n_n0}")), MagicMock()
-    )  # type: ignore[arg-type]
+    )
 
     # unsuspend_all:confirm:*
     await callback_dispatch.handle_callback_query(
         bot_nonadm, _make_upd(query=_q("unsuspend_all:confirm:x")), MagicMock()
-    )  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("unsuspend_all:confirm:bad")), MagicMock())  # type: ignore[arg-type]
+    )
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("unsuspend_all:confirm:bad")), MagicMock())
     n_ua1 = store_nonce(bot, user_id=100, payload={})
     n_ua2 = store_nonce(bot, user_id=100, payload={})
     with patch(
@@ -544,14 +544,14 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
     ):
         await callback_dispatch.handle_callback_query(
             bot, _make_upd(query=_q(f"unsuspend_all:confirm:{n_ua1}")), MagicMock()
-        )  # type: ignore[arg-type]
+        )
         await callback_dispatch.handle_callback_query(
             bot, _make_upd(query=_q(f"unsuspend_all:confirm:{n_ua2}")), MagicMock()
-        )  # type: ignore[arg-type]
+        )
 
     # profile:confirm:*
-    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("profile:confirm:x")), MagicMock())  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("profile:confirm:bad")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("profile:confirm:x")), MagicMock())
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("profile:confirm:bad")), MagicMock())
     for dm in ("quant_profile", "hybrid", "ai_only"):
         n_p = store_nonce(bot, user_id=100, payload={"profile_id": "a", "decision_mode": dm})
         with (
@@ -568,11 +568,11 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
         ):
             await callback_dispatch.handle_callback_query(
                 bot, _make_upd(query=_q(f"profile:confirm:{n_p}")), MagicMock()
-            )  # type: ignore[arg-type]
+            )
 
     # override:confirm:*
-    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("override:confirm:x")), MagicMock())  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("override:confirm:bad")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("override:confirm:x")), MagicMock())
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("override:confirm:bad")), MagicMock())
     n_ov1 = store_nonce(bot, user_id=100, payload={"updated_fields": {"risk": 1}, "param": "risk"})
     n_ov2 = store_nonce(bot, user_id=100, payload={"updated_fields": {}, "param": "reset"})
     with patch(
@@ -582,35 +582,35 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
     ):
         await callback_dispatch.handle_callback_query(
             bot, _make_upd(query=_q(f"override:confirm:{n_ov1}")), MagicMock()
-        )  # type: ignore[arg-type]
+        )
         await callback_dispatch.handle_callback_query(
             bot, _make_upd(query=_q(f"override:confirm:{n_ov2}")), MagicMock()
-        )  # type: ignore[arg-type]
+        )
 
     # fallback:*
-    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("fallback:once:f1")), MagicMock())  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("fallback:once:missing")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("fallback:once:f1")), MagicMock())
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("fallback:once:missing")), MagicMock())
     ev_set = asyncio.Event()
     ev_set.set()
     bot._fallback_events["f_set"] = ev_set
     bot._fallback_results["f_set"] = {}
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("fallback:once:f_set")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("fallback:once:f_set")), MagicMock())
     for fb_act in ("once", "always", "reject"):
         bot._fallback_events["f1"] = asyncio.Event()
         bot._fallback_results["f1"] = {}
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(f"fallback:{fb_act}:f1")), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(f"fallback:{fb_act}:f1")), MagicMock())
 
     # pause:confirm & killswitch:confirm
-    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("pause:confirm:x")), MagicMock())  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("pause:confirm:bad")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("pause:confirm:x")), MagicMock())
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("pause:confirm:bad")), MagicMock())
     n_ps = store_nonce(bot, user_id=100, payload={"reason": "r", "duration_hours": 1.0, "duration_desc": "1 jam"})
     with patch(
         "monika.application.services.telegram_command_service.TelegramCommandService.pause_trading",
         new_callable=AsyncMock,
     ):
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(f"pause:confirm:{n_ps}")), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(f"pause:confirm:{n_ps}")), MagicMock())
 
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("killswitch:confirm:bad")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("killswitch:confirm:bad")), MagicMock())
     n_ks1 = store_nonce(bot, user_id=100, payload={})
     n_ks2 = store_nonce(bot, user_id=100, payload={})
     with patch(
@@ -620,13 +620,13 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
     ):
         await callback_dispatch.handle_callback_query(
             bot, _make_upd(query=_q(f"killswitch:confirm:{n_ks1}")), MagicMock()
-        )  # type: ignore[arg-type]
+        )
         await callback_dispatch.handle_callback_query(
             bot, _make_upd(query=_q(f"killswitch:confirm:{n_ks2}")), MagicMock()
-        )  # type: ignore[arg-type]
+        )
 
     # Unknown callback
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("unknown_cb")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("unknown_cb")), MagicMock())
 
     # plg:* callbacks
     with (
@@ -650,16 +650,16 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
             "monika.application.plugins.engine.installer.run_pip_install", side_effect=[(True, "ok"), (False, "err")]
         ),
     ):
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:ref")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:cat")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("plg:t:e")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:t:c")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:t:e")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:t:none")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("plg:inst:0")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:inst:bad")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:inst:0")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:inst:0")), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:ref")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:cat")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("plg:t:e")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:t:c")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:t:e")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:t:none")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("plg:inst:0")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:inst:bad")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:inst:0")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("plg:inst:0")), MagicMock())
 
     # mdl:* callbacks
     reg_m = SimpleNamespace(
@@ -672,26 +672,26 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
         "monika.application.services.telegram_command_service.TelegramCommandService.get_runtime_model_registry",
         return_value=reg_m,
     ):
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("mdl:menu")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("mdl:r:chat_telegram")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("mdl:s:chat_telegram:m1")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("mdl:reset_all")), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("mdl:menu")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("mdl:r:chat_telegram")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("mdl:s:chat_telegram:m1")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("mdl:reset_all")), MagicMock())
 
     # Position, Approval, and Trade Action callbacks (callback_execution)
     for cb in ("close:0", "close:1:-1", "close:1:0.1", "close:1", "be:5", "be:6", "bulk_be"):
-        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q(cb)), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q(cb)), MagicMock())
         with patch("monika.application.bootstrap.resolve_shared_execution_service", return_value=exec_svc):
-            await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(cb)), MagicMock())  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot_none_es, _make_upd(query=_q("close:1")), MagicMock())  # type: ignore[arg-type]
+            await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(cb)), MagicMock())
+    await callback_dispatch.handle_callback_query(bot_none_es, _make_upd(query=_q("close:1")), MagicMock())
 
     with patch("monika.domain.risk.approval_hub.ApprovalHub.get_instance") as m_hub:
         m_hub.return_value.approve = AsyncMock(side_effect=[(True, "ok"), (False, "fail")])
         m_hub.return_value.reject = AsyncMock()
-        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("appr_yes:t1")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("appr_yes:t1")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("appr_yes:t2")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("appr_no:t1")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("appr_no:t1")), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("appr_yes:t1")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("appr_yes:t1")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("appr_yes:t2")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("appr_no:t1")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("appr_no:t1")), MagicMock())
 
     # Voice proposal execution branches directly + via confirm:
     await callback_execution._execute_voice_proposal(
@@ -799,11 +799,11 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
             new_callable=AsyncMock,
             side_effect=RuntimeError("vp err"),
         ):
-            await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:v1")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:v2")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:123")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:124")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:str_miss")), MagicMock())  # type: ignore[arg-type]
+            await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:v1")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:v2")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:123")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:124")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:str_miss")), MagicMock())
         bot._resolve_action_agent = AsyncMock(
             return_value=SimpleNamespace(
                 confirm_action=AsyncMock(return_value=(True, "ok")),
@@ -811,20 +811,20 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
                 reject_action=AsyncMock(return_value="rej"),
             )
         )
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:a1")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("allow_session:a1")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("reject:h1")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("reject:a1")), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("confirm:a1")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("allow_session:a1")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("reject:h1")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("reject:a1")), MagicMock())
         bot._resolve_action_agent = AsyncMock(return_value=None)
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("allow_session:125")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("allow_session:126")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("allow_session:miss")), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("allow_session:125")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("allow_session:126")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("allow_session:miss")), MagicMock())
         with patch(
             "monika.application.services.telegram_command_service.TelegramCommandService.reject_trade_proposal",
             new_callable=AsyncMock,
         ):
-            await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("reject:127")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("reject:miss")), MagicMock())  # type: ignore[arg-type]
+            await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("reject:127")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("reject:miss")), MagicMock())
 
     # Remaining callback_dispatch, callback_execution, callback_plugins_models branches:
     # - cmd:* with query.message NOT a Message (49->51)
@@ -834,10 +834,10 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
             message=None, effective_user=SimpleNamespace(id=100), callback_query=_q("cmd:status", msg="not_msg")
         ),
         MagicMock(),
-    )  # type: ignore[arg-type]
+    )
     # - closeall:confirm non-admin, killswitch:confirm non-admin
-    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("closeall:confirm:n")), MagicMock())  # type: ignore[arg-type]
-    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("killswitch:confirm:n")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("closeall:confirm:n")), MagicMock())
+    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("killswitch:confirm:n")), MagicMock())
     # - profile:confirm unknown decision_mode + bot without settings dict
     n_p_unk = store_nonce(
         bot_noset := SimpleNamespace(_is_authorized=lambda _u: True, _is_admin=lambda _u: True),
@@ -858,11 +858,11 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
     ):
         await callback_dispatch.handle_callback_query(
             bot_noset, _make_upd(query=_q(f"profile:confirm:{n_p_unk}")), MagicMock()
-        )  # type: ignore[arg-type]
+        )
     # - fallback unknown action (198->202)
     bot._fallback_events["f_unk"] = asyncio.Event()
     bot._fallback_results["f_unk"] = {}
-    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("fallback:bogus:f_unk")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q("fallback:bogus:f_unk")), MagicMock())
 
     # - callback_execution: _execute_voice_proposal take_profit=None (168->180) + non-admin confirm:/allow_session:/reject:
     with patch(
@@ -879,7 +879,7 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
             SimpleNamespace(symbol="XAUUSD", action_type="buy", details={"lots": 0.1, "stop_loss": 1900}),
         )
     for cb_adm in ("confirm:1", "allow_session:1", "reject:1"):
-        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q(cb_adm)), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q(cb_adm)), MagicMock())
 
     # - callback_plugins_models: edit_message_text raising in plg:ref / plg:cat / plg:t:, direct unmatched calls, non-admin mdl, >10 roles, >12 models / too long model name
     q_err_edit = _q("plg:ref")
@@ -892,14 +892,14 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
         patch("monika.application.plugins.engine.installer.get_community_catalog", return_value=[]),
         patch("monika.application.plugins.engine.installer.toggle_plugin_state"),
     ):
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=q_err_edit), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=q_err_edit), MagicMock())
         q_err_edit.data = "plg:cat"
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=q_err_edit), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=q_err_edit), MagicMock())
         q_err_edit.data = "plg:t:e"
-        await callback_dispatch.handle_callback_query(bot, _make_upd(query=q_err_edit), MagicMock())  # type: ignore[arg-type]
-    await callback_plugins_models.handle_plugin_callback(bot, _make_upd(), _q("plg:other"), "plg:other")  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot, _make_upd(query=q_err_edit), MagicMock())
+    await callback_plugins_models.handle_plugin_callback(bot, _make_upd(), _q("plg:other"), "plg:other")
 
-    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("mdl:menu")), MagicMock())  # type: ignore[arg-type]
+    await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q("mdl:menu")), MagicMock())
     bot_many_roles = _make_bot(
         settings={
             "llm": {"task_roles": {f"role_{i}": {"primary": ""} for i in range(15)}},
@@ -914,8 +914,8 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
         "monika.application.services.telegram_command_service.TelegramCommandService.get_runtime_model_registry",
         return_value=reg_empty_ovr,
     ):
-        await callback_dispatch.handle_callback_query(bot_many_roles, _make_upd(query=_q("mdl:menu")), MagicMock())  # type: ignore[arg-type]
-        await callback_dispatch.handle_callback_query(bot_many_roles, _make_upd(query=_q("mdl:r:role_0")), MagicMock())  # type: ignore[arg-type]
+        await callback_dispatch.handle_callback_query(bot_many_roles, _make_upd(query=_q("mdl:menu")), MagicMock())
+        await callback_dispatch.handle_callback_query(bot_many_roles, _make_upd(query=_q("mdl:r:role_0")), MagicMock())
         bot_many_models = _make_bot(
             settings={
                 "llm": {
@@ -928,9 +928,9 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
         )
         await callback_dispatch.handle_callback_query(
             bot_many_models, _make_upd(query=_q("mdl:r:chat_telegram")), MagicMock()
-        )  # type: ignore[arg-type]
+        )
     with patch(
         "monika.application.services.telegram_command_service.TelegramCommandService.get_runtime_model_registry",
         return_value=reg_empty_ovr,
     ):
-        await callback_plugins_models.handle_model_callback(bot, _make_upd(), _q("mdl:other"), "mdl:other")  # type: ignore[arg-type]
+        await callback_plugins_models.handle_model_callback(bot, _make_upd(), _q("mdl:other"), "mdl:other")

@@ -260,11 +260,11 @@ async def test_voice_transcribe_all_branches(monkeypatch: pytest.MonkeyPatch) ->
 async def test_voice_handler_all_branches() -> None:
     vh = voice_handler.VoiceHandler(settings={})
     # 1. No message -> return
-    await vh.handle_voice(SimpleNamespace(message=None), MagicMock())  # type: ignore[arg-type]
+    await vh.handle_voice(SimpleNamespace(message=None), MagicMock())
 
     # 2. Unauthorized without _reject_unauthorized
     vh_auth = voice_handler.VoiceHandler(bot=SimpleNamespace(_is_authorized=lambda _u: False))
-    await vh_auth.handle_voice(SimpleNamespace(message=MagicMock()), MagicMock())  # type: ignore[arg-type]
+    await vh_auth.handle_voice(SimpleNamespace(message=MagicMock()), MagicMock())
 
     # 3. Empty transcript + initial reply_text exception + edit_text
     tg_file = SimpleNamespace(download_as_bytearray=AsyncMock(return_value=bytearray(b"ogg")))
@@ -276,17 +276,17 @@ async def test_voice_handler_all_branches() -> None:
         reply_text=AsyncMock(side_effect=[RuntimeError("init fail"), status_msg]),
         message_thread_id=None,
     )
-    vh._transcribe = AsyncMock(return_value="   ")  # type: ignore[method-assign]
-    await vh.handle_voice(SimpleNamespace(message=msg), MagicMock())  # type: ignore[arg-type]
+    vh._transcribe = AsyncMock(return_value="   ")
+    await vh.handle_voice(SimpleNamespace(message=msg), MagicMock())
 
     # Empty transcript WITH status_msg
     msg.reply_text = AsyncMock(return_value=status_msg)
-    await vh.handle_voice(SimpleNamespace(message=msg), MagicMock())  # type: ignore[arg-type]
+    await vh.handle_voice(SimpleNamespace(message=msg), MagicMock())
     status_msg.edit_text.assert_awaited()
 
     # 4. Trade command with error (missing lot)
-    vh._transcribe = AsyncMock(return_value="buy gold")  # type: ignore[method-assign]
-    await vh.handle_voice(SimpleNamespace(message=msg), MagicMock())  # type: ignore[arg-type]
+    vh._transcribe = AsyncMock(return_value="buy gold")
+    await vh.handle_voice(SimpleNamespace(message=msg), MagicMock())
 
     # 5. Valid trade command -> ApprovalHub card + _monitor_pending_expiry (with and without status_msg)
     vh_bot = voice_handler.VoiceHandler(
@@ -303,9 +303,9 @@ async def test_voice_handler_all_branches() -> None:
             _chunk_text=lambda t: [t],
         )
     )
-    vh_bot._transcribe = AsyncMock(return_value="buy gold 0.05 lot sl 1900 tp 2100")  # type: ignore[method-assign]
+    vh_bot._transcribe = AsyncMock(return_value="buy gold 0.05 lot sl 1900 tp 2100")
     with patch("monika.domain.risk.approval_hub.ApprovalHub.get_instance") as mock_hub:
-        await vh_bot.handle_voice(SimpleNamespace(message=msg), MagicMock())  # type: ignore[arg-type]
+        await vh_bot.handle_voice(SimpleNamespace(message=msg), MagicMock())
         mock_hub.return_value.create_request.assert_called_once()
         await asyncio.sleep(0)
 
@@ -319,13 +319,13 @@ async def test_voice_handler_all_branches() -> None:
         pop_pending_charts=MagicMock(return_value=[b"png"]),
     )
     vh_bot.bot._chat_agents["topic_sess_1"] = fake_agent
-    vh_bot._transcribe = AsyncMock(return_value="apa kabar pasar?")  # type: ignore[method-assign]
+    vh_bot._transcribe = AsyncMock(return_value="apa kabar pasar?")
     upd = SimpleNamespace(
         message=msg,
         effective_chat=SimpleNamespace(id=100),
         effective_user=SimpleNamespace(id=200),
     )
-    await vh_bot.handle_voice(upd, MagicMock())  # type: ignore[arg-type]
+    await vh_bot.handle_voice(upd, MagicMock())
     await asyncio.sleep(0)
 
     # 7. Bot with bot.chat_agent (no _chat_agents), and bot with _handle_chat fallback
@@ -335,20 +335,20 @@ async def test_voice_handler_all_branches() -> None:
             _handle_chat=AsyncMock(),
         )
     )
-    vh_ca._transcribe = AsyncMock(return_value="halo")  # type: ignore[method-assign]
+    vh_ca._transcribe = AsyncMock(return_value="halo")
     msg.message_thread_id = None
     msg.reply_text = AsyncMock(return_value=status_msg)
-    await vh_ca.handle_voice(upd, MagicMock())  # type: ignore[arg-type]
+    await vh_ca.handle_voice(upd, MagicMock())
     vh_ca.bot._handle_chat.assert_awaited_once()
 
     # 8. CancelledError & generic Exception (with status_msg edit failing)
     vh_err = voice_handler.VoiceHandler(settings={})
-    vh_err._transcribe = AsyncMock(side_effect=asyncio.CancelledError())  # type: ignore[method-assign]
+    vh_err._transcribe = AsyncMock(side_effect=asyncio.CancelledError())
     with pytest.raises(asyncio.CancelledError):
-        await vh_err.handle_voice(upd, MagicMock())  # type: ignore[arg-type]
+        await vh_err.handle_voice(upd, MagicMock())
 
-    vh_err._transcribe = AsyncMock(side_effect=RuntimeError("transcribe boom"))  # type: ignore[method-assign]
-    await vh_err.handle_voice(upd, MagicMock())  # type: ignore[arg-type]
+    vh_err._transcribe = AsyncMock(side_effect=RuntimeError("transcribe boom"))
+    await vh_err.handle_voice(upd, MagicMock())
 
     # 9. _transcribe delegation
     with patch(
@@ -361,11 +361,11 @@ async def test_voice_handler_all_branches() -> None:
     vh_rej = voice_handler.VoiceHandler(
         bot=SimpleNamespace(_is_authorized=lambda _u: False, _reject_unauthorized=AsyncMock())
     )
-    await vh_rej.handle_voice(SimpleNamespace(message=MagicMock()), MagicMock())  # type: ignore[arg-type]
+    await vh_rej.handle_voice(SimpleNamespace(message=MagicMock()), MagicMock())
     vh_rej.bot._reject_unauthorized.assert_awaited_once()
 
     # - no voice and no audio (line 55)
-    await vh.handle_voice(SimpleNamespace(message=SimpleNamespace(voice=None, audio=None)), MagicMock())  # type: ignore[arg-type]
+    await vh.handle_voice(SimpleNamespace(message=SimpleNamespace(voice=None, audio=None)), MagicMock())
 
     # - error proposal when status_msg=None (81->83), trade valid without bot (129->132), exception without status_msg (220->exit)
     msg_no_status = SimpleNamespace(
@@ -374,8 +374,8 @@ async def test_voice_handler_all_branches() -> None:
         reply_text=AsyncMock(side_effect=RuntimeError("init fail")),
         message_thread_id=None,
     )
-    vh._transcribe = AsyncMock(return_value="buy gold")  # type: ignore[method-assign]
-    await vh.handle_voice(SimpleNamespace(message=msg_no_status), MagicMock())  # type: ignore[arg-type]
+    vh._transcribe = AsyncMock(return_value="buy gold")
+    await vh.handle_voice(SimpleNamespace(message=msg_no_status), MagicMock())
 
     msg_trade_no_status = SimpleNamespace(
         voice=voice_obj,
@@ -384,17 +384,17 @@ async def test_voice_handler_all_branches() -> None:
         message_thread_id=None,
     )
     vh_nobot = voice_handler.VoiceHandler(chat_agent=SimpleNamespace(handle=AsyncMock(return_value=("", None))))
-    vh_nobot._transcribe = AsyncMock(return_value="buy gold 0.05 lot sl 1900 tp 2100")  # type: ignore[method-assign]
+    vh_nobot._transcribe = AsyncMock(return_value="buy gold 0.05 lot sl 1900 tp 2100")
     with patch("monika.domain.risk.approval_hub.ApprovalHub.get_instance"):
-        await vh_nobot.handle_voice(SimpleNamespace(message=msg_trade_no_status), MagicMock())  # type: ignore[arg-type]
+        await vh_nobot.handle_voice(SimpleNamespace(message=msg_trade_no_status), MagicMock())
 
     # Non-trade without status_msg, without bot, empty reply, no pop_pending_charts, no pending
-    vh_nobot._transcribe = AsyncMock(return_value="just chatting")  # type: ignore[method-assign]
-    await vh_nobot.handle_voice(SimpleNamespace(message=msg_no_status), MagicMock())  # type: ignore[arg-type]
+    vh_nobot._transcribe = AsyncMock(return_value="just chatting")
+    await vh_nobot.handle_voice(SimpleNamespace(message=msg_no_status), MagicMock())
 
     # Exception when status_msg=None (220->exit)
-    vh_nobot._transcribe = AsyncMock(side_effect=RuntimeError("boom"))  # type: ignore[method-assign]
-    await vh_nobot.handle_voice(SimpleNamespace(message=msg_no_status), MagicMock())  # type: ignore[arg-type]
+    vh_nobot._transcribe = AsyncMock(side_effect=RuntimeError("boom"))
+    await vh_nobot.handle_voice(SimpleNamespace(message=msg_no_status), MagicMock())
 
     # Existing topic session (152->156), new _chat_agents entry creating ChatAgent, and bot without _chat_agents/chat_agent/_handle_chat
     msg_ok = SimpleNamespace(
@@ -416,19 +416,19 @@ async def test_voice_handler_all_branches() -> None:
             _chat_agents={},
         )
     )
-    vh_existing._transcribe = AsyncMock(return_value="chat message")  # type: ignore[method-assign]
+    vh_existing._transcribe = AsyncMock(return_value="chat message")
     mock_ca_cls = MagicMock(
         return_value=SimpleNamespace(
             handle=AsyncMock(return_value=("reply", SimpleNamespace(action_id="a", description="d")))
         )
     )
     with patch("monika.interfaces.telegram.chat_agent.ChatAgent", mock_ca_cls):
-        await vh_existing.handle_voice(upd_ok, MagicMock())  # type: ignore[arg-type]
+        await vh_existing.handle_voice(upd_ok, MagicMock())
 
     vh_bare = voice_handler.VoiceHandler(bot=SimpleNamespace())
-    vh_bare._transcribe = AsyncMock(return_value="bare chat")  # type: ignore[method-assign]
+    vh_bare._transcribe = AsyncMock(return_value="bare chat")
     msg_ok.message_thread_id = None
-    await vh_bare.handle_voice(upd, MagicMock())  # type: ignore[arg-type]
+    await vh_bare.handle_voice(upd, MagicMock())
 
 
 @pytest.mark.asyncio
@@ -490,8 +490,8 @@ async def test_chat_agent_streaming_and_fallbacks(monkeypatch: pytest.MonkeyPatc
 
     # 3. _on_delta pushing real chunk through TaskGroup
     async def _internal_with_delta(**_kwargs):
-        await agent._active_stream_delta_cb("")  # type: ignore[misc]
-        await agent._active_stream_delta_cb("streamed chunk")  # type: ignore[misc]
+        await agent._active_stream_delta_cb("")
+        await agent._active_stream_delta_cb("streamed chunk")
         return "streamed chunk", None
 
     monkeypatch.setattr(agent, "_resolve_tier_with_sticky", AsyncMock(return_value="deep_research"))
@@ -522,7 +522,7 @@ async def test_chat_agent_streaming_and_fallbacks(monkeypatch: pytest.MonkeyPatc
     import sys
 
     orig_tg_err = sys.modules.get("telegram.error")
-    sys.modules["telegram.error"] = None  # type: ignore[assignment]
+    sys.modules["telegram.error"] = None
     try:
         reloaded = importlib.reload(ca_mod)
         assert issubclass(reloaded.RetryAfter, Exception)
@@ -539,6 +539,12 @@ async def test_chat_agent_streaming_and_fallbacks(monkeypatch: pytest.MonkeyPatc
 @pytest.mark.asyncio
 async def test_bot_and_formatters_remaining_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "0")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USERS", "")
+
+    bot_empty = bot_mod.TelegramBot(settings={})
+    assert bot_empty.allowed_user_ids == set()
+
     monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "100")
     monkeypatch.setenv("TELEGRAM_ALLOWED_USERS", "100, -200, invalid_uid")
 
@@ -558,31 +564,31 @@ async def test_bot_and_formatters_remaining_branches(tmp_path: Path, monkeypatch
 
     # _reject_unauthorized, _reject_non_admin (with and without message)
     upd_no_user = SimpleNamespace(effective_user=None, message=None, effective_message=None)
-    await bot._reject_unauthorized(upd_no_user)  # type: ignore[arg-type]
-    await bot._reject_non_admin(upd_no_user)  # type: ignore[arg-type]
+    await bot._reject_unauthorized(upd_no_user)
+    await bot._reject_non_admin(upd_no_user)
     upd_with_msg = SimpleNamespace(
         effective_user=SimpleNamespace(id=555), message=SimpleNamespace(reply_text=AsyncMock()), effective_message=None
     )
-    await bot._reject_non_admin(upd_with_msg)  # type: ignore[arg-type]
+    await bot._reject_non_admin(upd_with_msg)
     upd_with_msg.message.reply_text.assert_awaited_once()
 
     # _handle_unknown_command: no text, unauthorized, matched_def, suggestions, no match
-    await bot._handle_unknown_command(SimpleNamespace(message=None), MagicMock())  # type: ignore[arg-type]
+    await bot._handle_unknown_command(SimpleNamespace(message=None), MagicMock())
     await bot._handle_unknown_command(
         SimpleNamespace(message=SimpleNamespace(text="/foo"), effective_user=SimpleNamespace(id=999)), MagicMock()
-    )  # type: ignore[arg-type]
+    )
     m_auth = SimpleNamespace(text="/positons", reply_text=AsyncMock())
     await bot._handle_unknown_command(
         SimpleNamespace(message=m_auth, effective_user=SimpleNamespace(id=100)), MagicMock()
-    )  # type: ignore[arg-type]
+    )
     m_sugg = SimpleNamespace(text="/ovrid", reply_text=AsyncMock())
     await bot._handle_unknown_command(
         SimpleNamespace(message=m_sugg, effective_user=SimpleNamespace(id=100)), MagicMock()
-    )  # type: ignore[arg-type]
+    )
     m_none = SimpleNamespace(text="/zzzzqqqq", reply_text=AsyncMock())
     await bot._handle_unknown_command(
         SimpleNamespace(message=m_none, effective_user=SimpleNamespace(id=100)), MagicMock()
-    )  # type: ignore[arg-type]
+    )
 
     # _monitor_pending_expiry: agent=None (edit ok & edit err), expire_pending_action present, legacy agent fallback, CancelledError, generic Exception
     with patch.object(bot_mod.asyncio, "sleep", new_callable=AsyncMock):
@@ -832,7 +838,7 @@ async def test_bot_lifecycle_and_report_text_builders_remaining() -> None:
         patch("monika.interfaces.telegram.controllers.media.MediaController.handle_document", new_callable=AsyncMock),
         patch("monika.interfaces.telegram.controllers.callback_dispatch.handle_callback_query", new_callable=AsyncMock),
     ):
-        await bot._on_telegram_error(None, SimpleNamespace(error=RuntimeError("e")))  # type: ignore[arg-type]
+        await bot._on_telegram_error(None, SimpleNamespace(error=RuntimeError("e")))
         await bot.start()
         await bot.stop()
         bot._message_debouncer = None
@@ -840,7 +846,7 @@ async def test_bot_lifecycle_and_report_text_builders_remaining() -> None:
         await bot.stop()
         await bot._flush_offline_queue()
         await bot.send_notification("hi")
-        assert bot._is_admin(SimpleNamespace(effective_user=SimpleNamespace(id=100))) is True  # type: ignore[arg-type]
+        assert bot._is_admin(SimpleNamespace(effective_user=SimpleNamespace(id=100))) is True
         await bot._handle_chat(MagicMock(), MagicMock())
         await bot._handle_photo(MagicMock(), MagicMock())
         await bot._handle_document(MagicMock(), MagicMock())

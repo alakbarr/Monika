@@ -106,7 +106,7 @@ async def test_agent_runtime_streams_cache_and_execute_query(monkeypatch: pytest
         assert meta_dict["_usage_out"]["total_tokens"] == 8
 
         meta_userdict = UserDict({"messages": [{"role": "user", "content": "hi"}]})
-        out2 = await agent_runtime.execute_query("s2", "hi", meta_userdict)  # type: ignore[arg-type]
+        out2 = await agent_runtime.execute_query("s2", "hi", meta_userdict)
         assert out2 == "unified_reply"
         assert mock_unified.await_count == 2
 
@@ -125,7 +125,7 @@ async def test_agent_runtime_streams_cache_and_execute_query(monkeypatch: pytest
     assert "[Action Proposed]: BUY EURUSD" in await agent_runtime.execute_query("s3", "q3", {})
 
     # 7. execute_query when api_server not in sys.modules + exception path
-    with patch.dict(sys.modules, {"monika.interfaces.gateway.api_server": None}):  # type: ignore[dict-item]
+    with patch.dict(sys.modules, {"monika.interfaces.gateway.api_server": None}):
         with patch.object(agent_runtime, "get_default_chat_agent", side_effect=RuntimeError("boom")):
             err_reply = await agent_runtime.execute_query("s4", "q4", {})
     assert "Error processing query (error_id=" in err_reply
@@ -159,7 +159,7 @@ def test_webhook_normalizer_all_branches() -> None:
 
     # non-str/bytes/dict fallback (int) -> raises missing ticker
     with pytest.raises(ValueError, match="Missing ticker/symbol"):
-        normalize_tradingview_payload(12345)  # type: ignore[arg-type]
+        normalize_tradingview_payload(12345)
 
     # key=value and key:value and # comment and plain comment_lines, sell direction, invalid numeric price/sl/tp
     raw_kv = """
@@ -209,14 +209,14 @@ async def test_webhook_ingress_all_branches(tmp_path: Path, monkeypatch: pytest.
     assert verifier.verify_signature(b"body", "deadbeef") is False
 
     verifier_bytes = webhook_ingress.WebhookSignatureVerifier(
-        primary_secret=b"p",  # type: ignore[arg-type]
+        primary_secret=b"p",
         secondary_secret=None,
     )
     assert verifier_bytes.secondary_secret is None
     assert verifier_bytes.verify_signature(b"body", "wrong") is False  # secondary_secret None branch (100->105)
     verifier_bytes2 = webhook_ingress.WebhookSignatureVerifier(
-        primary_secret=b"p",  # type: ignore[arg-type]
-        secondary_secret=b"s",  # type: ignore[arg-type]
+        primary_secret=b"p",
+        secondary_secret=b"s",
     )
     assert verifier_bytes2.secondary_secret == b"s"
 
@@ -659,11 +659,11 @@ async def test_api_server_webhook_body_read_error_and_stream_cancel(monkeypatch:
         await started.wait()
         # Drive one step of body_iterator? Wait: _generate_live_sse_stream awaits token_queue.get(),
         # so wrap it with a task or close after starting iteration via asyncio.create_task
-        iter_task = asyncio.create_task(resp.body_iterator.__anext__())  # type: ignore[attr-defined]
+        iter_task = asyncio.create_task(resp.body_iterator.__anext__())
         await asyncio.sleep(0.02)
         iter_task.cancel()
         try:
             await iter_task
         except asyncio.CancelledError, StopAsyncIteration:
             pass
-        await resp.body_iterator.aclose()  # type: ignore[attr-defined]
+        await resp.body_iterator.aclose()

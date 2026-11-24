@@ -411,7 +411,7 @@ async def test_controllers_outbound_all_branches(tmp_path: Path) -> None:
     delattr(bot, "_chat_flood_until")
     send_msg.side_effect = [
         RetryAfter(timedelta(seconds=0.02)),
-        RetryAfter("bad_val"),  # type: ignore[arg-type]
+        RetryAfter("bad_val"),
     ]
     with patch.object(outbound.asyncio, "sleep", new_callable=AsyncMock):
         await ctrl._deliver_queue_item(
@@ -573,7 +573,7 @@ async def test_controllers_outbound_all_branches(tmp_path: Path) -> None:
 
     # - RetryAfter non-float retry_after (126-129), non-int chat_id (133->137), existing _chat_flood_until (134->136)
     class _BadRA(RetryAfter):
-        retry_after = "not_a_num"  # type: ignore[assignment]
+        retry_after = "not_a_num"
 
     ra_bad = _BadRA(1)
     send_msg.side_effect = [ra_bad, RetryAfter(1)]
@@ -734,10 +734,10 @@ async def test_controllers_media_and_vision_all_branches() -> None:
     )
 
     # handle_chat: no text, unauthorized, closeall intercept, loop guard block, stale eviction, lease+debouncer, direct, CancelledError, Exception, status_cb
-    await media.MediaController.handle_chat(bot, SimpleNamespace(message=None), MagicMock())  # type: ignore[arg-type]
+    await media.MediaController.handle_chat(bot, SimpleNamespace(message=None), MagicMock())
     await media.MediaController.handle_chat(
         bot, SimpleNamespace(message=SimpleNamespace(text="hi"), auth=False, effective_user=None), MagicMock()
-    )  # type: ignore[arg-type]
+    )
     await media.MediaController.handle_chat(
         bot,
         SimpleNamespace(
@@ -747,7 +747,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
             effective_chat=None,
         ),
         MagicMock(),
-    )  # type: ignore[arg-type]
+    )
     bot._cmd_closeall.assert_awaited_once()
 
     bot._loop_guard = SimpleNamespace(check_and_record=lambda *_a: (False, "spam"))
@@ -758,7 +758,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
             message=m_lg, auth=True, effective_user=SimpleNamespace(id=1), effective_chat=SimpleNamespace(id=1)
         ),
         MagicMock(),
-    )  # type: ignore[arg-type]
+    )
     m_lg.reply_text.assert_awaited_once()
 
     # Stale eviction + topic_manager + _loop_guard allow + lease + debouncer + status_cb + CancelledError + Exception
@@ -805,7 +805,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
     upd_chat = SimpleNamespace(
         message=m_chat, auth=True, adm=False, effective_user=SimpleNamespace(id=1), effective_chat=SimpleNamespace(id=1)
     )
-    await media.MediaController.handle_chat(bot, upd_chat, MagicMock())  # type: ignore[arg-type]
+    await media.MediaController.handle_chat(bot, upd_chat, MagicMock())
     assert "stale" not in bot._chat_agents
     assert m_chat.reply_text.await_count == 2
     assert status_bubble.edit_text.await_count == 1
@@ -834,7 +834,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
     upd_sync = SimpleNamespace(
         message=m_sync, auth=True, adm=False, effective_user=SimpleNamespace(id=1), effective_chat=SimpleNamespace(id=1)
     )
-    await media.MediaController.handle_chat(bot, upd_sync, MagicMock())  # type: ignore[arg-type]
+    await media.MediaController.handle_chat(bot, upd_sync, MagicMock())
     # chat=None typing_callback & status_callback when update.message becomes None
     m_no_chat = SimpleNamespace(text="hi2", message_thread_id=10, chat=None, reply_text=AsyncMock())
 
@@ -852,7 +852,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
         effective_user=SimpleNamespace(id=1),
         effective_chat=SimpleNamespace(id=1),
     )
-    await media.MediaController.handle_chat(bot, upd_nc, MagicMock())  # type: ignore[arg-type]
+    await media.MediaController.handle_chat(bot, upd_nc, MagicMock())
     bot.topic_manager.get_session_for_topic = AsyncMock(return_value=None)
 
     # Non-debouncer direct slash + Exception + CancelledError
@@ -872,7 +872,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
             effective_chat=SimpleNamespace(id=1),
         ),
         MagicMock(),
-    )  # type: ignore[arg-type]
+    )
 
     fake_ag_dm.handle = AsyncMock(side_effect=asyncio.CancelledError())
     with pytest.raises(asyncio.CancelledError):
@@ -886,7 +886,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
                 effective_chat=SimpleNamespace(id=1),
             ),
             MagicMock(),
-        )  # type: ignore[arg-type]
+        )
 
     # send_pending_confirmation + resolve_action_agent (topic + chat_id + fallback loop + DB candidate)
     await media.MediaController.send_pending_confirmation(bot, SimpleNamespace(message=None), None, None)
@@ -926,8 +926,8 @@ async def test_controllers_media_and_vision_all_branches() -> None:
         assert await media.MediaController.resolve_action_agent(bot, 1, "aid_none", q_res) is None
 
     # MediaController.handle_photo & handle_document & media_vision edge branches
-    await media.MediaController.handle_photo(bot, SimpleNamespace(message=None), MagicMock())  # type: ignore[arg-type]
-    await media.MediaController.handle_document(bot, SimpleNamespace(message=None), MagicMock())  # type: ignore[arg-type]
+    await media.MediaController.handle_photo(bot, SimpleNamespace(message=None), MagicMock())
+    await media.MediaController.handle_document(bot, SimpleNamespace(message=None), MagicMock())
     fake_pdf = SimpleNamespace(
         pages=[SimpleNamespace(extract_text=lambda: "Page 1"), SimpleNamespace(extract_text=lambda: "   ")]
     )
@@ -935,13 +935,13 @@ async def test_controllers_media_and_vision_all_branches() -> None:
         txt, cnt = media_vision._extract_pdf_pages_sync(b"%PDF")
         assert "[Halaman 1]" in txt and cnt == 2
 
-    await media_vision.handle_photo_message(bot, SimpleNamespace(message=None), MagicMock(), media.MediaController)  # type: ignore[arg-type]
+    await media_vision.handle_photo_message(bot, SimpleNamespace(message=None), MagicMock(), media.MediaController)
     await media_vision.handle_photo_message(
         bot,
         SimpleNamespace(message=SimpleNamespace(photo=[1]), auth=False, effective_user=None),
         MagicMock(),
         media.MediaController,
-    )  # type: ignore[arg-type]
+    )
 
     photo_file = SimpleNamespace(download_to_memory=AsyncMock(side_effect=lambda b: b.write(b"img")))
 
@@ -970,10 +970,10 @@ async def test_controllers_media_and_vision_all_branches() -> None:
         effective_user=SimpleNamespace(id=1),
         effective_chat=SimpleNamespace(id=1),
     )
-    await media_vision.handle_photo_message(bot, upd_ph, MagicMock(), media.MediaController)  # type: ignore[arg-type]
-    await media_vision.handle_photo_message(bot, upd_ph, MagicMock(), media.MediaController)  # type: ignore[arg-type]
+    await media_vision.handle_photo_message(bot, upd_ph, MagicMock(), media.MediaController)
+    await media_vision.handle_photo_message(bot, upd_ph, MagicMock(), media.MediaController)
     with pytest.raises(asyncio.CancelledError):
-        await media_vision.handle_photo_message(bot, upd_ph, MagicMock(), media.MediaController)  # type: ignore[arg-type]
+        await media_vision.handle_photo_message(bot, upd_ph, MagicMock(), media.MediaController)
 
     # photo with existing topic_manager hit, no topic_manager/thread_id, sync send_action, chat=None
     bot.topic_manager.get_session_for_topic = AsyncMock(return_value="scope_new")
@@ -996,7 +996,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
             ),
             MagicMock(),
             media.MediaController,
-        )  # type: ignore[arg-type]
+        )
         m_ph_sync.message_thread_id = 10
         await media_vision.handle_photo_message(
             bot,
@@ -1009,7 +1009,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
             ),
             MagicMock(),
             media.MediaController,
-        )  # type: ignore[arg-type]
+        )
         m_ph_none = SimpleNamespace(
             photo=[SimpleNamespace(get_file=AsyncMock(return_value=photo_file))],
             caption="c",
@@ -1028,17 +1028,17 @@ async def test_controllers_media_and_vision_all_branches() -> None:
             ),
             MagicMock(),
             media.MediaController,
-        )  # type: ignore[arg-type]
+        )
     bot.topic_manager.get_session_for_topic = AsyncMock(return_value=None)
 
     # handle_document_message
-    await media_vision.handle_document_message(bot, SimpleNamespace(message=None), MagicMock(), media.MediaController)  # type: ignore[arg-type]
+    await media_vision.handle_document_message(bot, SimpleNamespace(message=None), MagicMock(), media.MediaController)
     await media_vision.handle_document_message(
         bot,
         SimpleNamespace(message=SimpleNamespace(document=MagicMock()), auth=False, effective_user=None),
         MagicMock(),
         media.MediaController,
-    )  # type: ignore[arg-type]
+    )
 
     m_non_pdf = SimpleNamespace(
         document=SimpleNamespace(file_name="a.txt", mime_type="text/plain"), caption="", reply_text=AsyncMock()
@@ -1050,7 +1050,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
         ),
         MagicMock(),
         media.MediaController,
-    )  # type: ignore[arg-type]
+    )
 
     doc_file = SimpleNamespace(download_to_memory=AsyncMock(side_effect=lambda b: b.write(b"pdf")))
     m_pdf = SimpleNamespace(
@@ -1076,7 +1076,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
             SimpleNamespace(pages=[SimpleNamespace(extract_text=lambda: "isi pdf")]),
         ],
     ):
-        await media_vision.handle_document_message(bot, upd_pdf, MagicMock(), media.MediaController)  # type: ignore[arg-type]
+        await media_vision.handle_document_message(bot, upd_pdf, MagicMock(), media.MediaController)
         bot._chat_agents = {
             "scope_new": SimpleNamespace(last_active=None, is_admin=False, handle=AsyncMock(return_value=("ok", None)))
         }
@@ -1084,7 +1084,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
         with patch.object(
             media.MediaController, "get_isolated_chat_agent", return_value=SimpleNamespace(handle=_ph_cb)
         ):
-            await media_vision.handle_document_message(bot, upd_pdf, MagicMock(), media.MediaController)  # type: ignore[arg-type]
+            await media_vision.handle_document_message(bot, upd_pdf, MagicMock(), media.MediaController)
         m_pdf_sync = SimpleNamespace(
             document=m_pdf.document,
             caption="",
@@ -1109,7 +1109,7 @@ async def test_controllers_media_and_vision_all_branches() -> None:
                 ),
                 MagicMock(),
                 media.MediaController,
-            )  # type: ignore[arg-type]
+            )
             await media_vision.handle_document_message(
                 bot,
                 SimpleNamespace(
@@ -1121,18 +1121,18 @@ async def test_controllers_media_and_vision_all_branches() -> None:
                 ),
                 MagicMock(),
                 media.MediaController,
-            )  # type: ignore[arg-type]
+            )
         m_pdf.caption = ""
         with patch.object(
             media.MediaController,
             "get_isolated_chat_agent",
             return_value=SimpleNamespace(handle=AsyncMock(side_effect=RuntimeError("pdf err"))),
         ):
-            await media_vision.handle_document_message(bot, upd_pdf, MagicMock(), media.MediaController)  # type: ignore[arg-type]
+            await media_vision.handle_document_message(bot, upd_pdf, MagicMock(), media.MediaController)
         with patch.object(
             media.MediaController,
             "get_isolated_chat_agent",
             return_value=SimpleNamespace(handle=AsyncMock(side_effect=asyncio.CancelledError())),
         ):
             with pytest.raises(asyncio.CancelledError):
-                await media_vision.handle_document_message(bot, upd_pdf, MagicMock(), media.MediaController)  # type: ignore[arg-type]
+                await media_vision.handle_document_message(bot, upd_pdf, MagicMock(), media.MediaController)
