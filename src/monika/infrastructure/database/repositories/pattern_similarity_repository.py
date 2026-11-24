@@ -113,9 +113,8 @@ class SqlAlchemyPatternSimilarityRepository(PatternSimilarityDataPort):
         rows = list((await session.execute(stmt.order_by(desc(DXYData.date)).limit(limit))).scalars().all())
         result: List[Tuple[datetime, float]] = []
         for r in reversed(rows):
-            if r.date is not None and r.close is not None:
-                dt = r.date if r.date.tzinfo is not None else r.date.replace(tzinfo=UTC)
-                result.append((dt, float(r.close)))
+            dt = r.date if r.date.tzinfo is not None else r.date.replace(tzinfo=UTC)
+            result.append((dt, float(r.close)))
         return result
 
     async def get_interest_rate_history(
@@ -141,9 +140,8 @@ class SqlAlchemyPatternSimilarityRepository(PatternSimilarityDataPort):
         rows = (await session.execute(stmt.order_by(desc(InterestRate.effective_date)).limit(limit))).scalars().all()
         result: List[Tuple[datetime, float]] = []
         for r in rows:
-            if r.effective_date is not None and r.rate_percent is not None:
-                dt = r.effective_date if r.effective_date.tzinfo is not None else r.effective_date.replace(tzinfo=UTC)
-                result.append((dt, float(r.rate_percent)))
+            dt = r.effective_date if r.effective_date.tzinfo is not None else r.effective_date.replace(tzinfo=UTC)
+            result.append((dt, float(r.rate_percent)))
         return result
 
     async def get_market_chronicles(

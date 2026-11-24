@@ -15,6 +15,7 @@ from typing import Any, AsyncContextManager, AsyncIterator, Mapping, Optional, S
 import numpy as np
 import pandas as pd
 from sqlalchemy import delete, func, select
+from sqlalchemy.engine import Row
 
 from monika.core.serialization import fast_json
 from monika.domain.market.market_data_bus import MarketDataBus
@@ -107,7 +108,7 @@ class SqlAlchemyTechnicalIndicatorRepository(TechnicalIndicatorStorePort):
             rows_p = res_p.fetchall()
             if isinstance(rows_p, list):
                 for r in rows_p:
-                    if isinstance(r, (tuple, list)) and len(r) >= 3 and isinstance(r[2], datetime):
+                    if isinstance(r, (tuple, list, Row)) and len(r) >= 3 and isinstance(r[2], datetime):
                         latest_price_map[(str(r[0]), str(r[1]))] = r[2]
         if not latest_price_map and hasattr(res_p, "scalar_one_or_none"):
             val_p = res_p.scalar_one_or_none()
@@ -118,7 +119,7 @@ class SqlAlchemyTechnicalIndicatorRepository(TechnicalIndicatorStorePort):
             rows_i = res_i.fetchall()
             if isinstance(rows_i, list):
                 for r in rows_i:
-                    if isinstance(r, (tuple, list)) and len(r) >= 3 and isinstance(r[2], datetime):
+                    if isinstance(r, (tuple, list, Row)) and len(r) >= 3 and isinstance(r[2], datetime):
                         latest_ind_map[(str(r[0]), str(r[1]))] = r[2]
         if not latest_ind_map and hasattr(res_i, "scalar_one_or_none"):
             val_i = res_i.scalar_one_or_none()

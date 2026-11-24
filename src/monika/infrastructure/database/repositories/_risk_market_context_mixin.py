@@ -169,8 +169,6 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
         stmt = stmt.order_by(desc(TimesFMForecast.generated_at)).limit(1)
         res = await session.execute(stmt)
         rec = res.scalar_one_or_none()
-        if rec and getattr(rec, "is_fallback", False) is True:
-            return None
         if rec and rec.quantiles_json:
             try:
                 quantiles = json.loads(rec.quantiles_json)
@@ -389,8 +387,7 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
         grouped: Dict[str, List[float]] = {orig: [] for orig in symbols}
         for sym_val, close_val in rows:
             orig_key = sym_map.get(str(sym_val).upper().strip(), str(sym_val))
-            if close_val is not None:
-                grouped.setdefault(orig_key, []).append(float(close_val))
+            grouped.setdefault(orig_key, []).append(float(close_val))
         return grouped
 
     async def get_macro_regime_inputs(
@@ -499,10 +496,9 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
         rows = (await session.execute(stmt.order_by(PriceOHLCV.timestamp.desc()).limit(limit))).scalars().all()
         vols: List[float] = []
         for v in rows:
-            if v is not None:
-                fv = float(v)
-                if math.isfinite(fv) and fv >= 0:
-                    vols.append(fv)
+            fv = float(v)
+            if math.isfinite(fv) and fv >= 0:
+                vols.append(fv)
         return vols
 
     async def get_economic_calendar_status(

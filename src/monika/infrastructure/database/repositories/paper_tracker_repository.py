@@ -128,11 +128,10 @@ class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort):
         if pos is not None:
             pos.status = "closed"
             eff_closed = closed_at.replace(tzinfo=UTC) if closed_at.tzinfo is None else closed_at
-            if pos.opened_at is not None:
-                opened = pos.opened_at.replace(tzinfo=UTC) if pos.opened_at.tzinfo is None else pos.opened_at
-                pos.opened_at = opened
-                if eff_closed < opened:
-                    eff_closed = opened
+            opened = pos.opened_at.replace(tzinfo=UTC) if pos.opened_at.tzinfo is None else pos.opened_at
+            pos.opened_at = opened
+            if eff_closed < opened:
+                eff_closed = opened
             pos.closed_at = eff_closed
             pos.pnl = pnl_usd
             pos.sl = stop_loss

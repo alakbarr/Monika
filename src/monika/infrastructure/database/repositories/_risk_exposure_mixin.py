@@ -160,15 +160,11 @@ class _RiskExposureComponent(_RiskRepositoryBase):
                     seen_order_ids.add(oid)
                 positions_list.append(_pos_dict(p, paper_flag=False))
 
-        ord_stmt = select(Order).where(Order.status.in_(_ACTIVE_ORDER_STATUSES))
-        if hasattr(Order, "is_paper"):
-            ord_stmt = ord_stmt.where(Order.is_paper == is_paper)
-        if exclude_order_id is not None and hasattr(Order, "id"):
+        ord_stmt = select(Order).where(Order.status.in_(_ACTIVE_ORDER_STATUSES)).where(Order.is_paper == is_paper)
+        if exclude_order_id is not None:
             ord_stmt = ord_stmt.where(Order.id != exclude_order_id)
         ord_res = await session.execute(ord_stmt)
         for o in ord_res.scalars().all():
-            if exclude_order_id is not None and o.id == exclude_order_id:
-                continue
             if o.id in seen_order_ids:
                 continue
             vol = getattr(o, "requested_volume", None)

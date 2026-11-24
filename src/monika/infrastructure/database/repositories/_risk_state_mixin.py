@@ -103,10 +103,11 @@ class _RiskStateComponent(_RiskRepositoryBase):
                 stmt = stmt.where(PaperTradeRecord.symbol == symbol.upper().strip())
         else:
             stmt = (
-                select(func.count(Order.id)).where(Order.created_at >= today_start).where(Order.created_at < today_end)
+                select(func.count(Order.id))
+                .where(Order.created_at >= today_start)
+                .where(Order.created_at < today_end)
+                .where(Order.is_paper.is_(False))
             )
-            if hasattr(Order, "is_paper"):
-                stmt = stmt.where(Order.is_paper.is_(False))
             if symbol:
                 stmt = stmt.where(Order.symbol == symbol.upper().strip())
 

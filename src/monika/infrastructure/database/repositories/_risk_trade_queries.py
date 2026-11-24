@@ -341,13 +341,8 @@ async def _query_paper_drawdown_snapshot(
             )
         ).all()
         sym_tf_map: Dict[Tuple[str, str], float] = {}
-        for row in price_rows:
-            try:
-                sym, tf, close_val = row
-            except TypeError, ValueError:
-                continue
-            if isinstance(sym, str) and isinstance(tf, str) and close_val is not None:
-                sym_tf_map[(sym, tf)] = float(close_val)
+        for sym, tf, close_val in price_rows:
+            sym_tf_map[(str(sym), str(tf))] = float(close_val)
         for sym in open_symbols:
             for tf_cand in ("M15", "H1", "H4", "D1"):
                 if (sym, tf_cand) in sym_tf_map:
@@ -364,13 +359,9 @@ async def _query_paper_drawdown_snapshot(
                 select(AssetAnalysis.id, AssetAnalysis.stop_loss).where(AssetAnalysis.id.in_(missing_aids))
             )
         ).all()
-        for row in sl_rows:
-            try:
-                aid, sl_val = row
-            except TypeError, ValueError:
-                continue
-            if isinstance(aid, int) and sl_val is not None:
-                analysis_sl_by_id[aid] = float(sl_val)
+        for aid, sl_val in sl_rows:
+            if sl_val is not None:
+                analysis_sl_by_id[int(aid)] = float(sl_val)
 
     open_serialized: List[Dict[str, Any]] = []
     for paper in open_papers:

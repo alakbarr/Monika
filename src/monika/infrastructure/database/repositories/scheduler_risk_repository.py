@@ -53,7 +53,7 @@ class SqlAlchemySchedulerRiskRepository(SchedulerRiskStorePort):
         return _scope()
 
     def is_tx_factory_initialized(self) -> bool:
-        return db_mod._session_factory is not None
+        return db_mod._async_session_factory is not None
 
     async def fetch_position_cache_snapshot(
         self,
