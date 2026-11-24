@@ -1,0 +1,380 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useDashboardStore } from '../store/dashboardStore';
+import { api, clearStoredToken, setStoredToken } from '../lib/api';
+
+// Mock heavy lazy-loaded panels only when testing App routing shells, keeping real App, ErrorBoundary, AuthModal, etc.
+vi.mock('../components/charts/CandlestickChart', () => ({
+  CandlestickChart: () => <div data-testid="mock-candlestick">Chart</div>,
+}));
+
+vi.mock('../components/panels/TerminalPanel', () => ({
+  TerminalPanel: () => <div data-testid="mock-terminal-panel">TerminalPanel</div>,
+}));
+
+vi.mock('../components/panels/AgentChatPanel', () => ({
+  AgentChatPanel: () => <div data-testid="mock-agent-chat">AgentChatPanel</div>,
+}));
+
+vi.mock('../components/panels/ObservabilityPanel', () => ({
+  ObservabilityPanel: () => <div data-testid="mock-observability">Observability</div>,
+}));
+
+vi.mock('../components/panels/ActivityFeed', () => ({
+  ActivityFeed: () => <div data-testid="mock-activity">Activity</div>,
+}));
+
+vi.mock('../components/panels/PositionsTable', () => ({
+  PositionsTable: () => <div data-testid="mock-positions">PositionsTable</div>,
+}));
+
+vi.mock('../components/panels/SignalsTriggersPanel', () => ({
+  SignalsTriggersPanel: () => <div data-testid="mock-signals">Signals</div>,
+}));
+
+vi.mock('../components/panels/MarketDataPanel', () => ({
+  MarketDataPanel: () => <div data-testid="mock-market">Market</div>,
+}));
+
+vi.mock('../components/panels/DebateOutcomesPanel', () => ({
+  DebateOutcomesPanel: () => <div data-testid="mock-debates">Debates</div>,
+}));
+
+vi.mock('../components/panels/AnalysisGrid', () => ({
+  AnalysisGrid: () => <div data-testid="mock-analysis">Analysis</div>,
+}));
+
+vi.mock('../components/panels/GraphVisualizerPanel', () => ({
+  GraphVisualizerPanel: () => <div data-testid="mock-graph">Graph</div>,
+}));
+
+vi.mock('../components/panels/MemoryBrowserPanel', () => ({
+  MemoryBrowserPanel: () => <div data-testid="mock-memory">Memory</div>,
+}));
+
+vi.mock('../components/panels/SkillManagerPanel', () => ({
+  SkillManagerPanel: () => <div data-testid="mock-skills">Skills</div>,
+}));
+
+vi.mock('../components/panels/MacroBriefPanel', () => ({
+  MacroBriefPanel: () => <div data-testid="mock-brief">Brief</div>,
+}));
+
+let throwRiskPanel = false;
+vi.mock('../components/panels/RiskPanel', () => ({
+  RiskPanel: () => {
+    if (throwRiskPanel) {
+      throw new Error('Simulated RiskPanel crash');
+    }
+    return <div data-testid="mock-risk">RiskPanel</div>;
+  },
+}));
+
+vi.mock('../components/panels/PerformancePanel', () => ({
+  PerformancePanel: () => <div data-testid="mock-performance">Performance</div>,
+}));
+
+vi.mock('../components/panels/EdgeMetricsPanel', () => ({
+  EdgeMetricsPanel: () => <div data-testid="mock-edge">Edge</div>,
+}));
+
+vi.mock('../components/panels/BacktestPanel', () => ({
+  BacktestPanel: () => <div data-testid="mock-backtest">Backtest</div>,
+}));
+
+vi.mock('../components/panels/BenchmarkPanel', () => ({
+  BenchmarkPanel: () => <div data-testid="mock-benchmark">Benchmark</div>,
+}));
+
+vi.mock('../components/panels/TokenAuditPanel', () => ({
+  TokenAuditPanel: () => <div data-testid="mock-tokens">Tokens</div>,
+}));
+
+vi.mock('../components/panels/ConfigEditorPanel', () => ({
+  ConfigEditorPanel: () => <div data-testid="mock-config">Config</div>,
+}));
+
+vi.mock('../components/panels/PluginManagerPanel', () => ({
+  PluginManagerPanel: () => <div data-testid="mock-plugins">Plugins</div>,
+}));
+
+vi.mock('../components/panels/SystemPanel', () => ({
+  SystemPanel: () => <div data-testid="mock-system">System</div>,
+}));
+
+vi.mock('../components/panels/SessionBrowserPanel', () => ({
+  SessionBrowserPanel: () => <div data-testid="mock-sessions">Sessions</div>,
+}));
+
+vi.mock('../components/panels/DecisionDossierModal', () => ({
+  DecisionDossierModal: ({
+    isOpen,
+    onClose,
+    analysisId,
+  }: {
+    isOpen: boolean;
+    onClose: () => void;
+    analysisId?: number;
+  }) =>
+    isOpen ? (
+      <div data-testid="mock-dossier">
+        Dossier {analysisId}
+        <button type="button" onClick={onClose}>
+          Close Dossier
+        </button>
+      </div>
+    ) : null,
+}));
+
+vi.mock('../components/layout/OverviewDeskView', () => ({
+  OverviewDeskView: ({
+    onToggleSmcChart,
+    onOpenDossier,
+    showSmcChart,
+  }: {
+    onToggleSmcChart: () => void;
+    onOpenDossier: (a: { id: number; symbol: string }) => void;
+    showSmcChart: boolean;
+  }) => (
+    <div data-testid="mock-overview">
+      <span>SMC:{String(showSmcChart)}</span>
+      <button type="button" onClick={onToggleSmcChart}>
+        Toggle SMC
+      </button>
+      <button type="button" onClick={() => onOpenDossier({ id: 55, symbol: 'EURUSD' })}>
+        Open Dossier
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('../hooks/useWebSocket', () => ({
+  useWebSocket: vi.fn(),
+}));
+
+vi.mock('../hooks/usePolling', () => ({
+  usePolling: vi.fn(),
+}));
+
+import App from '../App';
+
+describe('App & main.tsx', () => {
+  let fetchAllSpy: ReturnType<typeof vi.fn>;
+  let setActiveTabOrig: (t: string) => void;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    clearStoredToken();
+    sessionStorage.clear();
+    localStorage.clear();
+    throwRiskPanel = false;
+    fetchAllSpy = vi.fn().mockResolvedValue(undefined);
+    setActiveTabOrig = useDashboardStore.getState().setActiveTab;
+
+    useDashboardStore.setState({
+      activeTab: 'overview',
+      theme: 'light',
+      brief: null,
+      analyses: [{ id: 10, symbol: 'XAUUSD' } as never],
+      selectedSymbol: null,
+      positions: [],
+      overview: { agent_status: 'running', trading_paused: false } as never,
+      health: { status: 'ok', db_connected: true, mt5_connected: true } as never,
+      riskState: { trading_paused: false } as never,
+      paperStats: { total_trades: 0 } as never,
+      userRole: 'admin',
+      fetchAll: fetchAllSpy as unknown as () => Promise<void>,
+      setAgentSheetOpen: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useDashboardStore.setState({ setActiveTab: setActiveTabOrig });
+  });
+
+  it('handles keyboard shortcuts, auth-error & pending manual order resume, ErrorBoundary resetKey, and all tab views', async () => {
+    vi.spyOn(api, 'previewManualOrder').mockResolvedValue({
+      risk_gate_allowed: false,
+      risk_gate_reason: 'Test block',
+    } as never);
+    const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const { container } = render(<App />);
+    expect(screen.getByTestId('mock-overview')).toBeInTheDocument();
+
+    // OverviewDeskView & DecisionDossierModal callbacks
+    fireEvent.click(screen.getByText('Toggle SMC'));
+    expect(screen.getByText('SMC:true')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Open Dossier'));
+    expect(screen.getByTestId('mock-dossier')).toHaveTextContent('Dossier 55');
+    fireEvent.click(screen.getByText('Close Dossier'));
+    expect(screen.queryByTestId('mock-dossier')).not.toBeInTheDocument();
+
+    // Global keyboard shortcuts: Ctrl+K, ?, T, C, R, 1-5
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(screen.getByRole('dialog', { name: 'Command Palette' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Command Palette' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: '?' });
+    expect(screen.getByText(/KEYBOARD SHORTCUTS/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: '/', shiftKey: true });
+    expect(screen.queryByText(/KEYBOARD SHORTCUTS/i)).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 't' });
+    expect(useDashboardStore.getState().theme).toBe('dark');
+    fireEvent.keyDown(window, { key: 't' });
+    expect(useDashboardStore.getState().theme).toBe('light');
+
+    fireEvent.keyDown(window, { key: 'r' });
+    expect(fetchAllSpy).toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'c' });
+    await waitFor(() => expect(screen.getByTestId('mock-terminal-panel')).toBeInTheDocument());
+
+    fireEvent.keyDown(window, { key: '2' });
+    await waitFor(() => expect(screen.getByTestId('mock-debates')).toBeInTheDocument());
+
+    // Shortcuts inside INPUT are ignored
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: '1' });
+    expect(useDashboardStore.getState().activeTab).not.toBe('overview');
+    input.remove();
+
+    // Open mobile nav drawer & close it, open shortcuts/command palette via GlobalStatusBar
+    fireEvent.click(container.querySelector('#mobile-nav-toggle')!);
+    fireEvent.click(screen.getByRole('button', { name: /close navigation/i }));
+    fireEvent.click(screen.getByRole('button', { name: /command palette/i }));
+    expect(screen.getByRole('dialog', { name: 'Command Palette' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('dialog', { name: 'Command Palette' }));
+
+    // NEW ORDER without token opens AuthModal, canceling resets pendingOpenManualOrder
+    fireEvent.click(screen.getByRole('button', { name: /new order/i }));
+    expect(screen.getByRole('dialog', { name: /monika security/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(screen.queryByRole('dialog', { name: /monika security/i })).not.toBeInTheDocument();
+
+    // NEW ORDER without token -> authenticate -> automatically resumes ManualOrderDrawer
+    fireEvent.click(screen.getByRole('button', { name: /new order/i }));
+    fireEvent.change(screen.getByLabelText(/API Key \/ Access Token/i), {
+      target: { value: 'valid-key-123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Authenticate & Connect/i }));
+    expect(await screen.findByText(/Manual Order Ticket/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /close order drawer/i }));
+
+    // NEW ORDER with stored token opens ManualOrderDrawer directly
+    fireEvent.click(screen.getByRole('button', { name: /new order/i }));
+    expect(await screen.findByText(/Manual Order Ticket/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /close order drawer/i }));
+
+    // Auth modal via header role button + dashboard-auth-error event when token cleared
+    clearStoredToken();
+    act(() => {
+      window.dispatchEvent(new CustomEvent('dashboard-auth-error', { detail: { status: 401 } }));
+    });
+    expect(screen.getByRole('dialog', { name: /monika security/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /close authentication modal/i }));
+
+    setStoredToken('still-valid', 'memory');
+    act(() => {
+      window.dispatchEvent(new CustomEvent('monika:auth-error'));
+    });
+    expect(screen.queryByRole('dialog', { name: /monika security/i })).not.toBeInTheDocument();
+
+    // Header role button opens AuthModal directly
+    fireEvent.click(screen.getByRole('button', { name: /admin/i }));
+    expect(screen.getByRole('dialog', { name: /monika security/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /close authentication modal/i }));
+
+    // ErrorBoundary catches crash in RiskPanel and resets automatically when activeTab changes
+    throwRiskPanel = true;
+    act(() => {
+      useDashboardStore.setState({ activeTab: 'risk', analyses: [] });
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/PANEL RENDER FAULT/i);
+    throwRiskPanel = false;
+
+    const tabs: Array<[string, string]> = [
+      ['positions', 'mock-positions'],
+      ['signals', 'mock-signals'],
+      ['market', 'mock-market'],
+      ['debates', 'mock-debates'],
+      ['analysis', 'mock-analysis'],
+      ['graph', 'mock-graph'],
+      ['memory', 'mock-memory'],
+      ['skills', 'mock-skills'],
+      ['brief', 'mock-brief'],
+      ['risk', 'mock-risk'],
+      ['performance', 'mock-performance'],
+      ['edge', 'mock-edge'],
+      ['backtest', 'mock-backtest'],
+      ['benchmark', 'mock-benchmark'],
+      ['tokens', 'mock-tokens'],
+      ['config', 'mock-config'],
+      ['observability', 'mock-observability'],
+      ['plugins', 'mock-plugins'],
+      ['system', 'mock-system'],
+      ['sessions', 'mock-sessions'],
+      ['chat', 'mock-agent-chat'],
+    ];
+    for (const [tab, testId] of tabs) {
+      act(() => {
+        useDashboardStore.setState({ activeTab: tab });
+      });
+      await waitFor(() => expect(screen.getByTestId(testId)).toBeInTheDocument());
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /OPEN IN FLOATING DOCK SHEET/i }));
+    expect(useDashboardStore.getState().setAgentSheetOpen).toHaveBeenCalledWith(true);
+
+    // BootSequence / shortcuts close button
+    fireEvent.keyDown(window, { key: '?' });
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    consoleErrSpy.mockRestore();
+  }, 15_000);
+
+  it('mounts main.tsx cleanly with URL query theme and default light fallback', async () => {
+    const renderMock = vi.fn();
+    const createRootMock = vi.fn(() => ({ render: renderMock }));
+    vi.doMock('react-dom/client', () => ({ createRoot: createRootMock }));
+
+    document.body.innerHTML = '<div id="root"></div>';
+    window.history.replaceState({}, '', '/?theme=dark');
+    vi.resetModules();
+    await import('../main');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(localStorage.getItem('monika_theme')).toBe('dark');
+    expect(createRootMock).toHaveBeenCalledTimes(1);
+    expect(renderMock).toHaveBeenCalledTimes(1);
+
+    window.history.replaceState({}, '', '/');
+    localStorage.removeItem('monika_theme');
+    vi.resetModules();
+    await import('../main');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+
+    const origWin = globalThis.window;
+    vi.stubGlobal('window', undefined);
+    try {
+      vi.resetModules();
+      await import('../main');
+    } finally {
+      vi.stubGlobal('window', origWin);
+    }
+
+    vi.doUnmock('react-dom/client');
+  });
+});

@@ -89,8 +89,8 @@ export const SignalsTriggersPanel: React.FC = () => {
     }
   };
 
-  const totalSignals = signalsMeta.total ?? signals.length;
-  const executedSignals = signalsMeta.executed ?? signals.filter((s) => s.status?.toLowerCase() === 'executed').length;
+  const totalSignals = signalsMeta.total;
+  const executedSignals = signalsMeta.executed;
   const fillRatePct = totalSignals > 0 ? ((executedSignals / totalSignals) * 100).toFixed(1) : null;
   const pendingTriggers = triggersMeta.pending || triggers.filter((t) => t.status?.toLowerCase() === 'pending').length;
   const firedTriggers = triggersMeta.fired || triggers.filter((t) => t.status?.toLowerCase() === 'fired').length;

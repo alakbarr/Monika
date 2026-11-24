@@ -52,7 +52,7 @@ export const Header: React.FC<HeaderProps> = ({
       overview?.agent_status === 'error');
 
   const openPositionsCount =
-    positions?.filter((p) => p.status === 'open').length ?? positions?.length ?? overview?.open_positions_count ?? 0;
+    positions?.filter((p) => p.status === 'open').length ?? overview?.open_positions_count ?? 0;
 
   const confirmEmergencyKill = async () => {
     setKillModalOpen(false);

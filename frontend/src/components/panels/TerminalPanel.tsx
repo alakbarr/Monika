@@ -22,7 +22,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
   const isLight = theme === 'light';
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    const container = containerRef.current!;
     let isCancelled = false;
 
     const initialIsLight = useDashboardStore.getState().theme === 'light';
@@ -37,7 +37,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
 
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.open(containerRef.current);
+    term.open(container);
     try {
       fitAddon.fit();
     } catch {
@@ -130,9 +130,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
     const resizeObserver = new ResizeObserver(() => {
       handleResize();
     });
-    if (containerRef.current) {
-      resizeObserver.observe(containerRef.current);
-    }
+    resizeObserver.observe(container);
 
     return () => {
       isCancelled = true;

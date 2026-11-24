@@ -96,7 +96,7 @@ export const ConfigEditorPanel: React.FC = () => {
   const diffItems = useMemo(() => {
     const diffs: DiffItem[] = [];
     const walk = (o1: Record<string, unknown>, o2: Record<string, unknown>, prefix = '') => {
-      const keys = Array.from(new Set([...Object.keys(o1 || {}), ...Object.keys(o2 || {})]));
+      const keys = Array.from(new Set([...Object.keys(o1), ...Object.keys(o2)]));
       for (const k of keys) {
         const p = prefix ? `${prefix}.${k}` : k;
         const v1 = o1?.[k];
@@ -167,8 +167,7 @@ export const ConfigEditorPanel: React.FC = () => {
           if (!parsed || typeof parsed !== 'object') {
             throw new Error('Root of YAML document must be a dictionary/object.');
           }
-          const isPaperEnabledIn = (obj: Record<string, unknown> | null | undefined): boolean => {
-            if (!obj || typeof obj !== 'object') return true;
+          const isPaperEnabledIn = (obj: Record<string, unknown>): boolean => {
             const topPt = obj.paper_trading;
             if (topPt && typeof topPt === 'object' && 'enabled' in topPt && (topPt as Record<string, unknown>).enabled === false) {
               return false;

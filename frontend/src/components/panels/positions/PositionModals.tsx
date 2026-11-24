@@ -10,7 +10,7 @@ interface PositionModalsProps {
   editTp: string;
   setEditTp: (v: string) => void;
   isModifying: boolean;
-  onConfirmModify: () => void;
+  onConfirmModify: (pos: Position) => void;
   onCancelModify: () => void;
   closingPos: Position | null;
   closePercentage: number;
@@ -18,7 +18,7 @@ interface PositionModalsProps {
   closeVolume: string;
   setCloseVolume: (v: string) => void;
   isClosing: boolean;
-  onConfirmClose: () => void;
+  onConfirmClose: (pos: Position) => void;
   onCancelClose: () => void;
   openPositions: Position[];
   batchCloseConfirmOpen: boolean;
@@ -51,12 +51,12 @@ export const PositionModals: React.FC<PositionModalsProps> = ({
   onCancelBatchClose,
 }) => (
   <>
-    <ConfirmModal
-      isOpen={Boolean(editingPos)}
-      title="MODIFY POSITION SL / TP"
-      actionSummary={`MODIFY: ${editingPos?.symbol} (#${editingPos?.mt5_ticket || editingPos?.id})`}
-      details={
-        editingPos && (
+    {editingPos && (
+      <ConfirmModal
+        isOpen={true}
+        title="MODIFY POSITION SL / TP"
+        actionSummary={`MODIFY: ${editingPos.symbol} (#${editingPos.mt5_ticket || editingPos.id})`}
+        details={
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>
             <div><strong>Symbol:</strong> {editingPos.symbol} ({editingPos.direction.toUpperCase()})</div>
             <div><strong>Entry:</strong> {fmt.price(editingPos.entry_price, editingPos.symbol)}</div>
@@ -83,21 +83,21 @@ export const PositionModals: React.FC<PositionModalsProps> = ({
               />
             </div>
           </div>
-        )
-      }
-      confirmLabel={isModifying ? 'UPDATING…' : 'UPDATE SL/TP'}
-      cancelLabel="CANCEL"
-      danger={false}
-      onConfirm={onConfirmModify}
-      onCancel={onCancelModify}
-    />
+        }
+        confirmLabel={isModifying ? 'UPDATING…' : 'UPDATE SL/TP'}
+        cancelLabel="CANCEL"
+        danger={false}
+        onConfirm={() => onConfirmModify(editingPos)}
+        onCancel={onCancelModify}
+      />
+    )}
 
-    <ConfirmModal
-      isOpen={Boolean(closingPos)}
-      title={closePercentage < 100 ? `PARTIAL CLOSE (${closePercentage}%)` : 'CLOSE POSITION ORDER'}
-      actionSummary={`CLOSE: ${closingPos?.symbol} (${closingPos?.direction?.toUpperCase()})`}
-      details={
-        closingPos && (
+    {closingPos && (
+      <ConfirmModal
+        isOpen={true}
+        title={closePercentage < 100 ? `PARTIAL CLOSE (${closePercentage}%)` : 'CLOSE POSITION ORDER'}
+        actionSummary={`CLOSE: ${closingPos.symbol} (${closingPos.direction.toUpperCase()})`}
+        details={
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
             <div><strong>Ticket:</strong> #{closingPos.mt5_ticket || closingPos.id}</div>
             <div><strong>Total Open Volume:</strong> {fmt.lots(closingPos.volume)} lots</div>
@@ -147,14 +147,14 @@ export const PositionModals: React.FC<PositionModalsProps> = ({
                 : 'This will submit a market close order to MT5 and liquidate this ticket immediately.'}
             </p>
           </div>
-        )
-      }
-      confirmLabel={isClosing ? 'CLOSING…' : closePercentage < 100 ? `CLOSE ${closePercentage}%` : 'CONFIRM CLOSE'}
-      cancelLabel="KEEP OPEN"
-      danger={true}
-      onConfirm={onConfirmClose}
-      onCancel={onCancelClose}
-    />
+        }
+        confirmLabel={isClosing ? 'CLOSING…' : closePercentage < 100 ? `CLOSE ${closePercentage}%` : 'CONFIRM CLOSE'}
+        cancelLabel="KEEP OPEN"
+        danger={true}
+        onConfirm={() => onConfirmClose(closingPos)}
+        onCancel={onCancelClose}
+      />
+    )}
 
     <ConfirmModal
       isOpen={batchCloseConfirmOpen}

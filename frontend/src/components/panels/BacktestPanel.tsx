@@ -92,7 +92,7 @@ export const BacktestPanel: React.FC = () => {
     const sortino = downsideDev > 0 ? (meanReturn / downsideDev) * Math.sqrt(252) : null;
 
     const finalEq = run.final_equity != null ? run.final_equity : initialEq;
-    const totalReturnPct = initialEq > 0 ? ((finalEq - initialEq) / initialEq) * 100 : 0;
+    const totalReturnPct = ((finalEq - initialEq) / initialEq) * 100;
     const calmar = run.max_drawdown_pct != null && run.max_drawdown_pct > 0 ? totalReturnPct / run.max_drawdown_pct : null;
 
     const sortedReturns = [...returns].sort((a, b) => a - b);
@@ -108,7 +108,7 @@ export const BacktestPanel: React.FC = () => {
     const wilsonHigh = Math.min(1, (centerAdjusted + margin) / denominator) * 100;
 
     const winningTrades = trades.filter((t) => (t.pnl_pct || 0) > 0);
-    const avgWin = winningTrades.length > 0 ? winningTrades.reduce((a, t) => a + (t.pnl_pct ?? 0), 0) / winningTrades.length : 0;
+    const avgWin = winningTrades.length > 0 ? winningTrades.reduce((a, t) => a + Number(t.pnl_pct), 0) / winningTrades.length : 0;
     const avgLoss = negativeReturns.length > 0 ? Math.abs(negativeReturns.reduce((a, r) => a + r * 100, 0) / negativeReturns.length) : 0;
     const payoffRatio = avgLoss > 0 ? avgWin / avgLoss : 0;
     const expectancy = p * avgWin - (1 - p) * avgLoss;

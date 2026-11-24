@@ -17,7 +17,7 @@ import { PositionModals } from './positions/PositionModals';
 interface ColumnDef {
   key: SortField;
   label: string;
-  align?: 'left' | 'right' | 'center';
+  align: 'left' | 'right' | 'center';
 }
 
 const COLUMNS: ColumnDef[] = [
@@ -77,11 +77,10 @@ export const PositionsTable: React.FC = () => {
     setEditTp(pos.tp !== null && pos.tp !== undefined ? String(pos.tp) : '');
   };
 
-  const handleConfirmModify = async () => {
-    if (!editingPos) return;
-    const ticket = editingPos.mt5_ticket;
+  const handleConfirmModify = async (targetPos: Position) => {
+    const ticket = targetPos.mt5_ticket;
     if (!ticket) {
-      setActionMsg(`Position #${editingPos.id} has no MT5 ticket.`);
+      setActionMsg(`Position #${targetPos.id} has no MT5 ticket.`);
       setEditingPos(null);
       return;
     }
@@ -95,7 +94,7 @@ export const PositionsTable: React.FC = () => {
         sl: slVal !== undefined && !isNaN(slVal) ? slVal : undefined,
         tp: tpVal !== undefined && !isNaN(tpVal) ? tpVal : undefined,
       });
-      setActionMsg(`Modified SL/TP for ${editingPos.symbol} (#${ticket}) successfully.`);
+      setActionMsg(`Modified SL/TP for ${targetPos.symbol} (#${ticket}) successfully.`);
       await fetchAll();
     } catch (err: unknown) {
       setActionMsg(`Failed to modify position: ${err instanceof Error ? err.message : String(err)}`);
@@ -142,19 +141,18 @@ export const PositionsTable: React.FC = () => {
     setCloseVolume(String(pos.volume));
   };
 
-  const handleConfirmClose = async () => {
-    if (!closingPos) return;
+  const handleConfirmClose = async (targetPos: Position) => {
     setIsClosing(true);
     setActionMsg(null);
     try {
       sounds.playClick('toggle');
       const volNum = closeVolume ? Number(closeVolume) : undefined;
       const isCustomPartialVol =
-        typeof volNum === 'number' && Number.isFinite(volNum) && volNum > 0 && volNum < closingPos.volume;
+        typeof volNum === 'number' && Number.isFinite(volNum) && volNum > 0 && volNum < targetPos.volume;
       const usePercentage = closePercentage < 100 && !isCustomPartialVol;
       await api.closePosition({
-        ticket: closingPos.mt5_ticket ?? undefined,
-        position_id: closingPos.id,
+        ticket: targetPos.mt5_ticket ?? undefined,
+        position_id: targetPos.id,
         percentage: usePercentage ? closePercentage : undefined,
         volume: isCustomPartialVol ? volNum : undefined,
         reason:
@@ -165,7 +163,7 @@ export const PositionsTable: React.FC = () => {
               : 'Manual close from Dashboard',
       });
       setActionMsg(
-        `Closed ${closePercentage}% of position ${closingPos.symbol} (#${closingPos.mt5_ticket || closingPos.id}) successfully.`
+        `Closed ${closePercentage}% of position ${targetPos.symbol} (#${targetPos.mt5_ticket || targetPos.id}) successfully.`
       );
       await fetchAll();
     } catch (err: unknown) {
@@ -209,7 +207,6 @@ export const PositionsTable: React.FC = () => {
   const totalPnlUsd = displayed.reduce((acc, p) => acc + (p.pnl ?? 0), 0);
 
   const handleTableKeyDown = (e: React.KeyboardEvent) => {
-    if (sorted.length === 0) return;
     const currentIndex = sorted.findIndex((p) => p.id === selectedId);
     if (e.key === 'j' || e.key === 'ArrowDown') {
       e.preventDefault();
@@ -335,7 +332,7 @@ export const PositionsTable: React.FC = () => {
                       scope="col"
                       onClick={() => handleSort(col.key)}
                       aria-sort={isSorted ? (sortAsc ? 'ascending' : 'descending') : 'none'}
-                      style={{ textAlign: col.align || 'left', color: isSorted ? 'var(--color-ink)' : 'var(--color-ink-muted)', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none', ...(col.key === 'pnl' ? { paddingRight: '12px' } : {}) }}
+                      style={{ textAlign: col.align, color: isSorted ? 'var(--color-ink)' : 'var(--color-ink-muted)', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none', ...(col.key === 'pnl' ? { paddingRight: '12px' } : {}) }}
                       title={`Sort by ${col.label}`}
                     >
                       <span>{col.label}</span>
