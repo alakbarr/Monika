@@ -33,6 +33,8 @@ def match_escape_normalized(content: str, target: str) -> Optional[Tuple[int, in
 
 def match_trimmed_boundary(content: str, target: str) -> Optional[Tuple[int, int]]:
     t_strip = target.strip()
+    if not t_strip:
+        return None
     idx = content.find(t_strip)
     if idx != -1:
         return idx, idx + len(t_strip)
@@ -557,7 +559,7 @@ class V4APatchParser:
                         path=target_info,
                     )
                 )
-            elif "MOVE FILE" in action_type:
+            else:
                 parts = [p.strip() for p in target_info.split("->")]
                 if len(parts) == 2:
                     operations.append(

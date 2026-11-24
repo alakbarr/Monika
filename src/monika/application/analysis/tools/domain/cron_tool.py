@@ -214,17 +214,15 @@ async def handle_manage_cron(
     return {"success": False, "error": f"Unknown action '{act}'. Use 'add', 'list', 'remove', or 'clear'."}
 
 
-try:
-    from monika.application.analysis.tools.registry import ToolHandler, register_tool
+from monika.application.analysis.tools.registry import ToolHandler, register_tool
 
-    @register_tool("manage_cron", aliases=["schedule_cron_job"], category="SYSTEM", parallel_safe=False)
-    class ManageCronHandler(ToolHandler):
-        name = "manage_cron"
-        category = "SYSTEM"
-        parallel_safe = False
 
-        async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
-            input_obj = CronActionInput(**args) if isinstance(args, dict) else args
-            return await handle_manage_cron(input_obj, context=executor)
-except Exception:
-    logging.getLogger("monika.suppressed").debug("suppressed")
+@register_tool("manage_cron", aliases=["schedule_cron_job"], category="SYSTEM", parallel_safe=False)
+class ManageCronHandler(ToolHandler):
+    name = "manage_cron"
+    category = "SYSTEM"
+    parallel_safe = False
+
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
+        input_obj = CronActionInput(**args) if isinstance(args, dict) else args
+        return await handle_manage_cron(input_obj, context=executor)

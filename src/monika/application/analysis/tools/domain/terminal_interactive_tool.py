@@ -167,25 +167,23 @@ async def handle_terminal_interactive_read(
 
     # If subprocess has stdout available, drain chunk to buffer
     if session.process and session.process.stdout and not session.is_closed:
-        try:
-            while True:
-                try:
-                    chunk = await asyncio.wait_for(session.process.stdout.read(4096), timeout=0.05)
-                    if chunk:
-                        text = chunk.decode("utf-8", errors="replace")
-                        responses = session.append_output(text)
-                        for resp in responses:
-                            if session.process and session.process.stdin:
-                                session.process.stdin.write(resp)
-                                await session.process.stdin.drain()
-                    else:
-                        break
-                except asyncio.TimeoutError:
+        while True:
+            try:
+                chunk = await asyncio.wait_for(session.process.stdout.read(4096), timeout=0.05)
+                if chunk:
+                    text = chunk.decode("utf-8", errors="replace")
+                    responses = session.append_output(text)
+                    for resp in responses:
+                        if session.process and session.process.stdin:
+                            session.process.stdin.write(resp)
+                            await session.process.stdin.drain()
+                else:
                     break
-                except Exception:
-                    break
-        except Exception as read_err:
-            logger.debug(f"[TerminalInteractive] Drain error: {read_err}")
+            except asyncio.TimeoutError:
+                break
+            except Exception as read_err:
+                logger.debug(f"[TerminalInteractive] Drain error: {read_err}")
+                break
 
     raw_output = session.drain_output() if params.drain else session.get_history()
     if params.strip_ansi_codes:
@@ -239,7 +237,7 @@ async def handle_terminal_interactive_signal(
     elif params.signal == "EOF":
         # Send Ctrl+D byte
         await session.write_input("\x04")
-    elif params.signal in ("SIGTERM", "SIGKILL"):
+    else:
         if session.process:
             try:
                 session.process.kill()

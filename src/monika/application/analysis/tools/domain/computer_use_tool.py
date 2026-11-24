@@ -527,7 +527,7 @@ async def handle_computer_use(
             elif action == "double_click":
                 await asyncio.to_thread(pyautogui.doubleClick, phys_x, phys_y, button="left")
                 return f"Double clicked at [{phys_x}, {phys_y}]."
-            elif action == "right_click":
+            else:
                 await asyncio.to_thread(pyautogui.click, phys_x, phys_y, button="right")
                 return f"Right clicked at [{phys_x}, {phys_y}]."
 

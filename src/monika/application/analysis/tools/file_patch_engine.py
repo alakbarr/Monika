@@ -396,21 +396,21 @@ class FuzzyMatcher:
         if match:
             return _remap(match), "line_trimmed"
 
-        match = cls._match_whitespace_normalized(content_lf, target_lf)
-        if match:
-            return _remap(match), "whitespace_normalized"
-
         match = cls._match_indentation_flexible(content_lines, target_lines)
         if match:
             return _remap(match), "indentation_flexible"
 
-        match = cls._match_escape_normalized(content_lf, target_lf)
-        if match:
-            return _remap(match), "escape_normalized"
-
         match = cls._match_trimmed_boundary(content_lf, target_lf)
         if match:
             return _remap(match), "trimmed_boundary"
+
+        match = cls._match_whitespace_normalized(content_lf, target_lf)
+        if match:
+            return _remap(match), "whitespace_normalized"
+
+        match = cls._match_escape_normalized(content_lf, target_lf)
+        if match:
+            return _remap(match), "escape_normalized"
 
         match = cls._match_unicode_normalized(content_lf, target_lf)
         if match:

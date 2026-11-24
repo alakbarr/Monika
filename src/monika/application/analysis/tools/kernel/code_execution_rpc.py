@@ -209,13 +209,8 @@ class CodeExecutionRpcServer:
             from monika.core.security.tool_classification import (
                 PTC_ALLOWED_CAPABILITIES,
                 ToolCapability,
-                is_broker_write_tool,
             )
 
-            if is_broker_write_tool(str(tool_name)):
-                return json.dumps(
-                    {"error": f"PTC_CAPABILITY_DENIED: Broker-write tool '{tool_name}' is forbidden in execute_code."}
-                )
             entry = unified_tool_registry.get_tool(str(tool_name))
             if entry is not None:
                 cap = getattr(entry, "capability", ToolCapability.READ)

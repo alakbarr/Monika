@@ -435,16 +435,6 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
         if any(canonical.startswith(p) for p in MUTATING_PREFIXES):
             return False
 
-        MUTATING_CORE_TOOLS = {
-            "submit_order",
-            "propose_action",
-            "execute_order",
-            "modify_position",
-            "close_position",
-        }
-        if canonical in MUTATING_CORE_TOOLS:
-            return False
-
         # Known tools that require database queries (must serialize under session_lock on shared AsyncSession)
         DATABASE_TOOLS = frozenset(
             {

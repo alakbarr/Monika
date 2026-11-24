@@ -160,19 +160,17 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
 
         decision = str(tool_input.get("decision", "")).lower() if isinstance(tool_input, dict) else ""
         if decision in ("buy", "sell"):
-            has_adopted_bracket = False
-            if isinstance(tool_input, dict):
-                bracket_val = str(
-                    tool_input.get("adopted_bracket")
-                    or tool_input.get("bracket_adopted")
-                    or (
-                        tool_input.get("entry_condition", {}).get("adopted_bracket")
-                        if isinstance(tool_input.get("entry_condition"), dict)
-                        else ""
-                    )
-                    or ""
-                ).upper()
-                has_adopted_bracket = bracket_val in ("LONG_OPTION_A", "SHORT_OPTION_B", "OPTION_A", "OPTION_B")
+            bracket_val = str(
+                tool_input.get("adopted_bracket")
+                or tool_input.get("bracket_adopted")
+                or (
+                    tool_input.get("entry_condition", {}).get("adopted_bracket")
+                    if isinstance(tool_input.get("entry_condition"), dict)
+                    else ""
+                )
+                or ""
+            ).upper()
+            has_adopted_bracket = bracket_val in ("LONG_OPTION_A", "SHORT_OPTION_B", "OPTION_A", "OPTION_B")
 
             if "calculate_position_size" not in executor.effective_called_tools and not has_adopted_bracket:
                 return {
@@ -349,7 +347,8 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
     force_session_lock = False
 
     _cur_task = asyncio.current_task()
-    for db_attempt in range(max_db_attempts):
+    db_attempt = 0
+    while True:
         try:
             if is_standalone_non_db and not force_session_lock:
                 result = await handler(tool_input)
@@ -398,6 +397,7 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
 
                 await asyncio.sleep(0.05)
                 force_session_lock = True
+                db_attempt += 1
                 continue
 
             if executor.session is not None:

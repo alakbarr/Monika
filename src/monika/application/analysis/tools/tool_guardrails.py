@@ -372,23 +372,22 @@ class ReadBeforeActGuard:
             if has_prefetched:
                 return GuardrailVerdict(allowed=True, guard_name="ReadBeforeActGuard", reason="OK")
 
-            if len(self._read_tools_called) == 0:
-                hint_tools = (
-                    "get_fedwatch_probabilities, get_treasury_yields, get_dxy"
-                    if is_fundamental_stage
-                    else "get_price_history, get_open_positions, get_atr"
-                )
-                return GuardrailVerdict(
-                    allowed=False,
-                    guard_name="ReadBeforeActGuard",
-                    reason=(
-                        f"Action '{tool_name}' invoked without any prior market/data reads. "
-                        f"You MUST query real-time data (e.g. {hint_tools}) "
-                        f"before submitting analysis or proposing trades."
-                    ),
-                    action="nudge",
-                    suggested_fix="Call a market data tool first before taking action.",
-                )
+            hint_tools = (
+                "get_fedwatch_probabilities, get_treasury_yields, get_dxy"
+                if is_fundamental_stage
+                else "get_price_history, get_open_positions, get_atr"
+            )
+            return GuardrailVerdict(
+                allowed=False,
+                guard_name="ReadBeforeActGuard",
+                reason=(
+                    f"Action '{tool_name}' invoked without any prior market/data reads. "
+                    f"You MUST query real-time data (e.g. {hint_tools}) "
+                    f"before submitting analysis or proposing trades."
+                ),
+                action="nudge",
+                suggested_fix="Call a market data tool first before taking action.",
+            )
 
         return GuardrailVerdict(allowed=True, guard_name="ReadBeforeActGuard", reason="OK")
 

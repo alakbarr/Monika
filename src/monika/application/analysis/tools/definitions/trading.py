@@ -20,7 +20,7 @@ _fundamental_brief_schema = get_tool_schema(SubmitFundamentalBriefSchema)
 
 _asset_analysis_schema = get_tool_schema(SubmitAssetAnalysisSchema)
 
-for _prop_key, _prop_desc in (
+_ASSET_ANALYSIS_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
     (
         "adopted_bracket",
         (
@@ -57,9 +57,18 @@ for _prop_key, _prop_desc in (
             "core 14 structural/macro points + up to 6 bonus/synergy points, including +2 for Uncrowded Institutional Synergy where Technical == Macro != Sentiment)."
         ),
     ),
-):
-    if _prop_key in _asset_analysis_schema.get("properties", {}):
-        _asset_analysis_schema["properties"][_prop_key]["description"] = _prop_desc
+)
+
+
+def _apply_asset_analysis_descriptions(schema: dict) -> None:
+    """Apply detailed bracket/rubric descriptions to matching properties of SubmitAssetAnalysisSchema."""
+    props = schema.get("properties", {})
+    for prop_key, prop_desc in _ASSET_ANALYSIS_DESCRIPTIONS:
+        if prop_key in props:
+            props[prop_key]["description"] = prop_desc
+
+
+_apply_asset_analysis_descriptions(_asset_analysis_schema)
 
 
 SUBMIT_FUNDAMENTAL_BRIEF = _tool(
