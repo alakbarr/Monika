@@ -23,8 +23,8 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
     BREACH_THRESHOLD = 2
     cached_start_balance_date: Optional[str] = None
     cached_start_balance_val: Optional[float] = None
-    last_saved_balance: Optional[float] = None
-    last_saved_equity: Optional[float] = None
+    last_saved_balance: float = 0.0
+    last_saved_equity: float = 0.0
     last_saved_date: Optional[str] = None
     last_saved_mono: float = 0.0
 
@@ -114,8 +114,6 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                             now_mono = time.monotonic()
                             needs_save = False
                             if last_saved_date != today_str:
-                                needs_save = True
-                            elif last_saved_balance is None or last_saved_equity is None:
                                 needs_save = True
                             elif abs(balance - last_saved_balance) > 0.01:
                                 needs_save = True

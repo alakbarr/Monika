@@ -261,6 +261,7 @@ class ActionStateComponent(_ChatAgentBase):
             "desktop_gui_action",
             "mcp_write",
             "file_write",
+            "exit_plan_mode",
             "partial_close_and_breakeven",
         ):
             logger.warning(f"Unknown proposed action type: {action_type}")
@@ -283,6 +284,9 @@ class ActionStateComponent(_ChatAgentBase):
             return None
         elif action_type == "file_write" and not getattr(self, "is_admin", False):
             logger.warning("[ChatAgent] File write proposal rejected: admin access is required.")
+            return None
+        elif action_type == "exit_plan_mode" and not getattr(self, "is_admin", False):
+            logger.warning("[ChatAgent] exit_plan_mode proposal rejected: admin access is required.")
             return None
         elif action_type == "close_all_positions":
             flt = params.get("filter", "all")

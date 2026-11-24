@@ -398,18 +398,20 @@ class StreamingComponent(_ChatAgentBase):
 
             if preference == "deep_research" or needs_tools:
                 emitted_any = False
+                prev_cb = getattr(self, "_active_stream_delta_cb", None)
+                if token_callback:
 
-                async def _tracked_token_cb(chunk: str) -> None:
-                    nonlocal emitted_any
-                    if chunk:
-                        emitted_any = True
-                    if token_callback:
+                    async def _tracked_token_cb(chunk: str) -> None:
+                        nonlocal emitted_any
+                        if chunk:
+                            emitted_any = True
                         res = token_callback(chunk)
                         if asyncio.iscoroutine(res):
                             await res
 
-                prev_cb = getattr(self, "_active_stream_delta_cb", None)
-                self._active_stream_delta_cb = _tracked_token_cb if token_callback else prev_cb
+                    self._active_stream_delta_cb = _tracked_token_cb
+                else:
+                    self._active_stream_delta_cb = prev_cb
                 try:
                     reply, pending = await self._handle_internal(
                         user_message=clean_message,

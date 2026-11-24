@@ -89,9 +89,6 @@ class StateRewindManager:
         else:
             target_idx = min(user_ordinal, len(user_turn_indices) - 1)
 
-        if target_idx >= len(user_turn_indices):
-            raise RewindTargetUnavailableError("Target user turn is beyond the history boundary.")
-
         msg_split_idx = user_turn_indices[target_idx]
         target_message = messages[msg_split_idx]
         target_turn_ordinal = target_message.get("turn_ordinal", 0)
