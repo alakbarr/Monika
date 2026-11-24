@@ -439,6 +439,8 @@ def toggle_plugin_state(
 
         plugins_sec = cfg.setdefault("plugins", {})
         cat_norm = category.lower().strip().replace(" ", "_").replace("-", "_")
+        ap_was_unset = not plugins_sec.get("analysis_pipeline", {}).get("active")
+        br_was_unset = not plugins_sec.get("broker", {}).get("active")
 
         # Route to appropriate section in settings.yaml
         if cat_norm in ("analysis_pipeline", "analysis_pipelines"):
@@ -483,15 +485,13 @@ def toggle_plugin_state(
 
             update_delta: Dict[str, Any] = {}
             if cat_norm in ("analysis_pipeline", "analysis_pipelines"):
-                ap_sec: Dict[str, Any] = plugins_sec.get("analysis_pipeline", {})
                 delta: Dict[str, Any] = {"available": {plugin_id: {"enabled": enabled}}}
-                if enabled and not ap_sec.get("active"):
+                if enabled and ap_was_unset:
                     delta["active"] = plugin_id
                 update_delta = {"analysis_pipeline": delta}
             elif cat_norm in ("broker", "brokers"):
-                br_sec: Dict[str, Any] = plugins_sec.get("broker", {})
                 delta: Dict[str, Any] = {"available": {plugin_id: {"enabled": enabled}}}
-                if enabled and not br_sec.get("active"):
+                if enabled and br_was_unset:
                     delta["active"] = plugin_id
                 update_delta = {"broker": delta}
 

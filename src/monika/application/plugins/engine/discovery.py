@@ -253,6 +253,7 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
                             q_verdict = SupplyChainQuarantine().evaluate_package(
                                 pid,
                                 version,
+                                release_date=raw.get("release_date"),
                                 package_bytes=mod_resolved.read_bytes(),
                                 expected_sha256=raw.get("sha256"),
                             )
@@ -278,6 +279,7 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
                             q_verdict = SupplyChainQuarantine().evaluate_package(
                                 pid,
                                 version,
+                                release_date=raw.get("release_date"),
                                 package_bytes=mod_resolved.read_bytes(),
                                 expected_sha256=raw.get("sha256"),
                             )
@@ -321,14 +323,13 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
                     if isinstance(raw_hooks, dict):
                         for h_name, h_target in raw_hooks.items():
                             try:
-                                if ":" in h_target:
-                                    m_name, f_name = h_target.split(":")
-                                    fn = getattr(mod, f_name, None)
-                                    if fn and callable(fn):
-                                        self.register_hook(h_name, fn, plugin_id=pid)
+                                m_name, f_name = h_target.split(":")
+                                fn = getattr(mod, f_name, None)
+                                if fn and callable(fn):
+                                    self.register_hook(h_name, fn, plugin_id=pid)
                             except Exception as h_err:
                                 logger.warning(f"[PluginEngine] Error binding hook '{h_name}' for {pid}: {h_err}")
-                    elif isinstance(raw_hooks, list):
+                    else:
                         for h_name in raw_hooks:
                             fn = (
                                 getattr(mod, h_name, None)

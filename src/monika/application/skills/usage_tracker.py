@@ -24,9 +24,8 @@ def _usage_file_lock(usage_file: Path) -> Iterator[None]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with _USAGE_THREAD_LOCK:
         acquired = False
-        fh = None
+        fh = open(lock_path, "a+", encoding="utf-8")
         try:
-            fh = open(lock_path, "a+", encoding="utf-8")
             deadline = time.monotonic() + 2.0
             while True:
                 try:
@@ -39,7 +38,7 @@ def _usage_file_lock(usage_file: Path) -> Iterator[None]:
                             import fcntl
 
                             fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    acquired = True
+                        acquired = True
                     break
                 except OSError:
                     if time.monotonic() >= deadline:
@@ -47,21 +46,20 @@ def _usage_file_lock(usage_file: Path) -> Iterator[None]:
                     time.sleep(0.01)
             yield
         finally:
-            if fh is not None:
-                if acquired:
-                    try:
-                        if sys.platform == "win32":
-                            import msvcrt
+            if acquired:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt
 
-                            fh.seek(0)
-                            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-                        else:
-                            import fcntl
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
 
-                            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-                fh.close()
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
+            fh.close()
 
 
 class SkillUsageTracker:

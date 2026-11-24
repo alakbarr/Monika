@@ -97,14 +97,7 @@ def _filter_kwargs_for_handler(handler: Callable, kwargs: Dict[str, Any]) -> Dic
             return expanded
 
         param_names = set(sig.parameters.keys())
-        filtered = {k: v for k, v in expanded.items() if k in param_names}
-
-        # Safety fallback: if handler requires tool_args/args/arguments and none was provided, supply empty dict
-        for p_name in ("tool_args", "args", "arguments"):
-            if p_name in param_names and p_name not in filtered:
-                filtered[p_name] = {}
-
-        return filtered
+        return {k: v for k, v in expanded.items() if k in param_names}
     except Exception:
         return kwargs
 

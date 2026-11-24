@@ -91,6 +91,8 @@ class TechnicalScalpingPipeline(AnalysisPipelinePlugin):
                 if sl <= 0.0 or tp <= 0.0:
                     continue
 
+                raw_conf = float(ind_snap.get("confluence_score") or 14.0)
+                conf_score = min(20.0, max(0.0, raw_conf / 5.0 if raw_conf > 20.0 else raw_conf))
                 proposals.append(
                     TradeProposal(
                         symbol=symbol,
@@ -99,7 +101,7 @@ class TechnicalScalpingPipeline(AnalysisPipelinePlugin):
                         stop_loss=sl,
                         take_profit=tp,
                         lot_size=0.0,
-                        confluence_score=float(ind_snap.get("confluence_score") or 70.0),
+                        confluence_score=conf_score,
                         metadata={
                             "source_strategy_id": "technical_scalping",
                             "timeframe": tf,

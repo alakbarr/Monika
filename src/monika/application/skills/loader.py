@@ -345,14 +345,6 @@ def compose_system_prompt(
     **template_vars,
 ) -> str:
     """Rangkai beberapa skill menjadi satu system prompt dan isi template variables."""
-    # Check if max_tokens or progressive was passed via kwargs or explicitly
-    if max_tokens is None and "max_tokens" in template_vars:
-        max_tokens = template_vars.pop("max_tokens")
-    if not progressive and "progressive" in template_vars:
-        progressive = bool(template_vars.pop("progressive"))
-    if sandwich_bottom_anchor is None and "sandwich_bottom_anchor" in template_vars:
-        sandwich_bottom_anchor = template_vars.pop("sandwich_bottom_anchor")
-
     runtime_context = template_vars.pop("context", None) or template_vars.pop("active_context", None) or {}
 
     parts = []
@@ -415,14 +407,13 @@ def compose_system_prompt(
         import re
 
         escaped_keys = [re.escape(str(k)) for k in template_vars.keys()]
-        if escaped_keys:
 
-            def _replace_match(m: re.Match) -> str:
-                key = m.group(1) or m.group(2)
-                return str(template_vars.get(key, m.group(0)))
+        def _replace_match(m: re.Match) -> str:
+            key = m.group(1) or m.group(2)
+            return str(template_vars.get(key, m.group(0)))
 
-            pattern = re.compile(r"\{\{(" + "|".join(escaped_keys) + r")\}\}|\{(" + "|".join(escaped_keys) + r")\}")
-            composed = pattern.sub(_replace_match, composed)
+        pattern = re.compile(r"\{\{(" + "|".join(escaped_keys) + r")\}\}|\{(" + "|".join(escaped_keys) + r")\}")
+        composed = pattern.sub(_replace_match, composed)
 
     if max_tokens:
         try:
@@ -490,14 +481,11 @@ def get_dynamic_micro_skills(symbol: str, context: Optional[dict] = None) -> lis
 
     # Asset-specific micro-agent playbooks
     if sym in ("BTCUSD", "ETHUSD", "SOLUSD") or "crypto" in sym.lower():
-        if "crypto_analysis" not in skills:
-            skills.insert(1, "crypto_analysis")
+        skills.insert(1, "crypto_analysis")
     elif sym in ("XAUUSD", "XTIUSD", "XBRUSD", "BRENT", "XAGUSD") or "commodity" in sym.lower():
-        if "commodity_analysis" not in skills:
-            skills.insert(1, "commodity_analysis")
+        skills.insert(1, "commodity_analysis")
     elif sym in ("USDIDR", "IDR") or "idr" in sym.lower():
-        if "emerging-markets-idr" not in skills:
-            skills.insert(1, "emerging-markets-idr")
+        skills.insert(1, "emerging-markets-idr")
 
     # Active empirical playbook injection from quantitative screener
     active_pb = str(ctx.get("active_playbook") or ctx.get("playbook_id") or "").strip()

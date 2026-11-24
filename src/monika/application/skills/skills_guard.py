@@ -432,14 +432,19 @@ class SkillsGuard:
             try:
                 content = md_file.read_text(encoding="utf-8", errors="replace")
                 scan_res = PromptInjectionScanner.scan(content)
-                if getattr(scan_res, "is_threat", False) or getattr(scan_res, "score", 0.0) >= 0.70:
+                threat_score = float(getattr(scan_res, "threat_score", getattr(scan_res, "score", 0.0)) or 0.0)
+                if (
+                    not getattr(scan_res, "is_safe", True)
+                    or getattr(scan_res, "is_threat", False)
+                    or threat_score >= 0.70
+                ):
                     findings.append(
                         AuditFinding(
                             severity="HIGH",
                             file_path=str(md_file),
                             line_number=1,
                             rule="PROMPT_INJECTION",
-                            message=f"Prompt injection threat detected in skill markdown (score={getattr(scan_res, 'score', 1.0):.2f}).",
+                            message=f"Prompt injection threat detected in skill markdown (score={threat_score:.2f}).",
                         )
                     )
                 for pat in TRADING_SAFETY_OVERRIDE_PATTERNS:
