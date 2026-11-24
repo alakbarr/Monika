@@ -75,8 +75,6 @@ def braille_sparkline(
 
     def _norm_ratio(v: float) -> float:
         r = ((v * 0.5) - half_mn) / half_rng
-        if not math.isfinite(r):
-            return 0.0
         return max(0.0, min(1.0, r))
 
     if use_ascii:
