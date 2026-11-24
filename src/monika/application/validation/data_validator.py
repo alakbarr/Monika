@@ -485,7 +485,7 @@ async def check_data_coherence(
                 issues.append(f"{symbol}/{tf}: Indicator is {ind_age:.1f}h old")
         elif not latest_price:
             issues.append(f"{symbol}/{tf}: No OHLCV data")
-        elif not latest_ind:
+        else:
             issues.append(f"{symbol}/{tf}: No Indicator data")
 
     return {"symbol": symbol, "coherent": len(issues) == 0, "issues": issues}

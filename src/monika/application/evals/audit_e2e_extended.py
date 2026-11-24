@@ -91,9 +91,6 @@ async def _check_subagent_delegation_e2e() -> AuditResult:
             self.provider = "openrouter"
             self.model = "openrouter/free"
 
-        async def _save_token_usage(self, **kwargs: Any) -> None:
-            return None
-
         async def run_tool_agent(
             self, messages: list, tools: list, system_prompt: str, **kwargs: Any
         ) -> Dict[str, Any]:
@@ -149,8 +146,10 @@ async def _check_subagent_delegation_e2e() -> AuditResult:
 
 
 async def _check_gateway_cron_capability_e2e() -> AuditResult:
+    import asyncio
     import tempfile
     from pathlib import Path
+    from types import SimpleNamespace
 
     from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
     from monika.application.scheduler.unified_cron_engine import ALLOWED_CRON_CAPABILITY_SCOPES, UnifiedCronEngine
@@ -183,15 +182,6 @@ async def _check_gateway_cron_capability_e2e() -> AuditResult:
                 "usage": {"input_tokens": 24, "output_tokens": 8},
             }
 
-    class _RecordingExec:
-        def __init__(self) -> None:
-            self.prefetch_satisfied_tools: set[str] = set()
-            self.executed: List[str] = []
-
-        async def execute(self, tool_name: str, arguments: Dict[str, Any], session: Any = None) -> Any:
-            self.executed.append(tool_name)
-            return {"ok": True}
-
     chat_profile = get_role_capability_profile("chat_telegram")
     research_profile = get_role_capability_profile("deep_research")
     profiles_safe = not chat_profile.allow_broker_write and not research_profile.allow_broker_write
@@ -219,7 +209,14 @@ async def _check_gateway_cron_capability_e2e() -> AuditResult:
             task_role="deep_research",
             capability_scope="analysis_only",
         )
-        exec_rec = _RecordingExec()
+        executed_tools: List[str] = []
+        exec_rec = SimpleNamespace(
+            prefetch_satisfied_tools=set(),
+            executed=executed_tools,
+            execute=lambda tool_name, arguments, session=None: asyncio.sleep(
+                0, result=(executed_tools.append(tool_name) or {"ok": True})
+            ),
+        )
         loop = UnifiedAgentLoop(
             llm_client=_GatewayCronProbeClient(),
             tool_executor=exec_rec,

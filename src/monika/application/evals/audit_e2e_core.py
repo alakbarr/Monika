@@ -40,12 +40,6 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
         def __init__(self, row: Any) -> None:
             self._row = row
 
-        def scalars(self) -> "_ScalarRes":
-            return self
-
-        def all(self) -> List[Any]:
-            return [self._row] if self._row is not None else []
-
         def scalar_one_or_none(self) -> Any:
             return self._row
 
@@ -68,12 +62,6 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
         def add(self, obj: Any) -> None:
             return None
 
-        async def commit(self) -> None:
-            return None
-
-        async def rollback(self) -> None:
-            return None
-
         async def flush(self) -> None:
             return None
 
@@ -82,9 +70,6 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
 
     class _AuditEvidenceStore:
         def validate_strategy_for_trade(self, strategy_id: str, regime: str = "UNKNOWN") -> tuple[bool, str]:
-            return True, "Approved by Evidence Gate"
-
-        def is_strategy_eligible_to_trade(self, strategy_id: str, min_breakeven_bps: float = 3.0) -> tuple[bool, str]:
             return True, "Approved by Evidence Gate"
 
     async def _fresh_ok(session: Any, symbols: List[str], tfs: List[str]) -> Dict[str, Any]:
@@ -218,6 +203,9 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
 
 
 async def _check_coding_lsp_terminal_e2e() -> AuditResult:
+    import asyncio
+    from types import SimpleNamespace
+
     from monika.application.agent.chat_tool_router import ChatToolRouter
     from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
     from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
@@ -251,15 +239,6 @@ async def _check_coding_lsp_terminal_e2e() -> AuditResult:
                 "usage": {"input_tokens": 25, "output_tokens": 8},
             }
 
-    class _RecordingExec:
-        def __init__(self) -> None:
-            self.prefetch_satisfied_tools: set[str] = set()
-            self.executed: List[str] = []
-
-        async def execute(self, tool_name: str, arguments: Dict[str, Any], session: Any = None) -> Any:
-            self.executed.append(tool_name)
-            return {"ok": True}
-
     routed = ChatToolRouter(OPERATOR_INTERACTIVE_TOOLS).route_tools_for_query(
         "fix failing pytest in src/monika/domain/risk/risk_gate.py", domain="coding"
     )
@@ -276,7 +255,14 @@ async def _check_coding_lsp_terminal_e2e() -> AuditResult:
     has_general_const = "MONIKA GENERAL-PURPOSE CONSTITUTION" in compiled.block1_frozen_prefix
     no_mt5_leak = "MT5" not in compiled.block1_frozen_prefix and "propose_action" not in compiled.block1_frozen_prefix
 
-    exec_rec = _RecordingExec()
+    executed_coding: List[str] = []
+    exec_rec = SimpleNamespace(
+        prefetch_satisfied_tools=set(),
+        executed=executed_coding,
+        execute=lambda tool_name, arguments, session=None: asyncio.sleep(
+            0, result=(executed_coding.append(tool_name) or {"ok": True})
+        ),
+    )
     loop = UnifiedAgentLoop(
         llm_client=_CodingProbeClient(),
         tool_executor=exec_rec,
@@ -314,6 +300,9 @@ async def _check_coding_lsp_terminal_e2e() -> AuditResult:
 
 
 async def _check_cua_desktop_browser_e2e() -> AuditResult:
+    import asyncio
+    from types import SimpleNamespace
+
     from monika.application.agent.chat_tool_router import ChatToolRouter
     from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
     from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
@@ -347,15 +336,6 @@ async def _check_cua_desktop_browser_e2e() -> AuditResult:
                 "usage": {"input_tokens": 22, "output_tokens": 6},
             }
 
-    class _CuaExec:
-        def __init__(self) -> None:
-            self.prefetch_satisfied_tools: set[str] = set()
-            self.executed: List[str] = []
-
-        async def execute(self, tool_name: str, arguments: Dict[str, Any], session: Any = None) -> Any:
-            self.executed.append(tool_name)
-            return {"ok": True}
-
     routed = ChatToolRouter(OPERATOR_INTERACTIVE_TOOLS).route_tools_for_query(
         "click button on browser desktop window", domain="cua"
     )
@@ -363,7 +343,14 @@ async def _check_cua_desktop_browser_e2e() -> AuditResult:
     cua_profile = ROLE_CAPABILITY_PROFILES.get("cua_desktop_operator")
     profile_ok = cua_profile is not None and cua_profile.allow_cua is True and cua_profile.allow_broker_write is False
 
-    exec_rec = _CuaExec()
+    executed_cua: List[str] = []
+    exec_rec = SimpleNamespace(
+        prefetch_satisfied_tools=set(),
+        executed=executed_cua,
+        execute=lambda tool_name, arguments, session=None: asyncio.sleep(
+            0, result=(executed_cua.append(tool_name) or {"ok": True})
+        ),
+    )
     loop = UnifiedAgentLoop(
         llm_client=_CuaProbeClient(),
         tool_executor=exec_rec,

@@ -26,38 +26,30 @@ def _t_distribution_p_value(t: float, df: int) -> float:
         MAXIT = 100
         EPS = 3e-7
         FPMIN = 1e-30
+
+        def _nz(val: float) -> float:
+            return FPMIN if abs(val) < FPMIN else val
+
         qab = a + b
         qap = a + 1.0
         qam = a - 1.0
         c = 1.0
-        d = 1.0 - qab * x / qap
-        if abs(d) < FPMIN:
-            d = FPMIN
-        d = 1.0 / d
+        d = 1.0 / _nz(1.0 - qab * x / qap)
         h = d
-        for m in range(1, MAXIT + 1):
+        del_val = 2.0
+        m = 0
+        while m < MAXIT and abs(del_val - 1.0) >= EPS:
+            m += 1
             m2 = 2 * m
             aa = m * (b - m) * x / ((qam + m2) * (a + m2))
-            d = 1.0 + aa * d
-            if abs(d) < FPMIN:
-                d = FPMIN
-            c = 1.0 + aa / c
-            if abs(c) < FPMIN:
-                c = FPMIN
-            d = 1.0 / d
+            d = 1.0 / _nz(1.0 + aa * d)
+            c = _nz(1.0 + aa / c)
             h *= d * c
             aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
-            d = 1.0 + aa * d
-            if abs(d) < FPMIN:
-                d = FPMIN
-            c = 1.0 + aa / c
-            if abs(c) < FPMIN:
-                c = FPMIN
-            d = 1.0 / d
+            d = 1.0 / _nz(1.0 + aa * d)
+            c = _nz(1.0 + aa / c)
             del_val = d * c
             h *= del_val
-            if abs(del_val - 1.0) < EPS:
-                break
         return h
 
     if x <= 0.0:

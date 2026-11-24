@@ -161,8 +161,8 @@ class TokenDriftTracker:
         """Returns overall token drift summary across tracked stages."""
         summary = {}
         for stage, baseline in self._baselines.items():
-            runs = self._history.get(stage, [])
-            latest = runs[-1] if runs else baseline
+            runs = self._history[stage]
+            latest = runs[-1]
             summary[stage] = {
                 "baseline_tokens": baseline.system_prompt_tokens_est + baseline.user_prompt_tokens_est,
                 "latest_tokens": latest.system_prompt_tokens_est + latest.user_prompt_tokens_est,

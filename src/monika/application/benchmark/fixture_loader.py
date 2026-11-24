@@ -424,8 +424,7 @@ def get_golden_trade_reflection() -> dict:
         for ref in curated:
             if ref.get("outcome_pnl_usd") is not None:
                 return ref
-        if curated:
-            return curated[0]
+        return curated[0]
     return postmortem or {}
 
 

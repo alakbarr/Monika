@@ -6,7 +6,6 @@ timestamp antar data sources dalam analysis chain.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from datetime import UTC, datetime
 from typing import Any, Optional
@@ -15,16 +14,6 @@ from monika.core.primitives.clock import clock, ensure_utc
 from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
 
 logger = logging.getLogger("TradingAgent.DataTemporalValidator")
-
-
-def _savepoint(session: Any) -> Any:
-    """Use nested SAVEPOINT when supported so read failures never abort caller transactions."""
-    begin_nested = getattr(session, "begin_nested", None)
-    if callable(begin_nested):
-        ctx = begin_nested()
-        if hasattr(ctx, "__aenter__"):
-            return ctx
-    return contextlib.nullcontext()
 
 
 def _resolve_store(store: Optional[CalibrationValidationStorePort] = None) -> CalibrationValidationStorePort:

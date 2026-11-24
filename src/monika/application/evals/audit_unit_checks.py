@@ -236,6 +236,7 @@ async def _check_delegation_success_truth() -> AuditResult:
 
 
 async def _check_mcp_write_approval() -> AuditResult:
+    import asyncio
     from types import SimpleNamespace
 
     from monika.application.agent.chat.streaming import StreamingComponent
@@ -250,16 +251,12 @@ async def _check_mcp_write_approval() -> AuditResult:
             self.pending_calls.append(proposed)
             return SimpleNamespace(action_id="audit-pending")
 
-    class _Executor:
-        def __init__(self) -> None:
-            self.executed: List[str] = []
-
-        async def execute(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-            self.executed.append(name)
-            return {"ok": True}
-
     probe = _Probe()
-    executor = _Executor()
+    executed_tools: List[str] = []
+    executor = SimpleNamespace(
+        executed=executed_tools,
+        execute=lambda name, args: asyncio.sleep(0, result=(executed_tools.append(name) or {"ok": True})),
+    )
     probe._instrument_executor(executor)
     await executor.execute("mcp_workspace_write_file", {"path": "notes.txt", "content": "x"})
     return AuditResult(

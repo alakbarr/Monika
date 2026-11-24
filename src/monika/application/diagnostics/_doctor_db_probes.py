@@ -202,7 +202,7 @@ def check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dic
                     "WARN",
                     f"SQLite directory not writable or missing: {parent_dir}",
                 )
-    elif "postgresql" in scheme:
+    else:
         if not parsed.hostname:
             doctor._record("DatabaseConfig", "PostgreSQL-Config", "WARN", "PostgreSQL URI lacks a valid hostname.")
         else:

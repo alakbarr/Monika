@@ -32,7 +32,7 @@ def fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: i
         # Intercept B directly encodes empirical prior log-odds with Laplace smoothing.
         # P(Y=1 | z) = 1 / (1 + exp(-B)) = (n_pos + 1) / (n + 2)
         # exp(-B) = (n_neg + 1) / (n_pos + 1) => B = ln((n_pos + 1) / (n_neg + 1))
-        b_intercept = math.log((n_pos + 1.0) / (n_neg + 1.0)) if (n_neg + 1.0) > 0 else 0.0
+        b_intercept = math.log((n_pos + 1.0) / (n_neg + 1.0))
         return 0.0, round(b_intercept, 4)
 
     # Bayes Laplace Platt target probabilities prior
@@ -42,7 +42,7 @@ def fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: i
 
     # Initialize A and B
     a = 0.0
-    b = math.log((n_neg + 1.0) / (n_pos + 1.0)) if (n_pos + 1.0) > 0 else 0.0
+    b = math.log((n_neg + 1.0) / (n_pos + 1.0))
 
     for _ in range(max_iter):
         g1 = 0.0
@@ -82,9 +82,6 @@ def fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: i
 
         if abs(delta_a) < 1e-5 and abs(delta_b) < 1e-5:
             break
-
-    if math.isnan(a) or math.isnan(b) or math.isinf(a) or math.isinf(b):
-        return 1.0, 0.0
 
     return round(a, 4), round(b, 4)
 
@@ -347,7 +344,7 @@ async def apply_calibration_correction(
     *,
     store: Optional[CalibrationValidationStorePort] = None,
 ) -> None:
-    res = await compute_confidence_calibration(session)
+    res = await compute_confidence_calibration(session, store=store)
     if res.get("total_analyzed", 0) < 60:
         logger.info(
             f"[ConfidenceCalibrator] Sample size ({res.get('total_analyzed', 0)}/60) insufficient for auto-correction."

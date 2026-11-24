@@ -448,10 +448,7 @@ async def run_decision_replay(
     the structured comparison. No live tool calls are made.
     """
     prompt, final_submit_index = build_decision_prompt(record)
-    messages = record.get("messages")
-    if not isinstance(messages, list):
-        raise ValueError("record['messages'] must be a list")
-    original_submit = last_submit_input(messages)
+    original_submit = last_submit_input(record["messages"])
 
     request_messages: list[JsonDict] = [{"role": "user", "content": prompt}]
     usage_total: JsonDict = {

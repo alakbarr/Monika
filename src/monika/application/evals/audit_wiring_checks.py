@@ -130,6 +130,8 @@ async def _check_wiring_cua_skills_isolation() -> AuditResult:
 
 
 async def _check_wiring_chat_streaming_and_cli_identity() -> AuditResult:
+    import asyncio
+
     from monika.application.agent.chat.coordinator import ChatAgent
 
     class _StreamCli:
@@ -138,9 +140,7 @@ async def _check_wiring_chat_streaming_and_cli_identity() -> AuditResult:
             self.provider_name = "test"
             self.thinking_level = "none"
             self.stream_calls = 0
-
-        async def generate_content(self, **kwargs: Any) -> str:
-            return "Hello world!"
+            self.generate_content = lambda **kwargs: asyncio.sleep(0, result="Hello world!")
 
         async def generate_content_stream(self, **kwargs: Any):
             self.stream_calls += 1
@@ -209,16 +209,16 @@ async def _check_wiring_block4_scaffold_delivery() -> AuditResult:
                 "usage": {"input_tokens": 20, "output_tokens": 10},
             }
 
-    class _NoopExec:
-        prefetch_satisfied_tools: set[str] = set()
-
-        async def execute(self, name: str, args: Dict[str, Any], session: Any = None) -> Dict[str, Any]:
-            return {}
+    import asyncio
+    from types import SimpleNamespace
 
     client = _CaptureClient()
     loop = UnifiedAgentLoop(
         llm_client=client,
-        tool_executor=_NoopExec(),
+        tool_executor=SimpleNamespace(
+            prefetch_satisfied_tools=set(),
+            execute=lambda name, args, session=None: asyncio.sleep(0, result={}),
+        ),
         domain_profile="coding",
         task_role="coding_agent",
     )

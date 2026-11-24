@@ -235,8 +235,7 @@ async def run_one_model_for_case(
                         )
                     else:
                         row = _err_row(run_id, task_id, category, model_name, f"mode tidak dikenal: {mode}")
-                        if not mock_llm:
-                            await _save_result_row(session, row)
+                        await _save_result_row(session, row)
                         return row
                 except Exception as e:
                     logger.exception(f"[{task_id}] invoke gagal untuk {model_name}")

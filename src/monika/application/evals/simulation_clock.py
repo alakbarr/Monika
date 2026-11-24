@@ -91,7 +91,7 @@ class SimulationClock:
         """Resets the simulation clock."""
         if new_start_time is not None:
             self.__init__(new_start_time)
-        elif self._step_history:
+        else:
             self._current_time = self._step_history[0]
             self._step_history = [self._current_time]
 
