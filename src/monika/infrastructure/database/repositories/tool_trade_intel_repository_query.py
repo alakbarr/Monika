@@ -106,10 +106,9 @@ class _ToolTradeIntelQueryComponent:
         )
         res = await session.execute(stmt)
         samples: list[float] = []
-        if hasattr(res, "scalars"):
-            for val in res.scalars().all():
-                if isinstance(val, (int, float)):
-                    samples.append(float(val))
+        for val in res.scalars().all():
+            if isinstance(val, (int, float)):
+                samples.append(float(val))
         return samples
 
     async def list_paper_trade_history(
@@ -211,9 +210,7 @@ class _ToolTradeIntelQueryComponent:
             Position.is_paper.is_(is_paper),
             Position.closed_at >= closed_since,
         )
-        res = (await session.execute(stmt)).one_or_none()
-        if not res:
-            return (0.0, 0, 0)
+        res = (await session.execute(stmt)).one()
         total_pnl, total_trades, win_trades = res
         return (float(total_pnl or 0.0), int(total_trades or 0), int(win_trades or 0))
 

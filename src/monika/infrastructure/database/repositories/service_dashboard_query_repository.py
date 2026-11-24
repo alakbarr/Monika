@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 import json
 import logging
 from typing import Any, AsyncIterator, Optional
@@ -15,7 +15,6 @@ from typing import Any, AsyncIterator, Optional
 from sqlalchemy import desc, or_, select, text
 
 from monika.infrastructure.database import db as _db
-from monika.infrastructure.database.db import AsyncSessionLocal
 from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,
@@ -40,16 +39,13 @@ logger = logging.getLogger("Monika.Infrastructure.ServiceDashboardQueryRepositor
 
 
 @asynccontextmanager
-async def _open_tx(*, tx: Optional[object] = None, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    if tx is not None:
-        yield tx
-        return
+async def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
     if callable(tx_opener):
         opener: Any = tx_opener
         async with opener() as session:
             yield session
         return
-    async with AsyncSessionLocal() as session:
+    async with _db.AsyncSessionLocal() as session:
         yield session
 
 
@@ -58,8 +54,6 @@ def _parse_iso_datetime(val: Any) -> Optional[datetime]:
         return None
     if isinstance(val, datetime):
         return val if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
-    if isinstance(val, date):
-        return datetime.combine(val, datetime.min.time(), tzinfo=timezone.utc)
     if isinstance(val, str):
         try:
             dt = datetime.fromisoformat(val.replace("Z", "+00:00"))

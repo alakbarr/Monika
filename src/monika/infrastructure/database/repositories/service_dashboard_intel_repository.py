@@ -13,9 +13,10 @@ import logging
 from typing import Any, AsyncIterator, Optional, Sequence
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.engine import Row
 
 from monika.core.serialization import fast_json
-from monika.infrastructure.database.db import AsyncSessionLocal
+from monika.infrastructure.database import db as _db
 from monika.infrastructure.database.models import (
     AssetAnalysis,
     BondYieldData,
@@ -39,22 +40,17 @@ logger = logging.getLogger("Monika.Infrastructure.ServiceDashboardIntelRepositor
 
 
 @asynccontextmanager
-async def _open_tx(*, tx: Optional[object] = None, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    if tx is not None:
-        yield tx
-        return
+async def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
     if callable(tx_opener):
         opener: Any = tx_opener
         async with opener() as session:
             yield session
         return
-    async with AsyncSessionLocal() as session:
+    async with _db.AsyncSessionLocal() as session:
         yield session
 
 
-def _safe_json(val: Optional[str]) -> Any:
-    if not val:
-        return None
+def _safe_json(val: str) -> Any:
     try:
         return json.loads(val)
     except Exception:
@@ -303,25 +299,12 @@ class SqlAlchemyServiceDashboardIntelRepository:
                 .limit(limit)
             )
             raw_exec = await session.execute(stmt)
-            try:
-                s_res = raw_exec.scalars().all() if hasattr(raw_exec, "scalars") else []
-                raw_rows = s_res if s_res else raw_exec.all()
-            except Exception:
-                raw_rows = raw_exec.all()
+            rows_all = raw_exec.all()
+            raw_rows = rows_all if isinstance(rows_all, Sequence) else raw_exec.scalars().all()
 
             items: list[dict[str, object]] = []
             for row in raw_rows:
-                if isinstance(row, (tuple, list)):
-                    if len(row) >= 2:
-                        s, a = row[0], row[1]
-                    elif len(row) == 1:
-                        s, a = row[0], None
-                    else:
-                        continue
-                else:
-                    s, a = row, None
-                if not hasattr(s, "id"):
-                    continue
+                s, a = (row[0], row[1]) if isinstance(row, Row) else (row, None)
                 conf_val = a.confidence if a else None
                 norm_conf = (
                     (round(conf_val * 100, 1) if conf_val <= 1.0 else round(conf_val, 1))

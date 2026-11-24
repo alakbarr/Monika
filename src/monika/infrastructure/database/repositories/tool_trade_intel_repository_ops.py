@@ -265,9 +265,7 @@ class _ToolTradeIntelOpsComponent:
         table_map: dict[str, type] = {}
         for mapper in Base.registry.mappers:
             cls = mapper.class_
-            tablename = getattr(cls, "__tablename__", None)
-            if tablename:
-                table_map[str(tablename)] = cls
+            table_map[str(cls.__tablename__)] = cls
         return table_map
 
     def serialize_table_row(
@@ -277,9 +275,7 @@ class _ToolTradeIntelOpsComponent:
         columns: Optional[Sequence[str]] = None,
     ) -> dict[str, object]:
         result: dict[str, object] = {}
-        mapper = inspect(row.__class__)
-        if mapper is None:
-            return result
+        mapper: Any = inspect(row.__class__)
         for col in mapper.columns:
             col_name = col.name
             if columns and col_name not in columns:
@@ -367,23 +363,24 @@ class _ToolTradeIntelOpsComponent:
             }
 
         model_cls: Any = table_map[table_name]
+        mapper = inspect(model_cls)
+        mapped_cols = set(mapper.column_attrs.keys())
         query = select(model_cls)
 
         if isinstance(filters, Mapping):
             for col_name, raw_val in filters.items():
                 val: Any = raw_val
-                if col_name == "pnl_usd" and not hasattr(model_cls, "pnl_usd"):
-                    if hasattr(model_cls, "pnl_pct"):
+                if col_name == "pnl_usd" and col_name not in mapped_cols:
+                    if "pnl_pct" in mapped_cols:
                         col_name = "pnl_pct"
                         if isinstance(val, dict) and "gt" in val and float(val["gt"]) > 0:
                             val = {"gt": 0.0}
-                    elif hasattr(model_cls, "outcome_pnl_usd"):
+                    elif "outcome_pnl_usd" in mapped_cols:
                         col_name = "outcome_pnl_usd"
-                elif col_name == "profit" and not hasattr(model_cls, "profit"):
-                    if hasattr(model_cls, "pnl_pct"):
-                        col_name = "pnl_pct"
+                elif col_name == "profit" and "pnl_pct" in mapped_cols:
+                    col_name = "pnl_pct"
 
-                if hasattr(model_cls, col_name):
+                if col_name in mapped_cols:
                     col_attr = getattr(model_cls, col_name)
                     if val is None:
                         query = query.where(col_attr.is_(None))
@@ -416,14 +413,12 @@ class _ToolTradeIntelOpsComponent:
             parts = order_by.strip().split()
             sort_col = parts[0]
             direction = parts[1].lower() if len(parts) > 1 else "asc"
-            if hasattr(model_cls, sort_col):
+            if sort_col in mapped_cols:
                 col_attr = getattr(model_cls, sort_col)
                 query = query.order_by(col_attr.desc() if direction == "desc" else col_attr.asc())
         else:
-            mapper = inspect(model_cls)
-            if mapper.primary_key:
-                pk_col = mapper.primary_key[0]
-                query = query.order_by(pk_col.desc())
+            pk_col = mapper.primary_key[0]
+            query = query.order_by(pk_col.desc())
 
         query = query.limit(limit).offset(offset)
         try:

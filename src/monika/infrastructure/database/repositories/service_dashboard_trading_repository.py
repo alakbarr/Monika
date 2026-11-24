@@ -12,7 +12,7 @@ from typing import Any, AsyncIterator, Optional
 
 from sqlalchemy import select
 
-from monika.infrastructure.database.db import AsyncSessionLocal
+from monika.infrastructure.database import db as _db
 from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,
@@ -25,16 +25,13 @@ from monika.infrastructure.database.repositories import PositionRepository
 
 
 @asynccontextmanager
-async def _open_tx(*, tx: Optional[object] = None, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    if tx is not None:
-        yield tx
-        return
+async def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
     if callable(tx_opener):
         opener: Any = tx_opener
         async with opener() as session:
             yield session
         return
-    async with AsyncSessionLocal() as session:
+    async with _db.AsyncSessionLocal() as session:
         yield session
 
 

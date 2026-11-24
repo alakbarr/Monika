@@ -78,7 +78,7 @@ class SqlAlchemyServiceMarketStoreRepository(ServiceMarketStorePort):
             if tx is not None:
                 session: Any = tx
                 await session.execute(text("SELECT 1"))
-            elif db_mod._session_factory is not None:
+            else:
                 async with db_mod.get_session() as db_sess:
                     await db_sess.execute(text("SELECT 1"))
             return True
@@ -457,16 +457,8 @@ class SqlAlchemyServiceMarketStoreRepository(ServiceMarketStorePort):
                     .limit(fetch_count)
                 )
                 for r in reversed(res_ohlcv.scalars().all()):
-                    ts = getattr(r, "canonical_timestamp", None) or getattr(r, "timestamp", None)
-                    if ts is not None and hasattr(ts, "timestamp"):
-                        t_val = int(ts.timestamp())
-                    elif ts is not None:
-                        try:
-                            t_val = int(ts)
-                        except ValueError, TypeError:
-                            t_val = 0
-                    else:
-                        t_val = 0
+                    ts = r.canonical_timestamp or r.timestamp
+                    t_val = int(ts.timestamp())
                     candles.append(
                         {
                             "time": t_val,
@@ -501,8 +493,7 @@ class SqlAlchemyServiceMarketStoreRepository(ServiceMarketStorePort):
             )
             for p in pos_rows:
                 ticket = p.mt5_ticket or p.id
-                if ticket is not None:
-                    seen_tickets.add(int(ticket))
+                seen_tickets.add(int(ticket))
                 sl_v = float(p.sl) if p.sl is not None else None
                 tp_v = float(p.tp) if p.tp is not None else None
                 pnl_v = float(p.pnl) if p.pnl is not None else 0.0
@@ -549,8 +540,8 @@ class SqlAlchemyServiceMarketStoreRepository(ServiceMarketStorePort):
                             ref_equity = b_val
                     except ValueError, TypeError:
                         logging.getLogger("monika.suppressed").debug("suppressed")
-                if ref_equity is None and risk_row and getattr(risk_row, "starting_balance", None):
-                    sb_val = float(risk_row.starting_balance)
+                if ref_equity is None and risk_row and getattr(risk_row, "starting_equity", None):
+                    sb_val = float(risk_row.starting_equity)
                     if sb_val > 0:
                         ref_equity = sb_val
                 if ref_equity is not None and risk_row and risk_row.daily_pnl is not None:

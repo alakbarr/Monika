@@ -371,9 +371,11 @@ class SqlAlchemyServiceOperatorStoreRepository:
         async with _open_tx(tx_opener=tx_opener) as session:
             session.add(
                 UserMarketIntel(
-                    symbol=symbol,
-                    intel_text=intel_text,
-                    source="webhook",
+                    telegram_user_id="webhook_ingress",
+                    intel_type="webhook_signal",
+                    title=f"Webhook Intel: {symbol}"[:300],
+                    summary=intel_text,
+                    affected_symbols=symbol,
                     is_active=True,
                     created_at=created_at,
                     expires_at=expires_at,

@@ -27,10 +27,8 @@ logger = logging.getLogger("TradingAgent.Infrastructure.UserPreferenceRepository
 CHART_WORKSPACE_CATEGORY: str = "chart_workspace"
 
 
-def _prepare_raw_chart_workspace(raw: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def _prepare_raw_chart_workspace(raw: dict[str, Any]) -> dict[str, Any]:
     """Return a clean shallow copy of persisted chart workspace JSON without application coupling."""
-    if not isinstance(raw, dict):
-        return {}
     return dict(raw)
 
 

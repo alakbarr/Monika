@@ -145,12 +145,10 @@ class SqlAlchemyServiceTelegramQueryRepository:
             )
             fw_data = []
             for p in fw_rows:
-                probs: Any = p.probabilities_json
-                if isinstance(probs, str):
-                    try:
-                        probs = json.loads(probs)
-                    except Exception:
-                        probs = {}
+                try:
+                    probs: Any = json.loads(p.probabilities_json)
+                except Exception:
+                    probs = {}
                 fw_data.append({"meeting_date": p.meeting_date, "probabilities": probs})
             cb_data = [{"bank": cb.bank, "current_rate": cb.current_rate, "prob_cut": cb.prob_cut} for cb in cb_rows]
             return {"fedwatch": fw_data, "central_banks": cb_data}

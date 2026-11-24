@@ -49,7 +49,8 @@ async def _safe_execute(session: Any, stmt: Any, max_retries: int = 2) -> Any:
     lock = getattr(session, "_session_lock", None)
     cur_task = asyncio.current_task()
 
-    for attempt in range(max_retries):
+    attempt = 0
+    while True:
         try:
             if lock and getattr(lock, "_owner_task", None) is not cur_task:
                 async with lock:
@@ -71,6 +72,7 @@ async def _safe_execute(session: Any, stmt: Any, max_retries: int = 2) -> Any:
                 or "database is locked" in err_str
             )
             if is_concurrency and attempt < max_retries - 1:
+                attempt += 1
                 try:
                     await session.rollback()
                 except Exception:
@@ -81,7 +83,6 @@ async def _safe_execute(session: Any, stmt: Any, max_retries: int = 2) -> Any:
                 logger.debug(f"_safe_execute session error (non-fatal, returning None): {exc}")
                 return None
             raise
-    return None
 
 
 class _ToolMarketMacroComponent:
