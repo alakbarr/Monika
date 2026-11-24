@@ -153,6 +153,11 @@ GEMINI_MODEL_ALIASES = {
     "gemini-3.8-live-extended-thinking": "gemini-3.8-live-extended-thinking",
     "gemini-3.5-transcribe-live": "gemini-3.5-transcribe-live",
     "gemini-3-flash-live": "gemini-3-flash-live",
+    # Specialized Gemini API Endpoints (Decisions & Interactions)
+    "gemini-decision-1": "gemini-decision-1",
+    "antigravity-preview-latest": "antigravity-preview-latest",
+    "antigravity-preview-09-2026": "antigravity-preview-09-2026",
+    "antigravity-preview-05-2026": "antigravity-preview-05-2026",
 }
 
 GEMINI_THINKING_LEVEL_MAP = {

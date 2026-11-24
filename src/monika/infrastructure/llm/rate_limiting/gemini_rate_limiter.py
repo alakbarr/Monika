@@ -76,9 +76,19 @@ def _get_num_keys() -> int:
 _CUSTOM_QUOTAS: dict[str, int] = {}
 
 
-def get_quota_for_model(model_name: str) -> dict:
+def get_quota_for_model(model_name: str, *, per_key: bool = False) -> dict:
     num_keys = _get_num_keys()
     canon = canonical_gemini_model_name(model_name).lower()
+    if "decision" in canon:
+        base_rpd = _CUSTOM_QUOTAS.get("decision_daily_quota_per_key", 1000)
+        rpd = base_rpd if per_key else base_rpd * num_keys
+        rpm = 30 if per_key else 30 * num_keys
+        return {"rpd": rpd, "rpm": rpm}
+    if canon.startswith("antigravity-preview-"):
+        base_rpd = _CUSTOM_QUOTAS.get("interactions_daily_quota_per_key", 50)
+        rpd = base_rpd if per_key else base_rpd * num_keys
+        rpm = 5 if per_key else 5 * num_keys
+        return {"rpd": rpd, "rpm": rpm}
     if "pro" in canon or "argon" in canon:
         rpd = _CUSTOM_QUOTAS.get("pro_daily_quota", 10000)
         return {"rpd": rpd, "rpm": 360}
@@ -98,6 +108,20 @@ def configure_from_settings(settings: dict) -> None:
         _CUSTOM_QUOTAS["flash_daily_quota"] = int(gemini_cfg["flash_daily_quota"]) * num_keys
     if "flash_lite_daily_quota" in gemini_cfg:
         _CUSTOM_QUOTAS["flash_lite_daily_quota"] = int(gemini_cfg["flash_lite_daily_quota"]) * num_keys
+    if "decision_daily_quota" in gemini_cfg:
+        _CUSTOM_QUOTAS["decision_daily_quota_per_key"] = max(1, int(gemini_cfg["decision_daily_quota"]))
+    if "interactions_daily_quota" in gemini_cfg:
+        _CUSTOM_QUOTAS["interactions_daily_quota_per_key"] = max(1, int(gemini_cfg["interactions_daily_quota"]))
+
+
+def _resolve_quota_cfg(canon: str, per_key: bool) -> dict:
+    """Resolve model quota config with backward compatibility for 1-arg get_quota_for_model stubs."""
+    if not per_key:
+        return get_quota_for_model(canon)
+    try:
+        return get_quota_for_model(canon, per_key=True)
+    except TypeError:
+        return get_quota_for_model(canon)
 
 
 class GeminiRateLimiter:
@@ -204,7 +228,7 @@ class GeminiRateLimiter:
         key_id = self._resolve_key_id(api_key)
         key_tuple = (canon, key_id)
 
-        cfg = get_quota_for_model(canon)
+        cfg = _resolve_quota_cfg(canon, per_key=(key_id != "default"))
         max_rpd = cfg.get("rpd", 0)
         max_rpm = cfg.get("rpm", 999)
 
@@ -266,7 +290,7 @@ class GeminiRateLimiter:
         key_id = self._resolve_key_id(api_key)
         key_tuple = (canon, key_id)
 
-        cfg = get_quota_for_model(canon)
+        cfg = _resolve_quota_cfg(canon, per_key=(key_id != "default"))
         max_rpd = cfg.get("rpd", 0)
         async with _get_quota_lock():
             entry = self._daily_counts.get(key_tuple, {})

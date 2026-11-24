@@ -102,8 +102,9 @@ _ROLE_ALT_PATTERNS = re.compile(
 )
 _THINKING_PATTERNS = re.compile(r"thinking\s+signature|thought\s+signature|invalid\s+thought", re.IGNORECASE)
 _ENTITLEMENT_PATTERNS = re.compile(
-    r"not\s+entitled|does\s+not\s+have\s+access|permission\s+denied|tier\s+required|"
-    r"model_entitlement|region.*(?:global|not\s+supported)|training\s+opt.?in|workspace.*(?:403|restrict)",
+    r"not\s+entitled|does\s+not\s+have\s+access|permission[\s_]+denied|tier\s+required|"
+    r"free\s+tier\s+is\s+not\s+available|model_entitlement|region.*(?:global|not\s+supported)|"
+    r"training\s+opt.?in|workspace.*(?:403|restrict)",
     re.IGNORECASE,
 )
 _SUB_QUOTA_PATTERNS = re.compile(

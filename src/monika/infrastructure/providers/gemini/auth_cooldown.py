@@ -18,12 +18,25 @@ from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig
 logger = logging.getLogger("TradingAgent.GeminiProvider")
 
 
+def _state_owner_cls(provider_obj: Any) -> Any:
+    """Resolve root GeminiProvider class so subclasses share key index and cooldown tables."""
+    for base in provider_obj.__class__.__mro__:
+        if base.__name__ == "GeminiProvider" and hasattr(base, "_key_cooldowns"):
+            return base
+    return provider_obj.__class__
+
+
 def is_key_cooling(provider_obj: Any, api_key: Optional[str], now: float) -> bool:
     """Check model-isolated and global RPD key cooldown state."""
     if not api_key:
         return False
-    cls = provider_obj.__class__
+    cls = _state_owner_cls(provider_obj)
     canon = getattr(provider_obj, "canonical_model", None) or canonical_gemini_model_name(provider_obj.model)
+
+    if ("FORBIDDEN", api_key) in cls._key_cooldowns:
+        if cls._key_cooldowns[("FORBIDDEN", api_key)] > now:
+            return True
+        cls._key_cooldowns.pop(("FORBIDDEN", api_key), None)
 
     if ("ALL", api_key) in cls._key_cooldowns:
         if cls._key_cooldowns[("ALL", api_key)] > now:
@@ -62,7 +75,7 @@ def is_paid_key(provider_obj: Any, api_key: Optional[str]) -> bool:
 def get_api_key(provider_obj: Any, sticky: bool = False) -> Optional[str]:
     """Select an eligible free or paid Gemini API key, failing closed when budget is paused."""
     now = time.time()
-    cls = provider_obj.__class__
+    cls = _state_owner_cls(provider_obj)
     is_paid_request = provider_obj.gemini_tier == "paid"
     try:
         from monika.infrastructure.database.cost_tracker import CostTracker
@@ -128,6 +141,13 @@ def get_api_key(provider_obj: Any, sticky: bool = False) -> Optional[str]:
 
     if provider_obj.free_api_keys:
         canon = getattr(provider_obj, "canonical_model", None) or canonical_gemini_model_name(provider_obj.model)
+        non_forbidden = [
+            k
+            for k in provider_obj.free_api_keys
+            if not (("FORBIDDEN", k) in cls._key_cooldowns and cls._key_cooldowns[("FORBIDDEN", k)] > now)
+        ]
+        if not non_forbidden:
+            return None
 
         def _get_key_cooldown_exp(k: str) -> float:
             if ("ALL", k) in cls._key_cooldowns and cls._key_cooldowns[("ALL", k)] > now:
@@ -136,13 +156,69 @@ def get_api_key(provider_obj: Any, sticky: bool = False) -> Optional[str]:
                 return cls._key_cooldowns[(canon, k)]
             return cls._key_cooldowns.get(k, 0.0)
 
-        return min(provider_obj.free_api_keys, key=_get_key_cooldown_exp)
+        return min(non_forbidden, key=_get_key_cooldown_exp)
 
-    if provider_obj.api_key and not (
-        provider_obj._is_paid_key(provider_obj.api_key) and (not is_paid_request or budget_paused)
+    if (
+        provider_obj.api_key
+        and not (
+            ("FORBIDDEN", provider_obj.api_key) in cls._key_cooldowns
+            and cls._key_cooldowns[("FORBIDDEN", provider_obj.api_key)] > now
+        )
+        and not (provider_obj._is_paid_key(provider_obj.api_key) and (not is_paid_request or budget_paused))
     ):
         return provider_obj.api_key
     return None
+
+
+def is_forbidden_key_error(error: Any) -> bool:
+    """Return True when an error reflects a project/key-scoped HTTP 403 rejection."""
+    status_code = getattr(error, "status", None) or getattr(error, "status_code", None)
+    body = str(getattr(error, "body", "") or error)
+    body_lower = body.lower()
+    return bool(
+        status_code == 403
+        or "403" in body_lower
+        or "permission_denied" in body_lower
+        or "permission denied" in body_lower
+        or "free tier is not available" in body_lower
+        or "insufficient authentication scopes" in body_lower
+    )
+
+
+def mark_key_forbidden(
+    provider_obj: Any,
+    api_key: str,
+    error: Any,
+    method_name: str = "generate",
+) -> None:
+    """Permanently cool a 403-rejected Gemini key for 24h and sync CredentialPool."""
+    if not api_key:
+        return
+    cls = _state_owner_cls(provider_obj)
+    until = time.time() + 86400.0
+    cls._key_cooldowns[("FORBIDDEN", api_key)] = until
+    cls._key_cooldowns[("ALL", api_key)] = until
+    cls._key_cooldowns[api_key] = until
+    provider_obj._sticky_session_key = None
+    cls.rotate_api_key()
+    clean_msg = format_api_error_summary(403, getattr(error, "body", "") or str(error))
+    logger.warning(
+        f"Gemini key ({mask_credential(api_key)}) rejected with 403 / forbidden in {method_name}. "
+        f"Cooling key for 24h across all Gemini models and rotating: {clean_msg}"
+    )
+    try:
+        from monika.infrastructure.credentials.credential_pool import get_credential_pool
+
+        pool = get_credential_pool()
+        if pool is not None:
+            pool.report_failure(
+                "gemini",
+                api_key,
+                reason="project_free_tier_forbidden_403",
+                is_permanent=True,
+            )
+    except Exception as pool_err:
+        logger.debug(f"CredentialPool 403 sync non-fatal: {pool_err}")
 
 
 def is_transient_error(error: Any) -> bool:
@@ -345,9 +421,11 @@ __all__ = [
     "build_stream_config",
     "get_api_key",
     "handle_rate_limit_error",
+    "is_forbidden_key_error",
     "is_key_cooling",
     "is_paid_key",
     "is_transient_error",
     "logger",
+    "mark_key_forbidden",
     "set_thinking_budget_and_level",
 ]

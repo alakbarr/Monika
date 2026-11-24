@@ -105,6 +105,19 @@ class FallbackClientWrapper(BaseLLMClient):
         self.thinking_budget = role_params.thinking_budget
 
     @property
+    def supports_native_decisions(self) -> bool:
+        """Return True when the configured primary slot is a native System One decision engine."""
+        from monika.core.analytics.gemini_model_families import is_gemini_decision_model
+        from monika.infrastructure.providers.capabilities import get_model_capabilities
+
+        primary_model = self.primary or self.model
+        if is_gemini_decision_model(primary_model):
+            return True
+        if self.provider_name == "typesafe":
+            return True
+        return bool(get_model_capabilities(primary_model).supports_native_decisions)
+
+    @property
     def provider_name(self) -> str:
         """Return the provider name of the currently active model slot."""
         try:

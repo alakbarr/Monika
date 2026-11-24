@@ -9,7 +9,7 @@ from collections.abc import Mapping
 import logging
 from typing import Any, Union
 
-from typesafe_sdk import Choice, ChoiceAnswer, Noul, NoulAnswer, Score, ScoreAnswer, SystemOneResponse
+from typesafe_sdk import Choice, ChoiceAnswer, Noul, NoulAnswer, Score, ScoreAnswer, SystemOneResponse, Usage
 
 from monika.core.primitives._jev_batch import (
     _DATA_POINT_REGEX,
@@ -276,6 +276,19 @@ def parse_jev_response_to_dict(
             conf = getattr(ans, "confidence", 1.0)
             confidences[q_name] = float(conf)
             probabilities[q_name] = getattr(ans, "probabilities", {})
+            min_v = prop_spec.get("minimum")
+            max_v = prop_spec.get("maximum")
+            legend = getattr(ans, "legend", None)
+            if (
+                isinstance(min_v, (int, float))
+                and not isinstance(min_v, bool)
+                and min_v >= 1
+                and isinstance(legend, Mapping)
+                and 0 in legend
+            ):
+                score_val = score_val + float(min_v)
+                if isinstance(max_v, (int, float)) and not isinstance(max_v, bool):
+                    score_val = min(float(max_v), score_val)
             if prop_type == "integer":
                 result[q_name] = round(score_val)
             else:
@@ -303,6 +316,197 @@ def parse_jev_response_to_dict(
     result["_jev_model"] = response.model
 
     return result
+
+
+def _extract_noul_criteria_pair(criteria: Any) -> tuple[str | None, str | None]:
+    """Extract (true_desc, false_desc) from dict or typesafe_sdk NoulCriteria safely."""
+    if criteria is None:
+        return None, None
+    if isinstance(criteria, Mapping):
+        t_val = criteria.get("true")
+        f_val = criteria.get("false")
+    else:
+        t_val = getattr(criteria, "true", None)
+        f_val = getattr(criteria, "false", None)
+
+    def _clean(val: Any) -> str | None:
+        if val is None or isinstance(val, bool):
+            return None
+        cls_name = type(val).__name__.lower()
+        if cls_name in ("unset", "omit", "notgiven"):
+            return None
+        s = str(val).strip()
+        return s or None
+
+    return _clean(t_val), _clean(f_val)
+
+
+def normalize_decisions_questions(
+    questions: Mapping[str, Any],
+    *,
+    fold_noul_criteria: bool = False,
+    strict: bool = False,
+) -> dict[str, dict[str, Any]]:
+    """Normalize TypeSafe SDK objects or dicts into wire-ready Decisions API question maps.
+
+    When fold_noul_criteria=True (Google Gemini Decisions API), Noul true/false criteria are
+    folded into `instructions` and the `criteria` field is omitted to satisfy v1beta/decisions.
+    """
+    normalized: dict[str, dict[str, Any]] = {}
+    for q_name, q_val in questions.items():
+        if isinstance(q_val, Mapping):
+            raw_type = str(q_val.get("type", "noul")).strip().lower()
+            instr = str(q_val.get("instructions") or q_val.get("description") or f"Evaluate {q_name}").strip()
+            if raw_type == "choice":
+                raw_crit = q_val.get("criteria")
+                if not isinstance(raw_crit, Mapping):
+                    opts = q_val.get("choices") or q_val.get("options") or []
+                    crit_map = {str(c): str(c) for c in opts}
+                else:
+                    crit_map = {str(k): str(v) for k, v in raw_crit.items()}
+                if strict and len(crit_map) < 2:
+                    raise ValueError(f"Decision choice question '{q_name}' requires at least 2 criteria options.")
+                normalized[q_name] = {"type": "choice", "instructions": instr, "criteria": crit_map}
+            elif raw_type == "score":
+                raw_crit = q_val.get("criteria")
+                if isinstance(raw_crit, Mapping):
+                    try:
+                        ordered_items = sorted(raw_crit.items(), key=lambda kv: int(kv[0]))
+                    except ValueError, TypeError:
+                        ordered_items = list(raw_crit.items())
+                    crit_list = [str(v).strip() for _, v in ordered_items if str(v).strip()]
+                elif isinstance(raw_crit, (list, tuple)):
+                    crit_list = [str(v).strip() for v in raw_crit if str(v).strip()]
+                else:
+                    rng = q_val.get("range")
+                    if isinstance(rng, (list, tuple)) and len(rng) == 2:
+                        crit_list = [f"Level {i}" for i in range(int(rng[0]), int(rng[1]) + 1)]
+                    else:
+                        crit_list = []
+                if strict and len(crit_list) < 2:
+                    raise ValueError(f"Decision score question '{q_name}' requires at least 2 rubric levels.")
+                normalized[q_name] = {"type": "score", "instructions": instr, "criteria": crit_list}
+            else:
+                if fold_noul_criteria:
+                    t_desc, f_desc = _extract_noul_criteria_pair(q_val.get("criteria"))
+                    if t_desc or f_desc:
+                        parts = [instr]
+                        if t_desc:
+                            parts.append(f"- True/Yes criteria: {t_desc}")
+                        if f_desc:
+                            parts.append(f"- False/No criteria: {f_desc}")
+                        instr = "\n".join(parts)
+                normalized[q_name] = {"type": "noul", "instructions": instr}
+        elif isinstance(q_val, Choice):
+            crit_map = {str(k): str(v) for k, v in (q_val.criteria or {}).items()}
+            if strict and len(crit_map) < 2:
+                raise ValueError(f"Decision choice question '{q_name}' requires at least 2 criteria options.")
+            normalized[q_name] = {
+                "type": "choice",
+                "instructions": str(q_val.instructions),
+                "criteria": crit_map,
+            }
+        elif isinstance(q_val, Score):
+            raw_crit = q_val.criteria
+            if isinstance(raw_crit, Mapping):
+                try:
+                    ordered_items = sorted(raw_crit.items(), key=lambda kv: int(kv[0]))
+                except ValueError, TypeError:
+                    ordered_items = list(raw_crit.items())
+                crit_list = [str(v).strip() for _, v in ordered_items if str(v).strip()]
+            else:
+                crit_list = [str(v).strip() for v in (raw_crit or []) if str(v).strip()]
+            if strict and len(crit_list) < 2:
+                raise ValueError(f"Decision score question '{q_name}' requires at least 2 rubric levels.")
+            normalized[q_name] = {
+                "type": "score",
+                "instructions": str(q_val.instructions),
+                "criteria": crit_list,
+            }
+        elif isinstance(q_val, Noul):
+            instr = str(q_val.instructions)
+            if fold_noul_criteria:
+                t_desc, f_desc = _extract_noul_criteria_pair(getattr(q_val, "criteria", None))
+                if t_desc or f_desc:
+                    parts = [instr]
+                    if t_desc:
+                        parts.append(f"- True/Yes criteria: {t_desc}")
+                    if f_desc:
+                        parts.append(f"- False/No criteria: {f_desc}")
+                    instr = "\n".join(parts)
+            normalized[q_name] = {"type": "noul", "instructions": instr}
+        elif hasattr(q_val, "instructions"):
+            q_type = str(getattr(q_val, "type", "choice" if hasattr(q_val, "criteria") else "noul")).lower()
+            instr = str(getattr(q_val, "instructions", f"Evaluate {q_name}"))
+            entry: dict[str, Any] = {"type": q_type, "instructions": instr}
+            if q_type != "noul" and hasattr(q_val, "criteria"):
+                entry["criteria"] = getattr(q_val, "criteria")
+            normalized[q_name] = entry
+        else:
+            normalized[q_name] = {"type": "noul", "instructions": str(q_val)}
+    return normalized
+
+
+def parse_decisions_json_response(
+    data: Mapping[str, Any],
+    *,
+    default_model: str,
+) -> SystemOneResponse:
+    """Parse Google / OpenRouter Decisions API JSON into a canonical SystemOneResponse."""
+    raw_answers = data.get("answers")
+    if not isinstance(raw_answers, Mapping):
+        raise ValueError("Decisions API response missing valid 'answers' object.")
+
+    answers: dict[str, Union[ChoiceAnswer, ScoreAnswer, NoulAnswer]] = {}
+    for q_name, ans in raw_answers.items():
+        if not isinstance(ans, Mapping):
+            continue
+        a_type = str(ans.get("type", "noul")).strip().lower()
+        if a_type == "choice":
+            raw_probs = ans.get("probabilities") or {}
+            probs_str = {str(k): float(v) for k, v in raw_probs.items()} if isinstance(raw_probs, Mapping) else {}
+            answers[str(q_name)] = ChoiceAnswer(
+                choice=str(ans.get("choice", "")),
+                confidence=float(ans.get("confidence", 1.0)),
+                probabilities=probs_str,
+            )
+        elif a_type == "score":
+            raw_legend = ans.get("legend") or {}
+            raw_probs = ans.get("probabilities") or {}
+            legend_int: dict[int, str | dict[str, Any] | list[Any]] = {}
+            if isinstance(raw_legend, Mapping):
+                for lk, lv in raw_legend.items():
+                    try:
+                        legend_int[int(lk)] = str(lv)
+                    except ValueError, TypeError:
+                        continue
+            probs_int: dict[int, float] = {}
+            if isinstance(raw_probs, Mapping):
+                for pk, pv in raw_probs.items():
+                    try:
+                        probs_int[int(pk)] = float(pv)
+                    except ValueError, TypeError:
+                        continue
+            answers[str(q_name)] = ScoreAnswer(
+                score=float(ans.get("score", 0.0)),
+                confidence=float(ans.get("confidence", 1.0)),
+                legend=legend_int,
+                probabilities=probs_int,
+            )
+        else:
+            prob = float(ans.get("noul", 0.5))
+            answers[str(q_name)] = NoulAnswer(noul=prob)
+
+    usage_data = data.get("usage")
+    if not isinstance(usage_data, Mapping):
+        usage_data = {}
+    in_tok = int(usage_data.get("total_input_tokens", usage_data.get("input_tokens", 0)) or 0)
+    out_tok = int(usage_data.get("total_output_tokens", usage_data.get("output_tokens", 0)) or 0)
+    return SystemOneResponse(
+        model=str(data.get("model") or default_model),
+        answers=answers,
+        usage=Usage(input_tokens=in_tok, output_tokens=out_tok),
+    )
 
 
 def is_high_confidence(result: dict[str, Any], min_confidence: float = 0.70) -> bool:
@@ -356,6 +560,8 @@ __all__ = [
     "is_high_confidence",
     "jev_questions_to_schema",
     "list_to_jev_questions",
+    "normalize_decisions_questions",
+    "parse_decisions_json_response",
     "parse_jev_response_to_dict",
     "schema_to_jev_questions",
 ]

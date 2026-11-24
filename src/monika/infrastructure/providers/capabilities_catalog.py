@@ -29,6 +29,7 @@ class ModelCapabilities:
     supports_caching: bool = False
     normalize_content: bool = False
     supports_native_thinking: bool = False
+    supports_native_decisions: bool = False
 
     @property
     def supports_tool_calling(self) -> bool:

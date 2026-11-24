@@ -17542,6 +17542,7 @@
 - **Classes**:
   - `class FallbackClientWrapper(BaseLLMClient)`: Wrapper that tries primary model, and if it fails, tries fallback models.
     - `__init__(factory: LLMFactory, primary: str, fallbacks: list[str], ...)`
+    - `supports_native_decisions() -> bool` - *Return True when the configured primary slot is a native System One decision engine.*
     - `provider_name() -> str` - *Return the provider name of the currently active model slot.*
     - `provider_name(value: str) -> None`
     - `set_thinking_budget(budget: int) -> None`
@@ -17566,6 +17567,8 @@
   - `is_key_cooling(provider_obj: Any, api_key: Optional[str], now: float) -> bool`: Check model-isolated and global RPD key cooldown state.
   - `is_paid_key(provider_obj: Any, api_key: Optional[str]) -> bool`: Return True when the given key is an explicit paid key and not in the free pool.
   - `get_api_key(provider_obj: Any, sticky: bool) -> Optional[str]`: Select an eligible free or paid Gemini API key, failing closed when budget is paused.
+  - `is_forbidden_key_error(error: Any) -> bool`: Return True when an error reflects a project/key-scoped HTTP 403 rejection.
+  - `mark_key_forbidden(provider_obj: Any, api_key: str, error: Any, ...) -> None`: Permanently cool a 403-rejected Gemini key for 24h and sync CredentialPool.
   - `is_transient_error(error: Any) -> bool`: Return True if an error indicates transient Gemini rate-limit or capacity overload.
   - `handle_rate_limit_error(api_key: str, error: Exception, method_name: str, ...) -> None`: Classify Gemini 429/5xx overload or RPD errors and record key/model cooldowns.
   - `build_stream_config(settings: Optional[dict[str, Any]], thinking_level: Any) -> StreamConfig`: Create StreamConfig with longer idle grace periods for thinking models.
@@ -17578,7 +17581,7 @@
     - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
     - `set_api_key(api_key: str) -> None` - *Update active API key on this GeminiProvider instance.*
     - `clear_cooldowns() -> None` - *Clear all active cooldowns across models and keys.*
-    - `rotate_api_key() -> None` - *Rotate active key index to the next free API key.*
+    - `rotate_api_key() -> None` - *Rotate active key index to the next free API key across all Gemini subclasses.*
     - `set_thinking_budget(budget: int) -> None` - *Set thinking budget and resolve corresponding Gemini thinking level.*
     - `async generate(prompt: str, system: Any, temperature: Optional[float], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`

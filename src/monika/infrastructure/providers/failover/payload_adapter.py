@@ -268,7 +268,8 @@ async def prepare_slot_call(
         elif safe_args and isinstance(safe_args[0], list):
             safe_args[0] = preserve_fn(safe_args[0], target_prov)
 
-    if provider != "typesafe":
+    is_native_s1 = provider == "typesafe" or getattr(client, "supports_native_decisions", False) is True
+    if not is_native_s1:
         adapt_non_typesafe_payload(method_name, safe_args, safe_kwargs)
 
     await emit_hook_fn(
@@ -302,6 +303,17 @@ def compute_slot_timeout(
 ) -> float:
     if explicit_timeout is not None:
         return per_model_timeout
+
+    from monika.core.analytics.gemini_model_families import (
+        is_gemini_decision_model,
+        is_gemini_interactions_agent_model,
+    )
+
+    if getattr(client, "supports_native_decisions", False) is True or is_gemini_decision_model(model):
+        return min(float(per_model_timeout), 30.0)
+
+    if is_gemini_interactions_agent_model(model):
+        return max(float(per_model_timeout), 240.0)
 
     from monika.infrastructure.providers.capabilities import resolve_stale_timeout_floor
 

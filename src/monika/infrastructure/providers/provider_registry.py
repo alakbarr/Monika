@@ -119,7 +119,10 @@ def _register_builtins():
         )
 
     def _create_gemini(model_name, settings, role_config, task_role="default", **kwargs):
-        from monika.infrastructure.providers.gemini_provider import GeminiProvider
+        from monika.core.analytics.gemini_model_families import (
+            is_gemini_decision_model,
+            is_gemini_interactions_agent_model,
+        )
 
         max_tokens = role_config.get("max_tokens", 8192)
         max_tool_turns = role_config.get("max_tool_turns", 15)
@@ -127,12 +130,54 @@ def _register_builtins():
         thinking_level = kwargs.get("thinking_level", "none")
         pooled_key = kwargs.get("api_key")
         gemini_tier = kwargs.get("gemini_tier") or role_config.get("gemini_tier") or role_config.get("tier")
-        key_kwargs = {"gemini_tier": gemini_tier} if gemini_tier else {}
+        key_kwargs: dict[str, Any] = {"gemini_tier": gemini_tier} if gemini_tier else {}
         if pooled_key:
             key_kwargs["api_key"] = pooled_key
-        client = GeminiProvider(
-            model_name, max_tokens, max_tool_turns, thinking_level, settings, temperature, role=task_role, **key_kwargs
-        )
+
+        if is_gemini_decision_model(model_name):
+            from monika.infrastructure.providers.gemini.decision_provider import GeminiDecisionProvider
+
+            raw_conf = kwargs.get("confidence_threshold")
+            if raw_conf is None:
+                raw_conf = role_config.get("confidence_threshold", 0.70)
+            client = GeminiDecisionProvider(
+                model_name,
+                max_tokens,
+                max_tool_turns,
+                "none",
+                settings,
+                temperature,
+                role=task_role,
+                confidence_threshold=float(raw_conf),
+                **key_kwargs,
+            )
+        elif is_gemini_interactions_agent_model(model_name):
+            from monika.infrastructure.providers.gemini.interactions_provider import GeminiInteractionsProvider
+
+            client = GeminiInteractionsProvider(
+                model_name,
+                max_tokens,
+                max_tool_turns,
+                thinking_level,
+                settings,
+                temperature,
+                role=task_role,
+                role_config=role_config,
+                **key_kwargs,
+            )
+        else:
+            from monika.infrastructure.providers.gemini_provider import GeminiProvider
+
+            client = GeminiProvider(
+                model_name,
+                max_tokens,
+                max_tool_turns,
+                thinking_level,
+                settings,
+                temperature,
+                role=task_role,
+                **key_kwargs,
+            )
         if pooled_key and hasattr(client, "api_key"):
             setattr(client, "api_key", pooled_key)
         return client

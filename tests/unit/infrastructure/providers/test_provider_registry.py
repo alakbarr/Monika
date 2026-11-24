@@ -60,3 +60,43 @@ def test_provider_registry_unknown_returns_none():
         role_config={},
     )
     assert client is None
+
+
+def test_provider_registry_gemini_specialized_subclasses():
+    from monika.infrastructure.providers.gemini.client import GeminiProvider
+    from monika.infrastructure.providers.gemini.decision_provider import GeminiDecisionProvider
+    from monika.infrastructure.providers.gemini.interactions_provider import GeminiInteractionsProvider
+
+    dec = ProviderRegistry.create_client(
+        provider_name="gemini",
+        model_name="gemini-decision-1",
+        settings={},
+        role_config={"confidence_threshold": 0.85},
+        task_role="jev_news_realtime",
+    )
+    assert isinstance(dec, GeminiDecisionProvider)
+    assert isinstance(dec, GeminiProvider)
+    assert dec.confidence_threshold == pytest.approx(0.85)
+    assert dec.supports_native_decisions is True
+
+    inter = ProviderRegistry.create_client(
+        provider_name="gemini",
+        model_name="antigravity-preview-latest",
+        settings={},
+        role_config={"per_model_timeout_seconds": 300.0},
+        task_role="strategy_discovery",
+    )
+    assert isinstance(inter, GeminiInteractionsProvider)
+    assert isinstance(inter, GeminiProvider)
+    assert inter.default_timeout_sec == pytest.approx(300.0)
+    assert inter.supports_non_streaming is False
+
+    std = ProviderRegistry.create_client(
+        provider_name="gemini",
+        model_name="gemini-3.8-flash",
+        settings={},
+        role_config={},
+        task_role="debate_judge",
+    )
+    assert type(std) is GeminiProvider
+    assert not hasattr(std, "system_one")

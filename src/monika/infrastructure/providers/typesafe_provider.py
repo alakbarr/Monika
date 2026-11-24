@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 from monika.core.primitives.jev_primitives import (
     list_to_jev_questions,
+    normalize_decisions_questions,
+    parse_decisions_json_response,
     parse_jev_response_to_dict,
     schema_to_jev_questions,
 )
@@ -124,9 +126,6 @@ class TypeSafeProvider(BaseLLMClient):
 
     async def _call_openrouter_decisions(self, state: Any, questions: dict, timeout: float = 15.0) -> Any:
         """Invokes OpenRouter's native alpha decisions endpoint for gpt-6-luna-decisions."""
-        from typesafe_sdk import Choice, Noul, Score, SystemOneResponse, ChoiceAnswer, NoulAnswer, ScoreAnswer
-        from typesafe_sdk._core.response_types import Usage
-
         if not self.api_key:
             raise APIStatusError(
                 status=401,
@@ -134,33 +133,7 @@ class TypeSafeProvider(BaseLLMClient):
                 status_name="Unauthorized",
             )
 
-        normalized_q: dict[str, Any] = {}
-        for q_name, q_val in questions.items():
-            if isinstance(q_val, dict):
-                d = dict(q_val)
-                if d.get("type") == "choice" and "criteria" not in d:
-                    choices = d.get("choices") or d.get("options") or []
-                    d["criteria"] = {str(c): str(c) for c in choices}
-                normalized_q[q_name] = d
-            elif isinstance(q_val, Choice):
-                normalized_q[q_name] = {
-                    "type": "choice",
-                    "instructions": q_val.instructions,
-                    "criteria": q_val.criteria,
-                }
-            elif isinstance(q_val, Score):
-                normalized_q[q_name] = {"type": "score", "instructions": q_val.instructions, "criteria": q_val.criteria}
-            elif isinstance(q_val, Noul):
-                normalized_q[q_name] = {"type": "noul", "instructions": q_val.instructions}
-            elif hasattr(q_val, "instructions"):
-                q_type = getattr(q_val, "type", "choice" if hasattr(q_val, "criteria") else "noul")
-                normalized_q[q_name] = {
-                    "type": q_type,
-                    "instructions": getattr(q_val, "instructions", ""),
-                    "criteria": getattr(q_val, "criteria", {}),
-                }
-            else:
-                normalized_q[q_name] = {"type": "noul", "instructions": str(q_val)}
+        normalized_q = normalize_decisions_questions(questions, fold_noul_criteria=False)
 
         payload = {
             "model": self.model or "openai/gpt-6-luna-decisions",
@@ -189,37 +162,7 @@ class TypeSafeProvider(BaseLLMClient):
                         url=url,
                     )
                 data = await resp.json()
-                answers = {}
-                for k, v in data.get("answers", {}).items():
-                    v_type = v.get("type")
-                    if v_type == "choice":
-                        answers[k] = ChoiceAnswer(
-                            choice=v.get("choice", ""),
-                            confidence=float(v.get("confidence", 1.0)),
-                            probabilities=v.get("probabilities", {}),
-                        )
-                    elif v_type == "score":
-                        answers[k] = ScoreAnswer(
-                            score=float(v.get("score", 0)),
-                            confidence=float(v.get("confidence", 1.0)),
-                            legend=v.get("legend", {}),
-                            probabilities=v.get("probabilities", {}),
-                        )
-                    else:
-                        prob = float(v.get("noul", 0.5))
-                        answers[k] = NoulAnswer(
-                            noul=prob,
-                        )
-                usage_data = data.get("usage", {})
-                usage = Usage(
-                    input_tokens=int(usage_data.get("input_tokens", 0)),
-                    output_tokens=int(usage_data.get("output_tokens", 0)),
-                )
-                return SystemOneResponse(
-                    model=data.get("model", self.model),
-                    answers=answers,
-                    usage=usage,
-                )
+                return parse_decisions_json_response(data, default_model=self.model)
 
     def _get_typesafe_client(self) -> "AsyncTypeSafeClient":
         """Lazy initialization of AsyncTypeSafeClient for direct TypeSafe models."""

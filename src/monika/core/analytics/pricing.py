@@ -21,6 +21,11 @@ from monika.core.analytics._pricing_catalog import (
     _FREE as _FREE,
 )
 
+from monika.core.analytics.gemini_model_families import (
+    is_gemini_decision_model,
+    is_gemini_interactions_agent_model,
+)
+
 logger = logging.getLogger("TradingAgent.Pricing")
 
 
@@ -35,7 +40,11 @@ def infer_provider_from_model(model_name: str) -> str:
         return "9router"
     if clean.startswith("vertex/"):
         return "vertex"
-    if clean.startswith(("gemini-", "models/gemini", "google/gemini-")):
+    if (
+        clean.startswith(("gemini:", "gemini-", "models/gemini", "google/gemini-"))
+        or is_gemini_decision_model(clean)
+        or is_gemini_interactions_agent_model(clean)
+    ):
         return "gemini"
     if clean.startswith(("groq-", "groq/")):
         return "groq"
@@ -156,6 +165,8 @@ def is_paid_model(
         if str(inferred_plan or "").strip().lower() == "paid":
             return True
         bare_gemini = clean_name.split(":", 1)[-1].split("/", 1)[-1]
+        if is_gemini_decision_model(bare_gemini) or is_gemini_interactions_agent_model(bare_gemini):
+            return False
         # Only direct Gemini AI Studio Flash/Gemma/Hydrogen tiers have a free tier; Pro/Argon/Ultra/unknown fail closed as paid
         if any(tok in bare_gemini for tok in ("flash", "gemma", "hydrogen", "learnlm")) and not any(
             paid_tok in bare_gemini for paid_tok in ("pro", "ultra", "argon")
@@ -208,7 +219,11 @@ def get_price(model_name: str) -> Price:
         mapped = OPENROUTER_PRICING_MAP[clean_name]
         return PRICING.get(mapped, _FREE)
 
-    # 4. Cek stripping provider prefix (e.g. 'anthropic/claude-sonnet-5' -> 'claude-sonnet-5')
+    # 4. Cek stripping provider prefix (e.g. 'anthropic/claude-sonnet-5' or 'gemini:gemini-decision-1')
+    if clean_name.startswith("gemini:"):
+        g_suffix = clean_name.split(":", 1)[1]
+        if g_suffix in PRICING:
+            return PRICING[g_suffix]
     if "/" in clean_name:
         suffix = clean_name.split("/", 1)[1]
         if suffix in FREE_TIER_MODELS or suffix.endswith(":free") or ":free" in suffix:

@@ -75,6 +75,8 @@ CANDIDATE_MODELS: list[str] = [
     "claude-3-7-sonnet",
     "claude-3-5-sonnet",
     "gemini-4-argon",
+    "gemini-decision-1",
+    "antigravity-preview-latest",
     "gemini-3.8-flash",
     "gemini-3.7-flash",
     "gemini-3.6-flash",
@@ -131,6 +133,7 @@ DEFAULT_TIER_MODELS: Dict[str, List[str]] = {
         "groq-qwen3.6-27b",
     ],
     "system_one": [
+        "gemini-decision-1",
         "jev-latest",
         "kev-4b",
         "gemini-3.5-flash-lite",

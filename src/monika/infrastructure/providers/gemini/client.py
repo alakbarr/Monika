@@ -12,10 +12,12 @@ from monika.infrastructure.providers.gemini.auth_cooldown import (
     build_stream_config,
     get_api_key,
     handle_rate_limit_error,
+    is_forbidden_key_error,
     is_key_cooling,
     is_paid_key,
     is_transient_error,
     logger,
+    mark_key_forbidden,
     set_thinking_budget_and_level,
 )
 from monika.infrastructure.providers.gemini.request_builder import (
@@ -103,11 +105,18 @@ class GeminiProvider(BaseLLMClient):
 
     @classmethod
     def rotate_api_key(cls) -> None:
-        """Rotate active key index to the next free API key."""
-        cls._key_index += 1
+        """Rotate active key index to the next free API key across all Gemini subclasses."""
+        GeminiProvider._key_index += 1
 
     def _get_api_key(self, sticky: bool = False) -> Optional[str]:
         return get_api_key(self, sticky=sticky)
+
+    @classmethod
+    def _is_forbidden_key_error(cls, error: Any) -> bool:
+        return is_forbidden_key_error(error)
+
+    def _mark_key_forbidden(self, api_key: str, error: Any, method_name: str = "generate") -> None:
+        mark_key_forbidden(self, api_key, error, method_name=method_name)
 
     @classmethod
     def _is_transient_error(cls, error: Any) -> bool:

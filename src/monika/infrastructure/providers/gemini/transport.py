@@ -272,18 +272,8 @@ async def execute_generate_loop(
                 continue
             err_str = str(exc)
             status_code = getattr(exc, "status", None)
-            if (
-                status_code == 403
-                or "403" in err_str
-                or "PERMISSION_DENIED" in err_str
-                or "insufficient authentication scopes" in err_str
-            ) and api_key:
-                clean_msg = format_api_error_summary(403, getattr(exc, "body", "") or err_str)
-                logger.warning(
-                    f"Gemini key ({mask_credential(api_key)}) rejected with 403 / insufficient scopes in generate. Cooling key for 24h and failing over to next pool key: {clean_msg}"
-                )
-                provider_obj._key_cooldowns[api_key] = time.time() + 86400.0
-                provider_obj.rotate_api_key()
+            if provider_obj._is_forbidden_key_error(exc) and api_key:
+                provider_obj._mark_key_forbidden(api_key, exc, method_name="generate")
                 continue
             clean_msg = format_api_error_summary(getattr(exc, "status", 500), getattr(exc, "body", "") or err_str)
             logger.warning(

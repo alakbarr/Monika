@@ -72,6 +72,16 @@ PRICING: dict[str, Price] = {
     "claude-3-opus-20240229": Price(15.00, 3.75, 75.00),
     "claude-opus-3": Price(15.00, 3.75, 75.00),
     # --- Google Gemini Models ---
+    "gemini-decision-1": Price(0.10, 0.01, 0.0, "Google Gemini Decision 1 - $0.10/1M input, $0 output"),
+    "antigravity-preview-latest": Price(
+        2.00, 0.20, 10.00, "Google Antigravity Agent Preview Latest (Interactions API)"
+    ),
+    "antigravity-preview-09-2026": Price(
+        2.00, 0.20, 10.00, "Google Antigravity Agent Preview 09-2026 (Interactions API)"
+    ),
+    "antigravity-preview-05-2026": Price(
+        2.00, 0.20, 10.00, "Google Antigravity Agent Preview 05-2026 (Interactions API)"
+    ),
     "gemini-4-hydrogen": Price(2.00, 0.10, 10.00, "Google Gemini 4 Hydrogen frontier reasoning rate"),
     "gemini-pro-orchestrator-g1-pro": Price(2.00, 0.10, 10.00, "Google Gemini Pro Orchestrator G1 Pro rate"),
     "gemini-4-argon": Price(2.00, 0.10, 10.00, "Google Gemini 4 Argon frontier reasoning rate"),

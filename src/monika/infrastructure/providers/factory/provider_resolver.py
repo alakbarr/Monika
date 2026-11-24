@@ -4,6 +4,10 @@ import logging
 import os
 from typing import Optional
 
+from monika.core.analytics.gemini_model_families import (
+    is_gemini_decision_model,
+    is_gemini_interactions_agent_model,
+)
 from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES
 
 logger = logging.getLogger("TradingAgent.LLMFactory")
@@ -105,6 +109,9 @@ def is_model_compatible_with_provider(
     ):
         return prov == "typesafe"
 
+    if is_gemini_decision_model(clean_name) or is_gemini_interactions_agent_model(clean_name):
+        return prov == "gemini"
+
     if prov in ("antigravity", "agy"):
         return cat.get("provider") in ("antigravity", "agy") or any(
             any(k in n for k in ("gemini", "claude", "opus", "sonnet", "gpt-oss", "orchestrator", "hydrogen", "argon"))
@@ -112,7 +119,10 @@ def is_model_compatible_with_provider(
             for n in combined_names
         )
     if prov in ("gemini", "vertex"):
-        return any("gemini" in n or "gemma" in n or n.startswith("google/") for n in combined_names)
+        return any(
+            "gemini" in n or "gemma" in n or n.startswith("google/") or is_gemini_interactions_agent_model(n)
+            for n in combined_names
+        )
     if prov == "anthropic":
         return any(
             any(k in n for k in ("claude", "opus", "sonnet", "haiku", "fable")) or n.startswith("anthropic/")
@@ -188,6 +198,9 @@ def resolve_provider(
 
     if catalog_provider == "typesafe":
         return "typesafe"
+
+    if is_gemini_decision_model(clean_name) or is_gemini_interactions_agent_model(clean_name):
+        return "gemini"
 
     if isinstance(role_config, dict):
         slot_prov = role_config.get(f"{slot_name}_provider") if slot_name else None

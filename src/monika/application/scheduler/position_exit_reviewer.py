@@ -195,7 +195,7 @@ class PositionExitReviewer:
                     prescreen_res = await jev_exit_client.classify_json(prompt="", state=state, jev_questions=exit_q)
                     if (
                         prescreen_res
-                        and prescreen_res.get("thesis_still_valid") is True
+                        and prescreen_res.get("thesis_still_valid") in (True, "YES")
                         and prescreen_res.get("exit_urgency", 0) <= 1
                     ):
                         logger.info(

@@ -50,7 +50,10 @@ async def classify_news_batch_with_jev(
 
     raw_jev = client
     is_double = hasattr(client, "_mock_children") or hasattr(client, "_mock_return_value")
-    if not is_double:
+    use_wrapper_directly = (
+        not is_double and hasattr(client, "system_one") and getattr(client, "supports_native_decisions", False) is True
+    )
+    if not is_double and not use_wrapper_directly:
         try:
             if hasattr(type(client), "_get_client"):
                 resolved_c = client._get_client()
@@ -170,6 +173,8 @@ async def classify_news_batch_with_jev(
 
         try:
             resp = await raw_jev.system_one(state=state, questions=questions, timeout=15.0)
+            if resp is None or not getattr(resp, "answers", None):
+                return None
 
             impact_ans = resp.answers.get("impact")
             surprise_ans = resp.answers.get("surprise_magnitude")

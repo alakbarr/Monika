@@ -390,7 +390,8 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
 
                 if isinstance(result, dict):
                     result = dict(result)
-                    is_jev_fallback = provider != "typesafe" and kwargs.get("jev_questions") is not None
+                    is_native_s1 = provider == "typesafe" or getattr(client, "supports_native_decisions", False) is True
+                    is_jev_fallback = (not is_native_s1) and kwargs.get("jev_questions") is not None
                     if is_jev_fallback:
                         result["_is_fallback"] = True
                         result.setdefault("_confidence", None)

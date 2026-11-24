@@ -385,7 +385,9 @@ async def invoke_system_one(
     t0 = time.monotonic()
     try:
         if hasattr(client, "classify_json") and (
-            "typesafe" in client.__class__.__name__.lower() or "jev" in model_name.lower()
+            getattr(client, "supports_native_decisions", False) is True
+            or "typesafe" in client.__class__.__name__.lower()
+            or "jev" in model_name.lower()
         ):
             # Native TypeSafe JEV System One path
             out = await client.classify_json(

@@ -198,6 +198,7 @@ class TaskRoleConfig(SubscriptableConfig):
     thinking: Any | None = None
     thinking_budget: int | None = Field(default=None, ge=0)
     batch_size: int | None = Field(default=None, ge=1)
+    confidence_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class SmallRolesAnchorConfig(SubscriptableConfig):

@@ -321,7 +321,9 @@ Respond JSON array of objects:
                 force_anchor_for_capable=True,
             )
             try:
-                is_typesafe = getattr(self._classification_verifier, "provider_name", None) == "typesafe"
+                is_typesafe = getattr(self._classification_verifier, "provider_name", None) == "typesafe" or (
+                    getattr(self._classification_verifier, "supports_native_decisions", False) is True
+                )
                 if is_typesafe:
                     from typesafe_sdk import Choice
 
