@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from typing import Any, overload
+from typing import Any, cast, overload
 
 import numpy as np
 import pandas as pd
@@ -60,22 +60,8 @@ def ts_rank(df: Any, n: int) -> Any:
         return pd.DataFrame(res_arr, index=input_df.index, columns=input_df.columns)
 
     if T < n:
-
-        def _last_rank(sub: np.ndarray) -> float:
-            if np.isnan(sub).all():
-                return np.nan
-            last = sub[-1]
-            if np.isnan(last):
-                return np.nan
-            valid = sub[~np.isnan(sub)]
-            if valid.size == 0:
-                return np.nan
-            less = (valid < last).sum()
-            eq = (valid == last).sum()
-            return float((less + 0.5 * (eq + 1)) / valid.size)
-
-        res = input_df.rolling(window=n, min_periods=n).apply(_last_rank, raw=True)
-        return res.iloc[:, 0].rename(s_name) if is_series else res
+        nan_df = pd.DataFrame(np.nan, index=input_df.index, columns=input_df.columns)
+        return nan_df.iloc[:, 0].rename(s_name) if is_series else nan_df
 
     windows = sliding_window_view(arr, window_shape=n, axis=0)
     last_vals = windows[:, :, -1]
@@ -127,11 +113,8 @@ def ts_scale(df: Any, n: int, a: float = 1.0) -> Any:
     if n < 1:
         raise ValueError(f"ts_scale window must be >= 1, got {n}")
     df_f = _as_float(df) if isinstance(df, (pd.DataFrame, pd.Series)) else pd.Series(df, dtype=np.float64)
-    abs_sum = df_f.abs().rolling(window=n, min_periods=n).sum()
-    if isinstance(abs_sum, (pd.Series, pd.DataFrame)):
-        denom = abs_sum.where(abs_sum > 0)
-    else:
-        denom = pd.Series(abs_sum, index=df_f.index, dtype=np.float64).where(abs_sum > 0)
+    abs_sum = cast("pd.DataFrame | pd.Series", df_f.abs().rolling(window=n, min_periods=n).sum())
+    denom = abs_sum.where(abs_sum > 0)
     res = (df_f * a) / denom
     return res.replace([np.inf, -np.inf], np.nan)
 
@@ -167,8 +150,6 @@ def ts_corr(x: Any, y: Any, n: int) -> Any:
     ya = y_f.reindex(columns=cols)
     corr = xa.rolling(window=n, min_periods=n).corr(ya)
     res = corr.replace([np.inf, -np.inf], np.nan)
-    if isinstance(x, pd.Series) and isinstance(y, pd.Series):
-        return res.iloc[:, 0]
     return res
 
 
@@ -195,8 +176,6 @@ def ts_cov(x: Any, y: Any, n: int) -> Any:
     ya = y_f.reindex(columns=cols)
     cov = xa.rolling(window=n, min_periods=n).cov(ya)
     res = cov.replace([np.inf, -np.inf], np.nan)
-    if isinstance(x, pd.Series) and isinstance(y, pd.Series):
-        return res.iloc[:, 0]
     return res
 
 
@@ -223,10 +202,9 @@ def _dispatch_rolling_1d(df: Any, n: int, op_name: str, rust_fn_name: str, ddof:
 
     if isinstance(df, pd.Series):
         arr = df.to_numpy(dtype=np.float64)
-        if arr.ndim == 1:
-            fast = rust_fn(arr, n)
-            if fast is not None:
-                return pd.Series(fast, index=df.index, name=df.name)
+        fast = rust_fn(arr, n)
+        if fast is not None:
+            return pd.Series(fast, index=df.index, name=df.name)
         roll = df.rolling(window=n, min_periods=n)
         return getattr(roll, op_name)(ddof=ddof) if ddof is not None else getattr(roll, op_name)()
 
@@ -343,8 +321,6 @@ def ts_argmax(df: Any, n: int) -> Any:
         return res_df.iloc[:, 0].rename(s_name) if is_series else res_df
 
     def _argmax_last(sub: np.ndarray) -> float:
-        if np.isnan(sub).any():
-            return np.nan
         return float(np.argmax(sub))
 
     res_df = input_df.rolling(window=n, min_periods=n).apply(_argmax_last, raw=True)
@@ -391,8 +367,6 @@ def ts_argmin(df: Any, n: int) -> Any:
         return res_df.iloc[:, 0].rename(s_name) if is_series else res_df
 
     def _argmin_last(sub: np.ndarray) -> float:
-        if np.isnan(sub).any():
-            return np.nan
         return float(np.argmin(sub))
 
     res_df = input_df.rolling(window=n, min_periods=n).apply(_argmin_last, raw=True)
@@ -456,14 +430,8 @@ def decay_linear(df: Any, n: int) -> Any:
         )
 
     if T < n:
-
-        def _apply(sub: np.ndarray) -> float:
-            if np.isnan(sub).any():
-                return np.nan
-            return float(np.dot(sub, weights))
-
-        res_df = input_df.rolling(window=n, min_periods=n).apply(_apply, raw=True)
-        return res_df.iloc[:, 0].rename(s_name) if is_series else res_df
+        nan_df = pd.DataFrame(np.nan, index=input_df.index, columns=input_df.columns)
+        return nan_df.iloc[:, 0].rename(s_name) if is_series else nan_df
 
     windows = sliding_window_view(arr, window_shape=n, axis=0)
     nan_mask = np.isnan(windows).any(axis=2)
@@ -499,18 +467,15 @@ def _calc_resi_rsqr(df: pd.DataFrame, window: int) -> tuple[pd.Series, pd.Series
     y_mean = np.mean(valid_windows, axis=1)
     y_dm = valid_windows - y_mean[:, None]
     cov_xy = np.dot(y_dm, x_dm)
-    slope = cov_xy / sum_x_dm2 if sum_x_dm2 > 1e-12 else np.zeros_like(cov_xy)
+    slope = cov_xy / sum_x_dm2
     intercept = y_mean - slope * x_mean
     y_pred = intercept + slope * (window - 1)
     residuals = valid_windows[:, -1] - y_pred
 
     ss_tot = np.sum(y_dm**2, axis=1)
-    if sum_x_dm2 > 1e-12:
-        denom = sum_x_dm2 * ss_tot
-        safe_denom = np.where(denom > 1e-12, denom, 1.0)
-        r2 = np.where(denom > 1e-12, (cov_xy**2) / safe_denom, 0.0)
-    else:
-        r2 = np.zeros_like(ss_tot)
+    denom = sum_x_dm2 * ss_tot
+    safe_denom = np.where(denom > 1e-12, denom, 1.0)
+    r2 = np.where(denom > 1e-12, (cov_xy**2) / safe_denom, 0.0)
 
     dest_indices = np.arange(window - 1, n)[valid_mask]
     resi[dest_indices] = residuals

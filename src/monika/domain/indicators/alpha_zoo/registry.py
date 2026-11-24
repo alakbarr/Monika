@@ -267,7 +267,6 @@ class FactorRegistry:
             parts = name.split("_")
             if len(parts) == 3 and parts[2].isdigit():
                 return f"{parts[0]}_{parts[1]}{parts[2]}"
-        else:
             match = re.match(r"(qlib_\w+?)(\d+)$", name)
             if match:
                 return f"{match.group(1)}_{match.group(2)}"
