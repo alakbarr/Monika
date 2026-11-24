@@ -349,8 +349,16 @@ async def test_openrouter_transient_and_billing_errors_raise_for_failover() -> N
 
 
 @pytest.mark.asyncio
-async def test_gemini_max_tokens_does_not_rotate_global_api_key() -> None:
+async def test_gemini_max_tokens_does_not_rotate_global_api_key(db_session, monkeypatch: pytest.MonkeyPatch) -> None:
     """finishReason=MAX_TOKENS must never rotate global GeminiProvider._key_index."""
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     mock_limiter_instance = AsyncMock()
     mock_limiter_instance.try_acquire.return_value = True
 

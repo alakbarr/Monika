@@ -190,7 +190,15 @@ def test_mt5_order_ops_retcodes():
 
 
 @pytest.mark.asyncio
-async def test_idempotency_guard_reconciliation_without_ticket():
+async def test_idempotency_guard_reconciliation_without_ticket(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     guard = IdempotencyGuard()
     key = "test_key_eurusd"
     acquired, _ = await guard.acquire_lock(key, "EURUSD", "BUY", ttl_seconds=60)

@@ -36,9 +36,9 @@ async def test_per_asset_stage_mt5_client_injection():
 
 @pytest.mark.asyncio
 @patch("anthropic.AsyncAnthropic")
-@patch("monika.infrastructure.database.db.AsyncSessionLocal")
 @patch("sqlalchemy.ext.asyncio.AsyncEngine.connect")
-async def test_main_startup_checks_with_preflight(mock_connect, mock_session_local, mock_anthropic):
+async def test_main_startup_checks_with_preflight(mock_connect, mock_anthropic, monkeypatch: pytest.MonkeyPatch):
+    import monika.infrastructure.database.db as database_db
     from monika.infrastructure.database.models import Base
 
     all_tables = [(table.name,) for table in Base.metadata.sorted_tables]
@@ -55,7 +55,9 @@ async def test_main_startup_checks_with_preflight(mock_connect, mock_session_loc
     mock_session.execute = AsyncMock(
         return_value=MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[]))))
     )
+    mock_session_local = MagicMock()
     mock_session_local.return_value.__aenter__.return_value = mock_session
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", mock_session_local)
 
     mock_client = AsyncMock()
     mock_anthropic.return_value = mock_client

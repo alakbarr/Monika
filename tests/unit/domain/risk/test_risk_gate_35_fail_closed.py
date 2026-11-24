@@ -175,12 +175,22 @@ async def test_risk_gate_rejects_live_equity_unavailable():
         ("_check_max_spread", "max_spread"),
     ],
 )
-async def test_risk_gate_individual_check_exception_fails_closed(method_name: str, check_name: str):
+async def test_risk_gate_individual_check_exception_fails_closed(
+    method_name: str, check_name: str, db_session, monkeypatch: pytest.MonkeyPatch
+):
     """
     If ANY internal check raises an unexpected exception (DB crash, network timeout,
     type error), RiskGate must catch it, log it, append to checks_failed, and
     reject the trade with approved=False.
     """
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     gate = RiskGate(_base_settings())
     sizing = _valid_sizing()
 

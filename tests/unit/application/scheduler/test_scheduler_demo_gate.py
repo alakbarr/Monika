@@ -29,8 +29,16 @@ def test_mt5_client_demo_detection():
 
 
 @pytest.mark.asyncio
-async def test_paper_gate_demo_account_allows_auto_execute(monkeypatch):
+async def test_paper_gate_demo_account_allows_auto_execute(monkeypatch, db_session):
     """When MT5 is demo account, auto_execute is allowed even if paper trades < 50."""
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     settings = {
         "trading": {
             "auto_execute": True,

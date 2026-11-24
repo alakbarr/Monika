@@ -211,8 +211,20 @@ async def test_universal_liquidity_analyzer():
     assert "hy_oas_bps" in stress
 
 
+@pytest.fixture
+def real_db(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    return db_session
+
+
 @pytest.mark.asyncio
-async def test_behavioral_alert_quarantine():
+async def test_behavioral_alert_quarantine(real_db):
     """Verify psychology alert and trading quarantine cooldown."""
     async with get_session() as session:
         res = await handle_create_behavioral_alert(
@@ -262,7 +274,7 @@ def test_chart_generator_with_ob_and_volume_profile():
 
 
 @pytest.mark.asyncio
-async def test_excel_export_executive_kpis():
+async def test_excel_export_executive_kpis(real_db):
     """Verify Excel export creates Executive_KPIs sheet."""
 
     class MockExecutor:

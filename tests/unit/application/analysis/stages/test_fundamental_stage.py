@@ -324,8 +324,15 @@ class TestFundamentalStage:
             assert "JPY: max 0.50" in user_msg
 
     @pytest.mark.asyncio
-    async def test_run_escalation_triggered_success(self):
+    async def test_run_escalation_triggered_success(self, db_session, monkeypatch: pytest.MonkeyPatch):
         from contextlib import asynccontextmanager
+        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+        import monika.infrastructure.database.db as database_db
+
+        factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+        monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
         settings = {
             "claude": {
@@ -481,8 +488,15 @@ class TestFundamentalStage:
             assert "[SELF-CONSISTENCY NOTE]" in json.loads(brief.structured_json).get("macro_narrative", "")
 
     @pytest.mark.asyncio
-    async def test_run_escalation_budget_paused_skips(self):
+    async def test_run_escalation_budget_paused_skips(self, db_session, monkeypatch: pytest.MonkeyPatch):
         from contextlib import asynccontextmanager
+        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+        import monika.infrastructure.database.db as database_db
+
+        factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+        monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
         settings = {
             "claude": {

@@ -362,9 +362,16 @@ async def test_per_asset_node_scheduler_none_guard():
 
 
 @pytest.mark.asyncio
-async def test_plan_refinement_node_execution():
+async def test_plan_refinement_node_execution(db_session, monkeypatch):
     """Verify that plan_refinement_node successfully adjusts SL, TP, and risk_multiplier."""
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
     from monika.application.graph.nodes.plan_refinement_node import plan_refinement_node
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
     state = {
         "refinement_count": 0,

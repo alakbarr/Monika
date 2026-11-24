@@ -1,13 +1,36 @@
-from tests.conftest import create_mock_async_session
-import os
-import pytest
-from fastapi.testclient import TestClient
-from unittest.mock import AsyncMock, patch, MagicMock
-from monika.interfaces.dashboard.api import app, _safe_json, set_dashboard_dependencies, _dependencies
-from monika.interfaces.dashboard.rbac import Role, resolve_role
 import datetime
+import os
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+import pytest_asyncio
+from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+import monika.infrastructure.database.db as database_db
+from monika.interfaces.dashboard.api import _dependencies, _safe_json, app, set_dashboard_dependencies
+from monika.interfaces.dashboard.rbac import Role, resolve_role
 
 client = TestClient(app)
+
+
+@pytest.fixture
+def real_db_factory(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
+    """Bind dashboard DB accessors to the test's real in-memory SQLite session factory."""
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    monkeypatch.setattr(database_db, "get_engine", lambda: db_session.bind)
+    monkeypatch.setattr(database_db, "engine", db_session.bind)
+    return factory
+
+
+@pytest_asyncio.fixture
+async def async_client(real_db_factory):
+    transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
 
 
 class TestDashboardAPI:
@@ -26,17 +49,9 @@ class TestDashboardAPI:
         assert "status" in data
         assert data["status"] == "ok"
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_overview(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
-
-        mock_res = MagicMock()
-        mock_res.scalar_one_or_none.return_value = None
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/overview")
+    @pytest.mark.asyncio
+    async def test_get_overview(self, db_session: AsyncSession, async_client: AsyncClient):
+        response = await async_client.get("/api/v1/overview")
         assert response.status_code == 200
         data = response.json()
         assert "agent_status" in data
@@ -45,145 +60,131 @@ class TestDashboardAPI:
         assert data["account_balance"] is None
         assert data["account_equity"] is None
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_positions(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_positions(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import Position
 
-        mock_res = MagicMock()
-        pos = MagicMock()
-        pos.id = 1
-        pos.mt5_ticket = 123
-        pos.symbol = "XAUUSD"
-        pos.direction = "buy"
-        pos.volume = 0.1
-        pos.entry_price = 2000.0
-        pos.sl = 1990.0
-        pos.tp = 2020.0
-        pos.opened_at = datetime.datetime.now()
-        pos.closed_at = None
-        pos.status = "open"
-        pos.pnl = 50.0
+        db_session.add(
+            Position(
+                mt5_ticket=123,
+                symbol="XAUUSD",
+                direction="buy",
+                volume=0.1,
+                entry_price=2000.0,
+                sl=1990.0,
+                tp=2020.0,
+                opened_at=datetime.datetime.now(datetime.timezone.utc),
+                closed_at=None,
+                status="open",
+                pnl=50.0,
+            )
+        )
+        await db_session.commit()
 
-        mock_res.scalars().all.return_value = [pos]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/positions")
+        response = await async_client.get("/api/v1/positions")
         assert response.status_code == 200
         data = response.json()
         assert len(data) == 1
         assert data[0]["symbol"] == "XAUUSD"
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_activity(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_activity(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import ActivityLog
 
-        mock_res = MagicMock()
-        act = MagicMock()
-        act.id = 1
-        act.timestamp = datetime.datetime.now()
-        act.category = "trading"
-        act.description = "Test"
-        act.related_id = None
-        act.actor = "system"
+        db_session.add(
+            ActivityLog(
+                timestamp=datetime.datetime.now(datetime.timezone.utc),
+                category="trading",
+                description="Test",
+                related_id=None,
+                actor="system",
+            )
+        )
+        await db_session.commit()
 
-        mock_res.scalars().all.return_value = [act]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/activity")
+        response = await async_client.get("/api/v1/activity")
         assert response.status_code == 200
         data = response.json()
         assert len(data) == 1
         assert data[0]["category"] == "trading"
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_analysis(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_analysis(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import AssetAnalysis
 
-        mock_res = MagicMock()
-        a = MagicMock()
-        a.id = 1
-        a.symbol = "XAUUSD"
-        a.decision = "buy"
-        a.confidence = 0.9
-        a.generated_at = datetime.datetime.now()
-        a.stop_loss = 1990.0
-        a.take_profit = 2020.0
-        a.rationale = "Test"
-        a.reevaluation_trigger = '{"detail": "Test"}'
-        a.invalidation = "Test"
+        db_session.add(
+            AssetAnalysis(
+                symbol="XAUUSD",
+                decision="buy",
+                confidence=0.9,
+                generated_at=datetime.datetime.now(datetime.timezone.utc),
+                stop_loss=1990.0,
+                take_profit=2020.0,
+                rationale="Test",
+                reevaluation_trigger='{"detail": "Test"}',
+                invalidation="Test",
+            )
+        )
+        await db_session.commit()
 
-        mock_res.scalars().all.return_value = [a]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/analysis")
+        response = await async_client.get("/api/v1/analysis")
         assert response.status_code == 200
         data = response.json()
         assert len(data) == 1
         assert data[0]["symbol"] == "XAUUSD"
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_orders(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_orders(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import OrderLog
 
-        mock_res = MagicMock()
-        o = MagicMock()
-        o.id = 1
-        o.action = "place"
-        o.symbol = "XAUUSD"
-        o.params_json = '{"volume": 0.1}'
-        o.requested_by = "claude"
-        o.approved_by = "risk_gate"
-        o.result = '{"ticket": 123}'
-        o.timestamp = datetime.datetime.now()
+        db_session.add(
+            OrderLog(
+                action="place",
+                symbol="XAUUSD",
+                params_json='{"volume": 0.1}',
+                requested_by="claude",
+                approved_by="risk_gate",
+                result='{"ticket": 123}',
+                timestamp=datetime.datetime.now(datetime.timezone.utc),
+            )
+        )
+        await db_session.commit()
 
-        mock_res.scalars().all.return_value = [o]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/orders")
+        response = await async_client.get("/api/v1/orders")
         assert response.status_code == 200
         data = response.json()
         assert len(data) == 1
         assert data[0]["action"] == "place"
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_risk(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_risk(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import RiskState
 
-        mock_res = MagicMock()
-        r = MagicMock()
-        r.date = datetime.datetime.now()
-        r.daily_pnl = 100.0
-        r.current_drawdown = 2.0
-        r.trading_paused = False
-        r.reason = None
+        db_session.add(
+            RiskState(
+                date=datetime.datetime.now(datetime.timezone.utc),
+                daily_pnl=100.0,
+                current_drawdown=2.0,
+                trading_paused=False,
+                reason=None,
+            )
+        )
+        await db_session.commit()
 
-        mock_res.scalar_one_or_none.return_value = r
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/risk")
+        response = await async_client.get("/api/v1/risk")
         assert response.status_code == 200
         data = response.json()
         assert data["daily_pnl"] == 100.0
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_risk_with_real_model(self, mock_session_local):
+    @pytest.mark.asyncio
+    async def test_get_risk_with_real_model(
+        self, db_session: AsyncSession, async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ):
         from monika.infrastructure.database.models import RiskState
+        from monika.infrastructure.database.repositories.service_dashboard_trading_repository import (
+            SqlAlchemyServiceDashboardTradingRepository,
+        )
 
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
-
-        mock_res = MagicMock()
         real_risk = RiskState(
             date=datetime.datetime.now(datetime.timezone.utc),
             daily_pnl=50.0,
@@ -191,10 +192,10 @@ class TestDashboardAPI:
             trading_paused=False,
             reason=None,
         )
-        mock_res.scalar_one_or_none.return_value = real_risk
-        mock_session.execute = AsyncMock(return_value=mock_res)
+        db_session.add(real_risk)
+        await db_session.commit()
 
-        response = client.get("/api/v1/risk")
+        response = await async_client.get("/api/v1/risk")
         assert response.status_code == 200
         data = response.json()
         assert data["daily_pnl"] == 50.0
@@ -202,51 +203,47 @@ class TestDashboardAPI:
 
         # Now test with dynamic starting_balance attached
         setattr(real_risk, "starting_balance", 1000.0)
-        response2 = client.get("/api/v1/risk")
+
+        async def _return_risk(self, *, today_start, tx_opener=None):
+            return {"risk": real_risk, "recent_closed": [], "open_positions": []}
+
+        monkeypatch.setattr(SqlAlchemyServiceDashboardTradingRepository, "fetch_risk_overview_records", _return_risk)
+        response2 = await async_client.get("/api/v1/risk")
         assert response2.status_code == 200
         data2 = response2.json()
         assert data2["daily_pnl_pct"] == 5.0
         assert data2["account_balance"] == 1000.0
         assert data2["account_equity"] == 1050.0
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_vix(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_vix(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import VIXData
 
-        mock_res = MagicMock()
-        v = MagicMock()
-        v.date = datetime.datetime.now()
-        v.close = 15.0
+        db_session.add(VIXData(date=datetime.datetime.now(datetime.timezone.utc), close=15.0))
+        await db_session.commit()
 
-        mock_res.scalars().all.return_value = [v]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/vix")
+        response = await async_client.get("/api/v1/vix")
         assert response.status_code == 200
         data = response.json()
         assert len(data) == 1
         assert data[0]["close"] == 15.0
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_brief(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session.add = MagicMock()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_brief(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import FundamentalBrief
 
-        mock_res = MagicMock()
-        b = MagicMock()
-        b.id = 1
-        b.generated_at = datetime.datetime.now()
-        b.valid_until = datetime.datetime.now()
-        b.content_markdown = "Test"
-        b.structured_json = '{"key": "value"}'
+        now = datetime.datetime.now(datetime.timezone.utc)
+        db_session.add(
+            FundamentalBrief(
+                generated_at=now,
+                valid_until=now + datetime.timedelta(hours=4),
+                content_markdown="Test",
+                structured_json='{"key": "value"}',
+            )
+        )
+        await db_session.commit()
 
-        mock_res.scalar_one_or_none.return_value = b
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/brief")
+        response = await async_client.get("/api/v1/brief")
         assert response.status_code == 200
         data = response.json()
         brief_data = data.get("brief", data)
@@ -324,32 +321,30 @@ class TestDashboardAPI:
         assert cycle_data["cycle_id"] == "test_cycle_001"
         assert len(cycle_data["spans"]) >= 1
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_debate_outcomes(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_debate_outcomes(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import AssetAnalysis
 
-        mock_res = MagicMock()
-        ana = MagicMock()
-        ana.id = 42
-        ana.symbol = "EURUSD"
-        ana.decision = "buy"
-        ana.confidence = 82.5
-        ana.confluence_score = 4
-        ana.risk_multiplier = 1.0
-        ana.rationale = "Bullish structure and macroeconomic divergence"
-        ana.specialist_biases_json = '{"macro": "bullish"}'
-        ana.debate_bull_thesis = '{"thesis": "Strong labor market supports EUR"}'
-        ana.debate_bear_dissent = '{"dissent": "ECB rate cuts may accelerate"}'
-        ana.debate_verdict = "buy"
-        ana.debate_reason = "Bullish conviction remains dominant"
-        ana.generated_at = datetime.datetime.now(datetime.timezone.utc)
-        ana.execution_status = "executed"
+        db_session.add(
+            AssetAnalysis(
+                symbol="EURUSD",
+                decision="buy",
+                confidence=82.5,
+                confluence_score=4,
+                risk_multiplier=1.0,
+                rationale="Bullish structure and macroeconomic divergence",
+                specialist_biases_json='{"macro": "bullish"}',
+                debate_bull_thesis='{"thesis": "Strong labor market supports EUR"}',
+                debate_bear_dissent='{"dissent": "ECB rate cuts may accelerate"}',
+                debate_verdict="buy",
+                debate_reason="Bullish conviction remains dominant",
+                generated_at=datetime.datetime.now(datetime.timezone.utc),
+                execution_status="executed",
+            )
+        )
+        await db_session.commit()
 
-        mock_res.scalars().all.return_value = [ana]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/debate-outcomes?limit=10")
+        response = await async_client.get("/api/v1/debate-outcomes?limit=10")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
@@ -360,52 +355,58 @@ class TestDashboardAPI:
         assert item["debate_bull_thesis"] == {"thesis": "Strong labor market supports EUR"}
         assert item["debate_bear_dissent"] == {"dissent": "ECB rate cuts may accelerate"}
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_mt5_signals(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_mt5_signals(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import AssetAnalysis, MT5Signal
 
-        mock_res = MagicMock()
-        sig = MagicMock()
-        sig.id = 101
-        sig.asset_analysis_id = 42
-        sig.symbol = "GBPUSD"
-        sig.action = "buy"
-        sig.status = "executed"
-        sig.mt5_ticket = 998877
-        sig.created_at = datetime.datetime.now(datetime.timezone.utc)
-        sig.executed_at = datetime.datetime.now(datetime.timezone.utc)
-        sig.error_message = None
+        ana = AssetAnalysis(
+            symbol="GBPUSD",
+            decision="buy",
+            confidence=80.0,
+            generated_at=datetime.datetime.now(datetime.timezone.utc),
+        )
+        db_session.add(ana)
+        await db_session.flush()
 
-        mock_res.scalars().all.return_value = [sig]
-        mock_session.execute = AsyncMock(return_value=mock_res)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        db_session.add(
+            MT5Signal(
+                asset_analysis_id=ana.id,
+                symbol="GBPUSD",
+                action="buy",
+                status="executed",
+                mt5_ticket=998877,
+                created_at=now,
+                executed_at=now,
+                error_message=None,
+            )
+        )
+        await db_session.commit()
 
-        response = client.get("/api/v1/signals/mt5?limit=10")
+        response = await async_client.get("/api/v1/signals/mt5?limit=10")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
         assert data["items"][0]["symbol"] == "GBPUSD"
         assert data["items"][0]["mt5_ticket"] == 998877
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_trade_triggers(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_trade_triggers(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import TradeTrigger
 
-        mock_res = MagicMock()
-        trig = MagicMock()
-        trig.id = 201
-        trig.asset_analysis_id = 42
-        trig.trigger_type = "price_level"
-        trig.status = "pending"
-        trig.condition_json = '{"level": 1.0850}'
-        trig.created_at = datetime.datetime.now(datetime.timezone.utc)
-        trig.fired_at = None
+        db_session.add(
+            TradeTrigger(
+                asset_analysis_id=None,
+                trigger_type="price_level",
+                status="pending",
+                condition_json='{"level": 1.0850}',
+                created_at=datetime.datetime.now(datetime.timezone.utc),
+                fired_at=None,
+            )
+        )
+        await db_session.commit()
 
-        mock_res.scalars().all.return_value = [trig]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/triggers?status=pending")
+        response = await async_client.get("/api/v1/triggers?status=pending")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
@@ -513,7 +514,10 @@ class TestDashboardAPI:
     # -----------------------------------------------------------------------
     # Phase 2: Config Management Tests
     # -----------------------------------------------------------------------
-    def test_get_config_settings(self):
+    def test_get_config_settings(self, tmp_path, monkeypatch):
+        dummy_yaml = tmp_path / "settings.yaml"
+        dummy_yaml.write_text("trading:\n  risk:\n    max_daily_drawdown_percent: 3.0\n", encoding="utf-8")
+        monkeypatch.setenv("SETTINGS_PATH", str(dummy_yaml))
         res = client.get("/api/v1/config/settings")
         assert res.status_code == 200
         data = res.json()
@@ -546,7 +550,8 @@ class TestDashboardAPI:
             assert res.status_code == 422
             assert res.json()["status"] == "validation_error"
 
-    def test_put_config_settings_success(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_put_config_settings_success(self, tmp_path, db_session: AsyncSession, async_client: AsyncClient):
         dummy_yaml = tmp_path / "settings.yaml"
         dummy_yaml.write_text("trading:\n  risk:\n    max_daily_drawdown_percent: 3.0\n", encoding="utf-8")
 
@@ -568,21 +573,16 @@ class TestDashboardAPI:
         }
 
         with patch.dict(os.environ, {"DASHBOARD_API_KEY": "test_adm_key", "SETTINGS_PATH": str(dummy_yaml)}):
-            with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
-                mock_session = create_mock_async_session()
-                mock_session.add = MagicMock()
-                mock_session_ctx.return_value.__aenter__.return_value = mock_session
-
-                res = client.put(
-                    "/api/v1/config/settings",
-                    headers={"X-API-Key": "test_adm_key"},
-                    json=valid_payload,
-                )
-                assert res.status_code == 200
-                data = res.json()
-                assert data["status"] == "success"
-                assert data["reloaded"] is True
-                assert os.path.exists(str(dummy_yaml) + ".bak")
+            res = await async_client.put(
+                "/api/v1/config/settings",
+                headers={"X-API-Key": "test_adm_key"},
+                json=valid_payload,
+            )
+            assert res.status_code == 200
+            data = res.json()
+            assert data["status"] == "success"
+            assert data["reloaded"] is True
+            assert os.path.exists(str(dummy_yaml) + ".bak")
 
     def test_put_config_settings_role_forbidden(self):
         env = {"DASHBOARD_API_KEYS": "admin:adm_key,operator:ops_key,viewer:view_key"}
@@ -602,56 +602,52 @@ class TestDashboardAPI:
     # -----------------------------------------------------------------------
     # Phase 2: Sessions & Transcript Tests
     # -----------------------------------------------------------------------
-    def test_list_sessions(self):
-        with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
-            mock_session = create_mock_async_session()
-            mock_session_ctx.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_list_sessions(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import TelegramConversation
 
-            row = MagicMock()
-            row.uid = "dash:operator"
-            row.latest_message = "Hello agent"
-            row.latest_role = "user"
-            row.message_count = 5
-            row.last_active = None
-            row.first_active = None
+        base_ts = datetime.datetime(2026, 1, 1, 12, 0, tzinfo=datetime.timezone.utc)
+        for idx in range(5):
+            db_session.add(
+                TelegramConversation(
+                    telegram_user_id="dash:operator",
+                    role="user" if idx == 4 else "assistant",
+                    message="Hello agent" if idx == 4 else f"msg {idx}",
+                    timestamp=base_ts + datetime.timedelta(seconds=idx),
+                )
+            )
+        await db_session.commit()
 
-            mock_res = MagicMock()
-            mock_res.all.return_value = [row]
-            mock_session.execute = AsyncMock(return_value=mock_res)
+        res = await async_client.get("/api/v1/sessions")
+        assert res.status_code == 200
+        items = res.json()
+        assert len(items) == 1
+        assert items[0]["session_id"] == "dash:operator"
+        assert items[0]["source"] == "dashboard"
+        assert items[0]["message_count"] == 5
+        assert items[0]["last_message"] == "Hello agent"
+        assert items[0]["last_role"] == "user"
 
-            res = client.get("/api/v1/sessions")
-            assert res.status_code == 200
-            items = res.json()
-            assert len(items) == 1
-            assert items[0]["session_id"] == "dash:operator"
-            assert items[0]["source"] == "dashboard"
-            assert items[0]["message_count"] == 5
-            assert items[0]["last_message"] == "Hello agent"
-            assert items[0]["last_role"] == "user"
-            assert mock_session.execute.call_count == 1
+    @pytest.mark.asyncio
+    async def test_get_session_messages(self, db_session: AsyncSession, async_client: AsyncClient):
+        from monika.infrastructure.database.models import TelegramConversation
 
-    def test_get_session_messages(self):
-        with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
-            mock_session = create_mock_async_session()
-            mock_session_ctx.return_value.__aenter__.return_value = mock_session
+        db_session.add(
+            TelegramConversation(
+                telegram_user_id="dash:admin",
+                role="user",
+                message="cek status",
+                timestamp=datetime.datetime.now(datetime.timezone.utc),
+            )
+        )
+        await db_session.commit()
 
-            msg1 = MagicMock()
-            msg1.id = 1
-            msg1.telegram_user_id = "dash:admin"
-            msg1.role = "user"
-            msg1.message = "cek status"
-            msg1.timestamp = None
-
-            mock_res = MagicMock()
-            mock_res.scalars.return_value.all.return_value = [msg1]
-            mock_session.execute.return_value = mock_res
-
-            res = client.get("/api/v1/sessions/dash:admin/messages")
-            assert res.status_code == 200
-            msgs = res.json()
-            assert len(msgs) == 1
-            assert msgs[0]["message"] == "cek status"
-            assert msgs[0]["role"] == "user"
+        res = await async_client.get("/api/v1/sessions/dash:admin/messages")
+        assert res.status_code == 200
+        msgs = res.json()
+        assert len(msgs) == 1
+        assert msgs[0]["message"] == "cek status"
+        assert msgs[0]["role"] == "user"
 
     def test_get_auth_role(self):
         env = {"DASHBOARD_API_KEYS": "operator:ops_123"}
@@ -693,7 +689,10 @@ class TestDashboardAPI:
     # -----------------------------------------------------------------------
     # Edge Cases Tests
     # -----------------------------------------------------------------------
-    def test_put_config_settings_preserves_unmanaged_sections(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_put_config_settings_preserves_unmanaged_sections(
+        self, tmp_path, db_session: AsyncSession, async_client: AsyncClient
+    ):
         """Verify that updating one section (e.g. risk) preserves existing unmanaged sections."""
         dummy_yaml = tmp_path / "settings.yaml"
         dummy_yaml.write_text(
@@ -710,17 +709,12 @@ class TestDashboardAPI:
             "reason": "Update risk limit only",
         }
         with patch.dict(os.environ, {"DASHBOARD_API_KEY": "test_adm_key", "SETTINGS_PATH": str(dummy_yaml)}):
-            with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
-                mock_session = create_mock_async_session()
-                mock_session.add = MagicMock()
-                mock_session_ctx.return_value.__aenter__.return_value = mock_session
-
-                res = client.put(
-                    "/api/v1/config/settings",
-                    headers={"X-API-Key": "test_adm_key"},
-                    json=partial_payload,
-                )
-                assert res.status_code == 200
+            res = await async_client.put(
+                "/api/v1/config/settings",
+                headers={"X-API-Key": "test_adm_key"},
+                json=partial_payload,
+            )
+            assert res.status_code == 200
             import yaml
 
             with open(dummy_yaml, "r", encoding="utf-8") as f:

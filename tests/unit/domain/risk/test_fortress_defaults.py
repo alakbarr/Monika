@@ -84,7 +84,17 @@ def test_execution_service_defaults_to_paper_trading_when_omitted() -> None:
 
 
 @pytest.mark.asyncio
-async def test_paired_executor_rejects_missing_sl_and_never_rounds_up_below_min() -> None:
+async def test_paired_executor_rejects_missing_sl_and_never_rounds_up_below_min(
+    db_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     svc = ExecutionService({"paper_trading": {"enabled": True, "initial_balance": 10000.0}}, mt5_client=AsyncMock())
     svc.sizer = MagicMock()
     svc.sizer.calculate_with_session = AsyncMock(

@@ -79,8 +79,20 @@ def mock_session():
     return create_mock_async_session()
 
 
+@pytest.fixture
+def real_db(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    return db_session
+
+
 @pytest.mark.asyncio
-async def test_paired_order_success(mock_session, base_analyses):
+async def test_paired_order_success(mock_session, base_analyses, real_db):
     primary, hedge = base_analyses
     adapter = AsyncMock()
     adapter.submit_order = AsyncMock(
@@ -138,7 +150,7 @@ async def test_paired_order_success(mock_session, base_analyses):
 
 
 @pytest.mark.asyncio
-async def test_paired_order_hedge_failure_rollback(mock_session, base_analyses):
+async def test_paired_order_hedge_failure_rollback(mock_session, base_analyses, real_db):
     primary, hedge = base_analyses
     adapter = AsyncMock()
     adapter.submit_order = AsyncMock(

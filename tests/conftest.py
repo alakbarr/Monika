@@ -78,35 +78,8 @@ _INFRA_PORTS_REGISTERED_ONCE = False
 # New tests and tests/e2e/ ALWAYS fail closed with RuntimeError.
 _LEGACY_IMPLICIT_MOCK_DB_ALLOWLIST: frozenset[str] = frozenset(
     {
-        "tests/integration/application/analysis/stages/test_sota_harness_integration.py",
-        "tests/integration/application/execution/service/test_execution_recovery_invariants.py",
-        "tests/integration/application/graph/test_graph_workflow.py",
-        "tests/integration/application/services/test_financial_safety_interfaces.py",
-        "tests/integration/application/services/test_safety_and_graduation_ssot.py",
-        "tests/integration/core/telemetry/test_dashboard_api.py",
-        "tests/integration/core/telemetry/test_dashboard_observability_endpoints.py",
-        "tests/integration/infrastructure/brokers/test_order_kill_ea_safety.py",
-        "tests/integration/infrastructure/llm/test_market_data_and_broker_invariants.py",
         "tests/integration/interfaces/runtime_wiring/test_security_hardening.py",
         "tests/integration/interfaces/telegram/test_outbound_queue_and_sync.py",
-        "tests/unit/application/analysis/calculators/test_universal_macro_and_capability_remediation.py",
-        "tests/unit/application/analysis/stages/test_fundamental_stage.py",
-        "tests/unit/application/execution/service/test_application_execution_full_coverage.py",
-        "tests/unit/application/execution/service/test_paired_execution.py",
-        "tests/unit/application/graph/test_data_node_recovery.py",
-        "tests/unit/application/plugins/test_pipeline_plugins.py",
-        "tests/unit/application/scheduler/test_emergency_kill_switch_remediation.py",
-        "tests/unit/application/scheduler/test_risk_gate_live_equity.py",
-        "tests/unit/application/scheduler/test_scheduler_demo_gate.py",
-        "tests/unit/core/paths/test_position_guardian_kill_switch_latch.py",
-        "tests/unit/domain/risk/test_fortress_defaults.py",
-        "tests/unit/domain/risk/test_risk_gate_35_fail_closed.py",
-        "tests/unit/infrastructure/brokers/test_execution_invariants.py",
-        "tests/unit/infrastructure/database/test_db.py",
-        "tests/unit/infrastructure/database/test_main.py",
-        "tests/unit/infrastructure/llm/test_providers.py",
-        "tests/unit/infrastructure/providers/test_provider_run_tool_agent_and_error_contracts.py",
-        "tests/unit/interfaces/cli/test_cli.py",
         "tests/unit/interfaces/telegram/test_telegram_streaming_tools.py",
     }
 )
@@ -291,6 +264,11 @@ def _reset_singletons() -> None:
                 PromptSectionRegistry._instance._static_sections.clear()
                 PromptSectionRegistry._instance._dynamic_contexts.clear()
                 PromptSectionRegistry._instance._sections.clear()
+
+        if "monika.application.agent.harness.turn_journal" in sys.modules:
+            from monika.application.agent.harness.turn_journal import close_turn_journal
+
+            close_turn_journal()
     finally:
         container_logger.setLevel(prev_container_level)
 

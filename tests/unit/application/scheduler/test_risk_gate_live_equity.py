@@ -7,8 +7,20 @@ from monika.application.scheduler.graph_cycle_scheduler import GraphCycleSchedul
 from monika.domain.risk.risk_gate import RiskVerdict
 
 
+@pytest.fixture
+def real_db(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    return db_session
+
+
 @pytest.mark.asyncio
-async def test_live_trading_mt5_equity_success():
+async def test_live_trading_mt5_equity_success(real_db):
     """Live trading with connected MT5 should fetch equity and evaluate proposals without false rejections."""
     mock_mt5 = MagicMock()
     mock_mt5.get_account_info = AsyncMock(
@@ -89,7 +101,7 @@ async def test_live_trading_mt5_equity_success():
 
 
 @pytest.mark.asyncio
-async def test_live_trading_cent_account_normalized_equity():
+async def test_live_trading_cent_account_normalized_equity(real_db):
     """Cent accounts should use normalized_equity for capital calculations."""
     mock_mt5 = MagicMock()
     mock_mt5.get_account_info = AsyncMock(
@@ -223,7 +235,7 @@ async def test_live_trading_mt5_unavailable_enforces_fail_closed():
 
 
 @pytest.mark.asyncio
-async def test_paper_trading_fallback_retained():
+async def test_paper_trading_fallback_retained(real_db):
     """In paper mode, missing MT5 should safely fall back to paper initial balance without failing closed."""
     settings = {
         "trading": {

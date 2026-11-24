@@ -42,8 +42,12 @@ def _clean_deps():
 
 
 @pytest.mark.asyncio
-async def test_orders_preview_parity_across_fx_metals_crypto_and_hmac_submit_enforced(tmp_path: Path):
+async def test_orders_preview_parity_across_fx_metals_crypto_and_hmac_submit_enforced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """Verify POST /api/v1/orders/preview matches TradingService Decimal math (zero 1000x drift) and submit requires valid HMAC token."""
+    import monika.infrastructure.database.db as database_db
+
     db_path = tmp_path / "preview.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}")
     async with engine.begin() as conn:
@@ -67,10 +71,9 @@ async def test_orders_preview_parity_across_fx_metals_crypto_and_hmac_submit_enf
     client = TestClient(app)
 
     try:
-        with (
-            patch.dict(os.environ, {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}),
-            patch("monika.infrastructure.database.db.AsyncSessionLocal", side_effect=session_factory),
-        ):
+        monkeypatch.setattr(database_db, "AsyncSessionLocal", session_factory)
+        monkeypatch.setattr(database_db, "get_sessionmaker", lambda: session_factory)
+        with patch.dict(os.environ, {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}):
             for sym, direction, vol, entry, sl, tp in cases:
                 async with session_factory() as session:
                     expected = await TradingService.preview_manual_order(
@@ -235,7 +238,11 @@ def test_put_config_settings_and_setup_submit_enforce_graduation_gate(tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_modify_sl_blocks_widening_and_close_batch_filters_by_real_pnl(tmp_path: Path):
+async def test_modify_sl_blocks_widening_and_close_batch_filters_by_real_pnl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import monika.infrastructure.database.db as database_db
+
     db_path = tmp_path / "pos.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}")
     async with engine.begin() as conn:
@@ -277,10 +284,9 @@ async def test_modify_sl_blocks_widening_and_close_batch_filters_by_real_pnl(tmp
     client = TestClient(app)
 
     try:
-        with (
-            patch.dict(os.environ, {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}),
-            patch("monika.infrastructure.database.db.AsyncSessionLocal", side_effect=session_factory),
-        ):
+        monkeypatch.setattr(database_db, "AsyncSessionLocal", session_factory)
+        monkeypatch.setattr(database_db, "get_sessionmaker", lambda: session_factory)
+        with patch.dict(os.environ, {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}):
             # 1. Widening SL on BUY (1.0750 -> 1.0700) MUST be blocked fail-closed
             res_widen = client.post(
                 "/api/v1/positions/1001/modify",

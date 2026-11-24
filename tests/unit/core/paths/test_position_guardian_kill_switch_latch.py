@@ -18,6 +18,20 @@ from monika.infrastructure.database.models import SystemConfig
 from scripts.heal_kill_switch_state import heal
 
 
+@pytest.fixture(autouse=True)
+def _real_db(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    monkeypatch.setattr(database_db, "get_engine", lambda: db_session.bind)
+    monkeypatch.setattr(database_db, "engine", db_session.bind)
+    return db_session
+
+
 @pytest.mark.asyncio
 async def test_position_guardian_kill_switch_latch_no_oscillation(tmp_path, monkeypatch):
     """

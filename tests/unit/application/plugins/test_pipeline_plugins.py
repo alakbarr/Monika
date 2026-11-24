@@ -16,7 +16,15 @@ from monika.core.primitives.event_bus import EventBus
 
 
 @pytest.mark.asyncio
-async def test_macro_to_asset_pipeline_lifecycle():
+async def test_macro_to_asset_pipeline_lifecycle(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     pipeline = MacroToAssetPipeline(config={"enable_debate": True})
     assert pipeline.metadata.id == "macro_to_asset"
     assert pipeline.metadata.category == PluginCategory.ANALYSIS_PIPELINE

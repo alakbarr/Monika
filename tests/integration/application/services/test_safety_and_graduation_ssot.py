@@ -169,7 +169,9 @@ async def test_config_management_honors_custom_lower_persisted_threshold(tmp_pat
     assert res["paper_trading_enabled"] is False
 
 
-def test_localhost_per_boot_admin_token_kill_switch_and_db_timeout(tmp_path: Path):
+def test_localhost_per_boot_admin_token_kill_switch_and_db_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import monika.infrastructure.database.db as database_db
+
     mock_exec_svc = MagicMock()
     mock_exec_svc.kill_switch = AsyncMock(return_value={"closed": 0, "total": 0})
     set_dashboard_dependencies(execution_service=mock_exec_svc)
@@ -180,10 +182,10 @@ def test_localhost_per_boot_admin_token_kill_switch_and_db_timeout(tmp_path: Pat
     mock_session = create_mock_async_session()
     mock_session.commit = AsyncMock(side_effect=_slow_db_commit)
 
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", lambda: mock_session)
     with (
         patch.dict(os.environ, {"DASHBOARD_API_KEY": "", "DASHBOARD_API_KEYS": ""}),
         patch("monika.core.paths.DATA_DIR", tmp_path),
-        patch("monika.infrastructure.database.db.AsyncSessionLocal", return_value=mock_session),
         patch(
             "monika.interfaces.dashboard.routes.trading_endpoints.actions.broadcast_live_event",
             new_callable=AsyncMock,
@@ -213,96 +215,139 @@ def test_localhost_per_boot_admin_token_kill_switch_and_db_timeout(tmp_path: Pat
         mock_exec_svc.kill_switch.assert_awaited_once()
 
 
-def test_xauusd_preview_no_1000x_drift_and_submit_requires_token_and_paper_guard():
+@pytest.mark.asyncio
+async def test_xauusd_preview_no_1000x_drift_and_submit_requires_token_and_paper_guard(
+    db_session, monkeypatch: pytest.MonkeyPatch
+):
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
     mock_verdict = MagicMock()
     mock_verdict.approved = True
     mock_risk_gate = MagicMock()
     mock_risk_gate.evaluate_proposal = AsyncMock(return_value=mock_verdict)
     set_dashboard_dependencies(risk_gate=mock_risk_gate, settings={"paper_trading": {"enabled": True}})
 
-    mock_session = create_mock_async_session()
-    with (
-        patch.dict(os.environ, {"DASHBOARD_API_KEY": "adm_test"}),
-        patch("monika.infrastructure.database.db.AsyncSessionLocal", return_value=mock_session),
-    ):
-        client = TestClient(app, headers={"X-API-Key": "adm_test"})
-        prev = client.post(
-            "/api/v1/orders/preview",
-            json={"symbol": "XAUUSD", "direction": "buy", "volume": 0.1, "price": 2650.0, "sl": 2630.0, "tp": 2690.0},
-        )
-        assert prev.status_code == 200
-        pdata = prev.json()
-        # $20 SL on 0.1 lot XAUUSD (100 oz * $20 * 0.1) = $200.00 (NOT $200,000!)
-        assert pdata["estimated_risk_usd"] == pytest.approx(200.0, abs=0.01)
-        assert pdata["sl_distance_pips"] == pytest.approx(2000.0, abs=0.1)
-        assert pdata["risk_gate_allowed"] is True
-        assert pdata["preview_token"]
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
-        # Submit without token -> rejected 422
-        no_tok = client.post(
-            "/api/v1/orders/submit",
-            json={
-                "symbol": "XAUUSD",
-                "direction": "buy",
-                "volume": 0.1,
-                "price": 2650.0,
-                "sl": 2630.0,
-                "is_paper": True,
-            },
-        )
-        assert no_tok.status_code == 422
+    with patch.dict(os.environ, {"DASHBOARD_API_KEY": "adm_test"}):
+        transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
+        async with AsyncClient(
+            transport=transport, base_url="http://test", headers={"X-API-Key": "adm_test"}
+        ) as client:
+            prev = await client.post(
+                "/api/v1/orders/preview",
+                json={
+                    "symbol": "XAUUSD",
+                    "direction": "buy",
+                    "volume": 0.1,
+                    "price": 2650.0,
+                    "sl": 2630.0,
+                    "tp": 2690.0,
+                },
+            )
+            assert prev.status_code == 200
+            pdata = prev.json()
+            # $20 SL on 0.1 lot XAUUSD (100 oz * $20 * 0.1) = $200.00 (NOT $200,000!)
+            assert pdata["estimated_risk_usd"] == pytest.approx(200.0, abs=0.01)
+            assert pdata["sl_distance_pips"] == pytest.approx(2000.0, abs=0.1)
+            assert pdata["risk_gate_allowed"] is True
+            assert pdata["preview_token"]
 
-        # Submit with is_paper=False while paper_trading.enabled=True -> blocked 403
-        live_blocked = client.post(
-            "/api/v1/orders/submit",
-            json={
-                "symbol": "XAUUSD",
-                "direction": "buy",
-                "volume": 0.1,
-                "price": 2650.0,
-                "sl": 2630.0,
-                "is_paper": False,
-                "preview_token": pdata["preview_token"],
-                "token_expires_at": pdata["expires_at"],
-            },
-        )
-        assert live_blocked.status_code == 403
+            # Submit without token -> rejected 422
+            no_tok = await client.post(
+                "/api/v1/orders/submit",
+                json={
+                    "symbol": "XAUUSD",
+                    "direction": "buy",
+                    "volume": 0.1,
+                    "price": 2650.0,
+                    "sl": 2630.0,
+                    "is_paper": True,
+                },
+            )
+            assert no_tok.status_code == 422
+
+            # Submit with is_paper=False while paper_trading.enabled=True -> blocked 403
+            live_blocked = await client.post(
+                "/api/v1/orders/submit",
+                json={
+                    "symbol": "XAUUSD",
+                    "direction": "buy",
+                    "volume": 0.1,
+                    "price": 2650.0,
+                    "sl": 2630.0,
+                    "is_paper": False,
+                    "preview_token": pdata["preview_token"],
+                    "token_expires_at": pdata["expires_at"],
+                },
+            )
+            assert live_blocked.status_code == 403
 
 
-def test_close_batch_filters_by_real_pnl_and_rejects_empty():
-    mock_pos_win = SimpleNamespace(
-        id=1, mt5_ticket=101, symbol="EURUSD", direction="buy", volume=0.1, entry_price=1.1, status="open", pnl=45.0
+@pytest.mark.asyncio
+async def test_close_batch_filters_by_real_pnl_and_rejects_empty(db_session, monkeypatch: pytest.MonkeyPatch):
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import delete
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+    from monika.infrastructure.database.models import Position
+
+    db_session.add_all(
+        [
+            Position(
+                mt5_ticket=101,
+                symbol="EURUSD",
+                direction="buy",
+                volume=0.1,
+                entry_price=1.1,
+                status="open",
+                pnl=45.0,
+            ),
+            Position(
+                mt5_ticket=102,
+                symbol="GBPUSD",
+                direction="buy",
+                volume=0.1,
+                entry_price=1.1,
+                status="open",
+                pnl=-30.0,
+            ),
+        ]
     )
-    mock_pos_loss = SimpleNamespace(
-        id=2, mt5_ticket=102, symbol="EURUSD", direction="buy", volume=0.1, entry_price=1.1, status="open", pnl=-30.0
-    )
-
-    mock_session = create_mock_async_session()
-    mock_exec = MagicMock()
-    mock_exec.scalars.return_value.all.return_value = [mock_pos_win, mock_pos_loss]
-    mock_session.execute = AsyncMock(return_value=mock_exec)
+    await db_session.commit()
 
     mock_emergency = MagicMock()
     mock_emergency.close_positions_batch = AsyncMock(return_value={"closed_count": 1, "failed_count": 0})
     set_dashboard_dependencies(emergency_manager=mock_emergency)
 
-    with (
-        patch.dict(os.environ, {"DASHBOARD_API_KEY": "adm_test"}),
-        patch("monika.infrastructure.database.db.AsyncSessionLocal", return_value=mock_session),
-    ):
-        client = TestClient(app, headers={"X-API-Key": "adm_test"})
-        resp = client.post("/api/v1/actions/close-batch", json={"filter_type": "profit_only"})
-        assert resp.status_code == 200
-        mock_emergency.close_positions_batch.assert_awaited_once_with(
-            tickets=[101],
-            requested_by="dashboard_batch_close",
-            reason="Batch close from Dashboard",
-        )
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
-        # Empty match -> fail-closed 400
-        mock_exec.scalars.return_value.all.return_value = []
-        resp_empty = client.post("/api/v1/actions/close-batch", json={"filter_type": "loss_only"})
-        assert resp_empty.status_code == 400
+    with patch.dict(os.environ, {"DASHBOARD_API_KEY": "adm_test"}):
+        transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
+        async with AsyncClient(
+            transport=transport, base_url="http://test", headers={"X-API-Key": "adm_test"}
+        ) as client:
+            resp = await client.post("/api/v1/actions/close-batch", json={"filter_type": "profit_only"})
+            assert resp.status_code == 200
+            mock_emergency.close_positions_batch.assert_awaited_once_with(
+                tickets=[101],
+                requested_by="dashboard_batch_close",
+                reason="Batch close from Dashboard",
+            )
+
+            # Empty match -> fail-closed 400
+            await db_session.execute(delete(Position))
+            await db_session.commit()
+            resp_empty = await client.post("/api/v1/actions/close-batch", json={"filter_type": "loss_only"})
+            assert resp_empty.status_code == 400
 
 
 def test_voice_safety_gate_blocks_control_keywords_and_risk_bounds_reject_nan():

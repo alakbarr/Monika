@@ -69,7 +69,17 @@ from monika.interfaces.gateway.agent_runtime import GatewayAgentRuntime
 
 
 @pytest.mark.asyncio
-async def test_multi_account_adapter_respects_effect_gate_idempotency_and_risk() -> None:
+async def test_multi_account_adapter_respects_effect_gate_idempotency_and_risk(
+    db_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     master = SimulatedBrokerAdapter(initial_balance=10000.0)
     slave = SimulatedBrokerAdapter(initial_balance=5000.0)
     master.set_tick("EURUSD", bid=1.1000, ask=1.1002)

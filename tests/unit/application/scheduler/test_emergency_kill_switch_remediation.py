@@ -118,8 +118,16 @@ class TestSentimentHandlersAlias:
 
 class TestTriggerCheckerCycleLock:
     @pytest.mark.asyncio
-    async def test_trigger_checker_respects_cycle_lock(self):
+    async def test_trigger_checker_respects_cycle_lock(self, db_session, monkeypatch: pytest.MonkeyPatch):
         """TriggerChecker acquires cycle_lock from cycle_scheduler when running background reanalysis."""
+        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+        import monika.infrastructure.database.db as database_db
+
+        factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+        monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
         mock_cycle_sched = MagicMock()
         mock_lock = asyncio.Lock()
         mock_cycle_sched._cycle_lock = mock_lock

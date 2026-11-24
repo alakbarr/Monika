@@ -26,7 +26,7 @@ class _PostgresStubEngine:
 
 class TestDB:
     @pytest.mark.asyncio
-    async def test_init_db_success(self, tmp_path: Path, monkeypatch):
+    async def test_init_db_success(self, tmp_path: Path, monkeypatch, db_session):
         db_file = tmp_path / "init_ok.db"
         monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file.as_posix()}")
         await close_db()
@@ -42,7 +42,7 @@ class TestDB:
             await close_db()
 
     @pytest.mark.asyncio
-    async def test_init_db_error(self, tmp_path: Path, monkeypatch):
+    async def test_init_db_error(self, tmp_path: Path, monkeypatch, db_session):
         bad_db = tmp_path / "missing_dir" / "nested" / "bad.db"
         monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{bad_db.as_posix()}")
         await close_db()

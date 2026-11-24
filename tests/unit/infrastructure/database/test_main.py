@@ -26,7 +26,9 @@ class TestMain:
     @patch("anthropic.AsyncAnthropic")
     @patch("monika.infrastructure.brokers.mt5.client.MT5Client")
     @patch("monika.application.analytics.paper_tracker.PaperTracker")
-    async def test_startup_checks_success(self, mock_tracker, mock_mt5, mock_anthropic, mock_connect, mock_getenv):
+    async def test_startup_checks_success(
+        self, mock_tracker, mock_mt5, mock_anthropic, mock_connect, mock_getenv, monkeypatch: pytest.MonkeyPatch
+    ):
         mock_tracker_inst = MagicMock()
         mock_tracker_inst.get_statistics = AsyncMock(return_value={"total_trades": 60, "win_rate_pct": 55.0})
         mock_tracker.return_value = mock_tracker_inst
@@ -89,15 +91,16 @@ class TestMain:
             async def __aexit__(self, exc_type, exc_val, exc_tb):
                 return None
 
-        with patch("monika.infrastructure.database.db.AsyncSessionLocal", return_value=MockAsyncSessionCM()):
-            assert (
-                await run_startup_checks({"paper_trading": {"enabled": True, "tp_detection_method": "close_price"}})
-                is True
-            )
+        import monika.infrastructure.database.db as database_db
+
+        monkeypatch.setattr(database_db, "AsyncSessionLocal", lambda: MockAsyncSessionCM())
+        assert (
+            await run_startup_checks({"paper_trading": {"enabled": True, "tp_detection_method": "close_price"}}) is True
+        )
 
     @pytest.mark.asyncio
     @patch("sqlalchemy.ext.asyncio.AsyncEngine.connect")
-    async def test_startup_checks_db_fail(self, mock_connect):
+    async def test_startup_checks_db_fail(self, mock_connect, monkeypatch: pytest.MonkeyPatch):
         mock_connect.side_effect = Exception("DB Fail")
 
         class MockAsyncSessionCM:
@@ -115,11 +118,13 @@ class TestMain:
             async def __aexit__(self, exc_type, exc_val, exc_tb):
                 return None
 
-        with patch("monika.infrastructure.database.db.AsyncSessionLocal", return_value=MockAsyncSessionCM()):
-            assert (
-                await run_startup_checks({"paper_trading": {"enabled": True, "tp_detection_method": "close_price"}})
-                is False
-            )
+        import monika.infrastructure.database.db as database_db
+
+        monkeypatch.setattr(database_db, "AsyncSessionLocal", lambda: MockAsyncSessionCM())
+        assert (
+            await run_startup_checks({"paper_trading": {"enabled": True, "tp_detection_method": "close_price"}})
+            is False
+        )
 
     @pytest.mark.asyncio
     async def test_run_with_restart(self):

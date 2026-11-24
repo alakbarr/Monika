@@ -62,7 +62,17 @@ async def test_simulated_broker_partial_fill_quantizes_volume_down() -> None:
 
 
 @pytest.mark.asyncio
-async def test_idempotency_guard_rejects_fuzzy_timestamp_match_without_nonce() -> None:
+async def test_idempotency_guard_rejects_fuzzy_timestamp_match_without_nonce(
+    db_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     guard = IdempotencyGuard()
     ok, _ = await guard.acquire_lock("k-fuzzy-no-nonce", "EURUSD", "BUY", ttl_seconds=60.0)
     assert ok is True

@@ -108,7 +108,16 @@ def test_rust_bridge_fails_closed_without_python_fallback_on_c_error():
     assert sl_tp is None
 
 
-def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(tmp_path: Path):
+@pytest.mark.asyncio
+async def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(
+    tmp_path: Path, db_session, monkeypatch: pytest.MonkeyPatch
+):
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+    from monika.infrastructure.database.models import SystemConfig
     from monika.interfaces.dashboard.rbac import Role
     from monika.interfaces.dashboard.routes.trading_endpoints.actions import actions_router
 
@@ -124,13 +133,9 @@ def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(tmp_path: Pa
     # 1. Unbound executor -> 503, but ESTOP and kill_switch.flag are STILL latched!
     deps: dict[str, object] = {"execution_service": None, "position_guardian": None}
 
-    from monika.infrastructure.database.models import SystemConfig
-    from tests.conftest import create_mock_async_session
-
-    mock_session = create_mock_async_session()
-    mock_session.get_bind.return_value.dialect.name = "mock"
-    added_rows: list[object] = []
-    mock_session.add = MagicMock(side_effect=added_rows.append)
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
     with (
         patch(
@@ -138,38 +143,39 @@ def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(tmp_path: Pa
             side_effect=lambda name: deps.get(name),
         ),
         patch("monika.core.paths.DATA_DIR", tmp_path),
-        patch("monika.infrastructure.database.db.AsyncSessionLocal", return_value=mock_session),
         patch(
             "monika.interfaces.dashboard.routes.trading_endpoints.actions.broadcast_live_event",
             new_callable=AsyncMock,
         ),
     ):
-        client = TestClient(app)
-        resp = client.post("/api/v1/kill")
-        assert resp.status_code == 503
-        assert is_estop_active() is True
-        assert (tmp_path / "kill_switch.flag").exists()
-        assert any(
-            isinstance(row, SystemConfig) and row.key == "kill_switch" and row.value == "true" for row in added_rows
-        )
-
-        # 2. Slow/hanging broker timeout -> 504 with ESTOP + flag already latched
-        disarm_estop()
-        (tmp_path / "kill_switch.flag").unlink()
-
-        async def _hang(_reason: str):
-            await asyncio.Event().wait()
-            return {}
-
-        deps["execution_service"] = SimpleNamespace(kill_switch=_hang)
-        with patch(
-            "monika.interfaces.dashboard.routes.trading_endpoints.actions.asyncio.timeout",
-            side_effect=asyncio.TimeoutError,
-        ):
-            resp2 = client.post("/api/v1/kill")
-            assert resp2.status_code == 504
+        transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post("/api/v1/kill")
+            assert resp.status_code == 503
             assert is_estop_active() is True
             assert (tmp_path / "kill_switch.flag").exists()
+            row = (
+                await db_session.execute(select(SystemConfig).where(SystemConfig.key == "kill_switch"))
+            ).scalar_one_or_none()
+            assert row is not None and row.value == "true"
+
+            # 2. Slow/hanging broker timeout -> 504 with ESTOP + flag already latched
+            disarm_estop()
+            (tmp_path / "kill_switch.flag").unlink()
+
+            async def _hang(_reason: str):
+                await asyncio.Event().wait()
+                return {}
+
+            deps["execution_service"] = SimpleNamespace(kill_switch=_hang)
+            with patch(
+                "monika.interfaces.dashboard.routes.trading_endpoints.actions.asyncio.timeout",
+                side_effect=asyncio.TimeoutError,
+            ):
+                resp2 = await client.post("/api/v1/kill")
+                assert resp2.status_code == 504
+                assert is_estop_active() is True
+                assert (tmp_path / "kill_switch.flag").exists()
 
 
 def test_ea_startup_arming_and_heartbeat_writer_halt(tmp_path: Path):
@@ -192,7 +198,15 @@ def test_ea_startup_arming_and_heartbeat_writer_halt(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_idempotency_guard_memory_and_key_generation():
+async def test_idempotency_guard_memory_and_key_generation(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+
     IdempotencyGuard.reset()
     guard = IdempotencyGuard.get_instance()
     key = IdempotencyGuard.generate_key("EURUSD", "BUY", 1.0850, proposal_id="p_123")

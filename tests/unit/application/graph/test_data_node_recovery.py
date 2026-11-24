@@ -41,8 +41,20 @@ def _make_dummy_state(symbols=None) -> TradingState:
     }
 
 
+@pytest.fixture
+def real_db(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    return db_session
+
+
 @pytest.mark.asyncio
-async def test_data_node_htf_w1_graceful_degradation():
+async def test_data_node_htf_w1_graceful_degradation(real_db):
     """Verify that W1 and D1 OHLCV staleness results in graceful degradation without pausing Stage 2."""
     state = _make_dummy_state(["XAUUSD", "EURUSD"])
 
@@ -132,7 +144,7 @@ async def test_data_node_htf_w1_graceful_degradation():
 
 
 @pytest.mark.asyncio
-async def test_data_node_active_recovery_flow():
+async def test_data_node_active_recovery_flow(real_db):
     """Verify that active in-cycle recovery recovers stale OHLCV and resolves errors."""
     state = _make_dummy_state(["XAUUSD", "EURUSD"])
 
@@ -221,7 +233,7 @@ async def test_data_node_active_recovery_flow():
 
 
 @pytest.mark.asyncio
-async def test_data_node_per_asset_quarantine():
+async def test_data_node_per_asset_quarantine(real_db):
     """Verify that when 1 asset is critically stale, only that asset is quarantined while healthy assets proceed."""
     state = _make_dummy_state(["XAUUSD", "EURUSD"])
 

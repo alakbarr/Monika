@@ -73,25 +73,21 @@ async def test_acli_run_live_mode():
 
 
 @pytest.mark.asyncio
-async def test_cli_subcommand_status(capsys):
+async def test_cli_subcommand_status(capsys, db_session, monkeypatch: pytest.MonkeyPatch):
     """Verify _cmd_status prints system configs and open position counts."""
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
     from monika.interfaces.cli.main import _cmd_status
 
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    monkeypatch.setattr(database_db, "get_engine", lambda: db_session.bind)
+    monkeypatch.setattr(database_db, "engine", db_session.bind)
+
     args = parse_args(["status"])
-
-    mock_session = create_mock_async_session()
-    mock_scalars = MagicMock()
-    mock_scalars.all.return_value = []
-    mock_res = MagicMock()
-    mock_res.scalars.return_value = mock_scalars
-    mock_session.execute = AsyncMock(return_value=mock_res)
-
-    with (
-        patch("monika.interfaces.cli.main.init_db", AsyncMock()),
-        patch("monika.interfaces.cli.main.get_session") as mock_get_sess,
-    ):
-        mock_get_sess.return_value.__aenter__.return_value = mock_session
-        await _cmd_status(args)
+    await _cmd_status(args)
 
     captured = capsys.readouterr().out
     assert "AI TRADING AGENT STATUS" in captured

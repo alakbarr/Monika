@@ -389,9 +389,16 @@ async def test_broker_registry_effect_gate_exec_service_health_check_full_covera
 
 
 @pytest.mark.asyncio
-async def test_multi_account_adapter_full_coverage() -> None:
+async def test_multi_account_adapter_full_coverage(db_session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
     from monika.application.execution.service.multi_account_adapter import MultiAccountBrokerAdapter
     from monika.infrastructure.brokers.broker_adapter import BrokerAdapter
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
     adapter_no_master = MultiAccountBrokerAdapter(master_adapter=None)
     with pytest.raises(RuntimeError, match="No master broker adapter"):

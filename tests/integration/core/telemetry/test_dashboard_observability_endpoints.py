@@ -1,63 +1,81 @@
-from tests.conftest import create_mock_async_session
 # ==============================================================================
 # File: tests/logging_observability/test_dashboard_observability_endpoints.py
 # ==============================================================================
 
 import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
-from unittest.mock import AsyncMock, patch, MagicMock
-from monika.interfaces.dashboard.api import app
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+import monika.infrastructure.database.db as database_db
 from monika.core.telemetry.tracing.exporters import global_trace_store
+from monika.infrastructure.database.models import PlaybookRuleAttribution, TokenUsageLog
+from monika.interfaces.dashboard.api import app
 
 client = TestClient(app)
 
 
+@pytest.fixture
+def real_db_factory(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
+    """Bind dashboard DB accessors to the test's real in-memory SQLite session factory."""
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    monkeypatch.setattr(database_db, "get_engine", lambda: db_session.bind)
+    monkeypatch.setattr(database_db, "engine", db_session.bind)
+    return factory
+
+
+@pytest_asyncio.fixture
+async def async_client(real_db_factory):
+    transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
+
+
 class TestObservabilityEndpoints:
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_playbook_tree(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_playbook_tree(self, db_session: AsyncSession, async_client: AsyncClient):
+        db_session.add(
+            PlaybookRuleAttribution(
+                rule_hash="abc123456789",
+                symbol="XAUUSD",
+                rule_text="Bullish breakout above 2500",
+                status="active",
+                times_triggered=10,
+                wins_count=7,
+                losses_count=3,
+                win_rate=70.0,
+                total_pnl=15.5,
+            )
+        )
+        await db_session.commit()
 
-        mock_res = MagicMock()
-        rule = MagicMock()
-        rule.id = 1
-        rule.rule_hash = "abc123456789"
-        rule.symbol = "XAUUSD"
-        rule.rule_text = "Bullish breakout above 2500"
-        rule.status = "active"
-        rule.times_triggered = 10
-        rule.wins_count = 7
-        rule.losses_count = 3
-        rule.win_rate = 70.0
-        rule.total_pnl = 15.5
-        rule.promoted_at = None
-        mock_res.scalars.return_value.all.return_value = [rule]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/observability/playbook-tree")
+        response = await async_client.get("/api/v1/observability/playbook-tree")
         assert response.status_code == 200
         data = response.json()
         assert data["name"] == "Trading Playbooks"
         assert "children" in data
         assert any(c["name"] == "XAUUSD" for c in data["children"])
 
-    @patch("monika.infrastructure.database.db.AsyncSessionLocal")
-    def test_get_prompt_cache_metrics(self, mock_session_local):
-        mock_session = create_mock_async_session()
-        mock_session_local.return_value.__aenter__.return_value = mock_session
+    @pytest.mark.asyncio
+    async def test_get_prompt_cache_metrics(self, db_session: AsyncSession, async_client: AsyncClient):
+        db_session.add(
+            TokenUsageLog(
+                provider="claude",
+                model_name="claude-3-5",
+                task_name="test_task",
+                cycle_id="cycle-2026-09-07-001",
+                cached_tokens=4000,
+                input_tokens=5000,
+                cache_creation_tokens=1000,
+                output_tokens=500,
+            )
+        )
+        await db_session.commit()
 
-        mock_res = MagicMock()
-        log = MagicMock()
-        log.cycle_id = "cycle-2026-09-07-001"
-        log.cached_tokens = 4000
-        log.input_tokens = 5000
-        log.cache_creation_tokens = 1000
-        log.output_tokens = 500
-        log.timestamp = None
-        mock_res.scalars.return_value.all.return_value = [log]
-        mock_session.execute = AsyncMock(return_value=mock_res)
-
-        response = client.get("/api/v1/observability/prompt-cache-metrics?limit=10")
+        response = await async_client.get("/api/v1/observability/prompt-cache-metrics?limit=10")
         assert response.status_code == 200
         data = response.json()
         assert "overall_hit_rate_pct" in data

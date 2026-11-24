@@ -7,6 +7,18 @@ from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
 
+@pytest.fixture
+def real_db(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    return db_session
+
+
 @pytest.mark.asyncio
 @patch("anthropic.AsyncAnthropic")
 async def test_anthropic_provider_generate(mock_anthropic):
@@ -29,7 +41,7 @@ async def test_anthropic_provider_generate(mock_anthropic):
 @pytest.mark.asyncio
 @patch("monika.infrastructure.providers.gemini_provider.fetch_with_retry")
 @patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter")
-async def test_gemini_provider_generate(mock_limiter, mock_fetch):
+async def test_gemini_provider_generate(mock_limiter, mock_fetch, real_db):
     mock_limiter_instance = AsyncMock()
     mock_limiter_instance.try_acquire.return_value = True
     mock_limiter.return_value = mock_limiter_instance
@@ -221,7 +233,7 @@ async def test_anthropic_billing_error_classification():
 @pytest.mark.asyncio
 @patch("monika.infrastructure.providers.gemini_provider.fetch_with_retry")
 @patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter")
-async def test_gemini_token_allocation_with_thinking(mock_limiter, mock_fetch):
+async def test_gemini_token_allocation_with_thinking(mock_limiter, mock_fetch, real_db):
     """Memverifikasi bahwa maxOutputTokens disetel ke 65536 dan thinkingLevel dimetakan ke enum resmi Gemini 3."""
     mock_limiter_instance = AsyncMock()
     mock_limiter_instance.try_acquire.return_value = True
@@ -270,7 +282,7 @@ async def test_gemini_token_allocation_with_thinking(mock_limiter, mock_fetch):
 @pytest.mark.asyncio
 @patch("monika.infrastructure.providers.gemini_provider.fetch_with_retry")
 @patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter")
-async def test_gemini_run_tool_agent_max_tokens_stop_reason(mock_limiter, mock_fetch):
+async def test_gemini_run_tool_agent_max_tokens_stop_reason(mock_limiter, mock_fetch, real_db):
     """Memverifikasi bahwa run_tool_agent menghasilkan stop_reason='max_tokens' saat finishReason='MAX_TOKENS'."""
     mock_limiter_instance = AsyncMock()
     mock_limiter_instance.try_acquire.return_value = True
@@ -352,7 +364,7 @@ async def test_groq_and_openrouter_token_floors():
 @pytest.mark.asyncio
 @patch("monika.infrastructure.providers.gemini_provider.fetch_with_retry")
 @patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter")
-async def test_gemini_auto_recovery_on_max_tokens(mock_limiter, mock_fetch):
+async def test_gemini_auto_recovery_on_max_tokens(mock_limiter, mock_fetch, real_db):
     """Memverifikasi bahwa GeminiProvider melakukan auto-recovery saat MAX_TOKENS dengan thoughts > 10000."""
     mock_limiter_instance = AsyncMock()
     mock_limiter_instance.try_acquire.return_value = True
@@ -385,9 +397,21 @@ async def test_gemini_auto_recovery_on_max_tokens(mock_limiter, mock_fetch):
         assert mock_fetch.call_count == 2
 
 
+@pytest.fixture
+def real_db(db_session, monkeypatch: pytest.MonkeyPatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
+    return db_session
+
+
 @pytest.mark.asyncio
 @patch("anthropic.AsyncAnthropic")
-async def test_anthropic_run_tool_agent_anti_oscillation_hashlib(mock_anthropic):
+async def test_anthropic_run_tool_agent_anti_oscillation_hashlib(mock_anthropic, real_db):
     """Memverifikasi anti-oscillation tool hashing di AnthropicProvider berjalan mulus tanpa NameError pada hashlib."""
     mock_client = AsyncMock()
     mock_anthropic.return_value = mock_client
@@ -901,7 +925,7 @@ async def test_gemini_generate_and_classify_json_full_branches():
 
 
 @pytest.mark.asyncio
-async def test_gemini_run_tool_agent_and_chat_loop_full_branches():
+async def test_gemini_run_tool_agent_and_chat_loop_full_branches(real_db):
     """Cover all message conversion, streaming/non-streaming, error, and UnifiedAgentLoop branches in GeminiProvider."""
     from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
     from monika.infrastructure.llm.rate_limiting.streaming import StreamResult, StreamTimeoutError
