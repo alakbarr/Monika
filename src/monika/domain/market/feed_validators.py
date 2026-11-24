@@ -83,7 +83,7 @@ def validate_ohlcv_freshness(
         ref_dt = ref_dt.replace(tzinfo=timezone.utc)
 
     prev_dt = None
-    latest_dt = None
+    bar_dts: List[datetime] = []
 
     for idx, bar in enumerate(data):
         raw_ts = bar.get("timestamp") or bar.get("time") or bar.get("date")
@@ -97,11 +97,9 @@ def validate_ohlcv_freshness(
                     f"Non-monotonic or duplicate timestamp detected in {symbol} at bar {idx}: {bar_dt} <= {prev_dt}"
                 )
         prev_dt = bar_dt
-        if latest_dt is None or bar_dt > latest_dt:
-            latest_dt = bar_dt
+        bar_dts.append(bar_dt)
 
-    if latest_dt is None:
-        raise NoMarketDataError(f"No valid timestamps found in OHLCV data for '{symbol}'")
+    latest_dt = max(bar_dts)
 
     staleness_delta = ref_dt - latest_dt
     if staleness_delta.total_seconds() < -300.0:

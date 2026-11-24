@@ -183,8 +183,6 @@ class RegimeClassifier:
         dir_clean = try_normalize_direction(direction)
         if dir_clean is None:
             return False, f"Fail-Closed: Unrecognized trade direction {direction!r}"
-        if dir_clean == "wait":
-            return True, "WAIT direction permitted under macro regime"
 
         env = cls.classify(dxy=dxy, us10y_yield=us10y_yield, real_yield=real_yield, nominal_yield=nominal_yield)
         if env.regime == MacroRegime.UNKNOWN:

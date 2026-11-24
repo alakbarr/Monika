@@ -477,11 +477,7 @@ def resolve_instrument_identity(raw_symbol: str) -> InstrumentIdentity:
 
     # Explicit crypto pairs before FX heuristic (e.g., SOLUSD, XRPUSD)
     if canonical.endswith(("USD", "USDT", "EUR")) and canonical.startswith(_CRYPTO_BASE_PREFIXES):
-        base_c = canonical[:3] if canonical.startswith(_CRYPTO_BASE_PREFIXES[:10]) else canonical[:4]
-        for pref in _CRYPTO_BASE_PREFIXES:
-            if canonical.startswith(pref):
-                base_c = pref
-                break
+        base_c = [pref for pref in _CRYPTO_BASE_PREFIXES if canonical.startswith(pref)][0]
         quote_c = canonical[len(base_c) :] or "USD"
         return InstrumentIdentity(
             symbol=canonical,

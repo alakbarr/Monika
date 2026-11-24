@@ -61,10 +61,9 @@ class PlaybookScreener:
         lows = pd.Series([float(b.get("low", 0.0)) for b in bars], dtype=float)
         closes = pd.Series([float(b.get("close", 0.0)) for b in bars], dtype=float)
         atr_series = canonical_compute_atr(highs, lows, closes, period=period)
-        if not atr_series.empty:
-            val = float(atr_series.iloc[-1])
-            if math.isfinite(val) and val > 0:
-                return val
+        val = float(atr_series.iloc[-1])
+        if math.isfinite(val) and val > 0:
+            return val
         return None
 
     @classmethod
@@ -79,11 +78,10 @@ class PlaybookScreener:
             sma_periods=(),
             ema_periods=(period,),
         )
-        ema_series = ma_map.get(f"EMA_{period}")
-        if ema_series is not None and not ema_series.empty:
-            val = float(ema_series.iloc[-1])
-            if math.isfinite(val):
-                return val
+        ema_series = ma_map[f"EMA_{period}"]
+        val = float(ema_series.iloc[-1])
+        if math.isfinite(val):
+            return val
         return float(sum(values) / len(values))
 
     @classmethod
@@ -92,10 +90,9 @@ class PlaybookScreener:
         if len(closes) < period + 1:
             return 50.0
         rsi_series = canonical_compute_rsi(pd.Series(closes, dtype=float), period=period)
-        if not rsi_series.empty:
-            val = float(rsi_series.iloc[-1])
-            if math.isfinite(val):
-                return val
+        val = float(rsi_series.iloc[-1])
+        if math.isfinite(val):
+            return val
         return 50.0
 
     @classmethod
@@ -117,11 +114,10 @@ class PlaybookScreener:
             k_period=k_period,
             d_period=d_period,
         )
-        if not k_series.empty and not d_series.empty:
-            k_val = float(k_series.iloc[-1])
-            d_val = float(d_series.iloc[-1])
-            if math.isfinite(k_val) and math.isfinite(d_val):
-                return k_val, d_val
+        k_val = float(k_series.iloc[-1])
+        d_val = float(d_series.iloc[-1])
+        if math.isfinite(k_val) and math.isfinite(d_val):
+            return k_val, d_val
         return 50.0, 50.0
 
     @classmethod
@@ -405,21 +401,17 @@ class PlaybookScreener:
 
         def _get_donchian(p_bars: int) -> Tuple[float, float]:
             p = max(2, min(p_bars, len(highs) - 1))
-            if len(highs) >= p + 1:
-                up_s, _mid_s, low_s = canonical_compute_donchian_channels(
-                    pd.Series(highs[:-1], dtype=float),
-                    pd.Series(lows[:-1], dtype=float),
-                    pd.Series(closes[:-1], dtype=float),
-                    window=p,
-                )
-                if not up_s.empty and not low_s.empty:
-                    dh_val = float(up_s.iloc[-1])
-                    dl_val = float(low_s.iloc[-1])
-                    if math.isfinite(dh_val) and math.isfinite(dl_val):
-                        return dh_val, dl_val
-            h_win = highs[:-1]
-            l_win = lows[:-1]
-            return (max(h_win) if h_win else current_high), (min(l_win) if l_win else current_low)
+            up_s, _mid_s, low_s = canonical_compute_donchian_channels(
+                pd.Series(highs[:-1], dtype=float),
+                pd.Series(lows[:-1], dtype=float),
+                pd.Series(closes[:-1], dtype=float),
+                window=p,
+            )
+            dh_val = float(up_s.iloc[-1])
+            dl_val = float(low_s.iloc[-1])
+            if math.isfinite(dh_val) and math.isfinite(dl_val):
+                return dh_val, dl_val
+            return max(highs[:-1]), min(lows[:-1])
 
         donchian_high20, donchian_low20 = _get_donchian(20)
 
@@ -430,10 +422,9 @@ class PlaybookScreener:
                 period=20,
                 std_dev=1.0,
             )
-            if not upper_1s.empty and not mid_1s.empty:
-                cand_std = float(upper_1s.iloc[-1] - mid_1s.iloc[-1])
-                if math.isfinite(cand_std) and cand_std > 0:
-                    std20 = cand_std
+            cand_std = float(upper_1s.iloc[-1] - mid_1s.iloc[-1])
+            if math.isfinite(cand_std) and cand_std > 0:
+                std20 = cand_std
 
         stoch14_k, stoch14_d = cls.compute_stoch(closes, highs, lows, 14, 3)
 
@@ -562,8 +553,6 @@ class PlaybookScreener:
 
         real_sl_dist = abs(entry - sl_price)
         real_tp_dist = abs(tp_price - entry)
-        if real_sl_dist <= 0:
-            return None
         rr = round(real_tp_dist / real_sl_dist, 2)
 
         macro_align = "NEUTRAL"

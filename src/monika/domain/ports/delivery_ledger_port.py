@@ -47,11 +47,8 @@ def extract_flood_wait(error_str: str, default: float = 30.0) -> Optional[float]
         return None
     match = _FLOOD_REGEX.search(error_str)
     if match:
-        try:
-            wait_sec = float(match.group(1))
-            return min(max(wait_sec, 1.0), 600.0)
-        except ValueError:
-            return default
+        wait_sec = float(match.group(1))
+        return min(max(wait_sec, 1.0), 600.0)
     lowered = error_str.lower()
     if "429" in lowered or "too many requests" in lowered or "flood" in lowered:
         return default
