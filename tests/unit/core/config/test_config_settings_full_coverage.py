@@ -439,3 +439,15 @@ def test_settings_load_settings_splits_plugins_sync_lkg_and_tier(
         "monika.core.config.settings.load_settings", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("err"))
     )
     assert settings.get_installation_tier() == "trial"
+
+
+def test_resolve_settings_path_falls_back_to_cfg_example_yaml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_dir = tmp_path / "cfg_only_example"
+    cfg_dir.mkdir()
+    example_yaml = cfg_dir / "settings.example.yaml"
+    example_yaml.write_text("paper_trading:\n  enabled: true\n", encoding="utf-8")
+    monkeypatch.setenv("MONIKA_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.delenv("MONIKA_ACTIVE_PROFILE", raising=False)
+    monkeypatch.setattr(settings, "get_config_dir", lambda: cfg_dir)
+    monkeypatch.chdir(tmp_path)
+    assert settings.resolve_config_path() == str(example_yaml)
