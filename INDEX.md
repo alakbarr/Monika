@@ -8458,8 +8458,11 @@
 
 ### Folder: `src/monika/application/analysis/strategies` <a id="folder-srcmonikaapplicationanalysisstrategies"></a>
 
-#### `__init__.py`
+#### `__init__.py` - *Analysis strategies package with explicit lazy registry loading.*
 - **Path**: [`src/monika/application/analysis/strategies/__init__.py`](src/monika/application/analysis/strategies/__init__.py)
+- **Top-Level Functions**:
+  - `is_loading_strategies() -> bool`: Return True while built-in strategy modules are actively being imported.
+  - `load_all_strategies() -> None`: Eagerly import and register all built-in quantitative strategies once per process.
 
 #### `asia_brk_metals.py`
 - **Path**: [`src/monika/application/analysis/strategies/asia_brk_metals.py`](src/monika/application/analysis/strategies/asia_brk_metals.py)
@@ -8661,6 +8664,7 @@
     - `get_strategy(strategy_id: str) -> Optional[Type[EdgeStrategy]]`
     - `get(strategy_id: str) -> Optional[Type[EdgeStrategy]]`
     - `list_strategies() -> list[str]`
+    - `list_all() -> list[str]` - *Return all registered strategy IDs, lazily loading built-in strategies when empty.*
     - `hot_reload(strategy_id: str, parameters: dict, symbol: Optional[str]) -> None` - *Hot-reloads dynamic parameter overrides for a specific strategy into active memory.*
     - `async load_dynamic_parameters(session) -> dict[str, dict]` - *Loads dynamic strategy parameters and promoted candidate alpha parameters*
     - `async evaluate_all(session, symbol: str, settings: dict, ...) -> list[EdgeSignal]`
