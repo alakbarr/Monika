@@ -16,7 +16,16 @@ from typing import Any, Dict, Literal, Optional, Union, overload
 
 import yaml
 
+from monika.core.config.migrations import migrate_config, require_parseable_config
 from monika.core.config.risk_defaults import get_timesfm_config
+from monika.core.config.schemas import (
+    ExecutionConfig,
+    IndicatorsConfig,
+    PaperTradingConfig,
+    RiskConfig,
+    TradingAgentConfig,
+    TradingConfig,
+)
 from monika.core.paths import get_config_dir, get_profiles_dir, get_repo_root
 
 
@@ -87,27 +96,6 @@ def _resolve_env_vars(obj: Any) -> Any:
         return _resolve_env_str(obj)
     return obj
 
-
-try:
-    from monika.core.config.migrations import migrate_config, require_parseable_config
-    from monika.core.config.schemas import (
-        ExecutionConfig,
-        IndicatorsConfig,
-        PaperTradingConfig,
-        RiskConfig,
-        TradingAgentConfig,
-        TradingConfig,
-    )
-except ImportError:
-    from .migrations import migrate_config, require_parseable_config
-    from .schemas import (
-        ExecutionConfig,
-        IndicatorsConfig,
-        PaperTradingConfig,
-        RiskConfig,
-        TradingAgentConfig,
-        TradingConfig,
-    )
 
 DEFAULT_MONTHLY_BUDGET_USD = 60.0
 DEFAULT_WEEKLY_BUDGET_USD = 18.0
@@ -449,202 +437,191 @@ def load_settings(
 
         logger.info(f"Settings loaded from {path}")
 
-    if isinstance(settings, dict):
-        settings = _resolve_env_vars(settings)
+    settings = _resolve_env_vars(settings)
 
-    if isinstance(settings, dict):
-        trading_cfg = settings.get("trading")
-        has_trading_pt = isinstance(trading_cfg, dict) and "paper_trading" in trading_cfg
-        has_root_pt = "paper_trading" in settings
-        if has_trading_pt or has_root_pt:
-            normalized_pt = get_paper_trading_config(settings)
-            settings["paper_trading"] = normalized_pt
-            if isinstance(trading_cfg, dict):
-                trading_cfg["paper_trading"] = normalized_pt
-        else:
-            # Enforce fail-closed paper trading invariant (AGENTS.md §1 & ADR-002)
-            normalized_pt = {"enabled": True}
-            settings["paper_trading"] = normalized_pt
-            if isinstance(trading_cfg, dict):
-                trading_cfg["paper_trading"] = normalized_pt
-
-        has_trading_tfm = isinstance(trading_cfg, dict) and isinstance(trading_cfg.get("timesfm"), dict)
-        has_root_tfm = isinstance(settings.get("timesfm"), dict)
-        if has_trading_tfm or has_root_tfm:
-            normalized_tfm = get_timesfm_config(settings)
-            settings["timesfm"] = normalized_tfm
-            if isinstance(trading_cfg, dict):
-                trading_cfg["timesfm"] = normalized_tfm
-
-    if isinstance(settings, dict):
-        # Sinkronisasi schedule cycle interval: trading.schedule.analysis_cycle_hours <-> scheduler.cycle_interval_hours
-        sched_root = settings.get("scheduler")
-        trading_cfg = settings.get("trading")
-        trading_sched = trading_cfg.get("schedule", {}) if isinstance(trading_cfg, dict) else {}
-
-        cycle_hours = None
-        if isinstance(trading_sched, dict) and "analysis_cycle_hours" in trading_sched:
-            cycle_hours = trading_sched["analysis_cycle_hours"]
-        elif isinstance(sched_root, dict) and "cycle_interval_hours" in sched_root:
-            cycle_hours = sched_root["cycle_interval_hours"]
-
-        if cycle_hours is not None:
-            if isinstance(trading_sched, dict):
-                trading_sched["analysis_cycle_hours"] = cycle_hours
-            if isinstance(sched_root, dict):
-                sched_root["cycle_interval_hours"] = cycle_hours
-            elif "scheduler" not in settings or not isinstance(settings.get("scheduler"), dict):
-                settings["scheduler"] = {"cycle_interval_hours": cycle_hours}
-
-        # Sinkronisasi news_check_minutes: trading.schedule.news_check_minutes <-> scheduler.news_check_minutes
-        news_mins = None
-        if isinstance(trading_sched, dict) and "news_check_minutes" in trading_sched:
-            news_mins = trading_sched["news_check_minutes"]
-        elif isinstance(sched_root, dict) and "news_check_minutes" in sched_root:
-            news_mins = sched_root["news_check_minutes"]
-
-        if news_mins is not None:
-            if isinstance(trading_sched, dict):
-                trading_sched["news_check_minutes"] = news_mins
-            if isinstance(sched_root, dict):
-                sched_root["news_check_minutes"] = news_mins
-            elif "scheduler" not in settings or not isinstance(settings.get("scheduler"), dict):
-                settings["scheduler"] = {"news_check_minutes": news_mins}
-
-        # Sinkronisasi trigger_check_minutes: trading.schedule.trigger_check_minutes <-> scheduler.trigger_check_minutes
-        trigger_mins = None
-        if isinstance(trading_sched, dict) and "trigger_check_minutes" in trading_sched:
-            trigger_mins = trading_sched["trigger_check_minutes"]
-        elif isinstance(sched_root, dict) and "trigger_check_minutes" in sched_root:
-            trigger_mins = sched_root["trigger_check_minutes"]
-
-        if trigger_mins is not None:
-            if isinstance(trading_sched, dict):
-                trading_sched["trigger_check_minutes"] = trigger_mins
-            if isinstance(sched_root, dict):
-                sched_root["trigger_check_minutes"] = trigger_mins
-            elif isinstance(settings.get("scheduler"), dict):
-                settings["scheduler"]["trigger_check_minutes"] = trigger_mins
-
-        # Sinkronisasi cron_expression: trading.schedule.cron_expression <-> scheduler.cron_expression
-        cron_expr = None
-        if isinstance(trading_sched, dict) and "cron_expression" in trading_sched:
-            cron_expr = trading_sched["cron_expression"]
-        elif isinstance(sched_root, dict) and "cron_expression" in sched_root:
-            cron_expr = sched_root["cron_expression"]
-
-        if cron_expr is not None:
-            if isinstance(trading_sched, dict):
-                trading_sched["cron_expression"] = cron_expr
-            if isinstance(sched_root, dict):
-                sched_root["cron_expression"] = cron_expr
-            elif isinstance(settings.get("scheduler"), dict):
-                settings["scheduler"]["cron_expression"] = cron_expr
-
-        # Sinkronisasi trading.symbols <-> trading.asset_universe
+    trading_cfg = settings.get("trading")
+    has_trading_pt = isinstance(trading_cfg, dict) and "paper_trading" in trading_cfg
+    has_root_pt = "paper_trading" in settings
+    if has_trading_pt or has_root_pt:
+        normalized_pt = get_paper_trading_config(settings)
+        settings["paper_trading"] = normalized_pt
         if isinstance(trading_cfg, dict):
-            syms = trading_cfg.get("symbols")
-            universe = trading_cfg.get("asset_universe")
-            if syms and not universe:
-                trading_cfg["asset_universe"] = list(syms)
-            elif universe and not syms:
-                trading_cfg["symbols"] = list(universe)
+            trading_cfg["paper_trading"] = normalized_pt
+    else:
+        # Enforce fail-closed paper trading invariant (AGENTS.md §1 & ADR-002)
+        normalized_pt = {"enabled": True}
+        settings["paper_trading"] = normalized_pt
+        if isinstance(trading_cfg, dict):
+            trading_cfg["paper_trading"] = normalized_pt
 
-            # Hydrate quant_universe from quant_universe_file when not explicitly overridden
-            quf = trading_cfg.get("quant_universe_file")
-            if quf and not trading_cfg.get("quant_universe"):
-                try:
-                    q_path = Path(str(quf))
-                    if not q_path.is_absolute():
-                        q_path = get_repo_root() / q_path
-                    if q_path.is_file():
-                        raw_u = json.loads(q_path.read_text(encoding="utf-8"))
-                        entries = raw_u.get("symbols", raw_u) if isinstance(raw_u, dict) else raw_u
-                        if isinstance(entries, list):
-                            trading_cfg["quant_universe"] = [
-                                str(item["symbol"] if isinstance(item, dict) else item).strip()
-                                for item in entries
-                                if (item.get("symbol") if isinstance(item, dict) else item)
-                            ]
-                except Exception as q_err:
-                    logger.warning(f"Failed loading quant_universe_file '{quf}': {q_err}")
+    has_trading_tfm = isinstance(trading_cfg, dict) and isinstance(trading_cfg.get("timesfm"), dict)
+    has_root_tfm = isinstance(settings.get("timesfm"), dict)
+    if has_trading_tfm or has_root_tfm:
+        normalized_tfm = get_timesfm_config(settings)
+        settings["timesfm"] = normalized_tfm
+        if isinstance(trading_cfg, dict):
+            trading_cfg["timesfm"] = normalized_tfm
+
+    # Sinkronisasi schedule cycle interval: trading.schedule.analysis_cycle_hours <-> scheduler.cycle_interval_hours
+    sched_root = settings.get("scheduler")
+    trading_sched = trading_cfg.get("schedule", {}) if isinstance(trading_cfg, dict) else {}
+
+    cycle_hours = None
+    if isinstance(trading_sched, dict) and "analysis_cycle_hours" in trading_sched:
+        cycle_hours = trading_sched["analysis_cycle_hours"]
+    elif isinstance(sched_root, dict) and "cycle_interval_hours" in sched_root:
+        cycle_hours = sched_root["cycle_interval_hours"]
+
+    if cycle_hours is not None:
+        if isinstance(trading_sched, dict):
+            trading_sched["analysis_cycle_hours"] = cycle_hours
+        if isinstance(sched_root, dict):
+            sched_root["cycle_interval_hours"] = cycle_hours
+        else:
+            settings["scheduler"] = {"cycle_interval_hours": cycle_hours}
+
+    # Sinkronisasi news_check_minutes: trading.schedule.news_check_minutes <-> scheduler.news_check_minutes
+    news_mins = None
+    if isinstance(trading_sched, dict) and "news_check_minutes" in trading_sched:
+        news_mins = trading_sched["news_check_minutes"]
+    elif isinstance(sched_root, dict) and "news_check_minutes" in sched_root:
+        news_mins = sched_root["news_check_minutes"]
+
+    if news_mins is not None:
+        if isinstance(trading_sched, dict):
+            trading_sched["news_check_minutes"] = news_mins
+        if isinstance(sched_root, dict):
+            sched_root["news_check_minutes"] = news_mins
+        elif "scheduler" not in settings or not isinstance(settings.get("scheduler"), dict):
+            settings["scheduler"] = {"news_check_minutes": news_mins}
+
+    # Sinkronisasi trigger_check_minutes: trading.schedule.trigger_check_minutes <-> scheduler.trigger_check_minutes
+    trigger_mins = None
+    if isinstance(trading_sched, dict) and "trigger_check_minutes" in trading_sched:
+        trigger_mins = trading_sched["trigger_check_minutes"]
+    elif isinstance(sched_root, dict) and "trigger_check_minutes" in sched_root:
+        trigger_mins = sched_root["trigger_check_minutes"]
+
+    if trigger_mins is not None:
+        if isinstance(trading_sched, dict):
+            trading_sched["trigger_check_minutes"] = trigger_mins
+        if isinstance(sched_root, dict):
+            sched_root["trigger_check_minutes"] = trigger_mins
+        elif isinstance(settings.get("scheduler"), dict):
+            settings["scheduler"]["trigger_check_minutes"] = trigger_mins
+
+    # Sinkronisasi cron_expression: trading.schedule.cron_expression <-> scheduler.cron_expression
+    cron_expr = None
+    if isinstance(trading_sched, dict) and "cron_expression" in trading_sched:
+        cron_expr = trading_sched["cron_expression"]
+    elif isinstance(sched_root, dict) and "cron_expression" in sched_root:
+        cron_expr = sched_root["cron_expression"]
+
+    if cron_expr is not None:
+        if isinstance(trading_sched, dict):
+            trading_sched["cron_expression"] = cron_expr
+        if isinstance(sched_root, dict):
+            sched_root["cron_expression"] = cron_expr
+        elif isinstance(settings.get("scheduler"), dict):
+            settings["scheduler"]["cron_expression"] = cron_expr
+
+    # Sinkronisasi trading.symbols <-> trading.asset_universe
+    if isinstance(trading_cfg, dict):
+        syms = trading_cfg.get("symbols")
+        universe = trading_cfg.get("asset_universe")
+        if syms and not universe:
+            trading_cfg["asset_universe"] = list(syms)
+        elif universe and not syms:
+            trading_cfg["symbols"] = list(universe)
+
+        # Hydrate quant_universe from quant_universe_file when not explicitly overridden
+        quf = trading_cfg.get("quant_universe_file")
+        if quf and not trading_cfg.get("quant_universe"):
+            try:
+                q_path = Path(str(quf))
+                if not q_path.is_absolute():
+                    q_path = get_repo_root() / q_path
+                if q_path.is_file():
+                    raw_u = json.loads(q_path.read_text(encoding="utf-8"))
+                    entries = raw_u.get("symbols", raw_u) if isinstance(raw_u, dict) else raw_u
+                    if isinstance(entries, list):
+                        trading_cfg["quant_universe"] = [
+                            str(item["symbol"] if isinstance(item, dict) else item).strip()
+                            for item in entries
+                            if (item.get("symbol") if isinstance(item, dict) else item)
+                        ]
+            except Exception as q_err:
+                logger.warning(f"Failed loading quant_universe_file '{quf}': {q_err}")
 
     # Apply schema versioning and migrations before strict alias sync & validation
-    if isinstance(settings, dict):
-        settings, _ = migrate_config(settings)
+    settings, _ = migrate_config(settings)
 
     # Symmetric normalization of risk section (`risk` <-> `trading.risk`) & drawdown aliases
-    if isinstance(settings, dict):
-        trading_cfg = settings.get("trading")
-        root_risk = settings.get("risk")
-        trading_risk = trading_cfg.get("risk") if isinstance(trading_cfg, dict) else None
-        if isinstance(root_risk, dict) and isinstance(trading_cfg, dict):
-            merged_risk = _deep_merge(root_risk, trading_risk if isinstance(trading_risk, dict) else {})
-            settings["risk"] = merged_risk
-            trading_cfg["risk"] = merged_risk
-            risk_cfg: dict[str, Any] | None = merged_risk
-        elif isinstance(trading_risk, dict):
-            risk_cfg = trading_risk
-        elif isinstance(root_risk, dict):
-            risk_cfg = root_risk
-        else:
-            risk_cfg = None
+    trading_cfg = settings.get("trading")
+    root_risk = settings.get("risk")
+    trading_risk = trading_cfg.get("risk") if isinstance(trading_cfg, dict) else None
+    if isinstance(root_risk, dict) and isinstance(trading_cfg, dict):
+        merged_risk = _deep_merge(root_risk, trading_risk if isinstance(trading_risk, dict) else {})
+        settings["risk"] = merged_risk
+        trading_cfg["risk"] = merged_risk
+        risk_cfg: dict[str, Any] | None = merged_risk
+    elif isinstance(trading_risk, dict):
+        risk_cfg = trading_risk
+    elif isinstance(root_risk, dict):
+        risk_cfg = root_risk
+    else:
+        risk_cfg = None
 
-        if isinstance(risk_cfg, dict):
-            dd_pct = risk_cfg.get("max_daily_drawdown_percent")
-            dd_limit = risk_cfg.get("daily_drawdown_limit")
-            if dd_pct is not None and dd_limit is None:
-                risk_cfg["daily_drawdown_limit"] = float(dd_pct)
-            elif dd_limit is not None and dd_pct is None:
-                risk_cfg["max_daily_drawdown_percent"] = float(dd_limit)
+    if isinstance(risk_cfg, dict):
+        dd_pct = risk_cfg.get("max_daily_drawdown_percent")
+        dd_limit = risk_cfg.get("daily_drawdown_limit")
+        if dd_pct is not None and dd_limit is None:
+            risk_cfg["daily_drawdown_limit"] = float(dd_pct)
+        elif dd_limit is not None and dd_pct is None:
+            risk_cfg["max_daily_drawdown_percent"] = float(dd_limit)
 
-    if isinstance(settings, dict):
-        llm_section = settings.get("llm")
-        if isinstance(llm_section, dict):
-            task_roles_section = llm_section.get("task_roles")
-            if (
-                isinstance(task_roles_section, dict)
-                and ("trade_reflection" in task_roles_section or "stage1_fundamental" in task_roles_section)
-                and "macro_chronicle_curator" not in task_roles_section
-            ):
-                catalog = llm_section.get("model_catalog")
-                catalog_dict = catalog if isinstance(catalog, dict) else {}
-                fb1 = (
-                    "glm-5.3-flash"
-                    if (not catalog_dict or "glm-5.3-flash" in catalog_dict)
-                    else "gemini-3.1-flash-lite"
-                )
-                role_default: dict[str, Any] = {
-                    "primary": "gemini-3.5-flash-lite",
-                    "per_model_timeout_seconds": 600.0,
-                    "thinking": {
-                        "primary": "high",
-                        "fallback_1": "high",
-                        "anthropic": "high",
-                        "gemini": "high",
-                        "openai": "high",
-                    },
-                    "max_tokens": 8192,
-                    "max_tool_turns": None,
-                    "max_cost_per_call": 0.03,
-                    "temperature": 0.1,
-                    "fallback_1": fb1,
-                }
-                if not catalog_dict or "openrouter/free" in catalog_dict:
-                    role_default["fallback_2"] = "openrouter/free"
-                task_roles_section["macro_chronicle_curator"] = role_default
+    llm_section = settings.get("llm")
+    if isinstance(llm_section, dict):
+        task_roles_section = llm_section.get("task_roles")
+        if (
+            isinstance(task_roles_section, dict)
+            and ("trade_reflection" in task_roles_section or "stage1_fundamental" in task_roles_section)
+            and "macro_chronicle_curator" not in task_roles_section
+        ):
+            catalog = llm_section.get("model_catalog")
+            catalog_dict = catalog if isinstance(catalog, dict) else {}
+            fb1 = "glm-5.3-flash" if (not catalog_dict or "glm-5.3-flash" in catalog_dict) else "gemini-3.1-flash-lite"
+            role_default: dict[str, Any] = {
+                "primary": "gemini-3.5-flash-lite",
+                "per_model_timeout_seconds": 600.0,
+                "thinking": {
+                    "primary": "high",
+                    "fallback_1": "high",
+                    "anthropic": "high",
+                    "gemini": "high",
+                    "openai": "high",
+                },
+                "max_tokens": 8192,
+                "max_tool_turns": None,
+                "max_cost_per_call": 0.03,
+                "temperature": 0.1,
+                "fallback_1": fb1,
+            }
+            if not catalog_dict or "openrouter/free" in catalog_dict:
+                role_default["fallback_2"] = "openrouter/free"
+            task_roles_section["macro_chronicle_curator"] = role_default
 
-            # Backfill newly promoted / G9 canonical roles on legacy full task_roles configs
-            if isinstance(task_roles_section, dict) and (
-                "trade_reflection" in task_roles_section or "stage1_fundamental" in task_roles_section
-            ):
-                from monika.core.config.profile_applicator import ProfileApplicator
+        # Backfill newly promoted / G9 canonical roles on legacy full task_roles configs
+        if isinstance(task_roles_section, dict) and (
+            "trade_reflection" in task_roles_section or "stage1_fundamental" in task_roles_section
+        ):
+            from monika.core.config.profile_applicator import ProfileApplicator
 
-                profile_key = str(llm_section.get("active_profile") or "low_latency_smart")
-                generated_roles = ProfileApplicator.build_task_roles_config(profile_key)
-                for canonical_role, generated_cfg in generated_roles.items():
-                    if canonical_role not in task_roles_section:
-                        task_roles_section[canonical_role] = generated_cfg
+            profile_key = str(llm_section.get("active_profile") or "low_latency_smart")
+            generated_roles = ProfileApplicator.build_task_roles_config(profile_key)
+            for canonical_role, generated_cfg in generated_roles.items():
+                if canonical_role not in task_roles_section:
+                    task_roles_section[canonical_role] = generated_cfg
 
     if validate or return_model:
         model = validate_config(settings)
@@ -652,9 +629,8 @@ def load_settings(
             return model
 
     # Cache last-known-good configuration in memory
-    if isinstance(settings, dict) and settings:
-        _LKG_SETTINGS_CACHE.clear()
-        _LKG_SETTINGS_CACHE.update(settings)
+    _LKG_SETTINGS_CACHE.clear()
+    _LKG_SETTINGS_CACHE.update(settings)
 
     return settings
 

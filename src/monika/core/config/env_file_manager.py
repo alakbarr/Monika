@@ -139,14 +139,14 @@ class EnvFileManager:
                         logging.getLogger("monika.suppressed").debug("suppressed")
                 import time
 
-                for attempt in range(5):
+                for attempt in range(4):
                     try:
                         os.replace(tmp_path, target_path)
                         break
                     except OSError:
-                        if attempt == 4:
-                            raise
                         time.sleep(0.02 * (2**attempt))
+                else:
+                    os.replace(tmp_path, target_path)
                 logger.info(f"Successfully updated {len(updates)} key(s) in {target_path}")
                 return True
             except Exception as e:

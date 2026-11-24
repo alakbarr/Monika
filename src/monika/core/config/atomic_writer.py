@@ -45,14 +45,13 @@ class AtomicConfigWriter:
         """Atomically replaces src with dst, with exponential backoff for Windows file locking."""
         import time
 
-        for attempt in range(max_retries):
+        for attempt in range(max(max_retries - 1, 0)):
             try:
                 os.replace(src, dst)
                 return
             except OSError:
-                if attempt == max_retries - 1:
-                    raise
                 time.sleep(initial_delay * (2**attempt))
+        os.replace(src, dst)
 
     def __init__(self, config_path: str = "config/settings.yaml"):
         self.config_path = config_path

@@ -181,6 +181,16 @@ class ProfileApplicator:
             "9router": bool(env.get("ENABLE_9ROUTER", "true").lower() in ("1", "true", "yes")),
         }
 
+    @staticmethod
+    def _first_enabled_fallback(
+        primary_model: str,
+        candidates: list[tuple[bool, str]],
+    ) -> str:
+        for enabled, model_id in candidates:
+            if enabled and model_id and model_id != primary_model:
+                return model_id
+        return primary_model
+
     @classmethod
     def build_task_roles_config(
         cls,
@@ -206,20 +216,11 @@ class ProfileApplicator:
         has_openai_compatible = bool(provs.get("openai_compatible", False))
         has_9router = bool(provs.get("9router", False))
 
-        def _first_enabled_fallback(
-            primary_model: str,
-            candidates: list[tuple[bool, str]],
-        ) -> str:
-            for enabled, model_id in candidates:
-                if enabled and model_id and model_id != primary_model:
-                    return model_id
-            return primary_model
-
         # ── Model Selection Strategy ──────────────────────────────────────────
         # Heavy reasoning models (Judges, Reflections, Macro Synthesis)
         if has_anthropic and profile_key in ("high_analysis_high_freq", "high_analysis_low_freq"):
             heavy_primary = "claude-3-5-sonnet"
-            heavy_fallback = _first_enabled_fallback(
+            heavy_fallback = cls._first_enabled_fallback(
                 heavy_primary,
                 [
                     (has_gemini, "gemini-3.8-flash"),
@@ -310,7 +311,7 @@ class ProfileApplicator:
         # Fast screening / classification / micro-gates models (High rate-limit tolerance: 500 RPD)
         if has_groq and profile_key in ("simple_task_high_freq", "low_latency_smart", "low_latency_cheap"):
             fast_primary = "groq-gpt-oss-20b"
-            fast_fallback = _first_enabled_fallback(
+            fast_fallback = cls._first_enabled_fallback(
                 fast_primary,
                 [
                     (has_gemini, "gemini-3.1-flash-lite"),
