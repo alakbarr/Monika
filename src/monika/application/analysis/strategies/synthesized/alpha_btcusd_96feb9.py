@@ -35,8 +35,6 @@ class SynthesizedStrategy_alpha_btcusd_96feb9(EdgeStrategy):
                 v = float(c.get("volume", 0.0))
             records.append({"open": o, "high": h, "low": l, "close": cl, "volume": v})
         df = pd.DataFrame(records)
-        if df.empty:
-            return df
         return df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"]).ffill()
 
     def _calculate_atr(self, df: pd.DataFrame, period: int) -> pd.Series:

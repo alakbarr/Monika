@@ -191,11 +191,9 @@ async def compute_volume_profile(
         if right >= left and hi_i < n_bins - 1:
             hi_i += 1
             acc += vol_by_bin[hi_i]
-        elif lo_i > 0:
+        else:
             lo_i -= 1
             acc += vol_by_bin[lo_i]
-        else:
-            break
     poc = lo + (poc_idx + 0.5) * bin_size
     vah, val = lo + (hi_i + 1) * bin_size, lo + lo_i * bin_size
     last = bars[-1]["close"]

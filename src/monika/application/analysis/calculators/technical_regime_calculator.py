@@ -58,8 +58,6 @@ async def compute_ohlcv_indicator_snapshot(
 
     high_s, low_s, close_s = loaded
     n_bars = len(close_s)
-    if n_bars == 0:
-        return out
 
     if n_bars >= 15:
         atr_s = compute_atr(high_s, low_s, close_s, period=14)
@@ -156,8 +154,7 @@ async def classify_market_regime(
     if len(atr_series) >= 8:
         recent = sum(atr_series[:5]) / min(5, len(atr_series[:5]))
         baseline = sum(atr_series) / len(atr_series)
-        if baseline > 0:
-            vol_ratio = round(recent / baseline, 3)
+        vol_ratio = round(recent / baseline, 3)
 
     macro = get_macro_data_port(session)
     vix_row = await macro.get_latest_vix(as_of=as_of.date() if as_of else None) if macro is not None else None

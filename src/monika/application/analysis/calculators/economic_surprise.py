@@ -56,7 +56,9 @@ async def compute_surprise_scores(session: Any) -> int:
     konsisten mencerminkan dorongan hawkish/penguatan nilai mata uang.
     """
     macro = get_macro_data_port(session)
-    events = await macro.get_unscored_economic_events() if macro is not None else []
+    if macro is None:
+        return 0
+    events = await macro.get_unscored_economic_events()
 
     updated = 0
     for event in events:
@@ -117,8 +119,7 @@ async def compute_surprise_scores(session: Any) -> int:
 
         # Clamp ke rentang batas wajar [-300.0, +300.0] untuk mencegah anomali angka tak terhingga
         surprise = max(-300.0, min(300.0, surprise))
-        if macro is not None:
-            await macro.update_economic_surprise_score(int(event["id"]), round(surprise, 4))
+        await macro.update_economic_surprise_score(int(event["id"]), round(surprise, 4))
         updated += 1
 
     if updated:

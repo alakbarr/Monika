@@ -99,7 +99,7 @@ class TradePreCommitGate:
                     failures.append(f"GEOMETRY: Buy SL ({sl}) must be strictly below entry ({entry}).")
                 if entry > 0.0 and tp <= entry:
                     failures.append(f"GEOMETRY: Buy TP ({tp}) must be strictly above entry ({entry}).")
-            elif decision == "sell":
+            else:
                 if entry > 0.0 and sl <= entry:
                     failures.append(f"GEOMETRY: Sell SL ({sl}) must be strictly above entry ({entry}).")
                 if entry > 0.0 and tp >= entry:

@@ -121,16 +121,6 @@ class TokyoRangeFadeStrategy(EdgeStrategy):
         # 4-bar rolling high/low preceding current bar
         recent_highs = [float(c.high) for c in candles[-5:-1]]
         recent_lows = [float(c.low) for c in candles[-5:-1]]
-        if not recent_highs or not recent_lows:
-            return EdgeSignal(
-                strategy_id=self.strategy_id,
-                symbol=symbol,
-                direction=None,
-                valid=False,
-                confidence=0.0,
-                rationale="Empty lookback window",
-            )
-
         rh = max(recent_highs)
         rl = min(recent_lows)
 

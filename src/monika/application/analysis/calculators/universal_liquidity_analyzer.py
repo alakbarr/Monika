@@ -106,9 +106,8 @@ class UniversalLiquidityAnalyzer:
         Evaluates corporate credit spreads (HY OAS) and SOFR overnight rate.
         Detects impending carry trade unwinding and risk-off liquidations.
         """
-        # Ensure liquidity metrics are available via JIT if router configured
-        if self.router is not None:
-            await self.router.ensure_liquidity_and_stress_available()
+        # Ensure liquidity metrics are available via JIT
+        await self.router.ensure_liquidity_and_stress_available()
 
         macro = get_macro_data_port(self.session)
         records = (
@@ -159,9 +158,8 @@ class UniversalLiquidityAnalyzer:
         """
         Retrieves recent US Treasury debt auctions and inspects tail spread and indirect bidder demand.
         """
-        # Ensure liquidity metrics are available via JIT if router configured
-        if self.router is not None:
-            await self.router.ensure_liquidity_and_stress_available()
+        # Ensure liquidity metrics are available via JIT
+        await self.router.ensure_liquidity_and_stress_available()
         tenor_clean = tenor.strip().upper()
         metric_key = f"TREASURY_AUCTION_{tenor_clean}"
 

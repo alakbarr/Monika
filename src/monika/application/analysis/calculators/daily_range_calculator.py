@@ -142,8 +142,6 @@ async def compute_daily_range_context(
 
     adr_raw_avg = sum(ranges_raw) / len(ranges_raw)
     adr = _trimmed_average(ranges_raw)
-    if adr <= 0:
-        return {"error": f"Computed ADR <= 0 for {symbol}"}
 
     baseline_days = int(risk_cfg.get("adr_baseline_lookback_days", DEFAULT_LOOKBACK_BASELINE))
     adr_baseline = await _compute_baseline_adr(session, symbol, baseline_days, as_of=effective_as_of)
@@ -372,10 +370,8 @@ async def _auto_fetch_h4_atr(
                         tr = max(h_val - l_val, abs(h_val - pc), abs(l_val - pc))
                     else:
                         tr = h_val - l_val
-                    if tr > 0:
-                        trs.append(tr)
-                if trs:
-                    return sum(trs) / len(trs)
+                    trs.append(tr)
+                return sum(trs) / len(trs)
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
     return None

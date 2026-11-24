@@ -86,16 +86,6 @@ class TokyoSweepStrategy(EdgeStrategy):
         # 12-hour range prior to current bar
         prior_highs = [float(c.high) for c in candles[-13:-1]]
         prior_lows = [float(c.low) for c in candles[-13:-1]]
-        if not prior_highs or not prior_lows:
-            return EdgeSignal(
-                strategy_id=self.strategy_id,
-                symbol=symbol,
-                direction=None,
-                valid=False,
-                confidence=0.0,
-                rationale="Empty lookback window",
-            )
-
         range_high = max(prior_highs)
         range_low = min(prior_lows)
 

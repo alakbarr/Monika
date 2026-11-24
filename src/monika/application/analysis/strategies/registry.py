@@ -231,20 +231,6 @@ class StrategyRegistry:
         Also loads and compiles synthesized strategies if not yet registered.
         """
         try:
-
-            async def _safe_scalars(stmt):
-                res = await session.execute(stmt)
-                if hasattr(res, "scalars"):
-                    sc = res.scalars()
-                    if hasattr(sc, "__await__"):
-                        sc = await sc
-                    if hasattr(sc, "all"):
-                        rows = sc.all()
-                        if hasattr(rows, "__await__"):
-                            rows = await rows
-                        return rows if isinstance(rows, (list, tuple)) else []
-                return []
-
             from monika.core.primitives import clock
 
             now_clk = clock.now()
@@ -314,11 +300,9 @@ class StrategyRegistry:
                 logger.debug(f"[StrategyRegistry] Early decay monitor load non-fatal: {decay_err}")
 
             # 4. Load registered synthesized strategies with per-instrument dynamic health quota limit
-            rows_synths = (
-                await port.list_system_configs_by_prefix("synthesized_strategy_", as_of=now_clk)
-                if port is not None
-                else []
-            )
+            if port is None:
+                return dict(cls._dynamic_params)
+            rows_synths = await port.list_system_configs_by_prefix("synthesized_strategy_", as_of=now_clk)
             loaded_synths_count = 0
             symbol_active_synths: dict[str, int] = {}
 
@@ -395,15 +379,14 @@ class StrategyRegistry:
                             logger.info(
                                 f"[StrategyRegistry] Skipping and purging blacklisted stub/mock strategy: {s_id}"
                             )
-                            if port is not None:
-                                try:
-                                    await port.delete_system_config(f"synthesized_strategy_{s_id}")
-                                    if hasattr(session, "commit"):
-                                        res_com = session.commit()
-                                        if inspect.isawaitable(res_com):
-                                            await res_com
-                                except Exception as purge_err:
-                                    logger.debug(f"[StrategyRegistry] Failed purging stub {s_id} from DB: {purge_err}")
+                            try:
+                                await port.delete_system_config(f"synthesized_strategy_{s_id}")
+                                if hasattr(session, "commit"):
+                                    res_com = session.commit()
+                                    if inspect.isawaitable(res_com):
+                                        await res_com
+                            except Exception as purge_err:
+                                logger.debug(f"[StrategyRegistry] Failed purging stub {s_id} from DB: {purge_err}")
                             continue
                         from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
 
@@ -435,15 +418,12 @@ class StrategyRegistry:
                                         logger.info(
                                             f"[StrategyRegistry] Self-healed strategy '{s_id}' from disk version."
                                         )
-                                        if port is not None:
-                                            s_data["python_code"] = disk_code
-                                            await port.set_system_config(
-                                                f"synthesized_strategy_{s_id}", json.dumps(s_data)
-                                            )
-                                            if hasattr(session, "commit"):
-                                                res_c = session.commit()
-                                                if inspect.isawaitable(res_c):
-                                                    await res_c
+                                        s_data["python_code"] = disk_code
+                                        await port.set_system_config(f"synthesized_strategy_{s_id}", json.dumps(s_data))
+                                        if hasattr(session, "commit"):
+                                            res_c = session.commit()
+                                            if inspect.isawaitable(res_c):
+                                                await res_c
                                 except Exception as heal_err:
                                     logger.debug(
                                         f"[StrategyRegistry] Disk self-healing attempt failed for {s_id}: {heal_err}"
@@ -512,10 +492,7 @@ class StrategyRegistry:
                 strat = copy.deepcopy(base_strat)
                 strat.settings = settings if isinstance(settings, dict) else getattr(base_strat, "settings", {})
                 strat_id = getattr(strat, "strategy_id", None) or strat_name
-                if hasattr(EdgeStrategy, "resolve_strategy_cfg"):
-                    strat.cfg = EdgeStrategy.resolve_strategy_cfg(strat.settings, strat_id)
-                else:
-                    strat.cfg = dict(getattr(base_strat, "cfg", {}))
+                strat.cfg = EdgeStrategy.resolve_strategy_cfg(strat.settings, strat_id)
 
                 from monika.application.analysis.strategies.pretrade_gate import TOXIC_PAIRS, TOXIC_STRATEGIES
 

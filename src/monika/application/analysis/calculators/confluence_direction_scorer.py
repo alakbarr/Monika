@@ -112,8 +112,8 @@ def build_direction_confluence_scorer(
             score += 0  # FIX: neutral for Asian/off-peak (no penalty)
         elif is_london_open_spike:
             score += 0  # no bonus for spike zone
-        elif is_london or is_ny:
-            score += 0  # standard session, no bonus
+        else:
+            score += 0  # standard London/NY session, no bonus
 
         # Ensure score doesn't go below 0
         score = max(0, score)
@@ -315,12 +315,11 @@ def build_direction_confluence_scorer(
                 breakout_ok = True
 
             vols = [float(b.get("volume", 0.0) or 0.0) for b in recent_h4_bars]
-            if len(vols) >= 5:
-                prior_vols = vols[1:]
-                mean_prior_vol = sum(prior_vols) / len(prior_vols) if prior_vols else 0.0
-                recent_vol = vols[0]
-                if mean_prior_vol > 0 and (recent_vol / mean_prior_vol) >= 1.15:
-                    volume_ok = True
+            prior_vols = vols[1:]
+            mean_prior_vol = sum(prior_vols) / len(prior_vols) if prior_vols else 0.0
+            recent_vol = vols[0]
+            if mean_prior_vol > 0 and (recent_vol / mean_prior_vol) >= 1.15:
+                volume_ok = True
 
         if ema20_val is not None and ema50_val is not None:
             if test_dir == "buy" and (
@@ -410,7 +409,7 @@ def build_direction_confluence_scorer(
                             score += 2
                             if "strong" in asset_bias:
                                 score += 1
-                    elif test_direction == "sell":
+                    else:
                         if "bearish" in asset_bias:
                             score += 2
                             if "strong" in asset_bias:
@@ -456,7 +455,7 @@ def build_direction_confluence_scorer(
                             score += 3
                         elif net_diff >= 1:
                             score += 2
-                    elif test_direction == "sell":
+                    else:
                         if net_diff <= -2:
                             score += 3
                         elif net_diff <= -1:

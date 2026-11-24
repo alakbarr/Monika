@@ -50,11 +50,10 @@ class UniversalMacroAnalyzer:
         rtype = report_type.upper()
         rep_period = period or clock.now().strftime("%Y-%m")
 
-        # JIT ensure available if router configured
-        if self.router is not None:
-            await self.router.ensure_report_available(
-                report_type=rtype, period=rep_period, country=country, currency=currency
-            )
+        # JIT ensure available
+        await self.router.ensure_report_available(
+            report_type=rtype, period=rep_period, country=country, currency=currency
+        )
 
         macro = get_macro_data_port(self.session)
         records = (
@@ -176,8 +175,7 @@ class UniversalMacroAnalyzer:
         Decomposes US labor market reports (NFP, revisions, wages, household divergence).
         """
         rep_period = period or clock.now().strftime("%Y-%m")
-        if self.router is not None:
-            await self.router.ensure_report_available(report_type="NFP", period=rep_period)
+        await self.router.ensure_report_available(report_type="NFP", period=rep_period)
 
         macro = get_macro_data_port(self.session)
         records = (

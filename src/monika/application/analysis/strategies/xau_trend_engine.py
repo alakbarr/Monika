@@ -94,17 +94,13 @@ class XAUTrendEngine(EdgeStrategy):
                 if len(closes) >= int(self.cfg.get("ema_slow", 50)):
                     fast = float(closes.ewm(span=int(self.cfg.get("ema_fast", 20)), adjust=False).mean().iloc[-1])
                     slow = float(closes.ewm(span=int(self.cfg.get("ema_slow", 50)), adjust=False).mean().iloc[-1])
-                elif len(closes) >= n + 5:
+                else:
                     fast = float(
                         closes.ewm(span=min(len(closes) // 2, int(self.cfg.get("ema_fast", 20))), adjust=False)
                         .mean()
                         .iloc[-1]
                     )
                     slow = float(closes.ewm(span=len(closes), adjust=False).mean().iloc[-1])
-                else:
-                    return EdgeSignal(
-                        self.strategy_id, symbol, None, False, 0.0, rationale=f"EMA data unavailable on {tf}"
-                    )
 
         def _px(item: Any, field: str) -> float:
             return float(getattr(item, field, item.get(field, 0.0) if isinstance(item, dict) else 0.0))

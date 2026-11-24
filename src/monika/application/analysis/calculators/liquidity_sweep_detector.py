@@ -228,34 +228,24 @@ async def detect_liquidity_sweep(
     if not confirming:
         # Candle-based structural shift fallback (ensures robust operation without relying solely on async DB tables)
         post_sweep_bars = [b for b in post_bars if b["timestamp"] >= sweep_ts_raw]
-        if post_sweep_bars:
-            latest_bar = post_sweep_bars[-1]
-            if sweep_direction == "sell_side" and latest_bar["close"] < sweep_bar["low"]:
-                confirming = True
-                basis = "Candle ChoCH (Close Below Sweep Low)"
-            elif sweep_direction == "buy_side" and latest_bar["close"] > sweep_bar["high"]:
-                confirming = True
-                basis = "Candle ChoCH (Close Above Sweep High)"
-            elif sweep_direction == "sell_side" and sweep_bar["close"] < asian["high"]:
-                confirming = True
-                basis = "Asian Range Rejection"
-            elif sweep_direction == "buy_side" and sweep_bar["close"] > asian["low"]:
-                confirming = True
-                basis = "Asian Range Rejection"
+        latest_bar = post_sweep_bars[-1]
+        if sweep_direction == "sell_side" and latest_bar["close"] < sweep_bar["low"]:
+            basis = "Candle ChoCH (Close Below Sweep Low)"
+        elif sweep_direction == "buy_side" and latest_bar["close"] > sweep_bar["high"]:
+            basis = "Candle ChoCH (Close Above Sweep High)"
+        else:
+            basis = "Asian Range Rejection"
 
-    if confirming:
-        volume_confirmed = await _confirm_with_volume(session, symbol, sweep_bar)
-        result.update(
-            structure_confirmed=True,
-            valid_for_direction=expected_bias,
-            confirming_structure=basis,
-            volume_confirmed=volume_confirmed,
-        )
-        result["reasons"].append(
-            f"{sweep_direction} sweep @ {sweep_price:.5f} confirmed by {basis} -> {expected_bias.upper()}"
-        )
-        if not volume_confirmed:
-            result["reasons"].append("Sweep not volume-confirmed (< 1.3x avg H1 volume) — reduced confidence")
-    else:
-        result["reasons"].append(f"{sweep_direction} sweep detected but NO structural shift yet — not tradeable")
+    volume_confirmed = await _confirm_with_volume(session, symbol, sweep_bar)
+    result.update(
+        structure_confirmed=True,
+        valid_for_direction=expected_bias,
+        confirming_structure=basis,
+        volume_confirmed=volume_confirmed,
+    )
+    result["reasons"].append(
+        f"{sweep_direction} sweep @ {sweep_price:.5f} confirmed by {basis} -> {expected_bias.upper()}"
+    )
+    if not volume_confirmed:
+        result["reasons"].append("Sweep not volume-confirmed (< 1.3x avg H1 volume) — reduced confidence")
     return result

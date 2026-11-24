@@ -40,10 +40,11 @@ class SynthesizedStrategy_alpha_xauusd_78210e(EdgeStrategy):
             # Convert to DataFrame
             df = pd.DataFrame([{"high": c.high, "low": c.low, "close": c.close, "open": c.open} for c in candles])
 
-            # Calculate True Range
+            # Calculate True Range (causal fill of initial prev_close with bar 0 close)
+            prev_close = df["close"].shift(1).fillna(df["close"])
             df["tr"] = np.maximum(
                 df["high"] - df["low"],
-                np.maximum(abs(df["high"] - df["close"].shift(1)), abs(df["low"] - df["close"].shift(1))),
+                np.maximum((df["high"] - prev_close).abs(), (df["low"] - prev_close).abs()),
             )
 
             # Calculate ATR

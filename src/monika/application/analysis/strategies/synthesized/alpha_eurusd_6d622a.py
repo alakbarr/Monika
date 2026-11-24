@@ -94,26 +94,14 @@ class SynthesizedStrategy_alpha_eurusd_6d622a(EdgeStrategy):
                 df[f"min_{w}"] = df["low"].shift(1).rolling(window=w, min_periods=1).min()
 
             # Map dynamic window to bands
-            def get_dynamic_upper(row):
-                try:
-                    val = row.get("dynamic_n")
-                    n = int(val) if pd.notna(val) and not np.isinf(val) else self.base_window
-                except Exception:
-                    n = self.base_window
-                col = f"max_{n}"
-                return row.get(col, row.get(f"max_{self.base_window}"))
-
-            def get_dynamic_lower(row):
-                try:
-                    val = row.get("dynamic_n")
-                    n = int(val) if pd.notna(val) and not np.isinf(val) else self.base_window
-                except Exception:
-                    n = self.base_window
-                col = f"min_{n}"
-                return row.get(col, row.get(f"min_{self.base_window}"))
-
-            df["upper_band"] = df.apply(get_dynamic_upper, axis=1)
-            df["lower_band"] = df.apply(get_dynamic_lower, axis=1)
+            df["upper_band"] = df.apply(
+                lambda row: row.get(f"max_{int(row['dynamic_n'])}", row.get(f"max_{self.base_window}")),
+                axis=1,
+            )
+            df["lower_band"] = df.apply(
+                lambda row: row.get(f"min_{int(row['dynamic_n'])}", row.get(f"min_{self.base_window}")),
+                axis=1,
+            )
 
             # Volume-Weighted ATR (VWATR) for dynamic expansion
             df["prev_close"] = df["close"].shift(1)

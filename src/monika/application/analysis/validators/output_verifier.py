@@ -34,9 +34,10 @@ class OutputVerifier:
         output = raw_output or {}
         failures: List[str] = []
 
-        for attempt in range(max_retries + 1):
+        for attempt in range(max(0, max_retries) + 1):
             failures = await self._run_all_checks(session, settings, symbol, output, context_data)
             if not failures:
+                output["is_verified"] = True
                 return output, corrections
 
             # Deterministic Snapping Pass (0 token): Fix arithmetic/ratio deviations without LLM
@@ -48,6 +49,7 @@ class OutputVerifier:
                     corrections.extend(snaps)
                     failures = await self._run_all_checks(session, settings, symbol, output, context_data)
                     if not failures:
+                        output["is_verified"] = True
                         return output, corrections
 
             if attempt < max_retries:
@@ -106,17 +108,15 @@ class OutputVerifier:
                     break
 
         critical_failures = list(failures)
-
-        if critical_failures:
-            logger.warning(
-                f"[{symbol}] {len(critical_failures)} critical verification issues remain after {max_retries} retries. "
-                f"Demoting decision to WAIT (Fail-Closed)."
-            )
-            output["decision"] = "wait"
-            output["is_verified"] = False
-            output["verification_failures"] = critical_failures
-        else:
-            output["is_verified"] = True
+        logger.warning(
+            f"[{symbol}] {len(critical_failures)} critical verification issues remain after {max_retries} retries. "
+            f"Demoting decision to WAIT (Fail-Closed)."
+        )
+        if not isinstance(output, dict):
+            output = {}
+        output["decision"] = "wait"
+        output["is_verified"] = False
+        output["verification_failures"] = critical_failures
 
         return output, corrections
 
@@ -128,6 +128,8 @@ class OutputVerifier:
         Fixes mathematical, ratio deviations (R:R ratio), and structural anchor deviations
         in 0ms with 0 tokens, eliminating token-wasting LLM self-correction retries for arithmetic.
         """
+        if not isinstance(output, dict):
+            return output, []
         decision = output.get("decision", "").lower()
         if decision not in ("buy", "sell"):
             return output, []
@@ -219,7 +221,7 @@ class OutputVerifier:
                     output["stop_loss"] = sl
                     sl_dist = abs(entry - sl)
                     snaps.append(f"Deterministic snap: widened BUY SL from {old_sl} to 1.0x ATR ({sl})")
-                elif decision == "sell":
+                else:
                     sl = round(entry + min_sl_dist, digits)
                     output["stop_loss"] = sl
                     sl_dist = abs(entry - sl)
@@ -228,9 +230,6 @@ class OutputVerifier:
         min_rr = (settings or {}).get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5)
         sl_dist = abs(entry - sl)
         tp_dist = abs(entry - tp)
-
-        if sl_dist <= 0:
-            return output, []
 
         # Fix R:R ratio deterministically
         has_rr_issue = any("R:R" in f and "minimum" in f for f in failures)
@@ -303,7 +302,7 @@ class OutputVerifier:
                     tp = round(entry + fallback_tp_dist, digits)
                     output["take_profit"] = tp
                     snaps.append(f"Deterministic snap: corrected inverted BUY TP to {tp}")
-            elif decision == "sell":
+            else:
                 if sl <= entry:
                     fallback_dist = atr_val if (atr_val and atr_val > 0) else (entry * 0.005)
                     sl = round(entry + fallback_dist, digits)
@@ -412,7 +411,7 @@ class OutputVerifier:
             )
             if sl_dist > 0:
                 rr = tp_dist / sl_dist
-                if rr < min_rr:
+                if round(rr, 6) < min_rr:
                     failures.append(f"R:R = {rr:.2f} < minimum {min_rr}. Extend TP or tighten SL.")
             else:
                 failures.append("SL distance cannot be 0.")
@@ -646,17 +645,16 @@ class OutputVerifier:
             if isinstance(ti, dict):
                 raw_ind = ti.get("indicators")
                 ind = raw_ind if isinstance(raw_ind, dict) else ti
-                if isinstance(ind, dict):
-                    val = ind.get("atr") or ind.get("ATR_14")
-                    if isinstance(val, dict):
-                        val = val.get("value") or val.get("atr")
-                    if val is not None:
-                        try:
-                            f_val = float(val)
-                            if f_val > 0:
-                                return f_val
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                val = ind.get("atr") or ind.get("ATR_14")
+                if isinstance(val, dict):
+                    val = val.get("value") or val.get("atr")
+                if val is not None:
+                    try:
+                        f_val = float(val)
+                        if f_val > 0:
+                            return f_val
+                    except ValueError, TypeError:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
         return None
 
     def _near_any_level(

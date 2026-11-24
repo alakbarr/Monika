@@ -112,7 +112,7 @@ class CrossTimeframeConfirmationGate:
 
         # If SELL, but BOTH H4 and H1 are bullish:
         # Permitted if in institutional premium distribution zone (pos >= 0.65) or confirmed liquidity sweep
-        elif dec == "sell":
+        else:
             if h4_bias == "bullish" and h1_bias == "bullish":
                 is_premium_dist = (dealing_range_pos is not None and dealing_range_pos >= 0.65) or (
                     "PREMIUM_DISTRIBUTION" in reg_upper
@@ -174,7 +174,8 @@ class CrossTimeframeConfirmationGate:
                 return "bearish"
 
             # Check EMA crossover / price relation
-            ind_dict = tech.get("indicators") if isinstance(tech.get("indicators"), dict) else tech
+            raw_ind = tech.get("indicators")
+            ind_dict: Dict[str, Any] = raw_ind if isinstance(raw_ind, dict) else tech
             close_px = tech.get("close")
             if close_px is None:
                 hist_b = data_bundle.get(f"get_price_history_{tf}")
@@ -182,8 +183,6 @@ class CrossTimeframeConfirmationGate:
                     close_px = hist_b["bars"][-1].get("close")
 
             def _get_val(k_list):
-                if not isinstance(ind_dict, dict):
-                    return None
                 for k in k_list:
                     item = ind_dict.get(k)
                     if isinstance(item, dict):

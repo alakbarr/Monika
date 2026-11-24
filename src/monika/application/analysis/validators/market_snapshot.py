@@ -147,19 +147,18 @@ class VerifiedMarketSnapshot:
         lows = [float(b["low"]) for b in valid_bars]
 
         # ATR 14
-        if "atr_14" not in snapshot and len(highs) >= 15:
+        if "atr_14" not in snapshot:
             trs = []
             for i in range(1, len(highs)):
                 hl = highs[i] - lows[i]
                 hc = abs(highs[i] - closes[i - 1])
                 lc = abs(lows[i] - closes[i - 1])
                 trs.append(max(hl, hc, lc))
-            if len(trs) >= 14:
-                atr_val = sum(trs[-14:]) / 14.0
-                snapshot["atr_14"] = round(atr_val, 5)
+            atr_val = sum(trs[-14:]) / 14.0
+            snapshot["atr_14"] = round(atr_val, 5)
 
         # RSI 14
-        if "rsi_14" not in snapshot and len(closes) >= 15:
+        if "rsi_14" not in snapshot:
             gains, losses = [], []
             for i in range(1, len(closes)):
                 diff = closes[i] - closes[i - 1]
@@ -169,14 +168,13 @@ class VerifiedMarketSnapshot:
                 else:
                     gains.append(0.0)
                     losses.append(abs(diff))
-            if len(gains) >= 14:
-                avg_gain = sum(gains[-14:]) / 14.0
-                avg_loss = sum(losses[-14:]) / 14.0
-                if avg_loss == 0:
-                    snapshot["rsi_14"] = 100.0
-                else:
-                    rs = avg_gain / avg_loss
-                    snapshot["rsi_14"] = round(100.0 - (100.0 / (1.0 + rs)), 2)
+            avg_gain = sum(gains[-14:]) / 14.0
+            avg_loss = sum(losses[-14:]) / 14.0
+            if avg_loss == 0:
+                snapshot["rsi_14"] = 100.0
+            else:
+                rs = avg_gain / avg_loss
+                snapshot["rsi_14"] = round(100.0 - (100.0 / (1.0 + rs)), 2)
 
     @staticmethod
     def format_as_markdown(snapshot: Dict[str, Any]) -> str:
@@ -241,7 +239,7 @@ class VerifiedMarketSnapshot:
                 issues.append(f"BUY order SL ({sl}) must be below entry price ({entry})")
             if tp is not None and tp <= entry:
                 issues.append(f"BUY order TP ({tp}) must be above entry price ({entry})")
-        elif action == "SELL":
+        else:
             if sl is not None and sl <= entry:
                 issues.append(f"SELL order SL ({sl}) must be above entry price ({entry})")
             if tp is not None and tp >= entry:

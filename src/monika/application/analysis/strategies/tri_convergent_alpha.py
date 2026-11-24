@@ -75,8 +75,6 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
         vol_std = float(np.asarray(volume.rolling(20).std())[-1])
         vol_mean = float(np.asarray(volume.rolling(20).mean())[-1])
         vol_z = float((volume.iloc[-1] - vol_mean) / (vol_std + 1e-9)) if (pd.notna(vol_std) and vol_std > 0) else 0.0
-        if np.isnan(vol_z) or np.isinf(vol_z):
-            vol_z = 0.0
         price_delta = (close - close.shift(5)).iloc[-1]
         price_delta = float(price_delta) if pd.notna(price_delta) else 0.0
         mom_score = np.tanh((price_delta / (close.iloc[-1] * 0.01 + 1e-9)) * (1.0 + max(vol_z, 0.0) * 0.2))
@@ -102,16 +100,9 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
         vol_exp = (range_expansion - 1.0) * dir_sign
         scores["alpha_vol_expansion"] = float(np.clip(vol_exp, -1.0, 1.0)) if not np.isnan(vol_exp) else 0.0
 
-        # Sanitize all scores
-        for k in scores:
-            if np.isnan(scores[k]) or np.isinf(scores[k]):
-                scores[k] = 0.0
-
         # Composite weighted score
         weights = {"alpha_mr5": 0.25, "alpha_vw_mom": 0.40, "alpha_illiq_shock": 0.15, "alpha_vol_expansion": 0.20}
         composite = sum(scores.get(k, 0.0) * w for k, w in weights.items())
-        if np.isnan(composite) or np.isinf(composite):
-            return 0.0, scores
         return float(np.clip(composite, -1.0, 1.0)), scores
 
     async def evaluate(self, session: Any, symbol: str, settings: dict, as_of: Optional[datetime] = None) -> EdgeSignal:
@@ -176,7 +167,7 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
                     forecast["quantiles"], current_price=curr_price
                 )
                 skew_ratio = skew_data.get("skew_ratio", 1.0)
-                asymmetry_bias = skew_data.get("asymmetry_bias", "SYMMETRIC_NEUTRAL")
+                asymmetry_bias = skew_data.get("bias") or skew_data.get("asymmetry_bias", "SYMMETRIC_NEUTRAL")
 
                 # Anti-exhaustion veto checks
                 if intended_dir == "buy" and asymmetry_bias == "BEARISH_EXPANSION" and skew_ratio < 0.65:

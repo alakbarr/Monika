@@ -34,8 +34,6 @@ def _kendall_tau_numpy(x: np.ndarray, y: np.ndarray) -> float:
     concordant = np.sum(prod > 0)
     discordant = np.sum(prod < 0)
     total_pairs = len(tri[0])
-    if total_pairs == 0:
-        return 0.0
     return float((concordant - discordant) / total_pairs)
 
 

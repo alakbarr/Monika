@@ -87,16 +87,6 @@ class AsianRangeFadeStrategy(EdgeStrategy):
         # 8-bar Asian session range (excluding current bar)
         recent_highs = [float(c.high) for c in candles[-9:-1]]
         recent_lows = [float(c.low) for c in candles[-9:-1]]
-        if not recent_highs or not recent_lows:
-            return EdgeSignal(
-                strategy_id=self.strategy_id,
-                symbol=symbol,
-                direction=None,
-                valid=False,
-                confidence=0.0,
-                rationale="Empty lookback window",
-            )
-
         asian_high = max(recent_highs)
         asian_low = min(recent_lows)
 

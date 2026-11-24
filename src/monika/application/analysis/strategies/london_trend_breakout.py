@@ -116,17 +116,6 @@ class LondonTrendBreakoutStrategy(EdgeStrategy):
         # Asian session range: 8 hours prior to London open (23:00 to 06:00 UTC)
         asian_highs = [float(c.high if hasattr(c, "high") else c["high"]) for c in candles[-9:-1]]
         asian_lows = [float(c.low if hasattr(c, "low") else c["low"]) for c in candles[-9:-1]]
-        if not asian_highs or not asian_lows:
-            return EdgeSignal(
-                strategy_id=self.strategy_id,
-                symbol=symbol,
-                direction=None,
-                valid=False,
-                confidence=0.0,
-                rationale="Unable to establish Asian session range.",
-                tags=["missing_asian_range"],
-            )
-
         range_high = max(asian_highs)
         range_low = min(asian_lows)
 

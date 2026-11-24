@@ -80,9 +80,6 @@ def _get_estimated_round_trip_cost(symbol: str, entry_price: float = 0.0) -> flo
     sym_clean = strip_broker_affixes(symbol).upper().replace("/", "")
     if sym_clean in DEFAULT_ROUND_TRIP_COSTS:
         return DEFAULT_ROUND_TRIP_COSTS[sym_clean]
-    raw_clean = symbol.upper().replace("/", "")
-    if raw_clean in DEFAULT_ROUND_TRIP_COSTS:
-        return DEFAULT_ROUND_TRIP_COSTS[raw_clean]
     for k, v in DEFAULT_ROUND_TRIP_COSTS.items():
         if k in sym_clean:
             return v

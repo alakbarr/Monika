@@ -100,16 +100,6 @@ class XTIUSDATRExhaustionStrategy(EdgeStrategy):
             df["lower_band"] = df["ema"] - (self.atr_multiplier * df["atr"])
 
             df = df.ffill()
-            if df.empty:
-                return EdgeSignal(
-                    strategy_id=self.strategy_id,
-                    symbol=symbol,
-                    direction=None,
-                    valid=False,
-                    confidence=0.0,
-                    rationale="Processed DataFrame is empty.",
-                    tags=["empty_df"],
-                )
 
             last_row = df.iloc[-1]
             close = float(last_row["close"])
