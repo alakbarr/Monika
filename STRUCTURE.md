@@ -2234,6 +2234,11 @@ Monika/
 │   │   │   │   ├── SystemPanel.test.tsx
 │   │   │   │   └── WeekendGapBanner.test.tsx
 │   │   │   ├── charts/
+│   │   │   │   ├── __tests__/
+│   │   │   │   │   ├── CandlestickChartFull.test.tsx
+│   │   │   │   │   ├── CandlestickHelpers.test.tsx
+│   │   │   │   │   ├── ChartsAndGauges.test.tsx
+│   │   │   │   │   └── IndicatorStudio.test.tsx
 │   │   │   │   ├── candlestick/
 │   │   │   │   │   ├── ChartControlsToolbar.tsx
 │   │   │   │   │   ├── ChartHud.tsx
@@ -2259,6 +2264,8 @@ Monika/
 │   │   │   │   ├── VixSparkline.tsx
 │   │   │   │   └── WinRateGauge.tsx
 │   │   │   ├── layout/
+│   │   │   │   ├── __tests__/
+│   │   │   │   │   └── LayoutComponents.test.tsx
 │   │   │   │   ├── header/
 │   │   │   │   │   └── HeaderTelemetryAndModals.tsx
 │   │   │   │   ├── BreadcrumbBar.tsx
@@ -2375,6 +2382,9 @@ Monika/
 │   │   │   │   ├── TerminalPanel.tsx
 │   │   │   │   └── TokenAuditPanel.tsx
 │   │   │   └── ui/
+│   │   │       ├── __tests__/
+│   │   │       │   ├── UiInteractiveAndMarkdown.test.tsx
+│   │   │       │   └── UiPrimitives.test.tsx
 │   │   │       ├── AnalogDial.tsx
 │   │   │       ├── ApprovalModal.tsx
 │   │   │       ├── AuthModal.tsx
@@ -3283,6 +3293,7 @@ Monika/
 │   │   │   └── test_core_root_full_coverage.py
 │   │   ├── domain/
 │   │   │   ├── entities/
+│   │   │   │   ├── test_domain_entities_harness_ports_full_coverage.py
 │   │   │   │   ├── test_fortress_invariants_property.py
 │   │   │   │   └── test_trade_trigger.py
 │   │   │   ├── execution/
@@ -3298,11 +3309,14 @@ Monika/
 │   │   │   ├── indicators/
 │   │   │   │   ├── test_advanced_volatility.py
 │   │   │   │   ├── test_alpha_catalog_integrity.py
+│   │   │   │   ├── test_alpha_zoo_academic_primitives_full_coverage.py
 │   │   │   │   ├── test_causality_no_lookahead.py
+│   │   │   │   ├── test_domain_indicators_full_coverage.py
 │   │   │   │   ├── test_factor_primitives.py
 │   │   │   │   ├── test_factor_primitives_polars.py
 │   │   │   │   ├── test_indicators_hypothesis.py
 │   │   │   │   ├── test_micro_alpha_zoo.py
+│   │   │   │   ├── test_micro_orderflow_regime_coint_full_coverage.py
 │   │   │   │   ├── test_microstructure.py
 │   │   │   │   ├── test_pattern_similarity.py
 │   │   │   │   ├── test_polars_indicators.py
@@ -3310,14 +3324,17 @@ Monika/
 │   │   │   │   ├── test_regime_detector.py
 │   │   │   │   ├── test_regression.py
 │   │   │   │   ├── test_smc_advanced.py
+│   │   │   │   ├── test_smc_and_pattern_full_coverage.py
 │   │   │   │   ├── test_sota_frontier_upgrade.py
-│   │   │   │   └── test_vector_factor_engine.py
+│   │   │   │   ├── test_vector_factor_engine.py
+│   │   │   │   └── test_wq101_cross_sectional_full_coverage.py
 │   │   │   ├── macro/
 │   │   │   │   └── test_macro_regime_classifier.py
 │   │   │   ├── market/
 │   │   │   │   ├── test_analytics_advanced.py
 │   │   │   │   ├── test_candle_ring_buffer.py
 │   │   │   │   ├── test_currency_utils.py
+│   │   │   │   ├── test_domain_market_macro_full_coverage.py
 │   │   │   │   ├── test_instrument_identity.py
 │   │   │   │   ├── test_market_data_bus.py
 │   │   │   │   ├── test_playbook_screener.py
@@ -3858,4 +3875,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 426 | **Total Tracked Files**: 3401
+**Total Tracked Directories**: 429 | **Total Tracked Files**: 3415
