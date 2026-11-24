@@ -92,7 +92,6 @@ _LEGACY_IMPLICIT_MOCK_DB_ALLOWLIST: frozenset[str] = frozenset(
         "tests/unit/application/analysis/calculators/test_universal_macro_and_capability_remediation.py",
         "tests/unit/application/analysis/stages/test_fundamental_stage.py",
         "tests/unit/application/execution/service/test_application_execution_full_coverage.py",
-        "tests/unit/application/execution/service/test_idempotency_guard.py",
         "tests/unit/application/execution/service/test_paired_execution.py",
         "tests/unit/application/graph/test_data_node_recovery.py",
         "tests/unit/application/plugins/test_pipeline_plugins.py",

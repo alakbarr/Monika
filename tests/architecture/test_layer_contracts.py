@@ -35,13 +35,8 @@ _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST: set[str] = set()
 _TRANSITIONAL_DOMAIN_MOCK_DETECTION_ALLOWLIST: set[str] = set()
 _TRANSITIONAL_DOMAIN_ROUND_LOT_ALLOWLIST: set[str] = set()
 
-# Transitional pre-Wave-0D baseline; burns down to empty once Wave 0D cleans these 2 files.
-_LEGACY_PRAGMA_NO_COVER_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        "src/monika/application/backtest/isolated_harness_models.py",
-        "tests/unit/infrastructure/data_ingestion/test_cme_fedwatch.py",
-    }
-)
+# Permanently locked at zero pragma-no-cover suppressions across src/monika/ and tests/.
+_LEGACY_PRAGMA_NO_COVER_ALLOWLIST: frozenset[str] = frozenset()
 
 _FORBIDDEN_DOMAIN_LIBS = frozenset(
     {
