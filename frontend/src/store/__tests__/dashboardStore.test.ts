@@ -1,0 +1,456 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../lib/api';
+import { CHART_PRESETS, DEFAULT_CHART_WORKSPACE_CONFIG } from '../../lib/chartWorkspaceHelpers';
+import { useDashboardStore } from '../dashboardStore';
+import type { ChartPresetId } from '../../types/ui';
+
+function resetStoreState() {
+  useDashboardStore.setState({
+    health: null,
+    overview: null,
+    positions: [],
+    activity: [],
+    analyses: [],
+    paperStats: null,
+    factorAnalysis: null,
+    edgeMetrics: null,
+    vixHistory: [],
+    brief: null,
+    riskState: null,
+    geminiQuota: null,
+    decisionDist: null,
+    analysisQuality: null,
+    marketQuotes: {},
+    chartConfigs: {
+      global: DEFAULT_CHART_WORKSPACE_CONFIG,
+      symbols: {},
+      loadedFromServer: false,
+    },
+    lastTickBySymbol: {},
+    loading: true,
+    error: null,
+    lastRefresh: null,
+    selectedSymbol: null,
+    activeTab: 'overview',
+    agentSheetOpen: false,
+    wsConnected: false,
+    userRole: null,
+    theme: 'light',
+    timeZoneDisplay: 'UTC',
+  });
+}
+
+describe('dashboardStore', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    window.history.replaceState({}, '', '/');
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    resetStoreState();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  });
+
+  it('initializes tab, theme, and timezone from URL query params, localStorage, or SSR fallback', async () => {
+    vi.resetModules();
+    window.history.replaceState({}, '', '/?tab=journal&theme=dark');
+    localStorage.setItem('monika_timezone', 'LOCAL');
+    const mod1 = await import('../dashboardStore');
+    const s1 = mod1.useDashboardStore.getState();
+    expect(s1.activeTab).toBe('debates');
+    expect(s1.theme).toBe('dark');
+    expect(s1.timeZoneDisplay).toBe('LOCAL');
+
+    vi.resetModules();
+    window.history.replaceState({}, '', '/');
+    localStorage.setItem('monika_theme', 'dark');
+    const mod2 = await import('../dashboardStore');
+    expect(mod2.useDashboardStore.getState().theme).toBe('dark');
+
+    vi.resetModules();
+    const originalWindow = globalThis.window;
+    vi.stubGlobal('window', undefined);
+    try {
+      const modSsr = await import('../dashboardStore');
+      const sSsr = modSsr.useDashboardStore.getState();
+      expect(sSsr.activeTab).toBe('overview');
+      expect(sSsr.theme).toBe('light');
+      expect(sSsr.timeZoneDisplay).toBe('UTC');
+    } finally {
+      vi.stubGlobal('window', originalWindow);
+    }
+  });
+
+  it('updates theme, timezone, tab, agentSheet, selectedSymbol, and wsConnected', () => {
+    const store = useDashboardStore.getState();
+
+    store.setTheme('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(localStorage.getItem('monika_theme')).toBe('dark');
+    expect(useDashboardStore.getState().theme).toBe('dark');
+
+    store.setTimeZoneDisplay('LOCAL');
+    expect(localStorage.getItem('monika_timezone')).toBe('LOCAL');
+    expect(useDashboardStore.getState().timeZoneDisplay).toBe('LOCAL');
+
+    store.setActiveTab('atelier');
+    expect(useDashboardStore.getState().activeTab).toBe('config');
+    expect(window.location.search).toContain('tab=config');
+
+    store.setAgentSheetOpen(true);
+    expect(useDashboardStore.getState().agentSheetOpen).toBe(true);
+    store.toggleAgentSheet();
+    expect(useDashboardStore.getState().agentSheetOpen).toBe(false);
+
+    store.setSelectedSymbol('XAUUSD');
+    expect(useDashboardStore.getState().selectedSymbol).toBe('XAUUSD');
+
+    store.setWsConnected(true);
+    expect(useDashboardStore.getState().wsConnected).toBe(true);
+
+    // SSR guards in setTimeZoneDisplay and setActiveTab
+    const originalWindow = globalThis.window;
+    vi.stubGlobal('window', undefined);
+    try {
+      useDashboardStore.getState().setTimeZoneDisplay('UTC');
+      useDashboardStore.getState().setActiveTab('capital');
+      expect(useDashboardStore.getState().timeZoneDisplay).toBe('UTC');
+      expect(useDashboardStore.getState().activeTab).toBe('overview');
+    } finally {
+      vi.stubGlobal('window', originalWindow);
+    }
+  });
+
+  it('fetchUserRole normalizes roles and fails closed to viewer on invalid/missing/error responses', async () => {
+    const spy = vi.spyOn(api, 'authRole');
+
+    spy.mockResolvedValueOnce({ role: 'ADMIN' } as never);
+    await useDashboardStore.getState().fetchUserRole();
+    expect(useDashboardStore.getState().userRole).toBe('admin');
+
+    spy.mockResolvedValueOnce({ role: 'operator' } as never);
+    await useDashboardStore.getState().fetchUserRole();
+    expect(useDashboardStore.getState().userRole).toBe('operator');
+
+    spy.mockResolvedValueOnce({ role: 'superuser' } as never);
+    await useDashboardStore.getState().fetchUserRole();
+    expect(useDashboardStore.getState().userRole).toBe('viewer');
+
+    spy.mockResolvedValueOnce({} as never);
+    await useDashboardStore.getState().fetchUserRole();
+    expect(useDashboardStore.getState().userRole).toBe('viewer');
+
+    spy.mockResolvedValueOnce({ role: 'admin' } as never);
+    await useDashboardStore.getState().fetchUserRole();
+    expect(useDashboardStore.getState().userRole).toBe('admin');
+
+    spy.mockRejectedValueOnce(new Error('auth offline'));
+    await useDashboardStore.getState().fetchUserRole();
+    expect(useDashboardStore.getState().userRole).toBe('viewer');
+  });
+
+  it('fetchQuick handles full success, partial rejection, non-arrays, all-rejected, and synchronous throws', async () => {
+    const overviewSpy = vi.spyOn(api, 'overview');
+    const posSpy = vi.spyOn(api, 'positions');
+    const actSpy = vi.spyOn(api, 'activity');
+    const healthSpy = vi.spyOn(api, 'health');
+
+    overviewSpy.mockResolvedValueOnce({ equity: 10500 } as never);
+    posSpy.mockResolvedValueOnce([{ id: 1, symbol: 'EURUSD', direction: 'BUY' }] as never);
+    actSpy.mockResolvedValueOnce([{ id: 10, description: 'Init' }] as never);
+    healthSpy.mockResolvedValueOnce({ status: 'ok' } as never);
+
+    await useDashboardStore.getState().fetchQuick();
+    expect(useDashboardStore.getState().overview).toEqual({ equity: 10500 });
+    expect(useDashboardStore.getState().positions).toHaveLength(1);
+    expect(useDashboardStore.getState().activity).toHaveLength(1);
+    expect(useDashboardStore.getState().health).toEqual({ status: 'ok' });
+    expect(useDashboardStore.getState().error).toBeNull();
+
+    // Partial rejection + non-array guard preserves previous state for failed/malformed pieces
+    overviewSpy.mockRejectedValueOnce(new Error('timeout'));
+    posSpy.mockResolvedValueOnce({ invalid: true } as never);
+    actSpy.mockRejectedValueOnce(new Error('timeout'));
+    healthSpy.mockRejectedValueOnce(new Error('timeout'));
+
+    await useDashboardStore.getState().fetchQuick();
+    expect(useDashboardStore.getState().overview).toEqual({ equity: 10500 });
+    expect(useDashboardStore.getState().positions).toHaveLength(1);
+    expect(useDashboardStore.getState().activity).toHaveLength(1);
+    expect(useDashboardStore.getState().health).toEqual({ status: 'ok' });
+    expect(useDashboardStore.getState().error).toBeNull();
+
+    // All 4 rejected
+    overviewSpy.mockRejectedValueOnce(new Error('down'));
+    posSpy.mockRejectedValueOnce(new Error('down'));
+    actSpy.mockRejectedValueOnce(new Error('down'));
+    healthSpy.mockRejectedValueOnce(new Error('down'));
+
+    await useDashboardStore.getState().fetchQuick();
+    expect(useDashboardStore.getState().error).toBe('Connection lost. Backend unreachable.');
+
+    // Synchronous throw hits outer catch
+    overviewSpy.mockImplementationOnce(() => {
+      throw new Error('sync boom');
+    });
+    await useDashboardStore.getState().fetchQuick();
+    expect(useDashboardStore.getState().error).toBe('Connection lost. Retrying...');
+  });
+
+  it('fetchAll handles full load, partial critical/secondary rejections, and outer catch', async () => {
+    const overviewSpy = vi.spyOn(api, 'overview').mockResolvedValue({ equity: 25000 } as never);
+    const posSpy = vi.spyOn(api, 'positions').mockResolvedValue([{ id: 7, symbol: 'XAUUSD' }] as never);
+    const riskSpy = vi.spyOn(api, 'risk').mockResolvedValue({ trading_paused: false } as never);
+    const healthSpy = vi.spyOn(api, 'health').mockResolvedValue({ status: 'healthy' } as never);
+    vi.spyOn(api, 'getChartConfig').mockRejectedValue(new Error('config down'));
+
+    const actSpy = vi.spyOn(api, 'activity').mockResolvedValue([{ id: 1 }] as never);
+    const anaSpy = vi.spyOn(api, 'analysis').mockResolvedValue([{ id: 2 }] as never);
+    const paperSpy = vi.spyOn(api, 'paperTrading').mockResolvedValue({ win_rate: 0.6 } as never);
+    const factorSpy = vi.spyOn(api, 'factorAnalysis').mockResolvedValue({ factors: [] } as never);
+    const edgeSpy = vi.spyOn(api, 'edgeMetrics').mockResolvedValue({ expectancy: 0.4 } as never);
+    const vixSpy = vi.spyOn(api, 'vix').mockResolvedValue([{ value: 18 }] as never);
+    const briefSpy = vi.spyOn(api, 'brief').mockResolvedValue({ brief: { summary: 'Calm' } } as never);
+    const quotaSpy = vi.spyOn(api, 'geminiQuota').mockResolvedValue({ remaining: 90 } as never);
+    const distSpy = vi.spyOn(api, 'decisionDistribution').mockResolvedValue([{ symbol: 'XAUUSD' }] as never);
+    const qualSpy = vi.spyOn(api, 'analysisQuality').mockResolvedValue({ score: 0.9 } as never);
+
+    await useDashboardStore.getState().fetchAll();
+    // Allow secondary Promise.allSettled .then() microtask to resolve
+    await new Promise((r) => setTimeout(r, 0));
+
+    let state = useDashboardStore.getState();
+    expect(state.loading).toBe(false);
+    expect(state.overview).toEqual({ equity: 25000 });
+    expect(state.brief).toEqual({ summary: 'Calm' });
+    expect(state.decisionDist).toEqual([{ symbol: 'XAUUSD' }]);
+    expect(state.error).toBeNull();
+
+    // Second fetchAll with existing overview skips loading=true, >=2 critical failures sets error,
+    // and secondary rejections preserve prior values
+    overviewSpy.mockRejectedValueOnce(new Error('fail1'));
+    posSpy.mockResolvedValueOnce([{ id: 7, symbol: 'XAUUSD' }] as never);
+    riskSpy.mockRejectedValueOnce(new Error('fail3'));
+    healthSpy.mockRejectedValueOnce(new Error('fail4'));
+    actSpy.mockRejectedValueOnce(new Error('s1'));
+    anaSpy.mockRejectedValueOnce(new Error('s2'));
+    paperSpy.mockRejectedValueOnce(new Error('s3'));
+    factorSpy.mockRejectedValueOnce(new Error('s4'));
+    edgeSpy.mockRejectedValueOnce(new Error('s5'));
+    vixSpy.mockRejectedValueOnce(new Error('s6'));
+    briefSpy.mockRejectedValueOnce(new Error('s7'));
+    quotaSpy.mockRejectedValueOnce(new Error('s8'));
+    distSpy.mockRejectedValueOnce(new Error('s9'));
+    qualSpy.mockRejectedValueOnce(new Error('s10'));
+
+    await useDashboardStore.getState().fetchAll();
+    await new Promise((r) => setTimeout(r, 0));
+
+    state = useDashboardStore.getState();
+    expect(state.error).toBe('Failed to connect to backend API. Please verify the service is running.');
+    expect(state.paperStats).toEqual({ win_rate: 0.6 });
+    expect(state.brief).toEqual({ summary: 'Calm' });
+
+    // Force secondary .then callback to throw into .catch(() => {}), and also cover rejected positions in fetchAll
+    const allSettledSpy = vi.spyOn(Promise, 'allSettled');
+    allSettledSpy
+      .mockResolvedValueOnce([
+        { status: 'fulfilled', value: { equity: 26000 } },
+        { status: 'rejected', reason: new Error('positions fail') },
+        { status: 'fulfilled', value: {} },
+        { status: 'fulfilled', value: {} },
+      ] as never)
+      .mockRejectedValueOnce(new Error('secondary promise failure'));
+    await useDashboardStore.getState().fetchAll();
+    await new Promise((r) => setTimeout(r, 0));
+    allSettledSpy.mockRestore();
+
+    // Synchronous throw in fetchAll hits outer catch
+    overviewSpy.mockImplementationOnce(() => {
+      throw new Error('fatal');
+    });
+    await useDashboardStore.getState().fetchAll();
+    expect(useDashboardStore.getState().loading).toBe(false);
+    expect(useDashboardStore.getState().error).toBe('Failed to load dashboard data.');
+  });
+
+  it('batches updateTickPrice via RAF, hidden setTimeout fallback, and non-RAF synchronous fallback', () => {
+    vi.useFakeTimers();
+
+    useDashboardStore.setState({
+      positions: [
+        { id: 1, symbol: 'EURUSD', direction: 'BUY', price_current: 1.08, current_price: 1.08, pnl: 5 } as never,
+      ],
+    });
+
+    // Missing symbol ignored
+    useDashboardStore.getState().updateTickPrice({ bid: 1.09 });
+    expect(useDashboardStore.getState().lastTickBySymbol).toEqual({});
+
+    // RAF coalescing (two ticks before RAF fires -> only one flush)
+    let rafCallback: FrameRequestCallback | null = null;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallback = cb;
+      return 1;
+    });
+
+    useDashboardStore.getState().updateTickPrice({ symbol: 'EURUSD', bid: 1.085, ask: 1.086 });
+    useDashboardStore.getState().updateTickPrice({ symbol: 'EURUSD', bid: 1.087, ask: 1.088 });
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    expect(useDashboardStore.getState().positions[0].price_current).toBe(1.08);
+
+    rafCallback!(16);
+    expect(useDashboardStore.getState().positions[0].price_current).toBe(1.087);
+
+    // Hidden tab falls back to 100ms setTimeout
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    useDashboardStore.getState().updateTickPrice({ symbol: 'EURUSD', bid: 1.091, ask: 1.092 });
+    expect(useDashboardStore.getState().positions[0].price_current).toBe(1.087);
+    vi.advanceTimersByTime(100);
+    expect(useDashboardStore.getState().positions[0].price_current).toBe(1.091);
+
+    // Missing requestAnimationFrame flushes immediately
+    rafSpy.mockRestore();
+    const originalRaf = window.requestAnimationFrame;
+    (window as unknown as { requestAnimationFrame?: unknown }).requestAnimationFrame = undefined;
+    try {
+      useDashboardStore.getState().updateTickPrice({ symbol: 'EURUSD', bid: 1.095, ask: 1.096 });
+      expect(useDashboardStore.getState().positions[0].price_current).toBe(1.095);
+    } finally {
+      window.requestAnimationFrame = originalRaf;
+    }
+  });
+
+  it('addActivity formats diverse event shapes and caps list at 50 items', () => {
+    const store = useDashboardStore.getState();
+
+    store.addActivity({
+      id: 1,
+      related_id: 99,
+      description: 'Kill switch pressed',
+      category: 'risk',
+      actor: 'operator',
+      timestamp: '2025-01-01T00:00:00Z',
+    });
+    store.addActivity({
+      trade_id: 42,
+      type: 'trade_approved',
+      status: 'executed',
+    });
+    store.addActivity({
+      trade_id: 43,
+    });
+    store.addActivity({
+      message: 'Steer injected',
+    });
+    store.addActivity({
+      foo: 'bar',
+    });
+
+    const items = useDashboardStore.getState().activity;
+    expect(items).toHaveLength(5);
+    expect(items[4]).toMatchObject({
+      id: 1,
+      related_id: 99,
+      description: 'Kill switch pressed',
+      category: 'risk',
+      actor: 'operator',
+    });
+    expect(items[3]).toMatchObject({ related_id: 42, description: 'trade_approved #42 executed' });
+    expect(items[2]).toMatchObject({ related_id: 43, description: 'Trade #43 approved' });
+    expect(items[1]).toMatchObject({ related_id: null, description: 'Steer injected' });
+    expect(items[0].description).toBe('{"foo":"bar"}');
+
+    for (let i = 0; i < 60; i++) {
+      store.addActivity({ description: `event-${i}` });
+    }
+    expect(useDashboardStore.getState().activity).toHaveLength(50);
+  });
+
+  it('manages chart workspace configs, optimistic persistence, presets, and symbol overrides', async () => {
+    const getCfgSpy = vi.spyOn(api, 'getChartConfig');
+    const saveCfgSpy = vi.spyOn(api, 'saveChartConfig');
+    const delCfgSpy = vi.spyOn(api, 'deleteChartConfigOverride');
+
+    getCfgSpy.mockResolvedValueOnce({
+      global: { timeframe: 'D1' },
+      symbols: { XAUUSD: { timeframe: 'M15' }, BAD: null },
+    } as never);
+    await useDashboardStore.getState().loadChartConfigsFromServer();
+
+    expect(useDashboardStore.getState().chartConfigs.loadedFromServer).toBe(true);
+    expect(useDashboardStore.getState().chartConfigs.global.timeframe).toBe('D1');
+    expect(useDashboardStore.getState().chartConfigs.symbols.XAUUSD.timeframe).toBe('M15');
+    expect(useDashboardStore.getState().chartConfigs.symbols.BAD).toBeUndefined();
+
+    // Missing global or error marks loadedFromServer=false
+    getCfgSpy.mockResolvedValueOnce({} as never);
+    await useDashboardStore.getState().loadChartConfigsFromServer();
+    getCfgSpy.mockRejectedValueOnce(new Error('offline'));
+    await useDashboardStore.getState().loadChartConfigsFromServer();
+    expect(useDashboardStore.getState().chartConfigs.loadedFromServer).toBe(false);
+
+    expect(useDashboardStore.getState().getEffectiveChartConfig('XAUUSD')).toMatchObject({
+      isSymbolOverride: true,
+    });
+    expect(useDashboardStore.getState().getEffectiveChartConfig('EURUSD')).toMatchObject({
+      isSymbolOverride: false,
+    });
+
+    // Optimistic global & symbol save survives API failure
+    saveCfgSpy.mockRejectedValueOnce(new Error('save failed'));
+    await useDashboardStore
+      .getState()
+      .saveChartWorkspaceConfig('EURUSD', { ...DEFAULT_CHART_WORKSPACE_CONFIG, timeframe: 'M5' }, 'global');
+    expect(useDashboardStore.getState().chartConfigs.global.timeframe).toBe('M5');
+    expect(localStorage.getItem('monika_chart_configs_v1')).toContain('M5');
+
+    saveCfgSpy.mockResolvedValueOnce({ status: 'ok' } as never);
+    await useDashboardStore
+      .getState()
+      .applyChartPreset('GBPUSD', 'trend_momentum', 'symbol');
+    expect(useDashboardStore.getState().chartConfigs.symbols.GBPUSD.preset_id).toBe('trend_momentum');
+    expect(useDashboardStore.getState().chartConfigs.symbols.GBPUSD.scope).toBe('symbol');
+
+    // Unknown preset falls back to smc_institutional; undefined timeframe/vision_sync falls back to template
+    useDashboardStore.setState((s) => ({
+      chartConfigs: {
+        ...s.chartConfigs,
+        global: {
+          ...CHART_PRESETS.smc_institutional,
+          timeframe: '' as never,
+          vision_sync_enabled: undefined as unknown as boolean,
+        },
+      },
+    }));
+    saveCfgSpy.mockResolvedValueOnce({ status: 'ok' } as never);
+    await useDashboardStore
+      .getState()
+      .applyChartPreset('AUDUSD', 'nonexistent_preset' as ChartPresetId, 'global');
+    expect(useDashboardStore.getState().chartConfigs.global.timeframe).toBe(
+      CHART_PRESETS.smc_institutional.timeframe,
+    );
+
+    // resetSymbolChartOverride guards and resilient delete
+    await useDashboardStore.getState().resetSymbolChartOverride('');
+    await useDashboardStore.getState().resetSymbolChartOverride('UNKNOWN');
+    expect(delCfgSpy).not.toHaveBeenCalled();
+
+    delCfgSpy.mockRejectedValueOnce(new Error('delete failed'));
+    await useDashboardStore.getState().resetSymbolChartOverride('GBPUSD');
+    expect(useDashboardStore.getState().chartConfigs.symbols.GBPUSD).toBeUndefined();
+
+    saveCfgSpy.mockResolvedValueOnce({ status: 'ok' } as never);
+    await useDashboardStore
+      .getState()
+      .saveChartWorkspaceConfig('EURUSD', { ...DEFAULT_CHART_WORKSPACE_CONFIG, timeframe: 'H1' }, 'symbol');
+    delCfgSpy.mockResolvedValueOnce({ status: 'deleted' } as never);
+    await useDashboardStore.getState().resetSymbolChartOverride('EURUSD');
+    expect(useDashboardStore.getState().chartConfigs.symbols.EURUSD).toBeUndefined();
+  });
+});

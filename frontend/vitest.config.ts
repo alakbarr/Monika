@@ -14,5 +14,17 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary', 'lcov'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/types/openapi.ts',
+        'src/types/openapi.json',
+        'src/test/**',
+        'src/**/*.test.{ts,tsx}',
+        'src/**/__tests__/**',
+      ],
+    },
   },
 });

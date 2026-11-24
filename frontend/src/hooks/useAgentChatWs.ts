@@ -54,8 +54,6 @@ export function useAgentChatWs() {
   const pingTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const connect = useCallback(async () => {
-    if (!isMountedRef.current) return;
-
     if (socketRef.current) {
       try {
         socketRef.current.onclose = null;

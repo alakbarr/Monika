@@ -384,7 +384,7 @@ export function formatSmcCondition(raw: unknown, triggerType?: string): string {
 
 export function profitColor(val: number | null | undefined): string {
   if (!val) return '';
-  return val > 0 ? 'text-profit' : val < 0 ? 'text-loss' : 'text-secondary';
+  return val > 0 ? 'text-profit' : 'text-loss';
 }
 
 export function directionColor(direction: string): string {
