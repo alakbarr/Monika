@@ -2802,6 +2802,7 @@ Monika/
 │   │   │   │   └── test_replay_envelope_and_recovery.py
 │   │   │   ├── analysis/
 │   │   │   │   ├── arbitration/
+│   │   │   │   │   ├── test_arbitration_full_coverage.py
 │   │   │   │   │   ├── test_arbitrator_borderline_guard.py
 │   │   │   │   │   ├── test_recency_brier_weighting.py
 │   │   │   │   │   ├── test_signal_arbitrator_bayesian_pooling.py
@@ -2848,6 +2849,7 @@ Monika/
 │   │   │   │   ├── grounding/
 │   │   │   │   │   ├── test_deliberation_and_redaction.py
 │   │   │   │   │   ├── test_extended_grounding.py
+│   │   │   │   │   ├── test_grounding_full_coverage.py
 │   │   │   │   │   ├── test_market_grounding_live.py
 │   │   │   │   │   └── test_provenance_tagger.py
 │   │   │   │   ├── memory/
@@ -2892,10 +2894,12 @@ Monika/
 │   │   │   │   │   ├── test_summary_fallback.py
 │   │   │   │   │   └── test_tool_deadlock_prevention.py
 │   │   │   │   ├── prompt/
-│   │   │   │   │   └── test_prompt_assembler.py
+│   │   │   │   │   ├── test_prompt_assembler.py
+│   │   │   │   │   └── test_prompt_full_coverage.py
 │   │   │   │   ├── recursive_harness/
 │   │   │   │   │   ├── test_library.py
 │   │   │   │   │   ├── test_propose_probe_compose.py
+│   │   │   │   │   ├── test_recursive_harness_full_coverage.py
 │   │   │   │   │   └── test_runtime_wiring.py
 │   │   │   │   ├── scenario_tree/
 │   │   │   │   │   └── test_scenario_tree.py
@@ -2904,7 +2908,8 @@ Monika/
 │   │   │   │   │   ├── test_float_coercion.py
 │   │   │   │   │   ├── test_priced_in_normalization.py
 │   │   │   │   │   ├── test_prompt_eval.py
-│   │   │   │   │   └── test_pydantic_schemas.py
+│   │   │   │   │   ├── test_pydantic_schemas.py
+│   │   │   │   │   └── test_schemas_full_coverage.py
 │   │   │   │   ├── stages/
 │   │   │   │   │   ├── test_concurrent_macro_analysts.py
 │   │   │   │   │   ├── test_fundamental_stage.py
@@ -2952,7 +2957,8 @@ Monika/
 │   │   │   │   │   └── test_xti_pairs_readiness.py
 │   │   │   │   ├── subagent/
 │   │   │   │   │   ├── test_adhoc_and_quant_sandbox.py
-│   │   │   │   │   └── test_isolated_harness.py
+│   │   │   │   │   ├── test_isolated_harness.py
+│   │   │   │   │   └── test_subagent_full_coverage.py
 │   │   │   │   ├── subagent_blackboard/
 │   │   │   │   │   └── test_subagent_blackboard.py
 │   │   │   │   ├── subagent_spawner/
@@ -3035,6 +3041,7 @@ Monika/
 │   │   │   │   │   ├── test_precommit_gate.py
 │   │   │   │   │   └── test_prompt_cache_invariance_all_roles.py
 │   │   │   │   ├── test_agentic_architecture.py
+│   │   │   │   ├── test_analysis_root_eval_journal_full_coverage.py
 │   │   │   │   ├── test_browser_session_tools.py
 │   │   │   │   ├── test_computer_use_normalized.py
 │   │   │   │   ├── test_debate_prefix_cache_sharing.py
@@ -3918,4 +3925,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 432 | **Total Tracked Files**: 3455
+**Total Tracked Directories**: 432 | **Total Tracked Files**: 3462
