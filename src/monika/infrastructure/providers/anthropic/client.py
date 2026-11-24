@@ -235,12 +235,11 @@ class AnthropicProvider(BaseLLMClient):
             create_kwargs["temperature"] = 1.0
             if not kwargs.get("adaptive_only", False):
                 create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
-            if self.thinking_level and str(self.thinking_level).lower() != "none":
-                from monika.infrastructure.providers.capabilities import map_effort_for_model
+            from monika.infrastructure.providers.capabilities import map_effort_for_model
 
-                eff_out = map_effort_for_model(self.thinking_level, model_name=self.model, provider_name="anthropic")
-                if eff_out:
-                    create_kwargs["output_config"] = {"effort": eff_out}
+            eff_out = map_effort_for_model(self.thinking_level, model_name=self.model, provider_name="anthropic")
+            if eff_out:
+                create_kwargs["output_config"] = {"effort": eff_out}
         else:
             create_kwargs["max_tokens"] = safe_max
             create_kwargs["temperature"] = eff_temp
@@ -432,14 +431,11 @@ class AnthropicProvider(BaseLLMClient):
             create_kwargs["temperature"] = 1.0
             if not kwargs.get("adaptive_only", False):
                 create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
-            if eff_thinking_level and str(eff_thinking_level).lower() != "none":
-                from monika.infrastructure.providers.capabilities import map_effort_for_model
+            from monika.infrastructure.providers.capabilities import map_effort_for_model
 
-                eff_out = map_effort_for_model(
-                    str(eff_thinking_level), model_name=self.model, provider_name="anthropic"
-                )
-                if eff_out:
-                    create_kwargs["output_config"] = {"effort": eff_out}
+            eff_out = map_effort_for_model(str(eff_thinking_level), model_name=self.model, provider_name="anthropic")
+            if eff_out:
+                create_kwargs["output_config"] = {"effort": eff_out}
         else:
             create_kwargs["max_tokens"] = safe_max
             create_kwargs["temperature"] = eff_temp

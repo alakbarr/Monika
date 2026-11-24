@@ -46,16 +46,6 @@ def maybe_restore_primary(wrapper: Any) -> bool:
             wrapper.model = wrapper.primary
             wrapper._active_slot = "primary"
             return True
-    elif primary_cd is not None and now >= primary_cd:
-        logger.info(
-            f"[{wrapper.task_role}][FallbackClientWrapper] Primary model '{wrapper.primary}' "
-            f"cooldown expired — restoring to primary."
-        )
-        wrapper._slot_cooldowns.pop("primary", None)
-        wrapper._primary_cooldown_until = None
-        wrapper.model = wrapper.primary
-        wrapper._active_slot = "primary"
-        return True
     elif primary_cd is not None:
         wrapper._primary_cooldown_until = primary_cd
         return False

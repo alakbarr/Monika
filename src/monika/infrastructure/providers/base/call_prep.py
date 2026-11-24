@@ -167,39 +167,19 @@ def extract_retry_after(error_or_headers: Any) -> Optional[float]:
     msg = str(error_or_headers).lower()
     m_resets_in = re.search(r"resets_in_seconds[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)", msg)
     if m_resets_in:
-        try:
-            return max(1.0, float(m_resets_in.group(1)))
-        except ValueError, TypeError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        return max(1.0, float(m_resets_in.group(1)))
 
     m_resets_at = re.search(r"resets_at[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)", msg)
     if m_resets_at:
-        try:
-            return max(1.0, float(m_resets_at.group(1)) - time.time())
-        except ValueError, TypeError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        return max(1.0, float(m_resets_at.group(1)) - time.time())
 
     m_sec = re.search(r"retry\s*(?:after|in)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*s(?:ec|econds)?\b", msg)
     if m_sec:
-        try:
-            return float(m_sec.group(1))
-        except ValueError, TypeError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        return float(m_sec.group(1))
 
     m_ms = re.search(r"retry\s*(?:after|in)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*ms\b", msg)
     if m_ms:
-        try:
-            return float(m_ms.group(1)) / 1000.0
-        except ValueError, TypeError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        return float(m_ms.group(1)) / 1000.0
 
     return None
 

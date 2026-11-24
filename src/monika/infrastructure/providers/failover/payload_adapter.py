@@ -175,7 +175,7 @@ async def prepare_slot_call(
     native_thinking_supported = bool(model_caps.supports_native_thinking) and not is_free_tb
     if prepared.thinking_enabled and prepared.thinking_budget > 0 and native_thinking_supported:
         safe_kwargs.setdefault("thinking_budget", prepared.thinking_budget)
-    elif not native_thinking_supported or prepared.thinking_budget == 0:
+    else:
         if isinstance(client_tb, int) and not isinstance(client_tb, bool) and client_tb != 0:
             safe_kwargs["thinking_budget"] = 0
         else:

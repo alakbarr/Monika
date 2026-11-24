@@ -144,7 +144,7 @@ class FailoverCandidateSkipper:
                         f"(hash {identity.credential_hash}, billing_only={billing_only}) for {self.ttl_seconds}s"
                     )
 
-            elif scope == FailureScope.ENDPOINT:
+            else:
                 if identity.endpoint_url:
                     self._failed_endpoints[identity.endpoint_url] = expiry
                     logger.warning(

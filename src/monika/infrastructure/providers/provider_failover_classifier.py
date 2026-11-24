@@ -126,20 +126,14 @@ def extract_completion_ceiling(error: Exception | str) -> int | None:
     msg = str(error)
     m = re.search(r"\d+\s*>\s*(\d+)", msg)
     if m:
-        try:
-            return int(m.group(1))
-        except ValueError, IndexError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        return int(m.group(1))
     m = re.search(
         r"(?:less than or equal to|cannot exceed|maximum allowed is|limit is|must be <=)\s*[`'\"]?(\d+)",
         msg,
         re.IGNORECASE,
     )
     if m:
-        try:
-            return int(m.group(1))
-        except ValueError, IndexError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        return int(m.group(1))
     return None
 
 
@@ -217,8 +211,6 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
     if status_code == 429 or _RATE_PATTERNS.search(msg):
         if re.search(r"retry.?after|model|provider", msg, re.IGNORECASE):
             return FailoverReason.RATE_LIMIT_MODEL, "Model-level rate limit"
-        if re.search(r"requests.?per.?minute|tokens.?per.?minute|\bRPM\b|\bTPM\b", msg, re.IGNORECASE):
-            return FailoverReason.TRANSIENT_RATE_LIMIT, "Transient rate limit (RPM/TPM)"
         return FailoverReason.RATE_LIMIT_API, "API gateway rate limit"
 
     # 7. Entitlement / 403 WAF

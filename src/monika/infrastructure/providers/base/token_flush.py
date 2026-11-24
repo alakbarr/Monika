@@ -124,12 +124,11 @@ async def _flush_token_usage_worker(q: Optional[asyncio.Queue[Any]] = None) -> N
                     except asyncio.QueueEmpty:
                         break
 
-                if batch:
-                    from monika.infrastructure.database.db import get_session
+                from monika.infrastructure.database.db import get_session
 
-                    async with get_session() as s:
-                        s.add_all(batch)
-                        await s.commit()
+                async with get_session() as s:
+                    s.add_all(batch)
+                    await s.commit()
             except asyncio.CancelledError:
                 raise
             except Exception as e:

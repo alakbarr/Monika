@@ -163,9 +163,6 @@ def make_openai_strict_schema(schema_dict: dict) -> dict:
     s = copy.deepcopy(schema_dict)
 
     def _patch_object(obj: dict):
-        if not isinstance(obj, dict):
-            return
-
         if obj.get("type") == "object" or "properties" in obj:
             obj["additionalProperties"] = False
             props = obj.get("properties", {})

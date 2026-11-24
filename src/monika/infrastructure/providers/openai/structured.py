@@ -272,7 +272,6 @@ async def run_classify_json(
                     )
                 current_prompt = prompt + correction_suffix
                 continue
-            return None
         except Exception as exc:
             logger.warning(f"[{provider_obj.model}] classify_json exception ({type(exc).__name__}): {exc}")
             raise

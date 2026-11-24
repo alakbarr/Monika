@@ -331,13 +331,11 @@ class LLMFactory:
         role_cfg_effective = dict(role_config)
         role_cfg_effective["max_tokens"] = role_params.effective_max_tokens
 
-        slot_gemini_tier = None
-        if isinstance(role_config, dict):
-            slot_gemini_tier = (
-                role_config.get(f"{slot_name}_gemini_tier")
-                or role_config.get(f"{slot_name}_tier")
-                or (role_config.get("gemini_tier") if slot_name in (None, "primary") else None)
-            )
+        slot_gemini_tier = (
+            role_config.get(f"{slot_name}_gemini_tier")
+            or role_config.get(f"{slot_name}_tier")
+            or (role_config.get("gemini_tier") if slot_name in (None, "primary") else None)
+        )
 
         client = ProviderRegistry.create_client(
             provider_name=provider_name,

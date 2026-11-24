@@ -134,21 +134,9 @@ def get_api_key(provider_obj: Any, sticky: bool = False) -> Optional[str]:
                 return cls._key_cooldowns[("ALL", k)]
             if (canon, k) in cls._key_cooldowns and cls._key_cooldowns[(canon, k)] > now:
                 return cls._key_cooldowns[(canon, k)]
-            if k in cls._key_cooldowns and cls._key_cooldowns[k] > now:
-                cooling_for = cls._cooling_models.get(k, set())
-                if not cooling_for or canon in cooling_for:
-                    return cls._key_cooldowns[k]
-            return 0.0
+            return cls._key_cooldowns.get(k, 0.0)
 
         return min(provider_obj.free_api_keys, key=_get_key_cooldown_exp)
-
-    if (
-        is_paid_request
-        and not budget_paused
-        and provider_obj.paid_api_key
-        and not provider_obj._is_key_cooling(provider_obj.paid_api_key, now)
-    ):
-        return provider_obj.paid_api_key
 
     if provider_obj.api_key and not (
         provider_obj._is_paid_key(provider_obj.api_key) and (not is_paid_request or budget_paused)

@@ -234,8 +234,6 @@ class BaseLLMClient(LlmPort, ABC):
                     f"• Expected Schema Contract: {req_summary}\n"
                     f"• Required Remediation: Return ONLY valid JSON adhering to the expected schema contract."
                 )
-        if is_array_schema and isinstance(result, list):
-            return result
         return result if isinstance(result, (dict, list)) else None
 
     async def generate_text(

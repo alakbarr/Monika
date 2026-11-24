@@ -297,10 +297,6 @@ def messages_to_gemini_contents(messages: list[Any], dynamic_note: str) -> list[
                         user_parts[idx] = dict(part, text=f"{part['text']}\n\n{dynamic_note}")
                         injected = True
                         break
-                    if hasattr(part, "text") and not getattr(part, "thought", False):
-                        user_parts[idx] = {"text": f"{getattr(part, 'text')}\n\n{dynamic_note}"}
-                        injected = True
-                        break
                 if injected:
                     gc["parts"] = user_parts
                     break
