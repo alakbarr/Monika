@@ -64,10 +64,9 @@ class OutcomeAnalyzer:
             forward_returns: Dict[str, float] = {}
             for h_label, h_bars in horizons.items():
                 target_idx = end_idx + h_bars
-                if target_idx < n_bars:
-                    future_close = float(historical_bars[target_idx, 4])
-                    if math.isfinite(future_close):
-                        forward_returns[h_label] = float((future_close - entry_price) / atr)
+                future_close = float(historical_bars[target_idx, 4])
+                if math.isfinite(future_close):
+                    forward_returns[h_label] = float((future_close - entry_price) / atr)
 
             ret_1d = forward_returns.get("1d", forward_returns.get("5d", 0.0))
             if ret_1d >= 0.25:

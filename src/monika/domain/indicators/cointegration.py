@@ -82,8 +82,6 @@ def adf_test_approx(series: np.ndarray, max_lags: int = 1) -> Tuple[float, float
     x_mat = np.column_stack(cols)
 
     dof = len(target_dy) - x_mat.shape[1]
-    if dof <= 1:
-        return 0.0, 1.0, crit_values
 
     try:
         beta, _, _, _ = np.linalg.lstsq(x_mat, target_dy, rcond=None)

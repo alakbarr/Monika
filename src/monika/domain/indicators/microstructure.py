@@ -215,22 +215,21 @@ def compute_kyle_lambda(
     # Vectorized NumPy fallback matching Rust behavior + strict NaN propagation
     n = len(y_vals)
     out = np.zeros(n, dtype=np.float64)
-    if n >= window and window >= 3:
-        from numpy.lib.stride_tricks import sliding_window_view
+    from numpy.lib.stride_tricks import sliding_window_view
 
-        y_win = sliding_window_view(y_vals, window)
-        x_win = sliding_window_view(x_vals, window)
-        valid_win = np.all(np.isfinite(y_win), axis=1) & np.all(np.isfinite(x_win), axis=1)
+    y_win = sliding_window_view(y_vals, window)
+    x_win = sliding_window_view(x_vals, window)
+    valid_win = np.all(np.isfinite(y_win), axis=1) & np.all(np.isfinite(x_win), axis=1)
 
-        with np.errstate(divide="ignore", invalid="ignore"):
-            x_mean = np.mean(x_win, axis=1, keepdims=True)
-            y_mean = np.mean(y_win, axis=1, keepdims=True)
-            x_dm = x_win - x_mean
-            y_dm = y_win - y_mean
-            denom = np.sum(x_dm * x_dm, axis=1)
-            num = np.sum(x_dm * y_dm, axis=1)
-            slopes = np.where(~valid_win, np.nan, np.where(denom >= 1e-12, num / denom, 0.0))
-        out[window - 1 :] = slopes
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x_mean = np.mean(x_win, axis=1, keepdims=True)
+        y_mean = np.mean(y_win, axis=1, keepdims=True)
+        x_dm = x_win - x_mean
+        y_dm = y_win - y_mean
+        denom = np.sum(x_dm * x_dm, axis=1)
+        num = np.sum(x_dm * y_dm, axis=1)
+        slopes = np.where(~valid_win, np.nan, np.where(denom >= 1e-12, num / denom, 0.0))
+    out[window - 1 :] = slopes
 
     return pd.Series(out, index=price_changes.index, dtype=float)
 

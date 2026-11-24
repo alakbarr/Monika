@@ -113,8 +113,6 @@ class SimilarityScanner:
                 break
             best_idx = int(np.argmax(sims))
             best_sim = float(sims[best_idx])
-            if not np.isfinite(best_sim) or best_sim < 0.01:
-                break
 
             match = PatternMatch(
                 start_index=best_idx,

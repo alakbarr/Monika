@@ -192,19 +192,18 @@ def detect_structure_breaks(
                 hits = np.flatnonzero(closes[start_i:end_i] > last_high)
                 if len(hits) > 0:
                     break_idx = start_i + int(hits[0])
-                    if break_idx < len(timestamps):
-                        break_type = "ChoCH" if current_trend == "bearish" else "BOS"
-                        breaks.append(
-                            StructureBreakData(
-                                symbol=symbol,
-                                timeframe=timeframe,
-                                type=break_type,
-                                direction="bullish",
-                                price=last_high,
-                                formed_at=timestamps[break_idx],
-                            )
+                    break_type = "ChoCH" if current_trend == "bearish" else "BOS"
+                    breaks.append(
+                        StructureBreakData(
+                            symbol=symbol,
+                            timeframe=timeframe,
+                            type=break_type,
+                            direction="bullish",
+                            price=last_high,
+                            formed_at=timestamps[break_idx],
                         )
-                        current_trend = "bullish"
+                    )
+                    current_trend = "bullish"
             elif last_high and price < last_high:
                 current_trend = "bearish"
             last_high = price
@@ -216,19 +215,18 @@ def detect_structure_breaks(
                 hits = np.flatnonzero(closes[start_i:end_i] < last_low)
                 if len(hits) > 0:
                     break_idx = start_i + int(hits[0])
-                    if break_idx < len(timestamps):
-                        break_type = "ChoCH" if current_trend == "bullish" else "BOS"
-                        breaks.append(
-                            StructureBreakData(
-                                symbol=symbol,
-                                timeframe=timeframe,
-                                type=break_type,
-                                direction="bearish",
-                                price=last_low,
-                                formed_at=timestamps[break_idx],
-                            )
+                    break_type = "ChoCH" if current_trend == "bullish" else "BOS"
+                    breaks.append(
+                        StructureBreakData(
+                            symbol=symbol,
+                            timeframe=timeframe,
+                            type=break_type,
+                            direction="bearish",
+                            price=last_low,
+                            formed_at=timestamps[break_idx],
                         )
-                        current_trend = "bearish"
+                    )
+                    current_trend = "bearish"
             elif last_low and price > last_low:
                 current_trend = "bullish"
             last_low = price

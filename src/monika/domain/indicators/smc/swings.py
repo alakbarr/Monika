@@ -165,8 +165,6 @@ def find_sr_zones(
         cluster = [(price_i, ts_i)]
         used[i] = True
         for j in range(i + 1, len(all_points)):
-            if used[j]:
-                continue
             price_j, ts_j = all_points[j]
             if abs(price_j - price_i) / max(1e-8, abs(price_i)) <= tolerance:
                 cluster.append((price_j, ts_j))
