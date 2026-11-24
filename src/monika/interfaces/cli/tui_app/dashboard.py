@@ -162,63 +162,97 @@ class TradingDashboard(App):
         yield LiveTickerBanner(id="ticker")
         with TabbedContent(id="main_tabs"):
             with TabPane("1:Overview", id="tab_overview"):
-                with Horizontal(id="main_panels"):
-                    with Vertical(id="positions_container"):
-                        yield Static("OPEN POSITIONS (LIVE & SIMULATED)", classes="panel_title")
-                        yield DataTable(id="positions_table", zebra_stripes=True)
-                    with Vertical(id="activity_container"):
-                        yield Static("TELEGRAPH DISPATCH & AUDIT LOG", classes="panel_title")
-                        yield RichLog(id="activity_log", wrap=True, highlight=True, markup=True, max_lines=1000)
+                yield Horizontal(
+                    Vertical(
+                        Static("OPEN POSITIONS (LIVE & SIMULATED)", classes="panel_title"),
+                        DataTable(id="positions_table", zebra_stripes=True),
+                        id="positions_container",
+                    ),
+                    Vertical(
+                        Static("TELEGRAPH DISPATCH & AUDIT LOG", classes="panel_title"),
+                        RichLog(id="activity_log", wrap=True, highlight=True, markup=True, max_lines=1000),
+                        id="activity_container",
+                    ),
+                    id="main_panels",
+                )
             with TabPane("2:Analysis", id="tab_analysis"):
-                with Horizontal(id="analysis_horizontal"):
-                    with Vertical(id="analysis_container"):
-                        yield Static("MULTI-AGENT PIPELINE EXECUTION TREE", classes="panel_title")
-                        yield AnalysisCycleTree(theme=self.theme_pack, id="cycle_tree")
-                    with Vertical(id="analysis_log_container"):
-                        yield Static("ANALYSIS PIPELINE & ARBITRATION AUDIT", classes="panel_title")
-                        yield RichLog(id="analysis_detail_log", wrap=True, highlight=True, markup=True, max_lines=1000)
+                yield Horizontal(
+                    Vertical(
+                        Static("MULTI-AGENT PIPELINE EXECUTION TREE", classes="panel_title"),
+                        AnalysisCycleTree(theme=self.theme_pack, id="cycle_tree"),
+                        id="analysis_container",
+                    ),
+                    Vertical(
+                        Static("ANALYSIS PIPELINE & ARBITRATION AUDIT", classes="panel_title"),
+                        RichLog(id="analysis_detail_log", wrap=True, highlight=True, markup=True, max_lines=1000),
+                        id="analysis_log_container",
+                    ),
+                    id="analysis_horizontal",
+                )
             with TabPane("3:Signals", id="tab_signals"):
-                with Vertical(id="signals_container"):
-                    yield Static("REAL-TIME MT5 SIGNALS & REASONING AUDIT", classes="panel_title")
-                    yield DataTable(id="signals_table", zebra_stripes=True)
+                yield Vertical(
+                    Static("REAL-TIME MT5 SIGNALS & REASONING AUDIT", classes="panel_title"),
+                    DataTable(id="signals_table", zebra_stripes=True),
+                    id="signals_container",
+                )
             with TabPane("4:Risk", id="tab_risk"):
-                with Vertical(id="risk_container"):
-                    yield Static("LIVE RISK MONITORING & CIRCUIT BREAKERS", classes="panel_title")
-                    yield DataTable(id="risk_table", zebra_stripes=True)
+                yield Vertical(
+                    Static("LIVE RISK MONITORING & CIRCUIT BREAKERS", classes="panel_title"),
+                    DataTable(id="risk_table", zebra_stripes=True),
+                    id="risk_container",
+                )
             with TabPane("5:Perf", id="tab_performance"):
-                with Horizontal(id="perf_horizontal"):
-                    with Vertical(id="perf_left_container"):
-                        yield Static("PERFORMANCE METRICS & PNL CURVE", classes="panel_title")
-                        yield Static(id="perf_sparkline")
-                    with Vertical(id="perf_right_container"):
-                        yield Static("QUANTITATIVE EVALUATION LEDGER", classes="panel_title")
-                        yield DataTable(id="perf_table", zebra_stripes=True)
+                yield Horizontal(
+                    Vertical(
+                        Static("PERFORMANCE METRICS & PNL CURVE", classes="panel_title"),
+                        Static(id="perf_sparkline"),
+                        id="perf_left_container",
+                    ),
+                    Vertical(
+                        Static("QUANTITATIVE EVALUATION LEDGER", classes="panel_title"),
+                        DataTable(id="perf_table", zebra_stripes=True),
+                        id="perf_right_container",
+                    ),
+                    id="perf_horizontal",
+                )
             with TabPane("6:Market", id="tab_market"):
-                with Horizontal(id="market_horizontal"):
-                    with Vertical(id="market_macro_container"):
-                        yield Static("MACRO CALENDAR & SENTIMENT", classes="panel_title")
-                        yield DataTable(id="market_table", zebra_stripes=True)
-                    with Vertical(id="market_rates_container"):
-                        yield Static("CENTRAL BANK & YIELD CURVE", classes="panel_title")
-                        yield DataTable(id="market_rates_table", zebra_stripes=True)
+                yield Horizontal(
+                    Vertical(
+                        Static("MACRO CALENDAR & SENTIMENT", classes="panel_title"),
+                        DataTable(id="market_table", zebra_stripes=True),
+                        id="market_macro_container",
+                    ),
+                    Vertical(
+                        Static("CENTRAL BANK & YIELD CURVE", classes="panel_title"),
+                        DataTable(id="market_rates_table", zebra_stripes=True),
+                        id="market_rates_container",
+                    ),
+                    id="market_horizontal",
+                )
             with TabPane("7:Plugins", id="tab_plugins"):
-                with Vertical(id="plugins_container"):
-                    yield Static(
+                yield Vertical(
+                    Static(
                         "PLUG-IN HARNESS & MARKETPLACE LEDGER (Press \\[t] to toggle ON/OFF, \\[i] to install via pip)",
                         classes="panel_title",
-                    )
-                    yield DataTable(id="plugins_table", zebra_stripes=True)
+                    ),
+                    DataTable(id="plugins_table", zebra_stripes=True),
+                    id="plugins_container",
+                )
             with TabPane("8:Benchmark", id="tab_benchmark"):
-                with Vertical(id="benchmark_container"):
-                    yield Static(
+                yield Vertical(
+                    Static(
                         "LLM MODEL LAB & BENCHMARK LEADERBOARD (Press \\[b] to view, \\[r] to refresh)",
                         classes="panel_title",
-                    )
-                    yield DataTable(id="benchmark_table", zebra_stripes=True)
+                    ),
+                    DataTable(id="benchmark_table", zebra_stripes=True),
+                    id="benchmark_container",
+                )
             with TabPane("9:Chat", id="tab_chat"):
-                with Vertical(id="chat_tab_container"):
-                    yield Static("INTERACTIVE DESK CONSOLE (Press 'c' for full screen)", classes="panel_title")
-                    yield RichLog(id="inline_chat_log", wrap=True, highlight=True, markup=True, max_lines=1000)
+                yield Vertical(
+                    Static("INTERACTIVE DESK CONSOLE (Press 'c' for full screen)", classes="panel_title"),
+                    RichLog(id="inline_chat_log", wrap=True, highlight=True, markup=True, max_lines=1000),
+                    id="chat_tab_container",
+                )
         yield Input(
             id="cmd_input",
             placeholder="Commands: [s]tatus [p]ause [res]ume [k]ill [c]hat [r]efresh [plugin] [config] [theme] [steer] [queue] [help] [q]uit",

@@ -99,8 +99,7 @@ def step_broker(
             )
             return current_step + 1, True
 
-    if detected_mt5:
-        console.print(f"  {stamp_ok('MT5 TERMINAL')} Terminal path: [bold]{detected_mt5}[/]")
+    console.print(f"  {stamp_ok('MT5 TERMINAL')} Terminal path: [bold]{detected_mt5}[/]")
 
     while True:
         curr_acc = os.environ.get("MT5_ACCOUNT", "")
@@ -135,8 +134,7 @@ def step_broker(
         env_updates["MT5_PASSWORD"] = str(password)
     if server:
         env_updates["MT5_SERVER"] = str(server)
-    if mt5_path:
-        env_updates["MT5_PATH"] = str(mt5_path)
+    env_updates["MT5_PATH"] = str(mt5_path)
 
     if account and password:
         if Confirm.ask("Run live MT5 broker connection test now?", default=True):

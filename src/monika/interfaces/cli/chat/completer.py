@@ -71,9 +71,6 @@ class ChatCommandCompleter(Completer):
             return
 
         words = text_before_cursor.split()
-        if not words:
-            return
-
         first_word = words[0]
 
         # Case 1: Typing primary slash command
@@ -92,7 +89,7 @@ class ChatCommandCompleter(Completer):
                     )
 
         # Case 2: Typing subcommand arguments (e.g. /model fast, /theme modern_dark)
-        elif len(words) >= 1:
+        else:
             cmd_name = first_word.lower()
             arg_query = words[1].lower() if len(words) > 1 and not document.text_before_cursor.endswith(" ") else ""
             for cmd, _, sub_opts in SLASH_COMMANDS:

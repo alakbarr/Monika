@@ -164,7 +164,7 @@ class SetupWizard:
                     settings_updates=settings_updates,
                     ask_step=_ask_step,
                 )
-            elif current_step == 6:
+            else:
                 current_step, _ = step_telegram(
                     section=section,
                     installed_tier=installed_tier,

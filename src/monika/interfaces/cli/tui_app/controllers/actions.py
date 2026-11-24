@@ -115,8 +115,6 @@ class TuiActionDispatcher:
                 return True
 
         async def _api_pause() -> tuple[bool, Optional[int]]:
-            if is_standalone:
-                return False, None
             base_url = self._resolve_api_base_url()
             headers = resolve_api_headers(token=getattr(self.app, "api_key", None), api_url=base_url)
             http_sess = await self._get_http_session()
