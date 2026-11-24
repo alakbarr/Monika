@@ -239,7 +239,10 @@ class SqlAlchemyServiceOperatorStoreRepository:
             if is_sqlite:
                 conn = await session.connection()
                 await conn.exec_driver_sql("PRAGMA busy_timeout = 1")
-                await conn.exec_driver_sql("ROLLBACK")
+                try:
+                    await conn.exec_driver_sql("ROLLBACK")
+                except Exception:
+                    logger.debug("No active SQLite transaction to rollback before BEGIN IMMEDIATE")
                 await conn.exec_driver_sql("BEGIN IMMEDIATE")
             try:
                 cfg_repo = SystemConfigRepository(session)

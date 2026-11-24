@@ -3129,6 +3129,101 @@ async def test_service_operator_and_token_audit_repositories(
     assert nonce_store is not None
 
     await op_repo.persist_kill_switch_activation(actor="op", reason="test", tx_opener=tx_opener)
+
+    # Cover persist_kill_switch_activation non-SQLite, get_bind error, rollback/pragma error branches
+    @asynccontextmanager
+    async def _non_sqlite_tx():
+        class _PgSess:
+            def __init__(self, *, bind_err: bool = False, fail_commit: bool = False, has_rb: bool = True):
+                self._bind_err = bind_err
+                self._fail_commit = fail_commit
+                if has_rb:
+                    self.rollback = self._rb
+                self.added: list[Any] = []
+
+            def add(self, obj: Any) -> None:
+                self.added.append(obj)
+
+            async def execute(self, *_a: Any, **_k: Any) -> Any:
+                return types.SimpleNamespace(scalar_one_or_none=lambda: None)
+
+            async def flush(self) -> None:
+                return None
+
+            async def commit(self) -> None:
+                if self._fail_commit:
+                    raise RuntimeError("commit boom")
+
+            async def _rb(self) -> None:
+                raise RuntimeError("rb boom")
+
+        yield _PgSess()
+
+    await op_repo.persist_kill_switch_activation(actor="op", reason="pg", tx_opener=_non_sqlite_tx)
+
+    @asynccontextmanager
+    async def _bind_err_tx():
+        class _BindErrSess:
+            def __init__(self) -> None:
+                self._bind_calls = 0
+
+            def get_bind(self) -> Any:
+                self._bind_calls += 1
+                if self._bind_calls == 1:
+                    raise RuntimeError("no bind")
+                return None
+
+            def add(self, _o: Any) -> None:
+                return None
+
+            async def execute(self, *_a: Any, **_k: Any) -> Any:
+                return types.SimpleNamespace(scalar_one_or_none=lambda: None)
+
+            async def flush(self) -> None:
+                return None
+
+            async def commit(self) -> None:
+                raise RuntimeError("commit boom")
+
+        yield _BindErrSess()
+
+    with pytest.raises(RuntimeError, match="commit boom"):
+        await op_repo.persist_kill_switch_activation(actor="op", reason="bind_err", tx_opener=_bind_err_tx)
+
+    @asynccontextmanager
+    async def _sqlite_fail_tx():
+        class _FakeConn:
+            async def exec_driver_sql(self, sql: str) -> None:
+                if "60000" in sql:
+                    raise RuntimeError("pragma restore fail")
+
+        class _SqliteFailSess:
+            def get_bind(self) -> Any:
+                return types.SimpleNamespace(dialect=types.SimpleNamespace(name="sqlite"))
+
+            async def connection(self) -> Any:
+                return _FakeConn()
+
+            def add(self, _o: Any) -> None:
+                return None
+
+            async def execute(self, *_a: Any, **_k: Any) -> Any:
+                return types.SimpleNamespace(scalar_one_or_none=lambda: None)
+
+            async def flush(self) -> None:
+                return None
+
+            async def commit(self) -> None:
+                raise RuntimeError("sqlite commit fail")
+
+            async def rollback(self) -> None:
+                raise RuntimeError("sqlite rb fail")
+
+        yield _SqliteFailSess()
+
+    with pytest.raises(RuntimeError, match="sqlite commit fail"):
+        await op_repo.persist_kill_switch_activation(actor="op", reason="sql_err", tx_opener=_sqlite_fail_tx)
+
     await op_repo.log_activity(category="system", description="default_tx", actor="op")
     async with session_factory() as sess:
         assert await op_repo.get_system_config_value("kill_switch", tx=sess) == "true"

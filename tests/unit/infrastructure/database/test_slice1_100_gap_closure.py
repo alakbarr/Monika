@@ -769,7 +769,8 @@ def test_db_sync_locks_env_and_test_detection(tmp_path: Path, monkeypatch: pytes
 
 
 @pytest.mark.asyncio
-async def test_db_async_remaining_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_db_async_remaining_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wal_db_engine: Any) -> None:
+    _ = wal_db_engine
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
 
     # Cross-loop replacement in get_engine and get_sessionmaker
@@ -805,7 +806,7 @@ async def test_db_async_remaining_branches(tmp_path: Path, monkeypatch: pytest.M
     await db_mod.close_db()
 
     # init_db under non-test mode (alembic upgrade + missing alembic.ini fail-closed)
-    prod_sim_db = tmp_path / "prod_sim.db"
+    prod_sim_db = tmp_path / "alembic_sim.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{prod_sim_db.as_posix()}")
     monkeypatch.setenv("TEST_DATABASE_URL", f"sqlite+aiosqlite:///{prod_sim_db.as_posix()}")
     with (

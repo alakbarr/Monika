@@ -1082,12 +1082,17 @@ async def test_agent_runtime_repository(tmp_path: Path, monkeypatch: pytest.Monk
         )
     ).ok is False
 
-    rt_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'rt.db'}")
+    rt_url = f"sqlite+aiosqlite:///{(tmp_path / 'rt.db').as_posix()}"
+    rt_engine = create_async_engine(rt_url)
     async with rt_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     rt_maker = async_sessionmaker(rt_engine, class_=AsyncSession, expire_on_commit=False)
+    import asyncio
+
+    monkeypatch.setenv("DATABASE_URL", rt_url)
     monkeypatch.setattr(db_mod, "AsyncSessionLocal", rt_maker)
     monkeypatch.setattr(db_mod, "engine", rt_engine)
+    monkeypatch.setattr(db_mod, "_engine_loop", asyncio.get_running_loop())
 
     try:
         async with repo.open_tx() as tx1:
@@ -2854,6 +2859,7 @@ async def test_execution_order_store_repository(db_session: AsyncSession, monkey
         event_type="order.filled", payload={"t": 1}, correlation_id=None, actor="exec", tx=db_session
     )
 
+    await db_session.commit()
     monkeypatch.setattr(db_mod, "_session_factory", None, raising=False)
     await repo.record_slave_order_log(symbol="EURUSD", params_json="{}", approved_by="gate", result_json="{}")
     monkeypatch.setattr(db_mod, "_session_factory", maker, raising=False)

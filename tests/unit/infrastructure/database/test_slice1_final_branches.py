@@ -587,10 +587,14 @@ async def test_db_wal_telemetry_env_final_gaps(
             super().__setattr__(name, val)
 
         def cursor(self) -> Any:
-            return SimpleNamespace(execute=lambda _sql: None, close=lambda: None)
+            return SimpleNamespace(execute=lambda _sql: None, fetchone=lambda: ("delete",), close=lambda: None)
 
         def create_function(self, *_a: Any, **_kw: Any) -> None:
             return None
+
+    class _ImmutableWalConn(_ImmutableConn):
+        def cursor(self) -> Any:
+            return SimpleNamespace(execute=lambda _sql: None, fetchone=lambda: ("wal",), close=lambda: None)
 
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{(tmp_path / 'hook.db').as_posix()}")
     ta_logger = logging.getLogger("TradingAgent")
@@ -603,6 +607,7 @@ async def test_db_wal_telemetry_env_final_gaps(
         await db_mod.init_db()
         eng_hook = db_mod.get_engine()
         eng_hook.sync_engine.pool.dispatch.connect(_ImmutableConn(), object())
+        eng_hook.sync_engine.pool.dispatch.connect(_ImmutableWalConn(), object())
     finally:
         await db_mod.close_db()
         ta_logger.setLevel(saved_lvl)
@@ -1036,3 +1041,81 @@ async def test_db_wal_telemetry_env_final_gaps(
                 await ns["run_async_migrations"]()
     finally:
         ta_log.handlers[:] = saved_ta_h
+
+
+@pytest.mark.asyncio
+async def test_db_fast_busy_timeout_and_batched_sink_flush_100(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wal_db_engine: Any
+) -> None:
+    _ = wal_db_engine
+    db_file = tmp_path / "fast_timeout.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file.as_posix()}")
+    monkeypatch.setenv("MONIKA_VERBOSE_LOGS", "1")
+    ta_logger = logging.getLogger("TradingAgent")
+    saved_lvl = ta_logger.level
+    ta_logger.setLevel(logging.INFO)
+    try:
+        await db_mod.init_db()
+        # Real SQLite fast_busy_timeout happy path + fast-fail warning path (489-495, 506, 515-518)
+        with db_mod.sqlite_fast_busy_timeout(5):
+            async with db_mod.get_session() as s_ok:
+                assert s_ok is not None
+            with pytest.raises(RuntimeError, match="fast boom"):
+                async with db_mod.get_session():
+                    raise RuntimeError("fast boom")
+
+        # BatchedTelemetrySink real SQLite happy flush (telemetry_sinks.py:250-263)
+        sink = telemetry_sinks.BatchedTelemetrySink(flush_interval_seconds=60.0, max_batch_size=10)
+        await sink.persist_activity("info", "flushed_real_sqlite", actor="test")
+        flushed = await sink.flush()
+        assert flushed >= 1
+
+        # Edge branches in get_session fast_busy_timeout (490->498, 493->498, 496-497, 519-520)
+        @asynccontextmanager
+        async def _cm(sess_obj: Any):
+            yield sess_obj
+
+        class _NoBindSess:
+            async def connection(self, **_kw: Any) -> None:
+                return None
+
+            async def rollback(self) -> None:
+                return None
+
+        class _PgSess(_NoBindSess):
+            def get_bind(self) -> Any:
+                return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        class _BindErrSess(_NoBindSess):
+            def get_bind(self) -> Any:
+                raise RuntimeError("bind boom")
+
+        class _RestoreErrSess:
+            def __init__(self) -> None:
+                self._conn_calls = 0
+
+            def get_bind(self) -> Any:
+                return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
+            async def execute(self, *_a: Any, **_k: Any) -> None:
+                return None
+
+            async def connection(self, **_kw: Any) -> Any:
+                self._conn_calls += 1
+                if self._conn_calls >= 2:
+                    raise RuntimeError("restore pragma boom")
+                return SimpleNamespace()
+
+            async def rollback(self) -> None:
+                return None
+
+        for fake_sess in (_NoBindSess(), _PgSess(), _BindErrSess(), _RestoreErrSess()):
+            with (
+                patch.object(db_mod, "get_sessionmaker", return_value=lambda s=fake_sess: _cm(s)),
+                db_mod.sqlite_fast_busy_timeout(5),
+            ):
+                async with db_mod.get_session() as yielded:
+                    assert yielded is fake_sess
+    finally:
+        await db_mod.close_db()
+        ta_logger.setLevel(saved_lvl)

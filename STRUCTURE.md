@@ -2650,6 +2650,7 @@ Monika/
 │   │   │   │   ├── test_flash_crash_detector.py
 │   │   │   │   ├── test_multi_timeframe_tool.py
 │   │   │   │   ├── test_numeric_dual_write.py
+│   │   │   │   ├── test_postgresql_parity.py
 │   │   │   │   ├── test_regime_b_confluence_verification.py
 │   │   │   │   ├── test_safe_bulk_upsert.py
 │   │   │   │   ├── test_schema_completeness_and_migrations.py
@@ -3491,6 +3492,8 @@ Monika/
 │   │   │   │   ├── test_database_concurrency.py
 │   │   │   │   ├── test_db.py
 │   │   │   │   ├── test_db_backup.py
+│   │   │   │   ├── test_db_core_and_models_full_coverage.py
+│   │   │   │   ├── test_db_ops_and_migrations_full_coverage.py
 │   │   │   │   ├── test_domain_models_and_subagent.py
 │   │   │   │   ├── test_dual_engine_smc_and_dealing_range.py
 │   │   │   │   ├── test_dxy_trend_and_harness_early_stop.py
@@ -3517,9 +3520,14 @@ Monika/
 │   │   │   │   ├── test_real_concurrency_locking.py
 │   │   │   │   ├── test_reflector_alpha.py
 │   │   │   │   ├── test_report_generator_daily_sharpe_sortino.py
+│   │   │   │   ├── test_repos_part1_full_coverage.py
+│   │   │   │   ├── test_repos_part2_full_coverage.py
+│   │   │   │   ├── test_repos_part3_full_coverage.py
 │   │   │   │   ├── test_risk_gate_node_levels.py
 │   │   │   │   ├── test_score_uplift_and_harness_persistence.py
 │   │   │   │   ├── test_session_fts_and_rewind.py
+│   │   │   │   ├── test_slice1_100_gap_closure.py
+│   │   │   │   ├── test_slice1_final_branches.py
 │   │   │   │   ├── test_technical_analysis_improvements.py
 │   │   │   │   ├── test_tool_executor.py
 │   │   │   │   ├── test_unified_state_and_compression.py
@@ -3909,4 +3917,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 432 | **Total Tracked Files**: 3446
+**Total Tracked Directories**: 432 | **Total Tracked Files**: 3454
