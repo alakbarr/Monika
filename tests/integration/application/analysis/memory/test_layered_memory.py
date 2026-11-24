@@ -101,53 +101,35 @@ async def test_layered_memory_negative_constraints():
 
 
 @pytest.mark.asyncio
-async def test_layered_memory_cold_start_core_and_fact_sheet_deterministic():
+async def test_layered_memory_cold_start_core_and_fact_sheet_deterministic(db_session):
     """Calling get_stable_core_memory / build_fact_sheet back-to-back on empty DBs must be identical."""
     from datetime import UTC, datetime
 
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-
     from monika.application.analysis.debate.fact_sheet import build_fact_sheet
-    from monika.infrastructure.database.models import AssetAnalysis, Base
+    from monika.infrastructure.database.models import AssetAnalysis
 
-    engine_core = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    engine_sheet = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    try:
-        async with engine_core.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        core_factory = async_sessionmaker(engine_core, class_=AsyncSession, expire_on_commit=False)
+    mgr = LayeredMemoryManager(settings={})
+    stable_first = await mgr.get_stable_core_memory(db_session)
+    stable_second = await mgr.get_stable_core_memory(db_session)
+    assert stable_first == stable_second
+    assert "INSTITUTIONAL:" in stable_first or "ACTIVE_MACRO_REALITY:" in stable_first
 
-        async with core_factory() as session:
-            mgr = LayeredMemoryManager(settings={})
-            stable_first = await mgr.get_stable_core_memory(session)
-            stable_second = await mgr.get_stable_core_memory(session)
-            assert stable_first == stable_second
-            assert "INSTITUTIONAL:" in stable_first or "ACTIVE_MACRO_REALITY:" in stable_first
+    analysis = AssetAnalysis(
+        symbol="EURUSD",
+        decision="buy",
+        confidence=0.82,
+        entry_zone='{"price": 1.0850}',
+        stop_loss=1.0800,
+        take_profit=1.0950,
+        confluence_score=8,
+        rationale="Bullish trend breakout",
+        market_regime_at_analysis="risk_on",
+        generated_at=datetime.now(UTC),
+    )
+    db_session.add(analysis)
+    await db_session.commit()
+    await db_session.refresh(analysis)
 
-        async with engine_sheet.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        sheet_factory = async_sessionmaker(engine_sheet, class_=AsyncSession, expire_on_commit=False)
-
-        async with sheet_factory() as session:
-            analysis = AssetAnalysis(
-                symbol="EURUSD",
-                decision="buy",
-                confidence=0.82,
-                entry_zone='{"price": 1.0850}',
-                stop_loss=1.0800,
-                take_profit=1.0950,
-                confluence_score=8,
-                rationale="Bullish trend breakout",
-                market_regime_at_analysis="risk_on",
-                generated_at=datetime.now(UTC),
-            )
-            session.add(analysis)
-            await session.commit()
-            await session.refresh(analysis)
-
-            sheet_first = await build_fact_sheet(session, analysis.id)
-            sheet_second = await build_fact_sheet(session, analysis.id)
-            assert sheet_first == sheet_second
-    finally:
-        await engine_core.dispose()
-        await engine_sheet.dispose()
+    sheet_first = await build_fact_sheet(db_session, analysis.id)
+    sheet_second = await build_fact_sheet(db_session, analysis.id)
+    assert sheet_first == sheet_second

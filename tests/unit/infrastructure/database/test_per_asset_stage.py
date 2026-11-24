@@ -1,3 +1,4 @@
+import copy
 import pytest
 from datetime import datetime, timezone, date, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -5,13 +6,18 @@ from tests.conftest import create_mock_async_session
 from monika.application.analysis.stages.per_asset import PerAssetStage
 from monika.infrastructure.database.models import AssetAnalysis, ActivityLog
 
+_CACHED_TEST_SETTINGS: dict | None = None
+
 
 def get_test_settings():
-    from monika.core.config.settings import load_all_config
+    global _CACHED_TEST_SETTINGS
+    if _CACHED_TEST_SETTINGS is None:
+        from monika.core.config.settings import load_all_config
 
-    s = load_all_config()
-    s.setdefault("analysis", {})["enable_preflight_gate"] = False
-    return s
+        s = load_all_config()
+        s.setdefault("analysis", {})["enable_preflight_gate"] = False
+        _CACHED_TEST_SETTINGS = s
+    return copy.deepcopy(_CACHED_TEST_SETTINGS)
 
 
 class TestPerAssetStage:
@@ -68,7 +74,9 @@ class TestPerAssetStage:
         stage._run_prescreen = AsyncMock(return_value=(True, "ok"))
         stage._execute_specialist_debate_pipeline = AsyncMock(return_value=("", {}, {}, {}))
         stage._get_symbol_sl_streak = AsyncMock(return_value=0)
+        stage._get_performance_context = AsyncMock(return_value="")
         stage._run_second_opinion_check = AsyncMock(return_value={"agree": True})
+        stage.primary_client.classify_json = AsyncMock(return_value={})
 
         mock_run_agent.return_value = {
             "success": True,
@@ -130,6 +138,8 @@ class TestPerAssetStage:
         stage._check_data_coherence_for_analysis = AsyncMock(return_value=(True, "ok"))
         stage._run_prescreen = AsyncMock(return_value=(True, "ok"))
         stage._execute_specialist_debate_pipeline = AsyncMock(return_value=("", {}, {}, {}))
+        stage._get_performance_context = AsyncMock(return_value="")
+        stage.primary_client.classify_json = AsyncMock(return_value={})
 
         mock_run_agent.return_value = {"success": False, "error": "API error"}
 
@@ -182,6 +192,8 @@ class TestPerAssetStage:
         stage._verify_data_currency = AsyncMock(return_value=(True, "ok"))
         stage._haiku_prescreen = AsyncMock(return_value=(True, "go"))
         stage._run_prescreen = AsyncMock(return_value=(True, "go"))
+        stage._get_performance_context = AsyncMock(return_value="")
+        stage.primary_client.classify_json = AsyncMock(return_value={})
         mock_rec = MagicMock()
         mock_rec.id = 999
         mock_rec.decision = "wait"
@@ -462,7 +474,9 @@ class TestPerAssetStage:
         stage._run_prescreen = AsyncMock(return_value=(True, "ok"))
         stage._execute_specialist_debate_pipeline = AsyncMock(return_value=("", {}, {}, {}))
         stage._get_symbol_sl_streak = AsyncMock(return_value=0)
+        stage._get_performance_context = AsyncMock(return_value="")
         stage._run_second_opinion_check = AsyncMock(return_value={"agree": True})
+        stage.primary_client.classify_json = AsyncMock(return_value={})
         stage._log = AsyncMock()
 
         mock_result = MagicMock()
@@ -470,6 +484,13 @@ class TestPerAssetStage:
         mock_analysis.id = 99
         mock_analysis.decision = "buy"
         mock_analysis.confidence = 0.9
+        mock_analysis.confluence_score = 10
+        mock_analysis.priced_in_score = 0
+        mock_analysis.stop_loss = 1900.0
+        mock_analysis.take_profit = 2100.0
+        mock_analysis.entry_zone = None
+        mock_analysis.entry_price = 2000.0
+        mock_analysis.rationale = "good buy"
         mock_analysis.generated_at = datetime.now(timezone.utc)
         mock_result.scalar_one_or_none.return_value = mock_analysis
         mock_result.scalars.return_value.all.return_value = []
