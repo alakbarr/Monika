@@ -13,7 +13,21 @@ const e2eHome =
 process.env.MONIKA_E2E_HOME = e2eHome;
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
-const pythonExe = path.resolve(currentDir, '..', 'venv', 'Scripts', 'python.exe');
+function resolvePythonExecutable(): string {
+  if (process.env.MONIKA_E2E_PYTHON) {
+    return process.env.MONIKA_E2E_PYTHON;
+  }
+  const winVenv = path.resolve(currentDir, '..', 'venv', 'Scripts', 'python.exe');
+  if (fs.existsSync(winVenv)) {
+    return winVenv;
+  }
+  const posixVenv = path.resolve(currentDir, '..', 'venv', 'bin', 'python');
+  if (fs.existsSync(posixVenv)) {
+    return posixVenv;
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+const pythonExe = resolvePythonExecutable();
 
 function resolveChromiumExecutable(): string | undefined {
   const defaultPath = chromium.executablePath();
