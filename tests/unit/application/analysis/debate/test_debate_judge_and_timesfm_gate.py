@@ -101,10 +101,12 @@ async def test_position_exit_reviewer_rejects_skip_without_live_price():
     fake_store.open_tx = MagicMock(return_value=fake_sess)
     fake_store.get_latest_price_bar = AsyncMock(return_value=None)
 
-    with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_provider_gateway),
-        patch("monika.application.scheduler.position_exit_reviewer._risk_store", return_value=fake_store),
-    ):
+    def _resolve_port(name, *_args, **_kwargs):
+        if name == "scheduler_risk_store":
+            return fake_store
+        return fake_provider_gateway
+
+    with patch("monika.application.bootstrap.resolve_port", side_effect=_resolve_port):
         # Should NOT call Jev classify_json with fake entry_price; must proceed past pre-screen to full review
         res = await reviewer._review_single_position(pos)
 
