@@ -205,7 +205,9 @@ def find_tool_pairing_balanced_cut(
     n = len(messages)
     clamped_target = max(min_first_idx, min(target_keep_from_idx, n))
 
-    def _is_tool_result(msg: dict[str, Any]) -> bool:
+    def _is_tool_result(msg: Any) -> bool:
+        if not isinstance(msg, dict):
+            return False
         if msg.get("role") == "tool":
             return True
         c = msg.get("content")

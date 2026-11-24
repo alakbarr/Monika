@@ -94,11 +94,10 @@ def cross_process_auth_lock(name: str, timeout_seconds: float = 30.0) -> Iterato
     fh = open(lock_path, "a+b")
     locked = False
     try:
+        fh.seek(0, os.SEEK_END)
         if fh.tell() == 0:
-            fh.seek(0, os.SEEK_END)
-            if fh.tell() == 0:
-                fh.write(b"\0")
-                fh.flush()
+            fh.write(b"\0")
+            fh.flush()
         deadline = time.monotonic() + max(0.5, float(timeout_seconds))
         while True:
             if _try_acquire_file_lock(fh):
@@ -135,11 +134,10 @@ async def async_auth_refresh_lock(name: str, timeout_seconds: float = 30.0) -> A
             try:
 
                 def _init_lock_file() -> None:
+                    fh.seek(0, os.SEEK_END)
                     if fh.tell() == 0:
-                        fh.seek(0, os.SEEK_END)
-                        if fh.tell() == 0:
-                            fh.write(b"\0")
-                            fh.flush()
+                        fh.write(b"\0")
+                        fh.flush()
 
                 await asyncio.to_thread(_init_lock_file)
                 deadline = time.monotonic() + max(0.5, float(timeout_seconds))
@@ -179,8 +177,6 @@ def decode_jwt_claims(jwt_token: str) -> dict[str, Any]:
     if not jwt_token or "." not in jwt_token:
         return {}
     parts = jwt_token.split(".")
-    if len(parts) < 2:
-        return {}
     payload_b64 = parts[1]
     # Handle base64url padding
     remainder = len(payload_b64) % 4

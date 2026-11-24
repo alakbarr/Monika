@@ -195,8 +195,7 @@ def run_emergency_compact(
                     tool_content = block.get("content", block.get("text", ""))
                     if tool_name and tool_content:
                         state = extract_decisive_state(tool_name, str(tool_content))
-                        if state and state != "—":
-                            extracted_facts.append(f"[{tool_name}] {state}")
+                        extracted_facts.append(f"[{tool_name}] {state}")
         elif resolved_profile == "trading" and isinstance(content, str) and len(content) > 15:
             for pattern_name, pattern in [
                 ("ATR_14", r"ATR[_\s]*14[:\s]*([0-9.]+)"),

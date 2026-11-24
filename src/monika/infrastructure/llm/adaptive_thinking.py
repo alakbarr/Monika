@@ -226,18 +226,14 @@ class PerSymbolAdaptiveThinkingAllocator:
     def get_thinking_level(cls, symbol: str, context: Optional[Dict[str, Any]] = None) -> str:
         """
         Maps the adaptive computation to standardized thinking levels:
-        'minimal', 'low', 'medium', 'high', 'xhigh', or 'max'.
+        'minimal', 'low', 'high', or 'xhigh'.
         """
         budget = cls.compute_symbol_budget(symbol, context, base_budget=4000)
 
-        if budget >= 24000:
-            return "max"
-        elif budget >= 13000:
+        if budget >= 13000:
             return "xhigh"
         elif budget >= 10000:
             return "high"
-        elif budget >= 5000:
-            return "medium"
         elif budget >= 2500:
             return "low"
         else:

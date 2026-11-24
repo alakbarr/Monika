@@ -110,7 +110,7 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
                 if isinstance(pruned[k], (dict, list)):
                     pruned[k] = _prune_data_structure(pruned[k], target_char_budget // max(1, len(pruned)))
             return pruned
-        elif isinstance(data, list):
+        else:
             if not data:
                 return data
             # Lossless Financial Structural Projection (LFSP)
@@ -170,11 +170,8 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
                         len(candidates) > len(anchors) and len(json.dumps(candidates, default=str)) > target_char_budget
                     ):
                         # Drop non-anchor older bars first
-                        non_anchor_idx = [i for i, b in enumerate(candidates) if id(b) not in anchors]
-                        if non_anchor_idx:
-                            candidates.pop(non_anchor_idx[0])
-                        else:
-                            break
+                        non_anchor_idx = next(i for i, b in enumerate(candidates) if id(b) not in anchors)
+                        candidates.pop(non_anchor_idx)
 
                     return sorted(candidates, key=lambda x: str(x.get("time") or ""))
 
@@ -195,7 +192,6 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
                     candidates = candidates[:-1]
                 return candidates
             return data[-6:] if len(data) > 6 else data
-        return data
 
     trimmed = text.strip()
 
@@ -572,8 +568,7 @@ class PromptBundleCompressor:
             if trimmed.startswith("{") and trimmed.endswith("}"):
                 try:
                     parsed = json.loads(trimmed)
-                    if isinstance(parsed, dict):
-                        return self.compress_stage2_dict(parsed, max_tokens=max_tokens)
+                    return self.compress_stage2_dict(parsed, max_tokens=max_tokens)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             return self._prune_text_bundle_safely(bundle, max_tokens=max_tokens)

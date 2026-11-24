@@ -72,11 +72,6 @@ class InstructionBudgeter:
         omitted = max(1, len(encoded) - len(safe_text.encode("utf-8")))
         notice = f"\n\n[... Remaining {omitted} bytes omitted by instruction budget ...]"
         result = safe_text + notice
-        if len(result.encode("utf-8")) > max_bytes:
-            excess = len(result.encode("utf-8")) - max_bytes
-            trimmed_budget = max(0, len(safe_text.encode("utf-8")) - excess)
-            safe_text = safe_text.encode("utf-8")[:trimmed_budget].decode("utf-8", errors="ignore")
-            result = safe_text + notice
         return result, True
 
     @classmethod

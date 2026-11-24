@@ -302,7 +302,7 @@ class GeminiRateLimiter:
                 if q in ("flash_lite", "flash-lite"):
                     if "lite" in m_str:
                         total_used += c_count
-                elif q == "flash":
+                else:
                     if "flash" in m_str and "lite" not in m_str:
                         total_used += c_count
             current = total_used

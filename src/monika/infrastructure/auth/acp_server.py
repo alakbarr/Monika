@@ -494,7 +494,9 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 combined = "".join(t for k, t in pending_prefix_chunks if k == "content")
                 lower = combined.strip().lower()
                 if "⚠" in combined or (
-                    len(lower) < 32 and (lower.startswith("individual") or "individual quota".startswith(lower))
+                    lower
+                    and len(lower) < 32
+                    and (lower.startswith("individual") or "individual quota".startswith(lower))
                 ):
                     return
                 if (kind == "content" and len(combined) > 0 and not combined.lstrip().startswith("⚠")) or (

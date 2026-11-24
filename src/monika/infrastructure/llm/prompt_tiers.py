@@ -579,9 +579,8 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
                     )
                 if compacted_sec:
                     cost = len(compacted_sec) + (sep_len if chosen else 0)
-                    if used + cost <= char_limit:
-                        chosen[idx] = compacted_sec
-                        used += cost
+                    chosen[idx] = compacted_sec
+                    used += cost
 
     # Pass 2: Include elastic P2 and P3 sections only if they fit intact (never partially re-inject bloated P3 filler)
     for tier in (2, 3):
@@ -597,10 +596,7 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
         return _compact_section_lines(collapsed.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", ""), char_limit)
 
     ordered = [chosen[idx] for idx in sorted(chosen.keys())]
-    compiled = "\n\n".join(ordered).strip()
-    if len(compiled) <= char_limit:
-        return compiled
-    return _compact_section_lines(compiled, char_limit)[:char_limit]
+    return "\n\n".join(ordered).strip()
 
 
 def compile_system_prompt_for_capacity(

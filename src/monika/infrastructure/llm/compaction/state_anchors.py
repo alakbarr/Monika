@@ -195,16 +195,15 @@ def extract_decisive_state(tool_name: str, raw_content: Any) -> str:
             elif "indicator" in t_lower or "technical" in t_lower or "indicators" in data:
                 raw_inds = data.get("indicators")
                 inds = raw_inds if isinstance(raw_inds, dict) else data
-                if isinstance(inds, dict):
-                    for k in ("rsi_14", "rsi", "adx_14", "adx", "ema_20", "ema_50", "ema_200"):
-                        if k in inds and inds[k] is not None:
-                            val = inds[k].get("value") if isinstance(inds[k], dict) else inds[k]
-                            parts.append(f"{k}={val}")
-                    macd_data = inds.get("macd")
-                    if isinstance(macd_data, dict):
-                        hist = macd_data.get("histogram") or macd_data.get("hist")
-                        if hist is not None:
-                            parts.append(f"macd_hist={hist}")
+                for k in ("rsi_14", "rsi", "adx_14", "adx", "ema_20", "ema_50", "ema_200"):
+                    if k in inds and inds[k] is not None:
+                        val = inds[k].get("value") if isinstance(inds[k], dict) else inds[k]
+                        parts.append(f"{k}={val}")
+                macd_data = inds.get("macd")
+                if isinstance(macd_data, dict):
+                    hist = macd_data.get("histogram") or macd_data.get("hist")
+                    if hist is not None:
+                        parts.append(f"macd_hist={hist}")
             elif (
                 "smc" in t_lower
                 or "order_block" in t_lower

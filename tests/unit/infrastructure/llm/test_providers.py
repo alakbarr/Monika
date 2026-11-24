@@ -39,7 +39,7 @@ async def test_gemini_provider_generate(mock_limiter, mock_fetch):
         "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5},
     }
 
-    with patch.dict("os.environ", {"GEMINI_API_KEY": "test_key"}):
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "test_key", "GEMINI_API_KEYS": "test_key"}):
         provider = GeminiProvider(model="gemini-test")
         provider._save_token_usage = AsyncMock()
 
@@ -232,7 +232,7 @@ async def test_gemini_token_allocation_with_thinking(mock_limiter, mock_fetch):
         "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 50},
     }
 
-    with patch.dict("os.environ", {"GEMINI_API_KEY": "test_key"}):
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "test_key", "GEMINI_API_KEYS": "test_key"}):
         # 1. Thinking high -> maxOutputTokens=65536 & thinkingLevel="HIGH"
         provider_high = GeminiProvider(model="gemini-3.5-flash-lite", thinking_level="high")
         provider_high._save_token_usage = AsyncMock()
@@ -281,7 +281,7 @@ async def test_gemini_run_tool_agent_max_tokens_stop_reason(mock_limiter, mock_f
         "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 2048},
     }
 
-    with patch.dict("os.environ", {"GEMINI_API_KEY": "test_key"}):
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "test_key", "GEMINI_API_KEYS": "test_key"}):
         provider = GeminiProvider(model="gemini-3.5-flash-lite", max_tokens=8192)
         resp = await provider.run_tool_agent(
             messages=[{"role": "user", "content": "hi"}], tools=[], system_prompt="sys"
@@ -376,7 +376,7 @@ async def test_gemini_auto_recovery_on_max_tokens(mock_limiter, mock_fetch):
 
     mock_fetch.side_effect = [resp_truncated, resp_recovered]
 
-    with patch.dict("os.environ", {"GEMINI_API_KEY": "test_key"}):
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "test_key", "GEMINI_API_KEYS": "test_key"}):
         provider = GeminiProvider(model="gemini-3.1-flash-lite", thinking_level="high", settings={})
         provider._save_token_usage = AsyncMock()
 
