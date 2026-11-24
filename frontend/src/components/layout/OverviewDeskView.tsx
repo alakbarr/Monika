@@ -11,8 +11,7 @@ const CandlestickChart = React.lazy(() =>
   import('../charts/CandlestickChart').then((m) => ({ default: m.CandlestickChart }))
 );
 
-const formatMacroNarrative = (raw?: string | null): string => {
-  if (!raw) return '';
+const formatMacroNarrative = (raw: string): string => {
   let text = raw.replace(/([^\n])\s*(###+\s+)/g, '$1\n\n$2');
   text = text.replace(
     /(###+\s+[^\n#]+?)(?=\s+(?:Global|Monetary|Yield|Commodities|Tactical|The|In|Across|[A-Z][a-z]+ markets))/g,

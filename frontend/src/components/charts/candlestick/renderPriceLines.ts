@@ -99,8 +99,8 @@ export function renderPriceLinesAndMarkers(params: {
     }
   }
 
-  if (overlays.smc_bos && (structureData?.structure_breaks || structureData?.breaks)) {
-    const breaks = structureData.structure_breaks || structureData.breaks || [];
+  const breaks = structureData?.structure_breaks || structureData?.breaks;
+  if (overlays.smc_bos && breaks) {
     const markers: Array<{
       time: Time;
       position: 'belowBar' | 'aboveBar';

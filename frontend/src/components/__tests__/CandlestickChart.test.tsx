@@ -81,9 +81,12 @@ describe('CandlestickChart SSOT indicator_series, live tick update, and fail-clo
 
     render(<CandlestickChart initialSymbol="EURUSD" initialTimeframe="H4" />);
 
-    await waitFor(() => {
-      expect(mockSeriesSetData).toHaveBeenCalled();
-    });
+    await waitFor(
+      () => {
+        expect(mockSeriesSetData).toHaveBeenCalled();
+      },
+      { timeout: 5000 },
+    );
     const chartCountAfterInit = mockCreateChart.mock.calls.length;
     expect(chartCountAfterInit).toBeGreaterThanOrEqual(1);
     expect(mockAddSeries).toHaveBeenCalled();

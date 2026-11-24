@@ -53,8 +53,8 @@ describe('CommandPalette', () => {
     expect(useDashboardStore.getState().theme).toBe('light');
 
     // Navigation item & Terminal navigation
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'System Terminal' } });
-    fireEvent.click(screen.getByRole('option', { name: /System Terminal/i }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'PTY OS Terminal' } });
+    fireEvent.click(screen.getByRole('option', { name: /PTY OS Terminal/i }));
     expect(useDashboardStore.getState().activeTab).toBe('terminal');
 
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Go to' } });

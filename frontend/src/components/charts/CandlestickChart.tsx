@@ -40,11 +40,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   height = 520,
   className,
 }) => {
-  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const [chartContainerEl, setChartContainerEl] = useState<HTMLDivElement | null>(null);
   const chartInstanceRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const priceLinesRef = useRef<Array<ReturnType<ISeriesApi<'Candlestick'>['createPriceLine']>>>([]);
   const candlesRef = useRef<ClientCandle[]>([]);
+  const prevRangeRef = useRef<ReturnType<ReturnType<IChartApi['timeScale']>['getVisibleLogicalRange']> | null>(null);
 
   const { theme } = useDashboardStore();
   const isLight = theme === 'light';
@@ -67,12 +68,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   }, [loadChartConfigsFromServer]);
 
   useEffect(() => {
-    if (initialSymbol && initialSymbol !== symbol) setSymbol(initialSymbol);
-  }, [initialSymbol, symbol]);
+    if (initialSymbol) {
+      setSymbol((prev) => (prev !== initialSymbol ? initialSymbol : prev));
+    }
+  }, [initialSymbol]);
 
   useEffect(() => {
-    if (storeSelectedSymbol && storeSelectedSymbol !== symbol) setSymbol(storeSelectedSymbol);
-  }, [storeSelectedSymbol, symbol]);
+    if (storeSelectedSymbol) {
+      setSymbol((prev) => (prev !== storeSelectedSymbol ? storeSelectedSymbol : prev));
+    }
+  }, [storeSelectedSymbol]);
 
   const handleSelectSymbol = useCallback(
     (s: string) => {
@@ -146,23 +151,15 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!chartContainerRef.current) return;
-    const container = chartContainerRef.current;
+    if (!chartContainerEl) return;
+    const container = chartContainerEl;
     const totalChartHeight = isFullscreen
       ? Math.max(560, window.innerHeight - 190)
       : height + activeOscillatorList.length * 115;
 
-    const prevRange = chartInstanceRef.current?.timeScale().getVisibleLogicalRange();
+    const prevRange = prevRangeRef.current;
+    prevRangeRef.current = null;
     clearPriceLines();
-    if (chartInstanceRef.current) {
-      try {
-        chartInstanceRef.current.remove();
-      } catch {
-        // ignore
-      }
-      chartInstanceRef.current = null;
-      candleSeriesRef.current = null;
-    }
 
     const chart = createChart(container, {
       width: container.clientWidth || 800,
@@ -291,6 +288,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     resizeObserver.observe(container);
 
     return () => {
+      prevRangeRef.current = chart.timeScale().getVisibleLogicalRange();
       resizeObserver.disconnect();
       chart.unsubscribeCrosshairMove(handleCrosshair);
       clearPriceLines();
@@ -303,6 +301,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       candleSeriesRef.current = null;
     };
   }, [
+    chartContainerEl,
     candles,
     serverSeries,
     serverPivots,
@@ -334,7 +333,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           high: latestCandle.high,
           low: latestCandle.low,
           close: latestCandle.close,
-          volume: latestCandle.volume ?? 0,
+          volume: latestCandle.volume || 0,
           changePct: latestCandle.open > 0 ? ((latestCandle.close - latestCandle.open) / latestCandle.open) * 100 : 0,
           indicators: serverIndicatorSummary.map((s) => ({
             name: s.name ?? s.label ?? s.id ?? 'IND',
@@ -418,7 +417,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </div>
         )}
         <ChartHud activeHud={activeHud} symbol={symbol} timeframe={timeframe} palette={palette} isLight={isLight} />
-        <div ref={chartContainerRef} style={{ width: '100%', height: `${totalChartHeight}px`, position: 'relative' }} />
+        <div ref={setChartContainerEl} style={{ width: '100%', height: `${totalChartHeight}px`, position: 'relative' }} />
       </div>
       <ChartStatusBar
         symbol={symbol}

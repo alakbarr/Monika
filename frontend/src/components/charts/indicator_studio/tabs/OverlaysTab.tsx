@@ -10,7 +10,7 @@ interface OverlaysTabProps {
 export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitConfig }) => {
   const togglePeriodChip = (type: 'ema' | 'sma' | 'wma', period: number) => {
     commitConfig((prev) => {
-      const currentPeriods = prev.overlays[type].periods || [];
+      const currentPeriods = prev.overlays[type].periods;
       if (currentPeriods.includes(period)) {
         prev.overlays[type].periods = currentPeriods.filter((p) => p !== period);
       } else {

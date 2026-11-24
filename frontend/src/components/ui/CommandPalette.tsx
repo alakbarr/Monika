@@ -51,16 +51,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       },
     }));
 
-    navCommands.push({
-      id: 'nav-terminal',
-      title: 'Go to System Terminal (PTY)',
-      category: 'Navigation',
-      run: () => {
-        setActiveTab('terminal');
-        onClose();
-      },
-    });
-
     const actionCommands: CommandItem[] = [
       {
         id: 'act-theme',

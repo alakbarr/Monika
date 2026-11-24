@@ -18,6 +18,7 @@ interface IndicatorStudioPopoverProps {
 type StudioTab = 'overlays' | 'oscillators' | 'smc' | 'execution';
 
 export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ isOpen, onClose, symbol }) => {
+  useDashboardStore((s) => s.chartConfigs);
   const getEffectiveChartConfig = useDashboardStore((s) => s.getEffectiveChartConfig);
   const saveChartWorkspaceConfig = useDashboardStore((s) => s.saveChartWorkspaceConfig);
   const applyChartPreset = useDashboardStore((s) => s.applyChartPreset);

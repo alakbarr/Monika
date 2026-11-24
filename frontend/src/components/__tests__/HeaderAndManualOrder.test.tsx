@@ -117,29 +117,33 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     expect(ensureSpy).toHaveBeenCalled();
 
     // HALTED badge + RESUME TRADING button + riskState fallback when overview is null
-    useDashboardStore.setState({
-      overview: null,
-      riskState: { trading_paused: true, reason: 'Emergency kill switch triggered' } as never,
-      positions: [{ id: 1, status: 'open' }] as never,
+    act(() => {
+      useDashboardStore.setState({
+        overview: null,
+        riskState: { trading_paused: true, reason: 'Emergency kill switch triggered' } as never,
+        positions: [{ id: 1, status: 'open' }] as never,
+      });
+      rerender(
+        <Header
+          onOpenMobileNav={vi.fn()}
+          onOpenAuthModal={vi.fn()}
+          onOpenManualOrder={vi.fn()}
+        />,
+      );
     });
-    rerender(
-      <Header
-        onOpenMobileNav={vi.fn()}
-        onOpenAuthModal={vi.fn()}
-        onOpenManualOrder={vi.fn()}
-      />,
-    );
     expect(screen.getByText('■ HALTED')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'RESUME TRADING' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     // Neither overview nor riskState defines trading_paused, and positions is undefined -> defaults 0 / false
-    useDashboardStore.setState({
-      overview: {} as never,
-      riskState: null,
-      positions: undefined as unknown as [],
+    act(() => {
+      useDashboardStore.setState({
+        overview: {} as never,
+        riskState: null,
+        positions: undefined as unknown as [],
+      });
+      rerender(<Header />);
     });
-    rerender(<Header />);
     expect(screen.queryByText('⏸ PAUSED')).not.toBeInTheDocument();
   });
 

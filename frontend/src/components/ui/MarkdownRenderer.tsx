@@ -10,13 +10,13 @@ interface MarkdownRendererProps {
 }
 
 interface CodeBlockProps {
-  inline?: boolean;
   className?: string;
   children?: React.ReactNode;
 }
 
-const CodeBlock: React.FC<CodeBlockProps> = ({ inline, className, children, ...props }) => {
+const CodeBlock: React.FC<CodeBlockProps> = ({ className, children, ...props }) => {
   const [copied, setCopied] = useState(false);
+  const isInline = !className && !String(children).includes('\n');
   const match = /language-(\w+)/.exec(className || '');
   const language = match ? match[1] : '';
   const textContent = String(children).replace(/\n$/, '');
@@ -31,7 +31,7 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ inline, className, children, ...p
     }
   };
 
-  if (inline) {
+  if (isInline) {
     return (
       <code
         style={{
@@ -378,6 +378,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
           em: ({ children }) => (
             <em style={{ fontStyle: 'italic' }}>{children}</em>
           ),
+          pre: ({ children }) => <>{children}</>,
           code: CodeBlock as React.ComponentType<React.ClassAttributes<HTMLElement> & React.HTMLAttributes<HTMLElement>>,
         }}
       >
