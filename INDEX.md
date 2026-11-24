@@ -4081,7 +4081,7 @@
     - `create_simulated_broker() -> BrokerPort` - *Create an isolated simulated BrokerPort for paper trading or backtesting.*
     - `create_named_broker(name: str) -> BrokerPort` - *Instantiate a named broker adapter ('live', 'simulated', 'remote_gateway', 'ibkr').*
     - `create_terminal_client(settings: Mapping[str, object]) -> object` - *Instantiate the default broker terminal transport client for execution services.*
-    - `create_heartbeat_manager(common_path: str) -> object` - *Instantiate the EA bridge heartbeat manager bound to `common_path`.*
+    - `create_heartbeat_manager(common_path: str, expected_magic: Optional[int]) -> object` - *Instantiate the EA bridge heartbeat manager bound to `common_path`.*
     - `create_live_broker(client: object) -> BrokerPort` - *Instantiate the live terminal BrokerPort adapter wrapping `client`.*
     - `create_rate_throttler(settings: Mapping[str, object]) -> OrderRateThrottlerPort` - *Instantiate a configured OrderRateThrottlerPort for execution throttling.*
     - `is_live_terminal_broker(adapter: object) -> bool` - *Return True when `adapter` is a live terminal broker adapter.*
@@ -13574,7 +13574,7 @@
     - `create_simulated_broker() -> BrokerPort`
     - `create_named_broker(name: str) -> BrokerPort`
     - `create_terminal_client(settings: Mapping[str, object]) -> object`
-    - `create_heartbeat_manager(common_path: str) -> object`
+    - `create_heartbeat_manager(common_path: str, expected_magic: Optional[int]) -> object`
     - `create_live_broker(client: object) -> BrokerPort`
     - `create_rate_throttler(settings: Mapping[str, object]) -> OrderRateThrottlerPort`
     - `is_live_terminal_broker(adapter: object) -> bool`
@@ -14126,13 +14126,15 @@
 - **Path**: [`src/monika/infrastructure/brokers/ea_bridge/heartbeat_writer.py`](src/monika/infrastructure/brokers/ea_bridge/heartbeat_writer.py)
 - **Classes**:
   - `class HeartbeatManager`: Mengelola file heartbeat dari Python ke EA.
-    - `__init__(mt5_common_path: Optional[str])`
+    - `__init__(mt5_common_path: Optional[str], expected_magic: Optional[int], settings: Optional[Mapping[str, Any]])`
     - `get_common_path() -> str` - *Return path to MT5 common files directory as string.*
     - `async run_forever() -> None` - *Tulis heartbeat setiap HEARTBEAT_INTERVAL_SECONDS terus-menerus.*
     - `stop() -> None`
-    - `check_ea_alive(stale_threshold_seconds: Optional[float]) -> tuple[bool, int]` - *Periksa apakah EA baru-baru ini menulis file heartbeat-nya (EA masih aktif).*
+    - `check_ea_alive(stale_threshold_seconds: Optional[float], expected_magic: Optional[int]) -> tuple[bool, int]` - *Periksa apakah EA baru-baru ini menulis file heartbeat-nya (EA masih aktif).*
     - `set_watchdog_factory(factory: Callable[..., Any]) -> None`
     - `get_watchdog(check_interval_seconds: float) -> Any` - *PR-16: Returns an active EAWatchdog instance bound to this manager.*
+- **Top-Level Functions**:
+  - `parse_ea_heartbeat_payload(content: str) -> tuple[int, Optional[int]]`: Parse `<unix_ts>` or `<unix_ts>|magic=<int>` payload from `ea_heartbeat.txt`.
 
 #### `watchdog.py` - *File: execution/ea_bridge/watchdog.py*
 - **Path**: [`src/monika/infrastructure/brokers/ea_bridge/watchdog.py`](src/monika/infrastructure/brokers/ea_bridge/watchdog.py)

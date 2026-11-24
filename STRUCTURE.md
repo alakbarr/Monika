@@ -2212,16 +2212,27 @@ Monika/
 │   │   ├── icons.svg
 │   │   └── mobius-master.svg
 │   ├── src/
+│   │   ├── __tests__/
+│   │   │   └── AppAndMain.test.tsx
 │   │   ├── components/
 │   │   │   ├── __tests__/
+│   │   │   │   ├── ApprovalModal.test.tsx
 │   │   │   │   ├── AuthAndTerminal.test.tsx
 │   │   │   │   ├── BacktestPanel.test.tsx
 │   │   │   │   ├── CandlestickChart.test.tsx
+│   │   │   │   ├── CommandPalette.test.tsx
+│   │   │   │   ├── ConfigEditorPanel.test.tsx
+│   │   │   │   ├── ErrorBoundaryAndModals.test.tsx
 │   │   │   │   ├── Header.test.tsx
+│   │   │   │   ├── HeaderAndManualOrder.test.tsx
 │   │   │   │   ├── ManualOrderDrawer.test.tsx
+│   │   │   │   ├── PositionsTableAndModals.test.tsx
+│   │   │   │   ├── RiskAndSystemPanels.test.tsx
 │   │   │   │   ├── RiskPanel.test.tsx
+│   │   │   │   ├── SignalsBacktestTerminal.test.tsx
 │   │   │   │   ├── SignalsTriggersPanel.test.tsx
-│   │   │   │   └── SystemPanel.test.tsx
+│   │   │   │   ├── SystemPanel.test.tsx
+│   │   │   │   └── WeekendGapBanner.test.tsx
 │   │   │   ├── charts/
 │   │   │   │   ├── candlestick/
 │   │   │   │   │   ├── ChartControlsToolbar.tsx
@@ -3827,4 +3838,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 421 | **Total Tracked Files**: 3375
+**Total Tracked Directories**: 422 | **Total Tracked Files**: 3385
