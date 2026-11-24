@@ -85,13 +85,32 @@ def test_task_registry_margin_guardian():
 
 
 @pytest.mark.asyncio
-async def test_pnl_summary_handler():
-    mock_session = create_mock_async_session()
-    mock_result = MagicMock()
-    mock_result.one_or_none.return_value = (150.0, 5, 4)
-    mock_session.execute.return_value = mock_result
+async def test_pnl_summary_handler(db_session):
+    from datetime import UTC
 
-    res = await handle_get_pnl_summary({}, session=mock_session)
+    from monika.infrastructure.database.models import Position
+
+    now = datetime.now(UTC)
+    db_session.add_all(
+        [
+            Position(
+                symbol="EURUSD",
+                direction="buy",
+                entry_price=1.1000,
+                stop_loss=1.0950,
+                take_profit=1.1100,
+                volume=0.1,
+                status="closed",
+                is_paper=False,
+                pnl=pnl_val,
+                closed_at=now,
+            )
+            for pnl_val in (50.0, 50.0, 50.0, 20.0, -20.0)
+        ]
+    )
+    await db_session.commit()
+
+    res = await handle_get_pnl_summary({}, session=db_session)
     assert res["status"] == "success"
     assert "summary" in res
     assert "today" in res["summary"]
@@ -99,6 +118,8 @@ async def test_pnl_summary_handler():
     assert "this_month" in res["summary"]
     assert "all_time" in res["summary"]
     assert res["summary"]["today"]["real"]["total_pnl_usd"] == 150.0
+    assert res["summary"]["today"]["real"]["total_trades"] == 5
+    assert res["summary"]["today"]["real"]["win_trades"] == 4
 
 
 # ==============================================================================

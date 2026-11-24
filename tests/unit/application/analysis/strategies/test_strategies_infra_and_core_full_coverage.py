@@ -362,7 +362,18 @@ async def test_decay_evidence_and_hypothesis_branches(tmp_path, monkeypatch) -> 
                     "avg_position_size": 1.0,
                     "max_concurrent_positions": 1,
                     "breakeven_bps": 10.0,
-                }
+                },
+                {
+                    "strategy_id": "seeded_new",
+                    "symbol": "*",
+                    "timeframe": "H1",
+                    "data_window_end": "2026-05-01",
+                    "gross_return": 0.2,
+                    "total_trades": 50,
+                    "avg_position_size": 1.0,
+                    "max_concurrent_positions": 1,
+                    "breakeven_bps": 10.0,
+                },
             ]
         ),
         encoding="utf-8",

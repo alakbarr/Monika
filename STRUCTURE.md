@@ -2811,6 +2811,8 @@ Monika/
 │   │   │   │   ├── calculators/
 │   │   │   │   │   ├── test_accuracy_and_calibration.py
 │   │   │   │   │   ├── test_bracket_adoption_submission.py
+│   │   │   │   │   ├── test_calculators_core_full_coverage.py
+│   │   │   │   │   ├── test_calculators_macro_regime_full_coverage.py
 │   │   │   │   │   ├── test_confluence_snapshot_fast_path.py
 │   │   │   │   │   ├── test_copula_tail_risk.py
 │   │   │   │   │   ├── test_daily_range_calculator.py
@@ -2946,7 +2948,13 @@ Monika/
 │   │   │   │   │   ├── test_promoted_empirical_strategies.py
 │   │   │   │   │   ├── test_promotion_evidence_source.py
 │   │   │   │   │   ├── test_quant_discovery_pipeline.py
+│   │   │   │   │   ├── test_strategies_classic_part1_full_coverage.py
+│   │   │   │   │   ├── test_strategies_classic_part2_full_coverage.py
+│   │   │   │   │   ├── test_strategies_infra_and_core_full_coverage.py
+│   │   │   │   │   ├── test_strategies_registry_full_coverage.py
 │   │   │   │   │   ├── test_strategies_smc_bb.py
+│   │   │   │   │   ├── test_strategies_synthesized_part1_full_coverage.py
+│   │   │   │   │   ├── test_strategies_synthesized_part2_full_coverage.py
 │   │   │   │   │   ├── test_strategy_admission_and_fail_closed.py
 │   │   │   │   │   ├── test_strategy_governance_and_brackets.py
 │   │   │   │   │   ├── test_strategy_registry_summary.py
@@ -3039,7 +3047,8 @@ Monika/
 │   │   │   │   │   ├── test_market_snapshot_and_telemetry.py
 │   │   │   │   │   ├── test_output_verifier.py
 │   │   │   │   │   ├── test_precommit_gate.py
-│   │   │   │   │   └── test_prompt_cache_invariance_all_roles.py
+│   │   │   │   │   ├── test_prompt_cache_invariance_all_roles.py
+│   │   │   │   │   └── test_validators_full_coverage.py
 │   │   │   │   ├── test_agentic_architecture.py
 │   │   │   │   ├── test_analysis_root_eval_journal_full_coverage.py
 │   │   │   │   ├── test_browser_session_tools.py
@@ -3925,4 +3934,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 432 | **Total Tracked Files**: 3462
+**Total Tracked Directories**: 432 | **Total Tracked Files**: 3471
