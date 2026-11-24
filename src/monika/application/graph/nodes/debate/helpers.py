@@ -428,6 +428,7 @@ def resolve_debate_timeout(settings: Optional[Dict[str, Any]] = None, client: An
 
 
 _FACADE_BASELINE_ATTRS: Dict[str, Any] = {}
+_SUBMODULE_BASELINE_ATTRS: Dict[tuple[str, str], Any] = {}
 
 
 def sync_facade_patches():
@@ -481,8 +482,14 @@ def sync_facade_patches():
     for p in props:
         if hasattr(curr_mod, p):
             val = getattr(curr_mod, p)
-            # Only propagate if curr_mod was actively patched away from baseline
+            # Propagate if curr_mod was actively patched; otherwise restore submodule baselines
             if p in _FACADE_BASELINE_ATTRS and val is not _FACADE_BASELINE_ATTRS[p]:
                 for m in mods:
                     if hasattr(m, p) and getattr(m, p) is not val:
+                        _SUBMODULE_BASELINE_ATTRS.setdefault((m.__name__, p), getattr(m, p))
                         setattr(m, p, val)
+            else:
+                for m in mods:
+                    key = (m.__name__, p)
+                    if key in _SUBMODULE_BASELINE_ATTRS:
+                        setattr(m, p, _SUBMODULE_BASELINE_ATTRS.pop(key))

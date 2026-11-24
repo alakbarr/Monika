@@ -52,11 +52,16 @@ async def test_debate_node_does_not_crash_with_actionable_trade():
     mock_client.generate = AsyncMock(return_value=MagicMock(content="{}", text="{}"))
     mock_client.generate_content = AsyncMock(return_value=MagicMock(content="{}", text="{}"))
 
-    with (
-        patch("monika.application.graph.nodes.debate_node.get_session") as mock_gs,
-        patch("monika.application.graph.nodes.debate_node.get_client_for_task", return_value=mock_client),
-    ):
-        mock_gs.return_value.__aenter__.return_value = mock_session
-        result = await debate_node(fake_state, config)
-        assert isinstance(result, dict)
-        assert "actionable_trades" in result
+    from monika.application.graph.nodes.debate.helpers import sync_facade_patches
+
+    try:
+        with (
+            patch("monika.application.graph.nodes.debate_node.get_session") as mock_gs,
+            patch("monika.application.graph.nodes.debate_node.get_client_for_task", return_value=mock_client),
+        ):
+            mock_gs.return_value.__aenter__.return_value = mock_session
+            result = await debate_node(fake_state, config)
+            assert isinstance(result, dict)
+            assert "actionable_trades" in result
+    finally:
+        sync_facade_patches()

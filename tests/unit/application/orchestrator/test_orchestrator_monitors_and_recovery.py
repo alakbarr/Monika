@@ -1238,12 +1238,44 @@ async def test_recovery_publish_consent_and_post_restart(monkeypatch: pytest.Mon
             await agent_pam._post_restart_recovery()
 
     # Cover empty pending in request_fallback_consent + win32 msvcrt idle exit + POSIX select loop exit
+    import threading as _th
+
     agent_c = TradingAgent(_settings(), dry_run=True, container=ServiceContainer())
+    win_entered = _th.Event()
+    posix_entered = _th.Event()
+    cli_threads: list[_th.Thread] = []
+
+    async def _tracked_to_thread(fn, *a, **kw):
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+
+        def _runner() -> None:
+            try:
+                res = fn(*a, **kw)
+                loop.call_soon_threadsafe(lambda: not fut.done() and fut.set_result(res))
+            except BaseException as exc:
+                loop.call_soon_threadsafe(lambda exc=exc: not fut.done() and fut.set_exception(exc))
+
+        t = _th.Thread(target=_runner)
+        cli_threads.append(t)
+        t.start()
+        return await fut
+
+    monkeypatch.setattr(recovery_mod.asyncio, "to_thread", _tracked_to_thread)
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(kbhit=lambda: False, getwche=lambda: ""))
+
+    def _win_kbhit() -> bool:
+        win_entered.set()
+        return False
+
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(kbhit=_win_kbhit, getwche=lambda: ""))
 
     async def _fast_tg(_p, ev, res):
-        await asyncio.sleep(0.02)
+        entered = win_entered if sys.platform == "win32" else posix_entered
+        for _ in range(100):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
         res["approved"] = True
         ev.set()
 
@@ -1252,13 +1284,21 @@ async def test_recovery_publish_consent_and_post_restart(monkeypatch: pytest.Mon
     with pytest.MonkeyPatch.context() as mp:
         import time as _t
 
-        mp.setattr(_t, "sleep", lambda _s: None)
+        mp.setattr(_t, "sleep", lambda _s: _th.Event().wait(0.005))
         assert await agent_c.request_fallback_consent("win idle?") is True
-        await asyncio.sleep(0.05)
+        for t in cli_threads:
+            t.join(timeout=2.0)
 
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setitem(sys.modules, "select", SimpleNamespace(select=lambda r, w, x, t: ([], [], [])))
+
+    def _posix_select(r, w, x, t):
+        posix_entered.set()
+        return [], [], []
+
+    monkeypatch.setitem(sys.modules, "select", SimpleNamespace(select=_posix_select))
     assert await agent_c.request_fallback_consent("posix idle?") is True
+    for t in cli_threads:
+        t.join(timeout=2.0)
 
     # Cover empty `pending` after wait without unawaited coroutine warnings
     async def _empty_pending_wait(fs, timeout=None, **kw):

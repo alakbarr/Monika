@@ -2209,6 +2209,10 @@ Monika/
 │       │   ├── __init__.py
 │       │   └── runtime_wiring.py
 │       └── __init__.py
+│   ├── e2e/
+│   │   ├── dashboard_e2e.spec.ts
+│   │   ├── global_teardown.ts
+│   │   └── start_e2e_server.py
 │   ├── public/
 │   │   ├── favicon.svg
 │   │   ├── icons.svg
@@ -2475,6 +2479,7 @@ Monika/
 │   ├── index.html
 │   ├── package-lock.json
 │   ├── package.json
+│   ├── playwright.config.ts
 │   ├── README.md
 │   ├── tsconfig.app.json
 │   ├── tsconfig.json
@@ -3111,6 +3116,10 @@ Monika/
 │   │   │   │   ├── test_debate_subgraph.py
 │   │   │   │   ├── test_debate_timeout_repro.py
 │   │   │   │   ├── test_execution_node_fail_closed.py
+│   │   │   │   ├── test_graph_core_and_team_full_coverage.py
+│   │   │   │   ├── test_graph_debate_nodes_full_coverage.py
+│   │   │   │   ├── test_graph_pipeline_nodes_full_coverage.py
+│   │   │   │   ├── test_graph_risk_nodes_full_coverage.py
 │   │   │   │   ├── test_proposal_notifier.py
 │   │   │   │   ├── test_reactive_graph.py
 │   │   │   │   ├── test_remediation_fixes.py
@@ -3119,6 +3128,9 @@ Monika/
 │   │   │   │   ├── test_stategraph_and_safety_verification.py
 │   │   │   │   ├── test_team_compiler_live.py
 │   │   │   │   └── test_workflow_authoritative_checkpointer.py
+│   │   │   ├── orchestrator/
+│   │   │   │   ├── test_orchestrator_entrypoints_and_builder.py
+│   │   │   │   └── test_orchestrator_monitors_and_recovery.py
 │   │   │   ├── planning/
 │   │   │   │   └── test_session_plan.py
 │   │   │   ├── plugins/
@@ -3402,10 +3414,14 @@ Monika/
 │   │   │   │   │   ├── test_mt5_broker_time.py
 │   │   │   │   │   ├── test_mt5_chunked_fetch.py
 │   │   │   │   │   ├── test_mt5_client.py
+│   │   │   │   │   ├── test_mt5_full_coverage.py
+│   │   │   │   │   ├── test_mt5_market_exec_full_coverage.py
 │   │   │   │   │   ├── test_mt5_ohlcv_sync.py
 │   │   │   │   │   ├── test_mt5_profile_and_commit.py
 │   │   │   │   │   └── test_mt5_tick_poller.py
 │   │   │   │   ├── test_broker_safety_invariants.py
+│   │   │   │   ├── test_brokers_full_coverage.py
+│   │   │   │   ├── test_brokers_rpc_ibkr_full_coverage.py
 │   │   │   │   ├── test_ea_bridge.py
 │   │   │   │   ├── test_ea_watchdog.py
 │   │   │   │   ├── test_execution_invariants.py
@@ -3893,4 +3909,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 430 | **Total Tracked Files**: 3432
+**Total Tracked Directories**: 432 | **Total Tracked Files**: 3446
