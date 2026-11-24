@@ -382,22 +382,20 @@ async def run_quant_arbitration(
                     and str(r.get("decision", "")).lower() in ("buy", "sell")
                 ):
                     filtered_actionable.append((sym, r))
-                    if isinstance(actionable, list):
-                        has_tuple = any(isinstance(item, tuple) and item[0] == sym for item in actionable)
-                        has_dict = any(isinstance(item, dict) and item.get("symbol") == sym for item in actionable)
-                        if not (has_tuple or has_dict):
-                            actionable.append((sym, r))
+                    has_tuple = any(isinstance(item, tuple) and item[0] == sym for item in actionable)
+                    has_dict = any(isinstance(item, dict) and item.get("symbol") == sym for item in actionable)
+                    if not (has_tuple or has_dict):
+                        actionable.append((sym, r))
                 else:
-                    if isinstance(actionable, list):
-                        actionable = [
-                            item
-                            for item in actionable
-                            if not (
-                                (isinstance(item, tuple) and item[0] == sym)
-                                or (isinstance(item, dict) and item.get("symbol") == sym)
-                                or item is r
-                            )
-                        ]
+                    actionable = [
+                        item
+                        for item in actionable
+                        if not (
+                            (isinstance(item, tuple) and item[0] == sym)
+                            or (isinstance(item, dict) and item.get("symbol") == sym)
+                            or item is r
+                        )
+                    ]
                 if isinstance(asset_analyses, dict) and sym in asset_analyses:
                     if isinstance(asset_analyses[sym], dict):
                         asset_analyses[sym] = {**asset_analyses[sym], **r}

@@ -121,9 +121,7 @@ class _ScopedDeskToolExecutor:
 def _clean_json_str(s: str) -> str:
     s = s.strip()
     if s.startswith("```"):
-        lines = s.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
+        lines = s.splitlines()[1:]
         if lines and lines[-1].startswith("```"):
             lines = lines[:-1]
         s = "\n".join(lines).strip()

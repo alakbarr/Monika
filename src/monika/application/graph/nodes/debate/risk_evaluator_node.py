@@ -235,8 +235,7 @@ async def risk_evaluator_node(state: TradingState, config: Optional[RunnableConf
     for sym, survived, r_state, pm_dec in results:
         if r_state:
             risk_debate_states[sym] = r_state
-        if pm_dec:
-            portfolio_decisions[sym] = pm_dec
+        portfolio_decisions[sym] = pm_dec
         if survived:
             surviving_trades.append(survived)
 

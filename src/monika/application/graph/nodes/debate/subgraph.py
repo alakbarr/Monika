@@ -330,7 +330,7 @@ class DebateOrchestrator:
         )
         blackboard.add_bull_thesis(
             b_thesis,
-            confidence=float(bull_claim.get("strength_score", 5.0) or 5.0) / 10.0,
+            confidence=bull_str / 10.0,
             claim_dict=bull_claim,
         )
         br_thesis = (
@@ -342,7 +342,7 @@ class DebateOrchestrator:
         )
         blackboard.add_bear_thesis(
             br_thesis,
-            confidence=float(bear_dissent.get("risk_severity", 5.0) or 5.0) / 10.0,
+            confidence=bear_sev / 10.0,
             claim_dict=bear_dissent,
         )
 

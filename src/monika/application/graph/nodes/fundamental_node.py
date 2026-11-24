@@ -129,8 +129,7 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
         ]
         if any(p in err_str for p in PERMANENT_PATTERNS):
             logger.critical(f"Permanent error in Stage 1 result, stopping retry: {err_str}")
-            if fund_result is not None:
-                fund_result["_permanent"] = True
+            fund_result["_permanent"] = True
             break
 
     fund_result = fund_result or {}

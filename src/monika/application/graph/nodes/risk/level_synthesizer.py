@@ -191,8 +191,7 @@ async def resolve_and_repair_levels(
                             prev_c = float(bars[i + 1][2])
                             tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
                             tr_list.append(tr)
-                        if tr_list:
-                            atr_val = sum(tr_list) / len(tr_list)
+                        atr_val = sum(tr_list) / len(tr_list)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
 

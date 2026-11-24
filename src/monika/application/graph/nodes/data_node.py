@@ -386,14 +386,12 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
             for err in val_errors:
                 parts = err.split(" ")
                 if len(parts) >= 2 and "/" in parts[0]:
-                    sym_tf = parts[0]
-                    if "/" in sym_tf:
-                        sym, tf = sym_tf.split("/", 1)
-                        item_type = parts[1]
-                        if item_type == "OHLCV":
-                            ohlcv_refetch_targets.setdefault(tf, set()).add(sym)
-                        elif item_type == "Indicator":
-                            ind_recompute_targets.setdefault(tf, set()).add(sym)
+                    sym, tf = parts[0].split("/", 1)
+                    item_type = parts[1]
+                    if item_type == "OHLCV":
+                        ohlcv_refetch_targets.setdefault(tf, set()).add(sym)
+                    elif item_type == "Indicator":
+                        ind_recompute_targets.setdefault(tf, set()).add(sym)
 
             recovery_updated = False
             # 1. Targeted re-fetch OHLCV from MT5

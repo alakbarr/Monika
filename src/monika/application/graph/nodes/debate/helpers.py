@@ -124,10 +124,7 @@ def _extract_numbers_recursive(val: Any) -> List[float]:
         res.append(float(val))
     elif isinstance(val, str):
         for match in re.findall(r"\b\d+(?:\.\d+)?\b", val):
-            try:
-                res.append(float(match))
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            res.append(float(match))
     elif isinstance(val, dict):
         for k, v in val.items():
             if str(k).lower() not in (

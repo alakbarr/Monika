@@ -320,9 +320,8 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                             for src in precomp_sources:
                                 if not isinstance(src, dict):
                                     continue
-                                target_dict = src.get(sym) if isinstance(src.get(sym), dict) else src
-                                if not isinstance(target_dict, dict):
-                                    continue
+                                sym_entry = src.get(sym)
+                                target_dict = sym_entry if isinstance(sym_entry, dict) else src
                                 for sk in score_keys:
                                     val = target_dict.get(sk)
                                     if isinstance(val, (int, float)) and not isinstance(val, bool) and val >= 5:
@@ -462,40 +461,41 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                             curr_sl = _num(getattr(ana, "stop_loss", None))
                             curr_tp = _num(getattr(ana, "take_profit", None))
 
-                            def _is_dir_valid(
+                            def _valid_pair(
                                 sl_v: Optional[float], tp_v: Optional[float], ep_v: Optional[float]
-                            ) -> bool:
+                            ) -> Optional[Tuple[float, float]]:
                                 if sl_v is None or tp_v is None:
-                                    return False
+                                    return None
                                 if ep_v is not None:
-                                    return (sl_v < ep_v < tp_v) if final_dec == "buy" else (tp_v < ep_v < sl_v)
-                                return (sl_v < tp_v) if final_dec == "buy" else (tp_v < sl_v)
+                                    ok = (sl_v < ep_v < tp_v) if final_dec == "buy" else (tp_v < ep_v < sl_v)
+                                else:
+                                    ok = (sl_v < tp_v) if final_dec == "buy" else (tp_v < sl_v)
+                                return (sl_v, tp_v) if ok else None
 
-                            has_valid_geom = _is_dir_valid(curr_sl, curr_tp, entry_px)
+                            valid_geom = _valid_pair(curr_sl, curr_tp, entry_px)
 
-                            if not has_valid_geom:
+                            if valid_geom is None:
                                 prop_source = verified_bull_claim if final_dec == "buy" else bear_dissent
                                 if isinstance(prop_source, dict):
                                     p_ent = _num(prop_source.get("proposed_entry"))
                                     p_sl = _num(prop_source.get("proposed_sl"))
                                     p_tp = _num(prop_source.get("proposed_tp"))
                                     cand_ep = p_ent if p_ent is not None else entry_px
-                                    if _is_dir_valid(p_sl, p_tp, cand_ep):
-                                        curr_sl = p_sl
-                                        curr_tp = p_tp
+                                    valid_geom = _valid_pair(p_sl, p_tp, cand_ep)
+                                    if valid_geom is not None:
+                                        curr_sl, curr_tp = valid_geom
                                         if p_ent is not None:
                                             entry_px = p_ent
                                             entry_zone_data["price"] = p_ent
                                             ana.entry_zone = json.dumps(entry_zone_data)
                                             if isinstance(r, dict):
                                                 r["entry_price"] = p_ent
-                                        has_valid_geom = True
                                     elif curr_sl is None and p_sl is not None:
                                         curr_sl = p_sl
                                     elif curr_tp is None and p_tp is not None:
                                         curr_tp = p_tp
 
-                            if not has_valid_geom:
+                            if valid_geom is None:
                                 bracket_opts = (
                                     (r.get("bracket_options") if isinstance(r, dict) else None)
                                     or (
@@ -526,18 +526,17 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                     b_sl = _num(chosen_b.get("stop_loss"))
                                     b_tp = _num(chosen_b.get("take_profit"))
                                     cand_ep = b_ent if b_ent is not None else entry_px
-                                    if _is_dir_valid(b_sl, b_tp, cand_ep):
-                                        curr_sl = b_sl
-                                        curr_tp = b_tp
+                                    valid_geom = _valid_pair(b_sl, b_tp, cand_ep)
+                                    if valid_geom is not None:
+                                        curr_sl, curr_tp = valid_geom
                                         if b_ent is not None:
                                             entry_px = b_ent
                                             entry_zone_data["price"] = b_ent
                                             ana.entry_zone = json.dumps(entry_zone_data)
                                             if isinstance(r, dict):
                                                 r["entry_price"] = b_ent
-                                        has_valid_geom = True
 
-                            if not has_valid_geom:
+                            if valid_geom is None:
                                 logger.warning(
                                     f"[{sym}] Rejecting trade: inverted or unresolvable trade geometry for {final_dec} (entry={entry_px}, sl={curr_sl}, tp={curr_tp}). Demoting to 'wait'."
                                 )
@@ -551,6 +550,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 if isinstance(r, dict):
                                     r["decision"] = "wait"
                             else:
+                                curr_sl_f, curr_tp_f = valid_geom
                                 digits = 5
                                 try:
                                     import math
@@ -570,16 +570,14 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                     ):
                                         digits = 2
 
-                                if curr_sl is not None:
-                                    curr_sl = round(float(curr_sl), digits)
-                                    ana.stop_loss = float(curr_sl)
-                                    if isinstance(r, dict):
-                                        r["stop_loss"] = float(curr_sl)
-                                if curr_tp is not None:
-                                    curr_tp = round(float(curr_tp), digits)
-                                    ana.take_profit = float(curr_tp)
-                                    if isinstance(r, dict):
-                                        r["take_profit"] = float(curr_tp)
+                                curr_sl = round(curr_sl_f, digits)
+                                ana.stop_loss = float(curr_sl)
+                                if isinstance(r, dict):
+                                    r["stop_loss"] = float(curr_sl)
+                                curr_tp = round(curr_tp_f, digits)
+                                ana.take_profit = float(curr_tp)
+                                if isinstance(r, dict):
+                                    r["take_profit"] = float(curr_tp)
                                 if entry_px is not None:
                                     entry_px = round(float(entry_px), digits)
                                     if not entry_zone_data.get("price"):

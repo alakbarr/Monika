@@ -397,8 +397,7 @@ async def portfolio_judge_node(state: TradingState, config: Optional[RunnableCon
 
     results = await asyncio.gather(*[_process_single(sym, r) for sym, r in actionable])
     for sym, survived_item, pm_decision in results:
-        if pm_decision:
-            portfolio_decisions[sym] = pm_decision
+        portfolio_decisions[sym] = pm_decision
         if survived_item:
             surviving_trades.append(survived_item)
 
