@@ -4991,3 +4991,89 @@ async def test_flash_crash_detector_and_order_reconciler_full_coverage(risk_port
     monkeypatch.setattr(rec_l, "reconcile_once", _or_once)
     await rec_l.start()
     assert rec_l.is_running is False
+
+
+@pytest.mark.asyncio
+async def test_trailing_stop_sqlalchemy_session_branches_100(
+    risk_ports: Any, db_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cover _trailing_stop_evaluators.py Phase 1.5 isolated-tx branches under real SQLAlchemy AsyncSession."""
+    from contextlib import asynccontextmanager
+
+    from monika.application.analytics import paper_tracker as pt_mod
+    from monika.application.scheduler import _trailing_stop_evaluators as tse_mod
+    from monika.application.scheduler import trailing_stop_manager as tsm_mod
+
+    @asynccontextmanager
+    async def _db_ctx():
+        yield db_session
+
+    monkeypatch.setattr(tsm_mod, "get_session", _db_ctx)
+    monkeypatch.setattr(
+        pt_mod, "PaperTracker", lambda _s: SimpleNamespace(update_paper_trade_sl=lambda *a: _noop_coro())
+    )
+
+    exec_svc = SimpleNamespace(
+        dry_run=False,
+        close_position_by_ticket=lambda *a, **k: _const_coro({"success": True}),
+        modify_position_sl_tp=lambda *a, **k: _const_coro({"success": True}),
+    )
+    tsm = tsm_mod.TrailingStopManager(
+        settings={
+            "paper_trading": {"enabled": False},
+            "trading": {"trailing_stop": {"enabled": True, "tp1_partial_close_pct": 0.5}},
+        },
+        execution_service=exec_svc,
+    )
+
+    # 1) Real SQLAlchemy session TP1 milestone -> isolated tx updates fresh_plan & filled probe leg (311-325)
+    risk_ports.trade.atr_indicator = 0.005
+    leg_probe = SimpleNamespace(leg_type="probe", status="filled", volume=0.3, allocated_lots=0.3)
+    leg_other = SimpleNamespace(leg_type="scale", status="pending", volume=0.3, allocated_lots=0.3)
+    plan_rec = SimpleNamespace(id=77, status="PROBE_FILLED", legs=[leg_probe, leg_other])
+    risk_ports.trade.trade_plans[(901, "EURUSD")] = plan_rec
+    pos_tp1 = SimpleNamespace(
+        symbol="EURUSD",
+        direction="buy",
+        entry_price=1.1000,
+        sl=1.0900,
+        tp=None,
+        mt5_ticket=701,
+        analysis_id=901,
+        volume=1.0,
+        is_paper=True,
+        trailing_override_json=json.dumps({"trailing_pips": 1}),
+    )
+    await tse_mod.check_position(tsm, db_session, pos_tp1, current_price_override=1.1200)
+    assert plan_rec.status == "PARTIAL_TP1_HIT"
+    assert leg_probe.status == "tp_hit"
+    assert leg_other.status == "pending"
+
+    # 2) Isolated tx returns fresh_plan=None on second lookup (320->326)
+    calls = {"n": 0}
+    orig_get_plan = risk_ports.trade.get_latest_trade_plan_with_legs
+
+    async def _vanishing_plan(**kw: Any) -> Any:
+        calls["n"] += 1
+        return plan_rec if calls["n"] == 1 else None
+
+    plan_rec.status = "PROBE_FILLED"
+    monkeypatch.setattr(risk_ports.trade, "get_latest_trade_plan_with_legs", _vanishing_plan)
+    await tse_mod.check_position(tsm, db_session, pos_tp1, current_price_override=1.1200)
+    monkeypatch.setattr(risk_ports.trade, "get_latest_trade_plan_with_legs", orig_get_plan)
+    risk_ports.trade.trade_plans.clear()
+
+    # 3) Real SQLAlchemy session live SL trail -> isolated tx updates PaperTracker SL (412-417)
+    pos_live = SimpleNamespace(
+        symbol="EURUSD",
+        direction="buy",
+        entry_price=1.1000,
+        sl=1.0500,
+        tp=1.5000,
+        mt5_ticket=702,
+        analysis_id=902,
+        volume=1.0,
+        is_paper=False,
+    )
+    res_live = await tse_mod.check_position(tsm, db_session, pos_live, current_price_override=1.1300)
+    assert res_live.get("symbol") == "EURUSD"

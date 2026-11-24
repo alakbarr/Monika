@@ -3190,7 +3190,10 @@ Monika/
 │   │   │   │   ├── test_post_release_analyzer.py
 │   │   │   │   ├── test_report_and_safehaven.py
 │   │   │   │   ├── test_risk_gate_live_equity.py
+│   │   │   │   ├── test_scheduler_core_full_coverage.py
 │   │   │   │   ├── test_scheduler_demo_gate.py
+│   │   │   │   ├── test_scheduler_ops_and_cron_full_coverage.py
+│   │   │   │   ├── test_scheduler_risk_position_full_coverage.py
 │   │   │   │   ├── test_scraper_runner.py
 │   │   │   │   ├── test_synthesis_hypothesis_lineage.py
 │   │   │   │   ├── test_trailing_stop_manager.py
@@ -3934,4 +3937,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 432 | **Total Tracked Files**: 3471
+**Total Tracked Directories**: 432 | **Total Tracked Files**: 3474

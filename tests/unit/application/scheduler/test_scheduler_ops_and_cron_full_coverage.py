@@ -3624,7 +3624,7 @@ async def test_alpha_discovery_and_synthesis_suite_full_coverage(ops_ports, monk
 
     # module-level evaluate (needs >=2 non-eval methods on class so mod_eval runs!) + Helper non-EdgeStrategy class
     ok_mod, _ = sv_mod.validate_code_safety_detailed(
-        "from sqlalchemy.ext.asyncio import AsyncSession\nclass Helper:\n    pass\nclass C(EdgeStrategy):\n    applicable_symbols = {'EURUSD'}\n    def _x(self):\n        return getattr(self, 'strategy_id')\n    def _y(self):\n        return 1\ndef evaluate(self):\n    return None\n"
+        "from sqlalchemy.ext.asyncio import AsyncSession\nfrom monika.application.analysis.strategies.base_strategy import EdgeStrategy\nclass Helper:\n    pass\nclass C(EdgeStrategy):\n    applicable_symbols = {'EURUSD'}\n    def _x(self):\n        return getattr(self, 'strategy_id')\n    def _y(self):\n        return 1\ndef evaluate(self):\n    return None\n"
     )
     assert ok_mod is True
 
