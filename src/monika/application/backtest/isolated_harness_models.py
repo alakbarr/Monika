@@ -185,12 +185,10 @@ def resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDi
             elif key == current_key:
                 current_chunk.append(c)
             else:
-                if current_chunk:
-                    chunks.append(current_chunk)
+                chunks.append(current_chunk)
                 current_chunk = [c]
                 current_key = key
-        if current_chunk:
-            chunks.append(current_chunk)
+        chunks.append(current_chunk)
     else:
         # Try native Rust contiguous array resampling if factor chunks align
         try:

@@ -234,13 +234,12 @@ class PaperFillEvaluator:
                 f"initial_stop={initial_stop}. Realized PnL will be recorded as unverified."
             )
 
-        def _get_slip_key(bar_timestamp: datetime | None, is_news: bool) -> str:
+        def _get_slip_key(bar_timestamp: datetime, is_news: bool) -> str:
             if is_news:
                 return "news"
-            if bar_timestamp:
-                hour = bar_timestamp.hour
-                if 21 <= hour <= 23 or 0 <= hour < 2:
-                    return "off_peak"
+            hour = bar_timestamp.hour
+            if 21 <= hour <= 23 or 0 <= hour < 2:
+                return "off_peak"
             return "normal"
 
         news_fn = self._host._is_news_environment if self._host is not None else self.is_news_environment
@@ -583,6 +582,14 @@ class PaperFillEvaluator:
 
     async def try_fill_pending_order(self, session: object, trade: PaperTradeView) -> bool:
         """Check if a pending limit order has been filled. Returns True if filled."""
+        sync_fn = (
+            self._host._sync_pending_fill
+            if self._host is not None
+            else (self._position_book.sync_pending_fill if self._position_book is not None else None)
+        )
+        if sync_fn is None:
+            return False
+
         bars = await self._bars_since_open(session, trade, "M15")
         if not bars:
             bars = await self._bars_since_open(session, trade, "H1")
@@ -595,20 +602,13 @@ class PaperFillEvaluator:
         if stated_entry is None:
             return False
 
-        sync_fn = (
-            self._host._sync_pending_fill
-            if self._host is not None
-            else (self._position_book.sync_pending_fill if self._position_book is not None else None)
-        )
-
         for bar in bars:
             if trade.direction == "buy" and bar.low <= stated_entry:
                 trade.entry_price = stated_entry
                 trade.is_pending_fill = False
                 trade.filled_at = bar.timestamp
                 logger.info(f"[PAPER] BUY LIMIT FILLED {trade.symbol} @ {stated_entry:.5f}")
-                if sync_fn is not None:
-                    await sync_fn(session, trade, bar.timestamp, stated_entry)
+                await sync_fn(session, trade, bar.timestamp, stated_entry)
                 await self._get_store().commit_tx(tx=session)
                 return True
             if trade.direction == "sell" and bar.high >= stated_entry:
@@ -616,8 +616,7 @@ class PaperFillEvaluator:
                 trade.is_pending_fill = False
                 trade.filled_at = bar.timestamp
                 logger.info(f"[PAPER] SELL LIMIT FILLED {trade.symbol} @ {stated_entry:.5f}")
-                if sync_fn is not None:
-                    await sync_fn(session, trade, bar.timestamp, stated_entry)
+                await sync_fn(session, trade, bar.timestamp, stated_entry)
                 await self._get_store().commit_tx(tx=session)
                 return True
 

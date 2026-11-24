@@ -55,7 +55,7 @@ DARK_STYLE = mpf.make_mpf_style(
 
 
 def generate_configured_workspace_chart(
-    ohlcv_rows: list[dict] | pd.DataFrame,
+    ohlcv_rows: list[dict] | pd.DataFrame | None,
     symbol: str,
     timeframe: str = "H4",
     workspace_config: Optional[dict[str, Any]] = None,
@@ -232,10 +232,10 @@ def generate_configured_workspace_chart(
 
     rsi_cfg = oscillators.get("rsi", {})
     if rsi_cfg.get("enabled", False):
-        p_rsi = curr_panel
-        curr_panel += 1
         p = rsi_cfg.get("period", 14)
         if len(df) >= p:
+            p_rsi = curr_panel
+            curr_panel += 1
             rsi_s = compute_rsi(close_s, period=p)
             add_plots.append(mpf.make_addplot(rsi_s, panel=p_rsi, color="#ab47bc", width=1.1, ylabel="RSI"))
             ob = float(rsi_cfg.get("overbought", 70.0))
@@ -251,12 +251,12 @@ def generate_configured_workspace_chart(
 
     macd_cfg = oscillators.get("macd", {})
     if macd_cfg.get("enabled", False):
-        p_macd = curr_panel
-        curr_panel += 1
         fast = macd_cfg.get("fast", 12)
         slow = macd_cfg.get("slow", 26)
         sig = macd_cfg.get("signal", 9)
         if len(df) >= slow:
+            p_macd = curr_panel
+            curr_panel += 1
             m_line, m_sig, m_hist = compute_macd(close_s, fast=fast, slow=slow, signal=sig)
             add_plots.append(mpf.make_addplot(m_line, panel=p_macd, color="#29b6f6", width=1.0, ylabel="MACD"))
             add_plots.append(mpf.make_addplot(m_sig, panel=p_macd, color="#ff9800", width=0.9))
@@ -266,11 +266,11 @@ def generate_configured_workspace_chart(
 
     stoch_cfg = oscillators.get("stochastic", {})
     if stoch_cfg.get("enabled", False):
-        p_stoch = curr_panel
-        curr_panel += 1
         k_p = stoch_cfg.get("k_period", 14)
         d_p = stoch_cfg.get("d_period", 3)
         if len(df) >= k_p:
+            p_stoch = curr_panel
+            curr_panel += 1
             stoch_k, stoch_d = compute_stochastic(high_s, low_s, close_s, k_period=k_p, d_period=d_p)
             add_plots.append(mpf.make_addplot(stoch_k, panel=p_stoch, color="#29b6f6", width=1.0, ylabel="Stoch"))
             add_plots.append(mpf.make_addplot(stoch_d, panel=p_stoch, color="#ff7043", width=0.9))
@@ -287,10 +287,10 @@ def generate_configured_workspace_chart(
 
     adx_cfg = oscillators.get("adx", {})
     if adx_cfg.get("enabled", False):
-        p_adx = curr_panel
-        curr_panel += 1
         p = adx_cfg.get("period", 14)
         if len(df) >= p:
+            p_adx = curr_panel
+            curr_panel += 1
             adx_v, p_di, m_di = compute_adx(high_s, low_s, close_s, period=p)
             add_plots.append(mpf.make_addplot(adx_v, panel=p_adx, color="#ffd54f", width=1.1, ylabel="ADX"))
             add_plots.append(mpf.make_addplot(p_di, panel=p_adx, color="#00e676", linestyle="--", width=0.8))
@@ -303,10 +303,10 @@ def generate_configured_workspace_chart(
 
     atr_cfg = oscillators.get("atr", {})
     if atr_cfg.get("enabled", False):
-        p_atr = curr_panel
-        curr_panel += 1
         p = atr_cfg.get("period", 14)
         if len(df) >= p:
+            p_atr = curr_panel
+            curr_panel += 1
             atr_s = compute_atr(high_s, low_s, close_s, period=p)
             add_plots.append(mpf.make_addplot(atr_s, panel=p_atr, color="#26c6da", width=1.0, ylabel="ATR"))
 
@@ -316,8 +316,9 @@ def generate_configured_workspace_chart(
         curr_panel += 1
         mode = cvd_cfg.get("mode", "cvd")
         w = cvd_cfg.get("window", 20)
-        if mode == "yang_zhang":
-            yz_s = compute_yang_zhang_volatility(df, window=w)
+        if mode in ("yz_vol", "yang_zhang"):
+            yz_df = df.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close"})
+            yz_s = compute_yang_zhang_volatility(yz_df, window=w)
             add_plots.append(mpf.make_addplot(yz_s, panel=p_cvd, color="#ab47bc", width=1.0, ylabel="YZ Vol"))
         elif mode == "ac1":
             ac1_s = compute_lag1_autocorrelation(close_s, window=w)

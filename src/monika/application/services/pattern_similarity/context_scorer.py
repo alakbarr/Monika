@@ -360,13 +360,8 @@ class ContextScorer:
 
         tot_active = sum(active_weights.values())
         tot_base = sum(self.BASE_WEIGHTS.values())
-        coverage = float(tot_active / tot_base) if tot_base > 0 else 1.0
-
-        if tot_active > 0:
-            weighted_score = sum(sub_scores[k] * (w / tot_active) for k, w in active_weights.items())
-            weighted_score = min(1.0, max(0.0, weighted_score))
-        else:
-            weighted_score = 0.5
+        coverage = float(tot_active / tot_base)
+        weighted_score = min(1.0, max(0.0, sum(sub_scores[k] * (w / tot_active) for k, w in active_weights.items())))
 
         return float(weighted_score), coverage
 

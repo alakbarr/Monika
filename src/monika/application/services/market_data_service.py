@@ -244,8 +244,7 @@ class MarketDataService:
                 bars = []
                 for row in df.itertuples():
                     ts_dt = pd.Timestamp(str(row[0])).to_pydatetime()
-                    if not isinstance(ts_dt, datetime):
-                        continue
+                    assert isinstance(ts_dt, datetime)
                     if ts_dt.tzinfo is not None:
                         ts_dt = ts_dt.astimezone(timezone.utc)
                     else:

@@ -120,13 +120,7 @@ async def auto_calibrate_cds_threshold(
 
     high_wr = correlation["high_cds"]["win_rate"]
     low_wr = correlation["low_cds"]["win_rate"]
-    if high_wr is not None and low_wr is not None:
-        wr_gap = low_wr - high_wr
-        if wr_gap < 3:
-            return max(current_threshold - 0.05, 0.15), f"WR gap only {wr_gap:.1f}% — consider lowering threshold"
-        if wr_gap > 20:
-            return min(
-                current_threshold + 0.05, 0.50
-            ), f"WR gap {wr_gap:.1f}% is very large — consider raising threshold"
-        return current_threshold, f"CDS predictive with WR gap {wr_gap:.1f}% — threshold optimal"
-    return current_threshold, "Insufficient data for CDS threshold calibration"
+    wr_gap = float(low_wr) - float(high_wr)
+    if wr_gap > 20:
+        return min(current_threshold + 0.05, 0.50), f"WR gap {wr_gap:.1f}% is very large — consider raising threshold"
+    return current_threshold, f"CDS predictive with WR gap {wr_gap:.1f}% — threshold optimal"

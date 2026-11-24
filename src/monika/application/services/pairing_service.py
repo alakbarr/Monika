@@ -106,8 +106,7 @@ class PairingManager(metaclass=ContainerSingletonMeta):
     def _save_store(self) -> None:
         try:
             store_dir = os.path.dirname(os.path.abspath(self.store_path))
-            if store_dir:
-                os.makedirs(store_dir, exist_ok=True)
+            os.makedirs(store_dir, exist_ok=True)
             tmp_path = f"{self.store_path}.tmp"
             with self._lock:
                 records = [asdict(r) for r in list(self._paired_users.values())]

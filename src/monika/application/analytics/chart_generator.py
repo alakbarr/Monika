@@ -66,7 +66,7 @@ DARK_STYLE = mpf.make_mpf_style(
 
 
 def generate_candlestick_chart(
-    ohlcv_rows: list[dict],
+    ohlcv_rows: list[dict] | pd.DataFrame | None,
     symbol: str,
     timeframe: str = "H1",
     show_volume: bool = True,

@@ -327,8 +327,6 @@ async def _isolated_harness_simulation_run_simulation(
 
         # Standardized next-bar-open fill semantics (Zero lookahead)
         # Signal formed on close of bar i is filled at open of bar i+1
-        if i + 1 >= len(primary_candles):
-            break
         next_bar = primary_candles[i + 1]
         next_time = next_bar.get("time") or cur_time
         base_price = float(next_bar.open)

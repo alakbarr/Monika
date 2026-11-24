@@ -655,9 +655,6 @@ async def compute_and_persist_factor_point_overrides(
     overrides: dict[str, int] = {}
     for factor, data in factor_data.items():
         win_rate = data.get("win_rate", 0)
-        total = data.get("total", data.get("total_appearances", 0))
-        if total < 5:
-            continue
         if win_rate >= 65:
             overrides[factor] = 2
         elif win_rate >= 55:

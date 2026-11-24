@@ -204,11 +204,8 @@ class TechnicalIndicatorService:
                     timeframe=timeframe,
                     mt5_client=getattr(self, "mt5_client", None),
                 )
-                bar_ts: Any = df.index[-1] if not df.empty else clock.now()
-                if isinstance(bar_ts, pd.Timestamp):
-                    bar_ts = bar_ts.to_pydatetime()
-                if not isinstance(bar_ts, datetime):
-                    bar_ts = clock.now()
+                bar_ts = pd.Timestamp(str(df.index[-1])).to_pydatetime()
+                assert isinstance(bar_ts, datetime)
                 bar_ts = (
                     bar_ts.replace(tzinfo=timezone.utc) if bar_ts.tzinfo is None else bar_ts.astimezone(timezone.utc)
                 )
@@ -358,9 +355,7 @@ class TechnicalIndicatorService:
 
             overall_data = eval_res.get("overall", {})
             bias_upper = str(overall_data.get("bias", "neutral")).upper()
-            align_pct = overall_data.get("alignment_pct")
-            if align_pct is None:
-                align_pct = round(float(overall_data.get("alignment_ratio", 0.0)) * 100.0, 1)
+            align_pct = overall_data.get("alignment_pct", 0.0)
 
             tf_summaries[tf] = {
                 "bias": bias_upper,
@@ -529,8 +524,7 @@ class TechnicalIndicatorService:
                 if pd.isna(parsed_ts):
                     continue
                 ts_pydt = parsed_ts.to_pydatetime()
-            if not isinstance(ts_pydt, datetime):
-                continue
+            assert isinstance(ts_pydt, datetime)
             ts_final = (
                 ts_pydt.replace(tzinfo=timezone.utc) if ts_pydt.tzinfo is None else ts_pydt.astimezone(timezone.utc)
             )

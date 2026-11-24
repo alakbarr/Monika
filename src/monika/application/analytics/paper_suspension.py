@@ -202,14 +202,13 @@ async def check_and_suspend_poor_performers(
                     from monika.application.bootstrap import resolve_port
 
                     notif = resolve_port("notification_port", NotificationPort, notification_port)
-                    if notif is not None:
-                        await notif.send_warning(
-                            f"[DIJEDA] <b>{symbol} Auto-Suspended</b>\n"
-                            f"{consecutive_losses} consecutive losses detected"
-                            f"{f' ({sid})' if sid else ''}.\n"
-                            f"Suspended for {suspension_hours}h until {until[:16]} UTC.\n"
-                            f"Review recent analyses to identify systematic issue."
-                        )
+                    await notif.send_warning(
+                        f"[DIJEDA] <b>{symbol} Auto-Suspended</b>\n"
+                        f"{consecutive_losses} consecutive losses detected"
+                        f"{f' ({sid})' if sid else ''}.\n"
+                        f"Suspended for {suspension_hours}h until {until[:16]} UTC.\n"
+                        f"Review recent analyses to identify systematic issue."
+                    )
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -403,8 +402,7 @@ async def check_recent_streak(
             from monika.application.bootstrap import resolve_port
 
             notif = resolve_port("notification_port", NotificationPort, notification_port)
-            if notif is not None:
-                await notif.send_critical(msg)
+            await notif.send_critical(msg)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 

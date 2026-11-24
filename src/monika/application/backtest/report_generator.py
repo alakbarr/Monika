@@ -155,48 +155,36 @@ class ReportGenerator:
             round((win_rate_dec * (avg_win_pct / avg_loss_pct) - loss_rate_dec), 2) if avg_loss_pct > 0 else 0.0
         )
 
-        # 5. Max Drawdown %
-        curve_to_use = (
-            [p for p in self.equity_curve] if (self.equity_curve and isinstance(self.equity_curve, list)) else []
-        )
+        # 5. Max Drawdown % (lines 91-109 guarantee self.equity_curve is a non-empty list)
+        equities = [
+            p.get("equity", initial_eq) if isinstance(p, dict) else float(p) for p in self.equity_curve if p is not None
+        ]
 
-        if curve_to_use:
-            equities = [
-                p.get("equity", initial_eq) if isinstance(p, dict) else float(p) for p in curve_to_use if p is not None
-            ]
-            if equities:
-                peak = initial_eq
-                max_dd = 0.0
-                for eq in equities:
-                    if eq > peak:
-                        peak = eq
-                    dd = (peak - eq) / peak if peak > 0 else 0.0
-                    if dd > max_dd:
-                        max_dd = dd
-                self.run.max_drawdown_pct = round(max_dd * 100.0, 2)
-                self.run.final_equity = round(float(equities[-1]), 2)
-            else:
-                self.run.max_drawdown_pct = 0.0
-                self.run.final_equity = initial_eq
+        if equities:
+            peak = initial_eq
+            max_dd = 0.0
+            for eq in equities:
+                if eq > peak:
+                    peak = eq
+                dd = (peak - eq) / peak if peak > 0 else 0.0
+                if dd > max_dd:
+                    max_dd = dd
+            self.run.max_drawdown_pct = round(max_dd * 100.0, 2)
+            self.run.final_equity = round(float(equities[-1]), 2)
         else:
             self.run.max_drawdown_pct = 0.0
-            tot_pnl = sum(getattr(t, "pnl", 0.0) or 0.0 for t in self.trades)
-            self.run.final_equity = round(float(initial_eq + tot_pnl), 2)
+            self.run.final_equity = initial_eq
 
-        # 6. Wilson Score 95% Confidence Interval for Win Rate
-        tot_trades = self.run.total_trades or 0
-        if tot_trades > 0:
-            z = 1.96  # 95% CI
-            n = float(tot_trades)
-            p = float(len(wins)) / n
-            denominator = 1.0 + (z**2) / n
-            centre_adjusted = p + (z**2) / (2.0 * n)
-            adjusted_std = np.sqrt((p * (1.0 - p) + (z**2) / (4.0 * n)) / n)
-            self.wilson_lower = max(0.0, float((centre_adjusted - z * adjusted_std) / denominator))
-            self.wilson_upper = min(1.0, float((centre_adjusted + z * adjusted_std) / denominator))
-        else:
-            self.wilson_lower = 0.0
-            self.wilson_upper = 0.0
+        # 6. Wilson Score 95% Confidence Interval for Win Rate (self.trades is non-empty here)
+        tot_trades = int(self.run.total_trades or len(self.trades))
+        z = 1.96  # 95% CI
+        n = float(tot_trades)
+        p = float(len(wins)) / n
+        denominator = 1.0 + (z**2) / n
+        centre_adjusted = p + (z**2) / (2.0 * n)
+        adjusted_std = np.sqrt((p * (1.0 - p) + (z**2) / (4.0 * n)) / n)
+        self.wilson_lower = max(0.0, float((centre_adjusted - z * adjusted_std) / denominator))
+        self.wilson_upper = min(1.0, float((centre_adjusted + z * adjusted_std) / denominator))
 
         # 7. Extended Risk Metrics
         if len(daily_returns) > 1:
@@ -215,18 +203,17 @@ class ReportGenerator:
         else:
             self.omega_ratio = 0.0
 
-        if self.equity_curve:
-            equities = [p.get("equity", initial_eq) if isinstance(p, dict) else float(p) for p in self.equity_curve]
-            peak = initial_eq
-            dd_sq = []
-            for eq in equities:
-                if eq > peak:
-                    peak = eq
-                dd_pct = ((peak - eq) / peak) * 100.0 if peak > 0 else 0.0
-                dd_sq.append(dd_pct**2)
-            self.ulcer_index = round(float(np.sqrt(np.mean(dd_sq))), 2) if dd_sq else 0.0
-        else:
-            self.ulcer_index = 0.0
+        ulcer_equities = [
+            p.get("equity", initial_eq) if isinstance(p, dict) else float(p) for p in self.equity_curve if p is not None
+        ]
+        peak = initial_eq
+        dd_sq = []
+        for eq in ulcer_equities:
+            if eq > peak:
+                peak = eq
+            dd_pct = ((peak - eq) / peak) * 100.0 if peak > 0 else 0.0
+            dd_sq.append(dd_pct**2)
+        self.ulcer_index = round(float(np.sqrt(np.mean(dd_sq))), 2) if dd_sq else 0.0
 
         max_dd = float(self.run.max_drawdown_pct or 0.0)
         if max_dd > 0 and len(daily_returns) > 1:

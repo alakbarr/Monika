@@ -50,11 +50,13 @@ async def compute_agent_accuracy_report(
     proxy_symbols = list({str(p["symbol"]) for p in _CURRENCY_PROXY.values()})
     candles_by_symbol: dict[str, list[tuple[datetime, float]]] = {s: [] for s in proxy_symbols}
     if briefs:
-        valid_times = [b.generated_at for b in briefs[:50] if b.generated_at is not None]
+        valid_times = [
+            b.generated_at.replace(tzinfo=UTC) if b.generated_at.tzinfo is None else b.generated_at
+            for b in briefs[:50]
+            if b.generated_at is not None
+        ]
         if valid_times:
             oldest_brief = min(valid_times)
-            if oldest_brief.tzinfo is None:
-                oldest_brief = oldest_brief.replace(tzinfo=UTC)
             bulk_start = oldest_brief - timedelta(hours=2)
             raw_candles = await repo.list_h4_closes(proxy_symbols, since=bulk_start, tx=session)
             for sym, c_ts, close_val in raw_candles:
@@ -212,12 +214,8 @@ async def get_currency_confidence_ceiling(
         long_data = long_by_currency.get(cur)
         short_data = short_by_currency.get(cur)
         data = long_data if (long_data and long_data["total"] >= 5) else short_data
-        if not data:
-            continue
-        win_rate, total = data["accuracy"], data["total"]
-        if total < 5:
-            ceilings[cur] = 0.85
-        elif win_rate < 30:
+        win_rate = data["accuracy"]
+        if win_rate < 30:
             ceilings[cur] = 0.5
         elif win_rate < 45:
             ceilings[cur] = 0.65

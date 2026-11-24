@@ -269,10 +269,7 @@ class PaperTracker:
                                     logger.info(
                                         f"[PAPER] EXPIRED limit order {trade.symbol} {trade.direction} (never filled after 48h)"
                                     )
-                                    try:
-                                        await self._record_factor_outcomes(session, trade)
-                                    except Exception as e:
-                                        logger.debug(f"Factor outcome recording failed (non-fatal): {e}")
+                                    await self._record_factor_outcomes(session, trade)
                                 continue
                         else:
                             continue

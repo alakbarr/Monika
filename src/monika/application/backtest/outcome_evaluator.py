@@ -572,12 +572,7 @@ class OutcomeEvaluator:
                 from monika.domain.market.swap_estimator import estimate_swap_cost
 
                 holding_hours = max(1.0, (outcome["exit_time"] - trade_entry_time).total_seconds() / 3600.0)
-                raw_lots = getattr(trade, "executed_lots", None)
-                if raw_lots is None or float(raw_lots) <= 0:
-                    raise ValueError(
-                        f"Invalid executed_lots={raw_lots!r} for {trade.symbol} (must be > 0, fail-closed)"
-                    )
-                lots = float(raw_lots)
+                lots = float(trade.executed_lots)
                 cs = self._get_contract_size(trade.symbol)
                 swap = await estimate_swap_cost(
                     trade.symbol,
@@ -591,8 +586,6 @@ class OutcomeEvaluator:
                 outcome["swap_cost_usd"] = round(swap, 2)
                 outcome["pnl_usd"] = round(outcome["pnl_usd"] + swap, 2)
                 entry_equity = getattr(trade, "entry_equity", None)
-                if entry_equity is not None and (not math.isfinite(float(entry_equity)) or float(entry_equity) <= 0.0):
-                    raise ValueError(f"OutcomeEvaluator fail-closed: invalid entry_equity={entry_equity!r}")
                 breakdown = MarketFrictionModel.compute_pnl_breakdown(
                     net_usd=outcome["pnl_usd"],
                     entry_price=float(trade.entry_price or 0.0),

@@ -359,11 +359,10 @@ def evaluate_workspace_indicators(
         vol_pts: list[dict[str, Any]] = []
         for t, idx in zip(target_ts, target_idx):
             v_raw = vol_s.loc[idx]
-            if pd.notna(v_raw):
-                c_raw = close_s.loc[idx]
-                o_raw = open_s.loc[idx]
-                is_bull = bool(float(c_raw) >= float(o_raw)) if (pd.notna(c_raw) and pd.notna(o_raw)) else True
-                vol_pts.append({"time": t, "value": round(float(v_raw), 2), "bullish": is_bull})
+            c_raw = close_s.loc[idx]
+            o_raw = open_s.loc[idx]
+            is_bull = bool(float(c_raw) >= float(o_raw)) if (pd.notna(c_raw) and pd.notna(o_raw)) else True
+            vol_pts.append({"time": t, "value": round(float(v_raw), 2), "bullish": is_bull})
         series_dict["volume"] = vol_pts
         series_dict["volume_ma"] = pack(
             pd.Series(vol_s.rolling(vol_cfg.get("ma_period", 20)).mean(), index=vol_s.index)

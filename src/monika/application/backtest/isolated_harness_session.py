@@ -153,8 +153,6 @@ class ZeroLookaheadSliceSession:
 
         target_syms, explicit_sym = self._resolve_target_symbols(comp_str)
         h1_candles = self._lookup_candles(target_syms, tf, allow_fallback=not explicit_sym)
-        if not h1_candles and not explicit_sym:
-            h1_candles = self.candle_cache.get((self.symbol, "H1"), [])
         last_close = float(h1_candles[-1].close) if h1_candles else 1.0
 
         # 1. TechnicalIndicator query dispatch

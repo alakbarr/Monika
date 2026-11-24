@@ -430,10 +430,7 @@ class AcpServer:
             },
         )
         with self._lock:
-            pending = self._pending_client_requests.get(req_id)
-
-        if not pending:
-            return False
+            pending = self._pending_client_requests[req_id]
 
         signaled = pending["event"].wait(timeout=timeout)
         with self._lock:

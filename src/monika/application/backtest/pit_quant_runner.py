@@ -106,8 +106,7 @@ async def _pit_quant_runner__preload_quant_candle_series(
     )
     tf_targets: list[tuple[list[str], str]] = []
     d1_syms = list(dict.fromkeys([*eq_symbols, *metals_symbols, "US500"]))
-    if d1_syms:
-        tf_targets.append((d1_syms, "D1"))
+    tf_targets.append((d1_syms, "D1"))
     if metals_symbols:
         met_unique = list(dict.fromkeys(metals_symbols))
         tf_targets.append((met_unique, "M15"))

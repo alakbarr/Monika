@@ -56,29 +56,25 @@ async def compute_edge_status(
     ci_lower, ci_upper = binomial_confidence_interval(wins, total)
 
     fallback_breakeven = 0.43
-    try:
-        rr_values: list[float] = []
-        for r in records:
-            if (
-                r.entry_price
-                and r.stop_loss
-                and r.take_profit
-                and r.entry_price > 0
-                and r.stop_loss > 0
-                and r.take_profit > 0
-            ):
-                sl_dist = abs(r.entry_price - r.stop_loss)
-                tp_dist = abs(r.entry_price - r.take_profit)
-                if sl_dist > 0 and tp_dist > 0:
-                    rr_values.append(tp_dist / sl_dist)
-        if len(rr_values) >= 10:
-            avg_rr = max(0.5, min(5.0, sum(rr_values) / len(rr_values)))
-            breakeven_wr = 1.0 / (1.0 + avg_rr)
-        else:
-            breakeven_wr = fallback_breakeven
-    except Exception as rr_err:
+    rr_values: list[float] = []
+    for r in records:
+        if (
+            r.entry_price
+            and r.stop_loss
+            and r.take_profit
+            and r.entry_price > 0
+            and r.stop_loss > 0
+            and r.take_profit > 0
+        ):
+            sl_dist = abs(r.entry_price - r.stop_loss)
+            tp_dist = abs(r.entry_price - r.take_profit)
+            if sl_dist > 0 and tp_dist > 0:
+                rr_values.append(tp_dist / sl_dist)
+    if len(rr_values) >= 10:
+        avg_rr = max(0.5, min(5.0, sum(rr_values) / len(rr_values)))
+        breakeven_wr = 1.0 / (1.0 + avg_rr)
+    else:
         breakeven_wr = fallback_breakeven
-        logger.debug(f"[EdgeTracker] R:R calculation failed, using fallback: {rr_err}")
 
     expected_wins_null = total * breakeven_wr
     z_score = (wins - expected_wins_null) / math.sqrt(total * breakeven_wr * (1 - breakeven_wr))
@@ -145,16 +141,15 @@ async def compute_edge_status(
                     from monika.application.bootstrap import resolve_port
 
                     notif = resolve_port("notification_port", NotificationPort, notification_port)
-                    if notif is not None:
-                        await notif.send_critical(
-                            f"[DARURAT] <b>EDGE TRACKER — AUTO PAUSE AKTIF</b>\n\n"
-                            f"Win Rate: <b>{win_rate * 100:.1f}%</b> "
-                            f"(breakeven: {breakeven_wr * 100:.1f}%)\n"
-                            f"Z-Score: <b>{z_score:.2f}</b> (threshold: {auto_pause_z_threshold})\n"
-                            f"Jumlah Trade: {total}\n\n"
-                            f"[PERINGATAN] Trading dihentikan otomatis. "
-                            f"Review strategi lalu gunakan /resume untuk melanjutkan."
-                        )
+                    await notif.send_critical(
+                        f"[DARURAT] <b>EDGE TRACKER — AUTO PAUSE AKTIF</b>\n\n"
+                        f"Win Rate: <b>{win_rate * 100:.1f}%</b> "
+                        f"(breakeven: {breakeven_wr * 100:.1f}%)\n"
+                        f"Z-Score: <b>{z_score:.2f}</b> (threshold: {auto_pause_z_threshold})\n"
+                        f"Jumlah Trade: {total}\n\n"
+                        f"[PERINGATAN] Trading dihentikan otomatis. "
+                        f"Review strategi lalu gunakan /resume untuk melanjutkan."
+                    )
                 except Exception as notify_err:
                     logger.error(f"EdgeTracker: Failed to send Telegram alert: {notify_err}")
 

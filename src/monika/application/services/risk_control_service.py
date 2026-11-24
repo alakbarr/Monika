@@ -32,34 +32,19 @@ class RiskOverrideBounds(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    risk_percent_per_trade: Optional[float] = Field(default=None, ge=0.05, le=5.0)
-    max_daily_drawdown_percent: Optional[float] = Field(default=None, ge=0.5, le=15.0)
-    max_weekly_drawdown_percent: Optional[float] = Field(default=None, ge=1.0, le=30.0)
+    risk_percent_per_trade: Optional[float] = Field(default=None, ge=0.05, le=5.0, allow_inf_nan=False)
+    max_daily_drawdown_percent: Optional[float] = Field(default=None, ge=0.5, le=15.0, allow_inf_nan=False)
+    max_weekly_drawdown_percent: Optional[float] = Field(default=None, ge=1.0, le=30.0, allow_inf_nan=False)
     max_concurrent_positions: Optional[int] = Field(default=None, ge=1, le=20)
-    max_portfolio_heat_pct: Optional[float] = Field(default=None, ge=0.5, le=25.0)
-    max_lot_per_symbol: Optional[float] = Field(default=None, ge=0.01, le=50.0)
-    max_risk_amount_usd: Optional[float] = Field(default=None, ge=0.0, le=50000.0)
+    max_portfolio_heat_pct: Optional[float] = Field(default=None, ge=0.5, le=25.0, allow_inf_nan=False)
+    max_lot_per_symbol: Optional[float] = Field(default=None, ge=0.01, le=50.0, allow_inf_nan=False)
+    max_risk_amount_usd: Optional[float] = Field(default=None, ge=0.0, le=50000.0, allow_inf_nan=False)
     clear_max_risk_usd_cap: bool = False
     auto_execute: Optional[bool] = None
     system_paused: Optional[bool] = None
     duration_seconds: Optional[int] = Field(default=None, ge=0, le=604800)
     expires_at: Optional[str] = None
     reason: Optional[str] = Field(default=None, max_length=500)
-
-    @field_validator(
-        "risk_percent_per_trade",
-        "max_daily_drawdown_percent",
-        "max_weekly_drawdown_percent",
-        "max_portfolio_heat_pct",
-        "max_lot_per_symbol",
-        "max_risk_amount_usd",
-        mode="after",
-    )
-    @classmethod
-    def _ensure_finite(cls, v: Optional[float]) -> Optional[float]:
-        if v is not None and not math.isfinite(v):
-            raise ValueError("Numeric risk override value must be finite")
-        return v
 
     @model_validator(mode="after")
     def _check_usd_cap(self) -> "RiskOverrideBounds":
@@ -73,25 +58,12 @@ class TrailingOverrideBounds(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    trail_atr_multiple: Optional[float] = Field(default=None, ge=0.1, le=20.0)
-    breakeven_atr_multiple: Optional[float] = Field(default=None, ge=0.1, le=20.0)
-    trailing_pips: Optional[float] = Field(default=None, ge=1.0, le=5000.0)
-    breakeven_pips: Optional[float] = Field(default=None, ge=1.0, le=5000.0)
+    trail_atr_multiple: Optional[float] = Field(default=None, ge=0.1, le=20.0, allow_inf_nan=False)
+    breakeven_atr_multiple: Optional[float] = Field(default=None, ge=0.1, le=20.0, allow_inf_nan=False)
+    trailing_pips: Optional[float] = Field(default=None, ge=1.0, le=5000.0, allow_inf_nan=False)
+    breakeven_pips: Optional[float] = Field(default=None, ge=1.0, le=5000.0, allow_inf_nan=False)
     enabled: Optional[bool] = None
     reset_to_default: bool = False
-
-    @field_validator(
-        "trail_atr_multiple",
-        "breakeven_atr_multiple",
-        "trailing_pips",
-        "breakeven_pips",
-        mode="after",
-    )
-    @classmethod
-    def _ensure_finite(cls, v: Optional[float]) -> Optional[float]:
-        if v is not None and not math.isfinite(v):
-            raise ValueError("Numeric trailing override value must be finite")
-        return v
 
 
 @dataclass(frozen=True)

@@ -154,8 +154,6 @@ async def _isolated_harness_candle_sim__run_simulation_on_candles(
             continue
 
         # Standardized next-bar-open fill semantics (Zero lookahead)
-        if i + 1 >= len(candles):
-            break
         next_bar = candles[i + 1]
         next_time = (
             next_bar.get("time") or next_bar.get("timestamp")
