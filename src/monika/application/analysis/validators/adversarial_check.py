@@ -7,13 +7,13 @@ from typing import Any
 _ADVERSARIAL_BG_TASKS: set[asyncio.Task[Any]] = set()
 
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.core.primitives import clock
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.notifier import get_notifier
 from monika.domain.ports.runtime_ports import (
     get_llm_client_for_task as get_client_for_task,
     invoke_validated_json_with_repair,
-    pad_system_prompt_to_threshold,
 )
 
 logger = logging.getLogger("TradingAgent.AdversarialCheck")
@@ -29,7 +29,7 @@ ADVERSARIAL_BASE_SYSTEM_PROMPT = (
     "4. Formulate strongest_counter_argument, hard_block, and recommend_block FIRST before deciding overall_quality and final approve."
 )
 
-ADVERSARIAL_SYSTEM_PROMPT = pad_system_prompt_to_threshold(
+ADVERSARIAL_SYSTEM_PROMPT = CacheBreakpointManager.pad_system_prompt_to_threshold(
     ADVERSARIAL_BASE_SYSTEM_PROMPT,
     task_role="adversarial_check",
     force=True,

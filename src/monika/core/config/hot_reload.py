@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import logging
 import os
 import threading
@@ -174,7 +175,7 @@ class ConfigReloader:
             except RuntimeError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-        if not asyncio.iscoroutinefunction(send_info_fn):
+        if not inspect.iscoroutinefunction(send_info_fn):
             try:
                 res = send_info_fn(message)
                 if asyncio.iscoroutine(res):

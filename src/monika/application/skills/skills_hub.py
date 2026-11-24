@@ -99,15 +99,13 @@ class SkillsHub:
                 continue
 
             for skill_file in p.glob("**/SKILL.md"):
-                if any(part.startswith(".") or part.startswith("_") for part in skill_file.parts):
+                if any(part.startswith(".") or part.startswith("_") for part in skill_file.relative_to(p).parts):
                     continue
                 self._load_skill_file(skill_file)
 
             # Also support legacy direct .md files in the root of category folders
             for skill_file in p.glob("*.md"):
-                if skill_file.name != "SKILL.md" and not skill_file.name.startswith("."):
-                    if any(part.startswith(".") or part.startswith("_") for part in skill_file.parts):
-                        continue
+                if skill_file.name != "SKILL.md" and not skill_file.name.startswith((".", "_")):
                     self._load_skill_file(skill_file)
 
         self.discover_playbooks()
