@@ -185,3 +185,29 @@ async def test_turn_tool_pipeline_blocks_during_active_reconciliation_lock():
     # Executor MUST NOT have been called
     executor.execute.assert_not_called()
     journal.close()
+
+
+def test_turn_journal_default_path_uses_data_dir_and_closes_cleanly(tmp_path, monkeypatch):
+    """Verify default TurnJournal path routes via get_data_dir() (no CWD leak) with zero ResourceWarnings."""
+    import gc
+    import warnings
+    from monika.application.agent.harness.turn_journal import close_turn_journal, get_turn_journal
+
+    monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
+    close_turn_journal()
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            journal = get_turn_journal()
+            expected_path = tmp_path.resolve() / "journals" / "turn_journal.db"
+            assert journal.db_path == str(expected_path)
+            assert expected_path.exists()
+
+            journal.record_turn_started("turn_cwd_1", "sess_cwd", 1, "test")
+            report = journal.recover_pending_journals(session_id="sess_cwd")
+            assert report["unreconciled_turns"] == ["turn_cwd_1"]
+            gc.collect()
+        resource_warnings = [w for w in caught if issubclass(w.category, ResourceWarning)]
+        assert resource_warnings == []
+    finally:
+        close_turn_journal()

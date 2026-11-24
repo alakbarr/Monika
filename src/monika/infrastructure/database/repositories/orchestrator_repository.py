@@ -95,8 +95,12 @@ class SqlAlchemyOrchestratorRepository(OrchestratorStorePort):
             return last_digest.generated_at if last_digest is not None else None
 
     def run_startup_repair_ledger(self) -> dict[str, object]:
-        result = RepairLedger(SessionDbWal()).run_all_repairs()
-        return {str(k): v for k, v in result.items()} if isinstance(result, dict) else {}
+        wal = SessionDbWal()
+        try:
+            result = RepairLedger(wal).run_all_repairs()
+            return {str(k): v for k, v in result.items()} if isinstance(result, dict) else {}
+        finally:
+            wal.close()
 
     async def disable_batched_telemetry(self) -> None:
         await _disable_batched_telemetry()

@@ -91,7 +91,11 @@ class SqlAlchemyServiceOperatorStoreRepository:
         from monika.infrastructure.database.repair_ledger import RepairLedger
         from monika.infrastructure.database.session_db_wal import SessionDbWal
 
-        RepairLedger(SessionDbWal()).run_all_repairs()
+        wal = SessionDbWal()
+        try:
+            RepairLedger(wal).run_all_repairs()
+        finally:
+            wal.close()
 
     async def test_database_connectivity(self, db_url: str) -> Optional[str]:
         engine = create_async_engine(db_url, echo=False)

@@ -357,6 +357,7 @@ async def verify_and_finalize_chat_response(
             "close_all_positions",
             "modify_sl_tp",
             "bulk_breakeven",
+            "secure_positions",
             "set_trailing_stop",
             "cancel_order",
             "cancel_stale_pending_orders",
