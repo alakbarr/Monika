@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import List, Tuple
+import traceback
+from typing import Any, List, Tuple
 
 # Pre-compiled redaction patterns
 REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
@@ -43,10 +44,10 @@ REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
         re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
         "[REDACTED_PRIVATE_KEY]",
     ),
-    # Generic credential assignment in text/JSON/YAML (quoted or unquoted, skipping already-redacted tags & printf placeholders)
+    # Generic credential assignment in text/JSON/YAML/URL query (skipping already-redacted tags & printf placeholders)
     (
         re.compile(
-            r"""(?i)(["']?(?:password|passwd|secret|api_key|token|access_token|client_secret)["']?\s*[:=]\s*["']?)(?!\[REDACTED|%(?:\([^)]+\))?[#0\- +]*(?:\d+|\*)?(?:\.\d+)?[hlL]?[diouxXeEfFgGcrs](?=["'\r\n\s,}]|$))([^"'\r\n\s,}]+)(["']?)"""
+            r"""(?i)(["']?(?:password|passwd|secret|api_key|token|access_token|client_secret)["']?\s*[:=]\s*["']?)(?!\[REDACTED|%(?:\([^)]+\))?[#0\- +]*(?:\d+|\*)?(?:\.\d+)?[hlL]?[diouxXeEfFgGcrs](?=["'\r\n\s,}&]|$))([^"'\r\n\s,}&]+)(["']?)"""
         ),
         r"\1[REDACTED]\3",
     ),
@@ -69,6 +70,48 @@ def redact_sensitive_text(text: str) -> str:
     return sanitized
 
 
+_SENSITIVE_DICT_KEYS = frozenset(
+    {
+        "password",
+        "passwd",
+        "pwd",
+        "secret",
+        "secret_key",
+        "api_key",
+        "apikey",
+        "fred_api_key",
+        "finnhub_api_key",
+        "token",
+        "access_token",
+        "refresh_token",
+        "client_secret",
+        "authorization",
+        "private_key",
+    }
+)
+
+
+def _redact_arg(value: Any) -> Any:
+    """Recursively redact strings and sensitive dict entries in logging args while preserving numbers."""
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
+    if isinstance(value, dict):
+        redacted: dict[Any, Any] = {}
+        for k, v in value.items():
+            clean_k = _redact_arg(k) if isinstance(k, str) else k
+            if isinstance(k, str) and k.strip().lower() in _SENSITIVE_DICT_KEYS and isinstance(v, str) and v:
+                val_redacted = redact_sensitive_text(v)
+                redacted[clean_k] = val_redacted if val_redacted != v else "[REDACTED]"
+            else:
+                redacted[clean_k] = _redact_arg(v)
+        return redacted
+    if isinstance(value, tuple):
+        return tuple(_redact_arg(item) for item in value)
+    if isinstance(value, list):
+        return [_redact_arg(item) for item in value]
+    return value
+
+
 class SensitiveDataFilter(logging.Filter):
     """Logging filter that automatically redacts secrets in log records."""
 
@@ -76,18 +119,32 @@ class SensitiveDataFilter(logging.Filter):
         if isinstance(record.msg, str):
             record.msg = redact_sensitive_text(record.msg)
         if record.args:
-            if isinstance(record.args, dict):
-                record.args = {k: redact_sensitive_text(v) if isinstance(v, str) else v for k, v in record.args.items()}
-            elif isinstance(record.args, tuple):
-                record.args = tuple(redact_sensitive_text(arg) if isinstance(arg, str) else arg for arg in record.args)
+            record.args = _redact_arg(record.args)
+        if isinstance(record.exc_text, str):
+            record.exc_text = redact_sensitive_text(record.exc_text)
+        elif isinstance(record.exc_info, tuple) and len(record.exc_info) == 3 and record.exc_info[0] is not None:
+            tb_text = "".join(traceback.format_exception(*record.exc_info)).rstrip("\n")
+            record.exc_text = redact_sensitive_text(tb_text)
+        if isinstance(record.stack_info, str):
+            record.stack_info = redact_sensitive_text(record.stack_info)
         return True
 
 
 class RedactingFormatter(logging.Formatter):
-    """Logging formatter that redacts sensitive credentials from rendered records."""
+    """Logging formatter that redacts sensitive credentials from rendered records and cached tracebacks."""
+
+    def formatException(self, ei: Any) -> str:
+        return redact_sensitive_text(super().formatException(ei))
+
+    def formatStack(self, stack_info: str) -> str:
+        return redact_sensitive_text(super().formatStack(stack_info))
 
     def format(self, record: logging.LogRecord) -> str:
+        if isinstance(record.exc_text, str):
+            record.exc_text = redact_sensitive_text(record.exc_text)
         original = super().format(record)
+        if isinstance(record.exc_text, str):
+            record.exc_text = redact_sensitive_text(record.exc_text)
         return redact_sensitive_text(original)
 
 

@@ -128,7 +128,14 @@ class PositionSizer:
         raw = risk_cfg.get("max_risk_amount_usd")
         if raw is None:
             return float("inf")
-        val = float(raw)
+        if isinstance(raw, bool):
+            return float("nan")
+        try:
+            val = float(raw)
+        except TypeError, ValueError:
+            return float("nan")
+        if not math.isfinite(val):
+            return float("nan")
         return float("inf") if val <= 0.0 else val
 
     def _resolve_bounded_risk_percent(
@@ -207,21 +214,27 @@ class PositionSizer:
         """Version baru dengan akses DB untuk pip value dinamis."""
         norm_dir = try_normalize_direction(direction)
         try:
-            entry_price = float(entry_price)
+            entry_price = 0.0 if isinstance(entry_price, bool) else float(entry_price)
         except TypeError, ValueError:
             entry_price = 0.0
         try:
-            stop_loss = float(stop_loss) if stop_loss is not None else 0.0
+            stop_loss = 0.0 if isinstance(stop_loss, bool) else (float(stop_loss) if stop_loss is not None else 0.0)
         except TypeError, ValueError:
             stop_loss = 0.0
         if take_profit is not None:
             try:
-                take_profit = float(take_profit)
+                take_profit = float("nan") if isinstance(take_profit, bool) else float(take_profit)
             except TypeError, ValueError:
-                take_profit = None
+                take_profit = float("nan")
+
+        eq_bad = isinstance(account_equity, bool)
+        try:
+            eq_parsed = float(account_equity) if (account_equity is not None and not eq_bad) else None
+        except TypeError, ValueError:
+            eq_parsed = float("nan")
 
         if norm_dir is None:
-            eq_f = float(account_equity) if account_equity is not None and math.isfinite(float(account_equity)) else 0.0
+            eq_f = eq_parsed if (eq_parsed is not None and math.isfinite(eq_parsed)) else 0.0
             rp_f = risk_percent_override if risk_percent_override is not None else self.risk_percent
             return self._invalid(
                 symbol,
@@ -234,8 +247,8 @@ class PositionSizer:
                 [f"Invalid trade direction {direction!r} (fail-closed)"],
             )
 
-        if account_equity is not None and (not math.isfinite(float(account_equity)) or float(account_equity) <= 0):
-            eq_f = float(account_equity) if math.isfinite(float(account_equity)) else 0.0
+        if account_equity is not None and (eq_parsed is None or not math.isfinite(eq_parsed) or eq_parsed <= 0):
+            eq_f = eq_parsed if (eq_parsed is not None and math.isfinite(eq_parsed)) else 0.0
             rp_f = risk_percent_override if risk_percent_override is not None else self.risk_percent
             return self._invalid(
                 symbol,
@@ -469,7 +482,7 @@ class PositionSizer:
 
         is_cent = bool(risk_cfg.get("is_cent_account", False))
         try:
-            equity_val = float(account_equity)
+            equity_val = 0.0 if isinstance(account_equity, bool) else float(account_equity)
         except TypeError, ValueError:
             equity_val = 0.0
         if not math.isfinite(equity_val) or equity_val <= 0:
@@ -478,17 +491,17 @@ class PositionSizer:
             equity_val = equity_val / 100.0
 
         try:
-            entry_val = float(entry_price)
+            entry_val = 0.0 if isinstance(entry_price, bool) else float(entry_price)
         except TypeError, ValueError:
             entry_val = 0.0
         try:
-            sl_val = float(stop_loss)
+            sl_val = 0.0 if isinstance(stop_loss, bool) else float(stop_loss)
         except TypeError, ValueError:
             sl_val = 0.0
         tp_val: float | None = take_profit
         if take_profit is not None:
             try:
-                tp_val = float(take_profit)
+                tp_val = float("nan") if isinstance(take_profit, bool) else float(take_profit)
             except TypeError, ValueError:
                 tp_val = None
 

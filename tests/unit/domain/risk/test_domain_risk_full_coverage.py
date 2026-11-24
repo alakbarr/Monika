@@ -1911,7 +1911,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         await RiskGate(settings={}, mt5_client=_SpreadClient(spread_ret={"spread_points": -1}))._check_max_spread(
             _MockSession(), "EURUSD", is_paper=True
         )
-    )[0] is True
+    )[0] is False
     assert (
         await RiskGate(settings={}, mt5_client=_SpreadClient(spread_ret={"spread_points": -1}))._check_max_spread(
             _MockSession(), "EURUSD", is_paper=False

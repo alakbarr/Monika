@@ -74,8 +74,22 @@ class RiskMarketChecks(RiskEvaluatorBase):
 
         risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
         vix_thresholds = risk_cfg.get("vix_thresholds", {}) or {}
-        pause_threshold = float(vix_thresholds.get("pause", DEFAULT_VIX_THRESHOLDS["pause"]))
-        defensive_threshold = float(vix_thresholds.get("defensive", DEFAULT_VIX_THRESHOLDS["defensive"]))
+        raw_pause = vix_thresholds.get("pause", DEFAULT_VIX_THRESHOLDS["pause"])
+        raw_defensive = vix_thresholds.get("defensive", DEFAULT_VIX_THRESHOLDS["defensive"])
+        if isinstance(raw_pause, bool) or isinstance(raw_defensive, bool):
+            return False, "VIX thresholds configuration invalid (bool) — failing closed"
+        try:
+            pause_threshold = float(raw_pause)
+            defensive_threshold = float(raw_defensive)
+        except TypeError, ValueError:
+            return False, "VIX thresholds configuration unparseable — failing closed"
+        if (
+            not math.isfinite(pause_threshold)
+            or pause_threshold <= 0
+            or not math.isfinite(defensive_threshold)
+            or defensive_threshold <= 0
+        ):
+            return False, "VIX thresholds configuration non-finite or non-positive — failing closed"
 
         now = as_of or clock.now()
         repo = self._resolve_risk_provider(session)
@@ -88,22 +102,30 @@ class RiskMarketChecks(RiskEvaluatorBase):
         if vix_rec is None:
             if not effective_is_paper and not is_backtest:
                 return False, "VIX volatility data unavailable in database for live trade (fail-closed)"
-            vix_age_days = 0
+            vix_age_days = 0.0
             vix_str_info = f"defaulting to {defensive_threshold} (Defensive Fail-Safe)"
         else:
             raw_close = vix_rec.get("close")
             raw_date = vix_rec.get("date")
+            if isinstance(raw_close, bool):
+                return False, f"VIX volatility value is invalid bool ({raw_close!r}) (fail-closed)"
             try:
                 vix_close = float(raw_close)
             except TypeError, ValueError:
                 vix_close = float("nan")
             if not math.isfinite(vix_close) or vix_close <= 0:
-                if not effective_is_paper and not is_backtest:
-                    return False, f"VIX volatility value is invalid/non-finite ({raw_close!r}) for live trade"
-                vix_close = defensive_threshold
+                return False, f"VIX volatility value is invalid/non-finite ({raw_close!r}) (fail-closed)"
+            if not isinstance(raw_date, datetime):
+                return False, f"VIX volatility timestamp is invalid ({raw_date!r}) (fail-closed)"
             now_dt = now if (hasattr(now, "tzinfo") and now.tzinfo) else now.replace(tzinfo=UTC)
             row_dt = raw_date if (hasattr(raw_date, "tzinfo") and raw_date.tzinfo) else raw_date.replace(tzinfo=UTC)
-            vix_age_days = (now_dt - row_dt).total_seconds() / 86400
+            vix_age_seconds = (now_dt - row_dt).total_seconds()
+            if vix_age_seconds < -60.0:
+                return (
+                    False,
+                    f"VIX volatility timestamp is in the future ({-vix_age_seconds:.0f}s skew) — failing closed",
+                )
+            vix_age_days = max(0.0, vix_age_seconds / 86400)
             vix_str_info = f"{vix_age_days:.1f} days old"
 
         if vix_rec is not None and vix_age_days > 3.0:
@@ -224,7 +246,23 @@ class RiskMarketChecks(RiskEvaluatorBase):
             logger.error("No economic calendar data in database for live trade. Hard block.")
             return False, "economic_calendar_unavailable_blocked"
 
-        calendar_age_hours = (now - latest_calendar_fetch).total_seconds() / 3600 if latest_calendar_fetch else 999.0
+        if latest_calendar_fetch is not None:
+            if not isinstance(latest_calendar_fetch, datetime):
+                return False, f"Economic calendar fetch timestamp is invalid ({latest_calendar_fetch!r}) (fail-closed)"
+            fetch_dt = (
+                latest_calendar_fetch
+                if latest_calendar_fetch.tzinfo is not None
+                else latest_calendar_fetch.replace(tzinfo=UTC)
+            )
+            cal_age_seconds = (now - fetch_dt).total_seconds()
+            if cal_age_seconds < -60.0:
+                return (
+                    False,
+                    f"Economic calendar fetch timestamp is in the future ({-cal_age_seconds:.0f}s skew) — failing closed",
+                )
+            calendar_age_hours = max(0.0, cal_age_seconds / 3600)
+        else:
+            calendar_age_hours = 999.0
 
         stale_warning = ""
         is_crypto_weekend = False

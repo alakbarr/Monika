@@ -343,23 +343,37 @@ class RiskExecutionChecks(RiskEvaluatorBase):
             elif hasattr(client, "get_tick"):
                 tick = await client.get_tick(symbol)
                 if tick and isinstance(tick, dict):
+                    raw_bid = tick.get("bid")
+                    raw_ask = tick.get("ask")
+                    if raw_bid is None or raw_ask is None or isinstance(raw_bid, bool) or isinstance(raw_ask, bool):
+                        return (
+                            False,
+                            f"Invalid/missing tick bid={raw_bid!r}, ask={raw_ask!r} for {symbol} (fail-closed)",
+                        )
                     try:
-                        bid = float(tick.get("bid", 0.0))
-                        ask = float(tick.get("ask", 0.0))
+                        bid = float(raw_bid)
+                        ask = float(raw_ask)
                     except TypeError, ValueError:
-                        bid, ask = 0.0, 0.0
-                    if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0 or ask <= 0:
-                        if effective_paper:
-                            return True, "tick_invalid_paper_skipped"
+                        return False, f"Unparseable tick bid={raw_bid!r}, ask={raw_ask!r} for {symbol} (fail-closed)"
+                    if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0.0 or ask <= 0.0:
                         return False, f"Invalid/non-positive tick bid={bid!r}, ask={ask!r} for {symbol} (fail-closed)"
-                    diff = max(0.0, ask - bid)
+                    if ask < bid:
+                        return False, f"Crossed quote bid={bid!r} > ask={ask!r} for {symbol} (fail-closed)"
+                    diff = ask - bid
                     from monika.domain.risk.instruments.instruments import get_instrument_spec
 
                     spec = get_instrument_spec(symbol)
-                    if spec is None or spec.pip_size <= 0:
+                    if (
+                        spec is None
+                        or isinstance(spec.pip_size, bool)
+                        or not math.isfinite(float(spec.pip_size))
+                        or spec.pip_size <= 0
+                    ):
                         return False, f"Unknown instrument pip_size for spread check on {symbol} (fail-closed)"
                     pip_size = float(spec.pip_size)
                     pts = round(diff / pip_size, 1)
+                    if not math.isfinite(pts) or pts < 0.0:
+                        return False, f"Non-finite/negative computed spread for {symbol} (fail-closed)"
                     spread_info = {
                         "symbol": symbol,
                         "spread_points": pts,
@@ -379,13 +393,44 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                     return True, "spread_data_unavailable_paper_skipped"
                 return False, f"Spread data unavailable from broker for {symbol} (fail-closed)"
 
+            bid_opt: float | None = None
+            ask_opt: float | None = None
+            if "bid" in spread_info and spread_info["bid"] is not None:
+                raw_b = spread_info["bid"]
+                if isinstance(raw_b, bool):
+                    return False, f"Invalid bool bid in spread data for {symbol} (fail-closed)"
+                try:
+                    bid_opt = float(raw_b)
+                except TypeError, ValueError:
+                    return False, f"Unparseable bid in spread data for {symbol} (fail-closed)"
+                if not math.isfinite(bid_opt) or bid_opt <= 0.0:
+                    return False, f"Invalid/non-positive bid={bid_opt!r} in spread data for {symbol} (fail-closed)"
+            if "ask" in spread_info and spread_info["ask"] is not None:
+                raw_a = spread_info["ask"]
+                if isinstance(raw_a, bool):
+                    return False, f"Invalid bool ask in spread data for {symbol} (fail-closed)"
+                try:
+                    ask_opt = float(raw_a)
+                except TypeError, ValueError:
+                    return False, f"Unparseable ask in spread data for {symbol} (fail-closed)"
+                if not math.isfinite(ask_opt) or ask_opt <= 0.0:
+                    return False, f"Invalid/non-positive ask={ask_opt!r} in spread data for {symbol} (fail-closed)"
+            if bid_opt is not None and ask_opt is not None and ask_opt < bid_opt:
+                return (
+                    False,
+                    f"Crossed quote bid={bid_opt!r} > ask={ask_opt!r} in spread data for {symbol} (fail-closed)",
+                )
+
             raw_pts = spread_info.get("spread_points")
-            if raw_pts is None or not math.isfinite(float(raw_pts)) or float(raw_pts) < 0:
-                if effective_paper:
-                    return True, "spread_points_invalid_paper_skipped"
+            if raw_pts is None or isinstance(raw_pts, bool):
+                return False, f"Invalid or missing spread points for {symbol} (fail-closed)"
+            try:
+                spread_pts = float(raw_pts)
+            except TypeError, ValueError:
+                return False, f"Unparseable spread points {raw_pts!r} for {symbol} (fail-closed)"
+            if not math.isfinite(spread_pts) or spread_pts < 0.0:
                 return False, f"Invalid or non-finite spread points for {symbol} (fail-closed)"
 
-            spread_pts = float(raw_pts)
             from monika.domain.market.instrument_identity import canonical_symbol
 
             sym_canon = canonical_symbol(symbol)
@@ -393,7 +438,12 @@ class RiskExecutionChecks(RiskEvaluatorBase):
             default_spread = DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(
                 sym_canon, DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(symbol, max_spread_cfg.get("default", 100.0))
             )
-            max_spread = float(max_spread_cfg.get(symbol, max_spread_cfg.get(sym_canon, default_spread)))
+            raw_max_spread = max_spread_cfg.get(symbol, max_spread_cfg.get(sym_canon, default_spread))
+            if isinstance(raw_max_spread, bool):
+                return False, f"Invalid max_spread configuration for {symbol} (fail-closed)"
+            max_spread = float(raw_max_spread)
+            if not math.isfinite(max_spread) or max_spread < 0.0:
+                return False, f"Invalid/non-finite max_spread={max_spread!r} for {symbol} (fail-closed)"
 
             if spread_pts > max_spread:
                 return False, f"Current spread {spread_pts} pts exceeds maximum allowed {max_spread} pts"

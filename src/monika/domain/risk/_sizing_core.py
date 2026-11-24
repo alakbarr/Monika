@@ -5,11 +5,41 @@ Core Position Sizing Math, Regime Multipliers, and Instrument Spec Resolution.
 import asyncio
 import dataclasses
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 import inspect
 import logging
 import math
 from typing import Any, Callable
+
+
+def _parse_finite_float(val: object, *, allow_zero: bool = False) -> float | None:
+    """Parse finite numeric input (rejecting bool and non-finite values), or None."""
+    if isinstance(val, bool) or not isinstance(val, (int, float, Decimal, str)):
+        return None
+    try:
+        f_val = float(val)
+    except TypeError, ValueError, OverflowError:
+        return None
+    if not math.isfinite(f_val):
+        return None
+    if allow_zero:
+        return f_val if f_val >= 0.0 else None
+    return f_val if f_val > 0.0 else None
+
+
+def _clean_finite_or_zero(val: object) -> float:
+    """Return finite float value (excluding bool) for rejection diagnostics, else 0.0."""
+    parsed = _parse_finite_float(val, allow_zero=True)
+    if parsed is not None:
+        return parsed
+    if not isinstance(val, bool) and isinstance(val, (int, float, Decimal)):
+        try:
+            f_val = float(val)
+            return f_val if math.isfinite(f_val) else 0.0
+        except TypeError, ValueError, OverflowError:
+            return 0.0
+    return 0.0
+
 
 from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 from monika.domain.market.direction import try_normalize_direction
@@ -359,103 +389,181 @@ def calculate_core_sizing(
     risk_cfg = sizer._risk_cfg()
     rejections: list[str] = []
 
-    if not math.isfinite(risk_pct) or risk_pct <= 0:
-        eq_clean = account_equity if math.isfinite(account_equity) else 0.0
-        rp_clean = risk_pct if math.isfinite(risk_pct) else 0.0
+    eq_clean = _clean_finite_or_zero(account_equity)
+    rp_clean = _clean_finite_or_zero(risk_pct)
+    ep_clean = _clean_finite_or_zero(entry_price)
+    sl_clean = _clean_finite_or_zero(stop_loss)
+    tp_clean = _parse_finite_float(take_profit) if take_profit is not None else None
+
+    risk_pct_val = _parse_finite_float(risk_pct)
+    if risk_pct_val is None:
         msg = "risk_pct must be strictly positive (> 0); non-positive risk / negative expectancy allocated"
-        return sizer._invalid(symbol, direction, entry_price, stop_loss, take_profit, eq_clean, rp_clean, [msg])
+        return sizer._invalid(symbol, direction, ep_clean, sl_clean, tp_clean, eq_clean, rp_clean, [msg])
 
-    if not account_equity or not math.isfinite(account_equity) or account_equity <= 0:
-        eq_clean = account_equity if math.isfinite(account_equity) else 0.0
+    equity_val = _parse_finite_float(account_equity)
+    if equity_val is None:
         msg = "account_equity must be positive and finite"
-        return sizer._invalid(symbol, direction, entry_price, stop_loss, take_profit, eq_clean, risk_pct, [msg])
+        return sizer._invalid(symbol, direction, ep_clean, sl_clean, tp_clean, eq_clean, risk_pct_val, [msg])
 
-    if (
-        not math.isfinite(entry_price)
-        or not math.isfinite(stop_loss)
-        or entry_price <= 0
-        or stop_loss <= 0
-        or (take_profit is not None and not math.isfinite(take_profit))
-    ):
-        ep_clean = entry_price if math.isfinite(entry_price) else 0.0
-        sl_clean = stop_loss if math.isfinite(stop_loss) else 0.0
-        tp_clean = take_profit if (take_profit is not None and math.isfinite(take_profit)) else None
+    entry_val = _parse_finite_float(entry_price)
+    sl_val = _parse_finite_float(stop_loss)
+    tp_val: float | None = None
+    if take_profit is not None:
+        tp_val = _parse_finite_float(take_profit)
+        if tp_val is None:
+            msg = "entry_price, stop_loss, or take_profit is zero, negative, or non-finite"
+            return sizer._invalid(symbol, direction, ep_clean, sl_clean, None, equity_val, risk_pct_val, [msg])
+    if entry_val is None or sl_val is None:
         msg = "entry_price, stop_loss, or take_profit is zero, negative, or non-finite"
-        return sizer._invalid(symbol, direction, ep_clean, sl_clean, tp_clean, account_equity, risk_pct, [msg])
+        return sizer._invalid(symbol, direction, ep_clean, sl_clean, tp_val, equity_val, risk_pct_val, [msg])
+
+    live_margin_val = _parse_finite_float(live_used_margin, allow_zero=True)
+    if live_margin_val is None:
+        msg = f"Invalid live_used_margin={live_used_margin!r} (must be finite >= 0, fail-closed)"
+        return sizer._invalid(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])
+
+    mt5_margin_val: float | None = None
+    if mt5_margin_usd is not None:
+        mt5_margin_val = _parse_finite_float(mt5_margin_usd, allow_zero=True)
+        if mt5_margin_val is None:
+            msg = f"Invalid mt5_margin_usd={mt5_margin_usd!r} (must be finite >= 0, fail-closed)"
+            return sizer._invalid(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])
+
+    min_rr_val = _parse_finite_float(getattr(sizer, "min_rr", 1.5), allow_zero=True)
+    if min_rr_val is None:
+        msg = f"Invalid min_rr configuration {getattr(sizer, 'min_rr', None)!r} (fail-closed)"
+        return sizer._invalid(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])
+
+    if spec is None:
+        return sizer._invalid(
+            symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, ["Missing instrument spec"]
+        )
+
+    digits_raw = getattr(spec, "digits", None)
+    pip_size_val = _parse_finite_float(getattr(spec, "pip_size", None))
+    pip_val = _parse_finite_float(getattr(spec, "pip_value_per_lot", None))
+    lot_step_val = _parse_finite_float(getattr(spec, "lot_step", None))
+    min_lot_val = _parse_finite_float(getattr(spec, "min_lot", None))
+    max_lot_val = _parse_finite_float(getattr(spec, "max_lot", None))
+    contract_size_val = _parse_finite_float(getattr(spec, "contract_size", None), allow_zero=True)
+    stops_level_val = _parse_finite_float(getattr(spec, "stops_level_pips", None), allow_zero=True)
+    if (
+        isinstance(digits_raw, bool)
+        or not isinstance(digits_raw, int)
+        or digits_raw < 0
+        or digits_raw > 12
+        or pip_size_val is None
+        or pip_val is None
+        or lot_step_val is None
+        or min_lot_val is None
+        or max_lot_val is None
+        or max_lot_val < min_lot_val
+        or contract_size_val is None
+        or stops_level_val is None
+    ):
+        msg = f"Invalid instrument specification for {symbol} (non-finite/non-positive/bool field, fail-closed)"
+        return sizer._invalid(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])
 
     norm_dir = try_normalize_direction(direction)
     if norm_dir is None:
         msg = f"Invalid trade direction {direction!r} (fail-closed)"
-        return sizer._invalid(
-            symbol, str(direction or ""), entry_price, stop_loss, take_profit, account_equity, risk_pct, [msg]
-        )
+        return sizer._invalid(symbol, str(direction or ""), entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])
     direction = norm_dir
 
-    if direction == "buy" and stop_loss >= entry_price:
+    if direction == "buy" and sl_val >= entry_val:
         rejections.append("For BUY: stop_loss must be below entry_price")
-    elif direction == "sell" and stop_loss <= entry_price:
+    elif direction == "sell" and sl_val <= entry_val:
         rejections.append("For SELL: stop_loss must be above entry_price")
 
-    if take_profit is not None and take_profit > 0:
-        if direction == "buy" and take_profit <= entry_price:
+    if tp_val is not None:
+        if direction == "buy" and tp_val <= entry_val:
             rejections.append("For BUY: take_profit must be above entry_price")
-        elif direction == "sell" and take_profit >= entry_price:
+        elif direction == "sell" and tp_val >= entry_val:
             rejections.append("For SELL: take_profit must be below entry_price")
-    elif take_profit is not None and take_profit < 0:
-        rejections.append("take_profit cannot be negative")
 
     vol_parity_cfg = risk_cfg.get("volatility_parity", {}) if isinstance(risk_cfg, dict) else {}
     raw_atr = kwargs.get("avg_atr") if "avg_atr" in kwargs else kwargs.get("atr")
     avg_atr: float | None = None
     if raw_atr is not None:
-        try:
-            atr_f = float(raw_atr)
-        except TypeError, ValueError:
-            atr_f = float("nan")
-        if not math.isfinite(atr_f) or atr_f <= 0:
+        atr_f = _parse_finite_float(raw_atr)
+        if atr_f is None:
             rejections.append(f"Invalid ATR value {raw_atr!r} (must be finite > 0)")
         else:
             avg_atr = atr_f
 
-    d_entry, d_sl = Decimal(str(entry_price)), Decimal(str(stop_loss))
-    d_pip_size, d_digits = Decimal(str(spec.pip_size)), Decimal(10) ** -spec.digits
-    d_sl_distance_price = abs(d_entry - d_sl).quantize(d_digits, rounding=ROUND_HALF_UP)
-    sl_distance_price = float(d_sl_distance_price)
-    if sl_distance_price < spec.pip_size:
-        rejections.append(f"SL distance ({sl_distance_price}) is smaller than 1 pip ({spec.pip_size})")
+    try:
+        d_entry, d_sl = Decimal(str(entry_val)), Decimal(str(sl_val))
+        d_pip_size, d_digits = Decimal(str(pip_size_val)), Decimal(10) ** -digits_raw
+        d_sl_distance_price = abs(d_entry - d_sl).quantize(d_digits, rounding=ROUND_HALF_UP)
+        sl_distance_price = float(d_sl_distance_price)
+        d_sl_distance_pips = d_sl_distance_price / d_pip_size
+        sl_distance_pips = float(d_sl_distance_pips)
+        d_risk_amount_usd = Decimal(str(equity_val)) * (Decimal(str(risk_pct_val)) / Decimal("100.0"))
+        risk_amount_usd = float(d_risk_amount_usd)
+        d_pip_val = Decimal(str(pip_val))
+        d_denom = d_sl_distance_pips * d_pip_val
+        d_raw_lots = (d_risk_amount_usd / d_denom) if d_denom > 0 else Decimal("0")
+        raw_lots = float(d_raw_lots)
+    except (InvalidOperation, ValueError, ZeroDivisionError, OverflowError) as exc:
+        msg = f"Decimal sizing arithmetic failed for {symbol} ({exc}; fail-closed)"
+        return sizer._invalid(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])
 
-    d_sl_distance_pips = d_sl_distance_price / d_pip_size if d_pip_size > 0 else Decimal("0")
-    sl_distance_pips = float(d_sl_distance_pips)
-    if spec.stops_level_pips > 0 and sl_distance_pips < spec.stops_level_pips:
+    if not all(math.isfinite(v) for v in (sl_distance_price, sl_distance_pips, risk_amount_usd, raw_lots)):
+        msg = f"Non-finite intermediate sizing value for {symbol} (fail-closed)"
+        return sizer._invalid(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])
+
+    if sl_distance_price < pip_size_val:
+        rejections.append(f"SL distance ({sl_distance_price}) is smaller than 1 pip ({pip_size_val})")
+
+    if stops_level_val > 0 and sl_distance_pips < stops_level_val:
         rejections.append(
-            f"SL distance ({sl_distance_pips} pips) is smaller than broker minimum stops level ({spec.stops_level_pips} pips)"
+            f"SL distance ({sl_distance_pips} pips) is smaller than broker minimum stops level ({stops_level_val} pips)"
         )
 
-    d_risk_amount_usd = Decimal(str(account_equity)) * (Decimal(str(risk_pct)) / Decimal("100.0"))
-    risk_amount_usd = float(d_risk_amount_usd)
-
-    d_denom = d_sl_distance_pips * Decimal(str(spec.pip_value_per_lot))
-    if spec.pip_value_per_lot <= 0 or sl_distance_pips <= 0 or d_denom <= 0:
+    if sl_distance_pips <= 0 or d_denom <= 0:
         rejections.append("Cannot calculate lot size: pip_value or SL distance is zero")
         raw_lots = 0.0
+        d_raw_lots = Decimal("0")
+
+    recommended_lots = sizer._round_lots(raw_lots, lot_step_val)
+    raw_max_risk_cap = sizer._resolve_max_risk_cap(risk_cfg)
+    if (
+        isinstance(raw_max_risk_cap, bool)
+        or not isinstance(raw_max_risk_cap, (int, float))
+        or math.isnan(float(raw_max_risk_cap))
+        or float(raw_max_risk_cap) <= 0.0
+    ):
+        rejections.append(f"Invalid max_risk_amount_usd configuration {raw_max_risk_cap!r} (fail-closed)")
+        max_risk_cap = 0.0
     else:
-        raw_lots = float(d_risk_amount_usd / d_denom)
+        max_risk_cap = float(raw_max_risk_cap)
 
-    recommended_lots = sizer._round_lots(raw_lots, spec.lot_step)
-    max_risk_cap = sizer._resolve_max_risk_cap(risk_cfg)
-    cent_risk_divisor = 100.0 if (is_cent and getattr(spec, "_source", "default") != "mt5_live") else 1.0
+    use_cent_divisor = is_cent and getattr(spec, "_source", "default") != "mt5_live"
+    d_cent_divisor = Decimal("100") if use_cent_divisor else Decimal("1")
 
-    if raw_lots > 0.0 and recommended_lots < spec.min_lot:
-        min_lot_risk_usd = (spec.min_lot * sl_distance_pips * spec.pip_value_per_lot) / cent_risk_divisor
-        if min_lot_risk_usd <= risk_amount_usd and min_lot_risk_usd <= max_risk_cap:
-            recommended_lots = spec.min_lot
+    if raw_lots > 0.0 and recommended_lots < min_lot_val:
+        try:
+            d_min_lot = Decimal(str(min_lot_val))
+            d_min_lot_risk_usd = (d_min_lot * d_sl_distance_pips * d_pip_val) / d_cent_divisor
+            min_lot_risk_usd = float(d_min_lot_risk_usd)
+        except InvalidOperation, ValueError, ZeroDivisionError, OverflowError:
+            min_lot_risk_usd = float("inf")
+            d_min_lot_risk_usd = Decimal("Infinity")
+        within_budget = (
+            math.isfinite(min_lot_risk_usd)
+            and d_min_lot_risk_usd <= d_risk_amount_usd
+            and min_lot_risk_usd <= max_risk_cap
+            and (use_cent_divisor or d_raw_lots >= Decimal(str(min_lot_val)))
+        )
+        if within_budget:
+            recommended_lots = min_lot_val
             logger.debug(
-                f"Lot size bumped from {raw_lots:.4f} to broker minimum {spec.min_lot} "
+                f"Lot size bumped from {raw_lots:.4f} to broker minimum {min_lot_val} "
                 f"(risk ${min_lot_risk_usd:.2f} <= budget ${risk_amount_usd:.2f})"
             )
         else:
             rejections.append(
-                f"Calculated lot size ({raw_lots:.4f}) is below broker minimum ({spec.min_lot}), "
+                f"Calculated lot size ({raw_lots:.4f}) is below broker minimum ({min_lot_val}), "
                 f"and broker minimum lot risk (${min_lot_risk_usd:.2f}) exceeds risk budget (${risk_amount_usd:.2f})"
             )
             recommended_lots = 0.0
@@ -463,77 +571,103 @@ def calculate_core_sizing(
         recommended_lots = 0.0
         rejections.append("Calculated lot size is zero or non-positive")
 
-    if streak_applied and raw_lots < spec.min_lot:
+    if streak_applied and raw_lots < min_lot_val:
         rejections.append(
-            f"Loss streak scaling reduced lot size ({raw_lots:.4f}) below broker minimum lot ({spec.min_lot}); "
+            f"Loss streak scaling reduced lot size ({raw_lots:.4f}) below broker minimum lot ({min_lot_val}); "
             "trade rejected to preserve capital"
         )
         recommended_lots = 0.0
-    elif len(rejections) == 0 and recommended_lots > 0.0:
-        recommended_lots = max(spec.min_lot, recommended_lots)
+    elif len(rejections) == 0 and math.isfinite(recommended_lots) and recommended_lots >= min_lot_val:
+        pass
     else:
+        if len(rejections) == 0:
+            rejections.append(f"Calculated lot size ({recommended_lots}) is below broker minimum ({min_lot_val})")
         recommended_lots = 0.0
 
     if (
         not kwargs.get("deterministic_quant", False)
         and isinstance(vol_parity_cfg, dict)
         and vol_parity_cfg.get("enabled", False)
-        and entry_price > 0
+        and entry_val > 0
         and (sl_distance_price > 0 or avg_atr is not None)
     ):
-        if spec.pip_size > 0 and spec.pip_value_per_lot > 0:
-            value_per_unit = spec.pip_value_per_lot / spec.pip_size
-            effective_dist = sl_distance_price if sl_distance_price > 0 else (avg_atr or 0.0)
-            if effective_dist > 0:
-                desired_lot = float(d_risk_amount_usd) / (effective_dist * value_per_unit)
-                if desired_lot < spec.min_lot:
-                    rejections.append(
-                        f"Volatility-parity lot ({desired_lot:.4f}) < broker min_lot ({spec.min_lot}); skipped to prevent oversizing"
-                    )
-                    recommended_lots = 0.0
-                else:
-                    recommended_lots = sizer._round_lots(desired_lot, spec.lot_step)
+        value_per_unit = pip_val / pip_size_val
+        effective_dist = sl_distance_price if sl_distance_price > 0 else (avg_atr or 0.0)
+        denom_vp = effective_dist * value_per_unit
+        if not math.isfinite(denom_vp) or denom_vp <= 0.0:
+            rejections.append("Volatility-parity denominator is non-finite or non-positive (fail-closed)")
+            recommended_lots = 0.0
+        else:
+            desired_lot = float(d_risk_amount_usd) / denom_vp
+            if not math.isfinite(desired_lot) or desired_lot <= 0.0:
+                rejections.append("Volatility-parity lot is non-finite or non-positive (fail-closed)")
+                recommended_lots = 0.0
+            elif desired_lot < min_lot_val:
+                rejections.append(
+                    f"Volatility-parity lot ({desired_lot:.4f}) < broker min_lot ({min_lot_val}); skipped to prevent oversizing"
+                )
+                recommended_lots = 0.0
+            else:
+                recommended_lots = sizer._round_lots(desired_lot, lot_step_val)
 
     max_lot_cfg = risk_cfg.get("max_lot_per_symbol")
     if max_lot_cfg is None:
         max_lot_cfg = risk_cfg.get("max_lot_size")
     if max_lot_cfg is not None:
-        recommended_lots = min(float(max_lot_cfg), recommended_lots)
-    if spec.max_lot > 0:
-        recommended_lots = min(spec.max_lot, recommended_lots)
-    recommended_lots = sizer._round_lots(recommended_lots, spec.lot_step)
+        max_lot_cfg_val = _parse_finite_float(max_lot_cfg)
+        if max_lot_cfg_val is None:
+            rejections.append(f"Invalid max_lot configuration {max_lot_cfg!r} (fail-closed)")
+            recommended_lots = 0.0
+        else:
+            recommended_lots = min(max_lot_cfg_val, recommended_lots)
+    recommended_lots = min(max_lot_val, recommended_lots)
+    recommended_lots = sizer._round_lots(recommended_lots, lot_step_val)
 
-    if recommended_lots > 0.0 and recommended_lots < spec.min_lot:
-        rejections.append(f"Capped lot size ({recommended_lots}) is below broker minimum ({spec.min_lot})")
+    if not math.isfinite(recommended_lots) or recommended_lots < min_lot_val:
+        if len(rejections) == 0:
+            rejections.append(f"Capped lot size ({recommended_lots}) is below broker minimum ({min_lot_val})")
         recommended_lots = 0.0
 
-    actual_risk_usd = (recommended_lots * sl_distance_pips * spec.pip_value_per_lot) / cent_risk_divisor
-    if actual_risk_usd > max_risk_cap:
+    try:
+        d_actual_risk = (Decimal(str(recommended_lots)) * d_sl_distance_pips * d_pip_val) / d_cent_divisor
+        actual_risk_usd = float(d_actual_risk)
+    except InvalidOperation, ValueError, ZeroDivisionError, OverflowError:
+        actual_risk_usd = float("inf")
+    if not math.isfinite(actual_risk_usd) or actual_risk_usd > max_risk_cap:
         rejections.append(f"Actual risk (${actual_risk_usd:.2f}) exceeds configured risk limit of ${max_risk_cap:.2f}")
 
-    if spec.contract_size > 0 and entry_price > 0 and recommended_lots > 0:
+    if contract_size_val > 0 and entry_val > 0 and recommended_lots > 0:
         is_eq = is_equity_cfd_symbol(symbol)
         clean_alpha = strip_broker_affixes(symbol)
         is_forex = (not is_eq) and len(clean_alpha) == 6 and clean_alpha.isalpha()
         if is_forex and clean_alpha.startswith("USD"):
-            notional_per_lot = spec.contract_size
+            notional_per_lot = contract_size_val
         elif is_forex and not clean_alpha.endswith("USD"):
             base_curr = clean_alpha[:3]
             base_to_usd = G10_USD_RATES.get(base_curr, 1.0)
             if base_curr in ("CAD", "CHF", "JPY"):
                 base_to_usd = 1.0 / base_to_usd if base_to_usd > 0 else 1.0
-            notional_per_lot = spec.contract_size * base_to_usd
+            notional_per_lot = contract_size_val * base_to_usd
         else:
-            notional_per_lot = spec.contract_size * entry_price
+            notional_per_lot = contract_size_val * entry_val
         notional = recommended_lots * notional_per_lot
+        max_notional = equity_val * 20
 
-        max_notional = account_equity * 20
-        if notional > max_notional:
-            capped_lots = sizer._round_lots(
-                max_notional / notional_per_lot if notional_per_lot > 0 else 0.0, spec.lot_step
-            )
-            if capped_lots < spec.min_lot:
-                rejections.append(f"Notional cap reduced lot size below minimum ({spec.min_lot})")
+        if (
+            not math.isfinite(notional_per_lot)
+            or notional_per_lot <= 0.0
+            or not math.isfinite(notional)
+            or notional <= 0.0
+            or not math.isfinite(max_notional)
+            or max_notional <= 0.0
+        ):
+            rejections.append("Notional exposure calculation is non-finite or non-positive (fail-closed)")
+            recommended_lots = 0.0
+        elif notional > max_notional:
+            capped_lots = sizer._round_lots(max_notional / notional_per_lot, lot_step_val)
+            if not math.isfinite(capped_lots) or capped_lots < min_lot_val:
+                rejections.append(f"Notional cap reduced lot size below minimum ({min_lot_val})")
+                recommended_lots = 0.0
             elif capped_lots < recommended_lots:
                 logger.info(
                     f"[{symbol}] Lot size capped from {recommended_lots} to {capped_lots} "
@@ -541,43 +675,67 @@ def calculate_core_sizing(
                 )
                 recommended_lots = capped_lots
                 notional = recommended_lots * notional_per_lot
+            else:
+                rejections.append("Notional exposure exceeds maximum leverage cap (fail-closed)")
+                recommended_lots = 0.0
 
-        min_margin_level_pct = float(risk_cfg.get("min_margin_level_pct", 200.0))
-        cur_used_margin = float(live_used_margin or 0.0)
-        est_pos_margin = (
-            mt5_margin_usd
-            if mt5_margin_usd is not None
-            else (notional * (0.20 if is_eq else 0.01) if notional > 0 else None)
-        )
-
-        if est_pos_margin and est_pos_margin > 0 and min_margin_level_pct > 0:
-            max_total_margin = account_equity / (min_margin_level_pct / 100.0)
-            remaining_margin_budget = max_total_margin - cur_used_margin
-            if est_pos_margin > remaining_margin_budget:
-                if remaining_margin_budget <= 0 or recommended_lots <= 0:
-                    rejections.append(
-                        f"Insufficient free margin headroom to maintain >= {min_margin_level_pct:.0f}% margin level"
-                    )
-                else:
-                    scaled_lots = sizer._round_lots(
-                        recommended_lots * (remaining_margin_budget / est_pos_margin), spec.lot_step
-                    )
-                    if scaled_lots < spec.min_lot:
+        raw_min_margin_pct = risk_cfg.get("min_margin_level_pct", 200.0) if isinstance(risk_cfg, dict) else 200.0
+        if raw_min_margin_pct is None:
+            min_margin_level_pct: float | None = 200.0
+        else:
+            min_margin_level_pct = _parse_finite_float(raw_min_margin_pct, allow_zero=True)
+        if min_margin_level_pct is None:
+            rejections.append(f"Invalid min_margin_level_pct configuration {raw_min_margin_pct!r} (fail-closed)")
+            recommended_lots = 0.0
+        else:
+            est_pos_margin = (
+                mt5_margin_val
+                if mt5_margin_val is not None
+                else (notional * (0.20 if is_eq else 0.01) if (math.isfinite(notional) and notional > 0) else None)
+            )
+            if est_pos_margin is not None and not math.isfinite(est_pos_margin):
+                rejections.append("Estimated position margin is non-finite (fail-closed)")
+                recommended_lots = 0.0
+            elif est_pos_margin and est_pos_margin > 0 and min_margin_level_pct > 0:
+                max_total_margin = equity_val / (min_margin_level_pct / 100.0)
+                remaining_margin_budget = max_total_margin - live_margin_val
+                if not math.isfinite(max_total_margin) or not math.isfinite(remaining_margin_budget):
+                    rejections.append("Margin headroom calculation is non-finite (fail-closed)")
+                    recommended_lots = 0.0
+                elif est_pos_margin > remaining_margin_budget:
+                    if remaining_margin_budget <= 0 or recommended_lots <= 0:
                         rejections.append(
-                            f"Margin buffer guard (>={min_margin_level_pct:.0f}%) reduced lot below min_lot ({spec.min_lot})"
+                            f"Insufficient free margin headroom to maintain >= {min_margin_level_pct:.0f}% margin level"
                         )
                     else:
-                        logger.info(
-                            f"[{symbol}] Margin buffer scaled lots {recommended_lots} -> {scaled_lots} "
-                            f"(projected margin={cur_used_margin + est_pos_margin:.2f}, budget={max_total_margin:.2f})"
+                        scaled_lots = sizer._round_lots(
+                            recommended_lots * (remaining_margin_budget / est_pos_margin), lot_step_val
                         )
-                        recommended_lots = scaled_lots
+                        if not math.isfinite(scaled_lots) or scaled_lots < min_lot_val:
+                            rejections.append(
+                                f"Margin buffer guard (>={min_margin_level_pct:.0f}%) reduced lot below min_lot ({min_lot_val})"
+                            )
+                        else:
+                            logger.info(
+                                f"[{symbol}] Margin buffer scaled lots {recommended_lots} -> {scaled_lots} "
+                                f"(projected margin={live_margin_val + est_pos_margin:.2f}, budget={max_total_margin:.2f})"
+                            )
+                            recommended_lots = scaled_lots
 
     rr_ratio: float | None = None
-    if take_profit is not None:
-        rr_ratio = abs(take_profit - entry_price) / sl_distance_price if sl_distance_price > 0 else None
-        if rr_ratio is not None and (rr_ratio + 1e-4) < sizer.min_rr:
-            rejections.append(f"R:R ratio {rr_ratio:.2f} is below minimum {sizer.min_rr:.1f}. Move TP or tighten SL.")
+    if tp_val is not None:
+        if sl_distance_price <= 0 or not math.isfinite(sl_distance_price):
+            rejections.append("Cannot evaluate R:R ratio: non-positive or non-finite SL distance (fail-closed)")
+        else:
+            rr_ratio = abs(tp_val - entry_val) / sl_distance_price
+            if not math.isfinite(rr_ratio) or rr_ratio <= 0.0:
+                rr_ratio = None
+                rejections.append("Computed R:R ratio is non-finite or non-positive (fail-closed)")
+            elif (rr_ratio + 1e-4) < min_rr_val:
+                rejections.append(f"R:R ratio {rr_ratio:.2f} is below minimum {min_rr_val:.1f}. Move TP or tighten SL.")
+
+    if len(rejections) == 0 and (not math.isfinite(recommended_lots) or recommended_lots < min_lot_val):
+        rejections.append("Final lot size is non-finite or below broker minimum (fail-closed)")
 
     is_valid = len(rejections) == 0
     if not is_valid:
@@ -585,8 +743,8 @@ def calculate_core_sizing(
 
     meta = {"streak_scaled": streak_applied, "streak_scale_mult": streak_scale_mult} if streak_applied else {}
     src_tag = getattr(spec, "_source", "default")
-    p1 = (symbol, direction, entry_price, stop_loss, take_profit, account_equity, risk_pct, risk_amount_usd)
-    p2 = (sl_distance_price, sl_distance_pips, spec.pip_value_per_lot, raw_lots, recommended_lots, rr_ratio)
+    p1 = (symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, risk_amount_usd)
+    p2 = (sl_distance_price, sl_distance_pips, pip_val, raw_lots, recommended_lots, rr_ratio)
     result = result_cls(*p1, *p2, is_valid, rejections, instrument_spec_source=src_tag, metadata=meta)
     if emit_log:
         log_level = logging.DEBUG if is_backtest_run else (logging.INFO if is_valid else logging.WARNING)
