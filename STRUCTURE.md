@@ -2676,6 +2676,7 @@ Monika/
 │   │       ├── cli/
 │   │       │   └── test_strategy_interfaces.py
 │   │       ├── dashboard/
+│   │       │   ├── conftest.py
 │   │       │   ├── test_alpha_observability_partitioning.py
 │   │       │   ├── test_chart_workspace_and_stage2_integration.py
 │   │       │   ├── test_cost_tracking_dashboard.py
@@ -2714,7 +2715,9 @@ Monika/
 │   │   │   │   │   ├── test_chat_grounding_and_causal_inquiry.py
 │   │   │   │   │   ├── test_chat_memory_budget.py
 │   │   │   │   │   ├── test_file_write_approval.py
-│   │   │   │   │   └── test_mcp_write_approval.py
+│   │   │   │   │   ├── test_mcp_write_approval.py
+│   │   │   │   │   ├── test_wave3c2b_chat_coordinator_tiers.py
+│   │   │   │   │   └── test_wave3c2b_chat_core_and_actions.py
 │   │   │   │   ├── chat_compaction/
 │   │   │   │   │   └── test_chat_compaction_and_control.py
 │   │   │   │   ├── chat_tool_router/
@@ -2723,7 +2726,8 @@ Monika/
 │   │   │   │   │   ├── test_chat_tool_router_legacy_root.py
 │   │   │   │   │   ├── test_chat_tool_router_semantic.py
 │   │   │   │   │   ├── test_chat_tool_router_stress.py
-│   │   │   │   │   └── test_progressive_tools.py
+│   │   │   │   │   ├── test_progressive_tools.py
+│   │   │   │   │   └── test_wave3c2b_router_full.py
 │   │   │   │   ├── error_classifier/
 │   │   │   │   │   └── test_core_and_error_taxonomy.py
 │   │   │   │   ├── harness/
@@ -2777,6 +2781,7 @@ Monika/
 │   │   │   │   │   ├── test_margin_monitor.py
 │   │   │   │   │   ├── test_memory_supervisor.py
 │   │   │   │   │   ├── test_memory_supervisor_legacy_root.py
+│   │   │   │   │   ├── test_monitors_full_coverage.py
 │   │   │   │   │   ├── test_process_guardian.py
 │   │   │   │   │   ├── test_reactor_monitors_perf.py
 │   │   │   │   │   ├── test_startup_watchdog.py
@@ -2792,14 +2797,18 @@ Monika/
 │   │   │   │   ├── task_registry/
 │   │   │   │   │   └── test_task_registry.py
 │   │   │   │   ├── team/
-│   │   │   │   │   └── test_team_messaging.py
+│   │   │   │   │   ├── test_team_messaging.py
+│   │   │   │   │   └── test_team_messaging_full.py
 │   │   │   │   ├── turn_lease_manager/
 │   │   │   │   │   ├── test_news_watcher_turn_lease.py
 │   │   │   │   │   └── test_turn_lease_manager.py
 │   │   │   │   ├── turn_phase_machine/
 │   │   │   │   │   └── test_runtime_lifecycle.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
-│   │   │   │   └── test_replay_envelope_and_recovery.py
+│   │   │   │   ├── test_replay_envelope_and_recovery.py
+│   │   │   │   ├── test_wave3c2b_root_orchestration.py
+│   │   │   │   ├── test_wave3c2b_root_small_medium.py
+│   │   │   │   └── test_wave3c2b_startup_checks.py
 │   │   │   ├── analysis/
 │   │   │   │   ├── arbitration/
 │   │   │   │   │   ├── test_arbitration_full_coverage.py
@@ -3757,6 +3766,10 @@ Monika/
 │   │   │   │   ├── test_tui_ergonomics.py
 │   │   │   │   └── test_universal_cron.py
 │   │   │   ├── dashboard/
+│   │   │   │   ├── test_dashboard_config_and_observability_coverage.py
+│   │   │   │   ├── test_dashboard_core_and_admin_coverage.py
+│   │   │   │   ├── test_dashboard_trading_routes_coverage.py
+│   │   │   │   ├── test_dashboard_ws_routes_coverage.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
 │   │   │   │   └── test_interfaces_gateway_remediation.py
@@ -4013,4 +4026,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 439 | **Total Tracked Files**: 3543
+**Total Tracked Directories**: 439 | **Total Tracked Files**: 3556

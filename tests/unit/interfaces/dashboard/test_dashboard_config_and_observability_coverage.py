@@ -105,6 +105,7 @@ async def test_config_routes_and_reload_helpers(tmp_path: Path, monkeypatch: pyt
             monkeypatch.context() as mp,
             patch("monika.core.config.settings.load_settings", return_value={"paper_trading": {"enabled": True}}),
         ):
+            mp.chdir(tmp_path)
             mp.setenv("SETTINGS_PATH", str(missing_cfg))
             r_absent = await client.get("/api/v1/config/settings")
             assert r_absent.status_code == 200 and r_absent.json()["raw_yaml"] == ""
