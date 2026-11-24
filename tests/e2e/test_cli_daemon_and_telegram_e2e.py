@@ -49,8 +49,8 @@ async def _init_isolated_e2e_db(
     db_file = tmp_path / "phase6b_e2e.db"
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
     monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("MONIKA_HOME", str(tmp_path))
     monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("MONIKA_ESTOP_PATH", str(tmp_path / "ESTOP"))
     monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr(core_paths, "get_data_dir", lambda: tmp_path)
     monkeypatch.setattr(core_paths, "LOGS_DIR", tmp_path / "logs")
