@@ -237,12 +237,9 @@ def _safe_json(raw: Optional[str], default: Any = None) -> Any:
         return default if default is not None else raw
 
 
-try:
-    from monika.application.analysis.event_broadcaster import register_event_listener
+from monika.application.analysis.event_broadcaster import register_event_listener
 
-    register_event_listener(broadcast_live_event)
-except Exception:
-    logging.getLogger("monika.suppressed").debug("suppressed")
+register_event_listener(broadcast_live_event)
 
 
 class TriggerCycleRequest(BaseModel):

@@ -76,9 +76,7 @@ async def verify_api_key_request(request: Request, call_next: Callable[[Request]
                         ip_matched = True
                         break
                 except Exception:
-                    if client_host == allowed:
-                        ip_matched = True
-                        break
+                    continue
         except Exception:
             ip_matched = client_host in allowed_ips
 

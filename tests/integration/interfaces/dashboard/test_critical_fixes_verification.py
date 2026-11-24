@@ -1,60 +1,47 @@
 # ==============================================================================
-# File: tests/test_fase0_critical_fixes.py
-# Description: Unit tests for Fase 0 Critical Bug Fixes & Integrations
+# File: tests/integration/interfaces/dashboard/test_critical_fixes_verification.py
+# Description: Integration tests for Fase 0 Critical Bug Fixes & Integrations
 # ==============================================================================
 
-import datetime
-import os
-import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
-from fastapi.testclient import TestClient
+from __future__ import annotations
 
-from tests.conftest import create_mock_async_session
-from monika.interfaces.dashboard.api import app, set_dashboard_dependencies
-from monika.interfaces.dashboard.rbac import Role
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from monika.domain.risk.approval_hub import ApprovalHub
+from monika.infrastructure.database.models import RiskState
+from monika.interfaces.dashboard.api import set_dashboard_dependencies
 from monika.interfaces.telegram.bot import TelegramBot
 
 
-@pytest.fixture
-def client():
-    with TestClient(app) as c:
-        yield c
-
-
-def test_backtest_rbac_protection(client):
+async def test_backtest_rbac_protection(dashboard_async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
     """Verify that backtest routes enforce RBAC Role permissions."""
-    env = {
-        "DASHBOARD_API_KEYS": "admin:adm_key,operator:ops_key,viewer:view_key",
-        "DASHBOARD_API_KEY": "",
-    }
-    with patch.dict(os.environ, env):
-        # 1. Viewer trying operator action (trigger backtest) -> 403
-        res = client.post(
+    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_key,operator:ops_key,viewer:view_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "")
+
+    res = await dashboard_async_client.post(
+        "/api/v1/backtest/run",
+        headers={"X-API-Key": "view_key"},
+        json={"days": 7, "mode": "full", "initial_equity": 10000.0, "step_hours": 6},
+    )
+    assert res.status_code == 403
+    assert "operator" in res.json()["detail"].lower()
+
+    with patch("fastapi.BackgroundTasks.add_task"):
+        res_post_ok = await dashboard_async_client.post(
             "/api/v1/backtest/run",
-            headers={"X-API-Key": "view_key"},
+            headers={"X-API-Key": "ops_key"},
             json={"days": 7, "mode": "full", "initial_equity": 10000.0, "step_hours": 6},
         )
-        assert res.status_code == 403
-        assert "operator" in res.json()["detail"].lower()
+        assert res_post_ok.status_code == 200
+        assert res_post_ok.json()["status"] == "queued"
 
-        # 2. Operator role CAN trigger backtest POST
-        with patch("fastapi.BackgroundTasks.add_task"):
-            res_post_ok = client.post(
-                "/api/v1/backtest/run",
-                headers={"X-API-Key": "ops_key"},
-                json={"days": 7, "mode": "full", "initial_equity": 10000.0, "step_hours": 6},
-            )
-            assert res_post_ok.status_code == 200
-            assert res_post_ok.json()["status"] == "queued"
-
-        # 3. Viewer CAN access read endpoints
-        with patch("monika.infrastructure.database.db.get_session") as mock_get_sess:
-            mock_sess = create_mock_async_session()
-            mock_get_sess.return_value.__aenter__.return_value = mock_sess
-
-            res_get = client.get("/api/v1/backtest/runs", headers={"X-API-Key": "view_key"})
-            assert res_get.status_code == 200
+    res_get = await dashboard_async_client.get("/api/v1/backtest/runs", headers={"X-API-Key": "view_key"})
+    assert res_get.status_code == 200
 
 
 @pytest.mark.asyncio
@@ -97,7 +84,6 @@ def test_telegram_dead_commands_registered():
 
     bot._register_handlers()
 
-    # Collect registered command names
     registered_cmds = []
     for call in app_mock.add_handler.call_args_list:
         handler = call[0][0]
@@ -108,43 +94,34 @@ def test_telegram_dead_commands_registered():
         assert cmd in registered_cmds, f"Command '{cmd}' not found in registered Telegram handlers"
 
 
-@patch("monika.infrastructure.database.db.AsyncSessionLocal")
-def test_get_risk_enriched_fields(mock_session_local, client):
-    """Verify that /api/risk returns enriched metrics."""
-    mock_session = create_mock_async_session()
-    mock_session_local.return_value.__aenter__.return_value = mock_session
-
-    mock_res_risk = MagicMock()
-    r = MagicMock()
-    r.date = datetime.datetime.now(datetime.timezone.utc)
-    r.daily_pnl = 150.0
-    r.daily_pnl_pct = 1.5
-    r.current_drawdown = 0.5
-    r.trading_paused = False
-    r.reason = None
-    mock_res_risk.scalar_one_or_none.return_value = r
-
-    mock_res_closed = MagicMock()
-    mock_res_closed.all.return_value = []
-
-    mock_res_open = MagicMock()
-    mock_res_open.scalars.return_value.all.return_value = []
-
-    mock_session.execute = AsyncMock(side_effect=[mock_res_risk, mock_res_closed, mock_res_open])
+async def test_get_risk_enriched_fields(
+    dashboard_async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify that /api/risk returns enriched metrics from real SQLite DB."""
+    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:view_key")
+    db_session.add(
+        RiskState(
+            date=datetime.now(timezone.utc),
+            daily_pnl=150.0,
+            current_drawdown=0.5,
+            starting_equity=10000.0,
+            trading_paused=False,
+            reason=None,
+        )
+    )
+    await db_session.commit()
 
     set_dashboard_dependencies(
         settings={"trading": {"risk": {"risk_percent_per_trade": 1.5, "max_concurrent_positions": 4}}},
     )
 
-    with patch("monika.interfaces.dashboard.rbac.resolve_role", return_value=Role.VIEWER):
-        res = client.get("/api/v1/risk")
-        assert res.status_code == 200
-        data = res.json()
-        assert "margin_usage_pct" in data
-        assert "total_open_risk_pct" in data
-        assert "consecutive_losses" in data
-        assert "max_consecutive_losses" in data
-        assert "max_risk_pct" in data
-        assert data["max_risk_pct"] == 1.5
-        assert data["max_positions"] == 4
-        assert "is_weekend" in data
+    res = await dashboard_async_client.get("/api/v1/risk", headers={"X-API-Key": "view_key"})
+    assert res.status_code == 200
+    data = res.json()
+    assert "margin_usage_pct" in data
+    assert "total_open_risk_pct" in data
+    assert "consecutive_losses" in data
+    assert "max_consecutive_losses" in data
+    assert data["max_risk_pct"] == 1.5
+    assert data["max_positions"] == 4
+    assert "is_weekend" in data

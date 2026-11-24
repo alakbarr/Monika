@@ -128,8 +128,6 @@ def build_graph_state_for_cycle(cycle_id: Optional[str] = None, symbol: Optional
     )
 
     def get_node_tokens(node_id: str, node_span_obj: Any, filter_sym_val: Optional[str] = None) -> Dict[str, Any]:
-        if not node_span_obj:
-            return {"input": 0, "output": 0, "total": 0, "cost_usd": 0.0}
         in_tok = node_span_obj.attributes.get("input_tokens", 0)
         out_tok = node_span_obj.attributes.get("output_tokens", 0)
         cost = node_span_obj.attributes.get("cost_usd", 0.0)
@@ -224,7 +222,8 @@ def build_graph_state_for_cycle(cycle_id: Optional[str] = None, symbol: Optional
                 trades = output_data.get("actionable_trades", [])
                 theses = output_data.get("asset_theses", {})
                 sym_debated = any(
-                    t.get("symbol") == filter_sym or (isinstance(t, (list, tuple)) and t[0] == filter_sym)
+                    (isinstance(t, dict) and t.get("symbol") == filter_sym)
+                    or (isinstance(t, (list, tuple)) and len(t) > 0 and t[0] == filter_sym)
                     for t in trades
                 ) or (filter_sym in theses)
                 if not sym_debated:

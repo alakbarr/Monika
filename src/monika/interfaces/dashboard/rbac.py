@@ -89,7 +89,7 @@ def require_role(minimum: Role):
             if role is None:
                 raise HTTPException(status_code=401, detail="Unauthorized: Role not found or not authenticated")
 
-            if isinstance(role, str):
+            if not isinstance(role, Role):
                 try:
                     role = Role(role)
                 except ValueError:
@@ -112,8 +112,7 @@ def require_role(minimum: Role):
                 inspect.Parameter("request", inspect.Parameter.KEYWORD_ONLY, annotation=Request)
             ]
             setattr(wrapper, "__signature__", sig.replace(parameters=new_params))
-            if hasattr(wrapper, "__wrapped__"):
-                delattr(wrapper, "__wrapped__")
+            delattr(wrapper, "__wrapped__")
 
         return wrapper
 
@@ -127,7 +126,7 @@ def require_role_dep(minimum: Role) -> Callable[[Request], Awaitable[Role]]:
         role = getattr(request.state, "role", None)
         if role is None:
             raise HTTPException(status_code=401, detail="Unauthorized: Role not found or not authenticated")
-        if isinstance(role, str):
+        if not isinstance(role, Role):
             try:
                 role = Role(role)
             except ValueError:
