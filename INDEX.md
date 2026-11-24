@@ -6868,9 +6868,10 @@
     - `is_broker_reconciliation_required(session_id: str) -> bool` - *Check if an active reconciliation lock is present for the given session.*
     - `clear_broker_reconciliation(session_id: str, reconciliation_evidence: str) -> None` - *Clear active reconciliation lock upon verified state reconciliation.*
     - `recover_pending_journals(session_id: Optional[str]) -> Dict[str, Any]` - *Scan journal for uncompleted turns and orphaned tool calls.*
-    - `close() -> None` - *Close database connection.*
+    - `close() -> None` - *Close any cached database connection cleanly.*
 - **Top-Level Functions**:
   - `get_turn_journal(db_path: Optional[str | Path]) -> TurnJournal`: Get or initialize process singleton TurnJournal.
+  - `close_turn_journal() -> None`: Close and clear the process singleton TurnJournal.
 
 #### `turn_liveness.py` - *Turn Liveness Sentinel & Activity Deadlock Watchdog.*
 - **Path**: [`src/monika/application/agent/harness/turn_liveness.py`](src/monika/application/agent/harness/turn_liveness.py)
@@ -14421,7 +14422,7 @@
     - `__init__(name: str)`
     - `is_locked() -> bool`
     - `acquire(blocking: bool, timeout: float) -> bool`
-    - `release(force: bool) -> None`
+    - `release(force: bool, expected_owner: Optional[int]) -> None`
   - `class BaseScraper`
     - `__init__(headless, profile_name, load_mode, ...)`
     - `ensure_browser()` - *Ensures the browser is booted up, acquiring locks if needed.*
