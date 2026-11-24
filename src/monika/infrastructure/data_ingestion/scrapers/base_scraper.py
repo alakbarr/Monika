@@ -128,10 +128,12 @@ class ProfileLock:
                 self._count = 1
                 return True
 
-    def release(self, force: bool = False) -> None:
+    def release(self, force: bool = False, expected_owner: Optional[int] = None) -> None:
         current_thread = threading.get_ident()
         with self._cond:
             if self._owner is None:
+                return
+            if expected_owner is not None and self._owner != expected_owner:
                 return
 
             if self._owner == current_thread and not force:
@@ -155,6 +157,7 @@ class ProfileLock:
 _PROFILE_LOCKS_GUARD = threading.Lock()
 _PROFILE_LOCKS: dict[str, ProfileLock] = {}
 _ACTIVE_BROWSER_PIDS: set[int] = set()
+_CLEAN_PROFILE_DIRS: set[Path] = set()
 
 
 def kill_process_tree(pid: Optional[int]) -> bool:
@@ -221,6 +224,7 @@ class BaseScraper:
         self._close_lock = threading.Lock()
         self._profile_lock: Optional[ProfileLock] = None
         self._acquired_profile_lock: bool = False
+        self._profile_lock_owner_tid: Optional[int] = None
         self.page = None
 
         if not self.lazy:
@@ -240,6 +244,7 @@ class BaseScraper:
             acquired = self._profile_lock.acquire(timeout=PROFILE_LOCK_TIMEOUT_SECONDS)
             if acquired:
                 self._acquired_profile_lock = True
+                self._profile_lock_owner_tid = threading.get_ident()
             else:
                 logger.warning(
                     f"[BaseScraper] Profile lock '{self.profile_name}' could not be acquired "
@@ -248,13 +253,34 @@ class BaseScraper:
                 )
                 self._profile_lock = None
                 self._acquired_profile_lock = False
+                self._profile_lock_owner_tid = None
                 self.profile_name = None
 
         try:
-            self.page = self._initialize_browser(self.headless)
+            page = self._initialize_browser(self.headless)
         except Exception:
             self.close()
             raise
+
+        with self._close_lock:
+            if getattr(self, "is_closed", False):
+                if page is not None:
+                    try:
+                        page.quit(timeout=2, force=True)
+                    except TypeError:
+                        page.quit()
+                    except Exception as quit_err:
+                        logger.debug(f"Error closing mid-init browser page: {quit_err}")
+                pid = getattr(self, "browser_pid", None) or getattr(self, "_browser_pid", None)
+                if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                    with _PROFILE_LOCKS_GUARD:
+                        _ACTIVE_BROWSER_PIDS.discard(pid)
+                    kill_process_tree(pid)
+                    self.browser_pid = None
+                    self._browser_pid = None
+                self._cleanup_temp_dir()
+                return None
+            self.page = page
         return self.page
 
     def __del__(self):
@@ -366,8 +392,18 @@ class BaseScraper:
         """Membersihkan file lock dan proses browser sisa crash agar sesi browser berikutnya tidak gagal start."""
         if not profile_dir.exists():
             return
-        cls._kill_stale_profile_processes(profile_dir)
         lock_names = ["LOCK", "SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"]
+        has_lock_files = any(
+            (target_dir / name).exists()
+            for target_dir in (profile_dir, profile_dir / "Default")
+            if target_dir.exists()
+            for name in lock_names
+        )
+        resolved_dir = profile_dir.resolve()
+        with _PROFILE_LOCKS_GUARD:
+            if resolved_dir in _CLEAN_PROFILE_DIRS and not has_lock_files:
+                return
+        cls._kill_stale_profile_processes(profile_dir)
         for target_dir in [profile_dir, profile_dir / "Default"]:
             if target_dir.exists():
                 for name in lock_names:
@@ -377,6 +413,10 @@ class BaseScraper:
                             p.unlink(missing_ok=True)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
+        with _PROFILE_LOCKS_GUARD:
+            if len(_CLEAN_PROFILE_DIRS) >= 256:
+                _CLEAN_PROFILE_DIRS.clear()
+            _CLEAN_PROFILE_DIRS.add(resolved_dir)
 
     def _initialize_browser(self, headless: bool, port: int = 0):
         if ChromiumOptions is None or ChromiumPage is None:
@@ -405,6 +445,10 @@ class BaseScraper:
             profile_dir = DATA_DIR / "sessions" / "browser_profile" / self.profile_name
             self._cleanup_stale_profile_locks(profile_dir)
             profile_dir.mkdir(parents=True, exist_ok=True)
+            with _PROFILE_LOCKS_GUARD:
+                if len(_CLEAN_PROFILE_DIRS) >= 256:
+                    _CLEAN_PROFILE_DIRS.clear()
+                _CLEAN_PROFILE_DIRS.add(profile_dir.resolve())
             options.set_user_data_path(str(profile_dir))
         else:
             # Profil sementara untuk menghindari cache kotor
@@ -667,6 +711,7 @@ class BaseScraper:
                 with _PROFILE_LOCKS_GUARD:
                     _ACTIVE_BROWSER_PIDS.discard(pid)
 
+            quit_failed = False
             try:
                 if hasattr(self, "page") and self.page:
                     try:
@@ -674,21 +719,32 @@ class BaseScraper:
                     except TypeError:
                         self.page.quit()
             except Exception as e:
+                quit_failed = True
                 logger.debug(f"Error during page.quit(): {e}")
             finally:
                 if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-                    kill_process_tree(pid)
+                    if not kill_process_tree(pid):
+                        quit_failed = True
                     self.browser_pid = None
                     self._browser_pid = None
+                if quit_failed and getattr(self, "profile_name", None):
+                    from monika.core.paths import DATA_DIR
+
+                    with _PROFILE_LOCKS_GUARD:
+                        _CLEAN_PROFILE_DIRS.discard(
+                            (DATA_DIR / "sessions" / "browser_profile" / str(self.profile_name)).resolve()
+                        )
                 self._cleanup_temp_dir()
                 profile_lock = getattr(self, "_profile_lock", None)
+                owner_tid = getattr(self, "_profile_lock_owner_tid", None)
                 if getattr(self, "_acquired_profile_lock", False) and profile_lock is not None:
                     try:
-                        profile_lock.release()
+                        profile_lock.release(expected_owner=owner_tid)
                     except Exception as rel_err:
                         logger.debug(f"Profile lock release note: {rel_err}")
                     self._acquired_profile_lock = False
                     self._profile_lock = None
+                    self._profile_lock_owner_tid = None
 
     def _cleanup_temp_dir(self):
         temp_dir = getattr(self, "_temp_profile_dir", None)

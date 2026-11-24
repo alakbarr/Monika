@@ -250,3 +250,41 @@ class TestProfileLockConcurrency:
             assert mock_event.actual == "250K"
             # Crucial architectural assertion: Browser scraper was NEVER instantiated!
             mock_inv_scraper.assert_not_called()
+
+    def test_profile_lock_expected_owner_prevents_stealing_next_owner(self):
+        """Verify stale release(expected_owner=...) never releases a lock acquired by a newer owner."""
+        from monika.infrastructure.data_ingestion.scrapers.base_scraper import ProfileLock
+
+        lock = ProfileLock("ownership_guard")
+        assert lock.acquire(timeout=1.0) is True
+        owner_a = threading.get_ident()
+
+        released_by_b: list[bool] = []
+
+        def thread_b():
+            lock.release(expected_owner=owner_a)
+            released_by_b.append(True)
+
+        tb = threading.Thread(target=thread_b)
+        tb.start()
+        tb.join(timeout=2.0)
+        assert released_by_b == [True]
+        assert lock.is_locked is False
+
+        acquired_by_c: list[int] = []
+
+        def thread_c():
+            assert lock.acquire(timeout=1.0) is True
+            acquired_by_c.append(threading.get_ident())
+            time.sleep(0.2)
+            lock.release(expected_owner=threading.get_ident())
+
+        tc = threading.Thread(target=thread_c)
+        tc.start()
+        time.sleep(0.05)
+        # Stale release with owner_a must NOT steal Thread C's lock
+        lock.release(expected_owner=owner_a)
+        assert lock.is_locked is True
+        tc.join(timeout=2.0)
+        assert len(acquired_by_c) == 1
+        assert lock.is_locked is False
