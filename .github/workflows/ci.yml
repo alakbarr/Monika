@@ -250,7 +250,6 @@ jobs:
         shell: pwsh
         env:
           PYTHONPATH: src
-          COVERAGE_PROCESS_START: pyproject.toml
         run: |
           python -m pytest `
             tests/unit/core `

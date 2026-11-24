@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -60,11 +61,15 @@ def test_harness_audit_cli_subcommand_and_module_compat(tmp_path: Path):
         if out_file.exists():
             out_file.unlink()
 
+    clean_env = os.environ.copy()
+    clean_env.pop("COVERAGE_PROCESS_START", None)
+    clean_env.pop("COVERAGE_FILE", None)
     proc = subprocess.run(
         [sys.executable, "-m", "monika.interfaces.cli.harness_audit", "--strict"],
         capture_output=True,
         text=True,
         timeout=30,
+        env=clean_env,
     )
     assert proc.returncode == 0
     assert "Harness audit" in proc.stdout

@@ -17,6 +17,14 @@ from monika.application.scheduler.alpha_discovery_scheduler import (
 from monika.application.backtest.walk_forward_engine import WalkForwardResult, WalkForwardFold
 
 
+@pytest.fixture(autouse=True)
+def _ensure_builtin_strategies_registered():
+    """Guarantee builtin strategies (e.g. btc_donchian_breakout) stay registered across xdist orderings."""
+    from monika.application.analysis.strategies import load_all_strategies
+
+    load_all_strategies()
+
+
 @pytest.fixture
 def mock_settings():
     return {
