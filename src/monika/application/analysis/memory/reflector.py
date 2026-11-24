@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
+from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.core.paths import resolve_config_path
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
@@ -14,7 +15,6 @@ from monika.domain.ports.runtime_ports import (
     generate_gemini_embedding,
     get_client_for_task,
     get_trading_event_store,
-    pad_system_prompt_to_threshold,
 )
 
 logger = logging.getLogger("TradingAgent.TradeReflector")
@@ -33,7 +33,7 @@ TRADE_REFLECTION_BASE_SYSTEM_PROMPT = (
     "     * If loss -> 'good_process_bad_outcome' or 'bad_process_bad_outcome'."
 )
 
-TRADE_REFLECTION_SYSTEM_PROMPT = pad_system_prompt_to_threshold(
+TRADE_REFLECTION_SYSTEM_PROMPT = CacheBreakpointManager.pad_system_prompt_to_threshold(
     TRADE_REFLECTION_BASE_SYSTEM_PROMPT,
     task_role="trade_reflection",
     force=True,
@@ -395,28 +395,29 @@ class TradeReflector:
         """
         mem_port = get_memory_store_port(session)
         reflection = await mem_port.get_reflection_by_id(reflection_id) if mem_port is not None else None
-        if not reflection:
+        if not reflection or mem_port is None:
             logger.warning(f"Deferred reflection evaluation: reflection #{reflection_id} not found.")
             return
 
-        if mem_port is not None:
-            await mem_port.update_reflection(
-                reflection_id,
-                {
-                    "outcome_pnl_usd": pnl_usd,
-                    "exit_reason": exit_reason,
-                    "holding_hours": holding_hours,
-                    "was_profitable": was_profitable,
-                },
-                label="deferred_outcome_metrics",
-            )
+        await mem_port.update_reflection(
+            reflection_id,
+            {
+                "outcome_pnl_usd": pnl_usd,
+                "exit_reason": exit_reason,
+                "holding_hours": holding_hours,
+                "was_profitable": was_profitable,
+            },
+            label="deferred_outcome_metrics",
+        )
 
         # Now trigger the LLM post-mortem reflection
         await self.reflect_on_trade(session, reflection_id)
 
     async def reflect_on_trade(self, session, reflection_id: int):
         mem_port = get_memory_store_port(session)
-        refl_dict = await mem_port.get_reflection_by_id(reflection_id) if mem_port is not None else None
+        if mem_port is None:
+            return
+        refl_dict = await mem_port.get_reflection_by_id(reflection_id)
         if not refl_dict:
             return
         reflection = SimpleNamespace(**refl_dict)
@@ -543,8 +544,8 @@ class TradeReflector:
             reflection.alpha_lesson = data.get("alpha_lesson", "")
             reflection.process_was_sound = data.get("process_was_sound")
             reflection.outcome_process_classification = data.get("outcome_process_classification")
-            reflection.status = "resolved"
             reflection.resolved_at = clock.now()
+            reflection.status = "resolved"
 
             # Generate and store embedding for semantic precedent search
             try:
@@ -560,21 +561,20 @@ class TradeReflector:
         except Exception as e:
             logger.error(f"Reflector record update error: {e}")
 
-        if mem_port is not None:
-            updates = {
-                "reflection_text": getattr(reflection, "reflection_text", None),
-                "lesson_tags": getattr(reflection, "lesson_tags", None),
-                "specific_lesson": getattr(reflection, "specific_lesson", None),
-                "next_trade_adjustment": getattr(reflection, "next_trade_adjustment", None),
-                "alpha_lesson": getattr(reflection, "alpha_lesson", None),
-                "process_was_sound": getattr(reflection, "process_was_sound", None),
-                "outcome_process_classification": getattr(reflection, "outcome_process_classification", None),
-                "status": getattr(reflection, "status", None),
-                "resolved_at": getattr(reflection, "resolved_at", None),
-            }
-            if hasattr(reflection, "embedding"):
-                updates["embedding"] = reflection.embedding
-            await mem_port.update_reflection(reflection_id, updates, label="trade_reflector")
+        updates = {
+            "reflection_text": getattr(reflection, "reflection_text", None),
+            "lesson_tags": getattr(reflection, "lesson_tags", None),
+            "specific_lesson": getattr(reflection, "specific_lesson", None),
+            "next_trade_adjustment": getattr(reflection, "next_trade_adjustment", None),
+            "alpha_lesson": getattr(reflection, "alpha_lesson", None),
+            "process_was_sound": getattr(reflection, "process_was_sound", None),
+            "outcome_process_classification": getattr(reflection, "outcome_process_classification", None),
+            "status": getattr(reflection, "status", None),
+            "resolved_at": getattr(reflection, "resolved_at", None),
+        }
+        if hasattr(reflection, "embedding"):
+            updates["embedding"] = reflection.embedding
+        await mem_port.update_reflection(reflection_id, updates, label="trade_reflector")
         try:
             from monika.application.analysis.memory.session_search import SessionSearchEngine
 
@@ -614,61 +614,59 @@ class TradeReflector:
             else:
                 # Branch B: Loss -> Negative Constraint Generation & Storage
                 try:
-                    lesson_str = getattr(reflection, "specific_lesson", "") or ""
+                    lesson_str = str(getattr(reflection, "specific_lesson", "") or "")
                     pnl_r_val = getattr(reflection, "pnl_r", None)
                     pnl_pct_val = getattr(reflection, "pnl_pct", None)
                     is_breakeven_or_flat = (pnl_r_val is not None and pnl_r_val >= -0.05) or (
                         pnl_pct_val is not None and pnl_pct_val >= 0.0
                     )
+                    tags = json.loads(getattr(reflection, "lesson_tags", "[]") or "[]")
+                    primary_tag = tags[0] if tags else "execution_flaw"
 
-                    if lesson_str and lesson_str != "unspecified execution failure":
-                        tags = json.loads(getattr(reflection, "lesson_tags", "[]") or "[]")
-                        primary_tag = tags[0] if tags else "execution_flaw"
+                    if (
+                        is_breakeven_or_flat
+                        or primary_tag == "well_executed_setup"
+                        or getattr(reflection, "process_was_sound", False) is True
+                        or getattr(reflection, "outcome_process_classification", "") == "good_process_bad_outcome"
+                    ):
+                        logger.info(
+                            f"[TradeReflector] Skipping negative constraint for {reflection.symbol} "
+                            f"(pnl_r={pnl_r_val}, primary_tag={primary_tag}, "
+                            f"process_was_sound={getattr(reflection, 'process_was_sound', None)}, "
+                            f"classification={getattr(reflection, 'outcome_process_classification', None)})"
+                        )
+                    else:
+                        constraint_text = (
+                            f"[NEGATIVE_CONSTRAINT]: For {reflection.symbol} ({reflection.decision}), avoid setup when: "
+                            f"'{lesson_str}' (Primary Tag: {primary_tag})."
+                        )
 
-                        if (
-                            is_breakeven_or_flat
-                            or primary_tag == "well_executed_setup"
-                            or getattr(reflection, "process_was_sound", False) is True
-                            or getattr(reflection, "outcome_process_classification", "") == "good_process_bad_outcome"
-                        ):
-                            logger.info(
-                                f"[TradeReflector] Skipping negative constraint for {reflection.symbol} "
-                                f"(pnl_r={pnl_r_val}, primary_tag={primary_tag}, "
-                                f"process_was_sound={getattr(reflection, 'process_was_sound', None)}, "
-                                f"classification={getattr(reflection, 'outcome_process_classification', None)})"
-                            )
-                        else:
-                            constraint_text = (
-                                f"[NEGATIVE_CONSTRAINT]: For {reflection.symbol} ({reflection.decision}), avoid setup when: "
-                                f"'{lesson_str}' (Primary Tag: {primary_tag})."
-                            )
+                        now_ts = int(clock.now().timestamp())
+                        constraint_payload = {
+                            "symbol": reflection.symbol,
+                            "direction": reflection.decision,
+                            "lesson": lesson_str,
+                            "tags": tags,
+                            "constraint_text": constraint_text,
+                            "reflection_id": reflection_id,
+                            "created_at": now_ts,
+                        }
 
-                            now_ts = int(clock.now().timestamp())
-                            constraint_payload = {
-                                "symbol": reflection.symbol,
-                                "direction": reflection.decision,
-                                "lesson": lesson_str,
-                                "tags": tags,
-                                "constraint_text": constraint_text,
-                                "reflection_id": reflection_id,
-                                "created_at": now_ts,
-                            }
+                        try:
+                            TradingEventStore = get_trading_event_store()
+                            if TradingEventStore is not None:
+                                await TradingEventStore.emit(
+                                    session=session,
+                                    event_type="learning.negative_constraint",
+                                    payload=constraint_payload,
+                                    correlation_id=f"neg_constraint_{reflection.symbol}_{now_ts}",
+                                    actor="trade_reflector",
+                                )
+                        except Exception:
+                            logging.getLogger("monika.suppressed").debug("suppressed")
 
-                            try:
-                                TradingEventStore = get_trading_event_store()
-                                if TradingEventStore is not None:
-                                    await TradingEventStore.emit(
-                                        session=session,
-                                        event_type="learning.negative_constraint",
-                                        payload=constraint_payload,
-                                        correlation_id=f"neg_constraint_{reflection.symbol}_{now_ts}",
-                                        actor="trade_reflector",
-                                    )
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
-
-                            logger.info(
-                                f"[TradeReflector] Generated and stored Negative Constraint for {reflection.symbol}: {constraint_text}"
-                            )
+                        logger.info(
+                            f"[TradeReflector] Generated and stored Negative Constraint for {reflection.symbol}: {constraint_text}"
+                        )
                 except Exception as neg_err:
                     logger.debug(f"Negative constraint generation non-fatal error: {neg_err}")

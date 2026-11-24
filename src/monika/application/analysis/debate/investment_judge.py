@@ -83,8 +83,6 @@ def resolve_regime_weights(original_context: dict, fact_sheet: Optional[Any] = N
 
 def _snap_boundary(text: str, max_chars: int = 1000) -> str:
     """Snaps text to the nearest sentence/paragraph boundary within max_chars to save tokens cleanly."""
-    if not text or len(text) <= max_chars:
-        return text
     truncated = text[:max_chars]
     for punct in ["\n\n", "\n", ". ", "; ", ", "]:
         last_idx = truncated.rfind(punct)
@@ -473,18 +471,6 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
 
         if not parsed or not isinstance(parsed, dict):
             raise ValueError(f"Empty or invalid response from Investment Judge LLM: {parsed}")
-
-        # Enforce fail-closed safety if either debate participant experienced a parse or upstream failure
-        if has_degraded_or_parse_error(bull_claim) or has_degraded_or_parse_error(bear_dissent):
-            logger.warning(
-                f"[{symbol}] Corrupted or failed debate inputs detected. Enforcing fail-closed capital protection."
-            )
-            parsed["final_decision"] = "avoid"
-            parsed["risk_multiplier"] = 0.0
-            parsed["reason"] = "CRITICAL: Debate inputs contained parse errors or corrupted arguments. Trade avoided."
-            parsed["fail_closed_triggered"] = True
-            parsed["regime_weights_used"] = regime_weights
-            return parsed
 
         # Ensure risk multiplier is bounded with Bayesian rebuttal mitigation
         final_dec = str(parsed.get("final_decision", "")).lower()

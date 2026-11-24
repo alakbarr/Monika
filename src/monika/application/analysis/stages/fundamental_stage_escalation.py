@@ -54,6 +54,18 @@ from monika.application.analysis.stages.fundamental_stage_helpers import (
 )
 
 
+def _parse_brief_json(brief: Any) -> Dict[str, Any]:
+    raw = getattr(brief, "structured_json", None) if brief is not None else None
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception as err:
+        logger.debug(f"Brief JSON parse skipped (non-fatal): {err}")
+        return {}
+
+
 async def _fundamental_stage_escalation__maybe_escalate_brief(
     self: "FundamentalStage",
     *,
@@ -135,18 +147,15 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
             escalation_trigger_reason = f"low_confidence_{brief_confidence:.0%}"
 
         # NEW: Currency bias contradictions (more than 4 currencies "neutral")
-        if brief.structured_json:
-            try:
-                b_data = json.loads(brief.structured_json)
-                currency_bias = b_data.get("currency_bias", {})
-                neutral_count = sum(1 for v in currency_bias.values() if str(v).lower() == "neutral")
-                if (
-                    not weekend_btc_only_mode and neutral_count > 4
-                ):  # More than 4 of 6 major currencies neutral = unclear analysis (skip on weekend crypto mode)
-                    should_escalate = True
-                    escalation_trigger_reason = f"too_many_neutral_biases_{neutral_count}"
-            except json.JSONDecodeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        b_data_parsed = _parse_brief_json(brief)
+        if b_data_parsed:
+            currency_bias = b_data_parsed.get("currency_bias", {})
+            neutral_count = sum(1 for v in currency_bias.values() if str(v).lower() == "neutral")
+            if (
+                not weekend_btc_only_mode and neutral_count > 4
+            ):  # More than 4 of 6 major currencies neutral = unclear analysis (skip on weekend crypto mode)
+                should_escalate = True
+                escalation_trigger_reason = f"too_many_neutral_biases_{neutral_count}"
 
         # Aggressively trigger escalation if high-impact event is within 4 hours
         upcoming_4h_list = (
@@ -164,9 +173,7 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
         if upcoming_4h:
             should_escalate = True
             escalation_trigger_reason = f"high_impact_event_within_4h_{str(upcoming_4h.get('event_name', ''))[:30]}"
-        elif not brief.structured_json or "priced_in_assessment" not in (
-            json.loads(brief.structured_json) if brief.structured_json else {}
-        ):
+        elif not b_data_parsed or "priced_in_assessment" not in b_data_parsed:
             upcoming_6h_list = (
                 await macro_port.get_economic_calendar(
                     start_time=clock.now(),
@@ -184,34 +191,24 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
                     f"missing_priced_in_assessment_with_upcoming_{str(upcoming_6h.get('event_name', ''))[:30]}"
                 )
 
-        if brief and brief.structured_json:
-            try:
-                _bd_check = json.loads(brief.structured_json)
-                if _bd_check.get("_data_quality_degraded"):
-                    should_escalate = True
-                    escalation_trigger_reason = "brief_force_accepted_with_validation_errors"
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        if b_data_parsed.get("_data_quality_degraded"):
+            should_escalate = True
+            escalation_trigger_reason = "brief_force_accepted_with_validation_errors"
 
         if should_escalate:
             pass
         else:
-            if brief.structured_json:
-                try:
-                    b_data = json.loads(brief.structured_json)
-                    currency_conf = b_data.get("currency_confidence", {})
-                    low_conf_count = sum(1 for v in currency_conf.values() if v < 0.5)
-                    if low_conf_count > 2:
-                        should_escalate = True
-                        escalation_trigger_reason = f"low_currency_confidence_{low_conf_count}"
-                except json.JSONDecodeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+            if b_data_parsed:
+                currency_conf = b_data_parsed.get("currency_confidence", {})
+                low_conf_count = sum(1 for v in currency_conf.values() if v < 0.5)
+                if low_conf_count > 2:
+                    should_escalate = True
+                    escalation_trigger_reason = f"low_currency_confidence_{low_conf_count}"
 
             if not should_escalate:
                 try:
-                    brief_data_for_check = json.loads(brief.structured_json) if brief.structured_json else {}
                     _, _, contamination_risk = await BriefContaminationGuard.validate_brief_integrity(
-                        session, brief_data_for_check, self.settings
+                        session, b_data_parsed, self.settings
                     )
                     if 0.3 <= contamination_risk < 0.5:
                         should_escalate = True
@@ -232,8 +229,7 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
 
             escalation_count = int(esc_val) if (esc_val is not None and esc_val.isdigit()) else 0
 
-            _bd_check = json.loads(brief.structured_json) if brief and brief.structured_json else {}
-            force_bypass_budget = bool(_bd_check.get("_data_quality_degraded"))
+            force_bypass_budget = bool(b_data_parsed.get("_data_quality_degraded"))
             if escalation_count >= escalation_limit and not force_bypass_budget:
                 logger.info(
                     f"Escalation to {escalation_model} skipped: already escalated {escalation_count} times today. "

@@ -14,10 +14,13 @@ from tests.conftest import create_mock_async_session
 @pytest.mark.asyncio
 async def test_portfolio_synthesis_prompt_free_of_volatile_ids_and_padded():
     """Verify portfolio synthesis removes volatile analysis_id and uses padded system prompt."""
+    from monika.application.bootstrap import ensure_infra_ports_registered
     from monika.application.graph.nodes.risk.portfolio_synthesis import (
         PORTFOLIO_SYNTHESIS_SYSTEM_PROMPT,
         ai_portfolio_synthesis,
     )
+
+    ensure_infra_ports_registered()
 
     assert PORTFOLIO_SYNTHESIS_SYSTEM_PROMPT is not None
     assert len(PORTFOLIO_SYNTHESIS_SYSTEM_PROMPT) >= 4000
@@ -74,10 +77,15 @@ async def test_portfolio_synthesis_prompt_free_of_volatile_ids_and_padded():
 @pytest.mark.asyncio
 async def test_adversarial_check_padded_system_prompt_and_task_role():
     """Verify adversarial check uses padded system prompt, static-first user prompt, and task_role."""
-    from monika.application.analysis.validators.adversarial_check import (
-        ADVERSARIAL_SYSTEM_PROMPT,
-        run_adversarial_check,
-    )
+    import importlib
+    import monika.application.analysis.validators.adversarial_check as adv_mod
+    from monika.application.bootstrap import ensure_infra_ports_registered
+
+    ensure_infra_ports_registered()
+    if len(adv_mod.ADVERSARIAL_SYSTEM_PROMPT) < 4000:
+        adv_mod = importlib.reload(adv_mod)
+    ADVERSARIAL_SYSTEM_PROMPT = adv_mod.ADVERSARIAL_SYSTEM_PROMPT
+    run_adversarial_check = adv_mod.run_adversarial_check
 
     assert ADVERSARIAL_SYSTEM_PROMPT is not None
     assert len(ADVERSARIAL_SYSTEM_PROMPT) >= 4000

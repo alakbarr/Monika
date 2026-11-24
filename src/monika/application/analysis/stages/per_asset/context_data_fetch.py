@@ -108,7 +108,9 @@ async def _context_data_fetch__fetch_previous_analysis(
     from datetime import datetime, timedelta, timezone
 
     data_port = get_analysis_data_port(session)
-    recent = await data_port.get_recent_analyses(symbol=symbol, limit=3) if data_port is not None else []
+    if data_port is None:
+        return ""
+    recent = await data_port.get_recent_analyses(symbol=symbol, limit=3)
 
     if not recent:
         return ""
@@ -128,7 +130,7 @@ async def _context_data_fetch__fetch_previous_analysis(
 
         # Check if this analysis led to an executed paper trade and its outcome
         prev_id = prev.get("id")
-        if prev_id and data_port is not None:
+        if prev_id:
             paper_trade = await data_port.get_paper_trade_by_analysis_id(prev_id)
 
             if paper_trade:
@@ -151,12 +153,11 @@ async def _context_data_fetch__fetch_previous_analysis(
 
     # Add actionable insight if pattern detected on LLM Stage 2 trades
     closed_trades = []
-    if data_port is not None:
-        for prev in recent:
-            if prev.get("id") and prev.get("decision_source") in ("llm_stage2", None):
-                t = await data_port.get_paper_trade_by_analysis_id(prev["id"])
-                if t and t.get("status") == "closed":
-                    closed_trades.append(t)
+    for prev in recent:
+        if prev.get("id") and prev.get("decision_source") in ("llm_stage2", None):
+            t = await data_port.get_paper_trade_by_analysis_id(prev["id"])
+            if t and t.get("status") == "closed":
+                closed_trades.append(t)
 
     if len(closed_trades) >= 2:
         all_sl = all(t.get("exit_reason") == "sl_hit" for t in closed_trades)

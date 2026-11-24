@@ -65,13 +65,7 @@ def _extract_numeric_claims(text: str) -> list[str]:
     """Extract raw numeric token strings from text (handles thousands separators, decimals, %, bps, currency, etc.)."""
     if not text:
         return []
-    raw_matches = _NUMERIC_TOKEN_PATTERN.findall(text)
-    cleaned = []
-    for m in raw_matches:
-        s = m.strip(" \t\n\r:;()[]{}*`\"'")
-        if s and any(c.isdigit() for c in s):
-            cleaned.append(s)
-    return cleaned
+    return [m.strip(" \t\n\r:;()[]{}*`\"'") for m in _NUMERIC_TOKEN_PATTERN.findall(text)]
 
 
 def sanitize_untrusted_news_text(text: str, max_len: Optional[int] = None) -> str:

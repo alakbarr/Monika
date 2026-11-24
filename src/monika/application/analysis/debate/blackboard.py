@@ -81,12 +81,9 @@ class DebateBlackboard:
             for txt in scan_texts:
                 matches = re.findall(r"\b(?:\d{1,6}\.\d{2,5}|\d{4,6})\b", txt)
                 for m in matches:
-                    try:
-                        f = float(m)
-                        if f not in levels:
-                            levels.append(f)
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    f = float(m)
+                    if f not in levels:
+                        levels.append(f)
 
         triggers: List[str] = []
         raw_trigs = (

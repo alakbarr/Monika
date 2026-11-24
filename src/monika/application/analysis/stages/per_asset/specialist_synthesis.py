@@ -155,63 +155,60 @@ async def synthesize_specialist_reports(
 
                 cur_atr = cur_p * 0.005
                 cur_rsi = None
-                if isinstance(raw_bundle_data, dict):
-                    atr_candidate = raw_bundle_data.get("atr")
-                    if atr_candidate is not None:
-                        try:
-                            cur_atr = float(atr_candidate)
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
-                    for k in (
-                        "get_technical_indicators_H4",
-                        "get_technical_indicators_D1",
-                        "get_technical_indicators_H1",
-                        "get_technical_indicators",
-                    ):
-                        t_val = raw_bundle_data.get(k)
-                        if isinstance(t_val, dict):
-                            ind = t_val.get("indicators", t_val)
-                            if isinstance(ind, dict):
-                                if cur_atr == cur_p * 0.005:
-                                    raw_atr = ind.get("ATR_14") or ind.get("ATR") or ind.get("atr")
-                                    if isinstance(raw_atr, dict):
-                                        raw_atr = raw_atr.get("value") or raw_atr.get("atr")
-                                    if raw_atr is not None:
-                                        try:
-                                            p_atr = float(raw_atr)
-                                            if p_atr > 0:
-                                                cur_atr = p_atr
-                                        except ValueError, TypeError:
-                                            logging.getLogger("monika.suppressed").debug("suppressed")
-                                if cur_rsi is None:
-                                    raw_rsi = ind.get("RSI_14") or ind.get("RSI") or ind.get("rsi")
-                                    if isinstance(raw_rsi, dict):
-                                        raw_rsi = raw_rsi.get("value") or raw_rsi.get("rsi")
-                                    if raw_rsi is not None:
-                                        try:
-                                            cur_rsi = float(raw_rsi)
-                                        except ValueError, TypeError:
-                                            logging.getLogger("monika.suppressed").debug("suppressed")
+                atr_candidate = raw_bundle_data.get("atr")
+                if atr_candidate is not None:
+                    try:
+                        cur_atr = float(atr_candidate)
+                    except ValueError, TypeError:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
+                for k in (
+                    "get_technical_indicators_H4",
+                    "get_technical_indicators_D1",
+                    "get_technical_indicators_H1",
+                    "get_technical_indicators",
+                ):
+                    t_val = raw_bundle_data.get(k)
+                    if isinstance(t_val, dict):
+                        ind = t_val.get("indicators", t_val)
+                        if isinstance(ind, dict):
+                            if cur_atr == cur_p * 0.005:
+                                raw_atr = ind.get("ATR_14") or ind.get("ATR") or ind.get("atr")
+                                if isinstance(raw_atr, dict):
+                                    raw_atr = raw_atr.get("value") or raw_atr.get("atr")
+                                if raw_atr is not None:
+                                    try:
+                                        p_atr = float(raw_atr)
+                                        if p_atr > 0:
+                                            cur_atr = p_atr
+                                    except ValueError, TypeError:
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                            if cur_rsi is None:
+                                raw_rsi = ind.get("RSI_14") or ind.get("RSI") or ind.get("rsi")
+                                if isinstance(raw_rsi, dict):
+                                    raw_rsi = raw_rsi.get("value") or raw_rsi.get("rsi")
+                                if raw_rsi is not None:
+                                    try:
+                                        cur_rsi = float(raw_rsi)
+                                    except ValueError, TypeError:
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 confluence = 8
-                if isinstance(raw_bundle_data, dict):
-                    raw_c = raw_bundle_data.get("confluence_score") or (
-                        raw_bundle_data.get("prescreen_result") or {}
-                    ).get("confluence_score")
-                    if raw_c is not None:
-                        try:
-                            confluence = int(raw_c)
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                raw_c = raw_bundle_data.get("confluence_score") or (raw_bundle_data.get("prescreen_result") or {}).get(
+                    "confluence_score"
+                )
+                if raw_c is not None:
+                    try:
+                        confluence = int(raw_c)
+                    except ValueError, TypeError:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 drift = 1.0
-                if isinstance(raw_bundle_data, dict):
-                    raw_d = raw_bundle_data.get("spread_drift") or raw_bundle_data.get("spread_ratio")
-                    if raw_d is not None:
-                        try:
-                            drift = float(raw_d)
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                raw_d = raw_bundle_data.get("spread_drift") or raw_bundle_data.get("spread_ratio")
+                if raw_d is not None:
+                    try:
+                        drift = float(raw_d)
+                    except ValueError, TypeError:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
                 tree = st_engine.create_deterministic_tree(
                     symbol=symbol,

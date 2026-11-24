@@ -148,9 +148,7 @@ class BackgroundReviewEngine:
         latency_ms = float(trade_data.get("latency_ms", 0.0) or 0.0)
         exit_reason = str(trade_data.get("exit_reason") or trade_data.get("close_reason") or "").lower()
 
-        pip_unit = resolve_instrument_identity(symbol).pip_size
-        if pip_unit <= 0:
-            pip_unit = 0.0001
+        pip_unit = max(float(resolve_instrument_identity(symbol).pip_size), 0.0001)
         slippage_pips = abs(fill_price - requested_price) / pip_unit if requested_price > 0 else 0.0
         thesis_validated = (pnl > 0) or ("tp" in exit_reason)
 

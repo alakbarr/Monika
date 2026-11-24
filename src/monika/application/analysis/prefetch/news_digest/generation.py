@@ -440,8 +440,7 @@ Target Currency: {currency}
         # 4. Per-currency nuances (PROSE - untuk depth)
         digest_parts.append("\n### CURRENCY-SPECIFIC NUANCES\n")
         for currency in target_currencies:
-            if currency in currency_results:
-                digest_parts.append(currency_results[currency])
+            digest_parts.append(currency_results[currency])
 
         digest = "\n".join(digest_parts)
 
@@ -493,17 +492,15 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
                             f"- [{c.get('section_a', 'Section A')}] {c.get('claim_a', '')}  vs  [{c.get('section_b', 'Section B')}] {c.get('claim_b', '')}"
                             for c in contradictions
                         )
-                        if note.strip():
-                            digest += (
-                                f"\n\n### CONSISTENCY CHECK (belum terselesaikan — perlakukan dengan hati-hati)\n{note}"
-                            )
+                        digest += (
+                            f"\n\n### CONSISTENCY CHECK (belum terselesaikan — perlakukan dengan hati-hati)\n{note}"
+                        )
                 elif contradictions:
                     note = "\n".join(
                         f"- (minor) [{c.get('section_a', 'Section A')}] {c.get('claim_a', '')}  vs  [{c.get('section_b', 'Section B')}] {c.get('claim_b', '')}"
                         for c in contradictions
                     )
-                    if note.strip():
-                        digest += f"\n\n### CONSISTENCY CHECK (perbedaan nuansa minor)\n{note}"
+                    digest += f"\n\n### CONSISTENCY CHECK (perbedaan nuansa minor)\n{note}"
         except Exception as e:
             logger.error(f"Digest consistency check failed: {e}")
 
@@ -516,20 +513,19 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
             logger.error(f"Coverage gap computation failed: {e}")
 
         # Save to DB
-        if digest:
-            macro_port = get_macro_data_port(session)
-            if macro_port is not None:
-                await macro_port.save_news_digest(
-                    {
-                        "generated_at": clock.now(),
-                        "period_hours": hours_back,
-                        "digest_text": digest,
-                        "items_processed": len(all_significant),
-                    }
-                )
-            logger.info(
-                f"News digest created from {len(all_significant)} items ({len(breaking_items)} BREAKING, {len(high_items)} HIGH)"
+        macro_port = get_macro_data_port(session)
+        if macro_port is not None:
+            await macro_port.save_news_digest(
+                {
+                    "generated_at": clock.now(),
+                    "period_hours": hours_back,
+                    "digest_text": digest,
+                    "items_processed": len(all_significant),
+                }
             )
+        logger.info(
+            f"News digest created from {len(all_significant)} items ({len(breaking_items)} BREAKING, {len(high_items)} HIGH)"
+        )
 
         return digest
 

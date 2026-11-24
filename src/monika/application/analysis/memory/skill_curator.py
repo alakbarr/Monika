@@ -137,9 +137,6 @@ class SkillCurator:
                 logger.warning(f"[SkillCurator] Skipping suspicious filename: '{fname}'")
                 continue
             fpath = os.path.join(self.playbooks_dir, fname)
-            if not os.path.abspath(fpath).startswith(os.path.abspath(self.playbooks_dir)):
-                logger.warning(f"[SkillCurator] Path traversal attempt detected: '{fpath}'")
-                continue
             if os.path.isdir(fpath):
                 continue
             mtime = datetime.fromtimestamp(os.path.getmtime(fpath), tz=timezone.utc)
@@ -163,9 +160,8 @@ class SkillCurator:
             # Check for archive (>90 days)
             if item["mtime"] < archive_threshold:
                 target_path = os.path.join(self.archive_dir, os.path.basename(item["name"]))
-                if os.path.abspath(target_path).startswith(os.path.abspath(self.archive_dir)):
-                    shutil.move(item["path"], target_path)
-                    archived_files.append(item["name"])
+                shutil.move(item["path"], target_path)
+                archived_files.append(item["name"])
             elif item["mtime"] < stale_threshold:
                 orig_mtime = item["mtime"]
                 content = item["content"]
@@ -210,8 +206,7 @@ class SkillCurator:
                 if sim >= 0.85:
                     # Move duplicate e2 to archive
                     target_path = os.path.join(self.archive_dir, f"dedup_{e2['name']}")
-                    if os.path.exists(e2["path"]):
-                        shutil.move(e2["path"], target_path)
+                    shutil.move(e2["path"], target_path)
                     seen.add(j)
                     dedup_files.append(e2["name"])
 

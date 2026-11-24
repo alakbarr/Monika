@@ -58,8 +58,10 @@ class OutcomeLinker:
                 return
 
             mem_port = get_memory_store_port(session)
+            if mem_port is None:
+                return
             ana_port = get_analysis_data_port(session)
-            refl_dict = await mem_port.get_pending_reflection_by_analysis(analysis_id) if mem_port is not None else None
+            refl_dict = await mem_port.get_pending_reflection_by_analysis(analysis_id)
             reflection = SimpleNamespace(**refl_dict) if refl_dict is not None else None
 
             if reflection:
@@ -100,8 +102,7 @@ class OutcomeLinker:
 
                 if exit_reason != "partial_tp":
                     updates["status"] = "pending_reflection"
-                    if mem_port is not None:
-                        await mem_port.update_reflection(reflection.id, updates, label="outcome_linker_closed")
+                    await mem_port.update_reflection(reflection.id, updates, label="outcome_linker_closed")
                     reflection.was_profitable = was_profitable
 
                     # Update PlaybookLifecycleManager and SkillCrystallizer attribution
@@ -178,8 +179,7 @@ class OutcomeLinker:
                                 }
                             )
                 else:
-                    if mem_port is not None:
-                        await mem_port.update_reflection(reflection.id, updates, label="outcome_linker_partial")
+                    await mem_port.update_reflection(reflection.id, updates, label="outcome_linker_partial")
 
         except Exception as e:
             logger.error(f"Error di process_closed_position: {e}")
@@ -193,8 +193,10 @@ class OutcomeLinker:
         try:
             now = datetime.now(timezone.utc)
             mem_port = get_memory_store_port(session)
+            if mem_port is None:
+                return
             ana_port = get_analysis_data_port(session)
-            raw_results = await mem_port.get_pending_whatifs(now - timedelta(hours=24)) if mem_port is not None else []
+            raw_results = await mem_port.get_pending_whatifs(now - timedelta(hours=24))
             results = [
                 (SimpleNamespace(**item["reflection"]), SimpleNamespace(**item["analysis"])) for item in raw_results
             ]
@@ -319,25 +321,24 @@ class OutcomeLinker:
                         reflection.benchmark_return = alpha_data["benchmark_return"]
                         reflection.alpha_return = alpha_data["alpha_return"]
 
-                        if mem_port is not None:
-                            await mem_port.update_reflection(
-                                reflection.id,
-                                {
-                                    "exit_reason": getattr(reflection, "exit_reason", None),
-                                    "whatif_hypothetical_pnl_pips": getattr(
-                                        reflection, "whatif_hypothetical_pnl_pips", None
-                                    ),
-                                    "whatif_direction_correct": getattr(reflection, "whatif_direction_correct", None),
-                                    "was_profitable": getattr(reflection, "was_profitable", None),
-                                    "outcome_pnl_usd": getattr(reflection, "outcome_pnl_usd", None),
-                                    "benchmark_name": getattr(reflection, "benchmark_name", None),
-                                    "benchmark_return": getattr(reflection, "benchmark_return", None),
-                                    "alpha_return": getattr(reflection, "alpha_return", None),
-                                    "status": "resolved",
-                                    "resolved_at": now,
-                                },
-                                label="outcome_linker_whatif",
-                            )
+                        await mem_port.update_reflection(
+                            reflection.id,
+                            {
+                                "exit_reason": getattr(reflection, "exit_reason", None),
+                                "whatif_hypothetical_pnl_pips": getattr(
+                                    reflection, "whatif_hypothetical_pnl_pips", None
+                                ),
+                                "whatif_direction_correct": getattr(reflection, "whatif_direction_correct", None),
+                                "was_profitable": getattr(reflection, "was_profitable", None),
+                                "outcome_pnl_usd": getattr(reflection, "outcome_pnl_usd", None),
+                                "benchmark_name": getattr(reflection, "benchmark_name", None),
+                                "benchmark_return": getattr(reflection, "benchmark_return", None),
+                                "alpha_return": getattr(reflection, "alpha_return", None),
+                                "status": "resolved",
+                                "resolved_at": now,
+                            },
+                            label="outcome_linker_whatif",
+                        )
 
                         # Picu refleksi
                         await self.reflector.reflect_on_trade(session, reflection.id)
@@ -345,12 +346,11 @@ class OutcomeLinker:
                     logger.error(f"Error memproses whatif untuk reflection {reflection.id}: {inner_e}")
                     await session.rollback()
                     try:
-                        if mem_port is not None:
-                            ref_obj = await mem_port.get_reflection_by_id(reflection.id)
-                            if ref_obj and ref_obj.get("status") == "pending_whatif":
-                                await mem_port.update_reflection(
-                                    reflection.id, {"status": "error"}, label="outcome_linker_whatif_error"
-                                )
+                        ref_obj = await mem_port.get_reflection_by_id(reflection.id)
+                        if ref_obj and ref_obj.get("status") == "pending_whatif":
+                            await mem_port.update_reflection(
+                                reflection.id, {"status": "error"}, label="outcome_linker_whatif_error"
+                            )
                     except Exception as rb_err:
                         logger.error(f"Failed to record error status for reflection {reflection.id}: {rb_err}")
                         await session.rollback()

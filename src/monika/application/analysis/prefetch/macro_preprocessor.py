@@ -138,10 +138,8 @@ class MacroPreprocessor:
                 if isinstance(sig_obj, dict) and "pair_signal" in sig_obj:
                     pair_direction = sig_obj["pair_signal"]
                     break
-            if not pair_direction and keys:
-                first_sig = cot_signals[keys[0]]
-                if isinstance(first_sig, dict):
-                    pair_direction = first_sig.get("signal", "neutral")
+            if not pair_direction:
+                pair_direction = cot_signals[keys[0]].get("signal", "neutral")
             if not pair_direction:
                 pair_direction = "neutral"
 
@@ -150,8 +148,7 @@ class MacroPreprocessor:
 
             if len(bars) < 3:
                 for k in keys:
-                    if isinstance(validated.get(k), dict):
-                        validated[k] = {**validated[k], "_confidence": "unverified"}
+                    validated[k] = {**validated[k], "_confidence": "unverified"}
                 continue
 
             last_close = float(bars[-1]["close"])
@@ -161,13 +158,12 @@ class MacroPreprocessor:
 
             if abs(price_change_pct) < move_threshold:
                 for k in keys:
-                    if isinstance(validated.get(k), dict):
-                        validated[k] = {
-                            **validated[k],
-                            "_confidence": "high",
-                            "_conflict": False,
-                            "_price_change_5d": round(price_change_pct, 4),
-                        }
+                    validated[k] = {
+                        **validated[k],
+                        "_confidence": "high",
+                        "_conflict": False,
+                        "_price_change_5d": round(price_change_pct, 4),
+                    }
                 continue
 
             price_direction = "bullish" if price_change_pct > 0 else "bearish"
@@ -195,23 +191,21 @@ class MacroPreprocessor:
                 )
 
                 for k in keys:
-                    if isinstance(validated.get(k), dict):
-                        validated[k] = {
-                            **validated[k],
-                            "_confidence": "low",
-                            "_conflict": True,
-                            "_conflict_detail": conflict_detail,
-                            "_price_change_5d": round(price_change_pct, 4),
-                        }
+                    validated[k] = {
+                        **validated[k],
+                        "_confidence": "low",
+                        "_conflict": True,
+                        "_conflict_detail": conflict_detail,
+                        "_price_change_5d": round(price_change_pct, 4),
+                    }
             else:
                 for k in keys:
-                    if isinstance(validated.get(k), dict):
-                        validated[k] = {
-                            **validated[k],
-                            "_confidence": "high",
-                            "_conflict": False,
-                            "_price_change_5d": round(price_change_pct, 4),
-                        }
+                    validated[k] = {
+                        **validated[k],
+                        "_confidence": "high",
+                        "_conflict": False,
+                        "_price_change_5d": round(price_change_pct, 4),
+                    }
 
         return validated
 
@@ -272,9 +266,6 @@ class MacroPreprocessor:
 
         result = {}
         for m_code, reps in history_by_market.items():
-            if not reps:
-                continue
-
             reps.sort(key=lambda x: x["report_date"])  # Chronological
             latest = reps[-1]
 

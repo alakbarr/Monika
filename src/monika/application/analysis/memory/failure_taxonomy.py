@@ -221,14 +221,13 @@ def generate_negative_constraints(
             cat = FailureClassifier.classify_from_text(item)
 
         if cat and cat != FailureCategory.UNKNOWN_FAILURE and cat not in categories_seen:
-            rule = PREVENTATIVE_RULES.get(cat)
-            if rule:
-                categories_seen.add(cat)
-                prefix = f"[{cat.value.upper()}]"
-                if symbol:
-                    constraints.append(f"- {prefix} For {symbol}: {rule}")
-                else:
-                    constraints.append(f"- {prefix}: {rule}")
+            rule = PREVENTATIVE_RULES[cat]
+            categories_seen.add(cat)
+            prefix = f"[{cat.value.upper()}]"
+            if symbol:
+                constraints.append(f"- {prefix} For {symbol}: {rule}")
+            else:
+                constraints.append(f"- {prefix}: {rule}")
 
         if len(constraints) >= max_constraints:
             break

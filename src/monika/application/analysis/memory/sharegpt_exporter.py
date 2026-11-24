@@ -79,8 +79,7 @@ class ShareGptExporter:
                     name = fn.get("name") or tc.get("name", "tool")
                     args = fn.get("arguments") or tc.get("arguments", "")
                     tool_lines.append(f"<tool_call>{name}({args})</tool_call>")
-                if tool_lines:
-                    content = f"{content}\n" + "\n".join(tool_lines) if content else "\n".join(tool_lines)
+                content = f"{content}\n" + "\n".join(tool_lines) if content else "\n".join(tool_lines)
 
             if role == "system":
                 conversations.append({"from": "system", "value": content})

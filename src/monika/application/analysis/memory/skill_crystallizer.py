@@ -117,8 +117,7 @@ def _extract_deterministic_rules(raw_lessons: List[str]) -> str:
             candidate = f"{candidate}. {sentences[1]}"
         if any(pat.search(candidate) for pat in narrative_res):
             continue
-        if not candidate.endswith("."):
-            candidate += "."
+        candidate += "."
         bullet = f"- {candidate}"
         if bullet not in cohesive_rules:
             cohesive_rules.append(bullet)
@@ -309,12 +308,11 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         raw_regime = getattr(first, "market_regime_at_analysis", None)
         if not isinstance(raw_regime, str) or not raw_regime.strip():
             sym_prefix = f"{str(symbol).upper()}_"
-            if cluster_key.upper().startswith(sym_prefix):
-                raw_regime = cluster_key[len(sym_prefix) :]
-            elif "_" in cluster_key:
-                raw_regime = cluster_key.split("_", 1)[1]
-            else:
-                raw_regime = cluster_key
+            raw_regime = (
+                cluster_key[len(sym_prefix) :]
+                if cluster_key.upper().startswith(sym_prefix)
+                else cluster_key.split("_", 1)[1]
+            )
         normalized_regime = _normalize_playbook_regime(raw_regime)
 
         tf_raw = (

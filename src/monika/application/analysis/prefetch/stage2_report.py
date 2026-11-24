@@ -510,7 +510,7 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                 elif in_price_section and line.startswith("──"):
                     # Keep last keep_bars price data lines
                     if price_data_lines:
-                        header = price_data_lines[0] if price_data_lines else "time,O,H,L,C"
+                        header = price_data_lines[0]
                         kept = price_data_lines[-keep_bars:] if len(price_data_lines) > keep_bars else price_data_lines
                         other_lines.extend([header] + kept)
                     in_price_section = False
@@ -520,11 +520,6 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                     price_data_lines.append(line)
                 else:
                     other_lines.append(line)
-
-            if in_price_section and price_data_lines:
-                header = price_data_lines[0] if price_data_lines else "time,O,H,L,C"
-                kept = price_data_lines[-keep_bars:] if len(price_data_lines) > keep_bars else price_data_lines
-                other_lines.extend([header] + kept)
 
             return "\n".join(other_lines)
 
@@ -588,12 +583,11 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
             raw_bundle = "\n".join(filtered_lines)
             dropped_sections.append("swing points D1 (dihapus total)")
 
-        if dropped_sections:
-            raw_bundle += (
-                f"\n\n[PERINGATAN] BUNDLE COMPRESSION NOTICE: Bagian berikut dipotong/dihapus karena batas ukuran: "
-                f"{', '.join(dropped_sections)}. Jika data ini krusial untuk keputusanmu, panggil tool "
-                f"terkait secara manual sebelum submit.\n"
-            )
+        raw_bundle += (
+            f"\n\n[PERINGATAN] BUNDLE COMPRESSION NOTICE: Bagian berikut dipotong/dihapus karena batas ukuran: "
+            f"{', '.join(dropped_sections)}. Jika data ini krusial untuk keputusanmu, panggil tool "
+            f"terkait secara manual sebelum submit.\n"
+        )
 
         # NOTE: Hard warning only if bundle is extremely large (> 200000 chars)
         if len(raw_bundle) > 200000:

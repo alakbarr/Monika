@@ -386,7 +386,7 @@ async def evaluate_debate_candidate_and_levels(
                                 if tp_val is None:
                                     risk_d = abs(ref_px - sl_val)
                                     tp_val = round(ref_px + (1.6 * risk_d), 5)
-                            elif "above" in inval_dir or inval_price > ref_px:
+                            else:
                                 if sl_val is None:
                                     sl_val = inval_price
                                 if tp_val is None:

@@ -143,11 +143,9 @@ Max 250 words. Be terse, factual, and strictly grounded in provided data."""
             if cur_items or cur in ("USD", "XAU"):
                 tasks.append(_synth_currency(cur, cur_items))
 
-        if tasks:
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for res in results:
-                if isinstance(res, tuple) and len(res) == 2:
-                    currency_sections[res[0]] = res[1]
+        results = await asyncio.gather(*tasks)
+        for cur_k, sec_v in results:
+            currency_sections[cur_k] = sec_v
 
         metadata_dict = {
             "period_start": period_start.isoformat(),

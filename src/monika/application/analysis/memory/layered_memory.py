@@ -82,6 +82,12 @@ class LayeredMemoryManager:
 
         return await get_frozen_snapshot_manager(self.settings).get_snapshot(session=session)
 
+    @staticmethod
+    def reset_identity_cache() -> None:
+        """Clear cached Layer 0 soul content."""
+        global _SOUL_CACHE
+        _SOUL_CACHE = None
+
     def get_identity(self) -> str:
         """Layer 0: Permanent trading soul identity (100% cacheable, bedrock preserved)."""
         global _SOUL_CACHE
@@ -129,13 +135,11 @@ class LayeredMemoryManager:
 
         # 2. Top 3 lessons from recent reflections
         lessons = await self._get_top_lessons(session, n=3)
-        if lessons:
-            parts.append("LESSONS:\n" + "\n".join(f"- {l}" for l in lessons))
+        parts.append("LESSONS:\n" + "\n".join(f"- {l}" for l in lessons))
 
         # 3. Model performance biases
         biases = await self._get_model_biases()
-        if biases:
-            parts.append(f"PERF_NOTES: {biases}")
+        parts.append(f"PERF_NOTES: {biases}")
 
         # 4. Active Structural Macro Reality & Ongoing Chronicles
         if macro_reality_part:
@@ -162,10 +166,7 @@ class LayeredMemoryManager:
 
         # Auto-detect market regime if session is available and regime was not explicitly provided
         if regime is None and session is not None:
-            try:
-                regime = await self._detect_regime(session)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            regime = await self._detect_regime(session)
 
         # 1. Historical precedents from PostgreSQL (Phase 2: Hybrid RRF)
         try:
@@ -205,12 +206,9 @@ class LayeredMemoryManager:
 
         if not session:
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
-            try:
-                pb_mem = await self.get_playbook_memory(symbol)
-                if pb_mem:
-                    parts.append(pb_mem)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            pb_mem = await self.get_playbook_memory(symbol)
+            if pb_mem:
+                parts.append(pb_mem)
 
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
@@ -297,24 +295,18 @@ class LayeredMemoryManager:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
-            try:
-                pb_mem = await self.get_playbook_memory(symbol)
-                if pb_mem:
-                    parts.append(pb_mem)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            pb_mem = await self.get_playbook_memory(symbol)
+            if pb_mem:
+                parts.append(pb_mem)
 
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)
         except Exception as e:
             logger.debug(f"[{symbol}] Symbol memory fetch non-fatal error: {e}")
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
-            try:
-                pb_mem = await self.get_playbook_memory(symbol)
-                if pb_mem:
-                    parts.append(pb_mem)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            pb_mem = await self.get_playbook_memory(symbol)
+            if pb_mem:
+                parts.append(pb_mem)
 
             composed = "\n".join(parts) if parts else ""
             return _wrap_market_memory(composed, 400)

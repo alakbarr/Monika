@@ -301,15 +301,6 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         logger.debug(f"FactSheet session fetch note: {s_err}")
 
     spread_pips = None
-    try:
-        from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS
-
-        spec = DEFAULT_INSTRUMENTS.get(analysis.symbol.upper())
-        val = getattr(spec, "typical_spread_pips", None) if spec else None
-        if val is not None:
-            spread_pips = float(val)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
 
     fact_sheet = {
         "symbol": analysis.symbol,

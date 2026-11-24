@@ -73,8 +73,7 @@ def analyze_risk_aggressive(ctx: dict, min_rr_ratio: float = 1.5) -> dict:
         multiplier = 1.6 if confluence >= 9 else 1.0
         reasons.append(f"Rule2: confluence={confluence} -> multiplier={multiplier}")
     return {
-        "risk_profile_assessment": "AGGRESSIVE (deterministic): "
-        + ("; ".join(reasons) if reasons else "no rule triggered"),
+        "risk_profile_assessment": "AGGRESSIVE (deterministic): " + "; ".join(reasons),
         "recommended_multiplier": round(multiplier, 3),
         "veto_trade": veto,
     }

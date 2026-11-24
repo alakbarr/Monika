@@ -555,8 +555,7 @@ class SpecialistCouncil:
                 aligned_weight += weight
                 total_consensus += weight * vote.confidence
             elif vote.bias == "NEUTRAL":
-                if not vote.veto:
-                    aligned_weight += weight * 0.5
+                aligned_weight += weight * 0.5
                 total_consensus += weight * (vote.confidence * 0.75)
 
         is_approved = tentative_action != "HOLD" and aligned_weight >= 0.50 and total_consensus >= 0.60

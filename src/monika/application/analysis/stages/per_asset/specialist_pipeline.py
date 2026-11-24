@@ -369,8 +369,6 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
             specialist_trust = await self._get_specialist_trust_weights(session)
 
             def _weight(n):
-                if specialist_biases.get(n) == "unavailable":
-                    return 0.0
                 return CONFIDENCE_LEVEL_WEIGHT.get(specialist_confidence.get(n, "low"), 0.3) * specialist_trust.get(
                     n, 1.0
                 )

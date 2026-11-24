@@ -68,16 +68,13 @@ class MicroPlaybookCompiler:
         cfg = settings or getattr(cls, "_default_settings", {}) or {}
         symbols = cfg.get("trading", {}).get("asset_universe", ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "BTCUSD"])
         mem_port = get_memory_store_port(session)
-
         compiled_playbooks: List[Dict[str, Any]] = []
+        if mem_port is None:
+            return compiled_playbooks
 
         for sym in symbols:
             # Query resolved reflections with specific lessons
-            raw_reflections = (
-                await mem_port.get_recent_reflections(symbol=sym, status="resolved", limit=50)
-                if mem_port is not None
-                else []
-            )
+            raw_reflections = await mem_port.get_recent_reflections(symbol=sym, status="resolved", limit=50)
             reflections = [SimpleNamespace(**r) for r in raw_reflections]
 
             if not reflections:
@@ -199,15 +196,14 @@ sample_size: {len(trades)}
                     )
 
                     # Log to activity log
-                    if mem_port is not None:
-                        await mem_port.log_activity(
-                            {
-                                "timestamp": clock.now(),
-                                "category": "learning",
-                                "description": f"Autonomous Skill Compiler: Promoted micro-playbook '{playbook_name}.md' ({len(trades)} trades, {win_rate * 100:.1f}% WR, hash={blob_hash[:8]})",
-                                "actor": "skill_compiler",
-                            }
-                        )
+                    await mem_port.log_activity(
+                        {
+                            "timestamp": clock.now(),
+                            "category": "learning",
+                            "description": f"Autonomous Skill Compiler: Promoted micro-playbook '{playbook_name}.md' ({len(trades)} trades, {win_rate * 100:.1f}% WR, hash={blob_hash[:8]})",
+                            "actor": "skill_compiler",
+                        }
+                    )
 
                     compiled_playbooks.append(
                         {

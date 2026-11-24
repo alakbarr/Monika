@@ -621,9 +621,9 @@ class Stage1DataBundler:
         )
 
         ry_ctx = data.get("real_yield_context", {})
-        if isinstance(ry_ctx, dict) and ry_ctx.get("real_10y_yield_pct") is not None:
+        if isinstance(ry_ctx, dict) and ry_ctx.get("real_us10y_yield_pct") is not None:
             terminal["real_rates_context"] = (
-                f"10Y TIPS Real Yield={ry_ctx.get('real_10y_yield_pct')}% | Breakeven={ry_ctx.get('estimated_breakeven_inflation_pct', 'N/A')}%"
+                f"10Y TIPS Real Yield={ry_ctx.get('real_us10y_yield_pct')}% | Breakeven={ry_ctx.get('estimated_breakeven_inflation_pct', 'N/A')}%"
             )
 
         # 2. DXY & VIX

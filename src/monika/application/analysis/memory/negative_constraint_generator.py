@@ -113,10 +113,9 @@ class NegativeConstraintGenerator:
         # 3. Format constraints from empirical failures
         constraints: List[str] = []
         for cat in detected_categories:
-            rule = PREVENTATIVE_RULES.get(cat)
-            if rule:
-                tag = cat.value.upper()
-                constraints.append(f"- [DO NOT][{tag}] For {symbol_clean}: {rule}")
+            rule = PREVENTATIVE_RULES[cat]
+            tag = cat.value.upper()
+            constraints.append(f"- [DO NOT][{tag}] For {symbol_clean}: {rule}")
             if len(constraints) >= max_constraints:
                 break
 
@@ -126,9 +125,8 @@ class NegativeConstraintGenerator:
                 symbol=symbol_clean, regime=current_regime, max_rules=max_constraints - len(constraints)
             )
             for r in regime_rules:
-                if r not in constraints:
-                    # Format uniformly with [DO NOT]
-                    formatted = r if "[DO NOT]" in r else r.replace("- [", "- [DO NOT][")
+                formatted = r if "[DO NOT]" in r else r.replace("- [", "- [DO NOT][")
+                if formatted not in constraints:
                     constraints.append(formatted)
                 if len(constraints) >= max_constraints:
                     break

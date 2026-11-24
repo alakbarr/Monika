@@ -133,31 +133,32 @@ async def consolidate_lessons_to_playbook(session, settings, auto_propose_only: 
         (settings or {}).get("trading", {}).get("asset_universe", ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD"])
     )
     mem_port = get_memory_store_port(session)
+    if mem_port is None:
+        return None
     all_rows = []
     seen_ids = set()
-    if mem_port is not None:
-        for sym in symbols:
-            raw_sym = await mem_port.get_recent_reflections(symbol=sym, status="resolved", limit=40)
-            sym_filtered = [
-                SimpleNamespace(**r)
-                for r in raw_sym
-                if r.get("specific_lesson") and (r.get("resolved_at") is None or r["resolved_at"] >= since)
-            ][:30]
-            for r in sym_filtered:
-                if r.id not in seen_ids:
-                    all_rows.append(r)
-                    seen_ids.add(r.id)
+    for sym in symbols:
+        raw_sym = await mem_port.get_recent_reflections(symbol=sym, status="resolved", limit=40)
+        sym_filtered = [
+            SimpleNamespace(**r)
+            for r in raw_sym
+            if r.get("specific_lesson") and (r.get("resolved_at") is None or r["resolved_at"] >= since)
+        ][:30]
+        for r in sym_filtered:
+            if r.id not in seen_ids:
+                all_rows.append(r)
+                seen_ids.add(r.id)
 
-        if len(all_rows) < 50:
-            raw_gen = await mem_port.get_recent_reflections(status="resolved", limit=150)
-            for rd in raw_gen:
-                if (
-                    rd.get("id") not in seen_ids
-                    and rd.get("specific_lesson")
-                    and (rd.get("resolved_at") is None or rd["resolved_at"] >= since)
-                ):
-                    all_rows.append(SimpleNamespace(**rd))
-                    seen_ids.add(rd.get("id"))
+    if len(all_rows) < 50:
+        raw_gen = await mem_port.get_recent_reflections(status="resolved", limit=150)
+        for rd in raw_gen:
+            if (
+                rd.get("id") not in seen_ids
+                and rd.get("specific_lesson")
+                and (rd.get("resolved_at") is None or rd["resolved_at"] >= since)
+            ):
+                all_rows.append(SimpleNamespace(**rd))
+                seen_ids.add(rd.get("id"))
 
     # Exclude normal market variance losses where process was sound
     rows = [r for r in all_rows if not (r.process_was_sound and not r.was_profitable)]
@@ -215,22 +216,19 @@ async def consolidate_lessons_to_playbook(session, settings, auto_propose_only: 
     for sym in by_symbol:
         sym_block = ""
         if f"## {sym}" in content:
-            parts = content.split(f"## {sym}")
-            if len(parts) > 1:
-                sym_block = parts[1].split("## ")[0].strip()
+            sym_block = content.split(f"## {sym}")[1].split("## ")[0].strip()
         if not sym_block:
             sym_block = content[:300].strip()
 
-        if mem_port is not None:
-            await mem_port.save_candidate_lesson(
-                {
-                    "symbol": sym,
-                    "lesson_text": sym_block,
-                    "status": "shadow",
-                    "proposed_at": now,
-                    "evaluated_trades_count": 0,
-                }
-            )
+        await mem_port.save_candidate_lesson(
+            {
+                "symbol": sym,
+                "lesson_text": sym_block,
+                "status": "shadow",
+                "proposed_at": now,
+                "evaluated_trades_count": 0,
+            }
+        )
 
     # If explicitly asked to write immediately (e.g. initial setup)
     if not auto_propose_only:

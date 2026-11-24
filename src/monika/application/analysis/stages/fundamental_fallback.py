@@ -168,12 +168,16 @@ async def patch_brief(
     current_brief: Optional[Any] = None
     try:
         ana_port = get_analysis_data_port(session)
-        cb_dict = await ana_port.get_latest_fundamental_brief() if ana_port is not None else None
+        if ana_port is None:
+            logger.warning("[MacroDeltaPatch] Data port unavailable; running full stage.")
+            await stage_instance.run(session, forced=True)
+            return None
+        cb_dict = await ana_port.get_latest_fundamental_brief()
         current_brief = SimpleNamespace(**cb_dict) if cb_dict is not None else None
         if not current_brief:
             logger.warning("[MacroDeltaPatch] Tidak ada brief aktif untuk ditambal, fallback ke full run.")
             await stage_instance.run(session, forced=True)
-            cb_dict = await ana_port.get_latest_fundamental_brief() if ana_port is not None else None
+            cb_dict = await ana_port.get_latest_fundamental_brief()
             return SimpleNamespace(**cb_dict) if cb_dict is not None else None
 
         baseline_structured = {}
@@ -324,8 +328,6 @@ async def patch_brief(
             f"â€¢ Thesis Shift: {'YES (Shift)' if res.get('has_thesis_changed') else 'NO (Reinforced / Noise)'}\n"
         )
 
-        if ana_port is None:
-            return current_brief
         new_brief_dict = await ana_port.create_fundamental_brief(
             {
                 "generated_at": now_utc,

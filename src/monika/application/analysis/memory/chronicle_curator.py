@@ -200,9 +200,7 @@ Return your response in valid JSON matching the WeeklyConsolidationOutput schema
             # Extract JSON block if surrounded by markdown code fences
             cleaned_text = raw_text.strip()
             if cleaned_text.startswith("```"):
-                lines = cleaned_text.splitlines()
-                if lines[0].startswith("```"):
-                    lines = lines[1:]
+                lines = cleaned_text.splitlines()[1:]
                 if lines and lines[-1].startswith("```"):
                     lines = lines[:-1]
                 cleaned_text = "\n".join(lines).strip()

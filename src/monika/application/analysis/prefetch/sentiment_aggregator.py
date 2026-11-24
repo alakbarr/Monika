@@ -50,25 +50,21 @@ class SentimentAggregator:
 
         # 1. COT (Institutional) - 40% weight (or 35% for crypto)
         cot_score = 5.0
-        if cot_data and not cot_data.get("error"):
+        if isinstance(cot_data, dict) and not cot_data.get("error"):
             sym_clean = symbol.upper().replace("/", "").replace("-", "").strip() if symbol else ""
-            actual_cot = None
-            if isinstance(cot_data, dict):
-                # Unpack nested payload from handle_get_precomputed_cot_signals if wrapped
-                unwrapped_cot = cot_data["cot_signals"] if isinstance(cot_data.get("cot_signals"), dict) else cot_data
-                cftc_code = get_cot_code_for_symbol(sym_clean) or SYMBOL_TO_CFTC_CODE.get(sym_clean)
-                if sym_clean and sym_clean in unwrapped_cot:
-                    actual_cot = unwrapped_cot[sym_clean]
-                elif cftc_code and cftc_code in unwrapped_cot:
-                    actual_cot = unwrapped_cot[cftc_code]
-                elif "signal" in cot_data or "bias" in cot_data:
-                    actual_cot = cot_data
-                elif "signal" in unwrapped_cot or "bias" in unwrapped_cot:
-                    actual_cot = unwrapped_cot
-                else:
-                    actual_cot = unwrapped_cot.get(cftc_code, unwrapped_cot) if cftc_code else unwrapped_cot
-            else:
+            # Unpack nested payload from handle_get_precomputed_cot_signals if wrapped
+            unwrapped_cot = cot_data["cot_signals"] if isinstance(cot_data.get("cot_signals"), dict) else cot_data
+            cftc_code = get_cot_code_for_symbol(sym_clean) or SYMBOL_TO_CFTC_CODE.get(sym_clean)
+            if sym_clean and sym_clean in unwrapped_cot:
+                actual_cot = unwrapped_cot[sym_clean]
+            elif cftc_code and cftc_code in unwrapped_cot:
+                actual_cot = unwrapped_cot[cftc_code]
+            elif "signal" in cot_data or "bias" in cot_data:
                 actual_cot = cot_data
+            elif "signal" in unwrapped_cot or "bias" in unwrapped_cot:
+                actual_cot = unwrapped_cot
+            else:
+                actual_cot = unwrapped_cot.get(cftc_code, unwrapped_cot) if cftc_code else unwrapped_cot
 
             if not isinstance(actual_cot, dict):
                 actual_cot = {}

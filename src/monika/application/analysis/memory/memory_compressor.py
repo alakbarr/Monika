@@ -56,7 +56,10 @@ async def compress_agent_memory(session: Any, settings: Optional[dict] = None) -
         cutoff = now - timedelta(days=7)
 
         mem_port = get_memory_store_port(session)
-        logs = await mem_port.get_aged_activity_logs(cutoff) if mem_port is not None else []
+        if mem_port is None:
+            logger.info("No old logs found to compress.")
+            return
+        logs = await mem_port.get_aged_activity_logs(cutoff)
 
         if not logs:
             logger.info("No old logs found to compress.")
@@ -134,17 +137,16 @@ async def compress_agent_memory(session: Any, settings: Optional[dict] = None) -
             return
 
         delete_raw = bool(resolved_settings.get("memory", {}).get("delete_raw_logs", False))
-        if mem_port is not None:
-            await mem_port.finalize_compressed_activity_logs(
-                cutoff=cutoff,
-                compressed_entries=compressed_entries,
-                succeeded_categories=succeeded_categories,
-                succeeded_ids=succeeded_ids,
-                delete_raw=delete_raw,
-            )
-            logger.info(
-                f"Compressed and {'purged' if delete_raw else 'archived'} raw logs for {len(succeeded_categories)} categories."
-            )
+        await mem_port.finalize_compressed_activity_logs(
+            cutoff=cutoff,
+            compressed_entries=compressed_entries,
+            succeeded_categories=succeeded_categories,
+            succeeded_ids=succeeded_ids,
+            delete_raw=delete_raw,
+        )
+        logger.info(
+            f"Compressed and {'purged' if delete_raw else 'archived'} raw logs for {len(succeeded_categories)} categories."
+        )
 
     except Exception as e:
         logger.error(f"Error compressing memory: {e}")

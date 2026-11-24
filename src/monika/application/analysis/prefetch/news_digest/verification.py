@@ -232,9 +232,6 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                         item_result["impact"] = "HIGH"
                         item_result["_downgraded_reason"] = f"surprise_magnitude_check: {mag_reason}"
 
-            # Validate impact value
-            if impact not in ("BREAKING", "HIGH", "MEDIUM", "LOW", "NONE"):
-                impact = "MEDIUM"
             item_result["impact"] = impact
 
             # Validate currencies

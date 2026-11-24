@@ -53,7 +53,11 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                     if isinstance(analysis.entry_zone, (str, bytes, bytearray))
                     else (analysis.entry_zone if isinstance(analysis.entry_zone, dict) else {})
                 )
-                if not entry_payload.get("price") and analysis.entry_price is not None:
+                if (
+                    isinstance(entry_payload, dict)
+                    and not entry_payload.get("price")
+                    and analysis.entry_price is not None
+                ):
                     try:
                         entry_payload["price"] = float(analysis.entry_price)
                     except TypeError, ValueError:

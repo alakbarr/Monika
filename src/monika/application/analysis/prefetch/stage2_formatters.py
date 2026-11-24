@@ -292,8 +292,7 @@ class _Stage2FormattersComponent:
         srs = value.get("sr_zones", [])
         if isinstance(srs, list) and srs:
             sr_strs = [f"[{sr.get('price_low')}-{sr.get('price_high')}]" for sr in srs[:5]]
-            if sr_strs:
-                lines.append(f"S/R Zones: {', '.join(sr_strs)}")
+            lines.append(f"S/R Zones: {', '.join(sr_strs)}")
 
         return "\n".join(lines) if lines else "No active SMC zones detected."
 
@@ -343,15 +342,11 @@ class _Stage2FormattersComponent:
         if not data:
             return "{}"
 
-        try:
-            import re
+        import re
 
-            data_str = json.dumps(data, separators=(",", ":"))
-            # Hapus milidetik dan zone offset
-            data_str = re.sub(r"T(\d{2}:\d{2}):\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?", r" \1", data_str)
-            return data_str
-        except Exception:
-            return json.dumps(data, separators=(",", ":"))
+        data_str = json.dumps(data, separators=(",", ":"))
+        # Hapus milidetik dan zone offset
+        return re.sub(r"T(\d{2}:\d{2}):\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?", r" \1", data_str)
 
     def _check_bundle_freshness(self, data: dict, now: datetime) -> list[str]:
         """Validate timestamps of fetched data."""

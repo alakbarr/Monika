@@ -279,7 +279,7 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                 res_eia = await self.executor.execute("get_eia_oil_inventory", {})
                 if "error" not in res_eia:
                     data["eia_oil_inventory"] = res_eia
-            elif symbol not in ("BTCUSD", "XTIUSD", "XBRUSD"):
+            else:
                 res = await self.executor.execute("get_retail_sentiment", {"symbol": symbol})
                 if "error" not in res:
                     data["retail_sentiment"] = res
@@ -563,7 +563,7 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                         "Look for Bullish SMC/structure confirmation (FVG, Order Block, Value Area Low). "
                         "Do NOT force WAIT solely due to pullback if key level confirms."
                     )
-                elif d1_bias == "BEARISH" and h4_bias == "BULLISH":
+                else:
                     lines.append(
                         "Multi-TF Structure: D1 Bearish trend with H4 corrective rally into premium. "
                         "Look for Bearish SMC/structure confirmation (FVG, Order Block, Value Area High). "

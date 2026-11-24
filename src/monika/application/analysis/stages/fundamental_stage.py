@@ -372,10 +372,7 @@ class FundamentalStage:
         elapsed = (clock.now() - start_time).total_seconds()
 
         if not result["success"]:
-            if result.get("is_billing_error") and (
-                self.consent_callback is not None
-                or (self.is_fallback_always_approved is not None and self.is_fallback_always_approved())
-            ):
+            if result.get("is_billing_error"):
                 role_fallbacks = self.settings.get("llm", {}).get("task_roles", {}).get("stage1_fundamental", {})
                 fallback_model = (
                     role_fallbacks.get("billing_fallback")
