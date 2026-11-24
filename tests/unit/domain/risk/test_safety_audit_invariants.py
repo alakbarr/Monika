@@ -603,3 +603,109 @@ async def test_hypothesis_portfolio_heat_nan_inf_bool(entry, sl, vol, pip_size, 
     ):
         assert ok is False
         assert heat == 0.0
+
+
+from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
+
+
+class PositionSizerAndRiskGateStateMachine(RuleBasedStateMachine):
+    """Stateful property verification of PositionSizer & RiskGate invariants across mode/parameter transitions."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.is_paper: bool = True
+        self.sizer = PositionSizer(
+            {
+                "trading": {
+                    "paper_trading": {"enabled": True},
+                    "risk": {"risk_percent_per_trade": 1.0, "min_rr_ratio": 1.5},
+                }
+            }
+        )
+        self.gate = RiskGate(self.sizer.settings)
+        self.last_valid_res: SizingResult | None = None
+
+    @rule(is_paper=st.booleans(), risk_pct=st.sampled_from([0.5, 1.0, 2.0]), min_rr=st.sampled_from([1.0, 1.5, 2.5]))
+    def reconfigure_mode_and_bounds(self, is_paper: bool, risk_pct: float, min_rr: float) -> None:
+        self.is_paper = is_paper
+        cfg = {
+            "trading": {
+                "paper_trading": {"enabled": is_paper},
+                "risk": {"risk_percent_per_trade": risk_pct, "min_rr_ratio": min_rr, "max_lot_size": 50.0},
+            }
+        }
+        self.sizer.update_settings(cfg)
+        self.gate.settings = cfg
+        self.gate.update_parameters({"risk_percent_per_trade": risk_pct})
+
+    @rule(
+        entry=st.floats(min_value=1.05, max_value=1.25, allow_nan=False, allow_infinity=False),
+        sl_offset=st.floats(min_value=0.001, max_value=0.02, allow_nan=False, allow_infinity=False),
+        rr_mult=st.floats(min_value=0.2, max_value=4.0, allow_nan=False, allow_infinity=False),
+        equity=st.floats(min_value=500.0, max_value=100_000.0, allow_nan=False, allow_infinity=False),
+        direction=st.sampled_from(["buy", "sell"]),
+    )
+    def size_valid_or_low_rr_trade(
+        self, entry: float, sl_offset: float, rr_mult: float, equity: float, direction: str
+    ) -> None:
+        sl = entry - sl_offset if direction == "buy" else entry + sl_offset
+        tp = entry + sl_offset * rr_mult if direction == "buy" else entry - sl_offset * rr_mult
+        res = self.sizer.calculate("EURUSD", direction, entry, sl, tp, equity)
+        if res.is_valid:
+            assert res.recommended_lots >= 0.01
+            assert math.isfinite(res.recommended_lots)
+            assert res.rr_ratio is not None and (res.rr_ratio + 1e-4) >= self.sizer.min_rr
+            self.last_valid_res = res
+        else:
+            assert res.recommended_lots == 0.0
+
+    @rule(
+        bad_equity=st.one_of(
+            st.just(float("nan")), st.just(float("inf")), st.just(-100.0), st.just(0.0), st.just(True)
+        ),
+        bad_entry=st.one_of(st.just(float("nan")), st.just(float("-inf")), st.just(0.0), st.just(True)),
+    )
+    def size_adversarial_inputs(self, bad_equity, bad_entry) -> None:
+        res_eq = self.sizer.calculate("EURUSD", "buy", 1.1000, 1.0950, 1.1100, bad_equity)
+        assert res_eq.is_valid is False
+        assert res_eq.recommended_lots == 0.0
+        res_ep = self.sizer.calculate("EURUSD", "buy", bad_entry, 1.0950, 1.1100, 10000.0)
+        assert res_ep.is_valid is False
+        assert res_ep.recommended_lots == 0.0
+
+    @rule(
+        close_lots=st.one_of(
+            st.floats(min_value=-5.0, max_value=10.0, allow_nan=False, allow_infinity=False),
+            st.just(float("nan")),
+            st.just(float("inf")),
+            st.just(float("-inf")),
+            st.just(True),
+        ),
+        open_vol=st.floats(min_value=0.01, max_value=5.0, allow_nan=False, allow_infinity=False),
+    )
+    def verify_bounded_exit_gate(self, close_lots, open_vol: float) -> None:
+        verdict = self.gate.evaluate_exit(
+            "EURUSD", float("nan") if isinstance(close_lots, bool) else close_lots, open_vol
+        )
+        if isinstance(close_lots, bool) or not math.isfinite(float(close_lots)) or float(close_lots) <= 0.0:
+            assert verdict.approved is False
+        elif float(close_lots) > open_vol + 1e-8:
+            assert verdict.approved is False
+        else:
+            assert verdict.approved is True
+
+    @invariant()
+    def gate_and_sizer_invariants_hold(self) -> None:
+        assert math.isfinite(self.sizer.risk_percent) and self.sizer.risk_percent > 0.0
+        assert self.gate._resolve_is_paper(None) is self.is_paper
+        if self.last_valid_res is not None:
+            assert self.last_valid_res.is_valid is True
+            assert self.last_valid_res.recommended_lots > 0.0
+
+
+def test_position_sizer_and_risk_gate_state_machine() -> None:
+    assert issubclass(PositionSizerAndRiskGateStateMachine, RuleBasedStateMachine)
+    run_state_machine_as_test(
+        PositionSizerAndRiskGateStateMachine,
+        settings=h_settings(max_examples=25, stateful_step_count=12, deadline=None),
+    )

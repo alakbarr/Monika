@@ -61,7 +61,7 @@ def resolve_effective_equity(
             if math.isfinite(pb_f) and pb_f > 0:
                 eff_equity = pb_f
         except TypeError, ValueError:
-            pass
+            eff_equity = 0.0
     return eff_equity
 
 

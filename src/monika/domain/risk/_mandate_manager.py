@@ -304,7 +304,10 @@ async def load_mandate_state(hub: Any, repo: Any, session: Any | None = None) ->
                 if not isinstance(act_obj, dict):
                     raise ValueError("Corrupted active_bounded_mandate payload")
                 loaded_mandate = BoundedMandate.from_dict(act_obj)
-                if not loaded_mandate.verify_integrity():
+                if not (
+                    loaded_mandate.verify_integrity(sec)
+                    or (prev_sec is not None and loaded_mandate.verify_integrity(prev_sec))
+                ):
                     raise ValueError("active_bounded_mandate HMAC verification failed")
 
         with hub._state_lock:

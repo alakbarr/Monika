@@ -221,23 +221,97 @@ class TestRiskGate:
         assert "Correlated exposure limit exceeded" in reason
 
     @pytest.mark.asyncio
-    async def test_main_check(self, settings, sizing):
-        gate = RiskGate(settings)
-        gate._check_not_paused = AsyncMock(return_value=(True, ""))
-        gate._check_sizing_valid = AsyncMock(return_value=(True, ""))
-        gate._check_daily_drawdown = AsyncMock(return_value=(True, ""))
-        gate._check_max_positions = AsyncMock(return_value=(True, ""))
-        gate._check_no_duplicate = AsyncMock(return_value=(True, ""))
-        gate._check_news_window = AsyncMock(return_value=(True, ""))
-        gate._check_correlation = AsyncMock(return_value=(True, ""))
-        gate._check_data_freshness = AsyncMock(return_value=(True, ""))
-        gate.assess_weekend_gap_risk = AsyncMock(return_value=(True, ""))
-        gate._check_rollover_window = AsyncMock(return_value=(True, ""))
-        gate._check_macro_regime = AsyncMock(return_value=(True, ""))
-        gate._log_verdict = AsyncMock()
+    async def test_main_check(self, settings, sizing, db_session, monkeypatch):
+        from sqlalchemy import select
+        from monika.infrastructure.database.domain_models.market import (
+            DXYData,
+            PriceOHLCV,
+            TechnicalIndicator,
+            TreasuryYield,
+            VIXData,
+        )
+        from monika.infrastructure.database.domain_models.news import EconomicCalendar, NewsItem
+        from monika.infrastructure.database.domain_models.system import RiskState, SystemConfig
+        from monika.infrastructure.database.domain_models.trading import OrderLog
 
-        mock_session = self._setup_mock_session(return_value_scalars=[])
-        mock_session.add = MagicMock()
+        fixed_now = datetime(2026, 9, 1, 14, 0, tzinfo=timezone.utc)
+        monkeypatch.setattr("monika.core.primitives.clock.now", lambda: fixed_now)
+
+        fresh_ts = fixed_now - timedelta(minutes=5)
+        eod_ts = fixed_now - timedelta(days=1)
+        db_session.add(RiskState(date=fixed_now, daily_pnl=0.0, current_drawdown=0.0, trading_paused=False))
+        db_session.add(VIXData(date=fixed_now, close=15.0))
+        db_session.add(DXYData(date=eod_ts, close=98.0))
+        db_session.add(TreasuryYield(tenor="10Y_REAL", yield_percent=0.5, date=eod_ts))
+        db_session.add(SystemConfig(key="last_calendar_fetch_at", value=fixed_now.isoformat()))
+        db_session.add(
+            EconomicCalendar(
+                event_name="Minor Auction",
+                currency="USD",
+                impact="LOW",
+                event_time=fixed_now + timedelta(hours=4),
+                fetched_at=fixed_now,
+            )
+        )
+        db_session.add(
+            NewsItem(
+                source="rss",
+                title="Gold steady",
+                url="https://example.com/gold",
+                fetched_at=fixed_now - timedelta(minutes=10),
+            )
+        )
+        for tf in ("M15", "H1", "H4"):
+            db_session.add(
+                PriceOHLCV(
+                    symbol="XAUUSD",
+                    timeframe=tf,
+                    timestamp=fresh_ts,
+                    canonical_timestamp=fresh_ts,
+                    open=2000.0,
+                    high=2005.0,
+                    low=1995.0,
+                    close=2000.0,
+                    volume=1000.0,
+                )
+            )
+        for day_off in range(5):
+            bar_ts = fresh_ts - timedelta(days=day_off)
+            db_session.add(
+                PriceOHLCV(
+                    symbol="XAUUSD",
+                    timeframe="D1",
+                    timestamp=bar_ts,
+                    canonical_timestamp=bar_ts,
+                    open=2000.0,
+                    high=2005.0,
+                    low=1995.0,
+                    close=2000.0,
+                    volume=1000.0,
+                )
+            )
+        for tf in ("H1", "H4", "D1"):
+            db_session.add(
+                TechnicalIndicator(
+                    symbol="XAUUSD",
+                    timeframe=tf,
+                    timestamp=fresh_ts,
+                    indicator_name="RSI_14",
+                    value_json='{"rsi": 55.0}',
+                )
+            )
+        db_session.add(
+            TechnicalIndicator(
+                symbol="XAUUSD",
+                timeframe="M15",
+                timestamp=fresh_ts,
+                indicator_name="ORDER_FLOW_SNAPSHOT",
+                value_json='{"vpin": 0.3}',
+            )
+        )
+        await db_session.flush()
+
+        gate = RiskGate(settings)
         analysis = SimpleNamespace(
             symbol="XAUUSD",
             decision="buy",
@@ -250,11 +324,28 @@ class TestRiskGate:
             market_regime_at_analysis=None,
             market_regime="UNKNOWN",
         )
-        verdict = await gate.check(mock_session, "XAUUSD", "buy", sizing, 10000.0, analysis=analysis)
+        verdict = await gate.check(db_session, "XAUUSD", "buy", sizing, 10000.0, analysis=analysis)
 
-        assert verdict.approved
+        assert verdict.approved, verdict.rejection_reasons
         assert len(verdict.checks_failed) == 0
-        gate._log_verdict.assert_awaited_once()
+        logs = (await db_session.execute(select(OrderLog).where(OrderLog.symbol == "XAUUSD"))).scalars().all()
+        assert len(logs) == 1
+        assert logs[0].approved_by == "risk_gate"
+
+        # Real fail-closed verification: pause trading in real DB and verify check blocks
+        db_session.add(
+            RiskState(
+                date=fixed_now + timedelta(seconds=1),
+                daily_pnl=-500.0,
+                current_drawdown=-500.0,
+                trading_paused=True,
+                reason="daily_limit",
+            )
+        )
+        await db_session.flush()
+        verdict_paused = await gate.check(db_session, "XAUUSD", "buy", sizing, 10000.0, analysis=analysis)
+        assert verdict_paused.approved is False
+        assert "trading_not_paused" in verdict_paused.checks_failed
 
     @pytest.mark.asyncio
     async def test_update_risk_state(self, settings):

@@ -493,23 +493,22 @@ class PortfolioOptimizer:
         while clusters:
             next_clusters: list[list[int]] = []
             for cluster in clusters:
-                if len(cluster) > 1:
-                    mid = len(cluster) // 2
-                    c1 = cluster[:mid]
-                    c2 = cluster[mid:]
-                    var1 = _hrp_cluster_variance(cov, c1)
-                    var2 = _hrp_cluster_variance(cov, c2)
-                    total_var = var1 + var2
-                    if var1 <= 1e-16 or var2 <= 1e-16 or total_var <= 1e-16 or not np.isfinite(total_var):
-                        alpha = 0.5
-                    else:
-                        alpha = float(np.clip(1.0 - (var1 / total_var), 0.05, 0.95))
-                    w[c1] *= alpha
-                    w[c2] *= 1.0 - alpha
-                    if len(c1) > 1:
-                        next_clusters.append(c1)
-                    if len(c2) > 1:
-                        next_clusters.append(c2)
+                mid = len(cluster) // 2
+                c1 = cluster[:mid]
+                c2 = cluster[mid:]
+                var1 = _hrp_cluster_variance(cov, c1)
+                var2 = _hrp_cluster_variance(cov, c2)
+                total_var = var1 + var2
+                if var1 <= 1e-16 or var2 <= 1e-16 or total_var <= 1e-16 or not np.isfinite(total_var):
+                    alpha = 0.5
+                else:
+                    alpha = float(np.clip(1.0 - (var1 / total_var), 0.05, 0.95))
+                w[c1] *= alpha
+                w[c2] *= 1.0 - alpha
+                if len(c1) > 1:
+                    next_clusters.append(c1)
+                if len(c2) > 1:
+                    next_clusters.append(c2)
             clusters = next_clusters
 
         sum_w = float(np.sum(w))
@@ -619,11 +618,8 @@ def _hrp_hierarchical_linkage(dist_matrix: np.ndarray) -> _HrpClusterNode:
     clusters: list[_HrpClusterNode] = [_HrpClusterNode(cluster_id=i, leaf_id=i) for i in range(n)]
     current_dist = np.nan_to_num(dist_matrix.copy(), nan=1.0, posinf=1.0, neginf=0.0)
     node_id_counter = n
-    max_steps = n * 2
-    step_count = 0
 
-    while len(clusters) > 1 and step_count < max_steps:
-        step_count += 1
+    while len(clusters) > 1:
         min_dist = np.inf
         best_i, best_j = -1, -1
         k = len(clusters)
@@ -656,11 +652,6 @@ def _hrp_hierarchical_linkage(dist_matrix: np.ndarray) -> _HrpClusterNode:
         clusters = new_clusters
         current_dist = new_mat
 
-    while len(clusters) > 1:
-        node_a = clusters.pop(0)
-        node_b = clusters.pop(0)
-        clusters.append(_HrpClusterNode(cluster_id=node_id_counter, left=node_a, right=node_b))
-        node_id_counter += 1
     return clusters[0]
 
 

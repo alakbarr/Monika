@@ -102,7 +102,7 @@ class TradeProposal(BaseModel):
                         raise ValueError(
                             f"BUY geometry violation: SL ({self.stop_loss}) must be < Entry ({self.entry_price})"
                         )
-            elif self.direction == "SELL":
+            else:
                 if not is_trailing:
                     if not (self.take_profit < self.entry_price < self.stop_loss):
                         raise ValueError(

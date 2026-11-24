@@ -23,8 +23,7 @@ def get_symbol_decimals(symbol: str) -> int:
     try:
         ident = resolve_instrument_identity(symbol)
         pts = f"{ident.point_size:.8f}".rstrip("0")
-        if "." in pts:
-            return len(pts.split(".")[1])
+        return len(pts.split(".")[1])
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
     sym_upper = symbol.upper()

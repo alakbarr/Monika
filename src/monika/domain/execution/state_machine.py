@@ -13,6 +13,7 @@ event stores, and event buses.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Dict, Optional, Union
 
 from monika.domain.entities.order_status import (
@@ -37,6 +38,25 @@ class OrderStateMachine:
         return curr.can_transition_to(new_status)
 
     @staticmethod
+    def _validate_filled_volume(order: Any, filled_volume: Optional[float]) -> Optional[float]:
+        """Reject non-finite, bool, negative, or over-fill volumes fail-closed."""
+        if filled_volume is None:
+            return None
+        if isinstance(filled_volume, bool) or not isinstance(filled_volume, (int, float)):
+            raise InvalidOrderStateTransitionError(f"Invalid filled_volume={filled_volume!r}: must be finite numeric")
+        fv = float(filled_volume)
+        if not math.isfinite(fv) or fv < 0.0:
+            raise InvalidOrderStateTransitionError(f"Invalid filled_volume={filled_volume!r}: must be finite and >= 0")
+        req_vol = getattr(order, "requested_volume", None)
+        if req_vol is not None and not isinstance(req_vol, bool):
+            req_f = float(req_vol)
+            if math.isfinite(req_f) and fv > req_f + 1e-12:
+                raise InvalidOrderStateTransitionError(
+                    f"Over-fill rejected: filled_volume ({fv}) exceeds requested_volume ({req_f})"
+                )
+        return fv
+
+    @staticmethod
     def transition(
         order: Any,
         new_status: Union[OrderStatus, str],
@@ -52,6 +72,8 @@ class OrderStateMachine:
         Enforces state machine rules and mutates the order in memory.
         Returns the transition event or event payload.
         """
+        clean_filled = OrderStateMachine._validate_filled_volume(order, filled_volume)
+
         if hasattr(order, "transition_to"):
             return order.transition_to(
                 new_status=new_status,
@@ -59,7 +81,7 @@ class OrderStateMachine:
                 executed_price=executed_price,
                 ticket=ticket,
                 slippage_pips=slippage_pips,
-                filled_volume=filled_volume,
+                filled_volume=clean_filled,
                 allow_same_state=allow_same_state,
             )
 
@@ -84,8 +106,8 @@ class OrderStateMachine:
             order.ticket = ticket
         if slippage_pips is not None and hasattr(order, "slippage_pips"):
             order.slippage_pips = slippage_pips
-        if filled_volume is not None and hasattr(order, "filled_volume"):
-            order.filled_volume = filled_volume
+        if clean_filled is not None and hasattr(order, "filled_volume"):
+            order.filled_volume = clean_filled
         return {
             "order_id": getattr(order, "id", None),
             "from_status": curr.value,
@@ -94,7 +116,7 @@ class OrderStateMachine:
             "executed_price": executed_price,
             "ticket": ticket,
             "slippage_pips": slippage_pips,
-            "filled_volume": filled_volume,
+            "filled_volume": clean_filled,
         }
 
     _lifecycle_handler: Optional[Any] = None
@@ -121,6 +143,7 @@ class OrderStateMachine:
         Delegates persistence and event orchestration to registered lifecycle handler.
         Falls back to pure in-memory transition if no handler is registered.
         """
+        clean_filled = cls._validate_filled_volume(order, filled_volume)
         if cls._lifecycle_handler is not None:
             return await cls._lifecycle_handler(
                 session=session,
@@ -131,7 +154,7 @@ class OrderStateMachine:
                 executed_price=executed_price,
                 ticket=ticket,
                 slippage_pips=slippage_pips,
-                filled_volume=filled_volume,
+                filled_volume=clean_filled,
             )
 
         return cls.transition(
@@ -141,7 +164,7 @@ class OrderStateMachine:
             executed_price=executed_price,
             ticket=ticket,
             slippage_pips=slippage_pips,
-            filled_volume=filled_volume,
+            filled_volume=clean_filled,
         )
 
 
