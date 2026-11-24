@@ -130,8 +130,7 @@ def race_dual_stack_socket(
                 err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
                 if err == 0:
                     sock.setblocking(True)
-                    if effective_timeout is not None:
-                        sock.settimeout(effective_timeout)
+                    sock.settimeout(effective_timeout)
                     for loser in in_flight_socks:
                         try:
                             selector.unregister(loser)
