@@ -104,6 +104,15 @@ async def test_evaluate_hypothesis_qualified(mock_settings):
         async def upsert_system_config(self, key: str, value: str, tx=None) -> None:
             persisted_keys.append(key)
 
+        async def add_activity_log(self, **kwargs) -> None:
+            return None
+
+        async def commit_tx(self, tx=None) -> None:
+            return None
+
+    from monika.application.analysis.strategies.registry import StrategyRegistry
+
+    StrategyRegistry._ensure_loaded()
     get_container().register_instance("scheduler_research_store", _FakeResearchStore())
 
     with (
@@ -216,6 +225,15 @@ async def test_run_discovery_cycle(mock_settings):
         async def upsert_system_config(self, key: str, value: str, tx=None) -> None:
             return None
 
+        async def add_activity_log(self, **kwargs) -> None:
+            return None
+
+        async def commit_tx(self, tx=None) -> None:
+            return None
+
+    from monika.application.analysis.strategies.registry import StrategyRegistry
+
+    StrategyRegistry._ensure_loaded()
     get_container().register_instance("scheduler_research_store", _FakeResearchStore())
 
     with patch(

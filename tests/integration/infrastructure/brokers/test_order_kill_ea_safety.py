@@ -137,6 +137,10 @@ async def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(
     monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
     monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
+    # Warm SQLAlchemy query compilation and port resolution prior to the 40ms emergency DB budget
+    await db_session.execute(select(SystemConfig).limit(1))
+    await db_session.rollback()
+
     with (
         patch(
             "monika.interfaces.dashboard.routes.trading_endpoints.actions.get_dashboard_dependency",

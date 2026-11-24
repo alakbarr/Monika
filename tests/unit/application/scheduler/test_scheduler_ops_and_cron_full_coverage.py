@@ -3504,6 +3504,43 @@ async def test_alpha_discovery_and_synthesis_suite_full_coverage(ops_ports, monk
         is None
     )
 
+    # Explicit coverage for plateau optimizer error (337-338), walk-forward error (351-356),
+    # non-PAPER_ACTIVE proposal persist (487->546), and _persist_proposal exception (578-579)
+    monkeypatch.setattr(
+        ads_mod,
+        "QuantPlateauOptimizer",
+        lambda **_k: SimpleNamespace(optimize=lambda fn: _err_coro(RuntimeError("opt boom"))),
+    )
+    _FakeAlphaHarness.run_walk_forward = lambda self, **_k: _err_coro(RuntimeError("wf boom"))
+    assert (
+        await ads.evaluate_hypothesis(
+            ads_mod.AlphaHypothesis("h_wferr", "Donchian", "donchian_breakout", "EURUSD", {}, "WF err")
+        )
+        is None
+    )
+
+    proposed_only = ads_mod.CandidateAlphaProposal(
+        proposal_id="prop_only_1",
+        hypothesis=h_ok,
+        overall_wfe=0.75,
+        aggregate_is_sharpe=1.8,
+        aggregate_oos_sharpe=1.2,
+        total_oos_trades=15,
+        oos_win_rate_pct=60.0,
+        is_overfit=False,
+        status="PROPOSED",
+    )
+    await ads._persist_proposal(proposed_only)
+
+    orig_upsert = ops_ports.research.upsert_system_config
+    monkeypatch.setattr(
+        ops_ports.research,
+        "upsert_system_config",
+        lambda *_a, **_k: _err_coro(RuntimeError("persist boom")),
+    )
+    await ads._persist_proposal(proposed_only)
+    monkeypatch.setattr(ops_ports.research, "upsert_system_config", orig_upsert)
+
     # promote_to_paper_active: DB load, missing, rejected, ok, error
     assert await ads.promote_to_paper_active("missing_prop") is False
     ads.candidate_proposals.append(prop)

@@ -84,3 +84,13 @@ def test_event_broadcaster_listener_raising_exception_safe():
     assert len(healthy_received) == 1
     assert healthy_received[0][0] == "test_fail_event"
     assert healthy_received[0][1]["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_event_broadcaster_noop_when_no_listeners_registered(monkeypatch: pytest.MonkeyPatch) -> None:
+    import monika.application.analysis.event_broadcaster as eb
+
+    monkeypatch.setattr(eb, "_event_listeners", set())
+    eb.emit_analysis_event("noop_sync", {"k": 1})
+    await eb.emit_analysis_event_async("noop_async", {"k": 2})
+    assert eb._event_listeners == set()

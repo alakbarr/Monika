@@ -1001,3 +1001,11 @@ def test_profile_applicator_all_provider_cascades_and_apply(tmp_path: Path, monk
         classmethod(lambda *_a, **_kw: (_ for _ in ()).throw(OSError("disk full"))),
     )
     assert ProfileApplicator.apply_profile_to_settings(str(target), "low_latency_cheap", {"gemini": True}) is False
+
+
+def test_audit_task_role_references_skips_unparseable_python_files(tmp_path: Path) -> None:
+    from monika.core.config.role_profiles import validate_literal_task_roles_in_src
+
+    broken = tmp_path / "broken_role.py"
+    broken.write_text("task_role = (\n", encoding="utf-8")
+    assert validate_literal_task_roles_in_src(tmp_path) == []

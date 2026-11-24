@@ -267,9 +267,15 @@ async def test_evidence_verifier_assert_9_with_rationale_fallback():
 
 
 @pytest.mark.asyncio
-async def test_provider_max_tokens_and_kwargs_signatures(monkeypatch):
+async def test_provider_max_tokens_and_kwargs_signatures(monkeypatch, db_session):
     monkeypatch.setenv("GROQ_API_KEY", "gsk-test-key")
     monkeypatch.delenv("GROQ_API_KEYS", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+    monkeypatch.delenv("ANTHROPIC_API_KEYS", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-test-key")
+    monkeypatch.delenv("OPENAI_API_KEYS", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
+    monkeypatch.delenv("OPENROUTER_API_KEYS", raising=False)
     from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
     from monika.infrastructure.providers.openai_provider import OpenAIProvider
     from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
